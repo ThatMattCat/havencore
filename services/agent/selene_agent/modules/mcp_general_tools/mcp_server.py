@@ -9,7 +9,7 @@ import json
 import asyncio
 import aiohttp
 import logging
-from typing import Annotated, Any, Awaitable, Callable, Dict, List, Literal, Optional, Union
+from typing import Annotated, Any, Awaitable, Callable, Dict, List, Optional, Union
 import requests
 from datetime import datetime
 import pytz
@@ -23,6 +23,7 @@ from mcp.server import MCPServer
 from selene_agent.modules._mcp_params import NULL_OK
 from . import fetch_tools
 from .comfyui_tools import SimpleComfyUI
+from .image_sizes import DEFAULT_RATIO, SIZES, ToolRatio
 from .wiki_tools import query_wikipedia
 from selene_agent.utils.logger import get_logger
 
@@ -68,10 +69,8 @@ class GeneralToolsServer:
         @mcp.tool(
             name="generate_image",
             description=(
-                "Generate an image from a text description and return the "
-                "filepath and URL link to the image. Handles any style: "
-                "photorealistic, anime, illustration, 3D render, product shots, "
-                "posters with text. Takes about 20-30 seconds."
+                "Generate an image in any style and return its filepath and URL. "
+                "Omit aspect_ratio unless the user requests a shape or format."
             ),
             structured_output=False,
         )
@@ -83,25 +82,19 @@ class GeneralToolsServer:
                 "'an anime illustration of', 'a flat vector logo of'). Any text "
                 "that should appear in the image goes in double quotes."
             ))],
-            aspect_ratio: Annotated[Literal["square", "landscape", "portrait", "wide", "tall"], NULL_OK, Field(description=(
-                "Output shape. Default 'square' (1:1). 'landscape'/'portrait' "
-                "are 3:2, 'wide'/'tall' are 16:9 (cinematic or phone-screen)."
-            ))] = None,
+            aspect_ratio: Annotated[ToolRatio, NULL_OK, Field(description=(
+                "Default 1:1. Follow explicit ratios exactly, including spoken "
+                "numbers. For requested formats use 3:2 for landscape photos, 2:3 for "
+                "portrait photos, 16:9 for widescreen and 9:16 for phone wallpapers. Use 4:3 "
+                "or 3:4 for those explicit ratios. Prefer numeric ratios over legacy names."
+            ))] = DEFAULT_RATIO,
         ) -> str:
-            sizes = {
-                "square": (1024, 1024),
-                "landscape": (1216, 832),
-                "portrait": (832, 1216),
-                "wide": (1344, 768),
-                "tall": (768, 1344),
-            }
-            width, height = sizes.get(aspect_ratio or "square", sizes["square"])
+            width, height = SIZES[aspect_ratio or DEFAULT_RATIO]
 
             async def run() -> str:
                 async with SimpleComfyUI("text-to-image:8188") as comfy:
                     result = await comfy.text_to_image(
                         prompt=prompt,
-                        workflow_name="qwen_image_2.1",
                         width=width,
                         height=height,
                     )

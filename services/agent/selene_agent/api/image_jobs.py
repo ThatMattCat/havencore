@@ -17,6 +17,7 @@ from fastapi.responses import FileResponse, JSONResponse, Response
 from pydantic import BaseModel, ConfigDict, Field
 
 from selene_agent.modules.mcp_general_tools.comfyui_tools import SimpleComfyUI
+from selene_agent.modules.mcp_general_tools.image_sizes import AspectRatio, DEFAULT_RATIO, SIZES
 
 _NO_STORE = {"Cache-Control": "no-store"}
 _TTL = 3600
@@ -34,6 +35,8 @@ router = APIRouter(prefix="/comfy/jobs", dependencies=[Depends(_https)])
 class Prompt(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
     prompt: str = Field(min_length=1, max_length=4000)
+    aspect_ratio: AspectRatio = DEFAULT_RATIO
+    # Accepted from older companions. Qwen-Image runs at CFG 1.
     negative_prompt: str | None = Field(default=None, max_length=2000)
     seed: int | None = Field(default=None, ge=0, lt=2**63)
     steps: int | None = Field(default=None, ge=1, le=100)
@@ -64,13 +67,11 @@ async def _generate(job_id: str, job: Job, body: Prompt):
     try:
         async with SimpleComfyUI("text-to-image:8188") as comfy:
             comfy.config.output_dir = directory
-            # The default workflow uses KSampler 3 and PNG SaveImage 9.
-            overrides = {"9": {"filename_prefix": "mobile_" + job_id}}
-            if body.steps is not None:
-                overrides["3"] = {"steps": body.steps}
+            width, height = SIZES[body.aspect_ratio]
             result = await comfy.text_to_image(
-                prompt=body.prompt, workflow_name="default", negative=body.negative_prompt,
-                seed=body.seed, **overrides,
+                prompt=body.prompt, seed=body.seed, steps=body.steps,
+                width=width, height=height,
+                filename_prefix="mobile_" + job_id,
             )
         files = [Path(image["path"]) for image in result["images"]]
         if not 1 <= len(files) <= 12 or not all(

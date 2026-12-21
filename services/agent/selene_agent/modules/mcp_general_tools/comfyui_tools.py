@@ -16,6 +16,9 @@ from contextlib import asynccontextmanager
 import os
 
 
+DEFAULT_WORKFLOW = "qwen_image_2.1"
+
+
 @dataclass
 class ComfyUIConfig:
     """Configuration for ComfyUI client"""
@@ -115,6 +118,9 @@ class ComfyUIClient:
     
     async def load_workflow(self, name: str) -> Dict[str, Any]:
         """Load workflow from disk"""
+        # Older callers used "default" for the built-in generation workflow.
+        if name == "default":
+            name = DEFAULT_WORKFLOW
         filepath = self.config.workflow_dir / f"{name}.json"
         try:
             async with aiofiles.open(filepath, 'r') as f:
@@ -189,7 +195,9 @@ class WorkflowBuilder:
     def update_prompts(workflow: Dict[str, Any],
                       positive: str,
                       negative: Optional[str] = None,
-                      seed: Optional[int] = None) -> Dict[str, Any]:
+                      seed: Optional[int] = None,
+                      steps: Optional[int] = None,
+                      filename_prefix: Optional[str] = None) -> Dict[str, Any]:
         """Update common workflow parameters"""
         # Work on a copy
         workflow = json.loads(json.dumps(workflow))
@@ -208,6 +216,13 @@ class WorkflowBuilder:
                     node["inputs"]["prompt"] = positive
                 if negative is not None:
                     node["inputs"]["negative_prompt"] = negative
+            elif class_type == "KSampler":
+                if seed is not None:
+                    node["inputs"]["seed"] = seed
+                if steps is not None:
+                    node["inputs"]["steps"] = steps
+            elif class_type == "SaveImage" and filename_prefix is not None:
+                node["inputs"]["filename_prefix"] = filename_prefix
         
         # Sort by node ID (usually positive comes first)
         text_nodes.sort(key=lambda x: int(x[0]) if x[0].isdigit() else float('inf'))
@@ -218,12 +233,6 @@ class WorkflowBuilder:
         
         if len(text_nodes) > 1 and negative:
             text_nodes[1][1]["inputs"]["text"] = negative
-        
-        # Update seed if provided
-        if seed is not None:
-            for node in workflow.values():
-                if node.get("class_type") == "KSampler" and "inputs" in node:
-                    node["inputs"]["seed"] = seed
         
         return workflow
     
@@ -292,19 +301,15 @@ class SimpleComfyUI:
     
     async def text_to_image(self,
                           prompt: str,
-                          workflow_name: str = "qwen_image_2.1",
+                          workflow_name: str = DEFAULT_WORKFLOW,
                           negative: Optional[str] = None,
                           seed: Optional[int] = None,
                           width: Optional[int] = None,
                           height: Optional[int] = None,
+                          steps: Optional[int] = None,
+                          filename_prefix: Optional[str] = None,
                           **kwargs) -> Dict[str, Any]:
-        """Simple text-to-image generation.
-
-        ``workflow_name`` picks a JSON graph from ``comfyui_workflows/``:
-        ``qwen_image_2.1`` (default; Qwen-Image 2.1, natural-language
-        prompts, cfg 1 so the negative prompt is inert) or ``default`` (the
-        legacy SD 1.5 CyberRealistic graph, tag prompts + tag negative).
-        """
+        """Generate with Qwen-Image 2.1 unless given a custom workflow."""
         # Load workflow
         workflow = await self.client.load_workflow(workflow_name)
 
@@ -322,7 +327,9 @@ class SimpleComfyUI:
             workflow,
             positive=prompt,
             negative=negative,
-            seed=seed
+            seed=seed,
+            steps=steps,
+            filename_prefix=filename_prefix,
         )
 
         if width and height:
@@ -381,8 +388,7 @@ async def example_simple():
     async with SimpleComfyUI("localhost:8188") as comfy:
         # Generate an image
         result = await comfy.text_to_image(
-            prompt="a beautiful sunset over mountains, digital art",
-            workflow_name="default",
+            prompt="A digital painting of the sun setting over snow-capped mountains.",
             seed=42
         )
         

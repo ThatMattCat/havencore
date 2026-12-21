@@ -1,8 +1,7 @@
 # text-to-image (ComfyUI)
 
-ComfyUI-backed image generation. Exposed as an MCP tool
-(`generate_image`) via `mcp_general_tools`, and also available as a
-dashboard playground at `/playgrounds/comfy`.
+The MCP tool `generate_image`, the dashboard playground at
+`/playgrounds/comfy` and Android Create all use Qwen-Image 2.1 via ComfyUI.
 
 | | |
 |---|---|

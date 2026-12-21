@@ -506,7 +506,8 @@ The agent service at `http://localhost:6002` serves both the SvelteKit dashboard
 | `POST` | `/api/stt/transcribe` | Multipart transcription proxy |
 | `POST` | `/api/vision/ask` | Multipart `file` (image OR short video) + `prompt` to the vision-capable vLLM at `VISION_API_BASE` (the multimodal chat model by default). MIME branches the upload to an `image_url` vs `video_url` chat-completion content part; unknown MIME → 415. The legacy `image` field name is still accepted. Returns `{response, latency_ms, usage, model, media_type}`. Used by the dashboard playground. nginx cap on `/api/` is 100 MB. |
 | `POST` | `/api/vision/ask_url` | JSON `{text, image_url, max_tokens?, temperature?}` for image-URL inputs (the vision service fetches the URL itself). Used by the `query_multimodal_api` MCP tool — single chokepoint for logging/metrics. Returns `{response, latency_ms, usage, model}`. Image-only by design; for video, the multipart `/api/vision/ask` endpoint or the `mcp_vision_tools` server are the right entry points. |
-| `POST` | `/api/comfy/generate` | Queue ComfyUI workflow; returns a locally-minted `job_id` |
+| `POST` | `/api/comfy/enhance` | [Preview a rewrite](#image-options-and-prompt-enhancement) using local vLLM. Returns an editable `prompt`. |
+| `POST` | `/api/comfy/generate` | Queue Qwen-Image 2.1 with `prompt` and optional [`aspect_ratio`](#image-options-and-prompt-enhancement), `seed` and `steps`. Omit `workflow` or use `default` or `qwen_image_2.1`. Other names return 422. Returns a locally minted `job_id`. |
 | `GET`  | `/api/comfy/status/{job_id}` | Poll generation status. Completed images are fetched as static files from the `/outputs/{filename}` URL returned in the status payload |
 | `GET`  | `/api/{tts,stt,vision,comfy}/health` | Per-service health proxies |
 | `GET` | `/api/autonomy/reminders` | Trusted dashboard summaries of private occurrences with timing and status |
@@ -652,6 +653,27 @@ Keep credentials, playback paths and payloads out of logs.
 | `POST /display/streams`, `GET /display/streams/{stream_id}/{resource}`, `DELETE /display/streams/{stream_id}` | [HLS video with optional multiplexed AAC-LC](companion-pairing.md#live-kiosk-cameras-hc-35) for one published camera. Require the display bearer for every playlist, initialization file, segment and key. |
 | `POST /display/report`, `GET /displays`, `POST /displays/{target}` | [Local consent, owner phone reports and appearance edits](companion-pairing.md#remote-display-management-hc-25). A 202 means queued. Verify the next report. |
 
+### Image options and prompt enhancement
+
+Healthy `GET /api/comfy/health` responses include `aspect_ratios`, an ordered
+array of objects such as `{"ratio":"4:3","width":1152,"height":864}`, and
+`enhance`, a boolean indicating local rewrite support. The health check
+probes ComfyUI and checks local configuration. It does not call the LLM.
+
+The dashboard, mobile job and enhancement endpoints accept the optional
+`aspect_ratio` string. Use `1:1` (default), `4:3`, `3:4`, `3:2`, `2:3`, `16:9`
+or `9:16`. The [server selects the dimensions](services/text-to-image/README.md#aspect-ratios).
+An unknown ratio returns 422 before generation. Omit the field for older agents.
+
+`POST /api/comfy/enhance` accepts JSON with a nonblank `prompt` (up to
+4,000 characters) and optional `aspect_ratio`. It returns `{"prompt":"…"}`
+for review. No image, chat turn or job grant is created. The caller sends
+the accepted text in a separate generation request. This trusted-network
+endpoint needs no credentials. Android requires HTTPS. A 503 indicates
+missing local configuration. A 502 indicates a timeout, provider error or
+invalid suggestion, including a mismatch in quoted text. Keep the original
+draft and allow generation without enhancement.
+
 ### Mobile image jobs
 
 A healthy `GET /api/comfy/health` response reports `job_grants: true`
@@ -661,9 +683,14 @@ Keep ComfyUI, dashboard jobs and static outputs private. The agent stores
 up to 32 jobs in memory for at most one hour from submission. Eviction or
 restart can end access sooner.
 
+Mobile jobs and the dashboard use the same [Qwen-Image 2.1 workflow](services/text-to-image/README.md)
+as Selene. Both default to 1024 × 1024, 25 steps and a random seed.
+Seed zero is valid. Both endpoints accept `negative_prompt` from older
+clients and ignore it. Mobile jobs do not accept a workflow selector.
+
 | Method | Endpoint | Result |
 |---|---|---|
-| POST | `/api/comfy/jobs` | Send `prompt` and optional `negative_prompt`, `seed`, `steps`. Returns 202 with `job_id`, `status` and `access_token`. A full queue returns 503. |
+| POST | `/api/comfy/jobs` | Send `prompt` and optional `aspect_ratio`, `seed` and `steps` (1–100). Returns 202 with `job_id`, `status` and `access_token`. A full queue returns 503. |
 | GET | `/api/comfy/jobs/{job_id}` | With job bearer, read `pending`, `done` or `error`, elapsed time and image URLs |
 | GET | `/api/comfy/jobs/{job_id}/outputs/{index}` | Send the same bearer to retrieve one PNG |
 | DELETE | `/api/comfy/jobs/{job_id}` | With job bearer, revoke access (204). ComfyUI can still finish queued work. |

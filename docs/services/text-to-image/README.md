@@ -1,9 +1,10 @@
 # Text-to-Image Service
 
-ComfyUI-based image generation. Accessed by the agent's MCP `generate_image` tool and by the dashboard's ComfyUI playground.
+Selene's `generate_image` tool, the dashboard playground and Android Create
+share one ComfyUI workflow, `qwen_image_2.1`.
 
 Android Create uses [HTTPS image jobs](../../api-reference.md#mobile-image-jobs)
-with the `default` workflow and temporary agent copies. Each job has its
+with temporary agent copies. Each job has its
 own bearer. Releasing it ends access through the agent. ComfyUI can
 retain provider outputs and continue work already queued. Keep its port
 and the dashboard's `/outputs/` directory private.
@@ -16,9 +17,8 @@ The Dockerfile pins ComfyUI to a release commit (currently **v0.37.4**) and torc
 
 ## Default model: Qwen-Image 2.1
 
-The agent's `generate_image` tool runs the `qwen_image_2.1` workflow
-(`services/agent/selene_agent/modules/mcp_general_tools/comfyui_workflows/qwen_image_2.1.json`):
-a 7B single-stream DiT (Apache 2.0) that covers photoreal, anime, illustration, product and
+The [shared workflow](../../../services/agent/selene_agent/modules/mcp_general_tools/comfyui_workflows/qwen_image_2.1.json)
+uses a 7B single-stream DiT (Apache 2.0) that covers photoreal, anime, illustration, product and
 text-in-image prompts from one set of weights. Files live under `services/text-to-image/models/`
 (bind-mounted; ComfyUI rescans on demand, no restart needed):
 
@@ -34,16 +34,57 @@ diffusion model (7.3 GB) and a `w4a8` encoder exist for tighter cards; the optio
 
 Graph: `UNETLoader` → `QwenImage21Cache` → `KSampler` (25 steps, cfg 1, euler/simple) with
 `CLIPLoader(type=qwen_image)` → `TextEncodeQwenImage21` for conditioning. cfg 1 means the negative
-prompt is inert. Sizes are multiples of 32: 1024² (`square`), 1216×832 (`landscape`/`portrait`),
-1344×768 (`wide`/`tall`).
+prompt is inert.
+
+The playground and Create let you set a seed
+(including zero) and step count. Older clients can still send a negative
+prompt, which the agent ignores. The workflow name `default` resolves to
+Qwen-Image 2.1 even if the old SD 1.5 file is present.
 
 Measured on the reference host (RTX 3090, GPU 4 shared with STT/TTS/face/embeddings): first job after
 a cold container ≈ 35 s including weight load; ComfyUI 0.37's dynamic VRAM loader stages both encoder
 and DiT and fills spare VRAM, so GPU 4 peaks near 24 GB with every helper resident. That is the expected
 steady state; `--reserve-vram <GiB>` on the compose `command` is the knob if a helper ever needs headroom.
 
-Prompt convention: natural-language sentences, style named explicitly, any in-image text in double quotes
-(tag lists were the SD 1.5 convention and work poorly here).
+## Aspect ratios
+
+The [shared presets](../../../services/agent/selene_agent/modules/mcp_general_tools/image_sizes.py)
+set the width and height of `EmptyLatentImage`. They use the seven formats
+in [Qwen’s recommendations](https://github.com/QwenLM/Qwen-Image-2.1#supported-aspect-ratios)
+with exact proportions and smaller local dimensions aligned to 32 pixels.
+
+| Width to height | Pixels |
+|---|---|
+| 1:1 (default) | 1024 × 1024 |
+| 4:3 | 1152 × 864 |
+| 3:4 | 864 × 1152 |
+| 3:2 | 1248 × 832 |
+| 2:3 | 832 × 1248 |
+| 16:9 | 1536 × 864 |
+| 9:16 | 864 × 1536 |
+
+Choose a size in the dashboard or Android Create, or tell Selene the ratio.
+The MCP tool also accepts the original names. `square` stays 1024 × 1024,
+`landscape` stays 1216 × 832 and `wide` stays 1344 × 768. `portrait` and
+`tall` reverse the last two sizes. Use numeric ratios for exact proportions.
+
+## Enhance a prompt
+
+Choose the aspect ratio first. Put any lettering in double quotes.
+**Enhance** sends the draft and ratio to the agent’s [preview endpoint](../../api-reference.md#image-options-and-prompt-enhancement).
+Review the suggested description, edit it, try again or discard it.
+**Use enhanced prompt** replaces the draft and offers Undo. Only **Generate**
+starts an image job. Chat and voice already compose their own descriptions.
+
+![Dashboard with an editable suggestion and a 4:3 selection](enhance-preview.png)
+
+This feature adapts [Qwen’s text-to-image guidance](https://github.com/QwenLM/Qwen-Image-2.1/blob/main/prompt_rewrite/prompts/system_prompt_t2i.txt)
+to a shorter English description, usually 100–200 words. It checks quoted
+contents and their order before returning a suggestion. Check the final
+image for spelling. The agent calls the detected model at `LLM_API_BASE`
+directly, even after a chat provider switch. Enhancement requires the
+Compose hostname `vllm`, localhost, a loopback address or the configured
+`HOST_IP_ADDRESS`. There is no remote fallback or second image workflow.
 
 ## Ports
 

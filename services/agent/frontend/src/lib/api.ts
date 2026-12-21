@@ -479,10 +479,9 @@ export interface ComfyJobStatus {
 
 export function comfyGenerate(body: {
 	prompt: string;
-	negative_prompt?: string;
+	aspect_ratio?: string;
 	seed?: number;
 	steps?: number;
-	workflow?: string;
 }): Promise<{ job_id: string; status: string }> {
 	return fetchJSON('/api/comfy/generate', {
 		method: 'POST',
@@ -495,7 +494,22 @@ export function comfyStatus(jobId: string): Promise<ComfyJobStatus> {
 	return fetchJSON(`/api/comfy/status/${jobId}`);
 }
 
-export function getComfyHealth(): Promise<{ status: string }> {
+export function comfyEnhance(prompt: string, aspect_ratio: string, signal: AbortSignal): Promise<{ prompt: string }> {
+	return fetchJSON('/api/comfy/enhance', {
+		method: 'POST',
+		headers: { 'Content-Type': 'application/json' },
+		body: JSON.stringify({ prompt, aspect_ratio }),
+		signal
+	});
+}
+
+export interface ImageSize {
+	ratio: string;
+	width: number;
+	height: number;
+}
+
+export function getComfyHealth(): Promise<{ status: string; aspect_ratios?: ImageSize[]; enhance?: boolean }> {
 	return fetchJSON('/api/comfy/health');
 }
 

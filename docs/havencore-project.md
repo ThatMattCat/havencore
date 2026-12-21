@@ -32,6 +32,34 @@ For setup use the [Android integration guide](integrations/companion-app.md).
 Android document links assume the [companion repository](https://github.com/ThatMattCat/havencore-companion-app)
 is checked out alongside this repository.
 
+### Image generation
+
+Selene, the dashboard and Android Create share [Qwen-Image 2.1](services/text-to-image/README.md).
+The agent selects the workflow for [mobile jobs](api-reference.md#mobile-image-jobs).
+Existing apps can still send a negative prompt, which has no effect.
+The updated [Create settings](../../havencore-companion-app/docs/mobile-design.md#image-generation-and-vision)
+offer seed and steps. Phone output still requires a separate HTTPS job grant.
+
+**Deployed to the server, phone and tablet, 2026-12-21 UTC.**
+The dashboard and Create offer an editable local [Enhance preview](api-reference.md#image-options-and-prompt-enhancement)
+with Undo. They share [seven ratios](services/text-to-image/README.md#aspect-ratios)
+with chat and voice. Square remains the default. The [Android client](../../havencore-companion-app/docs/wire-protocol.md#image-jobs)
+discovers support before sending a non-square ratio. Existing MCP names
+retain their previous sizes.
+
+- Passed 829 isolated agent tests excluding live memory review. Verified
+  all seven workflow sizes with synthetic jobs. Built the dashboard and
+  checked editing, cancellation, retry, old servers and responsive controls
+  in Chromium. Local vLLM answered three synthetic preview requests in
+  about five seconds each. Nine tool-selection dry runs matched the
+  expected ratios without invoking the image tool.
+- Android debug build and lint passed with 47 warnings. All 363 simulated
+  tests passed on rerun after a speaker timeout. Reviewed the [Android
+  controls](../../havencore-companion-app/docs/mobile-design.md#image-generation-and-vision)
+  with mock HTTPS on phones and a tablet.
+- See [rollout checks](#deployment-and-hardware-evidence) for live image
+  results. Phone interaction and spoken requests remain hardware checks.
+
 ### Kiosk camera audio
 
 Deployed to the agent and tablet, 2026-12-21 UTC. The existing [stream
@@ -44,6 +72,34 @@ loopback HTTPS comparison of synthetic HEVC video and AAC audio. See
 
 ### Deployment and hardware evidence
 
+- **Image ratios and Enhance, 2026-12-21 UTC.** Deployed the MCP tools
+  and then the agent with its dashboard using `agent:enhance-e07d360079e9`.
+  No other services restarted. Verified HTTPS, the served dashboard,
+  seven sizes, square default, legacy tool names and 11 MCP connections.
+  Pairings, grants, assignments, alert rules and layouts stayed unchanged.
+  - Local Enhance preserved quoted lettering in 4.9 s. A synthetic mobile
+    HTTPS job rendered it correctly at 1152 × 864 in 30.4 s. Verified
+    grant enforcement and release. The dashboard returned 1536 × 864 in
+    35.6 s with GPU usage sampled up to 24,097 MiB on the shared card.
+    Qwen drew four balloons for a request for three. A direct MCP call
+    returned 864 × 1536 in 36.7 s. Verified PNGs and workflow metadata,
+    then removed the dashboard and MCP test images from the public mount.
+  - Updated the Android 17 phone and Android 16 tablet in place. Both
+    APK hashes matched the signed debug build. Original install dates,
+    launcher and text and JPEG share targets verified. Neither app was
+    in the foreground. No on-device Create or voice interaction.
+- **Qwen-Image 2.1, 2026-12-21 UTC.** Replaced only the agent and
+  bundled dashboard with `agent:qwen-image-29ce95d76e24`. The existing
+  MCP tool already used Qwen. Verified HTTPS, service health and all
+  11 MCP connections. Synthetic requests via the mobile and dashboard
+  APIs returned 1024 × 1024 PNGs with Qwen-Image 2.1 BF16, seed zero
+  and 25 steps in their metadata. Verified mobile grant enforcement
+  and release. Removed the test image from the dashboard mount.
+  - Passed 790 isolated tests in the release image, excluding live
+    memory review. Chromium verified the dashboard with mock jobs.
+    Android debug build and lint passed with 47 warnings and no errors.
+    All 360 simulated tests passed with three workers after unrelated
+    speaker and visitor timeouts. No device installation or phone test.
 - **Camera sound, 2026-12-21 UTC.** Replaced only the agent with
   `agent:camera-aac-fef33656f74b` and updated the Android 16 tablet
   in place. Verified service health, HTTPS and paired route protection.

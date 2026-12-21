@@ -1,14 +1,22 @@
-"""Synthetic companion jobs. No GPU, database or running agent required."""
+"""Synthetic image jobs. No GPU, database or running agent required."""
 import asyncio
+import json
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import MagicMock
+from unittest.mock import AsyncMock, MagicMock
 
 import httpx
 import pytest
 from fastapi import FastAPI
 
-from selene_agent.api import comfy, image_jobs
+from selene_agent.api import comfy, image_enhance, image_jobs
+from selene_agent.modules.mcp_general_tools.comfyui_tools import ComfyUIClient
+
+
+RATIOS = {
+    "1:1": (1024, 1024), "4:3": (1152, 864), "3:4": (864, 1152),
+    "3:2": (1248, 832), "2:3": (832, 1248), "16:9": (1536, 864), "9:16": (864, 1536),
+}
 
 
 @pytest.fixture
@@ -26,9 +34,8 @@ async def client(monkeypatch):
             await gate.wait()
         if params["prompt"] == "fail":
             raise ValueError("private provider details")
-        assert params["workflow_name"] == "default"
-        assert params["9"]["filename_prefix"].startswith("mobile_")
-        assert params["seed"] == 0 and params["3"]["steps"] == 20
+        assert params["filename_prefix"].startswith("mobile_")
+        assert params["seed"] == 0 and params["steps"] == 20
         directory = fake.config.output_dir
         assert "outputs" not in directory.parts
         images = []
@@ -114,19 +121,92 @@ async def test_health_negotiates_job_grants(client, monkeypatch):
     monkeypatch.setattr(comfy.aiohttp, "ClientSession", session)
     for scheme in ["http", "https"]:
         result = await client.get(f"{scheme}://test/api/comfy/health")
-        assert result.json() == {"status": "healthy", "job_grants": scheme == "https"}
+        assert result.json() == {
+            "status": "healthy", "job_grants": scheme == "https", "enhance": False,
+            "aspect_ratios": [{"ratio": k, "width": w, "height": h} for k, (w, h) in RATIOS.items()],
+        }
 
 
-async def test_default_workflow_writes_only_to_job_directory(monkeypatch):
-    from selene_agent.modules.mcp_general_tools.comfyui_tools import ComfyUIClient
+def check_qwen(workflow, *, steps=25, size=(1024, 1024)):
+    nodes = {node["class_type"]: node["inputs"] for node in workflow.values()}
+    assert nodes["UNETLoader"]["unet_name"] == "qwen_image_2.1_bf16.safetensors"
+    assert nodes["TextEncodeQwenImage21"]["prompt"] == "day"
+    assert nodes["TextEncodeQwenImage21"]["negative_prompt"] == ""
+    assert nodes["KSampler"]["steps"] == steps
+    assert nodes["KSampler"]["cfg"] == 1
+    assert "steps" not in nodes["VAELoader"]
+    latent = nodes["EmptyLatentImage"]
+    assert (latent["width"], latent["height"]) == size
+    return nodes
 
-    async def queue(self, workflow):
-        assert workflow["3"]["inputs"]["steps"] == 20
-        assert workflow["3"]["inputs"]["seed"] == 0
-        assert workflow["6"]["inputs"]["text"] == "day"
-        assert workflow["7"]["inputs"]["text"] == "haze"
-        assert workflow["9"]["inputs"]["filename_prefix"] == "mobile_example"
-        return "local"
+
+@pytest.fixture
+def generate_graph(monkeypatch):
+    generate = AsyncMock(return_value={"prompt_id": "local", "images": [{"filename": "test.png"}]})
+    monkeypatch.setattr(ComfyUIClient, "generate", generate)
+    return generate
+
+
+@pytest.mark.parametrize("options", [
+    *({"aspect_ratio": ratio} for ratio in RATIOS),
+    {}, {"workflow": None}, {"workflow": "default", "negative_prompt": "haze", "steps": 20, "seed": 0},
+    {"workflow": "qwen_image_2.1", "steps": 30, "seed": 123},
+])
+async def test_dashboard_uses_qwen(client, generate_graph, options):
+    response = await client.post("/api/comfy/generate", json={"prompt": "day", **options})
+    job_id = response.json()["job_id"]
+    try:
+        async with asyncio.timeout(5):
+            while comfy._jobs[job_id]["status"] == "pending":
+                await asyncio.sleep(0.01)
+        status = (await client.get("/api/comfy/status/" + job_id)).json()
+        assert status["status"] == "done"
+        assert status["images"][0]["url"] == "/outputs/test.png"
+        nodes = check_qwen(generate_graph.await_args.args[0], steps=options.get("steps", 25),
+                           size=RATIOS[options.get("aspect_ratio", "1:1")])
+        if "seed" in options:
+            assert nodes["KSampler"]["seed"] == options["seed"]
+        assert nodes["SaveImage"]["filename_prefix"] == "selene"
+    finally:
+        comfy._jobs.pop(job_id)
+
+
+async def test_dashboard_rejects_unknown_workflow(client, generate_graph):
+    response = await client.post("/api/comfy/generate", json={"prompt": "day", "workflow": "other"})
+    assert response.status_code == 422
+    generate_graph.assert_not_awaited()
+
+
+@pytest.mark.parametrize("ratio, size", [
+    *RATIOS.items(), (None, (1024, 1024)), ("square", (1024, 1024)), ("landscape", (1216, 832)),
+    ("portrait", (832, 1216)), ("wide", (1344, 768)), ("tall", (768, 1344)),
+])
+async def test_chat_uses_qwen_and_preserves_aspect_ratio(generate_graph, ratio, size):
+    from selene_agent.modules.mcp_general_tools.mcp_server import GeneralToolsServer
+
+    result = await GeneralToolsServer().mcp.call_tool("generate_image", {"prompt": "day", "aspect_ratio": ratio})
+    assert not result.is_error
+    check_qwen(generate_graph.await_args.args[0], size=size)
+
+
+async def test_chat_defaults_to_square(generate_graph):
+    from selene_agent.modules.mcp_general_tools.mcp_server import GeneralToolsServer
+
+    result = await GeneralToolsServer().mcp.call_tool("generate_image", {"prompt": "day"})
+    assert not result.is_error
+    check_qwen(generate_graph.await_args.args[0])
+
+
+async def test_default_workflow_alias_is_qwen():
+    async with ComfyUIClient() as client:
+        assert await client.load_workflow("default") == await client.load_workflow("qwen_image_2.1")
+
+
+@pytest.mark.parametrize("options", [
+    *({"aspect_ratio": ratio} for ratio in RATIOS), {}, {"seed": 0, "steps": 20, "negative_prompt": "haze"},
+])
+async def test_mobile_qwen_writes_only_to_job_directory(monkeypatch, options):
+    queue = AsyncMock(return_value="local")
 
     async def completed(self, prompt_id):
         return {"outputs": {"9": {"images": [{"filename": "result.png"}]}}}
@@ -140,9 +220,116 @@ async def test_default_workflow_writes_only_to_job_directory(monkeypatch):
     job = image_jobs.Job(b"test")
     image_jobs._jobs["example"] = job
     try:
-        await image_jobs._generate("example", job, image_jobs.Prompt(**PROMPT, negative_prompt="haze"))
+        await image_jobs._generate("example", job, image_jobs.Prompt(prompt="day", **options))
         assert job.status == "done"
+        nodes = check_qwen(queue.await_args.args[0], steps=options.get("steps", 25),
+                          size=RATIOS[options.get("aspect_ratio", "1:1")])
+        if "seed" in options:
+            assert nodes["KSampler"]["seed"] == options["seed"]
+        assert nodes["SaveImage"]["filename_prefix"] == "mobile_example"
         assert job.files == [Path(job.directory.name) / "result.png"]
         assert job.files[0].read_bytes() == b"synthetic"
     finally:
         image_jobs._drop("example")
+
+
+async def test_reject_bad_ratios_before_queueing(client, generate_graph):
+    from mcp.server.mcpserver.exceptions import ToolError
+    from selene_agent.modules.mcp_general_tools.mcp_server import GeneralToolsServer
+
+    args = {"prompt": "test", "aspect_ratio": "100:1"}
+    for path in [JOBS, "/api/comfy/generate", "/api/comfy/enhance"]:
+        assert (await client.post(path, json=args)).status_code == 422
+    with pytest.raises(ToolError, match="aspect_ratio"):
+        await GeneralToolsServer().mcp.call_tool("generate_image", args)
+    generate_graph.assert_not_awaited()
+
+
+@pytest.fixture
+def local_model(client, monkeypatch):
+    # The switchable provider is intentionally unusable.
+    app = client._transport.app
+    app.state.provider = object()
+    app.state.model_name = "local-test"
+    monkeypatch.setattr(image_enhance.config, "LLM_API_BASE", "http://vllm:8000/v1")
+    session = MagicMock()
+    monkeypatch.setattr(image_enhance.aiohttp, "ClientSession", session)
+    post = session.return_value.__aenter__.return_value.post = MagicMock()
+    response = post.return_value.__aenter__.return_value
+    response.status = 200
+    response.json = AsyncMock()
+    return post, response
+
+
+ENHANCE = "/api/comfy/enhance"
+
+
+async def test_enhance_local_preview_only(client, local_model, generate_graph):
+    post, response = local_model
+    brief = {"prompt": 'Poster “夜  7!” and "A&B" twice "A&B"', "aspect_ratio": "9:16"}
+    suggestion = 'A vertical poster reads “夜  7!” above "A&B" and "A&B" in blue.'
+    response.json.return_value = {"choices": [{
+        "finish_reason": "stop", "message": {"content": json.dumps({"prompt": suggestion}), "reasoning": "hidden"}
+    }]}
+    reply = await client.post(ENHANCE, json=brief)
+    assert reply.status_code == 200
+    assert reply.json() == {"prompt": 'A vertical poster reads "夜  7!" above "A&B" and "A&B" in blue.'}
+    assert reply.headers["cache-control"] == "no-store"
+    post.assert_called_once()
+    assert post.call_args.args == ("http://vllm:8000/v1/chat/completions",)
+    assert post.call_args.kwargs["allow_redirects"] is False
+    body = post.call_args.kwargs["json"]
+    assert body["model"] == "local-test" and "tools" not in body
+    assert [m["role"] for m in body["messages"]] == ["system", "user"]
+    assert json.loads(body["messages"][1]["content"]) == brief
+    generate_graph.assert_not_awaited()
+
+
+def test_quotes_preserve_apostrophes():
+    assert image_enhance._quotes("A fox's sign: 'Winter's Rest', ‘Pine’s’, 「夜」") == [
+        "Winter's Rest", "Pine’s", "夜",
+    ]
+
+
+async def test_enhance_defaults_to_square_and_advertises_support(client, local_model):
+    post, response = local_model
+    session = image_enhance.aiohttp.ClientSession.return_value.__aenter__.return_value
+    session.get = MagicMock()
+    session.get.return_value.__aenter__.return_value.status = 200
+    assert (await client.get("/api/comfy/health")).json()["enhance"] is True
+    response.json.return_value = {"choices": [{
+        "finish_reason": "stop", "message": {"content": '{"prompt":"A square watercolor."}'},
+    }]}
+    assert (await client.post(ENHANCE, json={"prompt": "Watercolor"})).status_code == 200
+    assert json.loads(post.call_args.kwargs["json"]["messages"][1]["content"])["aspect_ratio"] == "1:1"
+
+
+@pytest.mark.parametrize("bad", [
+    'No lettering', 'Sign "夜 7!"', 'Sign "夜  7!" and "extra"', 'Sign "夜  7!" "夜  7!"',
+    "   ", "x" * 4001, None,
+])
+async def test_enhance_rejects_invalid_or_changed_text(client, local_model, bad):
+    _, response = local_model
+    response.json.return_value = {"choices": [{
+        "finish_reason": "stop", "message": {"content": json.dumps({"prompt": bad})},
+    }]}
+    reply = await client.post(ENHANCE, json={"prompt": 'Sign "夜  7!"'})
+    assert reply.status_code == 502 and "夜" not in reply.text
+
+
+async def test_enhance_errors_and_local_only(client, local_model, monkeypatch):
+    post, response = local_model
+    for bad in [{"prompt": " "}, {"prompt": "x" * 4001}, {"prompt": "day", "tools": []}]:
+        assert (await client.post(ENHANCE, json=bad)).status_code == 422
+    post.assert_not_called()
+    for payload in [{}, {"choices": [{"finish_reason": "length"}]},
+                    {"choices": [{"finish_reason": "stop", "message": {"content": "private"}}]}]:
+        response.json.return_value = payload
+        result = await client.post(ENHANCE, json={"prompt": "private"})
+        assert result.status_code == 502 and "private" not in result.text
+    response.json.side_effect = asyncio.TimeoutError("private")
+    assert (await client.post(ENHANCE, json={"prompt": "day"})).status_code == 502
+    post.reset_mock()
+    monkeypatch.setattr(image_enhance.config, "LLM_API_BASE", "https://external.invalid/v1")
+    assert (await client.post(ENHANCE, json={"prompt": "day"})).status_code == 503
+    post.assert_not_called()

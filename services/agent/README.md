@@ -93,7 +93,8 @@ JSON endpoints consumed by the dashboard frontend. Can also be called directly.
 | `GET` | `/api/vision/health` | Vision service health proxy |
 | `POST` | `/api/comfy/generate` | Dashboard generation returns `job_id` and `status` |
 | `GET` | `/api/comfy/status/{job_id}` | Dashboard status, elapsed time, images and error |
-| `GET` | `/api/comfy/health` | Healthy responses advertise `job_grants` over HTTPS |
+| `GET` | `/api/comfy/health` | Advertises aspect ratios, local enhancement support and HTTPS job grants |
+| `POST` | `/api/comfy/enhance` | [Preview a prompt](../../docs/api-reference.md#image-options-and-prompt-enhancement) with the local LLM |
 | `POST` | `/api/comfy/jobs` | Start a [mobile job](../../docs/api-reference.md#mobile-image-jobs) and receive its access token |
 
 ### WebSocket Endpoints
