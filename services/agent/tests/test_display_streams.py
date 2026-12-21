@@ -343,6 +343,27 @@ async def test_snapshot_only_and_invalid_source(client, cameras):
     assert not streams._streams and not cameras.fetched
 
 
+@pytest.mark.parametrize("video", ["avc1.4d401f", "hvc1.1.6.L150"])
+async def test_muxed_aac_uses_the_same_paired_stream_and_must_match_init(client, cameras, video):
+    uid, auth, _, body = await publish(client, GATE)
+    _, other = await display(client)
+    base = await open_player(client, auth, body)
+    codecs = video + ",mp4a.40.2"
+    cameras.resources[hls.MASTER] = hls.PLAYLIST_TYPE, MASTER.replace("avc1.4d401f", codecs).encode()
+    master, _, init, _, segment = await paths(client, auth, base)
+    assert codecs in (await client.get(base + master, headers=auth)).text
+    for invalid in (INIT, INIT + b"sounOpus", INIT.replace(b"vide", b"soun") + b"mp4a"):
+        cameras.resources["init.mp4"] = "video/mp4", invalid
+        assert (await client.get(base + init, headers=auth)).status_code == 502
+    muxed = INIT + b"sounmp4a"
+    cameras.resources["init.mp4"] = "video/mp4", muxed
+    assert (await client.get(base + init, headers=auth)).content == muxed
+    assert (await client.get(base + segment, headers=auth)).content == VIDEO
+    assert (await client.get(base + init, headers=other)).status_code == 403
+    assert await registry.revoke(uid)
+    assert (await client.get(base + segment, headers=auth)).status_code == 401
+
+
 async def test_no_redirects_wrong_types_or_upstream_errors(client, cameras):
     _, auth, _, body = await publish(client, GATE)
     base = await open_player(client, auth, body)
@@ -353,6 +374,7 @@ async def test_no_redirects_wrong_types_or_upstream_errors(client, cameras):
         (media, hls.MEDIA, (hls.PLAYLIST_TYPE, PLAYLIST.replace("gate.key", "https://private").encode())),
         (init, "init.mp4", ("text/html", b"private")),
         (init, "init.mp4", ("video/mp4", INIT + b"soun")),
+        (init, "init.mp4", ("video/mp4", INIT + b"sounmp4a")),
         (init, "init.mp4", ("video/mp4", MASTER.encode())),
         (key, "gate.key", ("application/octet-stream", b"short")),
         (key, "gate.key", ("application/octet-stream", b"long" * 5)),
@@ -370,7 +392,10 @@ async def test_no_redirects_wrong_types_or_upstream_errors(client, cameras):
 
 @pytest.mark.parametrize("path, bad", [
     (hls.MASTER, MASTER.replace("playlist.m3u8", "//private/stream.m3u8")),
-    (hls.MASTER, MASTER.replace("avc1.4d401f", "avc1.4d401f,mp4a.40.2")),
+    (hls.MASTER, MASTER.replace("avc1.4d401f", "mp4a.40.2")),
+    (hls.MASTER, MASTER.replace("avc1.4d401f", "avc1.4d401f,opus")),
+    (hls.MASTER, MASTER.replace("avc1.4d401f", "avc1.4d401f,mp4a.40.2,mp4a.40.2")),
+    (hls.MASTER, MASTER.replace('4d401f"', '4d401f,mp4a.40.2",AUDIO="other"')),
     (hls.MASTER, MASTER + '#EXT-X-MEDIA:TYPE=AUDIO,URI="private"'),
     (hls.MEDIA, PLAYLIST.replace("init.mp4", "../init.mp4")),
     (hls.MEDIA, PLAYLIST.replace("gate.key", "%2fprivate.key")),

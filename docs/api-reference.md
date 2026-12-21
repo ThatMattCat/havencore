@@ -649,7 +649,7 @@ Keep credentials, playback paths and payloads out of logs.
 | `GET /receivers`, `POST /receivers/receive`, `POST /receivers/{play_id}/fetch`, `POST /receivers/{play_id}`, `GET /receivers/{play_id}`, `POST /receivers/{play_id}/stop` | [Android audio, receiver heartbeat and room context](companion-pairing.md#android-receivers-and-room-requests-hc-21) |
 | `GET /display/{assignment}/alerts`, `POST /display/{assignment}/alerts/{event_id}/dismiss`, `GET /display/{assignment}/alerts/{event_id}/frame` | [Room alerts and event-bound camera previews](companion-pairing.md#household-alerts-hc-24) |
 | `POST /display/catalog` with `cameras_only:true`, `POST /display/cameras/select` | [Stage one live camera](companion-pairing.md#live-kiosk-cameras-hc-35) with the display editor before publishing |
-| `POST /display/streams`, `GET /display/streams/{stream_id}/{resource}`, `DELETE /display/streams/{stream_id}` | [Video-only HLS](companion-pairing.md#live-kiosk-cameras-hc-35) for one published camera. Require the display bearer for every playlist, initialization file, segment and key. |
+| `POST /display/streams`, `GET /display/streams/{stream_id}/{resource}`, `DELETE /display/streams/{stream_id}` | [HLS video with optional multiplexed AAC-LC](companion-pairing.md#live-kiosk-cameras-hc-35) for one published camera. Require the display bearer for every playlist, initialization file, segment and key. |
 | `POST /display/report`, `GET /displays`, `POST /displays/{target}` | [Local consent, owner phone reports and appearance edits](companion-pairing.md#remote-display-management-hc-25). A 202 means queued. Verify the next report. |
 
 ### Mobile image jobs

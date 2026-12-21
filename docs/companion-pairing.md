@@ -967,8 +967,10 @@ Never replay a failed POST. See `tests/test_display_requests.py`.
 
 ## Live kiosk cameras (HC-35)
 
-Everyone near a shared tablet can see a live view. Choose a low-resolution,
-video-only source appropriate for that room. Follow the [Android setup
+Everyone near a shared tablet can see a live view. Anyone at the tablet
+can unmute a camera that has audio. Choose a low-resolution source
+appropriate for that room. Use a video-only source if sound must stay
+private. Follow the [Android setup
 steps](../../havencore-companion-app/README.md#live-camera-tiles) to publish
 each tile, then enable its local switch under **Live views on this tablet**.
 Keep the existing [doorbell and security frames](#household-alerts-hc-24)
@@ -1008,18 +1010,21 @@ local consent and visibility. The agent checks the assignment, revision,
 published grant and HA source on playback, then rechecks access before
 returning media. Stopping releases the session and rejects pending
 responses. The agent keeps only temporary resource mappings in memory
-for up to five minutes. A restart ends playback. No recording, audio
-output, recognition or Selene access is provided.
+for up to five minutes. A restart ends playback. The tablet starts every
+session muted, including renewals. The speaker button controls local
+playback only. There is no recording, talkback, recognition or Selene access.
 
 Use [Home Assistant Stream](https://www.home-assistant.io/integrations/stream/)
 with the agent's configured HA endpoint. The agent checks
 [capabilities and requests HLS](https://github.com/home-assistant/core/blob/dev/homeassistant/components/camera/__init__.py)
 over the HA WebSocket. It accepts [HA's single-rendition fMP4 playlists](https://github.com/home-assistant/core/blob/dev/homeassistant/components/stream/hls.py)
-with AVC or HEVC video only. It serves complete segments, omits low-latency
-parts and proxies local AES-128 key references where present. It rejects
-redirects, external references, unknown playlist formats and audio
-renditions. Snapshot-only and WebRTC-only sources cannot start HLS.
-Check that a compatible video-only substream is enabled before retrying.
+with AVC or HEVC video and optional AAC-LC (`mp4a.40.2`) in the same
+fragments. The stream permission covers both tracks. Audio arrives at the
+tablet even when muted. The agent serves complete segments, omits
+low-latency parts and proxies local AES-128 key references. It rejects
+redirects, external references, unknown playlist formats, audio-only
+streams and separate audio renditions. Snapshot-only and WebRTC-only
+sources cannot start HLS. Check the camera's stream format before retrying.
 Keep HA and its logs private. The paired API returns only local resource IDs.
 
 Run `tests/test_display_streams.py` with the [agent checks](development.md#companion-development).

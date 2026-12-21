@@ -105,7 +105,7 @@ class _Stream:
                 or device.dashboard_revision != self.request.revision):
             displays._deny(409)
 
-    def playlist(self, path, data):
+    def playlist(self, resource: hls.Resource, data: bytes):
         # Commit references only after validating the entire document.
         # Reuse IDs across sliding windows so the player can track segments.
         by_path = {v: k for k, v in self.paths.items()}
@@ -118,7 +118,7 @@ class _Stream:
             refs[local] = target
             return local
 
-        result = hls.rewrite(path, data, reference)
+        result = hls.rewrite(resource.path, data, reference, aac=resource.aac)
         if len(refs) > 126:
             raise ValueError()
         for local, target in refs.items():
@@ -216,7 +216,7 @@ async def fetch(device: Device, credential: str, stream_id: UUID, resource: str)
         if _streams.get(stream_id) is not stream:
             displays._deny(410)
         if mime == hls.PLAYLIST_TYPE:
-            data = stream.playlist(target.path, data)
+            data = stream.playlist(target, data)
         return Response(content=data, media_type=mime, headers=_NO_STORE)
     except (aiohttp.ClientError, TimeoutError, ValueError):
         raise rooms._failure() from None

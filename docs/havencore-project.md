@@ -32,8 +32,25 @@ For setup use the [Android integration guide](integrations/companion-app.md).
 Android document links assume the [companion repository](https://github.com/ThatMattCat/havencore-companion-app)
 is checked out alongside this repository.
 
+### Kiosk camera audio
+
+Deployed to the agent and tablet, 2026-12-21 UTC. The existing [stream
+grant](companion-pairing.md#live-kiosk-cameras-hc-35) includes optional
+AAC-LC alongside AVC or HEVC. [Camera tiles](../../havencore-companion-app/docs/kiosk-design.md#live-camera-tiles)
+start muted on every session. Anyone at the tablet can unmute one view.
+Verified 782 isolated agent tests (live memory review excluded) and a
+loopback HTTPS comparison of synthetic HEVC video and AAC audio. See
+[Android checks](../../havencore-companion-app/docs/companion-roadmap.md#implementation-handoff).
+
 ### Deployment and hardware evidence
 
+- **Camera sound, 2026-12-21 UTC.** Replaced only the agent with
+  `agent:camera-aac-fef33656f74b` and updated the Android 16 tablet
+  in place. Verified service health, HTTPS and paired route protection.
+  Pairings, grants, assignments, alert rules and dashboard layouts
+  matched across the agent restart. The tablet's HEVC decoder rejected
+  the 7680 × 2160 feed. The owner confirmed playback on the lower-resolution
+  stream. Speaker output, audio focus and muted renewal remain hardware checks.
 - **HC-38 and dashboard permissions, 2026-12-21 UTC.** Deployed only
   the agent and bundled dashboard from `bbd10d1` as
   `agent:hc38-permissions-bbd10d1`. The image uses packaged source and
