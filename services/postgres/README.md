@@ -1,6 +1,6 @@
 # postgres
 
-Stores conversation history, per-turn metrics, and autonomy run logs.
+Stores conversation history, per-turn metrics, automation schedules and logs, device grants and private reminder outcomes.
 
 | | |
 |---|---|
@@ -25,7 +25,11 @@ Initialized from [`init.sql`](./init.sql) on first boot. Tables:
   `POST /api/conversations/{session_id}/resume`
 - `turn_metrics` — one row per agent turn, fed by the orchestrator's
   `METRIC` event; powers the `/metrics` dashboard page
-- autonomy audit tables (runs, decisions, confirmations)
+- face profiles, images, detections and camera records
+
+The agent initializes additional tables at startup for schedules, runs,
+push registration and [companion state](../../docs/services/postgres/README.md#companion-state).
+Protect backups containing device permissions, endpoints or private tasks.
 
 ## Key env
 

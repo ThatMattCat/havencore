@@ -6,6 +6,13 @@
 - **L3 Consolidated** — summarized clusters of L2 entries with `source_ids` back-links (`tier='L3'`).
 - **L4 Persistent context** — small high-importance set, approved by user, injected into every system prompt (`tier='L4'`).
 
+## Phone access
+
+[Paired memory grants](../../../../companion-pairing.md#memory-access-hc-14)
+separate household search and source inspection from reviewed changes.
+Keep administrative phase changes and manual consolidation on the
+trusted dashboard. Shared displays have no personal memory grant.
+
 ## Nightly job
 Runs at `AUTONOMY_MEMORY_REVIEW_CRON` (default `0 3 * * *`). Handler: `selene_agent.autonomy.handlers.memory_review`. Pipeline:
 

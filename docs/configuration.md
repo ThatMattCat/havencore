@@ -35,12 +35,11 @@ AGENT_CORS_ORIGINS=""
 
 #### Browser origin allowlist (`AGENT_CORS_ORIGINS`)
 
-`/api/*`, `/ws/*` and `/v1/*` are unauthenticated, so the browser's origin
-checks are the only thing stopping a web page a household member happens to
-open from calling `POST /api/chat` and driving the full tool-calling loop
-(lights, locks, Signal messages) — and reading the reply. The agent therefore
-enforces an origin allowlist in two places, because they are separate
-mechanisms:
+Legacy chat, dashboard and voice routes rely on a trusted network.
+Browser origin checks limit cross-site access. They cannot authenticate a
+native client. [Paired Android routes](api-reference.md#paired-companion-api)
+and [mobile image jobs](api-reference.md#mobile-image-jobs) have their own
+HTTPS and credential rules. Browser checks apply in two places.
 
 - **HTTP** — `CORSMiddleware` with explicit origins, methods and headers, and
   `allow_credentials=false` (nothing here is cookie-authenticated).
@@ -54,7 +53,7 @@ Leave `AGENT_CORS_ORIGINS` empty and the default set is derived from
 | Origin | Why |
 |---|---|
 | `http://<HOST_IP_ADDRESS>:6002` | agent's published port (dashboard, `/api/*`, `/ws/*`, `/v1/*`) |
-| `http://<HOST_IP_ADDRESS>` | nginx on `:80`, which reverse-proxies `/`, `/api/`, `/ws/` and `/v1/...` to `agent:6002` |
+| `http://<HOST_IP_ADDRESS>` | nginx on `:80` for legacy dashboard and voice clients |
 | `http://localhost:6002`, `http://localhost` | browsing from the Docker host itself |
 | `http://127.0.0.1:6002`, `http://127.0.0.1` | same, by IP |
 
@@ -79,11 +78,10 @@ AGENT_CORS_ORIGINS="http://havencore.lan,https://havencore.example.com"
 `AGENT_CORS_ORIGINS="*"` restores the old allow-everything behavior. Don't —
 it re-opens the drive-by vector described above.
 
-**Non-browser clients are unaffected.** A handshake or request with **no**
-`Origin` header is always allowed: browsers always send `Origin`, while the
-ESP32 satellite firmware, the Android companion app and CLI tools
-(`websocat`, `curl`, python scripts) never do. No client-side configuration
-changes when this allowlist changes.
+Native clients such as the Android app can omit `Origin` on a chat
+connection. Individual endpoints still check authorization. For example,
+the [dashboard reminder action](companion-pairing.md#done-and-snooze-hc-05)
+requires an accepted origin. The phone uses the paired HTTPS action.
 
 #### Agent Configuration
 ```bash
@@ -482,6 +480,23 @@ CONVERSATION_CONTEXT_LIMIT_TOKENS=0
 # Cap on tool-result text before it's summarized back to the LLM
 TOOL_RESULT_MAX_CHARS=8000
 ```
+
+#### Android pairing and playback
+
+Use the [HTTPS gateway](companion-pairing.md#https-prerequisite) for both
+Companion and Kiosk. Compose sets `FORWARDED_ALLOW_IPS` on the agent to
+nginx's fixed address on the private `api_proxy` network. If its subnet
+conflicts with a local network, change the subnet, both service addresses
+and the trusted proxy address together. Recreate the affected containers.
+
+| Agent setting | Default | When to set it |
+|---|---|---|
+| `REMINDER_NTFY_ORIGIN` | Empty | Exact trusted ntfy origin, including any port, for content-free [private reminder hints](companion-pairing.md#private-reminders-hc-04). The topic must accept an unauthenticated POST. Without hints, open the app with push enabled for pickup. |
+| `SPEAKER_AUDIO_ORIGIN` | Empty | HTTPS origin accessible to [direct HA speakers](companion-pairing.md#speaker-playback-hc-13). Android receivers use the paired gateway independently. |
+
+Recreate the agent after editing `.env`. Issue invitations and grant access
+with [Permissions](companion-pairing.md#dashboard-permissions) or [local commands](companion-pairing.md#owner-commands). Keep
+invitation codes and device credentials out of configuration files.
 
 #### Companion-app camera tools
 

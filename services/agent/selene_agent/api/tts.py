@@ -328,7 +328,8 @@ async def voices():
     except Exception as e:
         logger.warning(f"TTS /v1/voices unreachable, using fallback list: {e}")
 
-    if not native_ids:
+    fallback = not native_ids
+    if fallback:
         native_ids = [fallback_default]
 
     # Runtime override wins over the engine's reported default. Falls back
@@ -355,6 +356,17 @@ async def voices():
     aliases = [{"id": v, "label": f"{v} (OpenAI alias → {default_voice})"} for v in alias_ids]
     return {
         "voices": native + aliases,
+        # A successful proxy response can still contain a synthetic list.
+        # Keep the legacy request formats for the dashboard. Neither engine
+        # encodes MP3/AAC directly, and raw PCM needs out-of-band framing.
+        "fallback": fallback,
+        "capabilities": {
+            "provider": label,
+            "speed": config.TTS_PROVIDER == "kokoro",
+            "streaming": config.TTS_PROVIDER == "chatterbox",
+            "cloning": config.TTS_PROVIDER == "chatterbox",
+            "preview_formats": ["wav", "flac", "opus"],
+        },
         "formats": formats,
         "default": default_voice,
         "default_override": override,

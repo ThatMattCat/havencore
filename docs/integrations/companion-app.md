@@ -1,13 +1,44 @@
-# Companion App (Android push notifications)
+# Android Companion and Kiosk
 
-How HavenCore wakes the user's phone with autonomy briefings, anomaly
-alerts, reminders, and ad-hoc agent messages — without keeping a
-WebSocket open. The phone runs the
-[`havencore-companion-app`](https://github.com/ThatMattCat/havencore-companion-app),
-which uses [UnifiedPush](https://unifiedpush.org/) with the user's
-chosen distributor (typically the [ntfy](https://ntfy.sh/) Android
-app). This page documents the agent-side protocol; the companion app's
-own README covers its UI and Settings surface.
+Use the [Android README](https://github.com/ThatMattCat/havencore-companion-app)
+for installation and app settings. The same APK supports two roles.
+Wireless debugging pairs a device for installation only.
+
+## Connect a device
+
+1. Set up the [HTTPS gateway](../companion-pairing.md#https-prerequisite)
+   and use a trusted network. Chat, history, general push and the
+   dashboard still rely on network access. Pairing protects specific
+   [device routes](../api-reference.md#paired-companion-api).
+2. For a **personal phone**, save the server URL and test the connection.
+   Home combines Today, recent conversations and service status.
+   Share text or a photo into a draft, or use Create for speech,
+   transcription, [image jobs](../api-reference.md#mobile-image-jobs)
+   and vision. Review media before sending.
+3. For private reminders and owner controls, [invite the phone](../companion-pairing.md#choose-a-role).
+   Add only the required grants for rooms, memory, decisions, cameras,
+   people and metrics. A pending decision still needs explicit review.
+4. For a **shared tablet**, [set up Kiosk](../companion-pairing.md#shared-display-access-hc-19)
+   with a fresh invitation and local PIN. For an existing tablet, [keep
+   the assignment](../companion-pairing.md#kiosk-upgrade-and-recovery).
+   Set any new alert rules before publishing. Unlock the [tablet editor](../companion-pairing.md#kiosk-editor-hc-27)
+   with the local PIN to choose readings, controls and individual [live views](../companion-pairing.md#live-kiosk-cameras-hc-35).
+   Personal wall mode can open History. Kiosk keeps personal
+   chat closed and supports local voice, captions and an optional moon.
+   Enable alerts, previews and remote screen management individually.
+5. For audio, choose [one HA speaker](../companion-pairing.md#speaker-playback-hc-13)
+   or [opted-in Android receivers](../companion-pairing.md#android-receivers-and-room-requests-hc-21).
+   Review each destination before sending household audio.
+
+## Choose a notification path
+
+| Purpose | How it works |
+|---|---|
+| General notifications | UnifiedPush registration below delivers the message body to every registered endpoint. Use household-safe content. |
+| [Private reminders](../companion-pairing.md#private-reminders-hc-04) | One paired phone receives a content-free hint and fetches the task over HTTPS. Acknowledging delivery leaves the task open for Done or Snooze. There is no broadcast fallback. |
+| [Kiosk alerts](../companion-pairing.md#household-alerts-hc-24) | A foreground display checks for recent events from assigned HA automations. Alert previews are limited to approved events. Live tiles require their own grants. |
+
+The remaining push instructions cover general fan-out.
 
 ## Why UnifiedPush + ntfy
 
@@ -20,8 +51,8 @@ own README covers its UI and Settings surface.
 - **Survives Doze and app-killed states.** The distributor holds the
   long-lived socket as a foreground service; when a payload arrives,
   Android wakes the companion app via broadcast. The companion app
-  itself has no foreground service.
-- **No agent-side ntfy URL config.** The endpoint URL the distributor
+  needs no foreground service for general push.
+- **General push uses the registered URL.** The endpoint URL the distributor
   returns is fully self-contained — the agent stores it verbatim and
   POSTs to it directly. Deployments are free to point different
   devices at different ntfy servers; the agent just iterates the
@@ -49,7 +80,7 @@ phone Settings → "Enable notifications"
 
 ## Wire format
 
-Each autonomy fire produces one JSON envelope, POSTed once per
+Each general ntfy delivery produces one JSON envelope, POSTed once per
 registered endpoint. UnifiedPush hard-caps payload at 4096 bytes;
 `NtfyNotifier` truncates `body` to 3000 chars defensively before
 serializing.
@@ -80,7 +111,7 @@ empty for self-hosted ntfy with no auth.
 
 ## Agent endpoints
 
-LAN-only, unauthenticated (consistent with the rest of `/api/*`).
+Keep general registration on the trusted LAN. It has no pairing check.
 Backed by the `push_devices` Postgres table (`device_id` UUID primary
 key, `device_label`, `endpoint`, `platform`, `registered_at`,
 `last_seen_at`).
@@ -163,9 +194,8 @@ README. Agent-side setup is minimal:
 2. **(Optional) Set `NTFY_PUBLISH_TOKEN` in `.env`** if you've
    configured your ntfy server to require bearer auth on publish.
    Skip if your ntfy is no-auth (the default for the shipped service).
-3. **Restart the agent stack** if you changed `NTFY_PUBLISH_TOKEN`
-   (env vars are read at container start; volume-mounted code reloads
-   on `docker compose restart agent`).
+3. **Recreate the agent** with `docker compose up -d --force-recreate agent`
+   after changing `NTFY_PUBLISH_TOKEN` in `.env`.
 4. **Install ntfy on the phone** (F-Droid, Play Store, or
    `https://ntfy.sh/app`), open ntfy → ⋮ → **Settings** → **Default
    server** → enter `http://<HOST_IP_ADDRESS>:8585` (plain http; the
@@ -181,7 +211,8 @@ README. Agent-side setup is minimal:
    ```
    [push] registered device=<uuid> label='<phone>' endpoint=http://<HOST_IP_ADDRESS>:8585/UPxxxx
    ```
-6. **Verify with a manual fanout** (no autonomy fire required):
+6. **Optional broadcast test.** This sends a real notification to every
+   registered endpoint. Use only on a test installation with intended recipients.
    ```bash
    docker compose exec -T agent python -c "
    import asyncio
@@ -195,30 +226,26 @@ README. Agent-side setup is minimal:
    asyncio.run(main())
    "
    ```
-   Phone notification should appear within ~1 s.
+   Check receipt on each test device. This does not test private pickup.
 
 ## Verification
 
 | Question | Where to look |
 |----------|---------------|
-| Is the phone registered? | `curl http://localhost:6002/api/push/register` — your `device_id` should be in `devices[]`. |
+| Is the phone registered? | Inspect `GET /api/push/register` locally for the device ID. Keep the returned endpoint URLs and registration logs private. |
 | Did the agent receive the registration POST? | `docker compose logs agent | grep "\[push\]"` |
 | Did an autonomy run fan out? | `autonomy_runs.notified_via = "ntfy"` for the run, plus `[NtfyFanout] delivered to N/M device(s)` in agent logs. |
 | Did the phone receive the broadcast? | logcat: `adb logcat | grep -E 'Push:Recv|Push:Reg'` (companion app's tags). |
 
 ## Limitations / out of scope
 
-- **Plaintext over TLS.** The wire envelope is plain JSON; security
-  rests on the distributor's HTTPS connection to its ntfy server.
-  VAPID-style end-to-end encryption between the agent and the
-  companion app is deferred until remote (non-LAN) access is real and
-  the threat model demands it.
-- **No notification action buttons.** Reply / Mark-done /
-  Dismiss-all require server-side action handling tied to the
-  autonomy `act` tier — its own design problem, deferred.
+- **General push contains readable JSON.** HTTPS protects transport
+  where configured. The bundled LAN ntfy listener uses HTTP.
+- **General notifications** can open chat. Done and Snooze belong to
+  [paired reminder notifications](../companion-pairing.md#done-and-snooze-hc-05).
 - **iOS / APNS not supported.** Android-only; iOS would need a
   separate notifier (APNS doesn't speak UnifiedPush).
-- **No per-device auth.** All endpoints share the single
+- **General fan-out.** Registered endpoints share the single
   `NTFY_PUBLISH_TOKEN` (or no token). Per-endpoint auth (a future
   `push_devices.auth` JSONB column) is deferred.
 - **No stale-row pruning.** The `push_devices` table grows with each
@@ -245,7 +272,7 @@ Surface comparison:
 | | UnifiedPush + ntfy | `device_action` over `/ws/chat` |
 |---|---|---|
 | Triggered by | autonomy engine fires | LLM tool call inside a live chat turn |
-| Transport | HTTPS POST → ntfy → distributor → Android broadcast | already-open WebSocket |
+| Transport | HTTP(S) POST → ntfy → distributor → Android broadcast | already-open WebSocket |
 | Phone state | works while app is killed/Doze'd | requires the app to be foreground or holding the WS open (assist-slot voice overlay or Chat screen) |
 | Wakes the screen | yes (notification) | no — fires the intent silently (camera tools do open the camera app) |
 | Payload type | `autonomy_brief` / `anomaly` / `reminder` / `act_confirm` / `ad_hoc` | `set_alarm`, `take_photo`, `identify_object_in_photo`, `read_text_from_image`, `who_is_in_view` (extensible — see below) |

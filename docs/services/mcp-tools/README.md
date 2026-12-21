@@ -15,8 +15,7 @@ it so external clients can go through `http(s)://<host>/mcp/<name>`.
 
 - Host the in-tree MCP tool modules out-of-process from the agent, so
   tool code can be reloaded without restarting the agent
-- Enforce per-module bearer-token auth (the only authenticated surface
-  in HavenCore)
+- Enforce per-module bearer tokens. Android uses the [paired agent API](../../api-reference.md#paired-companion-api) and receives no MCP tokens.
 - Expose the same tool surface to external MCP clients (custom
   connectors, IDE integrations) that the agent itself uses
 
@@ -141,7 +140,72 @@ runs inside a browser extension (e.g. Island) also sends
 `Origin: chrome-extension://<extension-id>` — add that full origin to
 `MCP_HTTP_ALLOWED_ORIGINS` or every request 403s.
 
-Manual smoke test:
+### Claude Desktop
+
+Claude Desktop can't talk to these mounts directly, for two reasons:
+
+- **The "Add custom connector" UI won't work.** Custom connectors are
+  dialed from Anthropic's cloud, not from your machine, so a LAN-only
+  host is unreachable — and the dialog is OAuth-only, with no field for
+  a static bearer token.
+- **`claude_desktop_config.json` has no native HTTP entry.** It only
+  launches local stdio commands (`"command"` + `"args"`); a `"url"` or
+  `"type": "http"` entry is silently discarded.
+
+The working route is a local stdio bridge:
+[`mcp-remote`](https://www.npmjs.com/package/mcp-remote) runs under
+Claude Desktop, connects to the mount over Streamable HTTP, and injects
+the bearer header. One entry per mount:
+
+```json
+{
+  "mcpServers": {
+    "selene-homeassistant": {
+      "command": "npx",
+      "args": [
+        "-y", "mcp-remote",
+        "https://<host>/mcp/homeassistant",
+        "--header", "Authorization: Bearer ${SELENE_TOKEN}"
+      ],
+      "env": { "SELENE_TOKEN": "<value of MCP_TOKEN_HOMEASSISTANT>" }
+    }
+  }
+}
+```
+
+1. Open the config (Claude menu → Settings → Developer → Edit Config):
+   macOS `~/Library/Application Support/Claude/claude_desktop_config.json`,
+   Windows `%APPDATA%\Claude\claude_desktop_config.json`.
+2. Add an entry per mount from the table above, using that module's
+   `MCP_TOKEN_<NAME>` value (quoted in `.env` — strip the quotes). The
+   `${SELENE_TOKEN}` reference is expanded by `mcp-remote` from the
+   entry's own `env` block, so the token isn't visible in process args.
+   Keep the set small: every mounted module adds its tools to every
+   chat.
+3. The machine running Claude Desktop needs Node, and Desktop must be
+   able to find it. Desktop is launched from the Dock/Start menu with a
+   minimal `PATH`, so a bare `"command": "npx"` fails with
+   `spawn npx ENOENT` when Node comes from nvm or a user-local install.
+   Use the absolute path from `which npx` as `"command"` **and** add a
+   `"PATH"` entry to the `"env"` block containing Node's `bin` directory
+   (the `npx` script's shebang still has to find `node`). On Windows the
+   binary is `npx.cmd` — point `"command"` at its full path, or use
+   `"command": "cmd", "args": ["/c", "npx", ...]`.
+4. That machine must also be able to reach the host — on the LAN, or
+   via VPN. Use
+   `http://<HOST_IP_ADDRESS>/mcp/<name>` (nginx) or
+   `http://<HOST_IP_ADDRESS>:6010/mcp/<name>` (direct) if the DNS name
+   doesn't resolve from there; any other hostname must also be in
+   `MCP_HTTP_ALLOWED_HOSTS`.
+5. Fully quit and relaunch Claude Desktop (closing the window isn't
+   enough). The tools appear under the connectors/tools menu.
+
+Skip `device_action`: its handlers are deliberate error fallbacks for
+anything other than the agent, so an external client gets nothing
+useful from it. After a `docker compose restart mcp-tools`, old sessions
+are gone ("Session not found") — restart Claude Desktop to reconnect.
+
+### Manual smoke test
 
 ```bash
 curl -is "http://${HOST_IP_ADDRESS}:6010/mcp/reminder" \
@@ -160,6 +224,8 @@ curl -is "http://${HOST_IP_ADDRESS}:6010/mcp/reminder" \
 | `403` "Invalid Origin header" on every call | The client's Origin isn't derivable from the host allowlist — typical for browser-extension MCP clients (`chrome-extension://…`). Add the full origin to `MCP_HTTP_ALLOWED_ORIGINS`. |
 | "Session terminated" / "Session not found" errors after a restart | Expected: the restarted host forgot old `Mcp-Session-Id`s. The agent classifies this as a transport death and reconnects in the background — retry the tool call. External clients should re-`initialize`. |
 | A module missing from `mounted` | Its token env var is unset, or its init raised — `/health`'s `failed` map and `docker compose logs mcp-tools` carry the reason. The agent reports it under `failed_servers` in `/api/mcp/status`. |
+| Claude Desktop: "couldn't start / command wasn't found", `spawn npx ENOENT` | Desktop's minimal `PATH` can't see Node. Absolute path to `npx` (`npx.cmd` on Windows) in `"command"` plus a `"PATH"` in the entry's `"env"` — see step 3 above. An empty `SELENE_TOKEN` in the same panel means the token was never pasted in (401 once the command resolves). |
+| Claude Desktop shows no tools, or the `mcpServers` block vanished from its config | A `"url"`/`"type": "http"` entry was added — Desktop drops the whole block on startup. Use the `mcp-remote` stdio bridge shown above, then fully quit and relaunch the app. |
 | Container unhealthy for minutes after start | Usually the github module's clone/fetch on a cold volume; the healthcheck `start_period` (360s) allows for it. Check `docker compose logs mcp-tools`. |
 
 ## Related

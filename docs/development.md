@@ -2,6 +2,44 @@
 
 This guide covers development setup, contributing to HavenCore, and extending the system with custom functionality.
 
+## Companion development
+
+Read [AGENTS.md](../AGENTS.md) and the [shared HC plan](havencore-project.md)
+before changing a cross-repository contract. Use sibling checkouts named
+`havencore` and `havencore-companion-app`. Read the companion's
+`AGENTS.md` before editing it. Keep server-only ideas in [todo.md](todo.md).
+
+For a paired feature, trace [the route](api-reference.md#paired-companion-api)
+from `services/agent/selene_agent/api/pairing.py` to its handler and
+`utils/device_registry.py`. Check `devices.py` for local owner grants.
+Compare with the Android `pairing/` client and `docs/wire-protocol.md`.
+Update the [owner guide](companion-pairing.md) when setup changes.
+
+Run agent tests inside a development stack with PostgreSQL available.
+Install test dependencies if needed. The following sample checks
+enrollment, log filtering, image grants and display management.
+
+```bash
+docker compose exec -T agent pip install -q pytest pytest-asyncio
+docker compose exec -T -w /app agent python -m pytest -q \
+  tests/test_device_registry.py tests/test_pairing.py \
+  tests/test_pairing_access_log.py tests/test_image_jobs.py \
+  tests/test_display_management.py
+```
+
+For Android changes use JDK 17 and Android SDK 35. These checks require
+no connected device.
+
+```bash
+cd ../havencore-companion-app
+./gradlew :app:assembleDebug :app:lintDebug :app:testDebugUnitTest
+```
+
+Use synthetic data for both roles. Cover revocation, stale data and
+recovery without repeating a write. Record local results separately
+from deployment, APK installation and [hardware checks](havencore-project.md#device-checks).
+Review and commit each repository separately.
+
 ## Development Environment Setup
 
 ### Prerequisites
@@ -114,8 +152,8 @@ After editing Python files, restart the container to pick up the change:
 docker compose restart agent
 ```
 
-The SvelteKit dashboard is a compiled SPA baked into the image; UI changes
-require a rebuild (`docker compose build agent`).
+The SvelteKit dashboard is baked into the image. To deploy a UI change,
+rebuild and recreate the agent with `docker compose up -d --build agent`.
 
 #### Making Changes
 

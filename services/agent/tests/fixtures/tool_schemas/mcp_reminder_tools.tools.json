@@ -57,6 +57,10 @@
           "description": "Fire once after this many seconds. Use for 'in N minutes/hours' style requests.",
           "type": "integer"
         },
+        "pairing_id": {
+          "description": "Private delivery to one exact pairing UUID from the owner. Omit channel and to. Never substitute a label or another channel.",
+          "type": "string"
+        },
         "personalize": {
           "description": "Whether the agent rewrites the body in its own voice at fire time (and may attach a generated image for signal channel). Defaults to true. Set to false for verbatim delivery.",
           "type": "boolean"

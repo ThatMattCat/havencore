@@ -19,7 +19,7 @@ The engine is the same FastAPI process that serves the dashboard, so a single re
 |---|---|---|
 | `briefing` | Morning briefing — pulls calendar + weather + optional overnight history, asks the LLM for a single summary, sends it via Signal. | Cron (default `0 8 * * *`) |
 | `anomaly_sweep` | Snapshot presence + watched-domain entity states, query memory for household routine context, ask the LLM for a strict JSON anomaly judgment, push if unusual. | Cron (default `*/15 * * * *`) |
-| `reminder` | Scheduled notify with optional LLM body rewrite. `personalize: true` (default) re-renders the body in Selene's voice at fire time and may attach a generated image (Signal channel only). `one_shot: true` deletes the agenda row after the first successful fire. | Cron |
+| `reminder` | [Private delivery](../tools/reminder.md#private-delivery) queues a task for one phone. Other channels support an optional LLM body rewrite. `personalize: true` (default) re-renders the body in Selene's voice at fire time and may attach a generated image (Signal channel only). `one_shot: true` deletes the agenda row after the first successful fire. | Cron |
 | `watch` | Reactive trigger-driven notify. Template-renders `body_template` against the trigger payload, optionally requires an HA entity to have held its current state for `min_duration_sec`, routes through the anomaly-style notification path so per-signature cooldown applies. | MQTT or HA webhook |
 | `watch_llm` | Same trigger surface as `watch`, but the engine hands the event + a bounded state gather to the LLM and asks for a JSON judgment (`unusual`, `severity`, `summary`, `signature`, `evidence`). For "is this noteworthy?" calls that don't reduce to a boolean condition. Reuses anomaly cooldown. | MQTT or HA webhook |
 | `routine` | Goal-oriented LLM turn — fresh `AutonomousTurn` with a per-item prompt, optional `tools_override` (must be a subset of the current tier's allow-list), result delivered via `deliver.channel`. | Cron |
@@ -87,7 +87,7 @@ Code lives in `services/agent/selene_agent/autonomy/`:
 | `db.py` | `agenda_items` + `autonomy_runs` access layer (reuses the `conversation_db` pool) |
 | `handlers/briefing.py` | Deterministic gather → LLM summarize → notification |
 | `handlers/anomaly.py` | State snapshot + memory context → LLM JSON judgment → notification + cooldown |
-| `handlers/reminder.py` | Personalize body via LLM → notification; `one_shot` row delete |
+| `handlers/reminder.py` | Queue private occurrences or deliver via the configured notifier. Signal, HA push and speaker reminders can use personalization. |
 | `handlers/watch.py` | Template render against trigger payload → notification with shared cooldown |
 | `handlers/watch_llm.py` | Triage gather + LLM JSON judgment → notification; severity floor |
 | `handlers/routine.py` | Generic `AutonomousTurn` with per-item tools_override and delivery channel |
@@ -136,7 +136,7 @@ Four default rows are seeded on startup (idempotent upsert keyed on `(kind, crea
 | `summary` | text | one-line human summary (e.g. `nominal`, `garage open >10min`) |
 | `severity` | text | `none` / `low` / `med` / `high` (anomaly / watch_llm) |
 | `signature_hash` | text | sha1(first 16) of the dedup signature — drives cooldown. For triggers carrying a normalized `sensor_event` (camera/face/etc.) the signature is `{domain}:{kind}:{zone}:{subject}`; otherwise it's the LLM-emitted slug. |
-| `notified_via` | text | `signal` / `ha_push` / `speaker` / `ntfy` / null |
+| `notified_via` | text | `signal` / `ha_push` / `speaker` / `ntfy` / `paired` / null |
 | `messages` | jsonb | full message trace from the turn |
 | `metrics` | jsonb | `{llm_ms, tool_ms_total, total_ms, iterations, tool_calls, autonomy_level, tools_allowed}` |
 | `error` | text | nullable |
@@ -192,6 +192,7 @@ AUTONOMY_ACT_ENABLED=false
 AUTONOMY_ACT_DEFAULT_CONFIRMATION_TIMEOUT_SEC=300
 
 # Companion-app push channel
+REMINDER_NTFY_ORIGIN=""                  # optional private hint destination origin
 NTFY_PUBLISH_TOKEN=""                    # bearer for self-hosted ntfy with auth (LAN-only setups can leave empty)
 
 # Public base URLs (act confirmation deep-links + MA-fetched announcement audio)
@@ -209,10 +210,15 @@ Notes:
 
 ## REST + WS surface
 
-All endpoints live under `/api/autonomy/*` on port 6002. No auth (same convention as the rest of `/api/*`) — with one deliberate exception: `POST /runs/{id}/confirm` fires real actuators, so it demands a proof (below).
+The legacy dashboard routes below rely on a trusted network. Writes
+other than webhook intake reject device bearer tokens. Confirmation
+requires proof. Private reminder outcomes require a browser origin.
+Use the [paired routes](#paired-phones) for authorized phone actions.
 
 | Method | Endpoint | Purpose |
 |--------|----------|---------|
+| `GET` | `/api/autonomy/reminders` | Redacted list of active and recently completed private tasks |
+| `POST` | `/api/autonomy/reminders/{task_id}` | Done or Snooze with the delivery ID. Requires a same-host or allowlisted origin and rejects Authorization headers. |
 | `GET`  | `/api/autonomy/status` | Engine state, runs in last hour, MQTT health, deferred queue depth, next-due preview, active timezone |
 | `POST` | `/api/autonomy/pause` / `/resume` | Runtime kill switch (does not persist across restarts) |
 | `GET`  | `/api/autonomy/items` | List every agenda item |
@@ -246,6 +252,18 @@ A hard deny set (`ha_trigger_automation`, `ha_toggle_automation`, `create_memory
 
 `act`-tier items still enforce a per-item `action_allow_list`; the tier grant is *necessary*, the per-item allow-list is *sufficient*.
 
+## Paired phones
+
+- [Private reminders](../../../companion-pairing.md#done-and-snooze-hc-05)
+  bypass general notifier fan-out. A `paired` delivery record means
+  queued. A posting receipt and a completed occurrence are separate.
+  The dispatcher picks up due snoozes while unpaused.
+- [Routines](../../../companion-pairing.md#automation-access-hc-15)
+  separate read, schedule changes, decisions and household pause.
+  Paired review issues a fresh, short-lived proof for an eligible run.
+  Approval rechecks the plan, exact light grants and sensor conditions.
+  Listings omit the proof. Use the paired decision route from Android.
+
 ## Notification channels
 
 Handlers select where a run delivers via the `_notify_channel` field on their result dict (anomaly / watch path) or `deliver.channel` on routine / act items. `engine._build_notifier(channel, to, cfg)` maps the string to a `Notifier`:
@@ -255,7 +273,7 @@ Handlers select where a run delivers via the `_notify_channel` field on their re
 | `signal` (alias `email`) | `SignalNotifier` | `send_signal_message` MCP tool → `signal-api` container | briefing handler |
 | `ha_push` | `HAPushNotifier` | `ha_send_notification` MCP tool → HA mobile-app integration | anomaly / watch (default) |
 | `speaker` | `SpeakerNotifier` | TTS render → `mass_play_announcement` (Music Assistant `Players.play_announcement`) | speak-tier items |
-| `ntfy` | `NtfyFanoutNotifier` | direct HTTPS POST to every endpoint registered via `/api/push/register` | (opt-in via handler config) |
+| `ntfy` | `NtfyFanoutNotifier` | direct HTTP(S) POST to every endpoint registered via `/api/push/register` | (opt-in via handler config) |
 | _other / unset_ | `NullNotifier` | no-op (logged) | observe-tier and tests |
 
 The `ntfy` channel reads the `push_devices` Postgres table at send-time (not at engine start), so devices registered between dispatches are picked up on the next fire. Payload shape is the [wire envelope](../../../integrations/companion-app.md#wire-format) (`v=1`, `type`, `title`, `body`, optional `session_id`, `severity`) — identical for every endpoint, capped defensively at 3000 chars in `body` to leave headroom under the 4 KB UnifiedPush byte cap. `NtfyFanoutNotifier.send()` returns True if at least one endpoint accepted; per-endpoint failures are logged but do not fail the run.
@@ -308,6 +326,10 @@ When `AUTONOMY_ACT_ENABLED=true`, an `act` agenda item runs in three phases:
 3. **Execute.** If `require_confirmation=false`, the engine runs every `pending` step inline via the MCP manager and flips each to `executed` or `error`. If `require_confirmation=true` (default), the engine persists `status='awaiting_confirmation'` with a random `confirmation_token`, the full `action_audit`, and sends a notification containing a deep-link of the form `{AGENT_BASE_URL}/autonomy?confirm={run_id}&token={token}`.
 
 ### Confirming an act run
+
+The following describes the trusted dashboard and notification-link
+path. Plans with explicit `confirmation_states` require paired review
+for execution. Disabled or changed agenda items can also block approval.
 
 `POST /api/autonomy/runs/{run_id}/confirm` with body `{approved, token?}` takes a parked run through three checks, in order.
 
@@ -430,6 +452,7 @@ Non-negotiable engine behavior:
 
 - **Header strip** — engine status, pause / resume, "New item" button.
 - **Engine stats** — runs / hr with cap, deferred queue depth, MQTT connection + subscribed topic count, live WS status, awaiting-confirmation count.
+- **Private reminders** — match the short reference on the phone to finish or snooze an occurrence. The dashboard hides the body and recipient.
 - **Pending confirmations** — visible whenever one or more `act` runs are parked. Each row shows the proposed `action_audit` (tool + rationale per step) and offers approve/deny buttons. Deep-links of the form `/autonomy?confirm={run_id}&token={token}` (what the confirmation notification points at) scroll the card into view and forward the URL token; query params are cleared after a response so a reload doesn't re-trigger the flow. Opened directly — no deep-link, so `token: null` in the body — the buttons still work, because the browser's same-origin `Origin` header is allowlisted (or matches the request's own `Host`). Nothing else is.
 - **Agenda items** — table with per-row Run / Edit / Delete actions, an inline enabled toggle, and trigger description.
 - **Live run feed** — WS-backed, last 50 runs.

@@ -3,6 +3,7 @@
 	import Card from '$lib/components/Card.svelte';
 	import StatusBadge from '$lib/components/StatusBadge.svelte';
 	import AgendaForm from './AgendaForm.svelte';
+	import PrivateReminders from './PrivateReminders.svelte';
 	import SpeakToDevice from '$lib/components/SpeakToDevice.svelte';
 
 	let status = $state(null);
@@ -321,6 +322,8 @@
 				</div>
 			</Card>
 		{/if}
+
+		<PrivateReminders />
 
 		<SpeakToDevice />
 

@@ -142,6 +142,21 @@ async def handle(
             "notified_via": None,
         }
 
+    if "pairing_id" in cfg or channel == "paired":
+        from selene_agent.utils.reminders import enqueue
+
+        queued = await enqueue(cfg.get("pairing_id"), title, body, item=item)
+        return {
+            "status": "ok" if queued else "error",
+            "summary": "Private reminder queued" if queued else "Private reminder unavailable",
+            "severity": "none",
+            "notified_via": "paired" if queued else None,
+            "messages": [],
+            "metrics": {"channel": "paired", "queued": queued},
+            "error": None if queued else "Pairing unavailable",
+            "_delete_after_run": bool(cfg.get("one_shot")),
+        }
+
     personalized = False
     image_attached = False
     attachments: Optional[List[str]] = None

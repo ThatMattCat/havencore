@@ -11,8 +11,23 @@ Conversation history storage, per-turn metrics, and other agent-side persistent 
 
 ## Database schema
 
-Both tables are created by `services/postgres/init.sql` when the container
-first starts. The canonical source of truth is that SQL file.
+`services/postgres/init.sql` bootstraps conversation, metrics and
+face-recognition tables for new volumes. The agent also initializes
+schemas at startup, including on existing volumes.
+
+### Companion state
+
+[Device registry schema](../../../services/agent/selene_agent/utils/device_registry.py)
+owns `pairing_invitations`, `paired_devices`, `device_reminders`,
+`companion_detection_claims`, `automation_reviews`, `automation_creations`,
+`display_alert_rules` and `display_management`. General UnifiedPush
+registration uses `push_devices` separately. Its UUID grants no device
+authority.
+
+Treat backups as sensitive. Invitation and device secrets are stored as
+digests, but reminder text, endpoint URLs, grants and household data
+can be present. Use [owner commands](../../companion-pairing.md#owner-commands)
+for access changes. After a restore review active pairings and grants.
 
 ### `conversation_histories`
 

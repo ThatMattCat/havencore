@@ -56,7 +56,15 @@ async def get_system_status(req: Request):
         )
         status["llm"] = {"healthy": True, "models": models}
     except Exception as e:
-        status["llm"] = {"healthy": False, "error": str(e)}
+        # Mobile clients display only a fixed category, never the exception text.
+        reason = "probe_failed"
+        if isinstance(e, http_requests.Timeout):
+            reason = "timeout"
+        elif isinstance(e, http_requests.ConnectionError):
+            reason = "connection"
+        elif isinstance(e, http_requests.HTTPError):
+            reason = "rejected"
+        status["llm"] = {"healthy": False, "reason": reason, "error": str(e)}
 
     return status
 

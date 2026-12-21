@@ -18,6 +18,7 @@ dispatch. The HTTP host (``selene_agent.mcp_http_app``) mounts
 """
 import json
 import os
+from uuid import UUID
 from datetime import datetime, timedelta, timezone
 from typing import Annotated, Any, Awaitable, Callable, Dict, List, Literal, Tuple
 from zoneinfo import ZoneInfo
@@ -167,6 +168,9 @@ class ReminderToolsServer:
                 "Optional recipient override per channel: signal phone number, "
                 "ha_push notify.<service>, or speaker MA device target."
             ))] = None,
+            pairing_id: Annotated[str, NULL_OK, Field(description=(
+                "Private delivery to one exact pairing UUID from the owner. Omit channel and to. Never substitute a label or another channel."
+            ))] = None,
             personalize: Annotated[bool, NULL_OK, Field(description=(
                 "Whether the agent rewrites the body in its own voice at fire time "
                 "(and may attach a generated image for signal channel). Defaults "
@@ -181,6 +185,7 @@ class ReminderToolsServer:
                 "cron": cron,
                 "channel": channel,
                 "to": to,
+                "pairing_id": pairing_id,
                 "personalize": personalize,
             })
 
@@ -272,9 +277,19 @@ class ReminderToolsServer:
         if to:
             cfg["to"] = to
 
+        if args.get("pairing_id") is not None:
+            if args.get("channel") or to:
+                return {"status": "error", "error": "Private reminders require only pairing_id"}
+            try:
+                cfg["pairing_id"] = str(UUID(str(args["pairing_id"])))
+            except ValueError:
+                return {"status": "error", "error": "Invalid pairing UUID"}
+            channel = cfg["channel"] = "paired"
+            personalize = cfg["personalize"] = False
+
         payload = {
             "kind": "reminder",
-            "name": title[:120],
+            "name": "Private reminder" if channel == "paired" else title[:120],
             "schedule_cron": cron_expr,
             "config": cfg,
             "autonomy_level": "notify",

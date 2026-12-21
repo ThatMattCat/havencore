@@ -2,6 +2,20 @@
 
 This guide covers integrating HavenCore with Home Assistant for comprehensive smart home control and automation.
 
+## Android access
+
+Keep the HA token on the server. [Phone grants](../companion-pairing.md#room-access-hc-12)
+can expose the entire household inventory and allow exact light, fan and
+switch IDs. [Kiosk assignments](../companion-pairing.md#shared-display-access-hc-19)
+filter readings by area and explicit lists. They can permit individual
+light switches and single-step temperature changes. Confirm changes by
+reading HA state again. A timeout can leave the outcome unknown.
+
+[Camera snapshots](../companion-pairing.md#camera-and-people-access-hc-16),
+[display alerts](../companion-pairing.md#household-alerts-hc-24) and
+[automation decisions](../companion-pairing.md#automation-access-hc-15)
+have independent grants.
+
 ## Overview
 
 HavenCore provides deep integration with Home Assistant through:

@@ -17,6 +17,10 @@ services:
       retries: 5
     restart: unless-stopped
   nginx:
+    networks:
+      default: {}
+      api_proxy:
+        ipv4_address: 172.31.253.2
     # Rollback digest (known-good 2026-04-12):
     #   nginx@sha256:582c496ccf79d8aa6f8203a79d32aaf7ffd8b13362c60a701a2f9ac64886c93d
     image: nginx:alpine
@@ -67,6 +71,14 @@ services:
     entrypoint: /bin/sh -c 'trap exit TERM; while :; do certbot renew --quiet; sleep 12h & wait $${!}; done'
     restart: unless-stopped
   agent:
+    networks:
+      default: {}
+      api_proxy:
+        ipv4_address: 172.31.253.3
+        aliases: [api-agent]
+    environment:
+      # Only nginx on the private link may attest the incoming API scheme.
+      FORWARDED_ALLOW_IPS: "172.31.253.2"
     build:
       context: ./services/agent
       dockerfile: Dockerfile
@@ -682,6 +694,13 @@ services:
       retries: 3
       start_period: 30s
     restart: unless-stopped
+
+networks:
+  api_proxy:
+    internal: true
+    ipam:
+      config:
+        - subnet: 172.31.253.0/29
 
 volumes:
   postgres_data:

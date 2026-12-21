@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import hmac
+from uuid import uuid4
 from datetime import datetime, timedelta, timezone
 from typing import Any, Callable, Dict, List, Optional
 
@@ -36,7 +37,7 @@ from selene_agent.autonomy.notifiers import (
     SignalNotifier,
     SpeakerNotifier,
 )
-from selene_agent.utils import config
+from selene_agent.utils import config, reminders
 from selene_agent.utils import logger as custom_logger
 from selene_agent.utils.mcp_client_manager import MCPClientManager
 
@@ -81,6 +82,7 @@ class AutonomyEngine:
 
         self._task: Optional[asyncio.Task] = None
         self._shutdown = asyncio.Event()
+        self.control_revision = uuid4()
         self.paused: bool = False
         self.started_at: Optional[datetime] = None
         self.last_dispatch_at: Optional[datetime] = None
@@ -193,10 +195,12 @@ class AutonomyEngine:
         return self.paused or not config.AUTONOMY_ENABLED
 
     def pause(self) -> None:
+        self.control_revision = uuid4()
         self.paused = True
         logger.info("AutonomyEngine paused")
 
     def resume(self) -> None:
+        self.control_revision = uuid4()
         self.paused = False
         logger.info("AutonomyEngine resumed")
 
@@ -272,6 +276,13 @@ class AutonomyEngine:
             # pass the check before any of them had finished.
             asyncio.create_task(self._dispatch_deferred_batch(due_deferred))
 
+        # User-requested redeliveries have their own deadline, independent of
+        # the original cron, which may already have been removed.
+        try:
+            await reminders.release_due()
+        except Exception as e:
+            logger.error(f"[engine] reminder sweep failed: {type(e).__name__}")
+
         # Confirmation-timeout sweep (act-tier parked runs past their deadline).
         await self._sweep_confirmation_timeouts(self.last_dispatch_at)
 
@@ -312,6 +323,13 @@ class AutonomyEngine:
         return await self._fire_item(
             item, manual=True, trigger_source="manual", bypass_quiet=bypass_quiet
         )
+
+    async def run_reviewed(self, item):
+        # Dispatch only the exact reviewed configuration, with quiet hours
+        # and the normal rate cap. A concurrent edit must never be substituted.
+        if await autonomy_db.get_item(item["id"]) != item:
+            return {"status": "changed"}
+        return await self._fire_item(item, manual=False, trigger_source="manual")
 
     async def trigger_event(
         self,
@@ -381,6 +399,10 @@ class AutonomyEngine:
         bypass_quiet: bool = False,
     ) -> Dict[str, Any]:
         item_id = item["id"]
+        if self.is_paused():
+            return {"status": "paused"}
+        if item_id in self._running_items:
+            return {"status": "already_running"}
         self._running_items.add(item_id)
         triggered_at = datetime.now(timezone.utc)
         kind = item["kind"]
@@ -456,6 +478,8 @@ class AutonomyEngine:
             if trigger_event is not None:
                 item = {**item, "_trigger_event": trigger_event}
 
+            if kind == "reminder":
+                item = {**item, "_scheduled": trigger_source == "cron" and not manual}
             result = await handler(
                 item,
                 client=self.client,
@@ -477,6 +501,10 @@ class AutonomyEngine:
                     "metrics": result.get("metrics"),
                     "action_audit": result.get("action_audit"),
                     "confirmation_token": result.get("confirmation_token"),
+                    "plan_revision": autonomy_db.plan_revision(item),
+                    "decision_deadline": triggered_at + timedelta(
+                        seconds=int(cfg.get("confirmation_timeout_sec", 300))
+                    ),
                 })
                 notified_via = await self._notify_confirmation(
                     item, run_id, result
@@ -697,16 +725,23 @@ class AutonomyEngine:
 
         item_id = run_row.get("agenda_item_id")
         item = await autonomy_db.get_item(item_id) if item_id else None
+        return await self.finish_confirmation(run_row, item, approved)
 
+    async def finish_confirmation(self, run_row, item, approved, *, execute=None):
+        """Only the winning claimant can finalize. Parking already advanced the schedule."""
+        run_id = run_row["id"]
         if not approved:
+            audit = run_row.get("action_audit") or []
+            for step in audit:
+                if step.get("outcome") == "pending":
+                    step["outcome"] = "skipped_denied"
             await autonomy_db.finalize_run(run_id, {
                 "status": "confirmation_denied",
                 "confirmation_response": "denied",
                 "completed_at": datetime.now(timezone.utc),
                 "summary": "user denied action",
+                "action_audit": audit,
             })
-            if item is not None:
-                await self._advance(item, datetime.now(timezone.utc))
             return {"status": "confirmation_denied"}
 
         if item is None:
@@ -733,6 +768,13 @@ class AutonomyEngine:
         # finalizing a row we do not own, racing the timeout sweep and any
         # concurrent confirm.
         gate_reason = self.act_gate_reason()
+        revision = run_row.get("plan_revision")
+        if not gate_reason and (item.get("enabled") is False or
+                                (revision and revision != autonomy_db.plan_revision(item))):
+            gate_reason = "agenda changed since planning"
+        if not gate_reason and execute is None and item.get("config", {}).get("confirmation_states"):
+            # Guarded plans require HA checks and exact room grants at dispatch.
+            gate_reason = "sensor guards require paired review"
         if gate_reason is not None:
             logger.warning(
                 f"[engine] approved run {run_id} blocked at confirm time: {gate_reason}"
@@ -752,11 +794,10 @@ class AutonomyEngine:
                 "error": gate_reason,
                 "action_audit": audit,
             })
-            await self._advance(item, now)
             return {"status": "act_disabled", "reason": gate_reason}
 
         try:
-            exec_result = await act_handler.execute_approved(
+            exec_result = await (execute or act_handler.execute_approved)(
                 run_row, item, self.mcp_manager
             )
         except Exception as e:
@@ -770,7 +811,6 @@ class AutonomyEngine:
                 "completed_at": datetime.now(timezone.utc),
                 "error": f"approved execution failed: {e}",
             })
-            await self._advance(item, datetime.now(timezone.utc))
             return {"status": "error", "error": str(e)}
         patch = {
             "status": exec_result.get("status", "ok"),
@@ -781,7 +821,6 @@ class AutonomyEngine:
             "completed_at": datetime.now(timezone.utc),
         }
         await autonomy_db.finalize_run(run_id, patch)
-        await self._advance(item, datetime.now(timezone.utc))
         return {
             "status": exec_result.get("status", "ok"),
             "summary": exec_result.get("summary"),

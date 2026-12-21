@@ -92,7 +92,8 @@ TEXT_TO_IMAGE_GPU="3"       # GPU for ComfyUI
 > the [nginx service doc](services/nginx/README.md)) or, if you don't
 > want TLS, comment out the `listen 443 ssl` / `http2` / `ssl_*` lines
 > in `services/nginx/nginx.conf` and the `"443:443"` port in
-> `compose.yaml`.
+> `compose.yaml`. HTTP alone cannot support Android pairing, shared
+> displays or mobile image jobs.
 
 ```bash
 # Validate configuration
@@ -133,6 +134,20 @@ After successful startup, access these interfaces:
 
 - **Agent Dashboard**: http://localhost (SvelteKit SPA — chat, devices, history, metrics, service playgrounds)
 - **System Gateway Health**: http://localhost/health
+
+## Connect Android
+
+Install the [companion app](https://github.com/ThatMattCat/havencore-companion-app)
+and use the HTTPS hostname trusted by the device. Test the saved URL
+before pairing. A phone can chat without pairing. Use a separate
+invitation for each personal phone or shared tablet.
+
+1. [Verify the proxy](companion-pairing.md#https-prerequisite).
+2. [Invite the device and match its ID](companion-pairing.md#choose-a-role).
+3. Grant phone features individually or [assign a room](companion-pairing.md#shared-display-access-hc-19)
+   to Kiosk. Start with read-only access and review what is visible.
+4. Configure [notification delivery](integrations/companion-app.md#choose-a-notification-path)
+   if needed. Keep the dashboard, chat and push registration private.
 
 ## Next Steps
 

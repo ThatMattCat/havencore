@@ -5,16 +5,18 @@ import uuid
 from typing import Any, Dict, Optional
 
 import aiohttp
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel
 
+from selene_agent.api import image_jobs
 from selene_agent.modules.mcp_general_tools.comfyui_tools import SimpleComfyUI
 from selene_agent.utils import logger as custom_logger
 
 logger = custom_logger.get_logger('loki')
 
 router = APIRouter()
+router.include_router(image_jobs.router)
 
 COMFY_BASE = "http://text-to-image:8188"
 
@@ -100,7 +102,7 @@ async def status(job_id: str):
 
 
 @router.get("/comfy/health")
-async def health():
+async def health(request: Request):
     try:
         async with aiohttp.ClientSession() as session:
             async with session.get(
@@ -109,6 +111,6 @@ async def health():
             ) as resp:
                 if resp.status >= 400:
                     return JSONResponse(status_code=resp.status, content={"status": "unhealthy"})
-                return {"status": "healthy"}
+                return {"status": "healthy", "job_grants": request.scope["scheme"] == "https"}
     except Exception as e:
         return JSONResponse(status_code=502, content={"status": "unhealthy", "error": str(e)})

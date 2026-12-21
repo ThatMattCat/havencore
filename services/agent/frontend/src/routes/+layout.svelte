@@ -7,6 +7,7 @@
 		{ href: '/playgrounds', label: 'Playgrounds', icon: 'beaker' },
 		{ href: '/metrics', label: 'Metrics', icon: 'activity' },
 		{ href: '/devices', label: 'Devices', icon: 'cpu' },
+		{ href: '/permissions', label: 'Permissions', icon: 'shield' },
 		{ href: '/people', label: 'People', icon: 'users' },
 		{ href: '/cameras', label: 'Cameras', icon: 'camera' },
 		{ href: '/memory', label: 'Memory', icon: 'brain' },
@@ -53,6 +54,7 @@
 <script module>
 	function getIcon(name) {
 		const icons = {
+			shield: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M12 2 3 6v6c0 5 6 9 9 10 3-1 9-5 9-10V6z"/><path d="m8 12 3 3 5-6"/></svg>',
 			grid: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/></svg>',
 			message: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15a2 2 0 01-2 2H7l-4 4V5a2 2 0 012-2h14a2 2 0 012 2z"/></svg>',
 			cpu: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="4" y="4" width="16" height="16" rx="2"/><rect x="9" y="9" width="6" height="6"/><line x1="9" y1="1" x2="9" y2="4"/><line x1="15" y1="1" x2="15" y2="4"/><line x1="9" y1="20" x2="9" y2="23"/><line x1="15" y1="20" x2="15" y2="23"/><line x1="20" y1="9" x2="23" y2="9"/><line x1="20" y1="14" x2="23" y2="14"/><line x1="1" y1="9" x2="4" y2="9"/><line x1="1" y1="14" x2="4" y2="14"/></svg>',
@@ -131,6 +133,7 @@
 	}
 
 	.nav-list {
+		overflow-y: auto;
 		list-style: none;
 		padding: 12px 8px;
 		flex: 1;
@@ -173,8 +176,18 @@
 	}
 
 	.content {
+		min-width: 0;
 		flex: 1;
 		overflow-y: auto;
 		padding: 24px;
+	}
+
+	@media (max-width: 760px) {
+		.app { flex-direction: column; height: 100dvh; }
+		.sidebar { width: 100%; border: 0; border-bottom: 1px solid #2d3148; }
+		.logo, .sidebar-footer { display: none; }
+		.nav-list { display: flex; padding: 6px; overflow-x: auto; }
+		.nav-link { padding: 10px; }
+		.content { padding: 14px; }
 	}
 </style>

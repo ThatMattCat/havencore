@@ -148,7 +148,10 @@ class ComfyUIClient:
             )
             
             # Save locally
-            output_path = self.config.output_dir / img['filename']
+            filename = img['filename']
+            if not filename or Path(filename).name != filename or filename in (".", ".."):
+                raise ValueError("Expected a single ComfyUI output filename")
+            output_path = self.config.output_dir / filename
             async with aiofiles.open(output_path, 'wb') as f:
                 await f.write(data)
             

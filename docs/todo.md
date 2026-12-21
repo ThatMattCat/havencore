@@ -15,15 +15,11 @@ Forward-looking items that aren't in-flight. Each bullet is a seed for a later p
 
 ## Android companion app
 
-In flight in the sibling repo
-[`havencore-companion-app`](https://github.com/ThatMattCat/havencore-companion-app)
-— native Kotlin, LAN-only. Surfaces being delivered there:
-in-app chat over `/ws/chat`, registration as Android's default-assistant app
-(`VoiceInteractionService`), push notifications via UnifiedPush + ntfy, and
-the todo/shopping-list view that pairs with the deferred `todo.*` MCP work
-above. iOS is explicitly out of scope. Server-side changes the app needs
-land in this repo as the companion-app work reaches them; consult the
-companion repo for current scope.
+The [shared HC plan](havencore-project.md) owns cross-repository work.
+HC-01 through HC-25 are complete. See [open decisions](havencore-project.md#backlog-and-open-decisions)
+for dashboard coverage, shared lists, calendar edits and future phone
+actions. Keep server implementation notes for those items above.
+The [device trial](havencore-project.md#device-checks) is tracked separately.
 
 ## Face recognition — deferred polish
 

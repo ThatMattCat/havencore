@@ -5,6 +5,12 @@ on top of the autonomy engine — no new handler kind, no new dispatcher.
 Face-recognition is the first source; vehicles, motion, doorbell rings, and
 license-plate reads plug in by publishing on the same topic schema.
 
+[Personal phone camera grants](../../../companion-pairing.md#camera-and-people-access-hc-16)
+separate current snapshots from household profile and detection review.
+[Kiosk alerts](../../../companion-pairing.md#household-alerts-hc-24) poll
+owner-selected HA automation events and allow a temporary view of one
+authorized camera. They run independently of the MQTT pipeline below.
+
 ## Topic contract
 
 Every camera/sensor source that wants its events triaged by autonomy

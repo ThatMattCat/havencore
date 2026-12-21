@@ -2,7 +2,12 @@
 
 HavenCore is a Docker-based microservices architecture for an AI-powered smart home assistant with voice control, speech-to-text, text-to-speech, and Home Assistant integration.
 
-**ALWAYS reference these instructions first and fallback to search or bash commands only when you encounter unexpected information that does not match the info here.**
+Start with [AGENTS.md](../AGENTS.md) and the [shared HC board](../docs/havencore-project.md).
+For Android contracts see [owner grants](../docs/companion-pairing.md),
+[paired routes](../docs/api-reference.md#paired-companion-api) and
+[companion checks](../docs/development.md#companion-development).
+Keep private phone and shared display access separate. A chat label,
+push UUID or ADB connection grants no authority on the paired API.
 
 ## Working Effectively
 
@@ -108,7 +113,7 @@ WOLFRAM_ALPHA_API_KEY=""   # For computational queries
 ### Core Services and Ports
 | Service | Ports | Purpose | Build Time |
 |---------|-------|---------|------------|
-| **nginx** | 80 | API Gateway & Load Balancer | 2-5 minutes |
+| **nginx** | 80, 443 | API Gateway & Load Balancer | 2-5 minutes |
 | **agent** | 6002 | LLM logic, tool calling, SvelteKit dashboard | 10-15 minutes |
 | **speech-to-text** | 6001 | Audio Transcription | 30-45 minutes |
 | **text-to-speech** | 6005 | Audio Generation (Chatterbox-Turbo) | 15-25 minutes |

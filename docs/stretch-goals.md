@@ -1,6 +1,7 @@
 # Stretch Goals
 
-Post-MVP / longer-horizon features: multi-modal perception, identity awareness, richer output surfaces. Work on these *after* the real TODOs in `todo.md` are cleared. Each entry captures current-state hook points, approach, effort, and dependencies.
+These experiments sit outside the [shared HC plan](havencore-project.md)
+and [server backlog](todo.md). Check the board for current priorities.
 
 Effort scale: **S** = weekend (4–12 hrs), **M** = 1–2 weeks spare-time, **L** = 3–6 weeks spare-time, **XL** = 2+ months.
 
@@ -31,22 +32,21 @@ Effort scale: **S** = weekend (4–12 hrs), **M** = 1–2 weeks spare-time, **L*
 
 ## 2. Larger Displays + Generated Avatar
 
-**Plausibility: Moderate for good UX; hardware path is the rate limiter.**
+HC-18 through HC-25 delivered a native Android [room dashboard](companion-pairing.md#shared-display-access-hc-19)
+and an optional [Compose moon](../../havencore-companion-app/docs/kiosk-design.md#selenes-moon).
+The [mounted tablet trial](havencore-project.md#device-checks) remains open.
+The alternatives below are experiments for other hardware or renderers.
 
-Three sub-problems: hardware, rendering, pushing frames. The last one is mostly solved.
-
-### 3a. Hardware options
+### 2a. Hardware options
 
 | Option | Cost/unit | Pros | Cons |
 |---|---|---|---|
-| Wall-mounted Fire tablet / old iPad running dashboard in kiosk | $30–100 | Works today, no new code | Mic quality varies, charging logistics |
+| Wall-mounted tablet with a browser | $30–100 | Can display a web page | Needs a suitable public room view. The personal dashboard exposes household data |
 | Raspberry Pi 4/5 + 7" touchscreen + ReSpeaker mic HAT | $150–200 | Full control, good mic | DIY assembly |
 | ESP32-S3 + larger display (WT32-SC01, Cheap Yellow Display 4.3"/5") | $40–80 | Same firmware lineage as current satellites | Limited rendering; avatar must be pre-rendered sprites |
 | HA Voice PE / Onju Voice / similar appliance | $60–100 | Off-the-shelf | Small screens, limited extensibility |
 
-**Recommendation:** Fire tablet wall-mounts are the fastest path. Treat ESP32 satellites as "audio-only" and tablets as "audio+visual." A single SvelteKit route served by the agent can be the kiosk UI.
-
-### 3b. Avatar rendering approaches
+### 2b. Avatar rendering approaches
 
 | Approach | Latency | Effort | Quality |
 |---|---|---|---|
@@ -56,25 +56,18 @@ Three sub-problems: hardware, rendering, pushing frames. The last one is mostly 
 | ComfyUI per-utterance generation | 10–30 s | S to wire, unusable for speech | N/A |
 | Pre-rendered emotion frames cycled by state | Instant | S–M | Sprite-sheet feel |
 
-**Recommendation:** **Live2D** is the sweet spot. Mature open-source tooling, amplitude-driven lip-sync, emotion states, runs without eating vLLM's GPU budget. Idle loops are free.
-
-### 3c. Pushing frames to displays
-
-- WebSocket `/ws/chat` already streams typed events and knows `device_name`. Add `{"type":"avatar_state", ...}` frames; kiosk subscribes by device name.
-- For frame-level streaming (neural talking-head): MQTT works, but WebSocket is already ordered and there.
-
-**Effort total:**
-- S: kiosk route + static avatar + amplitude mouth animation.
-- M: Live2D rig + emotion state transitions + idle loops + TTS-synced lip-sync.
-- L: neural talking head + real-time streaming TTS coordination.
-
-**Unlocks:** visual presence, idle ambient info display, natural home for face-recognition visitor previews.
-
----
+The legacy personal wall overlay already consumes `avatar_state` over
+`/ws/chat` and uses Live2D with speech cues. Kiosk keeps its own room
+voice state. Keep any new display transport bound to a paired identity.
+A chat device name is editable and grants no access.
 
 ## 3. Streaming TTS + Barge-in (HIGH leverage)
 
-**Effort: M.** Per-sentence streaming TTS already exists — the `text-to-speech` service exposes `/v1/audio/speech/stream` (NDJSON), and the dashboard chat + companion app consume it so partial audio reaches clients as it's synthesized. What's left is **barge-in**: extend it to the satellites and wire a "user started talking" signal over `/ws/chat` that cancels the in-flight LLM + TTS. Dramatically improves conversational feel and is a prerequisite for the avatar feeling alive during speech.
+**Effort M.** Chatterbox supports per-sentence streaming. Kokoro sends
+one buffered chunk through the agent's streaming endpoint. Kiosk has
+Stop and one optional follow-up. Check echo and interruption timing
+on hardware before extending automatic interruption to personal chat
+or satellites. Coordinate cancellation of generation and playback.
 
 ## 4. Presence Awareness ("who's home, which room")
 
@@ -102,11 +95,17 @@ Three sub-problems: hardware, rendering, pushing frames. The last one is mostly 
 
 ## 10. Follow-Me Audio Across Satellites
 
-**Effort: M.** Presence (#5) + per-room satellite awareness already in place. Music/TTS hops rooms as owner moves. Requires coordination in `mcp_music_assistant_tools/` and agent state.
+**Effort M.** Android already supports explicitly selected
+[receivers](companion-pairing.md#android-receivers-and-room-requests-hc-21).
+Following a listener across rooms would need a separate opt-in and a
+reliable presence signal. Keep private replies local.
 
 ## 11. Ambient Info on Idle Displays
 
-**Effort: S** once kiosk exists. Idle large display shows weather, calendar, last-seen camera snapshot, recent autonomy events — smart-home home-screen. Natural complement to the avatar.
+Kiosk already has an idle clock and optional weather. Evaluate other
+room-safe readings during the device trial. Keep camera previews tied
+to [authorized events](companion-pairing.md#household-alerts-hc-24).
+Avoid exposing personal schedules, photos or conversation history.
 
 ---
 
@@ -114,16 +113,14 @@ Three sub-problems: hardware, rendering, pushing frames. The last one is mostly 
 
 Ordered by leverage and dependency.
 
-1. **Streaming TTS + barge-in (#3, M)** — unblocks natural conversation; prerequisite for a non-janky avatar.
+1. **Voice interruption (#3, M)** — measure echo and response timing.
 2. **Speaker recognition (#1, S–M)** — unlocks per-user memory, security; feeds emotion/presence.
 3. **Presence + emotion (#4 + #5, S each)** — small additions on top of #1.
-4. **Kiosk display + Live2D avatar (#2, M)** — the visible payoff.
+4. **Display experiments (#2)** — assess other hardware after the mounted trial.
 5. **Doorbell greeter (#6, S)** — composes the shipped face-recognition MQTT events with bi-directional doorbell audio.
 6. **Personal wake-word (#7, S–M)** — satellite-repo work, can parallelize.
 7. **Learned routines (#9, L)** — longer horizon, plugs into the L1–L4 memory consolidation tier.
 8. **Speech-to-speech (#8, XL)** — defer; revisit when open models catch up.
-
-**Total for items 1–6:** ~2–3 months of spare-time work, mostly independent chunks.
 
 ---
 
@@ -131,5 +128,5 @@ Ordered by leverage and dependency.
 
 - GPU budget is the real constraint. vLLM (`-tp 4`) owns the four main GPUs outright at `--gpu-memory-utilization 0.90`; STT, TTS, embeddings, face-recognition and ComfyUI all share the 5th RTX 3090 (GPU 4). Vision rides on the multimodal chat model, so the former dedicated `vllm-vision` instance is shelved (freeing ~10.5 GiB on GPU 4). A neural-avatar talking head would still need new headroom. Live2D sidesteps this.
 - Satellite firmware lives in a separate repo (`havencore-satellite-firmware`); anything touching audio capture, wake-word, or on-device embeddings straddles both repos.
-- The Android companion app lives in a separate repo (`havencore-companion-app`); anything touching mobile chat, the default-assistant slot, or push notifications straddles both repos.
+- Track cross-repository experiments on the [HC board](havencore-project.md#backlog-and-open-decisions).
 - Multi-user / speaker-aware memory pairs naturally with the L1–L4 memory consolidation tiers — speaker ID (#1) is effectively the prerequisite for that direction, not a side quest.

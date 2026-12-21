@@ -15,6 +15,13 @@ Welcome to the docs for **HavenCore** — a self-hosted AI smart home assistant 
 - [Stretch goals](stretch-goals.md) — speculative / longer-horizon ideas
 - [Archive](archive/README.md) — historical design docs from completed work
 
+## Android Companion and Kiosk
+
+- [Connect a phone or tablet](integrations/companion-app.md) and choose a role.
+- [Pair and manage devices](companion-pairing.md#dashboard-permissions) using Permissions or local owner commands.
+- [Look up paired routes and image jobs](api-reference.md#paired-companion-api).
+- [Follow the shared HC plan](havencore-project.md) for verified milestones, device trials and open decisions.
+
 ## Services
 
 Each service has its own folder under [`services/`](services/README.md):
@@ -29,7 +36,7 @@ Each service has its own folder under [`services/`](services/README.md):
 - [vLLM Vision](services/vllm-vision/README.md) — optional second vLLM for a dedicated Qwen3-VL model; shelved behind the `vllm-vision` compose profile now that the chat model serves vision
 - [Text-to-Image](services/text-to-image/README.md) — ComfyUI image generation
 - [Face Recognition](services/face-recognition/README.md) — InsightFace identity for HA cameras
-- [Postgres](services/postgres/README.md) — conversation + metrics storage
+- [Postgres](services/postgres/README.md) — conversations, metrics, automation and device state
 - [Qdrant](services/qdrant/README.md) — vector DB for semantic memory
 - [Embeddings](services/embeddings/README.md) — text-embeddings-inference
 - [Nginx](services/nginx/README.md) — API gateway
@@ -40,7 +47,7 @@ Each service has its own folder under [`services/`](services/README.md):
 
 - [Home Assistant](integrations/home-assistant.md) — end-user setup and voice examples
 - [Media Control](integrations/media-control.md) — Plex, Music Assistant, and Home Assistant for TV/speaker playback
-- [Companion App (push notifications)](integrations/companion-app.md) — UnifiedPush + ntfy: how the agent wakes the phone with autonomy briefings, anomaly alerts, and reminders
+- [Android push](integrations/companion-app.md#setup-walkthrough) — UnifiedPush and ntfy setup for general notifications
 
 ## Related repositories
 
@@ -48,7 +55,7 @@ HavenCore's clients live in their own repos so they can ship and version
 independently from the agent stack:
 
 - [`havencore-satellite-firmware`](https://github.com/ThatMattCat/havencore-satellite-firmware) — ESP-IDF firmware for ESP32-S3-BOX-3 voice satellites (wake-word, mic capture, OTA via the agent's `/firmware/` route).
-- [`havencore-companion-app`](https://github.com/ThatMattCat/havencore-companion-app) — native Kotlin Android app: in-app chat, voice/assistant-slot, and push notifications. Under active development; consult its own README for current scope.
+- [`havencore-companion-app`](https://github.com/ThatMattCat/havencore-companion-app) — native Kotlin app for personal phones and shared room displays. Its README covers installation, Settings and device permissions.
 
 ## Project overview
 

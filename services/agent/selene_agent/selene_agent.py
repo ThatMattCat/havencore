@@ -5,6 +5,7 @@ Handles startup/shutdown lifecycle, OpenAI-compatible API endpoints,
 and registers API routers for the dashboard.
 """
 
+import asyncio
 import json
 import time
 from typing import List, Optional
@@ -47,6 +48,8 @@ from selene_agent.api.face import router as face_router
 from selene_agent.api.cameras import router as cameras_router
 from selene_agent.api.agent import router as agent_router
 from selene_agent.api.logs import ws_router as logs_ws_router
+from selene_agent.api.pairing import router as pairing_router
+from selene_agent.api.permissions import router as permissions_router
 from selene_agent.api.push import router as push_router
 from selene_agent.utils import log_stream
 from selene_agent.utils.metrics_db import metrics_db
@@ -64,13 +67,14 @@ for _noisy in ("httpx", "httpcore", "openai", "urllib3"):
     _logging.getLogger(_noisy).setLevel(_logging.WARNING)
 
 
-class _SuppressHealthAccessLog(_logging.Filter):
+class _AccessLogFilter(_logging.Filter):
     def filter(self, record: _logging.LogRecord) -> bool:
         msg = record.getMessage()
-        return "/health" not in msg
+        # Pairing URLs include temporary speaker links and private record IDs.
+        return "/health" not in msg and "/api/companion/pairing/" not in msg
 
 
-_logging.getLogger("uvicorn.access").addFilter(_SuppressHealthAccessLog())
+_logging.getLogger("uvicorn.access").addFilter(_AccessLogFilter())
 
 
 # --- Pydantic models for OpenAI-compatible API ---
@@ -209,6 +213,8 @@ async def lifespan(app: FastAPI):
         await agent_state.ensure_schema()
         from selene_agent.utils.push_db import push_db
         await push_db.ensure_schema()
+        from selene_agent.utils.device_registry import device_registry
+        await device_registry.ensure_schema()
     except Exception as e:
         logger.error(f"Failed to initialize database connection: {e}")
 
@@ -367,7 +373,7 @@ if os.path.exists(outputs_dir):
 else:
     logger.warning(f"Outputs directory {outputs_dir} does not exist")
 
-# Cross-origin policy. /api/*, /ws/* and /v1/* have no auth gate, so the
+# Cross-origin policy. Most routes lack an auth gate, so the
 # browser's origin checks are the only thing stopping a random web page a
 # household member opens from driving the tool-calling loop. This installs BOTH
 # the HTTP CORS allowlist and a WebSocket handshake origin guard — CORS does not
@@ -394,6 +400,8 @@ app.include_router(memory_router, prefix="/api")
 app.include_router(face_router, prefix="/api")
 app.include_router(cameras_router, prefix="/api")
 app.include_router(agent_router, prefix="/api")
+app.include_router(pairing_router, prefix="/api")
+app.include_router(permissions_router, prefix="/api")
 app.include_router(push_router, prefix="/api")
 app.include_router(chat_ws_router, prefix="/ws")
 app.include_router(logs_ws_router, prefix="/ws")

@@ -61,8 +61,20 @@ forever, so an `agent` restart leaves nginx proxying to a dead IP until
 nginx itself restarts. The `resolver` directive plus a `set $var ...;
 proxy_pass http://$var;` pattern forces nginx to re-resolve the
 hostname on each request (cached for the resolver's `valid=` window).
-This is applied to every agent location: `/v1/chat/completions`,
-`/api/`, `/ws/`, and the SPA catch-all `/`.
+The same pattern covers `/v1/chat/completions`, `/api/`, `/ws/` and the
+SPA catch-all `/`. REST requests under `/api/` use the `api-agent` alias
+on the internal `api_proxy` network. Keep the nginx address and the
+agent's `FORWARDED_ALLOW_IPS` in sync if you change that subnet. Keep
+other services off that network. Every agent location replaces the
+forwarded scheme and client IP with the ones nginx observed.
+
+The more specific `/api/companion/pairing/` location disables access
+logging, buffering and upstream retries. It allows up to 24 MiB per
+request. Keep these settings for [speaker uploads](../../companion-pairing.md#speaker-playback-hc-13)
+and private device requests. The agent also filters these paths from
+its access log. Mobile image jobs use the general `/api/` location.
+Follow the [credential-free checks](../../troubleshooting.md#android-companion-and-kiosk)
+after proxy changes.
 
 The `/mcp/` location uses the same lazy-DNS pattern to reach the
 [`mcp-tools` service](../mcp-tools/README.md) (`mcp-tools:6010`), with
@@ -73,10 +85,10 @@ would stall.
 ## TLS termination (`selene.renman.wtf`)
 
 nginx terminates TLS itself on port 443 — there is no separate proxy in
-front of it. The same `server` block answers both listeners, so the HTTP
-and HTTPS surfaces are identical, and port 80 deliberately stays plain
-HTTP with no redirect: the satellites (OTA), the companion app, and ntfy
-all speak plain HTTP on the LAN.
+front of it. Both listeners use the same `server` block. Port 80 stays
+available without a redirect for satellite OTA, legacy clients and ntfy.
+The agent requires HTTPS for [companion pairing](../../companion-pairing.md#https-prerequisite)
+and mobile image jobs.
 
 `selene.renman.wtf` has no public DNS record — it resolves only on the
 LAN, where the local DNS server must point it at the Docker host. The
@@ -238,6 +250,7 @@ Per-location `client_max_body_size` overrides nginx's 1 MB default:
 |----------|-----|-----|
 | `/v1/audio/speech` | 10 MB | TTS request bodies are small text payloads. |
 | `/v1/audio/transcriptions` / `/v1/audio/translations` | 25 MB | STT accepts uploaded audio files (Whisper). |
+| `/api/companion/pairing/` | 24 MiB | Paired requests including direct speaker and Android audio uploads. |
 | `/api/` | 300 MB | Agent REST surface — `/api/vision/ask` accepts both phone-camera JPEGs (5–15 MB) and short video clips (a 3-min 1080p H.264 clip is ~150–200 MB; phone footage at 10–15 Mbps can hit ~340 MB). 300 MB covers ~3 min of typical 1080p phone video with margin. **Bind-mount inode pitfall:** atomic-save editors change the inode, so the running container sees the OLD file until `docker compose up -d --force-recreate nginx`; `restart` is not enough. |
 
 Other locations inherit the default 1 MB.

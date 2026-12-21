@@ -222,6 +222,7 @@ AUTONOMY_ACT_ENABLED = os.getenv("AUTONOMY_ACT_ENABLED", "false").lower() == "tr
 AUTONOMY_ACT_DEFAULT_CONFIRMATION_TIMEOUT_SEC = int(
     os.getenv("AUTONOMY_ACT_DEFAULT_CONFIRMATION_TIMEOUT_SEC", "300")
 )
+SPEAKER_AUDIO_ORIGIN = os.getenv("SPEAKER_AUDIO_ORIGIN", "")
 AGENT_BASE_URL = os.getenv("AGENT_BASE_URL", "")
 # Agent's own HTTP base as seen from inside the Docker network (for audio URLs
 # handed to Music Assistant). Defaults to the service hostname on port 6002.

@@ -5,19 +5,29 @@ import asyncio
 import json
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
+from uuid import UUID
 
-from fastapi import APIRouter, HTTPException, Query, Request, WebSocket, WebSocketDisconnect
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, WebSocket, WebSocketDisconnect
 from pydantic import BaseModel, Field
 
 from selene_agent.autonomy import db as autonomy_db
 from selene_agent.autonomy import schedule as autonomy_schedule
-from selene_agent.utils import logger as custom_logger
+from selene_agent.utils import logger as custom_logger, reminders
 from selene_agent.utils.conversation_db import conversation_db
 from selene_agent.utils.origins import is_origin_allowed, is_same_host_origin
 
 logger = custom_logger.get_logger('loki')
 
-router = APIRouter()
+
+async def _dashboard_writes(req: Request):
+    # The legacy dashboard and internal reminder tool share the trusted LAN.
+    # A companion credential is never a substitute for their access boundary.
+    if (req.method != "GET" and "name" not in req.path_params
+            and req.headers.get("authorization", "").lower().startswith("bearer ")):
+        raise HTTPException(403, "Use the paired route")
+
+
+router = APIRouter(dependencies=[Depends(_dashboard_writes)])
 ws_router = APIRouter()
 
 
@@ -30,9 +40,15 @@ def _engine(req: Request):
     return engine
 
 
+def _private(cfg):
+    return "pairing_id" in cfg or cfg.get("channel") == "paired"
+
+
 def _serialize_item(r: Dict[str, Any]) -> Dict[str, Any]:
     return {
         **r,
+        **({"name": "Private reminder", "config": {"channel": "paired"}}
+           if _private(r.get("config") or {}) else {}),
         "next_fire_at": r["next_fire_at"].isoformat() if r.get("next_fire_at") else None,
         "last_fired_at": r["last_fired_at"].isoformat() if r.get("last_fired_at") else None,
         "created_at": r["created_at"].isoformat() if r.get("created_at") else None,
@@ -83,6 +99,26 @@ async def resume(req: Request):
 async def items():
     rows = await autonomy_db.list_all_items()
     return {"items": [_serialize_item(r) for r in rows]}
+
+
+@router.get("/autonomy/reminders")
+async def reminder_tasks():
+    return {"tasks": await reminders.dashboard()}
+
+
+@router.post("/autonomy/reminders/{task_id}")
+async def reminder_outcome(task_id: UUID, body: reminders.Outcome, req: Request):
+    # Same trusted LAN dashboard boundary as the confirmation controls.
+    # Device bearers belong exclusively on the recipient-scoped HTTPS route.
+    origin = req.headers.get("origin")
+    if "authorization" in req.headers or not origin or not (
+        is_origin_allowed(origin) or is_same_host_origin(origin, req.headers.get("host"))
+    ):
+        raise HTTPException(403, "Dashboard origin required")
+    result = await reminders.apply_outcome(task_id, body, recipient=None)
+    if result is None:
+        raise HTTPException(404, "Reminder unavailable")
+    return result
 
 
 @router.get("/autonomy/runs")
@@ -153,6 +189,16 @@ def _validate_agenda(body: Dict[str, Any]) -> None:
 
 @router.post("/autonomy/items")
 async def create_item(body: AgendaCreate, req: Request):
+    if _private(body.config):
+        from selene_agent.utils.device_registry import device_registry
+
+        if body.kind != "reminder" or not any(
+            str(d.pairing_id) == body.config.get("pairing_id") and d.reminders and not d.revoked_at
+            for d in await device_registry.list_devices()
+        ):
+            raise HTTPException(400, "Reminder pairing unavailable")
+        body.name = "Private reminder"
+        body.config.update(channel="paired", personalize=False)
     body_dict = body.model_dump()
     _validate_agenda(body_dict)
     next_fire = None
@@ -198,6 +244,8 @@ async def patch_item(item_id: str, body: AgendaPatch, req: Request):
     current = await autonomy_db.get_item(item_id)
     if current is None:
         raise HTTPException(status_code=404, detail="not found")
+    if "config" in patch and (_private(current.get("config") or {}) or _private(patch["config"])):
+        raise HTTPException(400, "Recreate private reminders to change delivery")
     effective = {**current, **patch}
     if "schedule_cron" in patch or "trigger_spec" in patch:
         _validate_agenda({

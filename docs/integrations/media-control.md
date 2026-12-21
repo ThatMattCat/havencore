@@ -10,6 +10,19 @@ each MCP module live in
 [MCP Music Assistant](../services/agent/tools/music-assistant.md), and
 [MCP Home Assistant](../services/agent/tools/home-assistant.md).
 
+## Sending a clip from Android
+
+- [Direct HA playback](../companion-pairing.md#speaker-playback-hc-13)
+  targets a single authorized player with a reserved IP. On supported
+  Cast receivers, wake from standby and review the reported volume
+  before sending. Check playback and stop against that exact clip.
+- [Android receivers](../companion-pairing.md#android-receivers-and-room-requests-hc-21)
+  require sender and receiver grants, local consent and a foreground app.
+  Each selected device plays independently. Private replies stay local.
+
+The Music Assistant announcement path below has separate routing and
+permissions.
+
 ## How it works
 
 Media control is split across multiple systems, each owning a specific

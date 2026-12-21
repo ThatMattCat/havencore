@@ -37,6 +37,15 @@ Everything runs on a single port (6002). There is no Gradio — the UI is a cust
 
 ## Endpoints
 
+### Android Companion and Kiosk
+
+Use the trusted HTTPS gateway for [paired device routes](../../docs/api-reference.md#paired-companion-api)
+and [mobile image jobs](../../docs/api-reference.md#mobile-image-jobs).
+The [owner guide](../../docs/companion-pairing.md) covers invitations,
+phone grants, room assignments, playback, alerts and remote management.
+Pairing leaves legacy chat and the dashboard on the trusted network.
+See the [HC board](../../docs/havencore-project.md) for test and deployment status.
+
 ### Browser-Accessible (SvelteKit Dashboard)
 
 These all serve the SPA and are meant to be opened in a browser:
@@ -76,16 +85,16 @@ JSON endpoints consumed by the dashboard frontend. Can also be called directly.
 | `GET` | `/api/metrics/summary?days=7` | Aggregates: turns/day, avg llm/total ms, p95 total ms |
 | `GET` | `/api/metrics/top-tools?days=7&limit=10` | Tool call counts and average latency |
 | `POST` | `/api/tts/speak` | Proxy to text-to-speech. Body: `{"text", "voice?", "format?", "speed?"}`. Streams binary audio back |
-| `GET` | `/api/tts/voices` | Voice catalog from the TTS engine (bundled + uploaded voices, OpenAI aliases) |
+| `GET` | `/api/tts/voices` | Voice catalog, fallback indicator and provider capabilities |
 | `GET` | `/api/tts/health` | TTS service health proxy |
 | `POST` | `/api/stt/transcribe` | Multipart proxy to `/v1/audio/transcriptions`. Fields: `file`, `language?`, `response_format?` |
 | `GET` | `/api/stt/health` | STT service health proxy |
-| `POST` | `/api/vision/ask` | Multipart: `image` + `prompt`. Encodes image as data URL and forwards to the vision vLLM at `VISION_API_BASE`. Returns `{response, latency_ms}` |
+| `POST` | `/api/vision/ask` | Multipart `file` and `prompt` for image or short video analysis |
 | `GET` | `/api/vision/health` | Vision service health proxy |
-| `POST` | `/api/comfy/generate` | Body: `{prompt, negative_prompt?, seed?, steps?}`. Queues workflow, returns `{prompt_id}` |
-| `GET` | `/api/comfy/status/{prompt_id}` | Returns `{status: "pending"\|"done", images: [...]}`  |
-| `GET` | `/api/comfy/view?filename=...&subfolder=...` | Streams a generated image from ComfyUI |
-| `GET` | `/api/comfy/health` | ComfyUI service health proxy |
+| `POST` | `/api/comfy/generate` | Dashboard generation returns `job_id` and `status` |
+| `GET` | `/api/comfy/status/{job_id}` | Dashboard status, elapsed time, images and error |
+| `GET` | `/api/comfy/health` | Healthy responses advertise `job_grants` over HTTPS |
+| `POST` | `/api/comfy/jobs` | Start a [mobile job](../../docs/api-reference.md#mobile-image-jobs) and receive its access token |
 
 ### WebSocket Endpoints
 
@@ -190,7 +199,7 @@ Each conversation owns its own `AgentOrchestrator` (messages, `session_id`, `las
 
 ## MCP Tool Servers
 
-Tools are provided by MCP (Model Context Protocol) servers, each running as a subprocess managed by `MCPClientManager`. The LLM sees all tools as OpenAI function-calling format and decides which to invoke.
+Tools are provided by MCP (Model Context Protocol) servers, hosted by [mcp-tools](../../docs/services/mcp-tools/README.md) over Streamable HTTP and discovered by `MCPClientManager`. The LLM sees all tools as OpenAI function-calling format and decides which to invoke.
 
 ### `general_tools`
 | Tool | Description |
@@ -283,7 +292,7 @@ Tools are provided by MCP (Model Context Protocol) servers, each running as a su
 ### `reminder`
 | Tool | Description |
 |------|-------------|
-| `schedule_reminder` | Schedule a one-shot reminder via the autonomy engine |
+| `schedule_reminder` | Schedule one-shot or recurring delivery. For a [private reminder](../../docs/services/agent/tools/reminder.md#private-delivery) pass the pairing UUID alone as the destination |
 | `list_reminders` | List currently scheduled reminders |
 | `cancel_reminder` | Cancel a scheduled reminder by id |
 
@@ -364,10 +373,13 @@ All configuration is via environment variables (loaded in `selene_agent/utils/co
 | `WOLFRAM_ALPHA_API_KEY` | — | Wolfram Alpha API key |
 | `WEATHER_API_KEY` | — | WeatherAPI key |
 
-**Companion-app camera tools**
+**Companion settings**
 
 | Variable | Default | Description |
 |----------|---------|-------------|
+| `REMINDER_NTFY_ORIGIN` | Empty | Trusted ntfy origin for private reminder hints |
+| `SPEAKER_AUDIO_ORIGIN` | Empty | HTTPS origin for direct HA speaker downloads |
+| `FORWARDED_ALLOW_IPS` | nginx address in Compose | Restrict proxy trust to nginx on the dedicated API network |
 | `COMPANION_PHOTO_UPLOAD_TIMEOUT_SEC` | `25` | How long `take_photo` / chained vision tools wait for the phone before erroring |
 | `COMPANION_BLOB_TTL_SEC` | `600` | TTL for uploaded captures held in the in-memory BlobStore |
 | `COMPANION_BLOB_MAX_BYTES` | `10485760` | Per-blob size cap (10 MB) |
@@ -472,13 +484,26 @@ services/agent/
 └── selene_agent/
     ├── selene_agent.py       # FastAPI app, lifespan, OpenAI-compat endpoints, static mount
     ├── orchestrator.py       # Agent loop with event-based streaming + per-turn metrics
+    ├── devices.py            # Local pairing and access commands
     ├── api/
     │   ├── agent.py          # GET/POST /api/agent/* (provider, phase, agent_state)
     │   ├── autonomy.py       # GET/POST /api/autonomy/* (runs, schedules, triggers)
     │   ├── cameras.py        # GET /api/cameras/* (snapshot proxy)
     │   ├── chat.py           # POST /api/chat, WS /ws/chat (persists metrics)
-    │   ├── comfy.py          # POST /api/comfy/generate, status/view/health
-    │   ├── companion.py      # Companion-app device link, photo upload, push device registration
+    │   ├── comfy.py          # Dashboard generation, status and health
+    │   ├── companion.py      # Legacy chat camera uploads and temporary blobs
+    │   ├── pairing.py        # Enrollment, identity and protected feature routes
+    │   ├── automations.py    # Schedules and traces
+    │   ├── automation_decisions.py # Paired review proofs and decisions
+    │   ├── companion_memory.py # Authorized household memory access
+    │   ├── rooms.py          # HA inventory and controls
+    │   ├── speakers.py       # Direct HA speaker sessions
+    │   ├── room_audio.py     # Android receivers and room context
+    │   ├── displays.py       # Kiosk dashboard, reporting and phone management
+    │   ├── display_alerts.py # Assigned events and camera previews
+    │   ├── visitors.py       # Camera snapshots and visitor review
+    │   ├── operations.py     # Paired provider and metric reports
+    │   ├── image_jobs.py     # HTTPS image jobs
     │   ├── conversations.py  # GET /api/conversations
     │   ├── face.py           # GET/POST /api/face/* (people, snapshots, identify)
     │   ├── homeassistant.py  # GET /api/ha/*
@@ -519,6 +544,8 @@ services/agent/
     │   ├── agent_state.py    # Postgres-backed agent_state (provider, phase) read/write
     │   ├── config.py         # Environment-driven configuration
     │   ├── conversation_db.py # PostgreSQL conversation storage/retrieval
+    │   ├── device_registry.py # Pairing, grants and revocation
+    │   ├── reminders.py      # Private reminder occurrences and outcomes
     │   ├── l4_context.py     # L4 system-prompt block builder
     │   ├── log_stream.py     # In-process log ring buffer for /ws/logs
     │   ├── logger.py         # Loki + ring-buffer log handlers
@@ -528,7 +555,7 @@ services/agent/
     │   ├── retrieval.py      # Per-turn L2/L3 retrieval injection
     │   ├── session_pool.py   # SessionOrchestratorPool (LRU + idle sweep + flush + cold-resume)
     │   └── tokens.py         # Token-counting helpers
-    └── modules/              # MCP tool servers (each runs as a subprocess)
+    └── modules/              # MCP modules hosted by mcp-tools
         ├── mcp_device_action_tools/
         ├── mcp_face_tools/
         ├── mcp_general_tools/
@@ -552,16 +579,13 @@ npm run dev
 # Opens on localhost:5173, proxies API calls to localhost:6002
 ```
 
-**Restart agent after Python changes:**
-```bash
-# Code is volume-mounted, so just restart the container
-docker compose restart agent
-```
+See [companion development](../../docs/development.md#companion-development)
+for the agent test workflow. A fresh interpreter loads mounted Python
+changes. Rebuild and recreate services for deployment, especially after
+dashboard, dependency or configuration changes.
 
-**Build and deploy:**
 ```bash
-docker compose build agent
-docker compose up -d agent
+docker compose up -d --build agent mcp-tools
 ```
 
 The Dockerfile uses a multi-stage build: stage 1 builds the SvelteKit frontend with Node 18, stage 2 installs the Python package and copies the built static files into `/srv/agent-static` (outside `/app` so the Docker volume mount doesn't shadow them). At runtime, FastAPI serves from `/srv/agent-static` if present, otherwise falls back to `frontend/build/` for local dev (run `npm run build` in `frontend/` to refresh).
@@ -573,8 +597,9 @@ The Dockerfile uses a multi-stage build: stage 1 builds the SvelteKit frontend w
 | 6002 | HTTP | FastAPI/uvicorn | All endpoints: SPA, REST API, OpenAI-compat, health |
 | 6002 | WebSocket | FastAPI/uvicorn | `/ws/chat` streaming chat |
 
-Via nginx (port 80), all paths are proxied to the agent on 6002:
+The [nginx gateway](../../docs/services/nginx/README.md) listens on 80 and 443.
+
 - `/` → SvelteKit dashboard
-- `/api/*` → REST API (300s timeout)
+- `/api/*` → REST through the private `api-agent` alias (600s read timeout)
 - `/ws/*` → WebSocket (upgrade headers)
-- `/v1/*` → OpenAI-compatible endpoints (300s timeout)
+- `/v1/*` → OpenAI-compatible chat, audio and model endpoints on their respective services

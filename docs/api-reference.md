@@ -3,7 +3,7 @@
 HavenCore exposes three surfaces:
 
 1. **OpenAI-compatible APIs** — `/v1/chat/completions`, `/v1/audio/speech`, `/v1/audio/transcriptions`, `/v1/models`. These ride through the Nginx gateway at `http://localhost` and are used by the voice pipeline (edge devices, external integrations).
-2. **Agent dashboard APIs** — `/api/*` and `/ws/*`, served by the agent on port 6002 (also available through Nginx). Used by the SvelteKit dashboard at `http://localhost:6002/` for chat, metrics, service playgrounds, Home Assistant state, and live logs.
+2. **Dashboard and Android APIs** — `/api/*` and `/ws/*`, served by the agent on port 6002 (also available through Nginx). Used by the SvelteKit dashboard at `http://localhost:6002/` for chat, metrics, service playgrounds, Home Assistant state, and live logs.
 3. **MCP tool mounts** — `/mcp/<name>`, MCP Streamable HTTP endpoints served by the `mcp-tools` service (port 6010 on the host IP; also proxied by the gateway). Consumed by the agent's own MCP client and by external MCP clients holding a mount's bearer token. See [MCP tool mounts (Streamable HTTP)](#mcp-tool-mounts-streamable-http).
 
 ## Authentication
@@ -15,11 +15,15 @@ LLM_API_KEY="your_secret_key"
 curl -H "Authorization: Bearer your_secret_key" http://localhost/v1/models
 ```
 
-The `/api/*` dashboard endpoints are unauthenticated — the dashboard is intended for a private/home network. Do not expose port 6002 to the public internet without adding your own auth in front of it.
+Keep the dashboard, chat, push registration, uploads and port 6002 on a trusted network. Pairing adds authorization to specific routes. It leaves those legacy surfaces accessible. Use the trusted HTTPS gateway for the [paired companion API](#paired-companion-api) and [mobile image jobs](#mobile-image-jobs). Device credentials, job grants and MCP tokens have different uses.
 
-The `/mcp/<name>` tool mounts are the one authenticated surface: every request must carry `Authorization: Bearer <token>` matching that module's `MCP_TOKEN_<NAME>` env var, and a wrong or missing token gets a 401. See [MCP tool mounts (Streamable HTTP)](#mcp-tool-mounts-streamable-http).
+For `/mcp/<name>` tool mounts, every request must carry `Authorization: Bearer <token>` matching that module's `MCP_TOKEN_<NAME>` env var, and a wrong or missing token gets a 401. See [MCP tool mounts (Streamable HTTP)](#mcp-tool-mounts-streamable-http).
 
-Because there is no auth gate, the agent does enforce a **browser origin allowlist** so a random web page on a machine that can reach the LAN cannot drive the API cross-origin. `/api/*` and `/v1/*` run behind a non-wildcard `CORSMiddleware`, and `/ws/*` handshakes (which CORS does not cover) validate the `Origin` header and close mismatches with code `1008`. Requests and handshakes with **no** `Origin` header — the satellite firmware, the companion app, `curl` — are always allowed, and so is an `Origin` equal to the request's own `Host` (same-host auto-allow: the page was served by this deployment, which covers TLS/hostname reverse-proxy fronts with zero config). Configure the allowlist for genuinely cross-host pages with `AGENT_CORS_ORIGINS`; see [configuration.md](configuration.md#browser-origin-allowlist-agent_cors_origins).
+The [browser origin allowlist](configuration.md#browser-origin-allowlist-agent_cors_origins)
+controls cross-origin browser access. WebSockets reject mismatched origins
+with code 1008. Native clients can connect without an Origin header.
+Individual routes still enforce their own requirements, including the
+dashboard origin check for private reminder changes.
 
 ## Chat Completions API
 
@@ -445,7 +449,7 @@ Two ways in:
 
 **Auth**: every mount requires `Authorization: Bearer <token>`, the
 value of that module's `MCP_TOKEN_<NAME>` env var. Wrong or missing →
-401. This is the only authenticated surface HavenCore exposes.
+401. Each mount uses its own token independently of Android credentials.
 
 **Protocol**: standard MCP Streamable HTTP — JSON-RPC over POST with
 `Accept: application/json, text/event-stream`, responses delivered as
@@ -495,7 +499,7 @@ The agent service at `http://localhost:6002` serves both the SvelteKit dashboard
 | `GET`  | `/api/metrics/top-tools` | Tool invocation counts + avg latency |
 | `POST` | `/api/tts/speak` | Synthesize speech (returns audio binary) via the active TTS engine (Kokoro or Chatterbox-Turbo). When `voice` is omitted in the body the agent applies the runtime-override default (see `POST /api/tts/voices/default`) before forwarding upstream. Also forwards the upstream `X-Visemes` response header (base64-JSON Rhubarb viseme timeline) for client-side avatar lip-sync. See `/v1/audio/speech` above for the contract. The agent's aiohttp client to the upstream uses `max_field_size=65536` (vs the 8190-byte default) so the `X-Visemes` header doesn't overflow on long utterances. |
 | `POST` | `/api/tts/speak/stream` | NDJSON streaming synthesis. Same request body as `/api/tts/speak` (`text`, `voice`, `format`, `speed`, `force_voice`), with the same runtime-override voice resolution. Response is `application/x-ndjson`: one JSON event per line, ending with `done` (or `error`). Audio chunks are base64-encoded self-contained WAV files keyed by `seq` and `offset_ms`; visemes ship inline as JSON cue arrays instead of an HTTP header. Under `TTS_PROVIDER=chatterbox` events are per-sentence; under Kokoro (no upstream streaming) the agent emits the same schema as a single buffered chunk. See [Text-to-Speech → Streaming](services/text-to-speech/README.md#streaming-post-v1audiospeechstream) for the full event schema and rationale. |
-| `GET`  | `/api/tts/voices` | Voice catalog + dashboard metadata. Returns `{voices, formats, default, default_override, user_voices, bundled_voices}`. Each entry in `voices` carries `{id, label, kind: "user"\|"bundled", deletable}`. `default_override` is the persisted runtime default (or `null`). |
+| `GET`  | `/api/tts/voices` | Voice catalog + dashboard metadata. Returns `{voices, formats, default, default_override, user_voices, bundled_voices, fallback, capabilities}`. A true `fallback` marks a synthetic list. `capabilities` reports `provider`, `speed`, `streaming`, `cloning` and `preview_formats`. Each entry in `voices` carries `{id, label, kind: "user"\|"bundled", deletable}`. `default_override` is the persisted runtime default (or `null`). |
 | `POST` | `/api/tts/voices/upload` | Multipart upload of a reference clip to clone. **Chatterbox-only — returns 501 under `TTS_PROVIDER=kokoro`** (Kokoro has fixed model voices). Form fields: `name` (1-40 chars, `[A-Za-z0-9_-]`) and `file` (WAV/FLAC/OGG, 3-120 s, 10-30 s recommended). Saved under the TTS service's `/app/voices/` (volume-mounted, persisted). Returns `{name, path, duration_sec, original_sample_rate, stored_sample_rate}`. |
 | `DELETE` | `/api/tts/voices/{name}` | Delete an uploaded clone. **Chatterbox-only — 501 under Kokoro.** Bundled voices 403. If the deleted voice was the runtime-override default, the override is cleared automatically. |
 | `POST` | `/api/tts/voices/default` | Set or clear the runtime-override default voice. Body `{"voice": "<name>"}` to set, `{"voice": null}` to clear. Override is persisted in `agent_state.tts_default_voice` and applied by both `/api/tts/speak` and the autonomy speaker channel. Single source of truth for the assistant's voice across chat, autonomy announcements, companion app, and satellites. |
@@ -505,6 +509,8 @@ The agent service at `http://localhost:6002` serves both the SvelteKit dashboard
 | `POST` | `/api/comfy/generate` | Queue ComfyUI workflow; returns a locally-minted `job_id` |
 | `GET`  | `/api/comfy/status/{job_id}` | Poll generation status. Completed images are fetched as static files from the `/outputs/{filename}` URL returned in the status payload |
 | `GET`  | `/api/{tts,stt,vision,comfy}/health` | Per-service health proxies |
+| `GET` | `/api/autonomy/reminders` | Trusted dashboard summaries of private occurrences with timing and status |
+| `POST` | `/api/autonomy/reminders/{task_id}` | [Done or Snooze](companion-pairing.md#done-and-snooze-hc-05) from the dashboard. Requires an accepted browser origin and rejects Authorization headers |
 | `GET`  | `/api/autonomy/status` | Autonomy engine state (running/paused, last dispatch, next-due) |
 | `POST` | `/api/autonomy/pause` | Runtime kill switch — stop dispatch without restart |
 | `POST` | `/api/autonomy/resume` | Clear runtime kill switch |
@@ -591,21 +597,91 @@ end-to-end flow.
 | `PUT`    | `/api/cameras/{entity}/zone` | Upsert. Body: `{zone: string, zone_label?: string, notes?: string}`. `entity` is the HA camera entity_id (e.g. `camera.front_duo_3_clear`); the path uses FastAPI's `:path` converter so `.` is preserved |
 | `DELETE` | `/api/cameras/{entity}/zone` | Clear the assignment. Returns `{camera_entity, deleted: bool}` |
 
+### Dashboard permissions
+
+The [Permissions page](companion-pairing.md#dashboard-permissions) uses
+`/api/permissions`. It has **no login**. Require a trusted network.
+The dashboard sends `X-HavenCore-Dashboard: permissions`. Writes require
+a matching browser origin. The agent rejects cross-site browser requests
+and requests carrying an Authorization header. These checks do not
+authenticate a person. Keep the API behind the same boundary as the UI.
+
+| Request relative to `/api/permissions` | Result |
+|---|---|
+| `GET` | Device IDs, active grants, roles, dependencies and current revision |
+| `GET /catalog` | Home Assistant areas and eligible target metadata |
+| `POST /invite` | One-use invitation with expiry |
+| `PUT /devices/{id}` | Replace access for one pairing, including individual targets and explicit new stream confirmations |
+| `POST /devices/{id}/revoke`, `DELETE /devices/{id}/editor` | Revoke a pairing or end a kiosk editor session |
+| `POST /roles`, `PUT /roles/{id}`, `DELETE /roles/{id}` | Create, update all assignments atomically or detach and delete |
+
+For every mutation except invitation issuance, include the inventory
+`revision` in the JSON body. On a stale revision (409), reload the inventory
+and review changes again. Phone and kiosk credentials keep the existing
+paired API below. The permission inventory omits bearer tokens, invitation
+codes, push endpoints and private reminder contents.
+
+### Paired companion API
+
+All paths in this table are relative to `/api/companion/pairing`. Use
+[trusted HTTPS](companion-pairing.md#https-prerequisite). Send one
+`Authorization: Bearer` header with the invitation for enrollment and
+the returned device credential for subsequent app requests. Speaker
+downloads use their own short-lived URL and source address check.
+Keep credentials, playback paths and payloads out of logs.
+
+| Requests | Access and behavior |
+|---|---|
+| `POST /enroll`, `GET /me` | [Owner invitation](companion-pairing.md#dashboard-permissions), one-time credential disclosure and current identity |
+| `GET /reminders`, `POST /reminders`, `DELETE /reminders/{delivery_id}`, `POST /reminders/{task_id}` | [Recipient history, pickup, posting receipt and task outcome](companion-pairing.md#done-and-snooze-hc-05) |
+| `GET /home`, `POST /home` | [Household inventory and exact authorized controls](companion-pairing.md#room-access-hc-12) |
+| `GET /speakers`, `POST /speakers/wake`, `POST /speakers/{play_id}`, `GET /speakers/{play_id}`, `POST /speakers/{play_id}/stop`, `GET /audio/{key}`, `HEAD /audio/{key}` | [Direct HA speaker playback and media fetch](companion-pairing.md#speaker-playback-hc-13) |
+| `POST /memory`, `POST /memory/sources`, `GET /memory/count`, `POST /memory/change` | [Search, sources, counts and reviewed changes](companion-pairing.md#memory-access-hc-14) |
+| `GET /automations`, `GET /automations/runs`, `POST /automations/forecast`, `POST /automations/change` | [Schedules, traces, management and household pause](companion-pairing.md#automation-access-hc-15) |
+| `POST /automations/runs/{run_id}/review`, `POST /automations/runs/{run_id}/decide` | [Time-limited review proof and one decision](companion-pairing.md#paired-requests) |
+| `GET /cameras`, `GET /cameras/{entity}/snapshot` | [Owner-selected cameras](companion-pairing.md#camera-and-people-access-hc-16) |
+| `GET /people`, `GET /people/{person_id}`, `GET /people/{person_id}/images/{image_id}`, `GET /detections`, `GET /detections/{event}/snapshot`, `POST /detections/{event}/review` | [Household profiles and detections with separate review permission](companion-pairing.md#private-images-and-review) |
+| `GET /operations/provider`, `GET /operations/metrics` | [Read-only provider and household metrics](companion-pairing.md#operations-access-hc-17) |
+| `POST /display/dashboard` | [Revision-checked publication and initial assignment](companion-pairing.md#dashboard-publication-hc-28) |
+| `POST /display/editor`, `DELETE /display/editor` | [Open or close this display’s editor](companion-pairing.md#kiosk-editor-hc-27). HC-38 sends an empty POST with the display bearer after local PIN unlock. DELETE uses the bearer and matching `X-Display-Editor` and returns 204. |
+| `POST /display/catalog` | [Restricted owner inventory](companion-pairing.md#kiosk-editor-hc-27) with the display bearer and active `X-Display-Editor` |
+| `GET /display`, `POST /display` | [Assigned room](companion-pairing.md#shared-display-access-hc-19) or [published selection](companion-pairing.md#dashboard-publication-hc-28) with [revision-checked power, brightness, fan speed and thermostat controls](companion-pairing.md#display-controls-hc-33) and [area checks for kiosk requests](companion-pairing.md#published-kiosk-requests-hc-34). Camera rows can include [`stream_since_revision`](companion-pairing.md#live-kiosk-cameras-hc-35) to check local consent after missed revisions. |
+| `GET /receivers`, `POST /receivers/receive`, `POST /receivers/{play_id}/fetch`, `POST /receivers/{play_id}`, `GET /receivers/{play_id}`, `POST /receivers/{play_id}/stop` | [Android audio, receiver heartbeat and room context](companion-pairing.md#android-receivers-and-room-requests-hc-21) |
+| `GET /display/{assignment}/alerts`, `POST /display/{assignment}/alerts/{event_id}/dismiss`, `GET /display/{assignment}/alerts/{event_id}/frame` | [Room alerts and event-bound camera previews](companion-pairing.md#household-alerts-hc-24) |
+| `POST /display/catalog` with `cameras_only:true`, `POST /display/cameras/select` | [Stage one live camera](companion-pairing.md#live-kiosk-cameras-hc-35) with the display editor before publishing |
+| `POST /display/streams`, `GET /display/streams/{stream_id}/{resource}`, `DELETE /display/streams/{stream_id}` | [Video-only HLS](companion-pairing.md#live-kiosk-cameras-hc-35) for one published camera. Require the display bearer for every playlist, initialization file, segment and key. |
+| `POST /display/report`, `GET /displays`, `POST /displays/{target}` | [Local consent, owner phone reports and appearance edits](companion-pairing.md#remote-display-management-hc-25). A 202 means queued. Verify the next report. |
+
+### Mobile image jobs
+
+A healthy `GET /api/comfy/health` response reports `job_grants: true`
+over HTTPS. Creation is open to callers on the trusted network over HTTPS. The
+returned bearer token grants access to one job's temporary agent copies.
+Keep ComfyUI, dashboard jobs and static outputs private. The agent stores
+up to 32 jobs in memory for at most one hour from submission. Eviction or
+restart can end access sooner.
+
+| Method | Endpoint | Result |
+|---|---|---|
+| POST | `/api/comfy/jobs` | Send `prompt` and optional `negative_prompt`, `seed`, `steps`. Returns 202 with `job_id`, `status` and `access_token`. A full queue returns 503. |
+| GET | `/api/comfy/jobs/{job_id}` | With job bearer, read `pending`, `done` or `error`, elapsed time and image URLs |
+| GET | `/api/comfy/jobs/{job_id}/outputs/{index}` | Send the same bearer to retrieve one PNG |
+| DELETE | `/api/comfy/jobs/{job_id}` | With job bearer, revoke access (204). ComfyUI can still finish queued work. |
+
 ### Push registration (companion-app)
 
 `/api/push/register` is the agent's inbound registration surface for
 [UnifiedPush](https://unifiedpush.org/) endpoints — used by the
 [`havencore-companion-app`](https://github.com/ThatMattCat/havencore-companion-app)
-to deliver autonomy briefings, anomaly alerts, and ad-hoc agent
+to deliver general alerts and ad-hoc agent
 messages to a phone without keeping a WebSocket open. Endpoints are
 self-contained URLs produced by the user's distributor (typically the
-ntfy Android app), and the agent stores them verbatim — there is no
-agent-side ntfy server URL config. See the
+ntfy Android app). General fan-out uses these URLs directly.
+[Private reminder hints](companion-pairing.md#private-reminders-hc-04) use a separate origin setting. See the
 [companion-app integration](integrations/companion-app.md) walkthrough
 for the end-to-end flow and setup checklist.
 
-LAN-only stack — these routes are unauthenticated like the rest of
-`/api/*`. Backed by the `push_devices` Postgres table.
+These legacy routes rely on trusted network access. They do not use paired credentials. Backed by the `push_devices` Postgres table.
 
 | Method | Endpoint | Purpose |
 |--------|----------|---------|
@@ -637,8 +713,7 @@ for the end-to-end flow and
 for the env vars (`COMPANION_PHOTO_UPLOAD_TIMEOUT_SEC`,
 `COMPANION_BLOB_TTL_SEC`, `COMPANION_BLOB_MAX_BYTES`).
 
-LAN-only stack — these routes are unauthenticated like the rest of
-`/api/*`.
+These legacy routes rely on trusted network access. They do not use paired credentials.
 
 | Method | Endpoint | Purpose |
 |--------|----------|---------|

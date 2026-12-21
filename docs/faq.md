@@ -2,6 +2,23 @@
 
 This document answers common questions about HavenCore setup, usage, and troubleshooting.
 
+## Android phones and tablets
+
+### Do I need to pair for chat?
+
+Personal chat works on a trusted network without enrollment. [Pair the
+phone](companion-pairing.md#choose-a-role) for private reminders and
+owner-granted controls. Wireless ADB is only for development and installation.
+For a shared room use a dedicated Kiosk pairing. Legacy personal wall
+mode can show History. The Kiosk PIN protects app settings only.
+
+### Does pairing enable every feature?
+
+New phone pairings have identity and reminder access. The owner grants
+additional permissions separately. A Kiosk needs a room assignment.
+Receiving room audio, seeing alerts and accepting screen changes also
+require local choices. See [troubleshooting](troubleshooting.md#android-companion-and-kiosk).
+
 ## General Questions
 
 ### What is HavenCore?
@@ -22,7 +39,7 @@ HavenCore is a self-hosted AI smart home assistant that provides:
 
 | Feature | HavenCore | Commercial Assistants |
 |---------|-----------|----------------------|
-| **Privacy** | Completely local/private | Cloud-based, data collected |
+| **Privacy** | Local by default, with optional external providers | Cloud-based, data collected |
 | **Customization** | Fully customizable and extensible | Limited customization |
 | **Ownership** | You own and control everything | Controlled by corporation |
 | **Integration** | Direct API access, unlimited integrations | Limited to approved partnerships |
@@ -247,21 +264,16 @@ curl -X POST http://localhost/v1/chat/completions \
 
 ### How does HavenCore handle privacy?
 
-**Complete Local Processing**:
-- All voice data processed locally (never sent to cloud)
-- Conversations stored locally in your PostgreSQL database
-- AI inference happens on your hardware
+The default speech and language models run locally. The server stores
+conversation history in PostgreSQL and semantic memory in Qdrant.
+Optional providers and tools can send content outside your network,
+including search queries, messages and notification payloads.
 
-**External API Usage** (optional):
-- Weather data (if weather API key provided)
-- Web search (if search API key provided)
-- Computational queries (if WolframAlpha key provided)
-
-**Data Control**:
-- You control all data storage and retention
-- Database backups under your control
-- No telemetry or usage data sent anywhere
-- Full conversation history encryption possible
+General push sends the body to every registered endpoint. [Private
+reminders](companion-pairing.md#private-reminders-hc-04) send a
+content-free hint and restrict pickup to the paired recipient. The
+original chat, tool arguments and backups can still contain private
+information. Choose only household-safe content for shared displays.
 
 ## Troubleshooting Common Issues
 
@@ -295,17 +307,10 @@ docker system df  # Check Docker space usage
 
 ### API calls return 401 Unauthorized
 
-**Check API key configuration**:
-```bash
-# Verify API key in environment
-grep LLM_API_KEY .env
-
-# Test with correct authorization header
-curl -H "Authorization: Bearer your_actual_api_key" http://localhost/health
-
-# Restart services to pick up changes
-docker compose restart agent
-```
+Identify the [API surface](api-reference.md#authentication) first.
+A phone credential, image job token and MCP mount token serve different
+routes. `LLM_API_KEY` configures model access. Never send it to a device
+pairing endpoint.
 
 ### Home Assistant integration not working
 

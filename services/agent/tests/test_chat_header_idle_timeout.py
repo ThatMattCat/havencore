@@ -132,6 +132,9 @@ def test_ws_mid_stream_idle_timeout_update(app_and_pool):
 
         # Mid-stream update: second session frame bumps the override.
         ws.send_json({"type": "session", "idle_timeout": 120})
+        # Session updates have no acknowledgement. Wait for the next mock turn.
+        ws.send_json({"message": "hi"})
+        assert ws.receive_json()["type"] == EventType.DONE.value
         assert pool.orch.idle_timeout_override == 120
 
 

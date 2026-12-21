@@ -30,6 +30,16 @@ and the project aims to follow [Semantic Versioning](https://semver.org/spec/v2.
 
 ### Added
 
+- [Companion and Kiosk support through HC-25](docs/havencore-project.md).
+  Owners can issue and revoke device credentials, grant phone access
+  and assign separate shared displays behind the HTTPS gateway.
+- Private reminders with per-occurrence Done and Snooze, paired room
+  controls, speaker playback, memory, automation review, cameras,
+  visitor review and metrics. Mobile image jobs use separate grants.
+- Room dashboards, Android audio receivers, household alerts, temporary
+  camera previews and display reports with opt-in phone management.
+  See the [setup and upgrade instructions](docs/companion-pairing.md).
+
 - **`POST /api/conversations/{session_id}/resume`** — hydrate a stored
   conversation back into the live pool. Powers the dashboard's new
   **Resume** button on `/history`.

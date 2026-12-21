@@ -160,6 +160,9 @@ def test_ws_mid_stream_device_name_update(app_and_pool):
         assert pool.orch.device_name == "WebTab"
 
         ws.send_json({"type": "session", "device_name": "WebTab2"})
+        # Session updates have no acknowledgement. Wait for the next mock turn.
+        ws.send_json({"message": "hi"})
+        assert ws.receive_json()["type"] == EventType.DONE.value
         assert pool.orch.device_name == "WebTab2"
 
 
@@ -177,6 +180,9 @@ def test_ws_mid_stream_omitted_field_preserves_name(app_and_pool):
 
         # A mid-stream session frame without device_name should not clobber.
         ws.send_json({"type": "session", "idle_timeout": 60})
+        # Session updates have no acknowledgement. Wait for the next mock turn.
+        ws.send_json({"message": "hi"})
+        assert ws.receive_json()["type"] == EventType.DONE.value
         assert pool.orch.device_name == "Stable"
 
 

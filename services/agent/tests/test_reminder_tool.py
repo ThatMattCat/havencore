@@ -448,3 +448,21 @@ async def test_mcp_call_tool_rejects_invalid_channel_via_enum():
             "in_seconds": 60,
             "channel": "carrier_pigeon",
         })
+
+
+@pytest.mark.asyncio
+async def test_private_target_never_defaults_to_signal():
+    from uuid import uuid4
+    from selene_agent.modules.mcp_reminder_tools import mcp_server
+
+    fake = _FakeSession(_FakeResponse(200, {"item": {"id": "scheduled"}}))
+    server = mcp_server.ReminderToolsServer()
+    args = {"title": "Synthetic", "in_seconds": 600, "pairing_id": str(uuid4())}
+    with patch.object(mcp_server.aiohttp, "ClientSession", return_value=fake):
+        for override in ({"pairing_id": ""}, {"pairing_id": "Phone"}, {"channel": "signal"}, {"to": "all"}):
+            assert (await server.schedule_reminder({**args, **override}))["status"] == "error"
+        assert (await server.schedule_reminder(args))["channel"] == "paired"
+    posted = fake.last_call["json"]
+    assert posted["name"] == "Private reminder"
+    assert posted["config"]["pairing_id"] == args["pairing_id"]
+    assert posted["config"]["personalize"] is False

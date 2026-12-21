@@ -110,6 +110,7 @@ class MetricsDB:
             agg = await conn.fetchrow(
                 """
                 SELECT
+                    CURRENT_DATE AS server_day,
                     COUNT(*)::int AS turns,
                     COALESCE(AVG(llm_ms), 0)::int AS avg_llm_ms,
                     COALESCE(AVG(total_ms), 0)::int AS avg_total_ms,
@@ -142,6 +143,7 @@ class MetricsDB:
         denom = cache_read + cache_create
         cache_hit_rate = (cache_read / denom) if denom > 0 else None
         return {
+            "server_day": agg["server_day"].isoformat(),
             "turns": agg["turns"] if agg else 0,
             "avg_llm_ms": agg["avg_llm_ms"] if agg else 0,
             "avg_total_ms": agg["avg_total_ms"] if agg else 0,

@@ -2,6 +2,29 @@
 
 This guide covers common issues, solutions, and debugging techniques for HavenCore. Issues are organized by category and severity.
 
+## Android Companion and Kiosk
+
+Check the gateway with **no credentials**. Substitute the device's
+trusted hostname. A certificate error needs a DNS or certificate fix.
+
+```sh
+curl -i https://haven.example.org/api/companion/pairing/me
+curl -i http://haven.example.org/api/companion/pairing/me
+```
+
+Expect 401 over HTTPS and 403 over HTTP. If both return 403, verify
+[proxy trust](companion-pairing.md#https-prerequisite), including the
+private nginx address. Keep certificate validation enabled.
+
+| Symptom | What to check |
+|---|---|
+| Chat works but a paired request fails | Check access against the original HTTPS origin. A 401 can mean a revoked credential. After a lost enrollment response check the local owner list for an orphan before issuing another invitation. For a 403 verify the role and grant. |
+| General push works but a private reminder is missing | Check the reminders scope, exact recipient, notification permission, push switch and `REMINDER_NTFY_ORIGIN`. Resume within 24 hours for pickup. [Done and Snooze](companion-pairing.md#done-and-snooze-hc-05) apply to one occurrence. |
+| Kiosk is empty or missing controls | Check the [room assignment](companion-pairing.md#shared-display-access-hc-19), HA area and exact read and control lists. A read-only room has no switches. Reassignment resets the layout. |
+| The phone shows stale screen settings | Confirm the [manager pairing](companion-pairing.md#remote-display-management-hc-25), local consent and a foreground tablet with network access. A queued change requires a matching report. Check before sending again. |
+| No audio destination | Check [HA speaker](companion-pairing.md#speaker-playback-hc-13) address, HTTPS reachability and reported volume, or [Android receiver](companion-pairing.md#android-receivers-and-room-requests-hc-21) permission, foreground state, local switch and quiet hours. Never reroute automatically. |
+| An image job disappears | Check the original [job grant](api-reference.md#mobile-image-jobs). Jobs expire after at most one hour and can be lost on restart or eviction. |
+
 ## Quick Diagnostics
 
 ### System Health Check
@@ -416,26 +439,11 @@ docker compose logs postgres
 ### API Errors
 
 #### Symptom: 401 Unauthorized errors
-```json
-{
-  "error": {
-    "message": "Invalid API key provided",
-    "type": "authentication_error"
-  }
-}
-```
 
-**Solution**:
-```bash
-# Check API key configuration
-grep LLM_API_KEY .env
-
-# Test with correct key
-curl -H "Authorization: Bearer your_api_key" http://localhost/health
-
-# Restart services to pick up new API key
-docker compose restart agent
-```
+Identify the [route and credential](api-reference.md#authentication)
+before changing configuration. For paired requests see the
+[Android checks](#android-companion-and-kiosk). For MCP check the
+specific module token. A successful health check cannot validate either.
 
 #### Symptom: 500 Internal Server Error
 ```json

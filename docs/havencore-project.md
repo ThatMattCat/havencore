@@ -1,0 +1,765 @@
+# HavenCore
+
+Shared development notes for the HavenCore server and Android companion.
+Use this board for cross-repository decisions, open questions and next
+steps. Record confirmed changes with their repository and verification
+status. Keep it short and safe to publish. Personal memories, chat
+transcripts, private server details and credentials stay out of Git.
+
+## Current project
+
+**HC-01 through HC-38 verified locally. The coding queue is empty.**
+For each `next` or
+`fresh next`, follow [Next steps](#next-steps) and the [handoff instructions](#working-across-checkouts).
+
+The server, phone and tablet remain on HC-37 with the separate
+[lights and fans fix](#deployment-and-hardware-evidence) on the agent.
+The [extended device trial](#device-checks)
+and [dashboard follow-ups](#backlog-and-open-decisions) remain separate.
+The dated notes under each milestone describe that step when verified.
+
+| Milestones | What is available | Where to look |
+|---|---|---|
+| HC-01–05 | Separate device credentials, private reminders and shared Done and Snooze outcomes | [Pairing guide](companion-pairing.md) |
+| HC-06–11 | Native Home and Today, Chat, sharing, voice, image generation and vision | [Phone design and checks](../../havencore-companion-app/docs/mobile-design.md) |
+| HC-12–17 | Rooms, speakers, memory, routines, decisions, cameras, people and system metrics | [Dashboard coverage](../../havencore-companion-app/docs/mobile-coverage.md) |
+| HC-18–25 | Room dashboards, screensavers, Android receivers, voice, optional moon, alerts, camera previews and phone management | [Kiosk design and checks](../../havencore-companion-app/docs/kiosk-design.md) |
+| HC-26–37 | Per-tablet grids, cross-room selection, owner editing, live camera tiles and display-specific access for Selene | [Upgrade and recovery](../../havencore-companion-app/docs/kiosk-design.md#upgrade-and-recovery) |
+| HC-38 | Edit devices and camera tiles after one local owner PIN unlock | [Kiosk owner access](#kiosk-owner-access) |
+
+For setup use the [Android integration guide](integrations/companion-app.md).
+Android document links assume the [companion repository](https://github.com/ThatMattCat/havencore-companion-app)
+is checked out alongside this repository.
+
+### Deployment and hardware evidence
+
+- **Kiosk lights and fans, 2026-12-21 UTC.** The agent now accepts
+  [HA estimates](companion-pairing.md#display-controls-hc-33) in the
+  catalog, dashboard and readback. Verified 767 isolated tests and four
+  live catalog entries without operating any devices. Deployed only
+  `agent:hc37-light-fan-20261221` from HC-37 with the changed display
+  module. The agent uses packaged source and retains the outputs and
+  clone mounts. A normal Compose recreate picks up the working tree,
+  including separate permissions work. Review that work before rollout.
+- **Deployed through HC-37, 2026-12-21 UTC.** The agent, dashboard and
+  MCP tools use the tested image. After fixing test timing for WebSocket
+  session updates, 765 isolated tests and an extra 100-update check
+  passed. Excluded live memory consolidation. Verified TLS, dashboard,
+  model, scheduler, database migration, 11 tool servers and 69 tools.
+  New editor, publication and stream routes returned 401 without
+  credentials over HTTPS and 403 over HTTP.
+- **Permissions verified, 2026-12-21 UTC.** Both Android installations
+  have all requested runtime grants, overlay access and battery exemptions.
+  The upgrade preserved both pairings, all 15 personal phone scopes, the
+  read-only display assignment, management and audio grants. Check for
+  a fresh tablet report when the kiosk is open. Use the [owner editor](companion-pairing.md#kiosk-editor-hc-27)
+  to change shared controls without reassigning the room.
+- **Installed through HC-37, 2026-12-21 UTC.** Updated the Android 17
+  phone and Android 16 tablet in place over Wireless ADB. Both installed
+  APKs matched the signed debug build by SHA-256. Both devices resolved
+  the launcher and the text and JPEG share targets. The
+  [mounted tablet checks](../../havencore-companion-app/docs/kiosk-design.md#mounted-tablet-checklist)
+  remain pending.
+- **Deployed through HC-25, 2026-12-20.** The rebuilt agent, dashboard
+  and MCP tools share the image that passed 120 checks. Verified the
+  running image and configuration, gateway certificate, dashboard, model,
+  database, display tables, scheduler, memory counts, 11 tool servers
+  and 69 tools. Protected display, receiver, speaker wake and operations
+  routes returned 401 over HTTPS without credentials and 403 over HTTP.
+- **Installed through HC-25, 2026-12-20.** Updated the Android 17 phone
+  first, then the Android 16 tablet in place over Wireless ADB. Both
+  installed APKs matched the signed debug build by SHA-256. Android
+  resolved the launcher and both share targets on each device.
+- **Kiosk connected, 2026-12-20.** Paired and assigned a read-only
+  room after local owner unlock. Verified four rows on the locked
+  tablet dashboard. Enabled phone management and confirmed a live
+  battery and screen settings report in the server's owner phone feed.
+  Remote edits from the phone and the extended trial remain open.
+- **Owner access and room audio, 2026-12-20.** Verified all 15 phone
+  scopes, current home controls, cameras, direct speaker grants and
+  display ownership. Enabled phone send and receive permissions and
+  assigned the display as a receiver. Verified both grants after the
+  change. The tablet's local opt-in and live playback need confirmation.
+- **Pairing and speaker setup, 2026-12-20.** Verified the personal phone's
+  [server grants](companion-pairing.md) and read the room, camera and
+  direct speaker lists without operating devices. Configured the audio
+  origin and kept pairing paths out of nginx and agent access logs.
+  The updated agent passed 111 tests. A synthetic link was absent from
+  both live access logs. Check playback, stop and reports on hardware.
+- **Cast standby fix in both checkouts, 2026-12-20.** Home Assistant
+  hides volume while the Cast receiver is off. The [speaker picker](companion-pairing.md#speaker-playback-hc-13)
+  can now request wake on an authorized Google Home Mini and review
+  the reported volume before sending. Read-only inventory recognized
+  standby. Simulated HA and Android covered wake, permission changes,
+  failed verification and separate playback. Included in the HC-25
+  deployment. Live wake, volume, playback and stop remain untested.
+
+## Next steps
+
+On `next` or a request to perform the next step, do the first unchecked
+item in order. Read the relevant repository guides, inspect both working
+trees for existing work and continue from the code. Implement the item,
+run its checks and update this board in the same turn. Keep the scope to
+one item unless the user asks for more. A session starts with the board,
+so there is no need for a prompt or transcript from the last chat.
+
+Change `[ ]` to `[x]` after verification. Add a short note under that
+item with the repository, evidence and any follow-up. If blocked, keep
+the box open with the specific blocker and the next action. If all are
+done, report that the queue is complete. Keep hardware checks below
+separate. A request for the next coding step alone does not request a
+deployment, access to a personal device, or sending a real notification.
+
+- [x] **HC-01 — Add a revocable device registry in the agent.**
+  Start at `services/agent/selene_agent/api/push.py` and
+  `utils/push_db.py` in that package. Separate authenticated identity
+  from existing public labels, chat names and push registration IDs.
+  Add storage and tests for issuing expiring one-use invitations,
+  claiming one atomically, listing paired devices and revoking one.
+  Test expiry, concurrent replay, duplicate labels and isolated
+  revocation. Use synthetic devices and keep this step server-internal.
+  - Verified in havencore, 2026-12-20. Four agent tests passed in isolated
+    PostgreSQL schemas covering expiry, eight competing claims, rollback,
+    duplicate labels and isolated revocation. `utils/device_registry.py`
+    stores token digests and issues independent pairing IDs. HC-02 can
+    use this internal registry for owner commands and HTTPS enrollment.
+- [x] **HC-02 — Expose an owner-controlled pairing flow.**
+  Provide local owner commands to invite, list and revoke. Document
+  the Android contract. Add protected enrollment and identity checks
+  over HTTPS. Test unauthorized, expired and revoked credentials, and
+  keep credentials out of logs and unauthenticated registration routes.
+  - Verified in havencore, 2026-12-20. Six registry and pairing tests
+    passed in isolated PostgreSQL schemas. A loopback TLS check confirmed
+    enrollment (201), identity (200) and denial after revocation (401).
+    See [owner commands and Android contract](companion-pairing.md).
+    Configure a trusted HTTPS endpoint before live pairing. No deployment.
+- [x] **HC-03 — Pair this phone from Android Settings.**
+  Show the destination and requested scopes before pairing. Protect
+  credentials with Android Keystore. Handle cancel, forget, revocation
+  and offline recovery. Keep legacy chat usable. Verify with a mock
+  server and cover wall-display behavior.
+  - Verified in havencore-companion-app, 2026-12-20. Debug build and
+    lint passed with 46 warnings. All 18 tests passed, including mock TLS
+    enrollment, encrypted reload with a test key, offline recovery,
+    revocation, forget, cancellation and wall-display privacy. Reviewed
+    light and dark Settings renders. Live HTTPS and Android Keystore
+    remain device checks. HC-04 needs a new scope beyond identity.
+- [x] **HC-04 — Deliver one reminder to one paired phone.**
+  Add a device target to the reminder tool and handler. Send an opaque
+  hint only to that device. Fetch details after authorization. Test a
+  phone and a tablet, expiry, offline pickup and revocation. Never fall
+  back to general broadcast for a private reminder.
+  - Verified in havencore and havencore-companion-app, 2026-12-20.
+    43 agent tests and 18 Android tests passed. Isolated PostgreSQL,
+    mocked push and HTTPS covered phone/tablet isolation, expiry, offline
+    pickup, revocation and notification receipt. Debug build and lint
+    passed (46 warnings). Reviewed both pairing themes. See the
+    [setup guide](companion-pairing.md) for fresh reminder scope,
+    REMINDER_NTFY_ORIGIN and 24-hour pickup. Live delivery and system
+    notification appearance remain hardware checks. No deployment.
+    HC-05 needs durable task state separate from delivery receipts.
+- [x] **HC-05 — Make Done and Snooze reliable.**
+  Reconcile reminder state across the phone, dashboard and scheduler.
+  Test duplicate delivery, repeated taps, simultaneous completion,
+  process death and a delayed retry. Verify only one future reminder
+  survives a snooze and none survives completion.
+  - Verified in havencore and havencore-companion-app, 2026-12-20.
+    76 agent tests and 22 Android tests passed. Isolated PostgreSQL
+    and mock HTTPS covered duplicate deliveries, concurrent taps,
+    interrupted dispatch, persisted job reconstruction and late retries.
+    Snooze left one 10-minute deadline and Done left none for that
+    occurrence. Dashboard and Android builds passed, lint had 46 warnings.
+    Reviewed synthetic Chromium and Robolectric renders. See the
+    [outcome contract](companion-pairing.md#done-and-snooze-hc-05).
+    Live push, OS process death, reboot and TalkBack remain device checks.
+    No deployment.
+
+### Native Android redesign and full HavenCore access
+
+Use the [mobile design brief](../../havencore-companion-app/docs/companion-roadmap.md#native-mobile-redesign-and-full-havencore-access)
+and its visual release checks for each item. Keep the experience native
+to mobile. Track any missing server contracts here as they surface.
+
+- [x] **HC-06 — Design the mobile experience and map web coverage.**
+  Inventory dashboard and playground actions, settings and permissions.
+  Prototype Home, a playground and Chat with synthetic data. Review
+  light and dark screenshots before settling the design.
+  - Verified in havencore-companion-app, 2026-12-20. Mapped 18 web
+    routes in the [action inventory](../../havencore-companion-app/docs/mobile-coverage.md).
+    Reviewed [native Home, Chat and speech studio renders](../../havencore-companion-app/docs/mobile-design.md)
+    in both themes with synthetic data. Debug build, lint (46 warnings)
+    and 31 tests passed. Check reach, TalkBack and live audio on hardware.
+    HC-07 can try the open ring and center dot at launcher sizes.
+  - Server gaps for later items include scoped reads, writes and protected
+    media, HA rooms and verified controls,
+    speaker playback status and stop, memory re-indexing after edits,
+    recipient task history, paired decision proof, fresh camera views
+    and redacted logs. Keep sensitive controls gated. No deployment.
+- [x] **HC-07 — Give HavenCore a distinctive Android icon.**
+  Replace the launcher artwork with an original adaptive mark. Check
+  round, squircle, themed monochrome, splash and notification
+  treatments at actual size.
+  - Verified in havencore-companion-app, 2026-12-20. Reviewed the
+    [adaptive halo and notification glyph](../../havencore-companion-app/docs/mobile-design.md#android-icon)
+    in Android 35 renders at actual size, including round, squircle,
+    themed and day/night splash samples. Debug build and 35 tests passed.
+    Lint reported 44 warnings and no errors. Check real launcher tints,
+    cold launch and the notification shade on hardware. No installation
+    or live push. HC-08 starts with the native Home dashboard.
+- [x] **HC-08 — Build the native Home dashboard.**
+  Bring Today, quick chat, recent conversations, home and system
+  status, memory, autonomy and tool discovery together. Make every
+  available destination reachable and test offline recovery and deep
+  links.
+  - Verified in havencore-companion-app, 2026-12-20. Debug build, lint
+    (44 warnings, no errors) and 45 tests passed. Android 35 Robolectric
+    and MockWebServer covered review and return, chat resume, cold and
+    warm notification links, shortcuts, offline recovery and wall privacy.
+    Reviewed [Home renders](../../havencore-companion-app/docs/mobile-design.md#home-dashboard)
+    in both themes, large text, dynamic color and tablet layouts.
+    Browser links are labeled. Memory stays at proposals pending scoped
+    reads. No installation or deployment. HC-09 continues with existing
+    screens. Check reach, TalkBack, insets, audio and live links on devices.
+- [x] **HC-09 — Refresh the existing Android experience.**
+  Carry the new design through Chat, History, Settings, pairing,
+  sharing, review sheets, voice assist and wall display. Verify
+  existing navigation, capture and playback flows.
+  - Verified in havencore-companion-app, 2026-12-20. Debug build and
+    58 tests passed. Lint reported 44 warnings and no errors. Android 35
+    Robolectric and MockWebServer covered navigation, photo consent, four
+    camera actions, recording cancellation, delayed history, wake handoff
+    and single- and multi-chunk speech. Reviewed [Android screens](../../havencore-companion-app/docs/mobile-design.md#existing-android-screens)
+    in both themes, large text, dynamic color, reduced motion and wall
+    mode. No installation or deployment. Check TalkBack, insets, camera,
+    audio, assistant role and wake detection on hardware.
+- [x] **HC-10 — Build the voice and audio playground.**
+  Support speech recording, file transcription, voice selection, speech
+  generation, preview, saving and sharing. Check provider capabilities
+  and preserve drafts across interruptions.
+  - Verified in havencore and havencore-companion-app, 2026-12-20.
+    Four mocked agent tests and 68 Android tests passed. Debug build
+    and lint passed with 44 warnings. Robolectric and MockWebServer
+    covered recording, consent, retries, draft recovery, seeking,
+    streaming, save and share. Reviewed [studio renders](../../havencore-companion-app/docs/mobile-design.md#voice-and-audio-playground).
+    `GET /api/tts/voices` now marks fallback lists and reports provider
+    capabilities. Older agents get buffered WAV. Check live audio,
+    file providers and TalkBack on hardware. No deployment or install.
+    HC-11 continues Create with images and vision.
+- [x] **HC-11 — Build image generation and vision playgrounds.**
+  Offer prompt editing, generation controls, progress, results, save
+  and share, plus camera or gallery analysis with explicit consent.
+  Test failures and retries.
+  - Verified in havencore and havencore-companion-app, 2026-12-20.
+    Debug build, 79 Android tests and nine agent tests passed. Lint
+    reported 44 warnings and no errors. Mock HTTPS and Robolectric
+    covered consent, retries, job recovery, isolation, expiry and export.
+    Reviewed [Android renders](../../havencore-companion-app/docs/mobile-design.md#image-generation-and-vision).
+    [HTTPS job grants](../../havencore-companion-app/docs/wire-protocol.md#image-jobs)
+    protect only each new job’s agent copies. Keep ComfyUI and legacy
+    outputs private. Check live providers, proxy, Keystore, camera, video,
+    sharing and TalkBack on hardware. No deployment or install.
+    HC-12 starts with room data and authorized state changes.
+- [x] **HC-12 — Control the home by room.**
+  Add favorites, device search, state and domain-specific controls.
+  Verify authorized changes against actual state and distinguish
+  unavailable devices.
+  - Verified in havencore and havencore-companion-app, 2026-12-20.
+    Debug build, 89 Android tests and 21 agent tests passed. Lint had
+    44 warnings and no errors. Isolated PostgreSQL, simulated HA and
+    mock HTTPS covered area mapping, revocation, stale state, delayed
+    readback and recovery without replay. Reviewed [Android renders](../../havencore-companion-app/docs/mobile-design.md#rooms-and-device-controls).
+    [Owner grants](companion-pairing.md#room-access-hc-12) enable the
+    inventory and exact light, fan or switch IDs. Scenes stay read-only.
+    Check live HA, proxy, Keystore and TalkBack on devices. No deployment
+    or install. HC-13 needs separate speaker routing and playback access.
+- [x] **HC-13 — Send audio to selected speakers.**
+  Choose phone or room output for generated speech and supported audio.
+  Verify routing, volume, stop and failure handling. Never redirect
+  private audio to another output.
+  - Verified in havencore and havencore-companion-app, 2026-12-20.
+    Debug build, 98 Android tests and 30 agent tests passed. Lint had
+    44 warnings and no errors. Isolated PostgreSQL, simulated HA and
+    mock HTTPS covered exact routing, volume readback, stop, cancellation,
+    revocation and failure without replay or fallback. Reviewed [Android renders](../../havencore-companion-app/docs/mobile-design.md#room-playback).
+    [Separate speaker grants](companion-pairing.md#speaker-playback-hc-13)
+    require direct HA players with fixed addresses and HTTPS. Check live
+    proxy, sound, stop, codecs and TalkBack on hardware. No deployment
+    or install. HC-14 starts with scoped memory reads and edits.
+- [x] **HC-14 — Browse and manage memory.**
+  Cover memory layers, search, sources, proposals and authorized edits
+  or deletion. Test privacy, review, cancellation and stale data.
+  - Verified in havencore and havencore-companion-app, 2026-12-20.
+    Debug build, 110 Android tests and 46 agent tests passed. Lint had
+    44 warnings and no errors. Mock HTTPS, isolated PostgreSQL and
+    disposable Qdrant 1.17.1 covered privacy, proposal review, cancellation,
+    re-indexing and stale edits including concurrent deletion. Reviewed
+    [Android renders](../../havencore-companion-app/docs/mobile-design.md#memory-library).
+    [Owner grants](companion-pairing.md#memory-access-hc-14) separate read
+    and manage access. Phase changes and manual consolidation stay in the
+    dashboard pending admin controls. Check live embeddings, proxy, Keystore,
+    screen privacy and TalkBack on hardware. No deployment or install.
+    HC-15 starts with schedules, run traces and separate approval authority.
+- [x] **HC-15 — Manage automations and decisions.**
+  Expand Today into schedules, run traces, pending decisions and
+  authorized controls. Verify confirmation, concurrent changes and safe
+  retries.
+  - Verified in havencore and havencore-companion-app, 2026-12-20.
+    Debug build, 124 Android tests and 99 agent tests passed. Lint had
+    44 warnings and no errors. Isolated PostgreSQL, mock HTTPS and
+    simulated HA covered concurrent answers, expiry, changed targets,
+    revocation and recovery without replay. Reviewed [Android renders](../../havencore-companion-app/docs/mobile-design.md#routines-and-decisions).
+    [Owner grants](companion-pairing.md#automation-access-hc-15) separate
+    schedule changes, decisions and household pause. Advanced editors
+    and other actuator types stay in the dashboard. Check live HA,
+    proxy, screen privacy and TalkBack on devices. No deployment or install.
+    HC-16 starts with authorized camera views and shared-display privacy.
+- [x] **HC-16 — Bring cameras and people to mobile.**
+  Cover camera views, detections, profiles and unknown-person review.
+  Test access boundaries and shared-display privacy.
+  - Verified in havencore and havencore-companion-app, 2026-12-20.
+    Debug build, 145 Android tests and 79 agent tests passed. Lint had
+    44 warnings and no errors. Isolated PostgreSQL, mock HTTPS and
+    simulated HA and face services covered revocation, concurrent reviews,
+    missing photos, expiry and wall mode. Reviewed [Android renders](../../havencore-companion-app/docs/mobile-design.md#cameras-and-people).
+    [Owner grants](companion-pairing.md#camera-and-people-access-hc-16)
+    separate exact camera stills, household-wide history and review.
+    Zone and profile administration, rescans and bulk cleanup stay in the
+    dashboard. Check live frames, recognition, proxy, screen privacy and
+    TalkBack on devices. No deployment or install. HC-17 starts with
+    system, tools and metrics drill-downs and the coverage audit.
+- [x] **HC-17 — Complete system, metrics and dashboard coverage.**
+  Add service health, tools and metrics drill-downs. Recheck every web
+  action against the mobile inventory, queue remaining gaps and run the
+  full visual and accessibility review.
+  - Verified in havencore and havencore-companion-app, 2026-12-20.
+    Debug build, 159 Android tests and 64 agent tests passed. Lint had
+    44 warnings and no errors. Mock HTTPS and isolated PostgreSQL covered
+    [operations access](companion-pairing.md#operations-access-hc-17),
+    revocation during reads, missing metrics, recovery and wall privacy.
+    Reviewed [Android renders and accessibility](../../havencore-companion-app/docs/mobile-design.md#system-tools-and-metrics).
+    [All 18 dashboard pages](../../havencore-companion-app/docs/mobile-coverage.md#remaining-work)
+    have 72 native, 14 partial and 20 open action groups. Check live
+    providers, proxy, screen privacy, reach and TalkBack on hardware.
+    See the deployment checks above. HC-18 starts with shared tablet roles.
+
+### HavenCore tablet kiosk and room audio
+
+After HC-17, use the [tablet kiosk brief](../../havencore-companion-app/docs/companion-roadmap.md#tablet-kiosk-and-room-audio)
+and its visual checks. Keep Companion and Kiosk modes in one Android app.
+HavenCore replaces the tablet dashboard. Home Assistant continues to
+provide devices, sensors and automations.
+
+- [x] **HC-18 — Design kiosk mode and device roles.**
+  Define setup, room assignment, pairing and permissions for a shared
+  display. Prototype dashboard, idle and voice states with synthetic
+  data. Verify role switching keeps personal content private.
+  - Verified in havencore-companion-app, 2026-12-20. The [debug prototype
+    and role policy](../../havencore-companion-app/docs/kiosk-design.md)
+    cover PIN-gated setup, room choice and optional permissions. Reviewed
+    day and night dashboard, idle and voice renders. Debug build and 173
+    tests passed, with 44 lint warnings and no errors. Mock HTTPS and
+    Robolectric covered identity-only pairing, revocation, role switches,
+    chat socket closure and private links. Legacy wall mode still shows
+    History. No deployment or install. Check distance, TalkBack, Keystore
+    and audio on hardware. HC-19 needs server-enforced room assignments
+    and filtered reads per display. The phone grant reads all rooms.
+- [x] **HC-19 — Build the customizable tablet dashboard.**
+  Give each room its own layout, favorites, controls, household status,
+  activity and media. Verify touch and distance readability, reported
+  device state, offline recovery and independent tablet layouts.
+  - Verified in havencore and havencore-companion-app, 2026-12-20.
+    Debug build, 192 Android tests and 71 agent tests passed. Lint had
+    44 warnings and no errors. [Display grants](companion-pairing.md#shared-display-access-hc-19)
+    filter HA readings and allow exact lights and thermostat steps.
+    Isolated PostgreSQL, simulated HA and mock HTTPS covered independent
+    saved layouts, delayed readback, revocation and recovery without replay.
+    Reviewed [day and night renders](../../havencore-companion-app/docs/kiosk-design.md#room-dashboard)
+    at full and reduced size. Check mounted distance, glare, touch, TalkBack,
+    Keystore and live HA on hardware. No deployment or install.
+- [x] **HC-20 — Manage the display and screensaver.**
+  Add fullscreen, stay awake while charging, scheduled brightness and
+  an in-app screensaver. Test idle, wake, power changes and return to
+  the dashboard after touch, voice, motion or a doorbell event.
+  - Verified in havencore-companion-app, 2026-12-20. Debug build and
+    208 tests passed. Lint had 44 warnings and no errors. Robolectric
+    and mock HTTPS covered charging, unplugging, local brightness, idle,
+    touch, simulated voice, authorized motion and doorbell wake, lost
+    access and relocking. Reviewed [day and night renders](../../havencore-companion-app/docs/kiosk-design.md#display-and-screensaver).
+    HC-19 reads refresh every 15 seconds and can miss brief motion.
+    Kiosk never unlocks Android. Check mounted brightness, power, mic,
+    real HA events and TalkBack on hardware. No deployment or install.
+    HC-21 starts with opt-in audio receivers and authenticated room routing.
+- [x] **HC-21 — Receive audio and route requests by room.**
+  Make opted-in tablets and phones selectable playback destinations.
+  Use authenticated device identity and room context. Test volume, stop,
+  quiet hours, revocation and loss of connectivity without rerouting.
+  - Verified in havencore and havencore-companion-app, 2026-12-20.
+    Debug build, 223 Android tests and 51 agent checks passed. Lint had
+    44 warnings and no errors. Mock HTTPS, isolated PostgreSQL and
+    simulated HA and playback covered [receiver grants](companion-pairing.md#android-receivers-and-room-requests-hc-21),
+    duplicate labels, explicit groups, volume, quiet hours, stop, expiry,
+    revocation and disconnect without rerouting. Reviewed [native renders](../../havencore-companion-app/docs/kiosk-design.md#room-audio-and-requests).
+    Check live audio, stop latency, focus and TalkBack on hardware. No
+    deployment or install. HC-22 can reuse the room request resolver
+    and suspend incoming playback during voice turns.
+- [x] **HC-22 — Bring Selene and voice interaction into the dashboard.**
+  Integrate the avatar, wake word, touch, captions and spoken replies
+  in-app. Check lip-sync, expressions, interruption, follow-up and
+  return to idle with the avatar enabled and disabled.
+  - Verified in havencore-companion-app, 2026-12-20. Debug build and
+    242 Android tests passed. Lint had 44 warnings and no errors.
+    [Room voice and renders](../../havencore-companion-app/docs/kiosk-design.md#room-voice)
+    cover touch, wake, captions, streaming, interruption, one optional
+    follow-up and idle. Mock HTTPS and Robolectric checked room access,
+    light confirmation, focus and revocation. Chromium checked expressions
+    and mouth positions for the original model, replaced in HC-23.
+    Check live wake, echo, sync and TalkBack on the tablet.
+    No deployment or install.
+- [x] **HC-23 — Create a moon avatar for Selene.**
+  Compare [moon concepts](../../havencore-companion-app/docs/companion-roadmap.md#hc-23--create-a-moon-avatar-for-selene)
+  and replace the kiosk’s bundled character with an original, subtly
+  expressive moon. Reuse HC-22 voice states and lip-sync. Keep the avatar
+  optional and off by default. Verify day and night layouts, reduced
+  motion, interruption and voice controls with the avatar on and off.
+  - Verified in havencore-companion-app, 2026-12-20. Debug build and
+    245 Android tests passed. Lint had 44 warnings and no errors.
+    Compared [three designs and native renders](../../havencore-companion-app/docs/kiosk-design.md#selenes-moon)
+    in both themes. The Compose moon defaults off. Robolectric and mock
+    HTTPS covered idle, reduced motion, five vowels, missing and late
+    cues, interruption and voice controls with the moon on and off.
+    Check distance, TalkBack, frame pacing and live lip-sync on the
+    tablet. No install or deployment. HC-24 needs room grants and
+    interruption rules for alerts and cameras.
+- [x] **HC-24 — Show announcements, cameras and contextual information.**
+  Route household alerts and authorized camera views to selected rooms.
+  Coordinate room-specific grants and interruptions with active voice turns.
+  Test doorbell wake, competing events, expiry, dismissal and privacy.
+  - Verified in havencore and havencore-companion-app, 2026-12-20.
+    Debug build, 260 Android tests and 54 agent tests passed. Lint
+    had 44 warnings and no errors. [Owner rules](companion-pairing.md#household-alerts-hc-24)
+    route public HA alerts and temporary camera previews. Mock HTTPS,
+    isolated PostgreSQL and synthetic HA covered two rooms, quiet hours,
+    wake, interruptions, expiry, dismissal and revocation. Reviewed
+    [native renders](../../havencore-companion-app/docs/kiosk-design.md#household-alerts).
+    Check live timing, camera freshness, sound and TalkBack on the tablet.
+    No deployment or install. HC-25 needs per-display owner access
+    that preserves local opt-ins.
+- [x] **HC-25 — Manage kiosks remotely and verify reliability.**
+  Configure paired displays from an owner phone and report health.
+  Test recovery from reboot, power and network loss. Verify access
+  controls and record hardware results and outstanding device checks.
+  - Verified locally in havencore and havencore-companion-app, 2026-12-20.
+    [One owner phone per display](companion-pairing.md#remote-display-management-hc-25)
+    and local opt-in enable health reports, brightness and screensaver
+    edits. Debug build, 272 Android tests and 53 agent checks passed.
+    Lint had 44 warnings and no errors. Mock HTTPS, isolated PostgreSQL
+    and Robolectric covered cold start, power, outage recovery, access
+    and revocation. An accelerated run confirmed 24 edits across 5,760
+    reports. Reviewed [native renders and recovery](../../havencore-companion-app/docs/kiosk-design.md#remote-management-and-recovery).
+    Deployed and installed on both devices as recorded above.
+    This completed the first kiosk series.
+
+### Configurable kiosks
+
+Use the [implementation brief](../../havencore-companion-app/docs/kiosk-builder.md)
+and [interactive prototype](../../havencore-companion-app/docs/kiosk-builder.html)
+for HC-26 through HC-37. The prototype is a visual and interaction reference.
+Build the production experience in native Compose and the paired agent API.
+Use the [test guide](development.md#companion-development) and synthetic
+fixtures. Update the paired API and Android wire docs together when a contract
+changes. Record Android evidence in the [roadmap](../../havencore-companion-app/docs/companion-roadmap.md).
+For UI work, compare native renders with the prototype under both themes.
+Record gaps for hardware separately.
+
+- [x] **HC-26 — Store a versioned dashboard for each paired display.**
+  Server only. Start in `services/agent/selene_agent/utils/device_registry.py`
+  and the isolated database fixtures in `tests/test_device_registry.py`
+  and `tests/test_displays.py`. Implement schema initialization, validated
+  dashboard records and atomic revision-checked create, read and replace.
+  Bind each record to its display and assignment. Include exact entity IDs,
+  allowed actions, label, precision, header and grid rectangles by column
+  count. Distinguish no record from a saved empty dashboard. Leave existing
+  HTTP behavior and room grants intact. Test schema reruns, two tablets,
+  concurrent saves, invalid layouts, reassignment and revocation. Prove
+  that edits preserve manager, alert and audio grants. Document the model
+  and the interface HC-27 can use.
+  - Server, 2026-12-20. Added [dashboard storage](companion-pairing.md#dashboard-storage-hc-26).
+    38 agent tests passed with disposable PostgreSQL schemas, including
+    competing creates and replacements, schema reruns, isolation, invalid
+    layouts, grant preservation, reassignment and revocation. No deployment
+    or hardware checks. HC-27 adds editor authorization.
+- [x] **HC-27 — Authorize kiosk setup and browsing across rooms.**
+  Server. Add a short-lived editor session for one paired tablet using
+  a one-use owner setup code. Support first setup before room assignment
+  and later PIN-protected editing. Expose a searchable, restricted HA
+  catalog with real areas, unassigned devices, channel names, measurement
+  classes, units and capabilities. Test expiry, replay, revocation, wrong
+  tablet, duplicate labels and denial to ordinary display and appearance
+  credentials. Document how the owner starts an edit.
+  - Server, 2026-12-20. Added [owner setup](companion-pairing.md#kiosk-editor-hc-27) and searchable metadata. 41 tests passed with disposable PostgreSQL schemas and simulated HA, including concurrent redemption, expiry, role isolation, duplicate labels and mid-request revocation. No deployment or device checks. HC-28 must recheck editor access inside the publication transaction.
+- [x] **HC-28 — Publish selections and enforce them on reads and writes.**
+  Server. Add revision-checked publication, initial assignment and a
+  locked feed using exact selections independent of routing area. Verify
+  owner authority for access changes. Support presentation edits without
+  expanded grants. Preserve legacy behavior until migration, then prevent
+  old routes or stale commands from bypassing the selection. Check mixed
+  areas, empty selection, bulk limits, removed targets, light and thermostat
+  readback, stale revisions, group exclusion and concurrent revocation.
+  - Server, 2026-12-20. Added [publication and locked access](companion-pairing.md#dashboard-publication-hc-28).
+    56 tests passed with disposable PostgreSQL schemas and simulated HA,
+    including mixed areas, empty selection, limits, missing targets, groups,
+    stale commands, light and climate readback, editor rotation and revocation.
+    No deployment or hardware checks.
+  - HC-26–28 review, 2026-12-20. Two new server tests reproduced
+    retained legacy grants and a group with one other member. Publication
+    now clears the old lists atomically. Catalog, reads and adjustments
+    reject that group. All 80 checks passed with isolated PostgreSQL
+    schemas and synthetic HA. No deployment.
+- [x] **HC-29 — Connect Android to the new dashboard and migrate favorites.**
+  Android. Add typed paired clients, revision-aware state and owner drafts.
+  Seed legacy drafts from authorized visible favorites in their saved order.
+  Preserve explicit empty layouts, read-only access, local opt-ins and
+  wake dependencies. Keep legacy mode until successful owner publication.
+  Test old and new server responses, rotation, conflicts, lost replies,
+  relocking and revocation with mock HTTPS. Prevent stale voice or touch
+  requests during transitions.
+  - Android, 2026-12-20. [Migration and recovery](../../havencore-companion-app/docs/kiosk-design.md#dashboard-migration)
+    passed mock HTTPS tests for ordered and empty selections, owner
+    relocking, rotation, revocation, conflicts, lost replies and stale
+    commands. Debug build and lint passed with 44 warnings. All 283
+    Android tests passed. Reviewed native day, night and large-text
+    renders. HC-30 can use the published document for the grid. HC-31
+    connects the owner picker to the tested controller. No install or
+    hardware checks.
+- [x] **HC-30 — Render the native device grid and compact landscape.**
+  Android. Build a reusable tile registry and responsive grid shared by
+  preview and the locked screen. Match the panoramic day and night design,
+  Compact default, Thin and Scenic choices, clock expansion, filters and
+  custom device icons. Use main names and the brief's sensor defaults.
+  Test precision, unknown and stale states, label collisions, pending
+  actions, existing control readback, large text and rotation. Compare
+  1120 × 700 and portrait renders with the reference.
+  - Android, 2026-12-20. The [native grid and renders](../../havencore-companion-app/docs/kiosk-design.md#native-device-grid)
+    cover published layouts and read-only preview. Debug build and all
+    296 tests passed. Lint had 44 warnings and no errors. Robolectric
+    and mock HTTPS verified precision, naming, stale states, filters,
+    rotation and light and thermostat readback. Compared day, night,
+    portrait and large-text renders. No install, deployment or hardware
+    checks. HC-31 connects the owner picker to the draft and preview.
+- [x] **HC-31 — Let owners choose devices at setup and edit them later.**
+  Android. Wire first setup and PIN-protected Owner mode to the same
+  catalog and draft. Support search, room and type filters, eligible bulk
+  selection, names, per-tile Auto or 0–2 decimals, view-only defaults,
+  explicit controls, header choice, preview, cancel and save and lock.
+  Test fresh and migrated displays, visual-only edits, failed saves,
+  conflict recovery and clearing catalog access on lock. Verify preview
+  cannot send actions and published changes survive restart.
+  - Android, 2026-12-20. The [owner editor](../../havencore-companion-app/docs/kiosk-design.md#owner-editor)
+    supports setup, migration, PIN-only appearance edits and explicit
+    controls. Debug build and lint passed with 44 warnings. All 306
+    tests passed with fresh workers after speaker picker timeouts.
+    Mock HTTPS covered inert preview, relocking, save failures and restart.
+    Reviewed day, night, portrait and large-text renders. No install,
+    deployment or hardware checks. HC-32 adds movement and resizing.
+- [x] **HC-32 — Move and resize widgets on the grid.**
+  Android. Implement drag, four corner handles, snapped cells, swaps,
+  displacement, intentional gaps, edge scrolling, undo and accessible
+  position and size controls. Save independent layouts by column count.
+  Test bounds and overlap with randomized placements plus Compose gestures,
+  cancellation, preview, rotation, saving and reopening. Confirm gestures
+  cannot operate a device. Match the prototype's editor.
+  - Android, 2026-12-20. [Arrange tiles](../../havencore-companion-app/docs/kiosk-design.md#arrange-tiles)
+    saves independent positions and sizes by column count. Debug build
+    and all 317 tests passed. Lint had 44 warnings and no errors.
+    6,000 randomized placements, Compose gestures and mock HTTPS covered
+    bounds, undo, cancellation, rotation and reopening a saved layout.
+    Editing and preview sent no device commands. Compared native day
+    and night renders with the prototype. No install, deployment or
+    hardware checks. HC-33 adds authorized fan and switch controls.
+- [x] **HC-33 — Add authorized fan and switch controls.**
+  Both. Support exact fan and switch power and capability-dependent fan
+  speed and light brightness. Keep actions independently grantable.
+  Confirm state from fresh HA reads. Test unsupported levels, groups,
+  partial permissions, stale state, revocation, failed readback and no
+  replay. Review active, pending, view-only and unavailable tile states.
+  - Server and Android, 2026-12-20. [Independent grants](companion-pairing.md#display-controls-hc-33)
+    cover power and levels on exact IDs. The device must be on to change levels.
+    88 agent and 325 Android tests passed. Debug build and lint passed
+    with 44 warnings. Isolated PostgreSQL, synthetic HA and mock HTTPS
+    covered unsupported steps, groups, partial grants, stale commands,
+    mid-request revocation and failed readback without replay. Reviewed
+    [day, night and narrow renders](../../havencore-companion-app/docs/kiosk-design.md#device-controls).
+    No deployment, install or hardware checks. HC-34 extends typed and
+    spoken requests to the published selection.
+- [x] **HC-34 — Limit Selene to this tablet's published devices.**
+  Both. Extend typed and spoken kiosk requests using the same selection,
+  aliases, real areas, precision and action permissions as touch. Resolve
+  ambiguity before acting. Keep explicit confirmation and recheck revision
+  and permissions on the server. Start with local resolution. Any model
+  context must be derived server-side and exclude private chat, unrestricted
+  tools and camera frames. Test two kiosks, off-screen tiles, filters,
+  bulk requests, duplicate names and removal mid-turn.
+  - Server and Android, 2026-12-20. [Local requests](../../havencore-companion-app/docs/kiosk-design.md#requests-on-a-published-dashboard)
+    use the full published selection and require a tap. The [agent](companion-pairing.md#published-kiosk-requests-hc-34)
+    checks each exact action, area and revision. 76 agent and 338 Android
+    tests passed with synthetic HA, isolated PostgreSQL and mock HTTPS,
+    including two displays, filters, off-screen tiles, duplicate names,
+    bulk interruption and removal during speech. Debug build and lint
+    passed with 44 warnings. Reviewed day, night and large-text renders.
+    No deployment, install or hardware checks. HC-35 covers individual
+    camera stream authorization.
+- [x] **HC-35 — Serve individually authorized camera streams.**
+  Server. Separate continuous camera permission from event snapshots.
+  Require individual selection and support revocation. Implement a paired
+  HTTPS playback path for compatible HA streams, authorizing playlists,
+  segments and keys for the current display and revision. Keep upstream
+  URLs and credentials private. Test with synthetic media, including
+  two displays, expiry, removal, failures and snapshot-only sources.
+  - Server, 2026-12-21. [Individual stream grants](companion-pairing.md#live-kiosk-cameras-hc-35)
+    and paired video-only HLS passed 115 agent tests with isolated
+    PostgreSQL and synthetic HA. Covered two displays, snapshot isolation,
+    expiry, removal, mid-request revocation and invalid media. A separate
+    loopback HTTPS check matched all 24 decoded frames to the synthetic
+    source. No deployment or hardware checks. HC-36 adds local consent
+    and playback using the [Android contract](../../havencore-companion-app/docs/wire-protocol.md#live-kiosk-cameras-hc-35).
+- [x] **HC-36 — Add resizable live camera previews to Android.**
+  Android. Implement individual camera selection with local opt-in,
+  muted inline playback, pause, expansion and explicit stalled or
+  snapshot-only states. Stop and clear frames on removal, background,
+  owner entry, screensaver and access loss. Test two synthetic streams,
+  unrelated device changes, resizing, interruption and cleanup.
+  Verify no bulk camera grants, recording or access by Selene.
+  - Android, 2026-12-21. [Live camera tiles](../../havencore-companion-app/docs/kiosk-design.md#live-camera-tiles)
+    require individual publication and a local switch. Media3 fetched
+    two synthetic HLS feeds over mock HTTPS. Robolectric covered resizing,
+    unrelated updates, pause, expansion, interruption, expiry, removal
+    and access loss. Reviewed day, night and large-text renders. Debug
+    build, lint (47 warnings) and 351 Android tests passed. No deployment,
+    installation or hardware checks. HC-37 covers integrated recovery.
+- [x] **HC-37 — Verify the complete kiosk upgrade and recovery flows.**
+  Both. Run the combined server and Android suites and review native
+  screenshots against the brief. Exercise HC-25 upgrade and new pairing,
+  independent tablet layouts, saved permissions, offline recovery,
+  concurrent edits, alerts, audio, wake, voice and streams together.
+  Fix regressions, update setup and recovery docs and leave a separate
+  mounted-tablet checklist for touch, TalkBack, glare, latency, decoder
+  limits, heat and power. Record deployment and hardware status separately.
+  - Server and Android, 2026-12-21. Verified [upgrade and recovery](companion-pairing.md#kiosk-upgrade-and-recovery)
+    on two simulated tablets, including new pairing, conflicting saves,
+    phone edits, alerts, audio, wake, voice and HLS. Fixed stale camera
+    consent after missed revisions. Replayed agent feeds on Android and
+    compared [native renders](../../havencore-companion-app/docs/companion-roadmap.md#implementation-handoff)
+    with the prototype. Passed 765 isolated agent tests on rerun (live
+    memory review excluded), 353 Android tests, debug build and lint
+    (47 warnings). See [deployment and hardware evidence](#deployment-and-hardware-evidence)
+    for the subsequent rollout.
+
+### Kiosk owner access
+
+- [x] **HC-38 — Edit the paired tablet after one owner PIN unlock.**
+  Both. Once the six-digit per-device PIN unlocks Owner settings, allow
+  all dashboard and device changes without any further authentication
+  prompt. Remove the setup code from the owner workflow, including
+  catalog, camera selection, first publication and later edits. Keep
+  initial pairing, local PIN protection, per-display isolation, selected
+  device permissions, local choices and revocation. Never send the PIN
+  to the server. Verify migration and relocking in both repositories.
+  - Verified in both repositories, 2026-12-21. The [agent](companion-pairing.md#kiosk-editor-hc-27)
+    trusts the paired display to enforce the local PIN. Android supports
+    repeated saves until relock. Migration, isolation, revocation and
+    [editor screens](../../havencore-companion-app/docs/companion-roadmap.md#implementation-handoff)
+    checked with synthetic data. Passed 777 isolated agent tests (live
+    memory review excluded), 356 Android tests, debug build and lint
+    (47 warnings). No deployment, install or hardware checks at that point.
+
+### Dashboard permissions
+
+- **Verified locally, 2026-12-21.** The [Permissions page](companion-pairing.md#dashboard-permissions)
+  manages phone and kiosk grants with eight editable starter roles.
+  Existing pairings keep individual settings. Role changes propagate to
+  assigned devices. Exact targets and local consent remain separate.
+  The dashboard has no login and requires a trusted network. Owner PIN
+  unlock stays on the tablet. Passed 777 isolated server tests (excluding
+  live memory consolidation), 356 Android tests, lint with 47 warnings
+  and the production dashboard build. Desktop and mobile Chromium checks
+  used synthetic devices and verified role CRUD, conflict handling,
+  camera confirmation, room removal and revocation.
+
+## Device checks
+
+The [HC-25 extended tablet trial](../../havencore-companion-app/docs/kiosk-design.md#extended-device-trial)
+remains open. The paired tablet already has a read-only room and has
+reported to the owner feed. Record hardware results separately from
+simulation. Wireless ADB installation and HavenCore pairing are independent.
+The [HC-37 mounted tablet checklist](../../havencore-companion-app/docs/kiosk-design.md#mounted-tablet-checklist)
+remains open for the configurable kiosk builds.
+
+- **Owner phone and tablet** — Check the phone UI, send a screen change
+  and verify the tablet reports the new settings. Test opt-out, reboot,
+  process death, charging, Wi-Fi loss, day and night visibility and TalkBack.
+- **Room features** — Verify local consent before testing wake, voice,
+  moon lip-sync, alerts and camera previews. Check Android receiver
+  playback and stop separately from Cast wake, volume, playback and stop.
+- **Personal phone** — Check Today, cold and warm notification opens,
+  private reminder delivery and actions, and a user-selected photo
+  through analysis and review of the unsent draft.
+
+## Backlog and open decisions
+
+| Project | Owner | Next decision |
+|---|---|---|
+| [Dashboard follow-ups](../../havencore-companion-app/docs/mobile-coverage.md#remaining-work) | Both | Track the 34 partial or open groups separately from HC-18–25. Android owns chat rendering, clear and paging. Server grants are needed for saved history, voice administration, Music Assistant, memory jobs, advanced routines, camera zones, profile changes, cleanup, provider switching and redacted logs. |
+| Shared tasks and shopping | Both | Check available HA to-do lists. Choose stable item IDs and completion semantics before exposing tools and UI. See [server backlog](todo.md#agent-tool-surface--additions). |
+| Calendar | Both | Choose one source of truth for edits. Existing HA read/create and deferred CalDAV work are in [todo.md](todo.md). |
+| Phone capabilities | Both | Add a typed result path for cancellation, denial, launch and completion. Decide which capabilities each paired device offers. |
+| Automation trials | Server first | Replay a conditional alert on sensor history with no side effects. Count missed data separately. |
+| Voice continuity | Both | Kiosk supports Stop and one opt-in follow-up. Test real echo and timing before extending this to personal sessions. See [longer-term experiments](stretch-goals.md). |
+
+## Decisions to carry between chats
+
+- Keep the Android app an outbound client. MCP credentials belong on the
+  server. Prefer existing agent endpoints and Home Assistant sensors.
+- Reading a proposed action does not approve it. Native confirmation
+  uses a short-lived paired review proof that listings omit. Verify the
+  reviewed targets and explicit sensor guards. Device names and push
+  IDs are identifiers only. Keep approval and private delivery gated on pairing.
+- A notification reaching its destination and a person finishing a task
+  are separate events. Private companion reminders use one paired
+  recipient. Phone and trusted dashboard share per-occurrence outcomes.
+  Signal, HA push and speakers retain their existing delivery behavior.
+- Keep proposals distinct from working features. Check
+  `services/agent/selene_agent/api/` and the matching Android client for
+  actual contracts. The companion's `docs/companion-demo.html` is a
+  simulation. The [server backlog](todo.md) owns server-only work.
+
+## How to leave a handoff
+
+Keep one current project above. Add ideas to the backlog with the next
+decision and which repository owns it. When picking up a task, check the
+actual code in each checkout first. Before finishing, update the relevant
+entry with what changed, what was verified and the next concrete step.
+Link detailed design or test plans in their owning repository.
+
+## Working across checkouts
+
+Use `haven-next` from a terminal on the build host to open a fresh
+interactive Codex session for the next item with both roots writable.
+`haven-next --show` previews the item without starting a session.
+
+If the user explicitly asks to start the next task in a new chat
+(including the agreed shorthand `fresh next`), save any pending handoff
+here, then use the available new-thread action exactly once. Start a
+fresh thread in this checkout with the request “Perform the next step
+in the shared HavenCore plan in this chat. Read the shared project board,
+verify the work and update the board.” Leave execution to the new chat.
+If that action is unavailable, point to `haven-next` in the terminal.
+A plain `next` runs in the current conversation.
+
+Both Git roots have their own instructions and histories. With sibling
+checkouts, open `../havencore-companion-app/HavenCore.code-workspace`
+in VS Code, or start Codex from the repository you want to lead the
+task. For work that needs edits on both sides, use
+`codex --add-dir ../havencore-companion-app` here or
+`codex --add-dir ../havencore` from the companion. Read each repo's
+instructions before changing its files. Review and commit each diff in
+its own repository.

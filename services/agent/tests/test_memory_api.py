@@ -108,7 +108,8 @@ def test_delete_l3_removes_consolidated_entry(client):
 
 
 def test_stats_returns_tier_counts(client):
-    with patch("selene_agent.api.memory._qdrant_client") as qc:
+    with (patch("selene_agent.api.memory._qdrant_client") as qc,
+          patch("selene_agent.api.memory.l4_context.build_l4_block", return_value="synthetic")):
         c = MagicMock()
         c.count.side_effect = [MagicMock(count=n) for n in (100, 10, 2, 3)]
         qc.return_value = c

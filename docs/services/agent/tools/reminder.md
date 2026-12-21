@@ -3,7 +3,7 @@
 Reference doc for the reminder-scheduling MCP server. Lets the agent
 create, list, and cancel one-shot or recurring reminders that the
 autonomy engine fires on schedule and delivers via Signal / Home
-Assistant push / speaker TTS.
+Assistant push / speaker TTS or to a single paired phone.
 
 ## Overview
 
@@ -14,14 +14,13 @@ Assistant push / speaker TTS.
 | Transport | MCP Streamable HTTP — served by the `mcp-tools` service at `/mcp/reminder` (bearer token from `MCP_TOKEN_REMINDER`) |
 | Server name | `havencore-reminder-tools` |
 | Backend | Agent autonomy REST API at `$AGENT_API_BASE/api/autonomy/items` (`http://agent:6002` under compose) |
-| Storage | Reuses the existing `agenda_items` table (`kind='reminder'`) |
+| Storage | `agenda_items` for schedules and `device_reminders` for private occurrences |
 | Delivery handler | `selene_agent/autonomy/handlers/reminder.py` |
 | Tool count | 3 |
 
 The server is a thin wrapper. The autonomy engine already supports the
 `reminder` agenda kind end-to-end: cron validation, persistence,
-scheduling, quiet-hours gating, and dispatch through the existing
-notifier abstraction. This module's only job is to expose
+scheduling, quiet-hours gating, private pickup and notifier dispatch. This module's only job is to expose
 `schedule_reminder` / `list_reminders` / `cancel_reminder` to the LLM
 so any "remind me to X" request produces a real scheduled item.
 
@@ -35,7 +34,7 @@ rather than on the next dispatch tick.
 
 | Tool | Purpose |
 |------|---------|
-| `schedule_reminder(title, body?, in_seconds? \| at? \| cron?, channel?, to?, personalize?)` | Create a reminder. Provide exactly one of `in_seconds` (relative delay), `at` (ISO 8601 absolute time, naive interpreted in `CURRENT_TIMEZONE`), or `cron` (5-field cron expression). `in_seconds` and `at` always produce one-shot items; `cron` produces a recurring item. Default `channel` is `signal`. `personalize` defaults to `true` — see [Personalization](#personalization). Returns `{id, title, channel, cron, one_shot, personalize, next_fire_at}`. |
+| `schedule_reminder(title, body?, in_seconds? \| at? \| cron?, channel?, to?, pairing_id?, personalize?)` | Create a reminder. Provide exactly one of `in_seconds` (relative delay), `at` (ISO 8601 absolute time, naive interpreted in `CURRENT_TIMEZONE`), or `cron` (5-field cron expression). `in_seconds` and `at` always produce one-shot items; `cron` produces a recurring item. With no `pairing_id`, the defaults are `channel=signal` and `personalize=true` — see [Personalization](#personalization). Returns `{id, title, channel, cron, one_shot, personalize, next_fire_at}`. |
 | `list_reminders(include_disabled?)` | Return active reminders with `id`, `title`, `cron`, `next_fire_at`, `channel`, `one_shot`, and `personalize`. Default skips disabled rows; `include_disabled=true` returns all `kind='reminder'` items. |
 | `cancel_reminder(id)` | Hard-delete a reminder by id. Use `list_reminders` first to look up the id. Returns `{deleted: true, id}` or surfaces the API's 404. |
 
@@ -70,9 +69,25 @@ number, HA `notify.<service>` target, or Music Assistant device name).
 When omitted, the defaults from the autonomy notifier layer apply —
 see [autonomy/README.md → Configuration](../autonomy/README.md#configuration).
 
+## Private delivery
+
+Supply the exact `pairing_id` from the owner for one active phone
+with [reminder access](../../../companion-pairing.md#private-reminders-hc-04).
+Omit `channel` and `to`. The tool sets the internal channel to `paired`
+and disables personalization. Agenda listings conceal private content
+and the recipient. The scheduling result includes the submitted title.
+The original chat and tool arguments can also contain private details.
+
+The handler queues one occurrence in PostgreSQL and attempts a
+content-free hint. The paired phone has 24 hours to fetch it. No
+broadcast or other channel takes over on failure. Posting the notification
+leaves the task open. [Done and Snooze](../../../companion-pairing.md#done-and-snooze-hc-05)
+use the task ID and delivery ID on the phone and trusted dashboard.
+Completing one occurrence leaves future recurring fires intact.
+
 ## Personalization
 
-By default (`personalize: true`), every reminder is rewritten by the LLM at
+For Signal, HA push and speaker delivery, the default (`personalize: true`) means the reminder is rewritten by the LLM at
 fire time so it lands in Selene's voice rather than the user's verbatim
 phrasing. The rewrite is a single direct
 `client.chat.completions.create()` call — modeled on
@@ -129,6 +144,11 @@ uncheck Personalize.
 
 ## One-shot lifecycle
 
+For paired delivery the enqueue transaction first disables the one-shot
+schedule. The private task survives normal agenda cleanup. A retry uses
+the same occurrence ID. A snooze updates the task deadline independently
+of the agenda.
+
 When a one-shot reminder fires successfully, the engine **hard-deletes**
 the agenda row so it disappears from the dashboard's Agenda Items list.
 The audit trail is preserved: the corresponding `autonomy_runs` row
@@ -146,6 +166,7 @@ keep firing until cancelled via `cancel_reminder`.
 
 | Var | Default | Purpose |
 |-----|---------|---------|
+| `REMINDER_NTFY_ORIGIN` | Empty | Agent setting for optional private hints to one trusted origin |
 | `AGENT_API_BASE` | `http://localhost:6002` | Base URL the module uses to reach the agent's autonomy REST API. The `localhost` default is only correct when the module runs inside the agent container (e.g. a stdio test run); `compose.yaml` sets `AGENT_API_BASE=http://agent:6002` on the `mcp-tools` service. |
 | `CURRENT_TIMEZONE` | `UTC` | Used to interpret naive ISO timestamps and to resolve cron expressions for `_one_shot_cron` formatting. Read from the same env var as the rest of the agent. |
 
@@ -169,8 +190,10 @@ here — they live in the autonomy notifier layer
 
 ## Dashboard
 
-Reminders show up in the agenda items table on `/autonomy` like any
-other agenda kind. Click **New** (or **Edit** on an existing reminder)
+Use **Autonomy → Private reminders** for redacted task outcomes.
+Recreate a private schedule to change delivery.
+
+For ordinary reminders use the agenda items table on `/autonomy`. Click **New** (or **Edit** on an existing reminder)
 to open the modal; with `kind=reminder` selected the schedule input is
 a friendly time picker rather than a raw cron field:
 
@@ -204,7 +227,7 @@ The picker component lives at
 - **Recurring reminders are deletes-only on cancel.** There is no
   edit-in-place tool; to change a recurring reminder, cancel it and
   schedule a new one.
-- **Filtering happens client-side.** `GET /autonomy/items` returns all
+- **Filtering happens client-side.** `GET /api/autonomy/items` returns all
   agenda kinds; `list_reminders` filters to `kind='reminder'` (and to
   `enabled=true` unless `include_disabled` is set) inside the tool.
 

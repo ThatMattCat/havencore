@@ -4,7 +4,7 @@
 
 ### A self-hosted, GPU-accelerated AI that actually lives in your house.
 
-Voice in, voice out. Your own LLM. Your own tools. Your data never leaves the box.
+Voice in, voice out. Your own LLM. Your own tools. Local inference, with integrations you choose.
 
 [![License: LGPL v2.1](https://img.shields.io/badge/license-LGPL_v2.1-blue.svg)](./LICENSE)
 [![Docker Compose](https://img.shields.io/badge/deploy-docker_compose-2496ED?logo=docker&logoColor=white)](./compose.yaml)
@@ -21,13 +21,26 @@ Voice in, voice out. Your own LLM. Your own tools. Your data never leaves the bo
 
 ## What this is
 
-**HavenCore** is a production-grade personal AI assistant I built to run entirely on my own hardware — no cloud inference, no data phoned home. It hears you through a wake-word device, transcribes with Whisper, reasons with a local LLM (Qwen3.8-27B on vLLM), calls tools over MCP (Home Assistant, Plex, web search, image gen, etc.), speaks back with Kokoro TTS, and runs proactively on its own schedule when you're not looking.
+**HavenCore** is a production-grade personal AI assistant I built to run on my own hardware. The default models run locally. Optional providers and tools such as web search and Signal can send data outside the home. It hears you through a wake-word device, transcribes with Whisper, reasons with a local LLM (Qwen3.8-27B on vLLM), calls tools over MCP (Home Assistant, Plex, web search, image gen, etc.), speaks back with Kokoro TTS, and runs proactively on its own schedule when you're not looking.
 
-Everything is one `docker compose up -d` away. Fourteen containers, one GPU fleet, one dashboard.
+Docker Compose runs the server. Use the web dashboard, the Android app or a voice satellite to reach Selene.
 
 > The assistant's name is **Selene**. She lives on five RTX 3090s in my shed.
 
 > **Hardware you'll need:** Linux host, recent NVIDIA driver + container toolkit, Docker Compose v2, and GPU VRAM for your chosen LLM. The default Qwen3.8-27B stack wants **4× 24 GB cards to itself** (unquantized BF16, `-tp 4`, ~22 GB in use per card) plus a fifth card for the helper services; fewer/smaller GPUs work if you swap in a smaller model (e.g. Qwen2.5-72B-AWQ on 2× 24 GB, or Qwen2.5-14B on a single card). Plan on ~150 GB of disk for images and volumes, plus ~56 GB for the chat model weights.
+
+---
+
+## Android phones and shared tablets
+
+The [Android app](https://github.com/ThatMattCat/havencore-companion-app) has two roles.
+
+- **Companion** opens Home with Today and recent chats. Create transcribes audio, generates speech and images, and analyzes media you select. Pair a personal phone for private reminders, room controls, memory, routines, camera review and metrics. New phone pairings include reminders. The owner grants additional access separately.
+- **Kiosk** gives a shared tablet its own pairing, room and PIN-protected settings. Choose readings and controls, a dim clock, voice with an optional moon avatar, household alerts and temporary camera views. A designated phone can check display health and adjust screen settings after local opt-in.
+
+Start with [Android setup](docs/integrations/companion-app.md) and the [owner commands](docs/companion-pairing.md). Use a trusted HTTPS gateway for pairing and mobile image jobs. Keep chat, the dashboard and general push registration on a trusted network.
+
+The [HC plan](docs/havencore-project.md) records implementation and deployment through HC-25. The [device checks](docs/havencore-project.md#device-checks) track the extended tablet trial and live phone checks separately.
 
 ---
 
@@ -138,19 +151,19 @@ The core loop ([`orchestrator.py`](services/agent/selene_agent/orchestrator.py))
 Concurrent users don't share state. A [`SessionOrchestratorPool`](services/agent/selene_agent/utils/session_pool.py) keyed by `session_id` gives each conversation its own orchestrator, its own messages, its own `asyncio.Lock` — so two dashboard tabs or a dashboard plus a voice puck never race on each other's turns. The pool runs a 30-second idle sweep (flush timed-out sessions to Postgres, reinitialize in place), an LRU cap at 64 (evict + persist), and a shutdown flush (nothing lost on restart). A stored `session_id` can be cold-resumed from the DB via `POST /api/conversations/{id}/resume` — the `/history` page's **Resume** button hydrates a past conversation straight into `/chat` and keeps going. `/v1/chat/completions` deliberately bypasses all of this: it's stateless by design, ephemeral orchestrator per request, caller owns the history.
 
 ### MCP all the way down
-Tools aren't a hardcoded registry — they're discovered at startup by a [`MCPClientManager`](services/agent/selene_agent/utils/mcp_client_manager.py) that spawns each tool server as a subprocess and speaks stdio JSON-RPC to it. A `UnifiedTool` abstraction converts MCP tool schemas to OpenAI function-calling format on the fly. Adding a tool server is a new folder with a `__main__.py`.
+The [MCP client manager](services/agent/selene_agent/utils/mcp_client_manager.py) discovers tools over Streamable HTTP from the [mcp-tools service](docs/services/mcp-tools/README.md). Each module has its own bearer token. The agent translates tool schemas into OpenAI function calls. Android talks to the agent and never needs MCP credentials.
 
 **11 MCP servers, 69 tools** live today: Home Assistant (20), General — web/Wolfram/Wikipedia/Brave/weather/webpage-fetch/image-gen/Signal/multimodal (8), Music Assistant (7), GitHub self-inspection — code search/read + Issues (7), Plex (5), Vision — describe/identify/OCR/compare camera snapshots (5), Face — who's at the door, recent visitors, enrollment, access levels (5), Companion-app device actions — phone camera, alarms (5), Qdrant memory (3), Reminders (3), MQTT camera snapshots (1).
 
 ### Autonomy engine with actual guardrails
 Selene runs an asyncio dispatcher in the same process that fires `briefing`, `anomaly_sweep`, user-defined `reminder` / `watch` / `routine` / `memory_review` kinds. Each run:
-- spins up a **fresh** orchestrator with its own `session_id` — never touches user chat state
+- keeps automated turns separate from user chat sessions
 - is tool-gated by tier (`observe` / `notify` / `speak` / `act`) with a hard deny-list on top
 - honors a global hourly rate limit, per-signature cooldowns, and quiet hours
 - emits a full audit trail (messages, tool calls, metrics) into `autonomy_runs`
 - can be killed at runtime via `POST /api/autonomy/pause`
 
-First novel `act`-tier action for any signature requires explicit confirmation — *then* joins a per-item allow-list.
+The `act` tier checks a per-item allowlist. Confirmation is on by default. [Phone approvals](docs/companion-pairing.md#automation-access-hc-15) need a fresh review proof and permission for each targeted light.
 
 ### Tiered memory with nightly consolidation
 Not RAG-over-everything. A four-tier scheme:
@@ -170,7 +183,7 @@ Port 6002 serves:
 - `/api/*` REST, `/ws/*` WebSocket, `/v1/*` OpenAI-compatible chat completions (streaming SSE supported)
 - service proxies (`/api/{tts,stt,vision,comfy}/*`) so the playground UIs work same-origin with zero CORS config
 
-One uvicorn, one network surface. Nginx in front just does TLS termination and path routing.
+Nginx terminates TLS and forwards REST traffic over a private network. The agent trusts the forwarded scheme and client address only from the configured proxy.
 
 ### The voice satellite is a separate repo
 Wake-word + mic + speaker runs on an ESP32-S3-BOX-3 and talks to HavenCore over the OpenAI-compat API — on-device "Hey Selene" wake, touch-to-talk fallback, per-device `X-Device-Name` / `X-Session-Id` so the server can label rooms and keep room-scoped history. See [ThatMattCat/havencore-satellite-firmware](https://github.com/ThatMattCat/havencore-satellite-firmware).
@@ -199,7 +212,7 @@ Wake-word + mic + speaker runs on an ESP32-S3-BOX-3 and talks to HavenCore over 
 - Python 3.11, FastAPI, uvicorn
 - Model Context Protocol (MCP)
 - OpenAI SDK (as vLLM client)
-- PostgreSQL (conversations + metrics)
+- PostgreSQL (conversations, metrics, schedules, pairings and reminder state)
 - Mosquitto (MQTT)
 - Nginx (gateway)
 
@@ -217,7 +230,7 @@ Wake-word + mic + speaker runs on an ESP32-S3-BOX-3 and talks to HavenCore over 
 <td>
 
 **Infra**
-- Docker Compose, 14 services
+- Docker Compose with optional profiles
 - NVIDIA Container Toolkit
 - 5× RTX 3090 dev box
 - Optional Grafana Loki push
@@ -234,10 +247,10 @@ Wake-word + mic + speaker runs on an ESP32-S3-BOX-3 and talks to HavenCore over 
 
 ```
 ┌──────────────────────────────────────────────────────────────────┐
-│  Satellite (ESP32-S3-BOX-3) →  wake-word, mic, speaker           │
-│                    │                                             │
-│                    ▼   OpenAI-compatible HTTPS                   │
-│  ┌──────────────── nginx (80) ──────────────────┐                │
+│   Android Companion or Kiosk         ESP32 voice satellite        │
+│            │ HTTPS                           │ /v1/              │
+│            ▼                                 ▼                   │
+│  ┌──────────────── nginx (80/443) ──────────────┐                │
 │  │                                              │                │
 │  │   agent (6002) ─┬─ orchestrator (events) ───────► vLLM (8000) │
 │  │    FastAPI +    │                                             │
@@ -264,12 +277,12 @@ Full diagrams and per-service docs: [docs/architecture.md](docs/architecture.md)
 
 ## Running it
 
-Everything below assumes a Linux box with NVIDIA GPUs, the container toolkit, and Docker Compose v2.
+Use a Linux host with NVIDIA GPUs, the container toolkit and Docker Compose v2. Before starting nginx, follow the [certificate setup](docs/services/nginx/README.md) for your hostname.
 
 ```bash
 git clone https://github.com/ThatMattCat/havencore.git
 cd havencore
-cp .env.example .env     # fill in HOST_IP_ADDRESS, HAOS_TOKEN, API keys
+cp .env.example .env     # configure host, HA, model and MCP credentials
 docker compose up -d     # first build: 60–90 min
                          # chat model cold start: ~5.5 min (Qwen3.8-27B, ~56 GB of weights)
 open http://localhost    # SvelteKit dashboard
@@ -278,9 +291,9 @@ open http://localhost    # SvelteKit dashboard
 Full walkthrough, hardware requirements (TL;DR: one 24 GB GPU works with a smaller model; the default Qwen3.8-27B wants 4× 24 GB cards to itself), NVIDIA driver pinning, and troubleshooting: [**docs/getting-started.md**](docs/getting-started.md).
 
 ### Things worth knowing
-- **Hot reload for Python:** services mount their source; `docker compose restart agent` picks up edits.
+- **Agent changes** require a fresh process. Use `docker compose up -d --build agent mcp-tools` for image or dependency changes. The production dashboard is baked into the agent image.
 - **Hot reload for the dashboard:** `cd services/agent/frontend && npm run dev` — proxies to `:6002`.
-- **Test an MCP server in isolation:** `docker compose exec -T agent python -m selene_agent.modules.mcp_general_tools` and speak JSON-RPC stdio — full guide in [docs/services/agent/tools/development.md](docs/services/agent/tools/development.md).
+- **MCP testing** is covered in the [tool development guide](docs/services/agent/tools/development.md).
 
 ---
 
@@ -314,6 +327,8 @@ havencore/
 
 | | |
 |---|---|
+| [Shared HC plan](docs/havencore-project.md) | Milestones, verification and open decisions |
+| [Companion pairing](docs/companion-pairing.md) | Phone grants, room displays, alerts, playback and management |
 | [Architecture](docs/architecture.md) | System diagrams, data flow, scaling notes |
 | [Getting started](docs/getting-started.md) | Install, GPU setup, first-run walkthrough |
 | [Configuration](docs/configuration.md) | Every env var |
@@ -335,14 +350,14 @@ This is a real thing I use every day — not a weekend demo. It's also unapologe
 **Tour the interesting bits:**
 - [`services/agent/selene_agent/orchestrator.py`](services/agent/selene_agent/orchestrator.py) — event-driven agent loop with per-turn metrics, safety limits, and session timeout handling.
 - [`services/agent/selene_agent/autonomy/`](services/agent/selene_agent/autonomy/) — autonomy engine: tier-gated tools, per-signature cooldowns, fresh-session invariant, full audit trail.
-- [`services/agent/selene_agent/utils/mcp_client_manager.py`](services/agent/selene_agent/utils/mcp_client_manager.py) — subprocess lifecycle + schema translation for MCP tool servers.
+- [`services/agent/selene_agent/utils/mcp_client_manager.py`](services/agent/selene_agent/utils/mcp_client_manager.py) — MCP connections and schema translation for MCP tool servers.
 - [`services/agent/frontend/`](services/agent/frontend/) — SvelteKit dashboard, WebSocket chat store, streaming tool-call cards.
-- [`compose.yaml`](compose.yaml) — twelve-service topology, GPU device assignments, health checks.
+- [`compose.yaml`](compose.yaml) — service topology, GPU device assignments, health checks.
 
 ## Companion projects
 
 - [**havencore-satellite-firmware**](https://github.com/ThatMattCat/havencore-satellite-firmware) — ESP32-S3-BOX-3 voice satellite firmware (wake-word, mic, speaker, on-device "Hey Selene").
-- [**havencore-companion-app**](https://github.com/thatmattcat/havencore-companion-app) — Android companion app: phone-camera tools, alarms, and UnifiedPush notifications (via the self-hosted ntfy server) so the autonomy engine can ping you off-LAN.
+- [**havencore-companion-app**](https://github.com/ThatMattCat/havencore-companion-app) — native Android Companion and Kiosk modes, voice assist, device actions and UnifiedPush.
 
 ## License
 

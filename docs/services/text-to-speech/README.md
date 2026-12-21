@@ -199,6 +199,12 @@ curl -X POST http://localhost:6005/v1/audio/speech \
 
 `response_format` accepts `wav`, `flac`, `ogg`, `opus`, `pcm`. Requests for `mp3`/`aac` fall back to WAV (libsndfile can't encode them without extra codec libs); content-type reflects the actual bytes.
 
+Android Create reads `GET /api/tts/voices` through the agent. Check
+`fallback` before relying on the catalog and `capabilities` for speed,
+streaming, cloning and preview formats. Kokoro returns buffered audio
+through the streaming proxy. Kiosk can use visemes for the optional
+Compose moon. The Live2D overlay belongs to legacy personal wall mode.
+
 ### Voice catalog (`GET /v1/voices`)
 
 ```json
@@ -348,7 +354,7 @@ curl -N -X POST http://localhost:6005/v1/audio/speech/stream \
 
 Expect: a `start` event, then alternating `audio` / `visemes` events keyed
 by `seq`, then `done`. The same request through the agent's
-[`POST /api/tts/speak/stream`](../../api-reference.md#tts) proxy applies
+[`POST /api/tts/speak/stream`](../../api-reference.md#rest-api) proxy applies
 the runtime-override default voice and adds the same NDJSON pass-through
 framing.
 

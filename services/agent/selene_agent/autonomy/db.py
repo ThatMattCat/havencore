@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import uuid
+from hashlib import sha256
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional
 
@@ -80,6 +81,8 @@ ALTER TABLE autonomy_runs ADD COLUMN IF NOT EXISTS trigger_source TEXT;
 ALTER TABLE autonomy_runs ADD COLUMN IF NOT EXISTS trigger_event JSONB;
 
 -- v4 columns (confirmation flow + action audit trail).
+ALTER TABLE autonomy_runs ADD COLUMN IF NOT EXISTS plan_revision TEXT;
+ALTER TABLE autonomy_runs ADD COLUMN IF NOT EXISTS decision_deadline TIMESTAMPTZ;
 ALTER TABLE autonomy_runs ADD COLUMN IF NOT EXISTS confirmation_token TEXT;
 ALTER TABLE autonomy_runs ADD COLUMN IF NOT EXISTS confirmation_prompt_id TEXT;
 ALTER TABLE autonomy_runs ADD COLUMN IF NOT EXISTS confirmation_response TEXT;
@@ -503,6 +506,13 @@ async def advance_item(item_id: str, fired_at: datetime, next_at: datetime) -> N
 
 # --- autonomy_runs -------------------------------------------------------
 
+def plan_revision(item: dict) -> str:
+    # Ignore scheduling bookkeeping. Parking a plan itself advances next_fire_at.
+    fields = ("kind", "name", "enabled", "autonomy_level", "config", "trigger_spec", "schedule_cron")
+    encoded = json.dumps({k: item.get(k) for k in fields}, sort_keys=True)
+    return sha256(encoded.encode()).hexdigest()
+
+
 async def insert_run(run: Dict[str, Any]) -> str:
     """Insert a run row and return the new ``id``.
 
@@ -527,10 +537,10 @@ async def insert_run(run: Dict[str, Any]) -> str:
                  summary, severity, signature_hash, notified_via, messages,
                  metrics, error, scheduled_for, trigger_source, trigger_event,
                  confirmation_token, confirmation_prompt_id, confirmation_response,
-                 action_audit)
+                 action_audit, plan_revision, decision_deadline)
             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11::jsonb,
                     $12::jsonb, $13, $14, $15, $16::jsonb,
-                    $17, $18, $19, $20::jsonb)
+                    $17, $18, $19, $20::jsonb, $21, $22)
             """,
             uuid.UUID(run_id),
             uuid.UUID(run["agenda_item_id"]) if run.get("agenda_item_id") else None,
@@ -552,6 +562,7 @@ async def insert_run(run: Dict[str, Any]) -> str:
             run.get("confirmation_prompt_id"),
             run.get("confirmation_response"),
             json.dumps(action_audit) if action_audit is not None else None,
+            run.get("plan_revision"), run.get("decision_deadline"),
         )
     return run_id
 
@@ -736,7 +747,7 @@ async def get_run(
                    status, summary, severity, signature_hash, notified_via,
                    messages, metrics, error, scheduled_for, trigger_source,
                    trigger_event, confirmation_token, confirmation_prompt_id,
-                   confirmation_response, action_audit
+                   confirmation_response, action_audit, plan_revision, decision_deadline
             FROM autonomy_runs WHERE id = $1
             """,
             uid,
@@ -805,7 +816,8 @@ def _row_to_run(
     /api/autonomy/runs``, ``/runs/awaiting``, ``/runs/{id}``, the
     ``/ws/autonomy/runs`` feed — goes through the default and never sees it.
     """
-    keys = row.keys() if hasattr(row, "keys") else []
+    # asyncpg returns a single-pass iterator. Column order varies by query.
+    keys = set(row.keys()) if hasattr(row, "keys") else set()
     out = {
         "id": str(row["id"]),
         "agenda_item_id": str(row["agenda_item_id"]) if row["agenda_item_id"] else None,
@@ -829,6 +841,10 @@ def _row_to_run(
         out["trigger_event"] = _maybe_json(row["trigger_event"])
     if include_token and "confirmation_token" in keys:
         out["confirmation_token"] = row["confirmation_token"]
+    if include_token and "plan_revision" in keys:
+        out["plan_revision"] = row["plan_revision"]
+    if "decision_deadline" in keys and row["decision_deadline"]:
+        out["decision_deadline"] = row["decision_deadline"].isoformat()
     if "confirmation_prompt_id" in keys:
         out["confirmation_prompt_id"] = row["confirmation_prompt_id"]
     if "confirmation_response" in keys:
@@ -907,7 +923,7 @@ async def list_awaiting_confirmation_runs() -> List[Dict[str, Any]]:
                    status, summary, severity, signature_hash, notified_via,
                    messages, metrics, error, scheduled_for, trigger_source,
                    trigger_event, confirmation_prompt_id,
-                   confirmation_response, action_audit
+                   confirmation_response, action_audit, decision_deadline
             FROM autonomy_runs
             WHERE status = 'awaiting_confirmation'
             ORDER BY triggered_at DESC
@@ -940,7 +956,7 @@ async def claim_confirmation_timeout(
     return result.endswith(" 1")
 
 
-async def claim_confirmation(run_id: str) -> bool:
+async def claim_confirmation(run_id: str, *, conn=None) -> bool:
     """Atomically transition a run from ``awaiting_confirmation`` to
     ``confirming``, reserving it for exactly one confirm request.
 
@@ -948,18 +964,20 @@ async def claim_confirmation(run_id: str) -> bool:
     took it — a double-tapped Approve, or the confirmation-timeout sweep — and
     the caller must not execute the actions.
     """
-    pool = conversation_db.pool
-    if not pool:
+    executor = conn or conversation_db.pool
+    if not executor:
         return False
-    async with pool.acquire() as conn:
-        result = await conn.execute(
-            """
-            UPDATE autonomy_runs
-               SET status = 'confirming'
-             WHERE id = $1 AND status = 'awaiting_confirmation'
-            """,
-            uuid.UUID(run_id),
-        )
+    result = await executor.execute(
+        """
+        UPDATE autonomy_runs r
+           SET status = 'confirming'
+         WHERE id = $1 AND status = 'awaiting_confirmation'
+           AND COALESCE(decision_deadline, triggered_at + make_interval(secs =>
+               COALESCE((SELECT (config->>'confirmation_timeout_sec')::int FROM agenda_items
+                         WHERE id=r.agenda_item_id), 300))) > clock_timestamp()
+        """,
+        uuid.UUID(run_id),
+    )
     return result.endswith(" 1")
 
 
@@ -974,7 +992,7 @@ async def list_expired_confirmations(now_utc: datetime) -> List[Dict[str, Any]]:
     async with pool.acquire() as conn:
         rows = await conn.fetch(
             """
-            SELECT r.id AS run_id, r.triggered_at,
+            SELECT r.id AS run_id, r.triggered_at, r.decision_deadline,
                    COALESCE((ai.config->>'confirmation_timeout_sec')::int, 300) AS tout
             FROM autonomy_runs r
             LEFT JOIN agenda_items ai ON ai.id = r.agenda_item_id
@@ -986,7 +1004,7 @@ async def list_expired_confirmations(now_utc: datetime) -> List[Dict[str, Any]]:
         triggered = r["triggered_at"]
         if triggered is None:
             continue
-        if triggered + timedelta(seconds=int(r["tout"])) <= now_utc:
+        if (r["decision_deadline"] or triggered + timedelta(seconds=int(r["tout"]))) <= now_utc:
             out.append({"run_id": str(r["run_id"])})
     return out
 

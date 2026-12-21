@@ -4,6 +4,7 @@ The core AI agent — Python + FastAPI + a built-in SvelteKit dashboard, all ser
 
 ## Subtopics
 
+- [Android Companion and Kiosk](../../integrations/companion-app.md) — phone and display setup, [owner grants](../../companion-pairing.md) and [API reference](../../api-reference.md#paired-companion-api).
 - [Tools (MCP servers)](tools/README.md) — the agent's tool inventory: 11 modules (general, homeassistant, plex, music_assistant, face, vision, device_action, github, qdrant, reminder, mqtt) plus a tool-development guide.
 - [Conversation history](conversation-history.md) — how timed-out conversations get persisted to Postgres.
 - [Autonomy engine](autonomy/README.md) — proactive background behaviors that wake on a schedule or in response to live MQTT/webhook events, run a tier-filtered autonomous turn, and notify via Signal, HA push, speaker, or [companion-app push](../../integrations/companion-app.md) (UnifiedPush + ntfy). Includes scheduled briefing + anomaly sweep, user-programmable reminders / watches / routines, the supervised act tier, and the [camera/sensor event pipeline](autonomy/cameras.md) that wires face-recognition (and future vehicle/motion/doorbell sources) through `watch_llm` for proactive notifications.
@@ -31,7 +32,10 @@ Response ← JSON ← Agent Logic ← Tool Results ← API Responses
 - `selene_agent/providers/` — pluggable LLM provider seam (`vllm`, `anthropic`, `openai` stub). Every agent call goes through `provider_getter() -> LLMProvider`, a closure over `app.state.provider` that resolves live on each turn so the dashboard System-page toggle takes effect without a session rebuild. `/v1/chat/completions` is pinned to vLLM regardless of the toggle. See [LLM provider toggle](#llm-provider-toggle) below.
 - `selene_agent/utils/mcp_client_manager.py` — MCP client that discovers and executes tools from MCP servers, with a `UnifiedTool` abstraction.
 - `selene_agent/utils/conversation_db.py` — PostgreSQL conversation persistence. See [Conversation history](conversation-history.md).
-- `selene_agent/utils/push_db.py` — `push_devices` table (UnifiedPush endpoints registered by the [companion app](../../integrations/companion-app.md)). Read by `NtfyFanoutNotifier` at autonomy send-time so the agent can wake the user's phone with autonomy briefings, anomaly alerts, and reminders without a long-lived WebSocket. Same asyncpg pool as `conversation_db`; schema initialized in lifespan. CRUD surface at `/api/push/register`.
+- `selene_agent/devices.py` and `utils/device_registry.py` — local owner commands, invitations, identity, grants and revocation. `api/pairing.py` handles authenticated requests for phones and shared displays.
+- `selene_agent/utils/reminders.py` — private occurrences, recipient pickup and redacted dashboard outcomes. A push registration alone gives no access to these tasks.
+- `selene_agent/api/image_jobs.py` — temporary mobile image jobs with independent access tokens.
+- `selene_agent/utils/push_db.py` — `push_devices` table (UnifiedPush endpoints registered by the [companion app](../../integrations/companion-app.md)). Read by `NtfyFanoutNotifier` at autonomy send-time so the agent can deliver general notifications to registered devices without a long-lived WebSocket. Same asyncpg pool as `conversation_db`; schema initialized in lifespan. CRUD surface at `/api/push/register`.
 
 ### Session identity on the wire
 
@@ -60,7 +64,10 @@ All endpoints live on a single port (6002). The SvelteKit dashboard is built int
 | `/api/tts/*` | POST/GET | Proxies to text-to-speech |
 | `/api/stt/*` | POST/GET | Proxies to speech-to-text |
 | `/api/vision/*` | POST/GET | Proxies to the vision-capable vLLM at `VISION_API_BASE` (the multimodal chat model by default; the shelved `vllm-vision` service if pointed there). `POST /api/vision/ask` is multipart and accepts both image and short-video uploads (used by the dashboard playground); `POST /api/vision/ask_url` is JSON, image-only (used by the `query_multimodal_api` MCP tool — single chokepoint for image-URL inputs). Both responses include the served-model name. `GET /api/vision/health` proxies `/v1/models`. |
-| `/api/comfy/*` | POST/GET | Proxies to text-to-image (ComfyUI) |
+| `/api/comfy/*` | POST/GET/DELETE | Dashboard generation and [mobile image jobs](../../api-reference.md#mobile-image-jobs) |
+| `/api/companion/pairing/*` | GET/HEAD/POST/DELETE | [HTTPS device and speaker routes](../../api-reference.md#paired-companion-api) |
+| `/api/push/register` | GET/POST | General UnifiedPush registration and listing. DELETE uses the device ID suffix. |
+| `/api/autonomy/reminders` | GET | Private task summaries. POST to the task ID suffix for Done or Snooze. |
 | `/api/autonomy/status` | GET | Autonomy engine state (running/paused, last dispatch, next-due) |
 | `/api/autonomy/pause` | POST | Runtime kill switch — stop dispatch without restart |
 | `/api/autonomy/resume` | POST | Clear runtime kill switch |
@@ -109,7 +116,7 @@ Tools are grouped into MCP servers. Each server has its own reference doc under 
 | Device Actions | 5 — `set_alarm` on the user's phone (intent-fire); `take_photo` / `identify_object_in_photo` / `read_text_from_image` / `who_is_in_view` round-trip a JPEG through `/api/companion/upload`. The vision-chained variants forward the captured `image_url` to the vision pipeline; `who_is_in_view` POSTs the JPEG to face-recognition's `/api/identify` for identity matching against the enrolled gallery | [tools/device-action.md](tools/device-action.md) |
 | Vision | 5 — `describe_image`, `describe_camera_snapshot`, `identify_object`, `read_text_in_image`, `compare_snapshots` (proxied to the vision-capable vLLM — the chat model by default) | [tools/vision.md](tools/vision.md) |
 | Face | 5 — `face_who_is_at`, `face_recent_visitors`, `face_enroll_person`, `face_list_known_people`, `face_set_access_level` (calls the face-recognition service) | [tools/face.md](tools/face.md) |
-| Reminder | 3 — `schedule_reminder`, `list_reminders`, `cancel_reminder` (one-shot or recurring autonomy `reminder` agenda items) | [tools/reminder.md](tools/reminder.md) |
+| Reminder | 3 — `schedule_reminder`, `list_reminders`, `cancel_reminder` (one-shot or recurring reminders, including delivery to a single paired phone) | [tools/reminder.md](tools/reminder.md) |
 
 See [Media Control](../../integrations/media-control.md) for the split between Plex and Home Assistant on TV playback, required TV setup, and the optional wake/launch mapping.
 

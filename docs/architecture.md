@@ -8,7 +8,7 @@ HavenCore is built as a distributed microservices architecture using Docker cont
 ┌─────────────────────────────────────────────────────────────────┐
 │                         Client Applications                     │
 ├─────────────────────────────────────────────────────────────────┤
-│   Dashboard   │ Voice Clients │ API Clients │ Home Assistant    │
+│ Dashboard │ Android phone or Kiosk │ Voice and API clients      │
 └─────────────────┬───────────────┬─────────────┬─────────────────┘
                   │               │             │
 ┌─────────────────┴───────────────┴─────────────┴─────────────────┐
@@ -36,7 +36,7 @@ HavenCore is built as a distributed microservices architecture using Docker cont
 - Routes external requests to appropriate services
 - Terminates TLS for `selene.renman.wtf` on 443 — Let's Encrypt cert kept fresh by a `certbot` sidecar service via Cloudflare DNS-01 (see the [nginx service doc](services/nginx/README.md)); port 80 stays plain HTTP for LAN clients (rate limiting is not configured by default)
 - Handles CORS and request preprocessing
-- Serves as single entry point for all client interactions
+- Provides a common entry point for dashboard, phone, Kiosk and voice clients
 
 **Key Features**:
 - OpenAI-compatible API routing
@@ -87,6 +87,7 @@ Audio Input → Preprocessing → Whisper Model → Text Output
 - User preferences and configuration
 - Tool execution logs and analytics
 - System metrics and monitoring data
+- [Device credentials, grants and reminder outcomes](services/postgres/README.md#companion-state)
 
 **Schema Design**:
 ```sql
@@ -147,6 +148,32 @@ Uses the existing Postgres + Qdrant + Mosquitto + HA primitives rather than intr
 See [Companion App integration](integrations/companion-app.md) for the wire format, registration flow, and setup checklist.
 
 ## Data Flow Architecture
+
+### Android clients
+
+Android initiates all connections. The phone uses the existing chat,
+history and playground APIs. Authenticated requests follow a separate
+path through the agent.
+
+```text
+Phone or Kiosk → HTTPS nginx → api-agent:6002 → device registry in PostgreSQL
+                                             → authorized feature handler
+                                             → HA, scheduler, memory or media
+```
+
+- The [device registry](companion-pairing.md) separates personal phones
+  from shared displays. Owners issue invitations and set grants locally.
+  Displays receive only assigned data. Room voice uses limited
+  room requests and keeps personal chat closed.
+- General push fans out to registered endpoints. A private reminder
+  creates one durable occurrence and can hint one phone. The recipient
+  fetches details over HTTPS. Delivery, snooze and completion are distinct.
+- Android receivers poll while active. HA speakers fetch a short-lived
+  URL from their assigned IP. Display alerts follow HA events. A manager
+  phone checks the latest tablet report to confirm screen changes.
+- Use a single agent process for in-memory audio sessions and
+  [mobile image jobs](api-reference.md#mobile-image-jobs). PostgreSQL
+  preserves pairings and reminder outcomes across agent restarts.
 
 ### 1. Voice Interaction Flow
 ```
@@ -225,7 +252,7 @@ services:
 
 ### Network Architecture
 - **Internal Network**: Services communicate via Docker internal networking
-- **External Access**: Only Nginx exposed publicly
+- **Host ports** — Compose publishes several services directly. Restrict access to trusted clients.
 - **Service Discovery**: Docker Compose DNS resolution
 - **Health Checks**: Automated service health monitoring
 
@@ -251,17 +278,17 @@ services:
 
 ## Security Architecture
 
-### Authentication & Authorization
-- **API Key Management**: Secure API key validation
-- **Service-to-Service**: Internal authentication between services
-- **Rate Limiting**: Request throttling and abuse prevention
-- **SSL/TLS**: nginx terminates TLS on 443 (`selene.renman.wtf`, Let's Encrypt via the certbot sidecar); LAN traffic on 80 stays plain HTTP
+### Authentication and network access
 
-### Network Security
-- **Internal Networks**: Isolated service communication
-- **Firewall Rules**: Restricted external access
-- **Secret Management**: Secure credential storage
-- **Audit Logging**: Comprehensive access and action logging
+- nginx terminates TLS on 443. Legacy HTTP remains available on 80.
+  Only the fixed nginx address on `api_proxy` can attest the scheme
+  and client address for agent REST requests.
+- [Paired routes](api-reference.md#paired-companion-api) check device
+  credentials and feature grants. A separate bearer protects each image
+  job after creation. MCP mounts have individual server tokens.
+- Keep chat, legacy REST routes, general push registration and
+  direct service ports private. Browser origin checks cannot authorize
+  native clients. Avoid logging secrets, media paths and request bodies.
 
 ## Monitoring & Observability
 

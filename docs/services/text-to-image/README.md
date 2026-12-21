@@ -2,6 +2,12 @@
 
 ComfyUI-based image generation. Accessed by the agent's MCP `generate_image` tool and by the dashboard's ComfyUI playground.
 
+Android Create uses [HTTPS image jobs](../../api-reference.md#mobile-image-jobs)
+with the `default` workflow and temporary agent copies. Each job has its
+own bearer. Releasing it ends access through the agent. ComfyUI can
+retain provider outputs and continue work already queued. Keep its port
+and the dashboard's `/outputs/` directory private.
+
 ## Version
 
 The Dockerfile pins ComfyUI to a release commit (currently **v0.37.4**) and torch to `2.11.0` (the last verified against the host's 580.x driver). Qwen-Image 2.1 needs ComfyUI ≥ 0.37.0; older pins lack the `TextEncodeQwenImage21` / `QwenImage21Cache` nodes and the built-in template. Bump the commit and rebuild (`docker compose build text-to-image && docker compose up -d text-to-image`) to pick up new model families.
