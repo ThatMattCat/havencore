@@ -23,8 +23,9 @@ of this pairing.
 
 ## Dashboard permissions
 
-Open **Permissions** in the HavenCore sidebar at `/permissions`. **There is
-no login.** Anyone who can reach the dashboard or its API can invite new
+Open **Administration → Permissions** in the HavenCore sidebar or phone
+menu, or go directly to `/permissions`. **There is no login.**
+Anyone who can reach the dashboard or its API can invite new
 devices, change access and revoke pairings. Keep the entire service,
 including port 6002 and the proxy, on a trusted network. Use HTTPS and
 keep invitations private. Roles govern paired device requests. They

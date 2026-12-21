@@ -116,7 +116,11 @@ Validation: trimmed, ASCII control characters stripped, capped at 64 characters 
 
 The label is persisted to `metadata.device_name` on every flush and denormalized onto each `turn_metrics` row (so the metrics view can group by device without joining). Cold-resume via `POST /api/conversations/{session_id}/resume` rehydrates the most recent value. `/v1/chat/completions` is stateless and unattributed.
 
-The dashboard tab is itself a client and self-identifies the same way. The user sets a name from **System → "This Browser"**; it's persisted in `localStorage` under `haven.device_name` (per-browser, durable across tabs and reloads) and sent on the WS open frame, with mid-stream updates pushed when the user edits the name with a chat session live. Naming is opt-in — leave it blank and dashboard-driven turns flush with `device_name = null`, the same as any unlabelled client. When set, the label surfaces in the chat-page session badge, as a chip on each row of `/history`, and in both the per-row "Device" column and the "Per-device activity" card on `/metrics`.
+Set an optional name under **System → This browser**. The dashboard
+stores it in `localStorage` under `haven.device_name` and includes it in
+the session frame when Chat connects. It appears on the Chat session
+badge, labeled History rows and the per-device activity table in Metrics.
+A browser name is a display label. It grants no access to paired APIs.
 
 ### Cold resume
 
@@ -137,13 +141,21 @@ The leading base system prompt is filtered out of `messages` before the response
 
 ### Deleting a flush
 
-`DELETE /api/conversations/{session_id}?id=<flush_id>` removes a single stored row. The `(session_id, id)` pair is required and must match; a mismatched pair 404s. The `/history` UI exposes this as a per-row delete button (`×`) with a browser-native confirmation prompt — the row disappears from the list on success. Granularity is per-flush, matching the `/history` list shape; bulk per-`session_id` deletion is not exposed.
+In **History**, select the trash icon (**Delete conversation**) beside
+a saved entry and confirm to remove that entry. Other saves from the same
+session remain available. `DELETE /api/conversations/{session_id}?id=<flush_id>`
+requires a matching session and row ID. A mismatch returns 404.
 
 Deleting a flush only affects history. If the same session is currently live in the pool, the in-memory orchestrator is untouched — the next idle/size/LRU/shutdown flush will write a brand-new row. Conversely, deleting the last stored row for a session means a subsequent `POST /api/conversations/{session_id}/resume` finds nothing to hydrate and the pool falls through to minting a fresh session.
 
 `DELETE /api/conversations` (no path param) clears the whole `conversation_histories` table in one shot. The dashboard exposes this through a "Delete all" button at the top of `/history` with its own confirmation prompt. Same semantics as per-flush delete: the live pool is untouched and any active session simply writes a fresh row on its next flush.
 
 ### History detail view
+
+Choose a save under **Recent conversations** on Dashboard to open the
+corresponding row in History. On phones, **Conversations** returns to
+the list. **Resume** opens the live session or restores its latest saved
+state. That state may be newer than the row you selected for review.
 
 `/history`'s detail panel renders a stored flush's `messages`. When `metadata.rolling_summary` is set (any of the summarize-and-reset paths), the panel defaults to a **summary view** — a single rolling-summary card representing what the LLM saw on subsequent turns — and offers a "Show raw transcript" toggle to reveal the pre-reset message buffer for debugging. When `rolling_summary` is null (plain `lru_eviction` or `shutdown_flush`), no toggle appears and the panel renders the buffer directly as before.
 

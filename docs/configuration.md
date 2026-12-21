@@ -811,11 +811,14 @@ ANTHROPIC_API_KEY=sk-ant-...
 ANTHROPIC_MODEL=claude-opus-4-7       # default
 ```
 
-Then flip providers live from **Dashboard → System → Agent LLM Provider**
-(`vLLM` ↔ `Anthropic`). The swap takes effect on the next turn — no
-session rebuild, no restart. The selected provider is persisted in the
-`agent_state` table, so it survives container restarts. The env var is
-only used as the first-boot seed; after that the DB value wins.
+In **System → Model provider**, choose **vLLM (local)** or **Anthropic**,
+then confirm with **Switch provider**. Selecting Anthropic sends prompts
+and context outside your network and may incur charges. The change applies
+to future chat turns and autonomy runs for everyone. **Cancel** keeps the
+current selection.
+
+HavenCore saves the choice in `agent_state` across restarts. It uses
+`LLM_PROVIDER` only to set the initial choice on first boot.
 
 Server-side prompt caching is applied automatically when the Anthropic
 provider is active (system block, tools array, and last conversation

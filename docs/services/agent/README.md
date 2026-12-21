@@ -4,6 +4,7 @@ The core AI agent — Python + FastAPI + a built-in SvelteKit dashboard, all ser
 
 ## Subtopics
 
+- [Web dashboard](../../../services/agent/frontend/README.md) — shortcuts, chat, devices, activity charts and browser tests.
 - [Android Companion and Kiosk](../../integrations/companion-app.md) — phone and display setup, [owner grants](../../companion-pairing.md) and [API reference](../../api-reference.md#paired-companion-api).
 - [Tools (MCP servers)](tools/README.md) — the agent's tool inventory: 11 modules (general, homeassistant, plex, music_assistant, face, vision, device_action, github, qdrant, reminder, mqtt) plus a tool-development guide.
 - [Conversation history](conversation-history.md) — how timed-out conversations get persisted to Postgres.
@@ -149,11 +150,12 @@ abstraction in `selene_agent/providers/`. STT/TTS always stay local.
 | `anthropic` | `claude-opus-4-7` | Uses the official `AsyncAnthropic` SDK. Translates OpenAI-shaped messages ↔ Anthropic `tool_use`/`tool_result` blocks; strips `temperature`/`top_p` for Opus 4.7 (rejected by the API), forwards them for older Anthropic models. |
 | `openai` | — | Stubbed; falls back to vLLM with a warning. |
 
-**Switching**: Dashboard → **System** → **Agent LLM Provider**. The
-change is live on the next turn; no restart, no session rebuild. The
-selection is persisted to the `agent_state` table (`llm_provider` key)
-and survives container restarts. Seeded on first boot from `LLM_PROVIDER`
-env var; after that the DB wins.
+Under **System → Model provider**, choose **vLLM (local)** or **Anthropic**.
+Review the effect on all users and select **Switch provider** to confirm.
+Anthropic receives prompts and context outside the home network and may
+charge for usage. The next chat turn or autonomy run uses the new provider.
+The `llm_provider` key in `agent_state` persists across restarts.
+`LLM_PROVIDER` sets the first-boot default.
 
 **What is not affected**: `/v1/chat/completions` (OpenAI-compat external
 surface for the voice pipeline) is pinned to vLLM regardless of the

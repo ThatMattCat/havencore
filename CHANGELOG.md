@@ -9,6 +9,11 @@ and the project aims to follow [Semantic Versioning](https://semver.org/spec/v2.
 
 ### Changed
 
+- The [web dashboard](services/agent/frontend/README.md) now includes
+  page search, a phone menu, quick chat, interactive activity charts
+  and links to saved conversations and device types. Chat keeps the
+  composer visible on small screens. System asks for confirmation before
+  changing the model provider for everyone.
 - Local inference uses Muse Glimmer 1.5 30B with DFlash, low reasoning
   effort and a 262,144-token context. [Cache both snapshots](docs/services/vllm/README.md)
   before startup. Direct completions use the model ID advertised by vLLM.

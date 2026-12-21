@@ -140,10 +140,15 @@ curl -X POST http://localhost/v1/chat/completions \
 
 ## Web Interface Access
 
-After successful startup, access these interfaces:
+Open the [HavenCore dashboard](../services/agent/frontend/README.md)
+at http://localhost on the server or use your trusted HTTPS gateway.
+Press **Ctrl K** or **⌘ K** to find a page. On a phone, use the menu or
+search icon in the top bar. Send a question from Dashboard or open
+**Chat** to start with an editable suggestion.
 
-- **Agent Dashboard** at http://localhost includes Permissions, chat, devices, history, metrics and service playgrounds. Anyone who can reach it can administer pairings.
-- **System Gateway Health**: http://localhost/health
+Anyone who can reach the dashboard can administer pairings. Keep it on
+a trusted network. Check http://localhost/health for gateway availability
+and **System** for agent, database and model health.
 
 ## Connect Android
 

@@ -48,13 +48,15 @@ See the [HC board](../../docs/havencore-project.md) for test and deployment stat
 
 ### Browser-Accessible (SvelteKit Dashboard)
 
-These all serve the SPA and are meant to be opened in a browser:
+Open the [dashboard guide](frontend/README.md) for desktop and mobile
+previews, shortcuts and browser tests. The URLs below use the direct
+agent port. The same paths work on the HTTPS gateway.
 
 | URL | Page | Description |
 |-----|------|-------------|
-| `http://HOST:6002/` | Dashboard | System status, recent conversations, tool summary, HA device overview |
-| `http://HOST:6002/chat` | Chat | Real-time chat with Selene via WebSocket. Shows tool calls inline, markdown rendering, thinking indicators, per-turn timing badges |
-| `http://HOST:6002/devices` | Devices | Home Assistant entities grouped by domain, automations, scenes |
+| `http://HOST:6002/` | Dashboard | Ask Selene, review recent conversations, inspect activity and health, or open a device type |
+| `http://HOST:6002/chat` | Chat | Edit a starter question, chat with Selene, inspect tool calls and expand Turn details for timings |
+| `http://HOST:6002/devices` | Devices | Filter Home Assistant entities by type, name, ID, state or activity. Browse automations and scenes |
 | `http://HOST:6002/permissions` | Permissions | [Manage invitations, roles, device grants and revocation](../../docs/companion-pairing.md#dashboard-permissions) on the trusted network. No login. |
 | `http://HOST:6002/autonomy` | Autonomy | Schedules, runs, decisions and private reminder outcomes |
 | `http://HOST:6002/memory` | Memory | Search, review proposals and inspect consolidation |
@@ -63,14 +65,14 @@ These all serve the SPA and are meant to be opened in a browser:
 | `http://HOST:6002/people/[id]` | Profile | Edit one person and reference images |
 | `http://HOST:6002/people/detections` | Detections | Review detection history |
 | `http://HOST:6002/people/unknowns` | Unknowns | Review, rescan or clean up detections |
-| `http://HOST:6002/history` | History | Browse stored conversations with full message detail |
-| `http://HOST:6002/playgrounds` | Playgrounds | Index of per-service playgrounds (TTS, STT, Vision, ComfyUI) with health badges |
+| `http://HOST:6002/history` | History | Review a saved entry or resume its session in Chat |
+| `http://HOST:6002/playgrounds` | Playgrounds | Check availability for text to speech, speech to text, vision and image generation |
 | `http://HOST:6002/playgrounds/tts` | TTS Playground | Synthesize speech from text with voice + format selection; plays the result inline |
 | `http://HOST:6002/playgrounds/stt` | STT Playground | Transcribe an uploaded audio file or a clip recorded from the browser microphone |
 | `http://HOST:6002/playgrounds/vision` | Vision Playground | Send an image or short video with a prompt to the vision LLM (the multimodal chat vLLM by default) and render the response |
-| `http://HOST:6002/playgrounds/comfy` | ComfyUI Playground | Choose an aspect ratio, optionally edit an Enhance preview and generate with Qwen-Image 2.1 |
-| `http://HOST:6002/metrics` | Metrics | Per-turn LLM/tool/total latencies, daily activity, top tools, p95 stats |
-| `http://HOST:6002/system` | System | MCP server status, loaded LLM model, DB connection, per-server tool listings, live log stream |
+| `http://HOST:6002/playgrounds/comfy` | Image generation | Choose an aspect ratio, optionally edit an Enhance preview and generate with Qwen-Image 2.1 |
+| `http://HOST:6002/metrics` | Metrics | Compare 7 or 14 days of activity, inspect latency and review tool usage |
+| `http://HOST:6002/system` | System | Check service health, search tools, confirm a provider change, name this browser and review live logs |
 
 ### REST API (`/api/*`)
 
@@ -473,21 +475,30 @@ services/agent/
 ├── pyproject.toml            # Python package definition, entry point: agent
 ├── frontend/                 # SvelteKit dashboard (built to static files)
 │   ├── package.json
+│   ├── static/               # Dashboard artwork, mark and asset licenses
+│   ├── tests/                # Chromium checks and synthetic fixtures
 │   ├── svelte.config.js      # Static adapter with SPA fallback
 │   ├── vite.config.js        # Dev proxy to FastAPI on :6002
 │   └── src/
 │       ├── lib/
 │       │   ├── api.ts        # Typed API client (chat, HA, metrics, TTS, STT, vision, comfy)
+│       │   ├── navigation.js # Page groups and search keywords
+│       │   ├── theme.css     # Shared colors, typography and responsive styles
 │       │   ├── stores/
 │       │   │   └── chat.ts   # WebSocket chat store (handles metric events)
 │       │   └── components/   # Card, StatusBadge, ToolCallCard, LogStream
 │       └── routes/
 │           ├── +layout.svelte
 │           ├── +page.svelte             # Dashboard
-│           ├── chat/+page.svelte        # Chat (with timing badges)
+│           ├── autonomy/+page.svelte    # Agenda and decisions
+│           ├── cameras/+page.svelte     # Camera zones
+│           ├── chat/+page.svelte        # Chat and turn details
 │           ├── devices/+page.svelte     # HA Devices
 │           ├── history/+page.svelte     # Conversation History
-│           ├── metrics/+page.svelte     # Per-turn metrics + top tools
+│           ├── memory/+page.svelte      # Memory reviews and search
+│           ├── metrics/+page.svelte     # Activity, per-turn metrics and top tools
+│           ├── people/                  # Profiles, detections and unknowns
+│           ├── permissions/+page.svelte # Pairing and grant administration
 │           ├── playgrounds/+page.svelte # Playground index
 │           ├── playgrounds/tts/+page.svelte
 │           ├── playgrounds/stt/+page.svelte
@@ -587,22 +598,22 @@ services/agent/
 
 ## Development
 
-**Frontend hot-reload (recommended for UI work):**
+Use the [dashboard browser tests](frontend/README.md#build-and-check)
+for an isolated review with synthetic data. For hot reload against a
+development agent, run the following from the repository root.
+
 ```bash
 cd services/agent/frontend
-npm install
+npm ci
 npm run dev
-# Opens on localhost:5173, proxies API calls to localhost:6002
 ```
 
-See [companion development](../../docs/development.md#companion-development)
-for the agent test workflow. A fresh interpreter loads mounted Python
-changes. Rebuild and recreate services for deployment, especially after
-dashboard, dependency or configuration changes.
+Open the URL printed by Vite. Browser actions go to the agent on
+`localhost:6002`. For Python tests, see [companion development](../../docs/development.md#companion-development).
 
-```bash
-docker compose up -d --build agent mcp-tools
-```
+For a dashboard-only deployment, run `docker compose up -d --build --no-deps agent`
+from the repository root with the stack running. If you change shared
+Python dependencies, rebuild and recreate both `agent` and `mcp-tools`.
 
 The Dockerfile uses a multi-stage build: stage 1 builds the SvelteKit frontend with Node 18, stage 2 installs the Python package and copies the built static files into `/srv/agent-static` (outside `/app` so the Docker volume mount doesn't shadow them). At runtime, FastAPI serves from `/srv/agent-static` if present, otherwise falls back to `frontend/build/` for local dev (run `npm run build` in `frontend/` to refresh).
 
