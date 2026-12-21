@@ -8,12 +8,13 @@ transcripts, private server details and credentials stay out of Git.
 
 ## Current project
 
-**HC-01 through HC-38 verified locally. The coding queue is empty.**
+**Deployed through HC-38. The coding queue is empty.**
 For each `next` or
 `fresh next`, follow [Next steps](#next-steps) and the [handoff instructions](#working-across-checkouts).
 
-The server, phone and tablet remain on HC-37 with the separate
-[lights and fans fix](#deployment-and-hardware-evidence) on the agent.
+The [HC-38 rollout](#deployment-and-hardware-evidence) includes the
+server, phone and tablet. Manage paired devices and roles on the
+[Permissions page](companion-pairing.md#dashboard-permissions).
 The [extended device trial](#device-checks)
 and [dashboard follow-ups](#backlog-and-open-decisions) remain separate.
 The dated notes under each milestone describe that step when verified.
@@ -33,14 +34,26 @@ is checked out alongside this repository.
 
 ### Deployment and hardware evidence
 
+- **HC-38 and dashboard permissions, 2026-12-21 UTC.** Deployed only
+  the agent and bundled dashboard from `bbd10d1` as
+  `agent:hc38-permissions-bbd10d1`. The image uses packaged source and
+  keeps the outputs and clone mounts. Passed 777 isolated tests in the
+  image, excluding live memory consolidation. Verified service health,
+  HTTPS, paired route protection and all eight roles in the live UI.
+  Live checks were read-only. Existing grants matched before and after
+  rollout, including all 15 phone scopes and both kiosk pairings.
+- **HC-38 Android installs, 2026-12-21 UTC.** Updated the Android 17 phone
+  and Android 16 tablet in place from companion `0158bb8`. Both installed
+  APKs matched the signed debug build by SHA-256 and both devices resolved
+  the launcher and text and JPEG share targets. No fresh management report
+  arrived during verification. Check the active pairing and reporting
+  with the kiosk open during the [device trial](#device-checks).
 - **Kiosk lights and fans, 2026-12-21 UTC.** The agent now accepts
   [HA estimates](companion-pairing.md#display-controls-hc-33) in the
   catalog, dashboard and readback. Verified 767 isolated tests and four
   live catalog entries without operating any devices. Deployed only
   `agent:hc37-light-fan-20261221` from HC-37 with the changed display
-  module. The agent uses packaged source and retains the outputs and
-  clone mounts. A normal Compose recreate picks up the working tree,
-  including separate permissions work. Review that work before rollout.
+  module. The subsequent HC-38 image includes this fix.
 - **Deployed through HC-37, 2026-12-21 UTC.** The agent, dashboard and
   MCP tools use the tested image. After fixing test timing for WebSocket
   session updates, 765 isolated tests and an extra 100-update check
@@ -674,7 +687,7 @@ Record gaps for hardware separately.
 
 ### Dashboard permissions
 
-- **Verified locally, 2026-12-21.** The [Permissions page](companion-pairing.md#dashboard-permissions)
+- **[Deployed](#deployment-and-hardware-evidence), 2026-12-21 UTC.** The [Permissions page](companion-pairing.md#dashboard-permissions)
   manages phone and kiosk grants with eight editable starter roles.
   Existing pairings keep individual settings. Role changes propagate to
   assigned devices. Exact targets and local consent remain separate.
