@@ -105,11 +105,12 @@ Chatterbox-Turbo is a 350M-parameter model with a distilled 1-step decoder. Sub-
 
 | Port | Purpose | Features |
 |------|---------|----------|
-| 6005 | OpenAI-compatible API | `/v1/audio/speech` (buffered), `/v1/audio/speech/stream` (NDJSON per-sentence), `/v1/voices`, `/v1/voices/upload`, `/v1/voices/{name}` (DELETE), `/health` |
+| 6015 | Kokoro host port | `/v1/audio/speech` (buffered), `/v1/voices`, `/health` |
+| 6005 | Chatterbox host port | `/v1/audio/speech` (buffered), `/v1/audio/speech/stream` (NDJSON per-sentence), `/v1/voices`, `/v1/voices/upload`, `/v1/voices/{name}` (DELETE), `/health` |
 
 For an interactive UI, use the agent dashboard's TTS playground at `/playgrounds/tts` — it proxies through the agent service. The Voices card on that page is where voice uploads and the runtime-default voice are managed.
 
-The agent reaches this service at `text-to-speech:6005` (the `TTS_BASE_URL` default). The companion app, satellites, and dashboard playground all reach TTS through the agent's `/api/tts/*` proxy.
+The agent reaches this service at `text-to-speech:6005` (the `TTS_BASE_URL` default). The Android app and dashboard use `/api/tts/*`. nginx routes satellite requests to `/v1/audio/speech` directly to the active engine. The direct port 6005 examples below assume Chatterbox.
 
 ## Voices
 
@@ -371,7 +372,7 @@ TTS_PROVIDER="kokoro"          # which engine the agent assumes; keep in sync wi
 #TTS_BASE_URL="http://text-to-speech:6005"
 
 # --- Kokoro (default engine) ---
-TTS_KOKORO_GPU="0"             # host GPU index for the Kokoro container
+TTS_KOKORO_GPU="4"             # host GPU index for the Kokoro container
 TTS_DEVICE="cuda:0"            # in-container device Kokoro loads on ("cpu" also works)
 TTS_LANGUAGE="a"               # Kokoro language code (a=American English, b=British, ...)
 TTS_VOICE="af_heart"           # default Kokoro voice, matched to TTS_LANGUAGE
@@ -382,7 +383,7 @@ TTS_VOICE="af_heart"           # default Kokoro voice, matched to TTS_LANGUAGE
 # single GPU. CHATTERBOX_GPU sets CUDA_VISIBLE_DEVICES on the container
 # (same pattern as vllm-vision/face-recognition); inside the container the
 # model always uses cuda:0.
-CHATTERBOX_GPU="0"
+CHATTERBOX_GPU="4"
 CHATTERBOX_DEVICE="cuda:0"
 
 # Default voice. Must match a clip name in /app/voices/ or

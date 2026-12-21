@@ -12,6 +12,14 @@ owner-granted controls. Wireless ADB is only for development and installation.
 For a shared room use a dedicated Kiosk pairing. Legacy personal wall
 mode can show History. The Kiosk PIN protects app settings only.
 
+### Where do I change permissions or the tablet layout?
+
+Use [Permissions](companion-pairing.md#dashboard-permissions) on the
+trusted dashboard to manage invitations, roles, targets and revocation.
+Anyone with dashboard access can do this. On the tablet, unlock Owner
+settings once to choose devices from multiple rooms, arrange tiles and
+save. The phone can manage opted-in screen settings separately.
+
 ### Does pairing enable every feature?
 
 New phone pairings have identity and reminder access. The owner grants
@@ -30,7 +38,7 @@ HavenCore is a self-hosted AI smart home assistant that provides:
 - Fully containerized architecture that runs on your own hardware
 
 **Key Benefits**:
-- **Privacy**: All processing happens on your hardware
+- **Privacy**: Local inference by default, with optional external providers and tools
 - **Customization**: Fully open-source and extensible
 - **Integration**: Works with existing smart home setups
 - **Performance**: Optimized for local inference and low latency
@@ -43,7 +51,7 @@ HavenCore is a self-hosted AI smart home assistant that provides:
 | **Customization** | Fully customizable and extensible | Limited customization |
 | **Ownership** | You own and control everything | Controlled by corporation |
 | **Integration** | Direct API access, unlimited integrations | Limited to approved partnerships |
-| **Voice Data** | Never leaves your network | Sent to cloud for processing |
+| **Voice Data** | Local transcription and speech synthesis by default | Sent to cloud for processing |
 | **Wake Words** | Configurable on the satellite firmware | Fixed wake words |
 | **Responses** | Fully customizable AI responses | Predetermined responses |
 
@@ -56,58 +64,24 @@ HavenCore is a self-hosted AI smart home assistant that provides:
 - **GPU**: NVIDIA GPU(s) with enough VRAM for the default Muse Glimmer 1.5 30B with DFlash model (unquantized BF16, 16.5 GiB of weights per card plus KV cache, sharded `-tp 4` across 4× 24GB cards that it needs **to itself**), plus a fifth card shared by STT, TTS, embeddings, face-recognition and ComfyUI (vision rides on the multimodal chat model, so no second LLM card is needed)
 - **Network**: Reliable internet for initial setup and external services
 
-**Recommended Setups**:
-
-**Budget Setup** (~$800-1200):
-- NVIDIA GTX 1660 Super (6GB) or RTX 3060 (12GB)
-- 16GB RAM, modern CPU, SSD storage
-
-**Optimal Setup** (~$1500-2500):
-- NVIDIA RTX 4070 (12GB) or RTX 3080 (10GB)
-- 32GB RAM, high-end CPU, NVMe SSD
-
-**High-End Setup** (~$3000+):
-- NVIDIA RTX 4080/4090 (16GB/24GB)
-- 64GB RAM, server-grade CPU, enterprise SSD
-
 ### Can I run HavenCore without a GPU?
 
-Yes, but with limitations:
-- **CPU-only mode**: Use LlamaCPP backend instead of vLLM
-- **Slower inference**: Responses will take longer (10-30 seconds vs 1-3 seconds)
-- **Limited models**: Restricted to smaller, quantized models
-- **Reduced features**: Some audio processing may be slower
-
-**CPU-only configuration**:
-```yaml
-# Use LlamaCPP instead of vLLM
-llamacpp:
-  command: [
-    "python", "-m", "llama_cpp.server",
-    "--model", "/models/phi-3-mini-4k-instruct-q4.gguf",
-    "--n_gpu_layers", "0",  # CPU only
-    "--n_threads", "8"
-  ]
-```
+The supplied stack requires NVIDIA GPUs. The commented [llama.cpp
+example](services/llamacpp/README.md) also uses CUDA. A CPU deployment
+would need a different inference configuration and changes to the
+GPU-backed helper services. For a smaller GPU setup, check [model
+placement](configuration.md#gpu-settings) before starting.
 
 ## Installation and Setup
 
 ### The build process seems stuck - is this normal?
 
-**Yes, this is completely normal!** The first build takes 60-90 minutes because:
-
-1. **Model Downloads**: AI models are large (2-10GB each)
-2. **Docker Images**: Base images with CUDA support are large (3-5GB)
-3. **Dependencies**: Python packages and system libraries
-4. **Compilation**: Some components need to be compiled for your hardware
-
-**What's happening during the build**:
-- Minutes 0-15: Downloading base Docker images
-- Minutes 15-45: Downloading AI models from HuggingFace
-- Minutes 45-75: Installing Python dependencies and compiling
-- Minutes 75-90: Final configuration and startup
-
-**Never cancel the build process!** Let it complete fully.
+The first build can take 60–90 minutes. Download the [two pinned
+snapshots](services/vllm/README.md#downloading-the-weights) before
+startup. The offline server expects those files in the mounted cache.
+After startup use `docker compose ps` and `docker compose logs vllm agent`
+to distinguish model loading from image builds. The agent waits for
+model discovery and nginx waits for a healthy agent.
 
 ### Why do I need so many environment variables?
 
@@ -118,43 +92,22 @@ The environment variables configure:
 - **Database**: PostgreSQL connection and credentials
 - **Security**: Authentication tokens and access control
 
-**Only these are absolutely required**:
-```bash
-HOST_IP_ADDRESS="your.ip.address"    # Your Docker host IP
-LLM_API_KEY="your_api_key"    # Any value for API access
-```
-
-**Everything else has sensible defaults** and can be configured later.
+Start with [essential configuration](getting-started.md#3-essential-configuration).
+Set the host address, both model URLs, helper GPUs, speech profile and
+provider, credentials and MCP tokens. Set up the gateway certificate
+before starting nginx.
 
 ### Can I use my own AI models?
 
-**Yes!** HavenCore supports:
+Yes. The [vLLM configuration](services/vllm/README.md) pins model and
+draft snapshots, parsers, multimedia limits and the served ID. Keep
+these compatible when switching models. Check chat, tool calls, vision
+and Enhance independently. See the [manual rollback](services/vllm/README.md#rollback)
+for the tested Qwen alternative.
 
-**LLM Models**:
-- Any HuggingFace model compatible with vLLM
-- GGUF models with LlamaCPP backend
-- Local fine-tuned models
-- Custom quantized models
-
-**Audio Models**:
-- OpenAI Whisper variants for speech-to-text
-- Kokoro (default) or Chatterbox-Turbo for text-to-speech (selectable)
-- Custom trained audio models
-
-**Model Configuration Examples**:
-```yaml
-# Different LLM models
-vllm:
-  command: ["--model", "microsoft/Phi-3-medium-4k-instruct"]
-  # or
-  command: ["--model", "meta-llama/Llama-2-7b-chat-hf"]
-  # or
-  command: ["--model", "/local/path/to/your-model"]
-
-# Different Whisper model: edit services/speech-to-text/app/config.py
-# (WHISPER_MODEL is a Python constant, not an env var). Valid values
-# include distil-large-v3 (default), large-v3, medium, small, base, tiny.
-```
+Whisper uses `WHISPER_MODEL` in `services/speech-to-text/app/config.py`.
+For speech output select [Kokoro or Chatterbox](services/text-to-speech/README.md#engine-selection).
+Image rendering uses [ComfyUI](services/text-to-image/README.md).
 
 ### How do I update HavenCore?
 
@@ -242,11 +195,6 @@ curl -X POST http://localhost/v1/chat/completions \
 - **Language/accent**: optimized for English by default
 - **Context**: smart home commands vs complex conversations
 
-**Typical accuracy rates**:
-- **Simple commands**: 95-99% accuracy ("turn on lights")
-- **Complex queries**: 85-95% accuracy (longer sentences)
-- **Technical terms**: 80-90% accuracy (specific device names)
-
 **Improving accuracy**:
 - Use clear, consistent device names
 - Speak clearly and at normal pace
@@ -321,7 +269,7 @@ docker compose exec agent curl -H "Authorization: Bearer YOUR_HA_TOKEN" \
   "https://homeassistant.local:8123/api/"
 
 # Check environment variables
-docker compose exec agent env | grep HAOS
+docker compose exec agent python -c 'import os; print({k: bool(os.getenv(k)) for k in ("HAOS_URL", "HAOS_TOKEN")})'
 ```
 
 **Common fixes**:

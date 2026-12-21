@@ -55,21 +55,32 @@ These all serve the SPA and are meant to be opened in a browser:
 | `http://HOST:6002/` | Dashboard | System status, recent conversations, tool summary, HA device overview |
 | `http://HOST:6002/chat` | Chat | Real-time chat with Selene via WebSocket. Shows tool calls inline, markdown rendering, thinking indicators, per-turn timing badges |
 | `http://HOST:6002/devices` | Devices | Home Assistant entities grouped by domain, automations, scenes |
+| `http://HOST:6002/permissions` | Permissions | [Manage invitations, roles, device grants and revocation](../../docs/companion-pairing.md#dashboard-permissions) on the trusted network. No login. |
+| `http://HOST:6002/autonomy` | Autonomy | Schedules, runs, decisions and private reminder outcomes |
+| `http://HOST:6002/memory` | Memory | Search, review proposals and inspect consolidation |
+| `http://HOST:6002/cameras` | Cameras | Camera inventory and zone assignments |
+| `http://HOST:6002/people` | People | Browse or create profiles |
+| `http://HOST:6002/people/[id]` | Profile | Edit one person and reference images |
+| `http://HOST:6002/people/detections` | Detections | Review detection history |
+| `http://HOST:6002/people/unknowns` | Unknowns | Review, rescan or clean up detections |
 | `http://HOST:6002/history` | History | Browse stored conversations with full message detail |
 | `http://HOST:6002/playgrounds` | Playgrounds | Index of per-service playgrounds (TTS, STT, Vision, ComfyUI) with health badges |
 | `http://HOST:6002/playgrounds/tts` | TTS Playground | Synthesize speech from text with voice + format selection; plays the result inline |
 | `http://HOST:6002/playgrounds/stt` | STT Playground | Transcribe an uploaded audio file or a clip recorded from the browser microphone |
-| `http://HOST:6002/playgrounds/vision` | Vision Playground | Send an image + prompt to the vision LLM (the multimodal chat vLLM by default) and render the response |
-| `http://HOST:6002/playgrounds/comfy` | ComfyUI Playground | Queue an image-generation prompt and view the rendered output |
+| `http://HOST:6002/playgrounds/vision` | Vision Playground | Send an image or short video with a prompt to the vision LLM (the multimodal chat vLLM by default) and render the response |
+| `http://HOST:6002/playgrounds/comfy` | ComfyUI Playground | Choose an aspect ratio, optionally edit an Enhance preview and generate with Qwen-Image 2.1 |
 | `http://HOST:6002/metrics` | Metrics | Per-turn LLM/tool/total latencies, daily activity, top tools, p95 stats |
 | `http://HOST:6002/system` | System | MCP server status, loaded LLM model, DB connection, per-server tool listings, live log stream |
 
 ### REST API (`/api/*`)
 
-JSON endpoints consumed by the dashboard frontend. Can also be called directly.
+Selected endpoints follow. See the [full API reference](../../docs/api-reference.md)
+for permissions, method requirements and device credentials.
 
 | Method | Endpoint | Description |
 |--------|----------|-------------|
+| Multiple | `/api/permissions` and subroutes | [Dashboard administration](../../docs/api-reference.md#dashboard-permissions) rejects paired credentials |
+| Multiple | `/api/companion/pairing/*` | [HTTPS enrollment and paired actions](../../docs/api-reference.md#paired-companion-api) |
 | `POST` | `/api/chat` | Send a message, get full response + tool event log. Body: `{"message": "..."}`. Optional `X-Session-Id` header binds to an existing session; response echoes the active `X-Session-Id`. Returns: `{"response": "...", "session_id": "...", "events": [...]}` |
 | `GET` | `/api/status` | System health — agent (incl. `sessions: {active_sessions, max_size, sweep_running}`), MCP servers (connected/failed), database, vLLM model info |
 | `GET` | `/api/tools` | All registered tools grouped by MCP server, with descriptions and parameter schemas |
@@ -102,6 +113,7 @@ JSON endpoints consumed by the dashboard frontend. Can also be called directly.
 | URL | Direction | Description |
 |-----|-----------|-------------|
 | `/ws/chat` | bidirectional | Streaming chat with real-time tool visibility |
+| `/ws/autonomy/runs` | server → client | Up to 25 recent runs followed by new runs. Warmup entries are omitted. |
 | `/ws/logs` | server → client | Live tail of the in-process log ring buffer (500 records) |
 
 #### `/ws/chat`
@@ -500,6 +512,9 @@ services/agent/
     │   ├── rooms.py          # HA inventory and controls
     │   ├── speakers.py       # Direct HA speaker sessions
     │   ├── room_audio.py     # Android receivers and room context
+    │   ├── permissions.py    # Trusted dashboard administration
+    │   ├── display_streams.py # Paired camera playback
+    │   ├── image_enhance.py  # Local prompt previews
     │   ├── displays.py       # Kiosk dashboard, reporting and phone management
     │   ├── display_alerts.py # Assigned events and camera previews
     │   ├── visitors.py       # Camera snapshots and visitor review

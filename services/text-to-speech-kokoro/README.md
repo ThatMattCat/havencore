@@ -4,7 +4,12 @@ Use [Kokoro TTS](https://github.com/hexgrad/kokoro) to convert text to audio. Th
 
 For an interactive browser UI, use the agent dashboard's TTS playground at `http://localhost/playgrounds/tts` — it proxies to this service.
 
-## OpenAI-like API - Port 6005
+## Speech API
+
+Compose publishes container port 6005 on host port **6015** for the
+`kokoro` profile. Set `TTS_PROVIDER=kokoro`. The gateway exposes
+`/v1/audio/speech`. The agent adapts a buffered reply into one chunk
+for its streaming endpoint. Voice cloning requires Chatterbox.
 
 Hosts just the bare minimum needed for the project, more can be added pretty easily. Requests fronted by the nginx service.
 
@@ -13,15 +18,15 @@ Notes on OpenAI Parameters:
 - `input` (required): The text to convert to speech
 - `model`: OpenAI model name (can be anything, doesn't affect output in this implementation)
 - `voice`: Either a native Kokoro voice id (e.g. `af_heart`, `af_bella`, `am_michael`) or an OpenAI alias (`alloy`, `echo`, `fable`, `onyx`, `nova`, `shimmer`). Native voices pass through to Kokoro; aliases resolve to the configured default voice (`TTS_VOICE`, fallback `af_heart`) for OpenAI-compat devices. Unknown names fall back to the default. Available native voices are filtered to the configured `TTS_LANGUAGE` — see `GET /v1/voices`.
-- `response_format`: Audio format (mp3, opus, aac, flac, wav, pcm) — though **the code always generates WAV**
-- `speed`: Playback speed from 0.25 to 4.0 (parameter is accepted but not actually used)
+- `response_format` supports WAV, FLAC, Ogg Vorbis, Opus in Ogg and raw 16-bit PCM. Unsupported formats including MP3 and AAC fall back to WAV. Read the response Content-Type.
+- `speed` passes through to Kokoro and defaults to 1.0.
 
 ### POST /v1/audio/speech
 
 Request:
 
 ```
-curl -X POST http://localhost:6005/v1/audio/speech \
+curl -X POST http://localhost:6015/v1/audio/speech \
   -H "Content-Type: application/json" \
   -d '{
     "input": "Hello, this is a test of the text to speech system.",
@@ -35,7 +40,8 @@ curl -X POST http://localhost:6005/v1/audio/speech \
 Response:
 
 - Status: 200 OK
-- Content-Type: audio/wav (or audio/mpeg for mp3, etc.)
+- Content-Type: audio/wav for this example
+- Optional `X-Visemes` header for avatar lip sync
 - Body: Raw audio file binary data
 
 Example Error:
@@ -66,7 +72,7 @@ Returns the voice catalog the service will accept, filtered to the configured `T
 
 Request:
 
-`curl http://localhost:6005/health`
+`curl http://localhost:6015/health`
 
 Response:
 

@@ -20,7 +20,10 @@ private nginx address. Keep certificate validation enabled.
 |---|---|
 | Chat works but a paired request fails | Check access against the original HTTPS origin. A 401 can mean a revoked credential. After a lost enrollment response check the local owner list for an orphan before issuing another invitation. For a 403 verify the role and grant. |
 | General push works but a private reminder is missing | Check the reminders scope, exact recipient, notification permission, push switch and `REMINDER_NTFY_ORIGIN`. Resume within 24 hours for pickup. [Done and Snooze](companion-pairing.md#done-and-snooze-hc-05) apply to one occurrence. |
-| Kiosk is empty or missing controls | Check the [room assignment](companion-pairing.md#shared-display-access-hc-19), HA area and exact read and control lists. A read-only room has no switches. Reassignment resets the layout. |
+| Permissions save conflicts | Refresh the [Permissions page](companion-pairing.md#dashboard-permissions) and review the current grants and targets before retrying. |
+| Kiosk is empty or missing controls | Check the published selection, filters, role and action grants. Unlock Owner settings to edit. For a legacy display check the room lists before [migration](companion-pairing.md#kiosk-upgrade-and-recovery). Reassigning a room resets local consent. |
+| Live camera is silent or fails to play | Check individual stream permission, local consent and decoder limits. Try a lower-resolution source. Playback starts muted and sound requires a compatible AAC-LC track. [Stream guide](companion-pairing.md#live-kiosk-cameras-hc-35). |
+| Create only offers square or lacks Enhance | Check the saved HTTPS origin and [capabilities](api-reference.md#image-options-and-prompt-enhancement). Verify local model configuration. A failed preview leaves the original prompt available for generation. |
 | The phone shows stale screen settings | Confirm the [manager pairing](companion-pairing.md#remote-display-management-hc-25), local consent and a foreground tablet with network access. A queued change requires a matching report. Check before sending again. |
 | No audio destination | Check [HA speaker](companion-pairing.md#speaker-playback-hc-13) address, HTTPS reachability and reported volume, or [Android receiver](companion-pairing.md#android-receivers-and-room-requests-hc-21) permission, foreground state, local switch and quiet hours. Never reroute automatically. |
 | An image job disappears | Check the original [job grant](api-reference.md#mobile-image-jobs). Jobs expire after at most one hour and can be lost on restart or eviction. |
@@ -149,7 +152,7 @@ hf download meta-models/Muse-Glimmer-1.5-30B --revision 4bc2b4050e6e7ea0d989131d
 hf download meta-models/Muse-Glimmer-1.5-30B-assistant --revision f8417c127ef82fd30337acd210ea2a89c9f9f65c
 
 # Check token in container
-docker compose exec agent env | grep HF_HUB_TOKEN
+docker compose exec agent python -c 'import os; print("Token configured", bool(os.getenv("HF_HUB_TOKEN")))'
 ```
 
 #### Symptom: Model download slow or times out
@@ -408,7 +411,7 @@ sudo kill -9 <PID>
 2. **Missing environment variables**:
 ```bash
 # Validate .env file
-cat .env | grep -E "HOST_IP_ADDRESS|LLM_API_KEY"
+grep -E "^(HOST_IP_ADDRESS|LLM_API_KEY)=" .env | cut -d= -f1
 
 # Check environment in container
 docker compose exec agent env | grep HOST_IP_ADDRESS
@@ -967,13 +970,13 @@ Changes to Python files not taking effect
 docker compose config | grep -A5 volumes
 
 # Check file permissions
-ls -la services/agent/app/
+ls -la services/agent/selene_agent/
 
 # Restart service to pick up changes
 docker compose restart agent
 
 # If using Windows/WSL, check line endings
-dos2unix services/agent/app/*.py
+dos2unix services/agent/selene_agent/*.py
 ```
 
 ### Image Pull Issues
@@ -1087,7 +1090,7 @@ docker compose exec agent curl -v https://api.openai.com
 docker compose config --quiet
 
 # Show resolved configuration
-docker compose config
+docker compose config --quiet
 
 # Check for warnings
 docker compose config 2>&1 | grep -i warning
@@ -1096,12 +1099,12 @@ docker compose config 2>&1 | grep -i warning
 #### Environment Variable Validation
 ```bash
 # Check all environment variables
-docker compose exec agent env | sort
+docker compose exec agent python -c 'import os; print(sorted(os.environ))'
 
 # Validate specific configurations
 docker compose exec agent python -c "
 import os
-print('API Key:', os.getenv('LLM_API_KEY'))
+print('API key configured:', bool(os.getenv('LLM_API_KEY')))
 print('Host IP:', os.getenv('HOST_IP_ADDRESS'))
 print('Debug:', os.getenv('DEBUG_LOGGING'))
 "

@@ -218,7 +218,7 @@ dimension.)
   — implementation.
 - `services/agent/selene_agent/modules/mcp_qdrant_tools/__main__.py`
   — entrypoint.
-- `shared/configs/shared_config.py` — Qdrant / embeddings config surface.
+- `services/agent/selene_agent/utils/config.py` — Qdrant / embeddings config surface.
 
 ## See also
 

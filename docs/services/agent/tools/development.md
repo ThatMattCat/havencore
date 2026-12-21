@@ -1,6 +1,6 @@
 # Tool Development Guide
 
-This guide covers creating tools and integrations for HavenCore. Every agent tool is an MCP (Model Context Protocol) server — there is no in-process "legacy" tool registry.
+This guide covers creating tools and integrations for HavenCore. Each MCP (Model Context Protocol) server can advertise several tools. The orchestrator handles [device actions](device-action.md) in process.
 
 ## Overview
 
@@ -307,7 +307,7 @@ but every module keeps a stdio entry point for manual testing:
 `python -m selene_agent.modules.<name>` runs the same `MCPServer` over
 JSON-RPC on stdio. Run it inside the **agent container** (or
 `mcp-tools` — same image) — that's where the Python deps, the loaded
-`.env`, and `shared_config` live.
+environment and `selene_agent.utils.config` are available.
 
 Requires the agent container to be running (`docker compose up -d agent`).
 

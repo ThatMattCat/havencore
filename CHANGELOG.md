@@ -9,6 +9,12 @@ and the project aims to follow [Semantic Versioning](https://semver.org/spec/v2.
 
 ### Changed
 
+- Local inference uses Muse Glimmer 1.5 30B with DFlash, low reasoning
+  effort and a 262,144-token context. [Cache both snapshots](docs/services/vllm/README.md)
+  before startup. Direct completions use the model ID advertised by vLLM.
+- Qwen-Image 2.1 supports seven aspect ratios and editable local Enhance
+  previews on the dashboard and Android.
+
 - **Per-session orchestrator pool.** Replaced the singleton
   `AgentOrchestrator` with a `SessionOrchestratorPool` keyed by
   `session_id`. Each conversation gets its own orchestrator, messages,
@@ -30,9 +36,14 @@ and the project aims to follow [Semantic Versioning](https://semver.org/spec/v2.
 
 ### Added
 
-- [Companion and Kiosk support through HC-25](docs/havencore-project.md).
+- [Companion and Kiosk support through HC-38](docs/havencore-project.md).
   Owners can issue and revoke device credentials, grant phone access
   and assign separate shared displays behind the HTTPS gateway.
+- [Dashboard Permissions](docs/companion-pairing.md#dashboard-permissions)
+  for invitations, reusable roles, exact targets and revocation.
+- Configurable tablet grids with cross-room selection, drag and resize,
+  per-action grants and live camera tiles with optional muted-by-default
+  audio. One local PIN unlock covers the editing session.
 - Private reminders with per-occurrence Done and Snooze, paired room
   controls, speaker playback, memory, automation review, cameras,
   visitor review and metrics. Mobile image jobs use separate grants.

@@ -23,7 +23,7 @@ Forward-looking items that aren't in-flight. Each bullet is a seed for a later p
 ## Android companion app
 
 The [shared HC plan](havencore-project.md) owns cross-repository work.
-HC-01 through HC-25 are complete. See [open decisions](havencore-project.md#backlog-and-open-decisions)
+HC-01 through HC-38 are complete. See [open decisions](havencore-project.md#backlog-and-open-decisions)
 for dashboard coverage, shared lists, calendar edits and future phone
 actions. Keep server implementation notes for those items above.
 The [device trial](havencore-project.md#device-checks) is tracked separately.

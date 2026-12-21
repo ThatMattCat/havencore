@@ -32,7 +32,7 @@ Before starting, ensure you have:
 - **Home Assistant**: For smart home integration
 - **API Keys**: For enhanced functionality (weather, search, etc.)
 
-## Quick Start (5 Minutes)
+## Quick Start
 
 ### 1. Verify GPU Access
 
@@ -66,6 +66,8 @@ Edit the `.env` file with these **required** settings:
 ```bash
 # Your Docker host IP address (find with: ip route get 1.1.1.1 | awk '{print $7}')
 HOST_IP_ADDRESS="192.168.1.100"
+LLM_API_BASE="http://192.168.1.100:8000/v1"
+VISION_API_BASE="http://192.168.1.100:8000/v1"
 
 # API access key (set to anything; the agent sends it to vLLM as a bearer
 # token — enforced only if you add --api-key to vLLM's compose command)
@@ -77,13 +79,18 @@ TTS_PROVIDER="kokoro"       # keep in sync with COMPOSE_PROFILES
 
 # GPU configuration — with the default chat model, point ALL of these at
 # the card vLLM does not use (GPU 4 on a 5-GPU host); GPUs 0-3 are its.
-TTS_KOKORO_GPU="0"          # host GPU index for Kokoro TTS (default engine)
-CHATTERBOX_GPU="0"          # host GPU index for Chatterbox TTS (used when COMPOSE_PROFILES=chatterbox)
-STT_DEVICE="0"              # GPU for speech-to-text
-EMBEDDINGS_GPU="0"          # GPU for text-embeddings-inference
-FACE_RECOGNITION_GPU="3"    # GPU for face-recognition
-TEXT_TO_IMAGE_GPU="3"       # GPU for ComfyUI
+TTS_KOKORO_GPU="4"          # host GPU index for Kokoro TTS (default engine)
+CHATTERBOX_GPU="4"          # host GPU index for Chatterbox TTS (used when COMPOSE_PROFILES=chatterbox)
+STT_DEVICE="4"              # GPU for speech-to-text
+EMBEDDINGS_GPU="4"          # GPU for text-embeddings-inference
+FACE_RECOGNITION_GPU="4"    # GPU for face-recognition
+TEXT_TO_IMAGE_GPU="4"       # GPU for ComfyUI
 ```
+
+Use your host address in all three settings. Replace each `MCP_TOKEN_*`
+placeholder with a distinct secret and check the [MCP host settings](services/mcp-tools/README.md).
+For image generation install the [Qwen-Image model files](services/text-to-image/README.md#default-model-qwen-image-21).
+The download commands below require the Hugging Face CLI and model access.
 
 ### 4. Start the System
 
@@ -123,12 +130,11 @@ curl http://localhost/health
 # Test text-to-speech
 curl -X POST http://localhost/v1/audio/speech \
   -H "Content-Type: application/json" \
-  -d '{"input": "Hello, HavenCore is working!", "model": "tts-1", "voice": "alloy"}'
+  --output test.wav -d '{"input": "Hello, HavenCore is working!", "model": "tts-1", "voice": "alloy"}'
 
 # Test chat completion
 curl -X POST http://localhost/v1/chat/completions \
   -H "Content-Type: application/json" \
-  -H "Authorization: Bearer your_secret_key_here" \
   -d '{"model": "meta-models/Muse-Glimmer-1.5-30B", "messages": [{"role": "user", "content": "Hello!"}]}'
 ```
 
@@ -136,7 +142,7 @@ curl -X POST http://localhost/v1/chat/completions \
 
 After successful startup, access these interfaces:
 
-- **Agent Dashboard**: http://localhost (SvelteKit SPA — chat, devices, history, metrics, service playgrounds)
+- **Agent Dashboard** at http://localhost includes Permissions, chat, devices, history, metrics and service playgrounds. Anyone who can reach it can administer pairings.
 - **System Gateway Health**: http://localhost/health
 
 ## Connect Android
@@ -147,9 +153,9 @@ before pairing. A phone can chat without pairing. Use a separate
 invitation for each personal phone or shared tablet.
 
 1. [Verify the proxy](companion-pairing.md#https-prerequisite).
-2. [Invite the device and match its ID](companion-pairing.md#choose-a-role).
-3. Grant phone features individually or [assign a room](companion-pairing.md#shared-display-access-hc-19)
-   to Kiosk. Start with read-only access and review what is visible.
+2. Open [Permissions → Devices → Pair device](companion-pairing.md#dashboard-permissions), enroll and match the full ID.
+3. Choose a role or individual grants and select exact targets. For Kiosk,
+   [set up the room and tiles](companion-pairing.md#kiosk-upgrade-and-recovery). Start with read-only access and review what is visible.
 4. Configure [notification delivery](integrations/companion-app.md#choose-a-notification-path)
    if needed. Keep the dashboard, chat and push registration private.
 
@@ -220,9 +226,9 @@ HavenCore consists of these core services:
 - **agent**: Main AI logic and tool calling
 - **mcp-tools**: MCP tool host — serves the agent's tool modules over Streamable HTTP
 - **speech-to-text**: Audio transcription service
-- **text-to-speech**: Audio generation service
+- **text-to-speech-kokoro** or **text-to-speech** for speech generation
 - **postgres**: Database for conversation storage
-- **vLLM/LlamaCPP**: LLM inference backend
+- **vLLM** for local chat, vision and prompt enhancement
 
 For detailed architecture information, see [Architecture Overview](architecture.md).
 
@@ -233,7 +239,7 @@ If you plan to contribute or modify HavenCore:
 1. **Fork the repository** on GitHub
 2. **Clone your fork** locally
 3. **Set up development environment**: See [Development Guide](development.md)
-4. **Make changes** to Python files (live reload with mounted volumes)
+4. **Restart the affected process** after editing mounted Python files
 5. **Test your changes** using the provided validation commands
 
 ## Getting Help

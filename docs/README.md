@@ -19,7 +19,8 @@ Welcome to the docs for **HavenCore** — a self-hosted AI smart home assistant 
 
 - [Connect a phone or tablet](integrations/companion-app.md) and choose a role.
 - [Pair and manage devices](companion-pairing.md#dashboard-permissions) using Permissions or local owner commands.
-- [Look up paired routes and image jobs](api-reference.md#paired-companion-api).
+- [Look up paired routes](api-reference.md#paired-companion-api), [image jobs](api-reference.md#mobile-image-jobs) and [Enhance](api-reference.md#image-options-and-prompt-enhancement).
+- [Compare Android and web coverage](../../havencore-companion-app/docs/mobile-coverage.md) in the sibling checkout.
 - [Follow the shared HC plan](havencore-project.md) for verified milestones, device trials and open decisions.
 
 ## Services
@@ -54,7 +55,7 @@ Each service has its own folder under [`services/`](services/README.md):
 HavenCore's clients live in their own repos so they can ship and version
 independently from the agent stack:
 
-- [`havencore-satellite-firmware`](https://github.com/ThatMattCat/havencore-satellite-firmware) — ESP-IDF firmware for ESP32-S3-BOX-3 voice satellites (wake-word, mic capture, OTA via the agent's `/firmware/` route).
+- [`havencore-satellite-firmware`](https://github.com/ThatMattCat/havencore-satellite-firmware) — ESP-IDF firmware for ESP32-S3-BOX-3 voice satellites (wake-word, mic capture, OTA via nginx at `/firmware/`).
 - [`havencore-companion-app`](https://github.com/ThatMattCat/havencore-companion-app) — native Kotlin app for personal phones and shared room displays. Its README covers installation, Settings and device permissions.
 
 ## Project overview

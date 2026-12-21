@@ -14,7 +14,7 @@ working from the local contracts and record any unverified assumptions.
 
 - The [shared board](docs/havencore-project.md) owns the coding queue,
   deployment record, device checks and cross-repository backlog. HC-01
-  through HC-25 are checked off. Read the current queue before starting.
+  through HC-38 are checked off. Read the current queue before starting.
   If it is empty, report that. Hardware trials and dashboard gaps remain
   separate until explicitly scheduled.
 - See [development](docs/development.md#companion-development) for test
@@ -26,6 +26,11 @@ working from the local contracts and record any unverified assumptions.
   before changing a contract. Keep the server API reference and Android
   `docs/wire-protocol.md` aligned. Keep phone and display identities
   separate. Never use chat labels or push UUIDs as authorization.
+- Check `api/permissions.py` and `utils/permission_roles.py` under
+  `services/agent/selene_agent/` for dashboard administration. The
+  dashboard has no login. Keep its requests separate from paired APIs.
+  For new pages or actions, update the companion coverage inventory and
+  run `python3 ../havencore-companion-app/scripts/check-mobile-coverage.py`.
 - Use synthetic fixtures. Record implementation, simulated tests,
   deployment, installation and hardware results separately. A coding
   step alone does not authorize deployment, live device changes or real

@@ -7,7 +7,7 @@ explicit per-item permission grants, and an LLM-judged reactive kind
 (`watch_llm`) for triage calls that don't reduce to a simple boolean
 condition.
 
-See [v3.md](v3.md) for the reactive agenda foundation (trigger_spec, webhook
+See [v3.md](autonomy-v3.md) for the reactive agenda foundation (trigger_spec, webhook
 intake, MQTT listener, quiet hours, WS live feed) and
 [README.md](README.md) for v1 (briefing / anomaly sweep).
 

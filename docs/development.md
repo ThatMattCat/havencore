@@ -11,7 +11,9 @@ before changing a cross-repository contract. Use sibling checkouts named
 
 For a paired feature, trace [the route](api-reference.md#paired-companion-api)
 from `services/agent/selene_agent/api/pairing.py` to its handler and
-`utils/device_registry.py`. Check `devices.py` for local owner grants.
+`utils/device_registry.py`. Check `devices.py` for local owner grants,
+`api/permissions.py` for dashboard changes and `utils/permission_roles.py`
+for role dependencies.
 Compare with the Android `pairing/` client and `docs/wire-protocol.md`.
 Update the [owner guide](companion-pairing.md) when setup changes.
 
@@ -24,7 +26,7 @@ docker compose exec -T agent pip install -q pytest pytest-asyncio
 docker compose exec -T -w /app agent python -m pytest -q \
   tests/test_device_registry.py tests/test_pairing.py \
   tests/test_pairing_access_log.py tests/test_image_jobs.py \
-  tests/test_display_management.py
+  tests/test_display_management.py tests/test_permissions.py tests/test_display_streams.py
 ```
 
 For Android changes use JDK 17 and Android SDK 35. These checks require
@@ -32,6 +34,7 @@ no connected device.
 
 ```bash
 cd ../havencore-companion-app
+python3 scripts/check-mobile-coverage.py
 ./gradlew :app:assembleDebug :app:lintDebug :app:testDebugUnitTest
 ```
 
@@ -48,8 +51,8 @@ Review and commit each repository separately.
 - **Operating System**: Linux (Ubuntu 20.04+), macOS, or Windows with WSL2
 - **Docker**: Version 20.10+ with Docker Compose V2
 - **Git**: For version control
-- **Python**: 3.8+ for local development and testing
-- **Node.js**: 16+ (optional, for SvelteKit dashboard development)
+- **Python**: 3.11 for local development and testing
+- **Node.js**: 18 (matches the Docker build, optional, for SvelteKit dashboard development)
 
 #### Development Tools (Recommended)
 - **IDE**: VS Code with Docker and Python extensions
@@ -90,13 +93,13 @@ havencore/
 │   ├── nginx/               # API gateway
 │   ├── postgres/            # Database initialization
 │   ├── speech-to-text/      # STT service (Faster-Whisper)
+│   ├── text-to-speech-kokoro/ # Default speech engine
 │   ├── text-to-speech/      # TTS service (Chatterbox-Turbo)
 │   ├── text-to-image/       # ComfyUI
 │   ├── vllm/                # Chat LLM backend
 │   ├── vllm-vision/         # Optional dedicated vision LLM (shelved; profile-gated)
 │   ├── face-recognition/    # InsightFace identity service
-│   ├── qdrant/              # Vector DB
-│   └── embeddings/          # text-embeddings-inference
+│   └── qdrant/              # Vector DB
 └── shared/                  # Shared utilities
     ├── configs/             # Common configuration
     └── libs/                # Logger, trace IDs
@@ -119,24 +122,14 @@ git remote add upstream https://github.com/ThatMattCat/havencore.git
 # Copy environment template
 cp .env.example .env
 
-# Configure for development
-# Edit .env with development settings:
-DEBUG_LOGGING=1
-HOST_IP_ADDRESS="127.0.0.1"
-LLM_API_KEY="dev123"
-```
-
-#### 3. Development Build
-```bash
-# Validate configuration
+# Set host URLs, GPU indices, service credentials and TTS profile.
 docker compose config --quiet
-
-# Build development environment
-docker compose build
-
-# Start core services for development
-docker compose up -d postgres qdrant nginx
 ```
+
+Follow [Getting started](getting-started.md) for certificates, both
+offline model snapshots and image weights before starting the stack.
+Starting nginx also starts its dependencies. Use a development environment
+with isolated databases and synthetic fixtures.
 
 ### Development Workflow
 
@@ -197,7 +190,7 @@ print('MCP client manager imported successfully')
 
 # Run service health checks
 curl http://localhost:6002/health
-curl http://localhost:6005/health
+curl http://localhost/api/tts/health
 ```
 
 ##### Integration Testing
@@ -484,8 +477,11 @@ Run the agent's pytest suite inside the agent container so imports and env resol
 ```bash
 # pytest is not baked into the image — install the dev deps first
 docker compose exec -T agent pip install -q pytest pytest-asyncio
-docker compose exec -T -w /app agent python -m pytest
+docker compose exec -T -w /app agent python -m pytest --ignore=tests/test_integration_memory_review.py
 ```
+
+The excluded memory integration test triggers a real consolidation run.
+Use a disposable stack for that test.
 
 ### Integration Testing
 
@@ -588,7 +584,7 @@ import pdb; pdb.set_trace()
 "
 
 # Check environment variables
-docker compose exec agent env | grep -E "(API_KEY|HOST_IP)"
+docker compose exec agent python -c 'import os; print("LLM key configured", bool(os.getenv("LLM_API_KEY")))'
 
 # Test specific modules
 docker compose exec agent python -c "
@@ -606,9 +602,9 @@ curl -v -X POST http://localhost/v1/chat/completions \
   -d '{"model": "meta-models/Muse-Glimmer-1.5-30B", "messages": [{"role": "user", "content": "test"}]}'
 
 # Check specific service endpoints
-curl -I http://localhost:6002/health
-curl -I http://localhost:6005/health
-curl -I http://localhost:8000/v1/models
+curl -fsS http://localhost:6002/health
+curl -fsS http://localhost/api/tts/health
+curl -fsS http://localhost:8000/v1/models
 ```
 
 #### Log Analysis
@@ -638,7 +634,7 @@ dev_restart_agent() {
 }
 
 dev_test_api() {
-    curl -s http://localhost/health | jq .
+    curl -fsS http://localhost/health
 }
 
 dev_logs() {
@@ -668,7 +664,7 @@ flake8 services/agent/selene_agent/
 mypy services/agent/selene_agent/
 
 # Run tests (inside the agent container so imports and env resolve)
-docker compose exec -T agent pytest
+docker compose exec -T -w /app agent python -m pytest --ignore=tests/test_integration_memory_review.py
 ```
 
 ---

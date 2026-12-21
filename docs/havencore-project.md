@@ -32,6 +32,16 @@ For setup use the [Android integration guide](integrations/companion-app.md).
 Android document links assume the [companion repository](https://github.com/ThatMattCat/havencore-companion-app)
 is checked out alongside this repository.
 
+### Dashboard coverage
+
+The [Android inventory](../../havencore-companion-app/docs/mobile-coverage.md)
+covers 19 dashboard pages and 113 action groups as of 2026-12-21.
+The phone comparison includes 73 native, 14 partial and 20 open groups.
+Six dashboard-only groups cover Permissions. The Enhance preview adds one
+native action since HC-17. The original milestone counts below are historical.
+The coverage script checked 130 method and path references against the agent.
+Device trials remain separate.
+
 ### Glimmer trial
 
 **Active, 2026-12-21 UTC.** [Muse Glimmer 1.5 30B with DFlash](services/vllm/README.md)
@@ -468,8 +478,8 @@ to mobile. Track any missing server contracts here as they surface.
     [operations access](companion-pairing.md#operations-access-hc-17),
     revocation during reads, missing metrics, recovery and wall privacy.
     Reviewed [Android renders and accessibility](../../havencore-companion-app/docs/mobile-design.md#system-tools-and-metrics).
-    [All 18 dashboard pages](../../havencore-companion-app/docs/mobile-coverage.md#remaining-work)
-    have 72 native, 14 partial and 20 open action groups. Check live
+    The [original 18-page audit](../../havencore-companion-app/docs/mobile-coverage.md#remaining-work)
+    recorded 72 native, 14 partial and 20 open action groups. Check live
     providers, proxy, screen privacy, reach and TalkBack on hardware.
     See the deployment checks above. HC-18 starts with shared tablet roles.
 

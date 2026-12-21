@@ -36,11 +36,15 @@ Docker Compose runs the server. Use the web dashboard, the Android app or a voic
 The [Android app](https://github.com/ThatMattCat/havencore-companion-app) has two roles.
 
 - **Companion** opens Home with Today and recent chats. Create transcribes audio, generates speech and images, and analyzes media you select. Pair a personal phone for private reminders, room controls, memory, routines, camera review and metrics. New phone pairings include reminders. The owner grants additional access separately.
-- **Kiosk** gives a shared tablet its own pairing, room and PIN-protected settings. Choose readings and controls, a dim clock, voice with an optional moon avatar, household alerts and temporary camera views. A designated phone can check display health and adjust screen settings after local opt-in.
+- **Kiosk** gives a shared tablet its own pairing, room and PIN-protected settings. Unlock once to select devices across rooms, arrange and resize tiles, and grant specific actions. The room supports a dim clock, voice with an optional moon avatar, household alerts and individual live camera tiles. Streams start muted and require local consent. A designated phone can check display health and adjust screen settings after local opt-in.
 
-Start with [Android setup](docs/integrations/companion-app.md) and the [owner commands](docs/companion-pairing.md). Use a trusted HTTPS gateway for pairing and mobile image jobs. Keep chat, the dashboard and general push registration on a trusted network.
+**Create** uses Qwen-Image 2.1 on Android and the web. Pick one of seven ratios, optionally review a local Enhance suggestion, then generate. Each mobile job has its own HTTPS grant.
 
-The [HC plan](docs/havencore-project.md) records implementation and deployment through HC-25. The [device checks](docs/havencore-project.md#device-checks) track the extended tablet trial and live phone checks separately.
+Open [Permissions](docs/companion-pairing.md#dashboard-permissions) to invite a device, edit roles or revoke access. Match the full pairing ID before saving. **Anyone who can reach the dashboard can change access.** Keep the gateway and direct service ports on a trusted network.
+
+Start with [Android setup](docs/integrations/companion-app.md) and the [owner commands](docs/companion-pairing.md#owner-commands). Use a trusted HTTPS gateway for pairing and mobile image jobs. Keep chat, the dashboard and general push registration on a trusted network.
+
+The [HC plan](docs/havencore-project.md) records implementation and deployment through HC-38. The [device checks](docs/havencore-project.md#device-checks) track the extended tablet trial and live phone checks separately.
 
 ---
 
@@ -153,7 +157,7 @@ Concurrent users don't share state. A [`SessionOrchestratorPool`](services/agent
 ### MCP all the way down
 The [MCP client manager](services/agent/selene_agent/utils/mcp_client_manager.py) discovers tools over Streamable HTTP from the [mcp-tools service](docs/services/mcp-tools/README.md). Each module has its own bearer token. The agent translates tool schemas into OpenAI function calls. Android talks to the agent and never needs MCP credentials.
 
-**11 MCP servers, 69 tools** live today: Home Assistant (20), General — web/Wolfram/Wikipedia/Brave/weather/webpage-fetch/image-gen/Signal/multimodal (8), Music Assistant (7), GitHub self-inspection — code search/read + Issues (7), Plex (5), Vision — describe/identify/OCR/compare camera snapshots (5), Face — who's at the door, recent visitors, enrollment, access levels (5), Companion-app device actions — phone camera, alarms (5), Qdrant memory (3), Reminders (3), MQTT camera snapshots (1).
+**11 MCP servers, 69 tools** with all integrations configured. The inventory includes Home Assistant (20), General — web/Wolfram/Wikipedia/Brave/weather/webpage-fetch/image-gen/Signal/multimodal (8), Music Assistant (7), GitHub self-inspection — code search/read + Issues (7), Plex (5), Vision — describe/identify/OCR/compare camera snapshots (5), Face — who's at the door, recent visitors, enrollment, access levels (5), Companion-app device actions — phone camera, alarms (5), Qdrant memory (3), Reminders (3), MQTT camera snapshots (1).
 
 ### Autonomy engine with actual guardrails
 Selene runs an asyncio dispatcher in the same process that fires `briefing`, `anomaly_sweep`, user-defined `reminder` / `watch` / `routine` / `memory_review` kinds. Each run:
@@ -175,7 +179,7 @@ Not RAG-over-everything. A four-tier scheme:
 Search at query time blends tiers; the `/memory` page lets you inspect and edit each level.
 
 ### Per-turn metrics you can actually query
-Every agent turn writes a row to a `turn_metrics` Postgres table: LLM latency, per-tool latencies, total, iteration count, tool list. The dashboard renders p95s, top tools, 14-day activity — out of the same pool the orchestrator uses, no separate metrics service.
+Each dashboard or companion chat turn records timings in the `turn_metrics` Postgres table: LLM latency, per-tool latencies, total, iteration count, tool list. The dashboard renders p95s, top tools, 14-day activity — out of the same pool the orchestrator uses, no separate metrics service.
 
 ### Single-port FastAPI serving SPA + REST + WebSocket + OpenAI-compat
 Port 6002 serves:
@@ -277,7 +281,7 @@ Full diagrams and per-service docs: [docs/architecture.md](docs/architecture.md)
 
 ## Running it
 
-Use a Linux host with NVIDIA GPUs, the container toolkit and Docker Compose v2. Before starting nginx, follow the [certificate setup](docs/services/nginx/README.md) for your hostname.
+Use a Linux host with NVIDIA GPUs, the container toolkit and Docker Compose v2. Configure [GPU placement](docs/configuration.md#gpu-settings), replace the MCP token placeholders, and install the [image model files](docs/services/text-to-image/README.md#default-model-qwen-image-21) for generation. Before starting nginx, follow the [certificate setup](docs/services/nginx/README.md) for your hostname.
 
 ```bash
 git clone https://github.com/ThatMattCat/havencore.git
@@ -287,7 +291,7 @@ hf download meta-models/Muse-Glimmer-1.5-30B --revision 4bc2b4050e6e7ea0d989131d
 hf download meta-models/Muse-Glimmer-1.5-30B-assistant --revision f8417c127ef82fd30337acd210ea2a89c9f9f65c
 docker compose up -d     # first build: 60–90 min
                          # chat model cold start: about five minutes
-open http://localhost    # SvelteKit dashboard
+curl -fsS http://localhost/health  # gateway only
 ```
 
 Full walkthrough, hardware requirements (TL;DR: one 24 GB GPU works with a smaller model; the default Muse Glimmer 1.5 30B with DFlash wants 4× 24 GB cards to itself), NVIDIA driver pinning, and troubleshooting: [**docs/getting-started.md**](docs/getting-started.md).
@@ -303,8 +307,8 @@ Full walkthrough, hardware requirements (TL;DR: one 24 GB GPU works with a small
 
 ```
 havencore/
-├── compose.yaml              # 14 services
-├── .env.example              # every config knob documented inline
+├── compose.yaml              # 18 service definitions including profiles and a one-shot installer
+├── .env.example              # configuration template
 ├── services/
 │   ├── agent/                # FastAPI + SvelteKit + MCP servers
 │   │   ├── selene_agent/     #   Python package: orchestrator, autonomy, api routers
@@ -313,11 +317,12 @@ havencore/
 │   │   │   └── autonomy/     #     background engine (schedule, turn, tool gating, notifiers)
 │   │   └── frontend/         #   SvelteKit dashboard (static adapter)
 │   ├── speech-to-text/       # Faster-Whisper
-│   ├── text-to-speech/       # Kokoro
+│   ├── text-to-speech-kokoro/ # Default voice engine
+│   ├── text-to-speech/       # Optional Chatterbox-Turbo
 │   ├── vllm/  vllm-vision/   # LLM backends (chat model also serves vision; vllm-vision shelved)
 │   ├── text-to-image/        # ComfyUI
 │   ├── face-recognition/     # InsightFace buffalo_l
-│   ├── postgres/ qdrant/ embeddings/
+│   ├── postgres/ qdrant/         # Embeddings uses an upstream image
 │   ├── nginx/ mosquitto/
 ├── shared/                   # shared_config.py, logger, trace_id
 └── docs/                     # deep-dive docs, per-service READMEs, integration guides
@@ -330,10 +335,11 @@ havencore/
 | | |
 |---|---|
 | [Shared HC plan](docs/havencore-project.md) | Milestones, verification and open decisions |
+| [Android coverage](https://github.com/ThatMattCat/havencore-companion-app/blob/main/docs/mobile-coverage.md) | Phone actions, dashboard administration and gaps |
 | [Companion pairing](docs/companion-pairing.md) | Phone grants, room displays, alerts, playback and management |
 | [Architecture](docs/architecture.md) | System diagrams, data flow, scaling notes |
 | [Getting started](docs/getting-started.md) | Install, GPU setup, first-run walkthrough |
-| [Configuration](docs/configuration.md) | Every env var |
+| [Configuration](docs/configuration.md) | Environment and service settings |
 | [API reference](docs/api-reference.md) | REST, WebSocket, OpenAI-compat |
 | [Agent internals](docs/services/agent/README.md) | Orchestrator, MCP manager, DB layer |
 | [Autonomy engine](docs/services/agent/autonomy/README.md) | Background dispatcher, agenda kinds, tier-gated tools, guardrails |

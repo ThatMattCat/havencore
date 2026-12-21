@@ -5,68 +5,33 @@ API gateway / reverse proxy in front of the agent, TTS, and STT services.
 ## Purpose
 
 - API gateway and reverse proxy
-- Load balancing across service instances
-- SSL termination and CORS handling
-- Request routing and transformation
+- TLS termination and forwarding over the private API network
+- WebSocket, speech, model, firmware and MCP routing
 
 ## Configuration
 
-**Location**: `services/nginx/nginx.conf`
+[nginx.conf](../../../services/nginx/nginx.conf) serves the same routes
+on ports 80 and 443. Paired clients require trusted HTTPS. The dashboard
+and [Permissions](../../companion-pairing.md#dashboard-permissions) have
+no login. Restrict the gateway and direct service ports to trusted clients.
 
-```nginx
-upstream tts_backend {
-    server text-to-speech:6005;
-}
+| Route | Destination |
+|---|---|
+| `/health` | Static gateway response |
+| `/v1/chat/completions`, `/ws/` and the dashboard | `agent:6002` |
+| `/api/` | `api-agent:6002` over the internal `api_proxy` network |
+| `/v1/models` | `vllm:8000` |
+| `/v2/chat/completions`, `/v2/completions` | Direct vLLM equivalents under `/v1/`, bypassing the agent |
+| `/v1/audio/speech` | Active `text-to-speech:6005` alias |
+| `/v1/audio/transcriptions`, `/v1/audio/translations` | `speech-to-text:6001` |
+| `/ntfy` | Redirect to port 8585 |
 
-upstream stt_backend {
-    server speech-to-text:6001;
-}
-
-server {
-    listen 80;
-    listen 443 ssl;   # TLS termination — see "TLS termination" below
-    http2 on;
-
-    ssl_certificate     /etc/letsencrypt/live/selene.renman.wtf/fullchain.pem;
-    ssl_certificate_key /etc/letsencrypt/live/selene.renman.wtf/privkey.pem;
-
-    # Re-resolve `agent` against Docker's embedded DNS on a 10s TTL so
-    # nginx picks up the new container IP after `docker compose restart agent`
-    # without needing nginx itself to be restarted.
-    resolver 127.0.0.11 valid=10s ipv6=off;
-
-    # Chat completions routing — variable indirection forces re-resolution.
-    location /v1/chat/completions {
-        set $agent_upstream "agent:6002";
-        proxy_pass http://$agent_upstream;
-        proxy_set_header Host $host;
-        proxy_set_header X-Real-IP $remote_addr;
-    }
-
-    # Audio API routing
-    location /v1/audio/speech {
-        proxy_pass http://tts_backend;
-    }
-
-    location /v1/audio/transcriptions {
-        proxy_pass http://stt_backend;
-    }
-}
-```
-
-The agent upstream is intentionally **not** declared as a static
-`upstream agent_backend { server agent:6002; }` block. nginx resolves
-hostnames in static upstream blocks once at startup and caches the IP
-forever, so an `agent` restart leaves nginx proxying to a dead IP until
-nginx itself restarts. The `resolver` directive plus a `set $var ...;
-proxy_pass http://$var;` pattern forces nginx to re-resolve the
-hostname on each request (cached for the resolver's `valid=` window).
-The same pattern covers `/v1/chat/completions`, `/api/`, `/ws/` and the
-SPA catch-all `/`. REST requests under `/api/` use the `api-agent` alias
-on the internal `api_proxy` network. Keep the nginx address and the
-agent's `FORWARDED_ALLOW_IPS` in sync if you change that subnet. Keep
-other services off that network. Every agent location replaces the
-forwarded scheme and client IP with the ones nginx observed.
+Docker DNS resolves variable upstreams for the agent, speech synthesis
+and MCP host with a ten-second cache. vLLM and STT use static upstreams.
+If their container IP changes, reload nginx after verifying configuration.
+Keep the nginx address on `api_proxy` in sync with the agent's
+`FORWARDED_ALLOW_IPS`. nginx replaces the forwarded scheme and client
+address on agent requests.
 
 The more specific `/api/companion/pairing/` location disables access
 logging, buffering and upstream retries. It allows up to 24 MiB per
@@ -209,10 +174,10 @@ or runs a remote `chmod 644` after. Pick whichever fits the build flow.
 
 ## Features
 
-- **Load Balancing**: Round-robin across service instances
-- **Health Checks**: Automatic failover for unhealthy services
-- **Rate Limiting**: Configurable request throttling
-- **CORS Support**: Cross-origin request handling
+- **WebSockets and streaming** use dedicated proxy settings.
+- **Health** at `/health` checks nginx alone. Verify backend readiness separately.
+- **Browser origins** are checked by the agent.
+
 - **SSL/TLS**: Terminates TLS for `selene.renman.wtf` on 443 (see [TLS termination](#tls-termination-selenerenmanwtf))
 
 ## Monitoring

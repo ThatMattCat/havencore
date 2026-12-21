@@ -24,9 +24,16 @@ owns `pairing_invitations`, `paired_devices`, `device_reminders`,
 registration uses `push_devices` separately. Its UUID grants no device
 authority.
 
+The `paired_devices` row also holds the role link, dashboard JSON,
+stream selections, revision and temporary editor state.
+[Role initialization](../../../services/agent/selene_agent/utils/permission_roles.py)
+creates `permission_roles` and `permission_seeds`. The seed marker keeps
+deleted starter roles from reappearing on restart. Deleting a role clears
+the link and preserves individual device grants.
+
 Treat backups as sensitive. Invitation and device secrets are stored as
 digests, but reminder text, endpoint URLs, grants and household data
-can be present. Use [owner commands](../../companion-pairing.md#owner-commands)
+can be present. Use [Permissions](../../companion-pairing.md#dashboard-permissions) or [owner commands](../../companion-pairing.md#owner-commands)
 for access changes. After a restore review active pairings and grants.
 
 ### `conversation_histories`

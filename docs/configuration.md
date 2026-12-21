@@ -19,8 +19,11 @@ HavenCore configuration is managed through:
 # Required: Docker host IP address
 HOST_IP_ADDRESS="192.168.1.100"  # Find with: ip route get 1.1.1.1 | awk '{print $7}'
 
-# Required: API access key. Sent by the agent as a bearer token on every
-# vLLM call. vLLM only enforces it if --api-key is present in its compose
+# Match the address above when using the published vLLM port.
+LLM_API_BASE="http://192.168.1.100:8000/v1"
+VISION_API_BASE="http://192.168.1.100:8000/v1"
+
+# The agent sends this key on chat requests. vLLM only enforces it if --api-key is present in its compose
 # command (currently absent — see services/vllm/README.md#authentication).
 LLM_API_KEY="your_secret_key"
 
@@ -39,7 +42,9 @@ Legacy chat, dashboard and voice routes rely on a trusted network.
 Browser origin checks limit cross-site access. They cannot authenticate a
 native client. [Paired Android routes](api-reference.md#paired-companion-api)
 and [mobile image jobs](api-reference.md#mobile-image-jobs) have their own
-HTTPS and credential rules. Browser checks apply in two places.
+HTTPS and credential rules. [Permissions](api-reference.md#dashboard-permissions)
+uses additional same-host checks and rejects Authorization headers.
+The general browser checks cover HTTP and WebSockets.
 
 - **HTTP** — `CORSMiddleware` with explicit origins, methods and headers, and
   `allow_credentials=false` (nothing here is cookie-authenticated).
@@ -107,10 +112,10 @@ ANTHROPIC_MODEL="claude-opus-4-7"  # default Anthropic model
 #### GPU Settings
 ```bash
 # Host GPU index per helper service
-STT_DEVICE="0"             # speech-to-text (Faster Whisper)
-EMBEDDINGS_GPU="0"         # text-embeddings-inference
-FACE_RECOGNITION_GPU="3"   # InsightFace face-recognition
-TEXT_TO_IMAGE_GPU="3"      # ComfyUI (isolated at the Docker level via device_ids)
+STT_DEVICE="4"             # speech-to-text (Faster Whisper)
+EMBEDDINGS_GPU="4"         # text-embeddings-inference
+FACE_RECOGNITION_GPU="4"   # InsightFace face-recognition
+TEXT_TO_IMAGE_GPU="4"      # ComfyUI (isolated at the Docker level via device_ids)
 ```
 
 The text-to-speech GPU depends on the active engine — `TTS_KOKORO_GPU`
@@ -119,8 +124,7 @@ below. The optional `vllm-vision` service (off by default — see
 [Vision Backend Configuration](#vision-backend-configuration)) is pinned
 in `compose.yaml` (`CUDA_VISIBLE_DEVICES=4`).
 
-The `.env.example` defaults are single-GPU-friendly, but the default chat
-model (Muse Glimmer with DFlash) needs GPUs 0-3 **to itself**: vLLM claims 90% of
+Override the example GPU indices for the reference host. Muse Glimmer with DFlash needs GPUs 0–3 **to itself** because vLLM claims 90% of
 each card, and any helper holding VRAM on those cards comes straight out
 of its KV cache (or stops it starting at all). On the reference 5-GPU
 host every one of these vars — `STT_DEVICE`, `EMBEDDINGS_GPU`,
@@ -203,7 +207,7 @@ To switch engines, set **both** vars to the same value and rebuild:
 streaming or cloning (the agent transparently degrades streaming to buffered).
 
 ```bash
-TTS_KOKORO_GPU="0"      # host GPU index for the Kokoro container
+TTS_KOKORO_GPU="4"      # host GPU index for the Kokoro container
 TTS_DEVICE="cuda:0"     # in-container device Kokoro loads on ("cpu" also works)
 TTS_LANGUAGE="a"        # Kokoro language code (a=American English, b=British, ...)
 TTS_VOICE="af_heart"    # default Kokoro voice, matched to TTS_LANGUAGE
@@ -218,7 +222,7 @@ streaming + inline paralinguistic tags. Only used when the profile/provider is
 # GPU pinning. Chatterbox has no tensor-parallel support — runs on a
 # single GPU. CHATTERBOX_GPU sets CUDA_VISIBLE_DEVICES on the container;
 # inside the container the model always sees the chosen card as cuda:0.
-CHATTERBOX_GPU="0"
+CHATTERBOX_GPU="4"
 CHATTERBOX_DEVICE="cuda:0"
 
 # Default voice. Must match a clip name in /app/voices/ (uploads) or
@@ -877,20 +881,10 @@ off frees ~10.5 GiB on GPU 4 for the helpers and ComfyUI.
 
 ### Nginx Gateway Configuration
 
-Located in `services/nginx/nginx.conf`:
-```nginx
-upstream agent_backend {
-    server agent:6002;
-}
-
-upstream tts_backend {
-    server text-to-speech:6005;
-}
-
-upstream stt_backend {
-    server speech-to-text:6001;
-}
-```
+[nginx.conf](../services/nginx/nginx.conf) resolves the active TTS engine
+as `text-to-speech:6005`. REST calls use `api-agent:6002` on the private
+proxy network. Dashboard and WebSocket traffic uses `agent:6002`.
+Keep both the proxy and published service ports on a trusted network.
 
 TLS termination for `selene.renman.wtf` is built in — the cert lives in
 `./volumes/letsencrypt/` and is issued/renewed by the `certbot` compose
@@ -921,29 +915,9 @@ Face on first start.
 
 ### Resource Allocation
 
-#### Memory Limits
-```yaml
-services:
-  agent:
-    deploy:
-      resources:
-        limits:
-          memory: 4G
-        reservations:
-          memory: 2G
-```
-
-#### GPU Allocation
-```yaml
-speech-to-text:
-  deploy:
-    resources:
-      reservations:
-        devices:
-          - driver: nvidia
-            count: 1
-            capabilities: [gpu]
-```
+The [Compose file](../compose.yaml) defines GPU reservations per service.
+The agent runs without GPU access. See [GPU settings](#gpu-settings)
+before changing the helper assignments.
 
 ### Health Check Configuration
 
@@ -951,28 +925,28 @@ speech-to-text:
 ```yaml
 healthcheck:
   test: ["CMD", "curl", "-f", "http://localhost:6002/health"]
-  interval: 30s
-  timeout: 10s
+  interval: 15s
+  timeout: 5s
   retries: 3
-  start_period: 40s
+  start_period: 900s
 ```
 
 #### Custom Health Check Endpoints
 - **Agent**: `GET /health`
 - **TTS**: `GET /health` 
 - **STT**: `GET /health`
-- **vLLM**: `GET /v1/models`
+- **vLLM**: `GET /health` for readiness and `GET /v1/models` for discovery
 
 ### Network Configuration
 
 #### Internal Networks
 ```yaml
 networks:
-  havencore-network:
-    driver: bridge
+  api_proxy:
+    internal: true
     ipam:
       config:
-        - subnet: 172.20.0.0/16
+        - subnet: 172.31.253.0/29
 ```
 
 #### Port Mapping
@@ -986,50 +960,19 @@ ports:
 
 ### Volume Configuration
 
-#### Persistent Storage
-```yaml
-volumes:
-  postgres_data:    # Database persistence
-  model_cache:      # AI model storage
-  audio_cache:      # Generated audio files
-```
-
-#### Bind Mounts
-```yaml
-volumes:
-  - ./services/agent/app:/app              # Live code reload
-  - ./shared:/app/shared:ro                # Shared configuration
-  - ./models:/models                       # Local model storage
-```
+Compose declares `postgres_data` for PostgreSQL and `github_repo_clone`
+for the tool's independent checkout. Both agent services bind
+`./services/agent/` at `/app`. Restart the affected process after Python
+changes. The dashboard is built into the image at `/srv/agent-static`.
+vLLM reads both model snapshots under `~/.cache/huggingface`.
 
 ## Environment Profiles
 
-### Development Profile
-```bash
-# .env.dev
-DEBUG_LOGGING=1
-HOST_IP_ADDRESS="127.0.0.1"
-LLM_API_KEY="dev123"
-POSTGRES_PASSWORD="dev_password"
-```
-
-### Production Profile
-```bash
-# .env.prod
-DEBUG_LOGGING=0
-HOST_IP_ADDRESS="your.production.ip"
-LLM_API_KEY="secure_random_key"
-POSTGRES_PASSWORD="secure_database_password"
-HAOS_TOKEN="production_ha_token"
-```
-
-### Testing Profile
-```bash
-# .env.test
-DEBUG_LOGGING=1
-HOST_IP_ADDRESS="127.0.0.1"
-POSTGRES_DB="havencore_test"
-```
+Compose reads `.env` for interpolation and multiple services explicitly
+load that filename through `env_file`. Selecting another interpolation
+file alone can leave containers using the original values. Use a separate
+checkout and isolated data for testing. Keep `COMPOSE_PROFILES` and
+`TTS_PROVIDER` aligned and recreate affected containers after edits.
 
 ## Configuration Validation
 
@@ -1042,10 +985,11 @@ docker compose config --quiet
 docker compose exec postgres psql -U havencore -d havencore -c "SELECT 1;"
 
 # Test GPU access
-docker compose exec agent nvidia-smi
+docker compose exec vllm nvidia-smi
 
-# Validate API keys
-curl -H "Authorization: Bearer ${LLM_API_KEY}" http://localhost/health
+# Check the gateway and model separately
+curl -fsS http://localhost/health
+curl -fsS http://localhost:8000/v1/models
 ```
 
 ### Common Configuration Issues
@@ -1084,47 +1028,34 @@ df -h
 ## Security Configuration
 
 ### API Security
-```bash
-# Use strong API keys
-LLM_API_KEY="$(openssl rand -base64 32)"
 
-# Enable rate limiting in nginx.conf
-limit_req_zone $binary_remote_addr zone=api:10m rate=10r/s;
-```
+The dashboard, including [Permissions](companion-pairing.md#dashboard-permissions),
+has no login. `LLM_API_KEY` configures model requests. It does not restrict
+dashboard access. See [authentication](api-reference.md#authentication)
+for device, image job and MCP credentials.
 
 ### Network Security
-```bash
-# Restrict external access
-# Only expose necessary ports
-ports:
-  - "127.0.0.1:80:80"  # Only local access
 
-# Use internal networks
-networks:
-  havencore-internal:
-    internal: true
-```
+Restrict access to nginx and direct host ports. Binding the gateway alone
+to loopback still leaves other published ports accessible. Keep the
+private `api_proxy` network limited to nginx and the agent.
 
 ### Secret Management
-```bash
-# Use Docker secrets for sensitive data
-secrets:
-  haos_token:
-    external: true
-  api_keys:
-    external: true
-```
+
+Use distinct values for the `MCP_TOKEN_*` variables. Protect `.env`,
+TLS files and backups. The supplied services read environment variables.
+Mounting Docker secrets would require adapting how the services read them.
 
 ## Backup and Recovery Configuration
 
 ### Database Backup
 ```bash
-# Configure automatic backups
-docker compose exec postgres pg_dump -U havencore havencore > backup.sql
+# One-time dump using the example database and user
+docker compose exec -T postgres pg_dump -U havencore havencore > backup.sql
 
 # Scheduled backup script
 #!/bin/bash
-docker compose exec postgres pg_dump -U havencore havencore | gzip > "backup_$(date +%Y%m%d_%H%M%S).sql.gz"
+docker compose exec -T postgres pg_dump -U havencore havencore | gzip > "backup_$(date +%Y%m%d_%H%M%S).sql.gz"
 ```
 
 ### Configuration Backup

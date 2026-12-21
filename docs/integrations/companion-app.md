@@ -30,6 +30,17 @@ Wireless debugging pairs a device for installation only.
    or [opted-in Android receivers](../companion-pairing.md#android-receivers-and-room-requests-hc-21).
    Review each destination before sending household audio.
 
+## Owner and tablet access
+
+Use [Permissions](../companion-pairing.md#dashboard-permissions) on the
+trusted dashboard to issue a ten-minute invitation, assign a role and
+choose exact targets. There is no dashboard login. Role changes apply to
+every linked pairing. The phone's display controls cover appearance and
+status. To change the grid, unlock Owner settings on the tablet. The
+local PIN stays on the tablet and covers the editing session. Each new
+stream starts muted. An authorized stream may carry sound even while
+muted, so use a video-only source when audio must stay private.
+
 ## Choose a notification path
 
 | Purpose | How it works |

@@ -149,7 +149,7 @@ A trigger on `INSERT` notifies channel `autonomy_runs_ch` with the new row id; t
 
 ## Configuration
 
-All env vars live together in `.env.example` and are surfaced through `shared/configs/shared_config.py` and `services/agent/selene_agent/utils/config.py`.
+All env vars live together in `.env.example` and are surfaced through `services/agent/selene_agent/utils/config.py`.
 
 ```bash
 # Engine lifecycle

@@ -108,8 +108,7 @@ Value units by action:
 
 ## Configuration
 
-Server-relevant env vars (loaded via `selene_agent.utils.config` and
-`shared/configs/shared_config.py`):
+See `services/agent/selene_agent/utils/config.py` for agent settings.
 
 | Var | Required | Purpose |
 |-----|----------|---------|
@@ -273,7 +272,7 @@ If the list is empty, add a `timer:` block to HA's `configuration.yaml`.
   on any HA media_player entity).
 - `services/agent/selene_agent/utils/config.py` — agent-side config passthrough,
   including `HA_WS_URL` derivation.
-- `shared/configs/shared_config.py` — canonical env-var surface.
+- `services/agent/selene_agent/utils/config.py` — canonical env-var surface.
 
 ## See also
 

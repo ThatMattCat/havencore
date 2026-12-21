@@ -74,7 +74,7 @@ VISION_MAX_NUM_SEQS=1
 |-----|---------|--------------|
 | `VISION_MODEL` | `QuantTrio/Qwen3-VL-32B-Instruct-AWQ` | HF model id (this service only). Last active: `cyankiwi/Qwen3-VL-8B-Instruct-AWQ-4bit` |
 | `VISION_API_BASE` | `http://10.0.0.1:8000/v1` (chat vLLM) | Where the agent sends vision calls (host-scoped). Set to `http://10.0.0.1:8001/v1` to use this service. |
-| `VISION_API_KEY` | `1234` | Bearer token (neither vLLM enforces one, but the SDK requires a value) |
+| `VISION_API_KEY` | `1234` | Reserved setting. The agent vision proxy sends no bearer token. |
 | `VISION_SERVED_NAME` | `meta-models/Muse-Glimmer-1.5-30B` (chat vLLM) | Model ID in requests. Set to the same value as `VISION_MODEL` to use this service. |
 | `VISION_CHAT_TEMPLATE_KWARGS` | empty | Optional JSON object for a backend that needs template overrides. |
 | `VISION_MAX_MODEL_LEN` | `16384` | This service only. Context window. Drop to 8192 if Tier 1 OOMs. |
@@ -103,7 +103,7 @@ Everything below is backend-agnostic: the agent only knows `VISION_API_BASE` / `
 
 ### `/api/vision/*` endpoints
 
-`services/agent/selene_agent/api/vision.py` reads `VISION_API_BASE` / `VISION_API_KEY` / `VISION_SERVED_NAME` / `VISION_CHAT_TEMPLATE_KWARGS` from `shared/configs/shared_config.py` (and `selene_agent/utils/config.py`). Every request body includes `model: $VISION_SERVED_NAME` because the vision backend and the chat path may use different served-model aliases, plus `chat_template_kwargs` from `VISION_CHAT_TEMPLATE_KWARGS` unless it is empty. An empty `content` from the model (a reasoning block that exhausted `max_tokens`) is surfaced as a 502 with an explanatory message instead of a blank answer.
+`services/agent/selene_agent/api/vision.py` reads `VISION_API_BASE` / `VISION_SERVED_NAME` / `VISION_CHAT_TEMPLATE_KWARGS` from `services/agent/selene_agent/utils/config.py`. Every request body includes `model: $VISION_SERVED_NAME` because the vision backend and the chat path may use different served-model aliases, plus `chat_template_kwargs` from `VISION_CHAT_TEMPLATE_KWARGS` unless it is empty. An empty `content` from the model (a reasoning block that exhausted `max_tokens`) is surfaced as a 502 with an explanatory message instead of a blank answer.
 
 - `POST /api/vision/ask` — multipart upload. Branches on the upload's MIME type: `image/*` builds an `image_url` content part, `video/*` builds a `video_url` content part. Unknown MIME → `415 Unsupported Media Type`. The legacy `image` form field still works; new callers should use `file`. A short clip (5-10 s 1080p H.264) fits well within the upload budget.
 - `POST /api/vision/ask_url` — JSON sibling. Takes `{text?, image_url, max_tokens?, temperature?}`; the upstream fetches the image URL itself. Used by the `query_multimodal_api` MCP tool so all vision calls go through one chokepoint for logging/auth.

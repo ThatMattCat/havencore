@@ -10,7 +10,7 @@ inside the existing `observe` / `notify` tool gating.
 This document is the user- and operator-facing complement to the design
 spec at `/home/matt/.claude/plans/mellow-sauteeing-pond.md`. See
 [README.md](README.md) for v1 (briefing / anomaly sweep) and
-[memory/README.md](memory/README.md) for v2 (L1–L4 memory tiers).
+[memory/README.md](../services/agent/autonomy/memory/README.md) for v2 (L1–L4 memory tiers).
 
 ## What v3 adds
 
@@ -27,7 +27,7 @@ Three new agenda kinds:
   dashboard's Agenda Items list. The audit trail is preserved: the
   corresponding `autonomy_runs` row stays with its `agenda_item_id` set
   to NULL via the schema's `ON DELETE SET NULL` FK. See
-  [tools/reminder.md](../tools/reminder.md) for the LLM-facing
+  [tools/reminder.md](../services/agent/tools/reminder.md) for the LLM-facing
   scheduling tools and the personalization details.
 - **`watch`** — reactive trigger-driven notify. Template-renders a
   `body_template` against the trigger event payload (plus `_topic`, `_name`,

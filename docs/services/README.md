@@ -1,6 +1,6 @@
 # Services
 
-HavenCore is a collection of containerized services orchestrated via Docker Compose. Each service has its own folder in this directory with a dedicated README covering purpose, configuration, endpoints, and troubleshooting.
+HavenCore is a collection of containerized services orchestrated via Docker Compose. [Compose](../../compose.yaml) defines 18 services including two alternative speech engines, optional dedicated vision and a one-shot ComfyUI installer. With only the Kokoro profile enabled, 15 services stay running after setup.
 
 ## Service overview
 
@@ -11,9 +11,11 @@ HavenCore is a collection of containerized services orchestrated via Docker Comp
 | [Agent Service](agent/README.md) | 6002 | Agent, dashboard and paired Android API | Python, FastAPI, SvelteKit |
 | [MCP Tools](mcp-tools/README.md) | 6010 (host IP only) | MCP Streamable HTTP tool host — serves the agent's 11 tool modules at `/mcp/<name>` behind per-mount bearer tokens | Python, Starlette, mcp SDK (reuses the agent image) |
 | [Speech-to-Text](speech-to-text/README.md) | 6001 | Audio transcription | Python, Faster Whisper, CUDA |
-| [Text-to-Speech](text-to-speech/README.md) | 6005 | Speech synthesis — selectable engine: Kokoro (default, fast) or Chatterbox-Turbo (cloning + streaming) | Python, Kokoro / Chatterbox-TTS, CUDA |
+| [Text-to-Speech](text-to-speech/README.md) | 6015 (Kokoro) or 6005 (Chatterbox) | Speech synthesis — selectable engine: Kokoro (default, fast) or Chatterbox-Turbo (cloning + streaming) | Python, Kokoro / Chatterbox-TTS, CUDA |
 | [vLLM Vision](vllm-vision/README.md) | 8001 | Optional second vLLM for a dedicated Qwen3-VL model — shelved behind the `vllm-vision` compose profile; vision is served by the chat model by default | vLLM, CUDA |
-| [Text-to-Image](text-to-image/README.md) | 8188 | Image generation | ComfyUI |
+| [Text-to-Image](text-to-image/README.md) | 8188 | Qwen-Image 2.1 generation | ComfyUI |
+| comfyui-manager-installer | — | Install ComfyUI Manager when absent | Alpine, Git |
+| [Signal API](agent/tools/general.md#signal-one-time-setup) | 8080 on loopback | Signal messages and attachments | signal-cli REST bridge |
 | [vLLM](vllm/README.md) | 8000 | Primary LLM inference — chat and vision (the Muse Glimmer 1.5 30B with DFlash chat model is multimodal) | vLLM, CUDA |
 | [LlamaCPP](llamacpp/README.md) | 8000 | Alternative LLM backend (inactive — compose stanza commented out) | llama.cpp |
 | [PostgreSQL](postgres/README.md) | 5432 | Conversations, metrics, schedules, device grants and tasks | PostgreSQL 15 Alpine |
@@ -31,14 +33,13 @@ Services reach each other over the Docker Compose network:
 
 ```
 agent → postgres:5432
-agent → vllm:8000
+agent → LLM_API_BASE           (host port 8000 by default)
 agent → qdrant:6333
 agent → embeddings:3000
 agent → mcp-tools:6010          (MCP Streamable HTTP tool sessions)
 agent → text-to-speech:6005     (TTS — Kokoro or Chatterbox, active engine)
 agent → speech-to-text:6001     (STT playground proxy)
-agent → vllm:8000               (also as VISION_API_BASE: vision playground proxy + query_multimodal_api chokepoint;
-                                 vllm-vision:8000 instead when that optional profile is enabled)
+agent → VISION_API_BASE        (same model by default, optional host port 8001)
 agent → text-to-image:8188      (ComfyUI playground proxy)
 agent → face-recognition:6006   (/people dashboard proxy)
 mcp-tools → agent:6002          (reminder module → autonomy API; vision tools → /api/vision/ask_url)
@@ -54,29 +55,15 @@ nginx → text-to-speech:6005
 nginx → speech-to-text:6001
 ```
 
-### Health check chain
-
-```
-nginx → agent/health
-nginx → tts/health
-nginx → stt/health
-agent → postgres (connection test)
-agent → vllm/v1/models
-```
-
 ### Startup dependencies
 
-```yaml
-depends_on:
-  agent:
-    - postgres
-    - vllm
-    - mcp-tools   # service_healthy — the tool host must be up before the agent connects
-  nginx:
-    - agent
-    - text-to-speech
-    - speech-to-text
-```
+Compose waits for healthy PostgreSQL and MCP services before starting
+the agent. The agent probes `/v1/models` during startup and has a 900-second
+health check grace period. nginx waits for a healthy agent and a started
+speech-to-text service. nginx looks up the active TTS alias at request time.
+
+The gateway's `/health` returns static text. Check `docker compose ps`,
+the agent's `/api/status` and the individual service probes separately.
 
 ## See also
 

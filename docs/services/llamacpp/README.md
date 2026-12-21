@@ -1,19 +1,21 @@
 # LlamaCPP Backend
 
-Alternative LLM backend using llama.cpp with GGUF models. Commented out in `compose.yaml` by default — enable if you don't have the GPU capacity to run vLLM.
+Alternative LLM backend using llama.cpp with GGUF models. The commented example in `compose.yaml` uses multiple CUDA devices. The current deployment runs [vLLM](../vllm/README.md).
 
 ## Purpose
 
-- CPU-focused LLM inference
+- Configurable CPU and GPU offload
 - Lower memory requirements
 - GGUF model support
 - Alternative to [vLLM](../vllm/README.md)
 
 ## Configuration
 
-The stanza in `compose.yaml` is commented out — uncomment it (and comment
-out `vllm`) to switch backends. It uses the official llama.cpp server
-image and reads GGUF weights from `./services/llamacpp/models`:
+Treat the commented stanza as a starting point. It shares port 8000
+with vLLM. Update the static `vllm_service` upstream in nginx or provide
+the matching network alias, check model IDs and configure a compatible
+vision endpoint. Validate tool calls and Enhance after switching.
+The example reads GGUF weights from `./services/llamacpp/models`.
 
 ```yaml
 llamacpp:

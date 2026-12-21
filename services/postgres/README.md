@@ -21,14 +21,14 @@ Initialized from [`init.sql`](./init.sql) on first boot. Tables:
   rows carry `rolling_summary` and `idle_timeout_override` too). Rows are
   keyed by an externally-stable `session_id` (dashboard tab UUID, puck
   mac-hash), so one logical device accumulates multiple rows over time —
-  and any row can be cold-resumed into the live pool via
+  and a session can be resumed by session ID via
   `POST /api/conversations/{session_id}/resume`
 - `turn_metrics` — one row per agent turn, fed by the orchestrator's
   `METRIC` event; powers the `/metrics` dashboard page
 - face profiles, images, detections and camera records
 
 The agent initializes additional tables at startup for schedules, runs,
-push registration and [companion state](../../docs/services/postgres/README.md#companion-state).
+push registration, role policies, display layouts and [companion state](../../docs/services/postgres/README.md#companion-state).
 Protect backups containing device permissions, endpoints or private tasks.
 
 ## Key env

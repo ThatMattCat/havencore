@@ -162,9 +162,12 @@ Phone or Kiosk → HTTPS nginx → api-agent:6002 → device registry in Postgre
 ```
 
 - The [device registry](companion-pairing.md) separates personal phones
-  from shared displays. Owners issue invitations and set grants locally.
-  Displays receive only assigned data. Room voice uses limited
-  room requests and keeps personal chat closed.
+  from shared displays. Owners manage invitations, reusable roles
+  and individual targets through [Permissions](companion-pairing.md#dashboard-permissions).
+  The tablet editor uses one local PIN unlock. Published selections
+  can span rooms. Touch and room voice share the same action limits.
+  Each [live camera](companion-pairing.md#live-kiosk-cameras-hc-35)
+  requires individual permission and local consent.
 - General push fans out to registered endpoints. A private reminder
   creates one durable occurrence and can hint one phone. The recipient
   fetches details over HTTPS. Delivery, snooze and completion are distinct.
@@ -237,11 +240,13 @@ services:
   - agent (core logic)
   - mcp-tools (MCP tool host — Streamable HTTP)
   - speech-to-text (STT)
-  - text-to-speech (TTS)
+  - text-to-speech-kokoro (default TTS profile, host 6015)
+  - text-to-speech (optional Chatterbox profile, host 6005)
   - postgres (database)
   - vllm (chat LLM inference)
   - vllm-vision (optional dedicated vision LLM — profile-gated, off by default)
-  - text-to-image (ComfyUI)
+  - text-to-image (ComfyUI with Qwen-Image 2.1)
+  - comfyui-manager-installer (one-shot setup)
   - face-recognition (InsightFace)
   - qdrant (vector DB)
   - embeddings (text vectors)
@@ -286,6 +291,8 @@ services:
 - [Paired routes](api-reference.md#paired-companion-api) check device
   credentials and feature grants. A separate bearer protects each image
   job after creation. MCP mounts have individual server tokens.
+- The dashboard and `/api/permissions` have no login. Network access
+  permits administrative changes, including role updates and revocation.
 - Keep chat, legacy REST routes, general push registration and
   direct service ports private. Browser origin checks cannot authorize
   native clients. Avoid logging secrets, media paths and request bodies.
