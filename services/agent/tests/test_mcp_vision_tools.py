@@ -160,7 +160,7 @@ async def test_compare_snapshots_sends_both_images_in_one_call(server):
         "selene_agent.modules.mcp_vision_tools.server.config"
     ) as mock_config:
         mock_config.VISION_API_BASE = "http://10.0.0.1:8000/v1"
-        mock_config.VISION_SERVED_NAME = "gpt-3.5-turbo"
+        mock_config.VISION_SERVED_NAME = "meta-models/Muse-Glimmer-1.5-30B"
         mock_config.vision_chat_template_kwargs.return_value = {"enable_thinking": False}
         result = await server._compare_snapshots(
             {
@@ -175,7 +175,7 @@ async def test_compare_snapshots_sends_both_images_in_one_call(server):
     url, payload = server._post_json.await_args.args
     assert url.endswith("/chat/completions")
     assert "10.0.0.1:8000" in url  # direct to the vision vLLM, not the chokepoint
-    assert payload["model"] == "gpt-3.5-turbo"
+    assert payload["model"] == "meta-models/Muse-Glimmer-1.5-30B"
     # Reasoning model: thinking is turned off per-request so the vision
     # max_tokens budget goes to the answer.
     assert payload["chat_template_kwargs"] == {"enable_thinking": False}
@@ -194,7 +194,7 @@ async def test_compare_snapshots_omits_chat_template_kwargs_when_unset(server):
         "selene_agent.modules.mcp_vision_tools.server.config"
     ) as mock_config:
         mock_config.VISION_API_BASE = "http://10.0.0.1:8000/v1"
-        mock_config.VISION_SERVED_NAME = "gpt-3.5-turbo"
+        mock_config.VISION_SERVED_NAME = "meta-models/Muse-Glimmer-1.5-30B"
         mock_config.vision_chat_template_kwargs.return_value = None
         await server._compare_snapshots(
             {"image_url_a": "http://x/a.jpg", "image_url_b": "http://x/b.jpg"}
@@ -211,7 +211,7 @@ async def test_compare_snapshots_empty_content_is_error(server):
         "selene_agent.modules.mcp_vision_tools.server.config"
     ) as mock_config:
         mock_config.VISION_API_BASE = "http://10.0.0.1:8000/v1"
-        mock_config.VISION_SERVED_NAME = "gpt-3.5-turbo"
+        mock_config.VISION_SERVED_NAME = "meta-models/Muse-Glimmer-1.5-30B"
         mock_config.vision_chat_template_kwargs.return_value = {"enable_thinking": False}
         with pytest.raises(ValueError, match="returned no content"):
             await server._compare_snapshots(

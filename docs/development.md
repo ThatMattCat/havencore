@@ -206,7 +206,7 @@ curl http://localhost:6005/health
 curl -X POST http://localhost/v1/chat/completions \
   -H "Content-Type: application/json" \
   -H "Authorization: Bearer dev123" \
-  -d '{"model": "gpt-3.5-turbo", "messages": [{"role": "user", "content": "Hello!"}]}'
+  -d '{"model": "meta-models/Muse-Glimmer-1.5-30B", "messages": [{"role": "user", "content": "Hello!"}]}'
 
 # Test audio APIs
 curl -X POST http://localhost/v1/audio/speech \
@@ -504,7 +504,7 @@ class TestAPIIntegration:
     def test_chat_completion(self):
         """Test chat completion API."""
         payload = {
-            "model": "gpt-3.5-turbo",
+            "model": "meta-models/Muse-Glimmer-1.5-30B",
             "messages": [{"role": "user", "content": "Hello"}]
         }
         headers = {"Authorization": "Bearer dev123"}
@@ -603,7 +603,7 @@ print('Agent module imported successfully')
 curl -v -X POST http://localhost/v1/chat/completions \
   -H "Content-Type: application/json" \
   -H "Authorization: Bearer dev123" \
-  -d '{"model": "gpt-3.5-turbo", "messages": [{"role": "user", "content": "test"}]}'
+  -d '{"model": "meta-models/Muse-Glimmer-1.5-30B", "messages": [{"role": "user", "content": "test"}]}'
 
 # Check specific service endpoints
 curl -I http://localhost:6002/health

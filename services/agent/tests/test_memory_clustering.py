@@ -52,7 +52,7 @@ async def test_summarize_cluster_happy_path():
     ]
     out = await memory_clustering.summarize_cluster(
         client=client,
-        model_name="gpt-3.5-turbo",
+        model_name="local-test",
         member_texts=["oat milk pls", "no dairy in coffee", "oat milk again", "oat milk"],
     )
     assert out is not None
@@ -71,7 +71,7 @@ async def test_summarize_cluster_null_pattern_returns_none():
     ]
     out = await memory_clustering.summarize_cluster(
         client=client,
-        model_name="gpt-3.5-turbo",
+        model_name="local-test",
         member_texts=["a", "b", "c"],
     )
     assert out is None
@@ -86,7 +86,7 @@ async def test_summarize_cluster_malformed_json_returns_none():
     ]
     out = await memory_clustering.summarize_cluster(
         client=client,
-        model_name="gpt-3.5-turbo",
+        model_name="local-test",
         member_texts=["a", "b"],
     )
     assert out is None

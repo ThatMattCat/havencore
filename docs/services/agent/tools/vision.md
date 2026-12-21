@@ -112,8 +112,8 @@ hint always lands in the prompt context.
 | Var | What it does |
 |-----|--------------|
 | `VISION_API_BASE` | Used for the `compare_snapshots` direct path; same value as the agent's (the chat vLLM on `:8000` by default). |
-| `VISION_SERVED_NAME` | Sent as `model` in the `compare_snapshots` chat-completions body (`gpt-3.5-turbo` by default). |
-| `VISION_CHAT_TEMPLATE_KWARGS` | Raw JSON forwarded as `chat_template_kwargs` on the `compare_snapshots` direct path (the chokepoint tools inherit it from the agent). Default `{"enable_thinking": false}` keeps the reasoning chat model from spending the vision `max_tokens` on its think block; empty string omits the field. |
+| `VISION_SERVED_NAME` | Sent as `model` in the `compare_snapshots` chat-completions body (`meta-models/Muse-Glimmer-1.5-30B` by default). |
+| `VISION_CHAT_TEMPLATE_KWARGS` | Optional JSON override for both vision paths. Leave empty to inherit low effort. |
 
 The single-chokepoint tools rely on `agent:6002` being reachable
 in-cluster (it always is — same compose network).
@@ -208,12 +208,9 @@ verbatim, so a model-side OOM or schema mismatch shows up here.
 
 ### Any tool returns `"vision model returned no content"`
 
-The model answered with an empty `content`. With the reasoning chat
-model as the backend this means the think block consumed the whole
-`max_tokens` budget — check that `VISION_CHAT_TEMPLATE_KWARGS` in `.env`
-still carries `enable_thinking: false` (or is unset, which is the same
-default) and that `mcp-tools` / `agent` were recreated after any change.
-Raising the tool's `max_tokens` is the fallback if thinking must stay on.
+Reasoning can consume the completion budget. Check the finish reason,
+leave `VISION_CHAT_TEMPLATE_KWARGS` empty for Muse and raise `max_tokens`
+if needed. Recreate `agent` and `mcp-tools` after configuration changes.
 
 ## Related files
 
@@ -231,7 +228,7 @@ Raising the tool's `max_tokens` is the fallback if thinking must stay on.
 
 - [vLLM](../../vllm/README.md) — the default vision backend (the
   multimodal chat model) and its `--limit-mm-per-prompt` /
-  `--mm-processor-kwargs` flags.
+  `--media-io-kwargs` flags.
 - [vllm-vision](../../vllm-vision/README.md) — the shelved dedicated
   backend, model fit, fallback ladder, how to re-enable it.
 - [General Tools](general.md) — `query_multimodal_api`, the lower-level

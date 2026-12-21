@@ -441,7 +441,7 @@ async def test_pop_last_cache_stats_captures_and_resets(monkeypatch):
 def test_vllm_pop_last_cache_stats_initial_zero():
     from selene_agent.providers.vllm import VLLMProvider
 
-    vllm = VLLMProvider(base_url="http://x", api_key="", model="gpt-3.5-turbo")
+    vllm = VLLMProvider(base_url="http://x", api_key="", model="local-test")
     # No request fired yet → nothing to report.
     assert vllm.pop_last_cache_stats() == {"read": 0, "create": 0}
 
@@ -453,7 +453,7 @@ async def test_vllm_pop_last_cache_stats_captures_and_resets():
     show real hit rates instead of always-zero stubs."""
     from selene_agent.providers.vllm import VLLMProvider
 
-    provider = VLLMProvider(base_url="http://x", api_key="", model="gpt-3.5-turbo")
+    provider = VLLMProvider(base_url="http://x", api_key="", model="local-test")
 
     async def _fake_create(**kwargs):
         return SimpleNamespace(
@@ -491,7 +491,7 @@ async def test_vllm_pop_last_cache_stats_handles_missing_details():
     must report read=0 / create=prompt_tokens in that case rather than crash."""
     from selene_agent.providers.vllm import VLLMProvider
 
-    provider = VLLMProvider(base_url="http://x", api_key="", model="gpt-3.5-turbo")
+    provider = VLLMProvider(base_url="http://x", api_key="", model="local-test")
 
     async def _fake_create(**kwargs):
         return SimpleNamespace(

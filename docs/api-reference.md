@@ -42,7 +42,7 @@ Authorization: Bearer your_api_key
 #### Request Body
 ```json
 {
-  "model": "gpt-3.5-turbo",
+  "model": "meta-models/Muse-Glimmer-1.5-30B",
   "messages": [
     {
       "role": "system",
@@ -63,7 +63,7 @@ Authorization: Bearer your_api_key
 
 | Parameter | Type | Required | Default | Description |
 |-----------|------|----------|---------|-------------|
-| `model` | string | Yes | - | Model identifier (can be any value) |
+| `model` | string | No | Detected | The agent accepts legacy values. Replies and SSE chunks always report the local model ID. |
 | `messages` | array | Yes | - | Array of message objects |
 | `temperature` | number | No | 0 | Randomness (0.0-2.0) |
 | `max_tokens` | number | No | — | Accepted for OpenAI compatibility but not forwarded; the agent loop uses the server-side `LLM_MAX_TOKENS` budget (default 4096) |
@@ -83,7 +83,7 @@ Authorization: Bearer your_api_key
   "id": "chatcmpl-7QyqpwdfhqwajicIEznoc6Q47XAyW",
   "object": "chat.completion",
   "created": 1677652288,
-  "model": "gpt-3.5-turbo",
+  "model": "meta-models/Muse-Glimmer-1.5-30B",
   "choices": [
     {
       "index": 0,
@@ -110,7 +110,7 @@ HavenCore supports tool calling for external integrations:
 
 ```json
 {
-  "model": "gpt-3.5-turbo",
+  "model": "meta-models/Muse-Glimmer-1.5-30B",
   "messages": [
     {
       "role": "user",
@@ -187,7 +187,7 @@ curl -X POST http://localhost/v1/chat/completions \
   -H "Content-Type: application/json" \
   -H "Authorization: Bearer your_api_key" \
   -d '{
-    "model": "gpt-3.5-turbo",
+    "model": "meta-models/Muse-Glimmer-1.5-30B",
     "messages": [
       {"role": "user", "content": "Turn on the living room lights"}
     ]
@@ -326,14 +326,14 @@ List available models in the system.
 
 #### Response
 
-Through the gateway, nginx routes `/v1/models` straight to vLLM, so the response enumerates only vLLM's single served chat model (named `gpt-3.5-turbo` per the compose config) with vLLM's own `owned_by` string. It does **not** enumerate the STT or TTS services — those are separate hosts and are not represented here.
+Through the gateway, nginx routes `/v1/models` straight to vLLM, so the response enumerates only vLLM's single served chat model (named `meta-models/Muse-Glimmer-1.5-30B` per the compose config) with vLLM's own `owned_by` string. It does **not** enumerate the STT or TTS services — those are separate hosts and are not represented here.
 
 ```json
 {
   "object": "list",
   "data": [
     {
-      "id": "gpt-3.5-turbo",
+      "id": "meta-models/Muse-Glimmer-1.5-30B",
       "object": "model",
       "created": 1677610602,
       "owned_by": "vllm"
@@ -342,7 +342,10 @@ Through the gateway, nginx routes `/v1/models` straight to vLLM, so the response
 }
 ```
 
-The agent also exposes its own hardcoded `/v1/models` directly on port 6002 (not via the gateway path above), which instead returns a single `selene` entry (`owned_by: "selene-agent"`).
+The agent on port 6002 lists the same detected ID with `owned_by: "selene-agent"`. Direct vLLM requests on port 8000 must use the served ID.
+The gateway forwards `POST /v2/chat/completions` and `POST /v2/completions`
+to the corresponding vLLM `/v1` paths. These routes bypass the agent,
+require the same real ID and use the backend’s authentication settings.
 
 ## System Management APIs
 
@@ -674,6 +677,11 @@ missing local configuration. A 502 indicates a timeout, provider error or
 invalid suggestion, including a mismatch in quoted text. Keep the original
 draft and allow generation without enhancement.
 
+The server makes one fresh attempt after an invalid or truncated completion.
+Both attempts use the same local model and share a 45-second deadline.
+Transport errors, HTTP failures and timeouts end the request. Only a
+valid preview reaches the caller. The original brief remains editable.
+
 ### Mobile image jobs
 
 A healthy `GET /api/comfy/health` response reports `job_grants: true`
@@ -755,7 +763,7 @@ optional vision chain) is documented in the
 
 | URL | Direction | Purpose |
 |-----|-----------|---------|
-| `/ws/chat` | bidirectional | Streaming chat with `thinking`, `tool_call`, `tool_result`, `reasoning`, `metric`, `done`, `error`, `summary_reset`, `device_action`, and `avatar_state` events. `device_action` frames (`{"type":"device_action","action":"set_alarm","args":{...},"id":"<tool_call_id>","device_id":"<session device name or null>"}`) are a companion-app side-channel: emitted in addition to the normal `tool_call`/`tool_result` pair whenever the executed tool name is in `orchestrator.DEVICE_ACTION_TOOLS` (`set_alarm`, `take_photo`, `identify_object_in_photo`, `read_text_from_image`, `who_is_in_view`). For tools in `PRE_EXECUTE_DEVICE_ACTION_TOOLS` (the camera tools) the frame ships *before* the tool body runs — the handler awaits an upload future that depends on the phone seeing the frame; for `set_alarm` it ships right after `tool_result`. The companion app's `DeviceActionDispatcher` fires the matching platform intent (`AlarmClock.ACTION_SET_ALARM`) or launches the camera capture flow; older app builds without `device_action` support drop the frame silently via the existing `ParsedFrame.Unknown` path. The frame is not persisted (no `conversation_histories` row, no `turn_metrics`) and not surfaced to `/api/chat` or `/v1/chat/completions`. See [tools/device-action.md](services/agent/tools/device-action.md) for the wire-protocol contract, the camera round-trip pattern, and how to extend the action set. `avatar_state` frames (`{"type":"avatar_state","expression":"happy"}`) are a companion-app side-channel for the Live2D avatar: emitted at most once per turn, immediately before `done`, when the final assistant message carried an inline `<<EXPRESSION:...>>` sentinel. `expression` is one of a fixed enum — `neutral`, `happy`, `sad`, `surprised`, `thinking`, `concerned`, `playful` — with an unrecognized value collapsed to `neutral` server-side. The sentinel is parsed (`orchestrator.extract_expression`) and stripped from the `done` event content before it reaches TTS, so it is never spoken. It is deliberately *retained* in the assistant message stored in `conversation_histories` and in the live `messages` list: on later turns the model sees its own prior cue and keeps emitting one — stripping it from history made the model drift silent after the first turn. The cue is taught to the model by `SYSTEM_PROMPT_EXPRESSION_ADDENDUM`, appended to the system prompt unconditionally (engine-agnostic, unlike the Chatterbox-only paralinguistic tags). Clients without avatar support drop the unknown frame. `reasoning` frames (`{"type":"reasoning","content":"...","iteration":N}`) carry chain-of-thought from reasoning-capable models (e.g. Qwen3.8 via vLLM's `--reasoning-parser qwen3`) — they arrive before the `done` of the iteration that produced them and are **dashboard-only on the wire**: `/api/chat` filters them out of its returned `events[]`, `/v1/chat/completions` naturally drops them, and they're not recorded as a separate event stream. The same CoT is, however, normalized onto the corresponding assistant message as `reasoning_content` and persisted with the rest of the conversation, since the chat model's template reads that field to render `<think>…</think>` for assistant messages within the in-progress agentic tool-call loop. `turn_metrics` does not record reasoning content. Session handshake: clients MAY send `{"type":"session","session_id":"...","idle_timeout":90,"device_name":"Kitchen Speaker"}` as the first frame to resume/bind a session, set a per-session idle window, and/or label the device; all fields optional. A later `{"type":"session", ...}` mid-stream may update `idle_timeout` or `device_name` on the active session (omitted fields are left untouched; `session_id` is honored only on the first frame). The server responds once with `{"type":"session","session_id":"..."}` before any turn events. `summary_reset` frames (`{"type":"summary_reset","reason":"idle_timeout_summarize","summary":"..."}`) may arrive in two flavors: inline at turn start when `run()` detects a pre-turn compaction, or pushed between turns when the background pool sweep compacts a session (per-session pub/sub on the pool) — both carry the same shape and the Chat pane renders them as a "Conversation summarized" marker. The `reason` field is `idle_timeout_summarize` when the session crossed its idle window, or `context_size_summarize` when its serialized message bytes crossed the provider-derived token budget (see `CONVERSATION_CONTEXT_LIMIT_FRACTION` / `CONVERSATION_CONTEXT_LIMIT_TOKENS` in [`configuration.md`](configuration.md#agent-runtime-tuning)). Idle and size are independent axes — a session pinned to `idle_timeout=-1` will still receive a `context_size_summarize` frame if it grows past the size threshold. |
+| `/ws/chat` | bidirectional | Streaming chat with `thinking`, `tool_call`, `tool_result`, `reasoning`, `metric`, `done`, `error`, `summary_reset`, `device_action`, and `avatar_state` events. `device_action` frames (`{"type":"device_action","action":"set_alarm","args":{...},"id":"<tool_call_id>","device_id":"<session device name or null>"}`) are a companion-app side-channel: emitted in addition to the normal `tool_call`/`tool_result` pair whenever the executed tool name is in `orchestrator.DEVICE_ACTION_TOOLS` (`set_alarm`, `take_photo`, `identify_object_in_photo`, `read_text_from_image`, `who_is_in_view`). For tools in `PRE_EXECUTE_DEVICE_ACTION_TOOLS` (the camera tools) the frame ships *before* the tool body runs — the handler awaits an upload future that depends on the phone seeing the frame; for `set_alarm` it ships right after `tool_result`. The companion app's `DeviceActionDispatcher` fires the matching platform intent (`AlarmClock.ACTION_SET_ALARM`) or launches the camera capture flow; older app builds without `device_action` support drop the frame silently via the existing `ParsedFrame.Unknown` path. The frame is not persisted (no `conversation_histories` row, no `turn_metrics`) and not surfaced to `/api/chat` or `/v1/chat/completions`. See [tools/device-action.md](services/agent/tools/device-action.md) for the wire-protocol contract, the camera round-trip pattern, and how to extend the action set. `avatar_state` frames (`{"type":"avatar_state","expression":"happy"}`) are a companion-app side-channel for the Live2D avatar: emitted at most once per turn, immediately before `done`, when the final assistant message carried an inline `<<EXPRESSION:...>>` sentinel. `expression` is one of a fixed enum — `neutral`, `happy`, `sad`, `surprised`, `thinking`, `concerned`, `playful` — with an unrecognized value collapsed to `neutral` server-side. The sentinel is parsed (`orchestrator.extract_expression`) and stripped from the `done` event content before it reaches TTS, so it is never spoken. It is deliberately *retained* in the assistant message stored in `conversation_histories` and in the live `messages` list: on later turns the model sees its own prior cue and keeps emitting one — stripping it from history made the model drift silent after the first turn. The cue is taught to the model by `SYSTEM_PROMPT_EXPRESSION_ADDENDUM`, appended to the system prompt unconditionally (engine-agnostic, unlike the Chatterbox-only paralinguistic tags). Clients without avatar support drop the unknown frame. `reasoning` frames (`{"type":"reasoning","content":"...","iteration":N}`) carry chain-of-thought from reasoning-capable models (e.g. Muse via vLLM's `--reasoning-parser muse_glimmer`) — they arrive before the `done` of the iteration that produced them and are **dashboard-only on the wire**: `/api/chat` filters them out of its returned `events[]`, `/v1/chat/completions` naturally drops them, and they're not recorded as a separate event stream. The same CoT is, however, normalized onto the corresponding assistant message as `reasoning_content` and persisted with the rest of the conversation, so the template can use it during the tool loop. `turn_metrics` does not record reasoning content. Session handshake: clients MAY send `{"type":"session","session_id":"...","idle_timeout":90,"device_name":"Kitchen Speaker"}` as the first frame to resume/bind a session, set a per-session idle window, and/or label the device; all fields optional. A later `{"type":"session", ...}` mid-stream may update `idle_timeout` or `device_name` on the active session (omitted fields are left untouched; `session_id` is honored only on the first frame). The server responds once with `{"type":"session","session_id":"..."}` before any turn events. `summary_reset` frames (`{"type":"summary_reset","reason":"idle_timeout_summarize","summary":"..."}`) may arrive in two flavors: inline at turn start when `run()` detects a pre-turn compaction, or pushed between turns when the background pool sweep compacts a session (per-session pub/sub on the pool) — both carry the same shape and the Chat pane renders them as a "Conversation summarized" marker. The `reason` field is `idle_timeout_summarize` when the session crossed its idle window, or `context_size_summarize` when its serialized message bytes crossed the provider-derived token budget (see `CONVERSATION_CONTEXT_LIMIT_FRACTION` / `CONVERSATION_CONTEXT_LIMIT_TOKENS` in [`configuration.md`](configuration.md#agent-runtime-tuning)). Idle and size are independent axes — a session pinned to `idle_timeout=-1` will still receive a `context_size_summarize` frame if it grows past the size threshold. |
 | `/ws/logs` | server → client | Live tail of the agent's in-process log ring buffer |
 
 ## Error Handling
@@ -817,7 +825,7 @@ response = requests.post(
         "Content-Type": "application/json"
     },
     json={
-        "model": "gpt-3.5-turbo",
+        "model": "meta-models/Muse-Glimmer-1.5-30B",
         "messages": [
             {"role": "user", "content": "Hello!"}
         ]
@@ -837,7 +845,7 @@ const response = await fetch('http://localhost/v1/chat/completions', {
     'Content-Type': 'application/json'
   },
   body: JSON.stringify({
-    model: 'gpt-3.5-turbo',
+    model: 'meta-models/Muse-Glimmer-1.5-30B',
     messages: [
       { role: 'user', content: 'Hello!' }
     ]
@@ -855,7 +863,7 @@ curl -X POST http://localhost/v1/chat/completions \
   -H "Authorization: Bearer your_api_key" \
   -H "Content-Type: application/json" \
   -d '{
-    "model": "gpt-3.5-turbo",
+    "model": "meta-models/Muse-Glimmer-1.5-30B",
     "messages": [{"role": "user", "content": "Hello!"}]
   }'
 

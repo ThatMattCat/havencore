@@ -1,223 +1,109 @@
 # vLLM Backend
 
-Primary LLM inference backend. Exposes an OpenAI-compatible API that the agent treats as `gpt-3.5-turbo`.
-
-## Purpose
-
-- High-performance LLM inference
-- OpenAI-compatible API
-- GPU-optimized processing
-- Model serving and management
+HavenCore uses `meta-models/Muse-Glimmer-1.5-30B` for chat, tools, autonomy,
+vision and Enhance. One server keeps Muse and its BF16 DFlash assistant
+loaded together. The assistant proposes tokens and Muse verifies them.
+Only Muse appears in the model list. Image rendering still uses Qwen-Image
+2.1 in ComfyUI.
 
 ## Configuration
 
-Located in `compose.yaml`. The image is pinned to the `qwen38-cu129`
-special-release digest — the dedicated vLLM build with Qwen3.8
-hybrid-attention support (it reports vLLM `0.1.dev19754+g3a0914114`).
-The CUDA 12.9 (`cu129`) variant is deliberate: the host driver is 580.x.
-The model is served under the OpenAI-compat name `gpt-3.5-turbo` so
-stock OpenAI SDKs work without reconfiguration.
-
-```yaml
-vllm:
-  image: vllm/vllm-openai@sha256:3879c346b0866fe8e1894243bb4fcdfc38f8dfcdb8a710a3b1d456ce4e799999
-  environment:
-    - HF_HUB_OFFLINE=${HF_HUB_OFFLINE:-1}
-    - CUDA_VISIBLE_DEVICES=0,1,2,3
-  init: true
-  command: >
-    --model Qwen/Qwen3.8-27B
-    --served-model-name gpt-3.5-turbo
-    --tensor-parallel-size 4
-    --max-model-len 262144
-    --max-num-seqs 4
-    --limit-mm-per-prompt '{"image": 2, "video": 1}'
-    --mm-processor-kwargs '{"size": {"longest_edge": 2097152, "shortest_edge": 65536}}'
-    --gpu-memory-utilization 0.90
-    --default-chat-template-kwargs '{"reasoning_effort": "medium"}'
-    --tool-call-parser qwen3_coder
-    --reasoning-parser qwen3
-    --enable-auto-tool-choice
-    --host 0.0.0.0
-    --port 8000
-```
-
-### Model: Qwen3.8-27B
-
-`Qwen/Qwen3.8-27B` is a **dense hybrid-attention** model (27B
-parameters; 48 of its 64 layers are Gated DeltaNet linear attention, 16
-are full attention with 4 KV heads), served **unquantized in BF16**
-under Apache 2.0. It is 55.6 GB on disk and loads as 13.11 GiB of
-weights per card at `-tp 4`. An FP8 checkpoint exists, but RTX 3090s
-(SM86) have no native FP8, so BF16 is the highest-quality variant that
-fits. The checkpoint is **multimodal** — a 27-layer ViT (~461M vision
-parameters) handling image and video input — and it is a reasoning
-model.
-
-Flag-by-flag:
-
-- `--tensor-parallel-size 4` with no `--enable-expert-parallel` — the
-  model is not MoE, so plain tensor parallelism across GPUs 0-3 is all
-  it needs.
-- `--max-model-len 262144` — the model's full native context. The
-  hybrid attention keeps KV cost to ~64 KB/token, so one max-length
-  sequence needs ~16.8 GB of KV (~4.2 GB per GPU) on top of the weights,
-  which fits.
-- `--max-num-seqs 4` — chat, autonomy turns and vision calls all land on
-  this instance. The slots share one KV pool: several sequences at full
-  context will not fit at once (see the measured concurrency below),
-  which is fine for a household.
-- `--limit-mm-per-prompt '{"image": 2, "video": 1}'` /
-  `--mm-processor-kwargs '{"size": {"longest_edge": 2097152, "shortest_edge": 65536}}'`
-  — there is deliberately no `--language-model-only`: this instance is
-  the agent's vision backend (`VISION_API_BASE` / `VISION_SERVED_NAME`
-  in `.env` point here). vLLM's default is one image per prompt;
-  `compare_snapshots` needs two. The size cap bounds each image at
-  ~2 MP (~2k tokens, a full 1080p snapshot), so memory profiling and
-  per-request KV stay bounded. Image tokens still come out of the chat
-  KV budget below — occasional snapshots are fine, a stream of frames is
-  not; the shelved [vllm-vision](../vllm-vision/README.md) service is
-  the escape hatch for isolating vision load. Vision calls also pass
-  `chat_template_kwargs: {"enable_thinking": false}`
-  (`VISION_CHAT_TEMPLATE_KWARGS`) so the reasoning block doesn't eat the
-  small vision `max_tokens` budget.
-- `--gpu-memory-utilization 0.90` — GPUs 0-3 are dedicated to this
-  service, and the vision tower plus image profiling need headroom a
-  text-only configuration would not. See the GPU layout section below.
-- `--default-chat-template-kwargs '{"reasoning_effort": "medium"}'` —
-  the server-side default thinking level for every request that does
-  not pass its own `chat_template_kwargs`. The chat template's own
-  default is `xhigh`. See
-  [Thinking level](#thinking-level) below.
-- No `--trust-remote-code` and no `--compilation-config` — the pinned
-  build supports the architecture natively and `torch.compile` runs
-  normally (it accounts for ~93 s of the cold start).
-- The model's built-in MTP draft head is not enabled; it is available
-  through `--speculative-config` if speculative decoding is wanted
-  later.
-
-Environment and container settings:
-
-- `HF_HUB_OFFLINE=${HF_HUB_OFFLINE:-1}` — the model is resolved from the
-  local HF cache only, so the service does not depend on internet or DNS
-  at boot. Set `HF_HUB_OFFLINE=0` in `.env` once to pull a new model,
-  then flip it back.
-- `CUDA_VISIBLE_DEVICES=0,1,2,3` — GPUs 0-3 belong to this service;
-  GPU 4 is hidden so no tensor-parallel rank lands on it.
-- `init: true` — a hung `vllm serve` otherwise becomes an unkillable
-  zombie PID 1 that `docker compose stop` refuses to reap.
-
-Nothing else is set: the service needs no extra capabilities, no
-seccomp override and no special host RAM.
-
-### GPU layout and sizing
-
-GPUs 0-3 are **dedicated** to this service. Every other GPU consumer —
-`speech-to-text`, `text-to-speech`, `embeddings`, `face-recognition`,
-`text-to-image` — is pinned to GPU 4 via the `*_GPU` / `STT_DEVICE` vars
-in `.env` (see
-[configuration.md → GPU Settings](../../configuration.md#gpu-settings)).
-The optional `vllm-vision` service, when its compose profile is enabled,
-is pinned to GPU 4 as well; by default it is off because this instance
-serves vision.
-
-The reason is the memory budget. At `--gpu-memory-utilization 0.90`
-vLLM claims 90% of each card: 13.11 GiB of weights, the vision tower and
-profiling headroom, and whatever is left becomes KV cache. Anything else
-holding VRAM on GPUs 0-3 comes straight out of that KV pool — or, if the
-card no longer has the requested budget free, vLLM refuses to start.
-
-Measured at the current settings:
-
-| Metric | Value |
-|--------|-------|
-| Model load (weights) | 13.11 GiB per GPU |
-| KV cache memory | 7.52 GiB per GPU |
-| KV capacity at 0.90 | 482,775 tokens (1.84x concurrency at 262,144 tokens per request) |
-| GPU memory in use per card | ~21.9-22.0 GB |
-| Host RAM | no special requirement |
-| Cold start | ~5.5 min to healthy (model load ~20 s; engine init 185 s, of which ~93 s is `torch.compile`) |
-| Decode | ~44 tok/s on a short prompt, single stream |
-| Vision (`/api/vision/ask`, one camera snapshot) | 2,061 prompt tokens, ~5.8 s |
-
-Decode speed is the cost of running the unquantized dense model: ~44
-tok/s is roughly half of the ~84 tok/s the Flash-Next quant reached on
-the same cards (see [Rollback](#rollback)).
-
-The agent reads `max_model_len` from `/v1/models` **once per process**
-and caches it; the conversation context-limit threshold
-(`CONVERSATION_CONTEXT_LIMIT_FRACTION`) is derived from that value.
-After changing `--max-model-len`, run `docker compose restart agent` or
-the threshold keeps the old value.
-
-### Parsers and chat-template quirks
-
-`--reasoning-parser qwen3` splits the model's `<think>…</think>`
-chain-of-thought into a separate reasoning field on the response so
-`message.content` stays clean for voice satellites; the agent surfaces
-that reasoning as a `REASONING` event on `/ws/chat` (filtered out of
-`/api/chat`'s `events[]` and naturally absent from
-`/v1/chat/completions`) and also normalizes it onto the assistant
-message as `reasoning_content`, which the chat template reads to render
-`<think>…</think>` for the in-progress agentic turn. Note the reasoning
-block spends the same completion budget as the visible answer — see
-`LLM_MAX_TOKENS` in [configuration.md](../../configuration.md).
-`--tool-call-parser qwen3_coder` wires native function-calling on the
-same model. The Qwen3.8-Flash-Next rollback uses the same two parsers,
-so switching between them needs no agent-side code change.
-
-### Thinking level
-
-Qwen3.8-27B is a reasoning model, and its chat template takes three
-`chat_template_kwargs`:
-
-| Key | Values | Effect |
-|-----|--------|--------|
-| `enable_thinking` | `true` (template default), `false` | `false` skips the think block entirely |
-| `reasoning_effort` | `xhigh` (template default), `medium`, `low` | `xhigh` and `low` each add an instruction to the system prompt; `medium` adds none. Any other value raises a template error |
-| `preserve_thinking` | `true` (template default), `false` | `false` drops the reasoning of earlier turns from the rendered history |
-
-The agent's chat paths send no `chat_template_kwargs`, so they run at
-the server default set by `--default-chat-template-kwargs`: thinking on,
-effort `medium`. Values passed on a request override the server
-default, which is how vision calls stay at `enable_thinking: false`
-(`VISION_CHAT_TEMPLATE_KWARGS`). To change the chat level, edit the flag
-in `compose.yaml` and recreate the `vllm` container.
-
-Two quirks of Qwen3.8's chat template / vLLM's request schema the agent
-compensates for at send time (`_messages_for_llm`): a system message
-anywhere past index 0 raises a template error (mid-history retrieval /
-recap blocks are re-tagged as user messages), and explicit
-`"tool_calls": null` on assistant messages is rejected (None-valued
-keys are stripped).
-
-The healthcheck probes `GET /health` rather than `/v1/models`:
-`/health` works with or without `--api-key` auth, so enabling the flag
-later can't silently break the container's health status.
+[Compose](../../../compose.yaml) pins the vLLM image by digest and loads
+both snapshots from the local Hugging Face cache. The model ID exposed
+by `--served-model-name` is the actual repository name. The client can
+discover it with `GET /v1/models`. The agent accepts a legacy client ID
+but returns the detected ID on completions and streaming chunks. Direct
+vLLM clients on port 8000 must send the real ID.
 
 ### Downloading the weights
 
+Allow about 61 GiB for both snapshots on this host. Download them with
+access to the model repositories before starting the offline service.
+
 ```bash
-hf download Qwen/Qwen3.8-27B   # ~56 GB
+hf download meta-models/Muse-Glimmer-1.5-30B --revision 4bc2b4050e6e7ea0d989131dbe55d7eb5b1a72aa
+hf download meta-models/Muse-Glimmer-1.5-30B-assistant --revision f8417c127ef82fd30337acd210ea2a89c9f9f65c
+docker compose up -d --no-deps --wait vllm
+curl -fsS http://localhost:8000/v1/models
 ```
 
-The compose services run with `HF_HUB_OFFLINE=1`, and in offline mode
-vLLM resolves the model through `refs/main` in the HF cache. Downloading
-with `--revision <sha>` does not write that file, and vLLM then
-crash-loops with `LocalEntryNotFoundError`. Fix by writing the snapshot
-sha into
-`~/.cache/huggingface/hub/models--Qwen--Qwen3.8-27B/refs/main`.
+The service mounts `~/.cache/huggingface` and uses full snapshot paths.
+It runs with `HF_HUB_OFFLINE=1` and `init: true`. The health check uses
+`/health`. Allow about five minutes for a cold start.
 
-A harmless log line on every boot:
-`[ERROR] min_frames/max_frames is part of Qwen3VLVideoProcessorInitKwargs, but not documented`.
+### GPU layout and sizing
+
+Muse and the assistant use tensor parallelism across GPUs 0–3. Leave GPU 4
+for [helper services and image generation](../../configuration.md#gpu-settings).
+The separate vision profile stays off. The server reserves 90% of each
+card, allows four active sequences and limits a request to 262,144 tokens.
+After a context change restart the agent to refresh its cached limit.
+
+| Measured on four 24 GiB RTX 3090s | Value |
+|---|---:|
+| Weights including the assistant per GPU | 16.50 GiB |
+| KV cache per GPU | 2.83 GiB |
+| Pooled capacity across all requests | 310,960 tokens |
+| DFlash draft limit per step | 15 tokens |
+
+A request can include two images and one video. Both profiling and
+decoding cap video at 32 frames. Omitting the profiling cap can leave no
+memory for KV. See [video sampling and timing](glimmer-trial.md#how-much-video-fits-in-32-frames)
+and [the reasoning comparison](reasoning-comparison.md).
+
+### Thinking level
+
+The server sets `reasoning_effort` to `low` through
+`--default-chat-template-kwargs`. All HavenCore requests inherit it.
+Keep `VISION_CHAT_TEMPLATE_KWARGS` empty. Point both base URLs at the
+same local endpoint on port 8000. Set `LLM_MODEL_FALLBACK` and
+`VISION_SERVED_NAME` to `meta-models/Muse-Glimmer-1.5-30B`. Recreate
+`agent` and `mcp-tools` after changing their environment.
+
+### Parsers and chat-template quirks
+
+The server uses `muse_glimmer` for tool calls and reasoning. Reasoning
+counts toward the completion limit. The agent keeps it separate from
+spoken content and preserves the field for subsequent tool iterations.
+
+The pinned parser can [skip JSON constraints](glimmer-trial.md#why-enhance-failed).
+Enhance requests ordinary text with a JSON example and validates the
+result locally. The agent retries an invalid completion once with the
+same model, inside the original 45-second deadline. See the
+[preview contract](../../api-reference.md#image-options-and-prompt-enhancement).
+
+On 2026-12-21 the first preview checks passed 11/12. Muse wrapped
+French quotation marks inside another pair of quotes, changing the
+lettering. The final implementation normalizes the outer delimiters in
+the model input and validates against the original. Eight synthetic briefs
+ran twice each. Fourteen previews passed immediately, two passed on the
+retry at 10.15 and 10.43 seconds. Both French examples passed immediately.
+These samples do not guarantee that future previews will succeed.
 
 ### Rollback
 
-For the isolated Muse Glimmer trial, use the
-[Qwen3.8-27B recovery check](glimmer-trial.md#recovery).
+[compose.qwen.yaml](../../../compose.qwen.yaml) is a manual override
+for the previous Qwen3.8-27B image, medium reasoning and vision settings.
+It keeps the same port and context limit and advertises `Qwen/Qwen3.8-27B`.
+Keep the [previous image and offline cache](glimmer-trial.md#recovery).
+For Qwen, `~/.cache/huggingface/hub/models--Qwen--Qwen3.8-27B/refs/main`
+must identify the cached revision because the backend uses a repo ID.
 
-Both previous known-good pairings are kept in `compose.yaml` comments,
-each with its digest and full command.
+To roll back a running stack, run the commands below from the repository
+root. Run only the first two commands if only vLLM is running.
+Reload a running nginx so it resolves the recreated vLLM container.
+
+```bash
+docker compose -f compose.yaml -f compose.qwen.yaml up -d --no-deps --wait vllm
+curl -fsS http://localhost:8000/v1/models
+docker compose -f compose.yaml -f compose.qwen.yaml up -d --no-deps --wait mcp-tools
+docker compose -f compose.yaml -f compose.qwen.yaml up -d --no-deps --wait agent
+docker compose exec -T nginx nginx -s reload
+```
+
+Use both files on subsequent Compose operations while testing Qwen.
+Omit the override on each command to restore Muse. Neither configuration
+switches models automatically. The older alternatives below are historical.
 
 #### Qwen3.8-Flash-Next (W4A16)
 
@@ -230,9 +116,7 @@ W4A16, group size 128) of a **MoE** model: 512 experts / 10 active, a
 ~125B backbone plus 51B of "PLE" n-gram lookup tables, 168 GB on disk
 (`hf download VnimanieAI/Qwen3.8-Flash-Next-W4A16`, ~180 GB) and
 ~18.2 GiB of GPU-resident weights per card at `-tp 4`. It is multimodal
-too, with the same `qwen3` / `qwen3_coder` parsers and the same
-`--limit-mm-per-prompt` / `--mm-processor-kwargs` flags, so the vision
-configuration does not change on rollback.
+too, using the same parsers and vision limits as Qwen3.8-27B.
 
 It is faster (~84 tok/s decode on a short prompt, ~92 tok/s at 31k
 context, prefill ~1.7k tok/s, warm TTFT ~0.3 s) but was dropped as the
@@ -240,7 +124,7 @@ default for answer quality: the quant is uncalibrated RTN with INT4
 attention, and it made false "this word is misspelled" claims and was
 unreliable in longer agent loops.
 
-Command flags that differ from the current default:
+Flags that differed from Qwen3.8-27B at the time of the trial
 
 ```
 --model VnimanieAI/Qwen3.8-Flash-Next-W4A16
@@ -341,8 +225,10 @@ healthcheck and the agent's probes are auth-proof either way.
 Popular model options:
 
 ```yaml
-# Default — dense hybrid-attention model, unquantized BF16, multimodal,
-# 4× 24 GB GPUs via -tp 4; full 262k context fits
+# Default with a separate DFlash assistant and low reasoning effort
+"meta-models/Muse-Glimmer-1.5-30B"
+
+# Manual rollback, unquantized BF16, multimodal
 "Qwen/Qwen3.8-27B"
 
 # Prior default — MoE (512 experts / 10 active), INT4 W4A16, -tp 4 +

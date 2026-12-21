@@ -25,7 +25,7 @@ llamacpp:
   command: >
     -m /models/Qwen2.5-72B-Instruct-Q6_K/Qwen2.5-72B-Instruct-Q6_K-00001-of-00002.gguf
     -dev CUDA0,CUDA1,CUDA2
-    --alias gpt-3.5-turbo
+    --alias Qwen2.5-72B-Instruct-Q6_K
     -md /models/Qwen2.5-7B-Instruct-Q6_K_L.gguf
     -devd CUDA3
     --draft-max 64
@@ -35,9 +35,8 @@ llamacpp:
     -sm layer
 ```
 
-`--alias gpt-3.5-turbo` is the llama.cpp-server equivalent of vLLM's
-`--served-model-name` — it's what lets OpenAI-SDK clients talk to this
-backend unchanged.
+`--alias Qwen2.5-72B-Instruct-Q6_K` is the llama.cpp-server equivalent of vLLM's
+`--served-model-name`. Match the identifier to the loaded GGUF.
 
 ## Model format
 

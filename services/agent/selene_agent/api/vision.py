@@ -37,8 +37,6 @@ async def _call_vision(
         "max_tokens": max_tokens,
         "stream": False,
     }
-    # A reasoning model (the chat model is one) would spend the small vision
-    # budget on its think block; the default kwargs turn thinking off per-request.
     template_kwargs = config.vision_chat_template_kwargs()
     if template_kwargs:
         body["chat_template_kwargs"] = template_kwargs
@@ -68,8 +66,7 @@ async def _call_vision(
             status_code=502,
             detail=(
                 "Vision model returned no content (reasoning may have exhausted "
-                "max_tokens; raise max_tokens or keep VISION_CHAT_TEMPLATE_KWARGS "
-                "enable_thinking=false)"
+                "max_tokens, try increasing the completion budget)"
             ),
         )
 

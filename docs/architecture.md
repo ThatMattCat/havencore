@@ -104,12 +104,12 @@ conversation_histories (
 - High-performance inference server
 - Optimized for throughput and latency
 - Supports quantized (compressed-tensors/AWQ/GPTQ) and full-precision models
-- Serves `Qwen3.8-27B` (dense hybrid-attention, unquantized BF16, 262k context) under the OpenAI-compat name `gpt-3.5-turbo`
+- Serves `meta-models/Muse-Glimmer-1.5-30B` with DFlash, BF16 weights, low reasoning effort and 262k context
 - Owns GPUs 0-3 outright (`-tp 4`); every other GPU service is pinned to GPU 4
-- Multimodal: also serves the vision pipeline (`/api/vision/*`, `query_multimodal_api`, the vision MCP tools) — `VISION_API_BASE` / `VISION_SERVED_NAME` point at this same instance. `--limit-mm-per-prompt` allows 2 images per prompt and `--mm-processor-kwargs` caps each image at ~2 MP so image tokens stay bounded; they still share the chat KV cache on GPUs 0-3
+- Vision and chat share the same KV cache. The server accepts two images and one video per request, with a 32-frame cap on video profiling and decoding.
 
 #### vLLM Vision Backend (Port 8001) — optional, shelved
-- Second vLLM instance for a dedicated Qwen3-VL model (`cyankiwi/Qwen3-VL-8B-Instruct-AWQ-4bit`) under the OpenAI-compat name `gpt-4-vision`
+- Optional dedicated Qwen3-VL model, served under its repository ID
 - Profile-gated (`profiles: ["vllm-vision"]`) and off by default since the chat model became multimodal; re-enable via `COMPOSE_PROFILES` and point `VISION_API_BASE` / `VISION_SERVED_NAME` back at it when vision load should not compete with chat for KV cache
 - When enabled, pinned to GPU 4 via `CUDA_VISIBLE_DEVICES`, sharing it with the STT/TTS/embeddings/face/ComfyUI helpers (~10.5 GiB at the shared-card config)
 - Service tunables exposed via `VISION_MODEL` / `VISION_MAX_MODEL_LEN` / `VISION_MAX_NUM_SEQS` / `VISION_GPU_MEM_UTIL`
@@ -320,8 +320,8 @@ services:
 - **Proxy**: Nginx (reverse proxy, load balancer)
 
 ### AI/ML Stack
-- **Chat LLM**: vLLM serving `Qwen/Qwen3.8-27B` (dense, BF16) under the OpenAI-compat name `gpt-3.5-turbo`
-- **Vision LLM**: the same Qwen3.8-27B vLLM (the model is multimodal); the shelved `vllm-vision` service (`cyankiwi/Qwen3-VL-8B-Instruct-AWQ-4bit` as `gpt-4-vision`) remains available behind a compose profile
+- **Chat LLM** — `meta-models/Muse-Glimmer-1.5-30B` with DFlash at low reasoning effort
+- **Vision LLM** — same Muse server for images and video. The optional `vllm-vision` profile stays off.
 - **Speech-to-Text**: Faster-Whisper
 - **Text-to-Speech**: Kokoro (default) or Chatterbox-Turbo (Resemble AI) — selectable
 - **Embeddings**: text-embeddings-inference serving `BAAI/bge-large-en-v1.5`

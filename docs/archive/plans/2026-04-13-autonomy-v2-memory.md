@@ -898,7 +898,7 @@ async def test_summarize_cluster_happy_path():
     ]
     out = await memory_clustering.summarize_cluster(
         client=client,
-        model_name="gpt-3.5-turbo",
+        model_name="local-test",
         member_texts=["oat milk pls", "no dairy in coffee", "oat milk again", "oat milk"],
     )
     assert out is not None
@@ -917,7 +917,7 @@ async def test_summarize_cluster_null_pattern_returns_none():
     ]
     out = await memory_clustering.summarize_cluster(
         client=client,
-        model_name="gpt-3.5-turbo",
+        model_name="local-test",
         member_texts=["a", "b", "c"],
     )
     assert out is None
@@ -932,7 +932,7 @@ async def test_summarize_cluster_malformed_json_returns_none():
     ]
     out = await memory_clustering.summarize_cluster(
         client=client,
-        model_name="gpt-3.5-turbo",
+        model_name="local-test",
         member_texts=["a", "b"],
     )
     assert out is None
@@ -1381,7 +1381,7 @@ async def test_cluster_step_creates_l3_with_source_ids(qdrant_stub, monkeypatch)
     since = datetime(2026, 4, 1, tzinfo=timezone.utc)
     await memory_review._cluster_to_l3(
         qdrant_stub, stats,
-        since=since, llm_client=MagicMock(), model_name="gpt-3.5-turbo",
+        since=since, llm_client=MagicMock(), model_name="local-test",
     )
     assert stats["l3_created"] == 1
     assert stats["clusters_found"] == 1
@@ -1401,7 +1401,7 @@ async def test_cluster_step_skips_when_too_few_new_points(qdrant_stub, monkeypat
     await memory_review._cluster_to_l3(
         qdrant_stub, stats,
         since=datetime(2026, 4, 1, tzinfo=timezone.utc),
-        llm_client=MagicMock(), model_name="gpt-3.5-turbo",
+        llm_client=MagicMock(), model_name="local-test",
     )
     assert stats["l3_created"] == 0
     qdrant_stub.upsert.assert_not_called()
@@ -1636,7 +1636,7 @@ async def test_propose_l4_flags_eligible_l3(qdrant_stub, monkeypatch):
     stats = {"l4_proposed": 0, "llm_calls": 0}
     await memory_review._propose_l4(
         qdrant_stub, stats,
-        llm_client=MagicMock(), model_name="gpt-3.5-turbo",
+        llm_client=MagicMock(), model_name="local-test",
     )
     assert stats["l4_proposed"] == 1
     call = qdrant_stub.set_payload.call_args

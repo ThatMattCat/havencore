@@ -8,9 +8,8 @@ response was 4.5 times faster with Muse low and 2.4 times faster with
 Muse medium than with the original Qwen setup. These timings compare
 whole configurations. They cannot isolate the contribution of DFlash.
 
-Try low effort for routine requests and medium for planning. Keep Qwen
-as the default given the earlier [Enhance and vision results](glimmer-trial.md).
-This comparison did not repeat those tests.
+The subsequent [rollout](README.md) uses low effort for all requests.
+This comparison did not repeat the earlier [Enhance and vision tests](glimmer-trial.md).
 
 ## First attempts
 

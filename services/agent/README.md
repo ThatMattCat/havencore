@@ -144,7 +144,7 @@ These endpoints maintain backward compatibility with the voice pipeline and any 
 | Method | Endpoint | Description |
 |--------|----------|-------------|
 | `POST` | `/v1/chat/completions` | Chat completions. Supports `stream: true` for SSE streaming. **Stateless** — each request builds an ephemeral orchestrator, runs the agent loop, and discards it. No pool, no history persistence, no `turn_metrics` writes. The caller owns its full message history in the request body. For pool-backed, history-tracked chat, use `/api/chat` or `/ws/chat` instead. |
-| `GET` | `/v1/models` | Lists the agent as an available model |
+| `GET` | `/v1/models` | Lists the detected local model ID |
 
 **Non-streaming example:**
 ```bash
@@ -328,8 +328,8 @@ All configuration is via environment variables (loaded in `selene_agent/utils/co
 | `ANTHROPIC_MODEL` | `claude-opus-4-7` | Model id for the Anthropic provider |
 | `VISION_API_BASE` | — | OpenAI-compat endpoint for the vision vLLM. Defaults to the chat vLLM (e.g. `http://<HOST_IP>:8000/v1`, same as `LLM_API_BASE`) since the chat model is multimodal; point at `:8001` for the shelved `vllm-vision` service |
 | `VISION_API_KEY` | — | API key for the vision LLM backend |
-| `VISION_SERVED_NAME` | `gpt-3.5-turbo` | Model name the vision vLLM is served as (`gpt-4-vision` for `vllm-vision`) |
-| `VISION_CHAT_TEMPLATE_KWARGS` | `{"enable_thinking": false}` | Raw JSON forwarded as `chat_template_kwargs` on every vision call so the reasoning model doesn't spend the vision `max_tokens` on its think block. Empty string omits the field |
+| `VISION_SERVED_NAME` | `meta-models/Muse-Glimmer-1.5-30B` | Model ID used by the vision endpoints and tools |
+| `VISION_CHAT_TEMPLATE_KWARGS` | empty | Optional JSON override. Vision inherits the low effort server default. |
 | `AGENT_NAME` | `""` | Name of the assistant persona |
 | `MCP_SERVERS` | `{}` | JSON array of MCP server configs |
 

@@ -40,7 +40,7 @@ def _client(served: str, stale: str, completion):
 
 async def test_redetects_on_404_and_retries():
     completion = SimpleNamespace(choices=[], usage=None)
-    client = _client("gpt-3.5-turbo", "llama", completion)
+    client = _client("meta-models/Muse-Glimmer-1.5-30B", "llama", completion)
     provider = VLLMProvider.from_client(client=client, model="llama")
     seen = []
     provider.on_model_change = seen.append
@@ -48,10 +48,10 @@ async def test_redetects_on_404_and_retries():
     out = await provider.chat_completion(messages=[{"role": "user", "content": "hi"}])
 
     assert out is completion
-    assert provider.model == "gpt-3.5-turbo"
-    assert seen == ["gpt-3.5-turbo"]
+    assert provider.model == "meta-models/Muse-Glimmer-1.5-30B"
+    assert seen == ["meta-models/Muse-Glimmer-1.5-30B"]
     calls = client.chat.completions.create.call_args_list
-    assert [c.kwargs["model"] for c in calls] == ["llama", "gpt-3.5-turbo"]
+    assert [c.kwargs["model"] for c in calls] == ["llama", "meta-models/Muse-Glimmer-1.5-30B"]
 
 
 async def test_reraises_when_served_model_unchanged():
@@ -64,7 +64,7 @@ async def test_reraises_when_served_model_unchanged():
 
 
 async def test_reraises_when_models_list_fails():
-    client = _client("gpt-3.5-turbo", "llama", SimpleNamespace(choices=[], usage=None))
+    client = _client("meta-models/Muse-Glimmer-1.5-30B", "llama", SimpleNamespace(choices=[], usage=None))
     client.models.list = AsyncMock(side_effect=RuntimeError("down"))
     provider = VLLMProvider.from_client(client=client, model="llama")
 

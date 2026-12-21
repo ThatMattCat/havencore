@@ -1,8 +1,8 @@
 """Tests for the agent's vision proxy (`selene_agent.api.vision._call_vision`).
 
 The vision-capable vLLM is the multimodal chat model by default — a reasoning
-model — so the proxy forwards `chat_template_kwargs` (enable_thinking=false by
-default) and refuses an empty `content` instead of handing the caller a blank
+model. The proxy forwards optional `chat_template_kwargs` and refuses empty
+`content` instead of handing the caller a blank
 description. aiohttp is swapped for a fake session that records the posted
 body, matching the style of test_companion_face_chain.py.
 """
@@ -74,7 +74,7 @@ async def test_call_vision_includes_chat_template_kwargs_when_configured(monkeyp
         vision_module.config, "vision_chat_template_kwargs",
         lambda: {"enable_thinking": False},
     )
-    monkeypatch.setattr(vision_module.config, "VISION_SERVED_NAME", "gpt-3.5-turbo")
+    monkeypatch.setattr(vision_module.config, "VISION_SERVED_NAME", "meta-models/Muse-Glimmer-1.5-30B")
     monkeypatch.setattr(vision_module.config, "VISION_API_BASE", "http://vllm:8000/v1")
 
     content, latency_ms, usage = await vision_module._call_vision(
@@ -85,7 +85,7 @@ async def test_call_vision_includes_chat_template_kwargs_when_configured(monkeyp
     assert usage["completion_tokens"] == 5
     assert capture["url"] == "http://vllm:8000/v1/chat/completions"
     body = capture["json"]
-    assert body["model"] == "gpt-3.5-turbo"
+    assert body["model"] == "meta-models/Muse-Glimmer-1.5-30B"
     assert body["chat_template_kwargs"] == {"enable_thinking": False}
     assert body["max_tokens"] == 64 and body["stream"] is False
 
@@ -109,7 +109,7 @@ async def test_call_vision_raises_502_on_empty_content(monkeypatch, empty):
 
     assert excinfo.value.status_code == 502
     assert "returned no content" in excinfo.value.detail
-    assert "enable_thinking=false" in excinfo.value.detail
+    assert "max_tokens" in excinfo.value.detail
 
 
 async def test_call_vision_passes_through_upstream_http_error(monkeypatch):
@@ -125,7 +125,7 @@ async def test_call_vision_passes_through_upstream_http_error(monkeypatch):
 
 # --- config helper -----------------------------------------------------------
 
-def test_vision_chat_template_kwargs_parses_default(monkeypatch):
+def test_vision_chat_template_kwargs_parses_override(monkeypatch):
     from selene_agent.utils import config
 
     monkeypatch.setattr(config, "VISION_CHAT_TEMPLATE_KWARGS", '{"enable_thinking": false}')

@@ -98,11 +98,14 @@ def qwen():
         cwd=ROOT,
     )
     service = json.loads(config)["services"]["vllm"]
+    model = "Qwen/Qwen3.8-27B"
+    command = shlex.split(service["command"])
+    command[command.index("--served-model-name") + 1] = model
     return Server(
-        "Qwen/Qwen3.8-27B",
+        model,
         "1d4bf0f2ff6012fd82039f2fa52739d0dd7c60c0",
         service["image"],
-        shlex.split(service["command"]),
+        command,
     )
 
 
@@ -135,7 +138,7 @@ def glimmer(context=None, effort="medium", dflash=False):
         [
             f"{CACHE}/models--{model.replace('/', '--')}/snapshots/{revision}",
             "--served-model-name",
-            "gpt-3.5-turbo",
+            model,
             "--dtype",
             "bfloat16",
             "--tensor-parallel-size",
@@ -213,7 +216,7 @@ def clip(image):
     )
 
 
-def probe(cid, context, video, capacity):
+def probe(cid, model, context, video, capacity):
     # The comparison has no media input. Its client uses probe.py's prompt and fixtures.
     compare = video is None
     sp.run(
@@ -229,6 +232,8 @@ def probe(cid, context, video, capacity):
             "LLM_API_BASE=http://127.0.0.1:8000/v1",
             "-e",
             "VISION_API_BASE=http://127.0.0.1:8000/v1",
+            "-e",
+            f"VISION_SERVED_NAME={model}",
             "-e",
             "AGENT_NAME=Selene",
             "-e",
@@ -251,7 +256,6 @@ def probe(cid, context, video, capacity):
 
 
 def check_identity(cid, server):
-    # The two models deliberately share the same OpenAI alias.
     response = sp.check_output(
         [
             "docker",
@@ -264,8 +268,9 @@ def check_identity(cid, server):
             "http://127.0.0.1:8000/v1/models",
         ]
     )
-    if [model.get("root") for model in json.loads(response)["data"]] != [server.model_root]:
-        raise RuntimeError("Unexpected model behind the shared alias")
+    identity = [(m.get("id"), m.get("root")) for m in json.loads(response)["data"]]
+    if identity != [(server.model, server.model_root)]:
+        raise RuntimeError("Unexpected model ID or snapshot")
     print(f"Verified model {server.model}", flush=True)
 
 
@@ -355,7 +360,13 @@ def run(server, video, capacity=False):
         check_identity(cid, server)
         report_memory(cid)
         try:
-            probe(cid, server.command[server.command.index("--max-model-len") + 1], video, capacity)
+            probe(
+                cid,
+                server.model,
+                server.command[server.command.index("--max-model-len") + 1],
+                video,
+                capacity,
+            )
         finally:
             if DRAFT in server.repos:
                 draft_metrics(cid)

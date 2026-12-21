@@ -145,7 +145,8 @@ export HF_HUB_TOKEN="your_token_here"
 
 # Pre-download models manually
 huggingface-cli login
-hf download Qwen/Qwen3.8-27B
+hf download meta-models/Muse-Glimmer-1.5-30B --revision 4bc2b4050e6e7ea0d989131dbe55d7eb5b1a72aa
+hf download meta-models/Muse-Glimmer-1.5-30B-assistant --revision f8417c127ef82fd30337acd210ea2a89c9f9f65c
 
 # Check token in container
 docker compose exec agent env | grep HF_HUB_TOKEN
@@ -162,7 +163,8 @@ Downloading... (very slow or hanging)
 export HF_ENDPOINT="https://hf-mirror.com"
 
 # Download with resume capability
-hf download Qwen/Qwen3.8-27B
+hf download meta-models/Muse-Glimmer-1.5-30B --revision 4bc2b4050e6e7ea0d989131dbe55d7eb5b1a72aa
+hf download meta-models/Muse-Glimmer-1.5-30B-assistant --revision f8417c127ef82fd30337acd210ea2a89c9f9f65c
 
 # Check network connectivity
 curl -I https://huggingface.co
@@ -171,7 +173,7 @@ curl -I https://huggingface.co
 ### GPU and Model Loading Issues
 
 These are the most common first-run failures for the default
-Qwen3.8-27B stack (dense hybrid-attention, unquantized BF16, multimodal,
+Muse Glimmer and DFlash stack (unquantized BF16, multimodal,
 `-tp 4` on 4× 24 GB cards). All require `nvidia-smi` to work on the host
 before anything else — if it doesn't, fix the driver/container-toolkit
 install first. The flag-by-flag rationale lives in the
@@ -184,20 +186,11 @@ switched back to `VnimanieAI/Qwen3.8-Flash-Next-W4A16`.
 huggingface_hub.errors.LocalEntryNotFoundError: ... HF_HUB_OFFLINE ...
 ```
 
-**Cause**: the compose services run with `HF_HUB_OFFLINE=1`, and in
-offline mode vLLM resolves the model through `refs/main` in the HF
-cache. `hf download --revision <sha>` does not write that file.
-
-**Solution**:
-
-```bash
-# Write the snapshot sha into refs/main, then restart vllm
-ls ~/.cache/huggingface/hub/models--Qwen--Qwen3.8-27B/snapshots/
-echo "<snapshot sha>" > ~/.cache/huggingface/hub/models--Qwen--Qwen3.8-27B/refs/main
-docker compose restart vllm
-
-# Or: set HF_HUB_OFFLINE=0 in .env for one boot so the hub call resolves it.
-```
+Muse uses two local snapshot paths. Check both revisions in
+[Downloading the weights](services/vllm/README.md#downloading-the-weights)
+and the mount at `/root/.cache/huggingface`. Download any missing files
+on the host, then restart vLLM. The manual Qwen rollback also needs a
+valid `refs/main` in its own cache.
 
 #### Symptom (Flash-Next rollback only): vLLM boots, captures CUDA graphs, then hangs forever
 ```
@@ -208,7 +201,7 @@ docker compose logs -f vllm
 #   queue.Full ... PleOffloadConnector._launch
 ```
 
-This does not apply to the default Qwen3.8-27B, which needs neither
+This does not apply to the default Muse setup, which needs neither
 setting and runs `torch.compile` normally.
 
 **Cause**: with Flash-Next, the vLLM v2 model runner stages PLE inputs
@@ -307,7 +300,7 @@ to itself; the helpers belong on GPU 4.
 # 4. Swap to a smaller model that fits on fewer GPUs, e.g.
 #    Qwen2.5-72B-Instruct-AWQ (2× 24 GB via -tp 2) or Qwen2.5-14B-AWQ
 #    (single 24 GB card). Drop --tool-call-parser/--reasoning-parser and
-#    the --limit-mm-per-prompt/--mm-processor-kwargs flags when the
+#    the --speculative-config/--limit-mm-per-prompt/--media-io-kwargs flags when the
 #    replacement doesn't support them.
 
 # 5. Confirm nothing else is holding VRAM:
@@ -320,11 +313,9 @@ docker compose logs -f vllm
 # ... model loading progress bars stall, no change for a long time
 ```
 
-**Cause**: the weights cache is still downloading — the first run pulls
-~56 GB of BF16 shards before loading (with `HF_HUB_OFFLINE=0`; the
-default `1` refuses and you must pre-download with `hf download`).
-Subsequent starts hit the cached copy: ~20 s of model load plus 185 s of
-engine init (~93 s of it `torch.compile`), ~5.5 minutes to healthy. On
+The offline server expects both snapshots to be present. With a populated
+cache Muse takes about five minutes to start, including profiling video,
+compiling kernels and warming up DFlash. On
 the Flash-Next rollback, a stall *after* "Capturing CUDA graphs" is a
 different problem — see the deadlock symptom above.
 
@@ -584,16 +575,11 @@ RuntimeError: Failed to load model
 # Check available GPU memory
 nvidia-smi
 
-# Reduce the context window (KV cache), not the memory budget — every
-# step below 0.90 comes out of KV. Edit compose.yaml:
-command: [
-  "--model", "Qwen/Qwen3.8-27B",
-  "--max-model-len", "131072"         # Reduced from 262144
-]
-# ...then `docker compose restart agent` so it re-reads the new limit.
+# Keep the model path and other flags. Reduce --max-model-len in compose.yaml
+# to 131072 if needed, then recreate vllm and restart the agent.
 
 # Flash-Next rollback only: check the host has >=110 GB of RAM free for
-# the offloaded PLE tables (the default Qwen3.8-27B needs no extra RAM)
+# the offloaded PLE tables (the default Muse setup needs no extra RAM)
 free -g
 
 # Check model exists
@@ -629,7 +615,7 @@ Request timeout waiting for LLM response
 # Check LLM service directly
 time curl -X POST http://localhost:8000/v1/chat/completions \
   -H "Content-Type: application/json" \
-  -d '{"model": "gpt-3.5-turbo", "messages": [{"role": "user", "content": "Hi"}]}'
+  -d '{"model": "meta-models/Muse-Glimmer-1.5-30B", "messages": [{"role": "user", "content": "Hi"}]}'
 
 # Monitor GPU utilization
 nvidia-smi -l 1
@@ -1162,11 +1148,9 @@ docker compose exec postgres psql -U havencore -d havencore -f /docker-entrypoin
 
 #### Model Recovery
 ```bash
-# Re-download models (on the host; ~56 GB)
-hf download Qwen/Qwen3.8-27B
-
-# Clear model cache and restart
-docker compose exec vllm rm -rf /root/.cache/huggingface/
+# Restore both snapshots on the host and keep other cached models intact.
+hf download meta-models/Muse-Glimmer-1.5-30B --revision 4bc2b4050e6e7ea0d989131dbe55d7eb5b1a72aa
+hf download meta-models/Muse-Glimmer-1.5-30B-assistant --revision f8417c127ef82fd30337acd210ea2a89c9f9f65c
 docker compose restart vllm
 ```
 

@@ -154,8 +154,6 @@ class VisionMCPServer:
             "temperature": temperature,
             "stream": False,
         }
-        # Same as the /api/vision chokepoint: keep reasoning models from
-        # spending the vision budget on a think block.
         template_kwargs = config.vision_chat_template_kwargs()
         if template_kwargs:
             payload["chat_template_kwargs"] = template_kwargs
@@ -169,8 +167,7 @@ class VisionMCPServer:
         if content is None or content == "":
             raise ValueError(
                 "vision model returned no content (reasoning may have exhausted "
-                "max_tokens; raise max_tokens or keep VISION_CHAT_TEMPLATE_KWARGS "
-                "enable_thinking=false)"
+                "max_tokens, try increasing the completion budget)"
             )
         return content
 

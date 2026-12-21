@@ -29,7 +29,7 @@ async def test_personalize_returns_rewritten_body_and_image_for_signal():
     )
     out = await reminder_personalize.personalize_reminder(
         client=client,
-        model_name="gpt-3.5-turbo",
+        model_name="local-test",
         title="Trash",
         body="Take the trash out",
         channel="signal",
@@ -50,7 +50,7 @@ async def test_personalize_strips_image_prompt_for_non_signal_channels():
     )
     out = await reminder_personalize.personalize_reminder(
         client=client,
-        model_name="gpt-3.5-turbo",
+        model_name="local-test",
         title="Trash",
         body="Take the trash out",
         channel="ha_push",
@@ -67,7 +67,7 @@ async def test_personalize_handles_explicit_null_image_prompt():
     client = _make_client('{"body": "Take the trash out tonight.", "image_prompt": null}')
     out = await reminder_personalize.personalize_reminder(
         client=client,
-        model_name="gpt-3.5-turbo",
+        model_name="local-test",
         title="Trash",
         body="Take the trash out",
         channel="signal",
@@ -89,7 +89,7 @@ async def test_personalize_extracts_json_from_noisy_output():
     )
     out = await reminder_personalize.personalize_reminder(
         client=client,
-        model_name="gpt-3.5-turbo",
+        model_name="local-test",
         title="Laundry",
         body="Switch laundry to dryer",
         channel="ha_push",
@@ -105,7 +105,7 @@ async def test_personalize_falls_back_on_unparseable_output():
     client = _make_client("totally not json")
     out = await reminder_personalize.personalize_reminder(
         client=client,
-        model_name="gpt-3.5-turbo",
+        model_name="local-test",
         title="Trash",
         body="Take the trash out",
         channel="signal",
@@ -122,7 +122,7 @@ async def test_personalize_falls_back_on_empty_body_in_response():
     client = _make_client('{"body": "   ", "image_prompt": null}')
     out = await reminder_personalize.personalize_reminder(
         client=client,
-        model_name="gpt-3.5-turbo",
+        model_name="local-test",
         title="Trash",
         body="Take the trash out",
         channel="signal",
@@ -141,7 +141,7 @@ async def test_personalize_falls_back_on_llm_exception():
 
     out = await reminder_personalize.personalize_reminder(
         client=client,
-        model_name="gpt-3.5-turbo",
+        model_name="local-test",
         title="Trash",
         body="Take the trash out",
         channel="signal",
@@ -163,7 +163,7 @@ async def test_personalize_falls_back_on_timeout():
 
     out = await reminder_personalize.personalize_reminder(
         client=client,
-        model_name="gpt-3.5-turbo",
+        model_name="local-test",
         title="Trash",
         body="Take the trash out",
         channel="signal",
@@ -183,7 +183,7 @@ async def test_personalize_system_prompt_mentions_channel():
     client = _make_client('{"body": "ok", "image_prompt": null}')
     await reminder_personalize.personalize_reminder(
         client=client,
-        model_name="gpt-3.5-turbo",
+        model_name="local-test",
         title="x",
         body="y",
         channel="signal",
@@ -197,7 +197,7 @@ async def test_personalize_system_prompt_mentions_channel():
     client2 = _make_client('{"body": "ok", "image_prompt": null}')
     await reminder_personalize.personalize_reminder(
         client=client2,
-        model_name="gpt-3.5-turbo",
+        model_name="local-test",
         title="x",
         body="y",
         channel="ha_push",

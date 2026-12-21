@@ -34,14 +34,20 @@ is checked out alongside this repository.
 
 ### Glimmer trial
 
-**Isolated server trial complete, 2026-12-21 UTC. Keep Qwen3.8-27B.**
+**Active, 2026-12-21 UTC.** [Muse Glimmer 1.5 30B with DFlash](services/vllm/README.md)
+runs at low effort for all local LLM tasks, including vision and Enhance.
+No automatic model changes. Qwen3.8-27B is the
+[manual rollback](services/vllm/README.md#rollback). See [deployment and
+checks](#deployment-and-hardware-evidence) below.
+
+**Earlier isolated trial, same day.**
 The [offline runner](../scripts/vllm-trial/run.py) passed 12 host tests.
 On GPUs 0–3 plain Muse filled 524,288 tokens. A concurrent voice answer
 took 19.67 s. DFlash filled 262,144 tokens and reduced median standalone
 voice latency from 1.11 to 0.83 s. Muse failed the strict schema control.
 Text mode with a JSON example passed 7/8 Enhance checks. Recheck
 [structured output support](services/vllm/glimmer-trial.md#why-enhance-failed)
-before considering a switch. See [other candidates](todo.md#llm-provider-work--follow-ups).
+before relying on schema constraints. See [other candidates](todo.md#llm-provider-work--follow-ups).
 
 The [pinned Qwen recovery](services/vllm/glimmer-trial.md#recovery)
 passed all 13 functional checks, warmup, generation and schema control.
@@ -51,8 +57,8 @@ changes, deployments, installations or device actions.
 In the separate [30-scenario comparison](services/vllm/reasoning-comparison.md)
 on the same day, Qwen scored 27/30, Muse DFlash low 29/30 and medium
 30/30 on first attempts. All three passed all eight simulated actions.
-Muse low took a median 2.92 s for actions against Qwen's 9.45 s. Consider
-an isolated voice and tool pilot. The runner passed 14 host tests.
+Muse low took a median 2.92 s for actions against Qwen's 9.45 s.
+The runner passed 14 host tests.
 All 114 runs used synthetic inputs and the five GPUs returned to idle.
 
 ### Image generation
@@ -94,6 +100,22 @@ loopback HTTPS comparison of synthetic HEVC video and AAC audio. See
 [Android checks](../../havencore-companion-app/docs/companion-roadmap.md#implementation-handoff).
 
 ### Deployment and hardware evidence
+
+- **Muse DFlash low, 2026-12-21 UTC.** Started the full Kokoro stack
+  with `agent:muse-0bdf48be6d10` for the agent and MCP host. The same
+  vLLM container stayed loaded on GPUs 0–3. Verified 15 running services,
+  ten healthy Docker checks, 11 connected MCP servers and 69 tools.
+  Verified the real Muse ID in discovery, dashboard, HTTPS chat and
+  streaming replies. Fixed and checked both direct completion routes.
+  - Verified draft acceptance, the 262,144-token window, video order,
+    repeated lettering through HTTPS and a synthetic Kokoro to Whisper
+    round trip. The first full agent chat check took 37.91 s with
+    concurrent traffic. Three later short replies took 3.16, 3.42 and
+    5.07 s. No live device actions, notification tests or Android changes.
+  - Isolated tests passed 840 agent cases with synthetic PostgreSQL
+    fixtures (live memory review excluded) and 14 host cases. The final
+    Enhance set passed 16/16, including two automatic retries. Validated
+    the Qwen override and cached weights without reloading Qwen.
 
 - **Image ratios and Enhance, 2026-12-21 UTC.** Deployed the MCP tools
   and then the agent with its dashboard using `agent:enhance-e07d360079e9`.

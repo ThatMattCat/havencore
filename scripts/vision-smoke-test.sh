@@ -3,7 +3,7 @@
 # vllm-vision service; the defaults now target the main chat vLLM on :8000
 # (the chat model is multimodal and serves vision by default). It still
 # works against the shelved vllm-vision service — override VISION_BASE to
-# http://localhost:8001 and VISION_MODEL to gpt-4-vision (and GPU_INDEX=4).
+# http://localhost:8001 and VISION_MODEL to cyankiwi/Qwen3-VL-8B-Instruct-AWQ-4bit (and GPU_INDEX=4).
 #
 # Runs the six acceptance criteria from docs/services/vllm-vision/README.md
 # and exits non-zero if any of (steady-state VRAM, latency budget, sustained
@@ -12,13 +12,13 @@
 #
 # Usage:
 #   scripts/vision-smoke-test.sh                          # uses default fixtures + http://localhost:8000 (chat vLLM)
-#   VISION_BASE=http://localhost:8001 VISION_MODEL=gpt-4-vision GPU_INDEX=4 scripts/vision-smoke-test.sh   # shelved vllm-vision
+#   VISION_BASE=http://localhost:8001 VISION_MODEL=cyankiwi/Qwen3-VL-8B-Instruct-AWQ-4bit GPU_INDEX=4 scripts/vision-smoke-test.sh   # shelved vllm-vision
 #   IMAGE=/path/to/test.jpg VIDEO=/path/to/clip.mp4 scripts/vision-smoke-test.sh
 #
 # Env vars:
 #   VISION_BASE   default http://localhost:8000 (chat vLLM; http://localhost:8001 for vllm-vision)
-#   VISION_MODEL  default gpt-3.5-turbo (must match VISION_SERVED_NAME; gpt-4-vision for vllm-vision)
-#   GPU_INDEX     default 4 (the VRAM criterion samples one card — use 0-3 when testing the chat vLLM)
+#   VISION_MODEL  default meta-models/Muse-Glimmer-1.5-30B (must match VISION_SERVED_NAME; cyankiwi/Qwen3-VL-8B-Instruct-AWQ-4bit for vllm-vision)
+#   GPU_INDEX     default 0 (use 4 for the dedicated vision service)
 #   IMAGE         path to a ~1MP test image (default: scripts/vision-smoke-test-fixtures/test.jpg)
 #   VIDEO         optional path to a 5-second clip
 #   N_QUERIES     sustained-load query count, default 50
@@ -26,8 +26,8 @@
 set -euo pipefail
 
 VISION_BASE="${VISION_BASE:-http://localhost:8000}"
-VISION_MODEL="${VISION_MODEL:-gpt-3.5-turbo}"
-GPU_INDEX="${GPU_INDEX:-4}"
+VISION_MODEL="${VISION_MODEL:-meta-models/Muse-Glimmer-1.5-30B}"
+GPU_INDEX="${GPU_INDEX:-0}"
 IMAGE="${IMAGE:-$(dirname "$0")/vision-smoke-test-fixtures/test.jpg}"
 VIDEO="${VIDEO:-}"
 N_QUERIES="${N_QUERIES:-50}"

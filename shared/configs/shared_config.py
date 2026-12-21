@@ -16,22 +16,20 @@ LLM_API_BASE = os.getenv('LLM_API_BASE', 'http://10.0.0.1:8000/v1')
 # Model id the agent uses when LLM_API_BASE never answers /v1/models during
 # startup (e.g. vLLM still loading after a host reboot). Should match vLLM's
 # --served-model-name so chat works as soon as the backend comes up.
-LLM_MODEL_FALLBACK = os.getenv('LLM_MODEL_FALLBACK', 'gpt-3.5-turbo')
+LLM_MODEL_FALLBACK = os.getenv('LLM_MODEL_FALLBACK', 'meta-models/Muse-Glimmer-1.5-30B')
 
 # Vision defaults to the chat vLLM (the chat model is multimodal);
-# point these at :8001 / gpt-4-vision to use the shelved vllm-vision service.
+# point these at :8001 / the dedicated model ID to use the shelved vllm-vision service.
 VISION_API_BASE = os.getenv('VISION_API_BASE', 'http://10.0.0.1:8000/v1')
 VISION_API_KEY = os.getenv('VISION_API_KEY', '1234')
-VISION_SERVED_NAME = os.getenv('VISION_SERVED_NAME', 'gpt-3.5-turbo')
-# Raw JSON forwarded as `chat_template_kwargs` on vision chat-completions.
-# The chat model is a reasoning model and would otherwise spend the small
-# vision max_tokens budget on its think block; set to an empty string to omit the
-# field for backends that reject it.
-VISION_CHAT_TEMPLATE_KWARGS = os.getenv('VISION_CHAT_TEMPLATE_KWARGS', '{"enable_thinking": false}')
+VISION_SERVED_NAME = os.getenv('VISION_SERVED_NAME', LLM_MODEL_FALLBACK)
+# Empty by default so every vision request inherits the same low effort
+# as chat. Set a JSON object only for a backend that needs an override.
+VISION_CHAT_TEMPLATE_KWARGS = os.getenv("VISION_CHAT_TEMPLATE_KWARGS", "")
 
 # Agent LLM provider — runtime-togglable via the System page; env is just the seed.
 LLM_PROVIDER = os.getenv('LLM_PROVIDER', 'vllm')
-# Per-call completion budget for chat turns. Reasoning models (Qwen3.8 with
+# Per-call completion budget for chat turns. Reasoning models (Muse with
 # --reasoning-parser) spend their think block from this same budget before any
 # visible answer, so it must be well above the length of the answer alone —
 # 1024 let a meaty question exhaust the budget mid-think, yielding a response

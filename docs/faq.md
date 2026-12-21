@@ -52,8 +52,8 @@ HavenCore is a self-hosted AI smart home assistant that provides:
 **Minimum Requirements**:
 - **CPU**: Modern multi-core processor (Intel i5/AMD Ryzen 5 or better)
 - **RAM**: 32GB (64GB recommended); the default chat model has no special host RAM requirement
-- **Storage**: 150GB free space for container images and Docker volumes, plus the model weights (the default chat model alone is ~56GB on disk)
-- **GPU**: NVIDIA GPU(s) with enough VRAM for the default Qwen3.8-27B model (unquantized BF16, ~13GB of weights per card plus KV cache, sharded `-tp 4` across 4× 24GB cards that it needs **to itself**), plus a fifth card shared by STT, TTS, embeddings, face-recognition and ComfyUI (vision rides on the multimodal chat model, so no second LLM card is needed)
+- **Storage**: 150GB free space for container images and Docker volumes, plus the model weights (Muse and its assistant occupy about 61 GiB)
+- **GPU**: NVIDIA GPU(s) with enough VRAM for the default Muse Glimmer 1.5 30B with DFlash model (unquantized BF16, 16.5 GiB of weights per card plus KV cache, sharded `-tp 4` across 4× 24GB cards that it needs **to itself**), plus a fifth card shared by STT, TTS, embeddings, face-recognition and ComfyUI (vision rides on the multimodal chat model, so no second LLM card is needed)
 - **Network**: Reliable internet for initial setup and external services
 
 **Recommended Setups**:
@@ -227,7 +227,7 @@ HavenCore understands natural language commands for:
 curl -X POST http://localhost/v1/chat/completions \
   -H "Authorization: Bearer your_api_key" \
   -H "Content-Type: application/json" \
-  -d '{"model": "gpt-3.5-turbo", "messages": [{"role": "user", "content": "Turn on the lights"}]}'
+  -d '{"model": "meta-models/Muse-Glimmer-1.5-30B", "messages": [{"role": "user", "content": "Turn on the lights"}]}'
 ```
 
 **Mobile Apps** (using the API):
@@ -460,7 +460,7 @@ client = openai.OpenAI(
 )
 
 response = client.chat.completions.create(
-    model="gpt-3.5-turbo",
+    model="meta-models/Muse-Glimmer-1.5-30B",
     messages=[{"role": "user", "content": "Turn on the lights"}]
 )
 ```

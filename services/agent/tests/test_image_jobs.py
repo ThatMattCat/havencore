@@ -280,15 +280,60 @@ async def test_enhance_local_preview_only(client, local_model, generate_graph):
     assert post.call_args.kwargs["allow_redirects"] is False
     body = post.call_args.kwargs["json"]
     assert body["model"] == "local-test" and "tools" not in body
+    assert "chat_template_kwargs" not in body and "response_format" not in body
+    example = next(line for line in body["messages"][0]["content"].splitlines() if line.startswith("{"))
+    assert '"OPEN"' in json.loads(example)["prompt"]
     assert [m["role"] for m in body["messages"]] == ["system", "user"]
-    assert json.loads(body["messages"][1]["content"]) == brief
+    assert json.loads(body["messages"][1]["content"]) == {
+        "prompt": 'Poster "夜  7!" and "A&B" twice "A&B"', "aspect_ratio": "9:16",
+    }
     generate_graph.assert_not_awaited()
+
+
+@pytest.mark.parametrize("first", [
+    {"finish_reason": "length"},
+    {"finish_reason": "stop", "message": {"content": "unwrapped private answer"}},
+    {"finish_reason": "stop", "message": {"content": '{"prompt":"Missing lettering"}'}},
+    {"finish_reason": "stop", "message": {"content": None}},
+])
+async def test_enhance_retries_only_the_preview(client, local_model, generate_graph, first):
+    post, response = local_model
+    brief = {"prompt": 'Kite with "UP" and "UP"', "aspect_ratio": "4:3"}
+    valid = {"prompt": 'Watercolor of a kite with "UP" and "UP" on flags.'}
+    response.json.side_effect = [
+        {"choices": [first]},
+        {"choices": [{"finish_reason": "stop", "message": {"content": json.dumps(valid)}}]},
+    ]
+    result = await client.post(ENHANCE, json=brief)
+    assert result.status_code == 200 and result.json() == valid
+    assert post.call_count == 2
+    original, retry = [c.kwargs["json"] for c in post.call_args_list]
+    assert retry["messages"][0]["content"] == original["messages"][0]["content"] + image_enhance._RETRY
+    for body in (original, retry):
+        assert body["model"] == "local-test" and "tools" not in body
+        assert "chat_template_kwargs" not in body and "response_format" not in body
+        assert [m["role"] for m in body["messages"]] == ["system", "user"]
+        assert json.loads(body["messages"][1]["content"]) == brief
+    generate_graph.assert_not_awaited()
+
+
+async def test_enhance_server_error_is_not_retried(client, local_model):
+    post, response = local_model
+    response.status = 503
+    assert (await client.post(ENHANCE, json={"prompt": "day"})).status_code == 502
+    post.assert_called_once()
 
 
 def test_quotes_preserve_apostrophes():
     assert image_enhance._quotes("A fox's sign: 'Winter's Rest', ‘Pine’s’, 「夜」") == [
         "Winter's Rest", "Pine’s", "夜",
     ]
+
+
+def test_enhance_normalizes_only_delimiters():
+    text = "A fox's sign: 'Winter's Rest', «Au revoir!», 「夜  7!」"
+    assert image_enhance._straight_quotes(text) == 'A fox\'s sign: "Winter\'s Rest", "Au revoir!", "夜  7!"'
+    assert image_enhance._quotes(image_enhance._straight_quotes(text)) == image_enhance._quotes(text)
 
 
 async def test_enhance_defaults_to_square_and_advertises_support(client, local_model):
@@ -309,12 +354,13 @@ async def test_enhance_defaults_to_square_and_advertises_support(client, local_m
     "   ", "x" * 4001, None,
 ])
 async def test_enhance_rejects_invalid_or_changed_text(client, local_model, bad):
-    _, response = local_model
+    post, response = local_model
     response.json.return_value = {"choices": [{
         "finish_reason": "stop", "message": {"content": json.dumps({"prompt": bad})},
     }]}
     reply = await client.post(ENHANCE, json={"prompt": 'Sign "夜  7!"'})
     assert reply.status_code == 502 and "夜" not in reply.text
+    assert post.call_count == 2
 
 
 async def test_enhance_errors_and_local_only(client, local_model, monkeypatch):
@@ -327,8 +373,10 @@ async def test_enhance_errors_and_local_only(client, local_model, monkeypatch):
         response.json.return_value = payload
         result = await client.post(ENHANCE, json={"prompt": "private"})
         assert result.status_code == 502 and "private" not in result.text
+    post.reset_mock()
     response.json.side_effect = asyncio.TimeoutError("private")
     assert (await client.post(ENHANCE, json={"prompt": "day"})).status_code == 502
+    post.assert_called_once()
     post.reset_mock()
     monkeypatch.setattr(image_enhance.config, "LLM_API_BASE", "https://external.invalid/v1")
     assert (await client.post(ENHANCE, json={"prompt": "day"})).status_code == 503

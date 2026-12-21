@@ -25,7 +25,7 @@ from selene_agent.utils import config
 from selene_agent.utils.mcp_client_manager import ToolSource, UnifiedTool
 from starlette.datastructures import Headers, UploadFile
 
-MODEL = "gpt-3.5-turbo"
+MODEL = config.VISION_SERVED_NAME
 BASE = "http://127.0.0.1:8000/v1"
 SYSTEM = (
     f"{config.SYSTEM_PROMPT}\n{config.SYSTEM_PROMPT_OPERATING_ADDENDUM}\n"
@@ -380,7 +380,7 @@ async def main():
     async with AsyncOpenAI(base_url=BASE, api_key="dummy", max_retries=0, timeout=90) as client:
         provider = VLLMProvider.from_client(client=client, model=MODEL)
         models = (await client.models.list()).data
-        require([m.id for m in models] == [MODEL], "wrong alias")
+        require([m.id for m in models] == [MODEL], "wrong model ID")
         context = await provider.get_max_model_len()
         require(context and (sys.argv[1] == "auto" or context == int(sys.argv[1])), "wrong context")
         print(f"context={context} tools={len(TOOLS)}")

@@ -1,0 +1,29 @@
+# Manual rollback only. Merge with compose.yaml to replace the one local
+# backend. See docs/services/vllm/README.md for restart and cache checks.
+x-qwen-client: &qwen-client
+  LLM_MODEL_FALLBACK: Qwen/Qwen3.8-27B
+  VISION_SERVED_NAME: Qwen/Qwen3.8-27B
+  VISION_CHAT_TEMPLATE_KWARGS: '{"enable_thinking":false}'
+
+services:
+  agent:
+    environment: *qwen-client
+  mcp-tools:
+    environment: *qwen-client
+  vllm:
+    image: vllm/vllm-openai@sha256:3879c346b0866fe8e1894243bb4fcdfc38f8dfcdb8a710a3b1d456ce4e799999
+    command: >
+      --model Qwen/Qwen3.8-27B
+      --served-model-name Qwen/Qwen3.8-27B
+      --tensor-parallel-size 4
+      --max-model-len 262144
+      --max-num-seqs 4
+      --limit-mm-per-prompt '{"image": 2, "video": 1}'
+      --mm-processor-kwargs '{"size": {"longest_edge": 2097152, "shortest_edge": 65536}}'
+      --gpu-memory-utilization 0.90
+      --default-chat-template-kwargs '{"reasoning_effort": "medium"}'
+      --tool-call-parser qwen3_coder
+      --reasoning-parser qwen3
+      --enable-auto-tool-choice
+      --host 0.0.0.0
+      --port 8000

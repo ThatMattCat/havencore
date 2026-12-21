@@ -120,7 +120,7 @@ below. The optional `vllm-vision` service (off by default — see
 in `compose.yaml` (`CUDA_VISIBLE_DEVICES=4`).
 
 The `.env.example` defaults are single-GPU-friendly, but the default chat
-model (Qwen3.8-27B) needs GPUs 0-3 **to itself**: vLLM claims 90% of
+model (Muse Glimmer with DFlash) needs GPUs 0-3 **to itself**: vLLM claims 90% of
 each card, and any helper holding VRAM on those cards comes straight out
 of its KV cache (or stops it starting at all). On the reference 5-GPU
 host every one of these vars — `STT_DEVICE`, `EMBEDDINGS_GPU`,
@@ -444,7 +444,7 @@ EMBEDDING_DIM=1024   # Match the model: bge-large-en-v1.5 = 1024, MiniLM-L6 = 38
 
 ```bash
 # Per-turn completion budget for chat turns (max_tokens on each LLM call).
-# Reasoning models (Qwen3.8 via --reasoning-parser) spend their <think>
+# Reasoning models such as Muse spend their reasoning
 # block from this same budget before any visible answer, so keep it well
 # above the length of the answer alone — the old hardcoded 1024 let a meaty
 # question exhaust the budget mid-think and yield no content at all.
@@ -776,55 +776,18 @@ Per-server reference docs live under
 ### LLM Backend Configuration
 
 #### vLLM Configuration (Default)
-Defined in `compose.yaml` (Qwen3.8-27B, a dense hybrid-attention
-reasoning model — multimodal, run unquantized in BF16 as
-`Qwen/Qwen3.8-27B`, served under the OpenAI-compat name `gpt-3.5-turbo`
-for client convenience):
 
-```yaml
-environment:
-  - HF_HUB_OFFLINE=${HF_HUB_OFFLINE:-1}   # resolve the model from the local HF cache only
-  - CUDA_VISIBLE_DEVICES=0,1,2,3          # GPUs 0-3 are dedicated to this service
-command: >
-  --model Qwen/Qwen3.8-27B
-  --served-model-name gpt-3.5-turbo
-  --tensor-parallel-size 4
-  --max-model-len 262144
-  --max-num-seqs 4
-  --limit-mm-per-prompt '{"image": 2, "video": 1}'
-  --mm-processor-kwargs '{"size": {"longest_edge": 2097152, "shortest_edge": 65536}}'
-  --gpu-memory-utilization 0.90
-  --default-chat-template-kwargs '{"reasoning_effort": "medium"}'
-  --tool-call-parser qwen3_coder
-  --reasoning-parser qwen3
-  --enable-auto-tool-choice
-```
+[Compose](../compose.yaml) runs `meta-models/Muse-Glimmer-1.5-30B` in
+BF16 with a DFlash assistant on GPUs 0–3. Both checkpoints stay loaded.
+The server uses low reasoning effort, four sequence slots, a 262,144-token
+limit and `muse_glimmer` for both parsers. See [vLLM setup](services/vllm/README.md)
+for the pinned downloads, GPU budget and manual Qwen rollback.
 
-The model needs GPUs 0-3 free of every other service (see
-[GPU Settings](#gpu-settings)); it has no special host RAM requirement.
-The agent caches `max_model_len` from `/v1/models` once per process, so
-after changing `--max-model-len` run `docker compose restart agent` or
-the context-limit threshold keeps the old value.
-
-`--reasoning-parser qwen3` splits the model's `<think>…</think>`
-chain-of-thought into a separate reasoning field on the response,
-keeping `message.content` clean for voice satellites. The agent surfaces
-the CoT as a `REASONING` event on `/ws/chat` (dashboard-only on the
-wire) and also normalizes it onto the assistant message as
-`reasoning_content` so the chat template can render `<think>…</think>`
-for in-progress agentic tool-call iterations — see
-[Agent → WebSocket event schema](api-reference.md#websockets) and
-[vLLM service docs](services/vllm/README.md) for the lifecycle, the
-flag-by-flag rationale, model sizing notes, and the Qwen3.8-Flash-Next /
-GLM-4.5-Air rollback pairings.
-
-**Key Parameters**:
-- `--model`: HuggingFace model path
-- `--served-model-name`: Name clients use in `model`; lets an OpenAI SDK
-  that hardcodes `gpt-3.5-turbo` talk to this backend.
-- `--gpu-memory-utilization`: GPU memory usage (0.0-1.0)
-- `--max-model-len`: Maximum sequence length
-- `--dtype`: Data type (auto, float16, bfloat16)
+The agent detects the served ID through `/v1/models`. Set
+`LLM_MODEL_FALLBACK="meta-models/Muse-Glimmer-1.5-30B"` for startup when
+the server takes longer than 15 minutes. The fallback supplies an ID only.
+It never loads another model. The agent caches the context limit, so
+restart it after changing `--max-model-len`.
 
 #### LlamaCPP Configuration (Alternative)
 Commented out in `compose.yaml`. Uncomment the `llamacpp` service block to
@@ -857,38 +820,29 @@ are logged at INFO: `[anthropic] cache read=N create=N input=N output=N`.
 
 ### Vision Backend Configuration
 
-Vision is served by the **chat vLLM itself**: the default model
-`Qwen/Qwen3.8-27B` is multimodal (a 27-layer ViT handling image and
-video input, and the `vllm` service passes
-`--limit-mm-per-prompt '{"image": 2, "video": 1}'` plus an
-`--mm-processor-kwargs` size cap so each image costs ~2k tokens at most).
-The agent reaches it via env vars mirroring the `LLM_API_BASE` /
-`LLM_API_KEY` pattern:
+Muse handles up to two images and one video with 32 sampled frames.
+Set the same model ID for the agent and the MCP tool host.
 
 ```bash
-VISION_API_BASE="http://10.0.0.1:8000/v1"   # Same endpoint as LLM_API_BASE (host-scoped, NOT the compose-internal vllm:8000).
-VISION_API_KEY="1234"                       # Bearer token; vLLM currently doesn't enforce, but the SDK requires a value.
-VISION_SERVED_NAME="gpt-3.5-turbo"          # Must match the chat vLLM's --served-model-name; sent in every request body.
-#VISION_CHAT_TEMPLATE_KWARGS='{"enable_thinking": false}'  # Default. Raw JSON forwarded as chat_template_kwargs on every vision call.
+VISION_API_BASE="http://10.0.0.1:8000/v1"
+VISION_API_KEY="1234"
+VISION_SERVED_NAME="meta-models/Muse-Glimmer-1.5-30B"
+VISION_CHAT_TEMPLATE_KWARGS=""
 ```
 
-`VISION_CHAT_TEMPLATE_KWARGS` exists because the chat model is a
-reasoning model: without `enable_thinking=false` it spends the small vision
-`max_tokens` budget on its think block and returns empty content (both
-vision paths now surface that as an explicit "returned no content"
-error rather than a blank answer). Set it to an empty string to omit the
-field for a backend that rejects `chat_template_kwargs`; invalid JSON
-logs a warning and omits the field. The parser lives in
-`selene_agent.utils.config.vision_chat_template_kwargs()`.
+Empty template settings inherit low effort. The optional override takes a
+JSON object. Invalid JSON produces a warning and the agent omits the field.
+Reasoning and visible output share the completion budget. Both vision paths
+report an error if the response has no content.
 
 `VISION_API_BASE` must be reachable **from inside the agent container** —
 typically the same host LAN IP `LLM_API_BASE` uses. A hostname that only
 resolves outside the docker network will fail with `Cannot connect to
 host` even though DNS resolves. After changing the value, recreate the
-agent so the env is picked up:
+agent and MCP tool host to pick up the new values.
 
 ```bash
-docker compose up -d --force-recreate --no-deps agent
+docker compose up -d --force-recreate --no-deps mcp-tools agent
 ```
 
 Used by `POST /api/vision/ask` (multipart — accepts both image AND
@@ -910,7 +864,7 @@ To re-enable it:
 ```bash
 COMPOSE_PROFILES="kokoro,vllm-vision"       # add the profile beside the TTS engine's
 VISION_API_BASE="http://10.0.0.1:8001/v1"   # its host port
-VISION_SERVED_NAME="gpt-4-vision"           # its --served-model-name
+VISION_SERVED_NAME="QuantTrio/Qwen3-VL-32B-Instruct-AWQ"  # Match VISION_MODEL
 ```
 
 then `docker compose down && docker compose up -d`. Its service-side
@@ -1119,12 +1073,9 @@ docker compose exec agent curl https://api.weatherapi.com
 
 #### Model Download Failures
 ```bash
-# Check HuggingFace token
-echo $HF_HUB_TOKEN
-
-# Pre-download models (~56 GB; see the vLLM service doc for the
-# HF_HUB_OFFLINE refs/main gotcha)
-hf download Qwen/Qwen3.8-27B
+# Pre-download both snapshots for offline inference.
+hf download meta-models/Muse-Glimmer-1.5-30B --revision 4bc2b4050e6e7ea0d989131dbe55d7eb5b1a72aa
+hf download meta-models/Muse-Glimmer-1.5-30B-assistant --revision f8417c127ef82fd30337acd210ea2a89c9f9f65c
 
 # Check disk space
 df -h

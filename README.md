@@ -21,13 +21,13 @@ Voice in, voice out. Your own LLM. Your own tools. Local inference, with integra
 
 ## What this is
 
-**HavenCore** is a production-grade personal AI assistant I built to run on my own hardware. The default models run locally. Optional providers and tools such as web search and Signal can send data outside the home. It hears you through a wake-word device, transcribes with Whisper, reasons with a local LLM (Qwen3.8-27B on vLLM), calls tools over MCP (Home Assistant, Plex, web search, image gen, etc.), speaks back with Kokoro TTS, and runs proactively on its own schedule when you're not looking.
+**HavenCore** is a production-grade personal AI assistant I built to run on my own hardware. The default models run locally. Optional providers and tools such as web search and Signal can send data outside the home. It hears you through a wake-word device, transcribes with Whisper, reasons with a local LLM (Muse Glimmer 1.5 30B with DFlash on vLLM), calls tools over MCP (Home Assistant, Plex, web search, image gen, etc.), speaks back with Kokoro TTS, and runs proactively on its own schedule when you're not looking.
 
 Docker Compose runs the server. Use the web dashboard, the Android app or a voice satellite to reach Selene.
 
 > The assistant's name is **Selene**. She lives on five RTX 3090s in my shed.
 
-> **Hardware you'll need:** Linux host, recent NVIDIA driver + container toolkit, Docker Compose v2, and GPU VRAM for your chosen LLM. The default Qwen3.8-27B stack wants **4× 24 GB cards to itself** (unquantized BF16, `-tp 4`, ~22 GB in use per card) plus a fifth card for the helper services; fewer/smaller GPUs work if you swap in a smaller model (e.g. Qwen2.5-72B-AWQ on 2× 24 GB, or Qwen2.5-14B on a single card). Plan on ~150 GB of disk for images and volumes, plus ~56 GB for the chat model weights.
+> **Hardware you'll need:** Linux host, recent NVIDIA driver + container toolkit, Docker Compose v2, and GPU VRAM for your chosen LLM. The default Muse Glimmer 1.5 30B with DFlash stack wants **4× 24 GB cards to itself** (unquantized BF16, `-tp 4`, ~22 GB in use per card) plus a fifth card for the helper services; fewer/smaller GPUs work if you swap in a smaller model (e.g. Qwen2.5-72B-AWQ on 2× 24 GB, or Qwen2.5-14B on a single card). Plan on ~150 GB of disk for images and volumes, plus 61 GiB for the chat and draft weights.
 
 ---
 
@@ -197,10 +197,10 @@ Wake-word + mic + speaker runs on an ESP32-S3-BOX-3 and talks to HavenCore over 
 <td>
 
 **AI / ML**
-- vLLM (Qwen3.8-27B, unquantized BF16, 4× tensor-parallel, 262k context)
+- vLLM (Muse Glimmer 1.5 30B with DFlash, unquantized BF16, 4× tensor-parallel, 262k context)
 - Faster-Whisper (STT)
 - Kokoro TTS
-- Vision via the same Qwen3.8-27B model (multimodal; the optional Qwen3-VL `vllm-vision` service is shelved behind a compose profile)
+- Vision via the same Muse Glimmer 1.5 30B with DFlash model (multimodal; the optional Qwen3-VL `vllm-vision` service is shelved behind a compose profile)
 - ComfyUI (image gen)
 - BGE-large embeddings (TEI)
 - Qdrant (vectors)
@@ -283,12 +283,14 @@ Use a Linux host with NVIDIA GPUs, the container toolkit and Docker Compose v2. 
 git clone https://github.com/ThatMattCat/havencore.git
 cd havencore
 cp .env.example .env     # configure host, HA, model and MCP credentials
+hf download meta-models/Muse-Glimmer-1.5-30B --revision 4bc2b4050e6e7ea0d989131dbe55d7eb5b1a72aa
+hf download meta-models/Muse-Glimmer-1.5-30B-assistant --revision f8417c127ef82fd30337acd210ea2a89c9f9f65c
 docker compose up -d     # first build: 60–90 min
-                         # chat model cold start: ~5.5 min (Qwen3.8-27B, ~56 GB of weights)
+                         # chat model cold start: about five minutes
 open http://localhost    # SvelteKit dashboard
 ```
 
-Full walkthrough, hardware requirements (TL;DR: one 24 GB GPU works with a smaller model; the default Qwen3.8-27B wants 4× 24 GB cards to itself), NVIDIA driver pinning, and troubleshooting: [**docs/getting-started.md**](docs/getting-started.md).
+Full walkthrough, hardware requirements (TL;DR: one 24 GB GPU works with a smaller model; the default Muse Glimmer 1.5 30B with DFlash wants 4× 24 GB cards to itself), NVIDIA driver pinning, and troubleshooting: [**docs/getting-started.md**](docs/getting-started.md).
 
 ### Things worth knowing
 - **Agent changes** require a fresh process. Use `docker compose up -d --build agent mcp-tools` for image or dependency changes. The production dashboard is baked into the agent image.

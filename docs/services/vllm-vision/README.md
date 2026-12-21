@@ -1,8 +1,10 @@
 # vLLM Vision Backend
 
-> **Status: shelved, not deleted.** As of 2026-09-26 the agent's vision pipeline (`/api/vision/*`, `query_multimodal_api`, `mcp_vision_tools`, the autonomy scene-description gather) runs on the main [`vllm`](../vllm/README.md) service — the `Qwen/Qwen3.8-27B` chat model is multimodal (27-layer ViT, image and video input), verified live with an `image_url` chat completion. This service is therefore gated behind the compose profile `vllm-vision` and does not start by default, which returns ~10.5 GiB on GPU 4 to STT/TTS/embeddings/face-recognition/ComfyUI. See [Configuration → Vision Backend](../../configuration.md#vision-backend-configuration) for the default (chat-model) wiring, including `VISION_CHAT_TEMPLATE_KWARGS`.
-
-Second vLLM instance, dedicated to a vision-language model. When enabled it is pinned to the 5th RTX 3090 (`CUDA_VISIBLE_DEVICES=4`), which it shares with every non-LLM GPU service (STT, TTS, embeddings, face-recognition, ComfyUI) — GPUs 0-3 are dedicated to the main `vllm` service. Exposes an OpenAI-compatible API on host port 8001 under its own served-model-name (`gpt-4-vision`).
+> **Optional service, disabled by default.** [Muse with DFlash](../vllm/README.md)
+> handles images and video on the main server. The `vllm-vision` profile
+> uses GPU 4 alongside speech, embeddings, face recognition and ComfyUI.
+> Check [memory use](../../havencore-project.md#image-generation) before enabling it.
+> The separate server listens on port 8001 and advertises its `VISION_MODEL` ID.
 
 ## When to re-enable it
 
@@ -12,10 +14,10 @@ Image tokens on the chat model come out of the same KV cache the agent's convers
 # .env
 COMPOSE_PROFILES="kokoro,vllm-vision"       # add the profile beside the active TTS engine's
 VISION_API_BASE="http://10.0.0.1:8001/v1"   # this service's host port (LLM_API_BASE stays on :8000)
-VISION_SERVED_NAME="gpt-4-vision"           # this service's --served-model-name
+VISION_SERVED_NAME="QuantTrio/Qwen3-VL-32B-Instruct-AWQ"  # Match VISION_MODEL
 ```
 
-then `docker compose down && docker compose up -d`. The `VISION_MODEL` / `VISION_MAX_MODEL_LEN` / `VISION_MAX_NUM_SEQS` / `VISION_GPU_MEM_UTIL` lines in `.env` only take effect while the profile is active. `VISION_CHAT_TEMPLATE_KWARGS` is still forwarded on every call; set it to an empty string if the chosen Qwen3-VL build rejects `chat_template_kwargs`. To go back, remove the profile and point `VISION_API_BASE` / `VISION_SERVED_NAME` at `:8000` / `gpt-3.5-turbo` again.
+then `docker compose down && docker compose up -d`. The `VISION_MODEL` / `VISION_MAX_MODEL_LEN` / `VISION_MAX_NUM_SEQS` / `VISION_GPU_MEM_UTIL` lines in `.env` only take effect while the profile is active. Leave `VISION_CHAT_TEMPLATE_KWARGS` empty to omit it. To go back, remove the profile and point `VISION_API_BASE` / `VISION_SERVED_NAME` at `:8000` / `meta-models/Muse-Glimmer-1.5-30B` again.
 
 ## Purpose
 
@@ -46,7 +48,7 @@ vllm-vision:
     - "8001:8000"
   command: >
     --model ${VISION_MODEL:-QuantTrio/Qwen3-VL-32B-Instruct-AWQ}
-    --served-model-name ${VISION_SERVED_NAME:-gpt-4-vision}
+    --served-model-name ${VISION_MODEL:-QuantTrio/Qwen3-VL-32B-Instruct-AWQ}
     --max-model-len ${VISION_MAX_MODEL_LEN:-16384}
     --max-num-seqs ${VISION_MAX_NUM_SEQS:-2}
     --gpu-memory-utilization ${VISION_GPU_MEM_UTIL:-0.92}
@@ -55,7 +57,7 @@ vllm-vision:
     --trust-remote-code
 ```
 
-The image digest is vLLM 0.19.0 — well above the 0.11.0 minimum Qwen3-VL requires, and known-good on NVIDIA driver 580.x. (The main `vllm` service runs a dedicated Qwen3.8 build of vLLM; this service did not need to follow.)
+The image digest is vLLM 0.19.0 — well above the 0.11.0 minimum Qwen3-VL requires, and known-good on NVIDIA driver 580.x.
 
 The `compose.yaml` defaults above are the Tier 1 values. The `.env.example` overrides them for the Tier 3 config that was last active:
 
@@ -73,8 +75,8 @@ VISION_MAX_NUM_SEQS=1
 | `VISION_MODEL` | `QuantTrio/Qwen3-VL-32B-Instruct-AWQ` | HF model id (this service only). Last active: `cyankiwi/Qwen3-VL-8B-Instruct-AWQ-4bit` |
 | `VISION_API_BASE` | `http://10.0.0.1:8000/v1` (chat vLLM) | Where the agent sends vision calls (host-scoped). Set to `http://10.0.0.1:8001/v1` to use this service. |
 | `VISION_API_KEY` | `1234` | Bearer token (neither vLLM enforces one, but the SDK requires a value) |
-| `VISION_SERVED_NAME` | `gpt-3.5-turbo` (chat vLLM) | OpenAI-compat alias sent in every request body. Set to `gpt-4-vision` to use this service. |
-| `VISION_CHAT_TEMPLATE_KWARGS` | `{"enable_thinking": false}` | Raw JSON forwarded as `chat_template_kwargs` on every vision call (keeps the reasoning chat model from spending the vision `max_tokens` on its think block). Empty string omits the field. |
+| `VISION_SERVED_NAME` | `meta-models/Muse-Glimmer-1.5-30B` (chat vLLM) | Model ID in requests. Set to the same value as `VISION_MODEL` to use this service. |
+| `VISION_CHAT_TEMPLATE_KWARGS` | empty | Optional JSON object for a backend that needs template overrides. |
 | `VISION_MAX_MODEL_LEN` | `16384` | This service only. Context window. Drop to 8192 if Tier 1 OOMs. |
 | `VISION_MAX_NUM_SEQS` | `2` | This service only. Concurrent sequences. Drop to 1 if Tier 1 OOMs. Last active: `1` |
 | `VISION_GPU_MEM_UTIL` | `0.92` | This service only. vLLM reservation fraction. Push to 0.96 if borderline. Last active: `0.50`, leaving the other half of GPU 4 for the helper services. |
@@ -82,10 +84,10 @@ VISION_MAX_NUM_SEQS=1
 ## Bring-up
 
 1. Confirm GPU 4 is the 5th RTX 3090 (`nvidia-smi --query-gpu=index,name --format=csv`) and that the helper services' `*_GPU` / `STT_DEVICE` vars in `.env` point at it too — GPUs 0-3 must stay free for the main `vllm` service (see [vLLM → GPU layout](../vllm/README.md#gpu-layout-and-sizing)).
-2. Add the `VISION_*` block from `.env.example` to `.env`, add `vllm-vision` to `COMPOSE_PROFILES`, and point `VISION_API_BASE` at `:8001` / `VISION_SERVED_NAME` at `gpt-4-vision` (see [When to re-enable it](#when-to-re-enable-it)).
+2. Add the `VISION_*` block from `.env.example` to `.env`, add `vllm-vision` to `COMPOSE_PROFILES`, and point `VISION_API_BASE` at `:8001` / `VISION_SERVED_NAME` at the chosen model ID (see [When to re-enable it](#when-to-re-enable-it)).
 3. `docker compose up -d vllm-vision`.
 4. **Cold start is long** on first download — Qwen3-VL-32B weights are ~17GB (the 8B quant is 7.5 GB). The healthcheck has `start_period: 1200s` (20 min). Track it with `docker compose logs -f vllm-vision`.
-5. Once healthy, run `VISION_BASE=http://localhost:8001 VISION_MODEL=gpt-4-vision scripts/vision-smoke-test.sh` from the repo root (the script's defaults now target the chat vLLM on `:8000`). It enforces six acceptance criteria (cold-start within 1200s, steady-state VRAM ≤22.5GB, p50 ≤8s / p95 ≤15s on a ~1MP image with `max_tokens=400`, 50 sequential image queries with no errors, at least one 5-second video clip processed without OOM, and a quality sanity check on a known image). Treat its exit code as the decision gate.
+5. Once healthy, run `VISION_BASE=http://localhost:8001 VISION_MODEL=QuantTrio/Qwen3-VL-32B-Instruct-AWQ GPU_INDEX=4 scripts/vision-smoke-test.sh` from the repo root (the script's defaults now target the chat vLLM on `:8000`). It enforces six acceptance criteria (cold-start within 1200s, steady-state VRAM ≤22.5GB, p50 ≤8s / p95 ≤15s on a ~1MP image with `max_tokens=400`, 50 sequential image queries with no errors, at least one 5-second video clip processed without OOM, and a quality sanity check on a known image). Treat its exit code as the decision gate.
 
 ### If sizing fails
 

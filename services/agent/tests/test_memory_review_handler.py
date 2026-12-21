@@ -90,7 +90,7 @@ async def test_cluster_step_creates_l3_with_source_ids(qdrant_stub, monkeypatch)
     since = datetime(2026, 4, 1, tzinfo=timezone.utc)
     await memory_review._cluster_to_l3(
         qdrant_stub, stats,
-        since=since, llm_client=MagicMock(), model_name="gpt-3.5-turbo",
+        since=since, llm_client=MagicMock(), model_name="local-test",
     )
     assert stats["l3_created"] == 1
     assert stats["clusters_found"] == 1
@@ -110,7 +110,7 @@ async def test_cluster_step_skips_when_too_few_new_points(qdrant_stub, monkeypat
     await memory_review._cluster_to_l3(
         qdrant_stub, stats,
         since=datetime(2026, 4, 1, tzinfo=timezone.utc),
-        llm_client=MagicMock(), model_name="gpt-3.5-turbo",
+        llm_client=MagicMock(), model_name="local-test",
     )
     assert stats["l3_created"] == 0
     qdrant_stub.upsert.assert_not_called()
@@ -133,7 +133,7 @@ async def test_propose_l4_flags_eligible_l3(qdrant_stub, monkeypatch):
     stats = {"l4_proposed": 0, "llm_calls": 0}
     await memory_review._propose_l4(
         qdrant_stub, stats,
-        llm_client=MagicMock(), model_name="gpt-3.5-turbo",
+        llm_client=MagicMock(), model_name="local-test",
     )
     assert stats["l4_proposed"] == 1
     call = qdrant_stub.set_payload.call_args
@@ -195,7 +195,7 @@ async def test_cluster_step_absorbs_l2_sources_after_l3_verify(qdrant_stub, monk
     await memory_review._cluster_to_l3(
         qdrant_stub, stats,
         since=datetime(2026, 4, 1, tzinfo=timezone.utc),
-        llm_client=MagicMock(), model_name="gpt-3.5-turbo",
+        llm_client=MagicMock(), model_name="local-test",
     )
     assert stats["l2_absorbed"] == 6
     delete_call = qdrant_stub.delete.call_args

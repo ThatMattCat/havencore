@@ -15,6 +15,7 @@ LOG_LEVEL_OTHERS = logging.INFO
 
 LLM_API_BASE = os.getenv("LLM_API_BASE", "")
 LLM_API_KEY = os.getenv("LLM_API_KEY", "")
+LLM_MODEL_FALLBACK = os.getenv("LLM_MODEL_FALLBACK", "meta-models/Muse-Glimmer-1.5-30B")
 
 # Vision model — defaults to the chat vLLM itself (the chat model is
 # multimodal). A separate vision instance (the profile-gated vllm-vision
@@ -23,15 +24,10 @@ LLM_API_KEY = os.getenv("LLM_API_KEY", "")
 # the request body because the two instances may use different aliases.
 VISION_API_BASE = os.getenv("VISION_API_BASE", "")
 VISION_API_KEY = os.getenv("VISION_API_KEY", "")
-VISION_SERVED_NAME = os.getenv("VISION_SERVED_NAME", "gpt-3.5-turbo")
-# Raw JSON forwarded as `chat_template_kwargs` on vision chat-completions.
-# The chat model is a reasoning model and would otherwise spend the small
-# vision max_tokens budget on its think block. Empty string omits the field for
-# backends that reject it. Parsed lazily by vision_chat_template_kwargs().
-VISION_CHAT_TEMPLATE_KWARGS = os.getenv(
-    "VISION_CHAT_TEMPLATE_KWARGS", '{"enable_thinking": false}'
-)
-
+VISION_SERVED_NAME = os.getenv("VISION_SERVED_NAME", LLM_MODEL_FALLBACK)
+# Empty by default so every vision request inherits the same low effort
+# as chat. Set a JSON object only for a backend that needs an override.
+VISION_CHAT_TEMPLATE_KWARGS = os.getenv("VISION_CHAT_TEMPLATE_KWARGS", "")
 
 def vision_chat_template_kwargs() -> dict | None:
     """Parse VISION_CHAT_TEMPLATE_KWARGS into the dict to send, or None to omit.

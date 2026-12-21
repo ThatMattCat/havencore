@@ -46,10 +46,11 @@ class TrialTests(unittest.TestCase):
 
     @patch("run.sp.run")
     def test_probe_uses_only_trial_loopback_and_synthetic_inputs(self, command):
-        run.probe("trial-id", "262144", b"clip", True)
+        run.probe("trial-id", run.glimmer().model, "262144", b"clip", True)
         cmd = command.call_args.args[0]
         self.assertEqual(cmd[cmd.index("--network") + 1], "container:trial-id")
         self.assertIn("--capacity", cmd)
+        self.assertIn(f"VISION_SERVED_NAME={run.glimmer().model}", cmd)
         self.assertNotIn("--env-file", cmd)
         self.assertNotIn("--gpus", cmd)
         self.assertEqual(command.call_args.kwargs["input"], b"clip")
@@ -57,12 +58,15 @@ class TrialTests(unittest.TestCase):
         self.assertEqual([mount.split(":", 1)[1] for mount in mounts], ["/probe.py:ro", "/schemas:ro"])
 
     @patch("run.sp.check_output")
-    def test_shared_alias_does_not_hide_another_model(self, output):
+    def test_probe_requires_real_id_and_expected_checkpoint(self, output):
         server = run.glimmer()
-        output.return_value = json.dumps({"data": [{"id": "gpt-3.5-turbo", "root": "Qwen/Qwen3.8-27B"}]})
+        output.return_value = json.dumps({"data": [{"id": server.model, "root": "Qwen/Qwen3.8-27B"}]})
         with self.assertRaisesRegex(RuntimeError, "Unexpected model"):
             run.check_identity("trial-id", server)
-        output.return_value = json.dumps({"data": [{"root": server.command[0]}]})
+        output.return_value = json.dumps({"data": [{"id": "other", "root": server.command[0]}]})
+        with self.assertRaisesRegex(RuntimeError, "Unexpected model"):
+            run.check_identity("trial-id", server)
+        output.return_value = json.dumps({"data": [{"id": server.model, "root": server.command[0]}]})
         run.check_identity("trial-id", server)
 
     @patch("run.sp.check_output")
@@ -94,7 +98,7 @@ class TrialTests(unittest.TestCase):
 
     @patch("run.sp.run")
     def test_reasoning_client_cannot_reach_production(self, command):
-        run.probe("trial-id", "262144", None, False)
+        run.probe("trial-id", run.glimmer().model, "262144", None, False)
         cmd = command.call_args.args[0]
         self.assertEqual(cmd[cmd.index("--network") + 1], "container:trial-id")
         self.assertIn(f"{run.HERE}/reasoning.py:/reasoning.py:ro", cmd)
@@ -139,7 +143,7 @@ class TrialTests(unittest.TestCase):
         side_effect=[
             "trial-id\n",
             "running\n",
-            json.dumps({"data": [{"root": run.glimmer().command[0]}]}),
+            json.dumps({"data": [{"id": run.glimmer().model, "root": run.glimmer().command[0]}]}),
         ],
     )
     @patch("run.probe", side_effect=RuntimeError("probe failed"))

@@ -1,22 +1,20 @@
 # vLLM
 
-Primary LLM inference backend. OpenAI-compatible HTTP server the agent
-talks to as `gpt-3.5-turbo`.
+HavenCore runs `meta-models/Muse-Glimmer-1.5-30B` with DFlash at low
+reasoning effort. Chat, tool use, vision, autonomy and Enhance share
+one 262,144-token vLLM server on GPUs 0–3. GPU 4 stays available for
+other services. The model ID is the same for discovery and completions.
 
-| | |
+| Check | Command |
 |---|---|
-| **Port** | `8000` (HTTP, `/v1/*`) |
-| **Health** | `curl http://localhost:8000/health` |
-| **Image** | `vllm/vllm-openai` pinned to the `qwen38-cu129` special-release digest in `compose.yaml` |
-| **Model** | `Qwen/Qwen3.8-27B` by default — dense hybrid-attention, unquantized BF16, multimodal (also the vision backend), 262k context, sharded across 4× 24 GB GPUs with `-tp 4`. `--reasoning-parser qwen3` splits CoT into a separate `reasoning` field so `message.content` stays clean for voice satellites. |
+| Health | `curl -fsS http://localhost:8000/health` |
+| Model | `curl -fsS http://localhost:8000/v1/models` |
+| Draft activity | `curl -fsS http://localhost:8000/metrics \| grep spec_decode` |
 
-## Key env / config
-
-Command-line flags live in `compose.yaml` under `services.vllm.command`:
-`--model`, `--served-model-name`, `-tp` (tensor parallel),
-`--max-model-len`, `--gpu-memory-utilization`.
-
-The agent reads the endpoint from `LLM_API_BASE` in `.env`.
+[Cache both pinned snapshots](../../docs/services/vllm/README.md#downloading-the-weights)
+before starting the offline service. The image digest and arguments live
+in `compose.yaml`. The [Qwen fallback](../../docs/services/vllm/README.md#rollback)
+requires an explicit Compose override.
 
 ## More
 

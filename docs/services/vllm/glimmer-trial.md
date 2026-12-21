@@ -4,13 +4,15 @@ The [trial runner](../../../scripts/vllm-trial/run.py) starts one disposable
 vLLM server at a time on GPUs 0–3. It never changes Compose or the production
 model weights. GPU 4 stays available for helpers and Qwen-Image.
 
-**Keep Qwen3.8-27B as the default.** Muse with DFlash at 262k is the
-strongest voice candidate. It answered three short questions in a
+**Historical trial.** The subsequent [Muse rollout](README.md) uses DFlash
+low across all tasks, real model IDs and one Enhance retry. The results
+below describe the earlier configuration.
+
+Muse with DFlash at 262k was the strongest voice candidate. It answered three short questions in a
 median 0.83 s. Qwen handled vision faster and passed both original
 Enhance cases. Muse failed the [schema control](#why-enhance-failed).
-Keep the production prompt and validators until a fixed parser passes
-the control and a wider set of previews. No deployment, installation,
-device operation or notification was performed.
+No deployment, installation, device operation or notification was
+performed during this trial.
 
 For a separate comparison of general reasoning, home automation and
 simulated device actions, see [Qwen and Muse on 30 scenarios](reasoning-comparison.md).
@@ -25,7 +27,7 @@ and the Glimmer assistant weights.
 
 Glimmer ran on vLLM `0.36.0rc1.dev265+g07131eeac.cu130`. Both models
 use BF16, tensor parallelism across four GPUs, a 0.90 GPU memory budget,
-four sequence slots and the `gpt-3.5-turbo` alias. The initial comparison
+four sequence slots and a shared test ID. The initial comparison
 uses medium reasoning and Glimmer's native generation config without a drafter.
 
 The initial Glimmer load used 14.54 GiB per card. Profiling the default
@@ -85,7 +87,7 @@ vision prompts allowed explanations and the checker rejected a correct
 pair repeated in prose. Both models were scored with the clarified
 two-word format. The [Glimmer template](https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B/blob/4bc2b4050e6e7ea0d989131dbe55d7eb5b1a72aa/chat_template.jinja)
 accepts reasoning levels and ignores the `enable_thinking=false` that
-HavenCore uses for vision and Enhance.
+HavenCore used for vision and Enhance in these trials.
 
 ### Low reasoning and speculative decoding
 
@@ -93,8 +95,8 @@ The [BF16 Muse assistant](https://huggingface.co/meta-models/Muse-Glimmer-1.5-30
 drafted up to 15 tokens per step using `dflash` with
 `draft_tensor_parallel_size=4`. Muse Glimmer verified the drafts.
 Qwen3.8-27B ran separately as the baseline and recovery model. Both
-servers expose the same alias. Check the root in `/v1/models` to tell
-them apart.
+servers used a shared test ID at the time. The runner now verifies the
+actual model ID and root in `/v1/models`.
 
 | Isolated measurement | Qwen after medium Muse | Plain Muse low | DFlash low, auto | DFlash low, fixed |
 |---|---:|---:|---:|---:|
@@ -343,14 +345,13 @@ python3 scripts/vllm-trial/run.py qwen --capacity
 
 The runner reads the image digest and complete vLLM command from
 `compose.yaml` at Git revision `1473d6355b17d3a760d567b45df46c2f6b52861f`.
+It overrides the historical served name with the real Qwen ID.
 Keep this commit locally, the pinned image
 `vllm/vllm-openai@sha256:3879c346b0866fe8e1894243bb4fcdfc38f8dfcdb8a710a3b1d456ce4e799999`,
 and all 18 shards of `Qwen/Qwen3.8-27B`. Its offline `refs/main` must still
 point to `1d4bf0f2ff6012fd82039f2fa52739d0dd7c60c0`. See
 [offline resolution](README.md#downloading-the-weights).
 
-For any separately authorized future switch, retain the old service
-definition and vision settings. To revert, restore only those settings,
-recreate only vLLM, check health, alias, context and synthetic calls, then
-refresh the agent if its cached context or settings changed. Leave the
-rest of the stack untouched. The isolated runner never performs a rollout.
+For the active configuration and manual rollback, see the
+[service guide](README.md#rollback). The isolated runner never performs
+a rollout.

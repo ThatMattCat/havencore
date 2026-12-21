@@ -6,7 +6,7 @@ from typing import Optional
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 
-from selene_agent.utils import agent_state
+from selene_agent.utils import agent_state, config
 from selene_agent.utils import logger as custom_logger
 
 logger = custom_logger.get_logger('loki')
@@ -106,7 +106,7 @@ async def set_llm_provider(body: LLMProviderPayload):
     try:
         from selene_agent.selene_agent import app
         from selene_agent.providers import build_provider
-        vllm_model = getattr(app.state, "model_name", None) or "gpt-3.5-turbo"
+        vllm_model = getattr(app.state, "model_name", None) or config.LLM_MODEL_FALLBACK
         provider = build_provider(body.provider, vllm_model=vllm_model)
     except Exception as e:
         logger.error(f"failed to build provider {body.provider!r}: {e}")

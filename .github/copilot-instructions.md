@@ -74,7 +74,7 @@ push UUID or ADB connection grants no authority on the paired API.
   curl -X POST http://localhost/v1/chat/completions \
     -H "Content-Type: application/json" \
     -H "Authorization: Bearer 1234" \
-    -d '{"model": "gpt-3.5-turbo", "messages": [{"role": "user", "content": "Hello!"}]}'
+    -d '{"model": "meta-models/Muse-Glimmer-1.5-30B", "messages": [{"role": "user", "content": "Hello!"}]}'
   ```
 - **UI Validation**: Access web interfaces:
   - Agent Dashboard: http://localhost/ (SPA; chat, playgrounds, metrics)

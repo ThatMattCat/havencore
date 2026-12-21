@@ -84,7 +84,8 @@ class ChatMessage(BaseModel):
     content: str
 
 class ChatCompletionRequest(BaseModel):
-    model: str = "selene"
+    # Accept existing client IDs. The local provider decides what runs.
+    model: Optional[str] = None
     messages: List[ChatMessage]
     temperature: Optional[float] = 0
     max_tokens: Optional[int] = 1024
@@ -410,12 +411,14 @@ app.include_router(autonomy_ws_router, prefix="/ws")
 
 # --- OpenAI-compatible endpoints (kept on /v1/* for voice pipeline backward compat) ---
 
-async def _stream_sse(orchestrator: AgentOrchestrator, user_content: str, model: str):
+async def _stream_sse(orchestrator: AgentOrchestrator, user_content: str):
     """Generate SSE events in OpenAI streaming format"""
     completion_id = f"chatcmpl-{int(time.time())}"
     created = int(time.time())
 
     async for event in orchestrator.run(user_content):
+        # The provider can re-detect the served ID during this very turn.
+        model = app.state.model_name
         if event.type == EventType.DONE:
             chunk = {
                 "id": completion_id,
@@ -508,7 +511,7 @@ async def chat_completions(request: ChatCompletionRequest):
 
         if request.stream:
             return StreamingResponse(
-                _stream_sse(orchestrator, user_content, request.model),
+                _stream_sse(orchestrator, user_content),
                 media_type="text/event-stream",
             )
 
@@ -517,7 +520,7 @@ async def chat_completions(request: ChatCompletionRequest):
         return ChatCompletionResponse(
             id=f"chatcmpl-{int(time.time())}",
             created=int(time.time()),
-            model=request.model,
+            model=app.state.model_name,
             choices=[
                 ChatCompletionChoice(
                     index=0,
@@ -545,7 +548,7 @@ async def list_models():
     return {
         "object": "list",
         "data": [{
-            "id": "selene",
+            "id": app.state.model_name,
             "object": "model",
             "created": int(time.time()),
             "owned_by": "selene-agent",

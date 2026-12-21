@@ -8,10 +8,10 @@ Before starting, ensure you have:
 
 ### Hardware Requirements
 - **NVIDIA GPU(s)**: Required for AI model inference. The default vLLM
-  model (Qwen3.8-27B, dense, unquantized BF16) needs ~13 GB of
+  model (Muse Glimmer with DFlash, BF16) needs 16.5 GiB of
   VRAM per card for weights plus KV cache, sharded across 4× 24 GB
   cards via `-tp 4` — and it needs those four cards **to itself**. STT,
-  TTS, vision, embeddings, face-recognition and image-gen share a fifth
+  TTS, embeddings, face-recognition and image-gen share a fifth
   card (pin them with the `*_GPU` / `STT_DEVICE` vars) — a 5-GPU host
   is the target. Fewer-GPU configurations work if you swap in a smaller
   model (e.g. Qwen2.5-72B-AWQ on 2× 24 GB), in which case the helpers
@@ -19,8 +19,8 @@ Before starting, ensure you have:
 - **RAM**: 32-64 GB. The default chat model has no special host RAM
   requirement.
 - **Storage**: At least 150GB free space for container images and
-  Docker volumes, plus the model weights (the default chat model alone
-  is ~56GB on disk).
+  Docker volumes, plus the model weights (Muse and its assistant
+  occupy about 61 GiB on disk).
 - **CPU**: Modern multi-core processor (Intel/AMD)
 
 ### Software Requirements
@@ -96,6 +96,10 @@ TEXT_TO_IMAGE_GPU="3"       # GPU for ComfyUI
 > displays or mobile image jobs.
 
 ```bash
+# Cache both pinned snapshots before the offline server starts.
+hf download meta-models/Muse-Glimmer-1.5-30B --revision 4bc2b4050e6e7ea0d989131dbe55d7eb5b1a72aa
+hf download meta-models/Muse-Glimmer-1.5-30B-assistant --revision f8417c127ef82fd30337acd210ea2a89c9f9f65c
+
 # Validate configuration
 docker compose config --quiet
 
@@ -125,7 +129,7 @@ curl -X POST http://localhost/v1/audio/speech \
 curl -X POST http://localhost/v1/chat/completions \
   -H "Content-Type: application/json" \
   -H "Authorization: Bearer your_secret_key_here" \
-  -d '{"model": "gpt-3.5-turbo", "messages": [{"role": "user", "content": "Hello!"}]}'
+  -d '{"model": "meta-models/Muse-Glimmer-1.5-30B", "messages": [{"role": "user", "content": "Hello!"}]}'
 ```
 
 ## Web Interface Access
@@ -194,10 +198,9 @@ docker compose build --no-cache --progress=plain
 
 #### Model Download Issues
 ```bash
-# Pre-download models manually (~56 GB). If you pass --revision, also
-# write the snapshot sha to the model's refs/main in the HF cache or
-# vLLM (HF_HUB_OFFLINE=1) will crash-loop — see the vLLM service doc.
-hf download Qwen/Qwen3.8-27B
+# Restore the two pinned snapshots
+hf download meta-models/Muse-Glimmer-1.5-30B --revision 4bc2b4050e6e7ea0d989131dbe55d7eb5b1a72aa
+hf download meta-models/Muse-Glimmer-1.5-30B-assistant --revision f8417c127ef82fd30337acd210ea2a89c9f9f65c
 
 # Check network connectivity
 curl -I https://huggingface.co
