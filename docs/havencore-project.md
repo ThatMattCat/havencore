@@ -42,13 +42,14 @@ native action since HC-17. The original milestone counts below are historical.
 The coverage script checked 130 method and path references against the agent.
 Device trials remain separate.
 
-**Web UI, 2026-12-21 UTC.** The [dashboard refresh](../services/agent/frontend/README.md)
+**[Web UI deployed](#deployment-and-hardware-evidence), 2026-12-21 UTC.**
+The [dashboard refresh](../services/agent/frontend/README.md)
 adds page search, quick chat from Home, links to saved conversations,
 device filters, activity charts and confirmation before switching model
 providers. The Android inventory records the updated controls. Routes,
 action group counts and paired APIs are unchanged. The production build,
 11 synthetic Chromium tests (19 pages at five widths) and coverage check
-passed locally. No deployment, installation or hardware trial.
+passed locally.
 
 ### Glimmer trial
 
@@ -118,6 +119,18 @@ loopback HTTPS comparison of synthetic HEVC video and AAC audio. See
 [Android checks](../../havencore-companion-app/docs/companion-roadmap.md#implementation-handoff).
 
 ### Deployment and hardware evidence
+
+- **Web UI, 2026-12-21 UTC.** Recreated only the agent, first with the
+  dashboard from `a46ef90`, then with the WebP and WOFF2 media types from
+  `73f7127`. Final image `agent:web-73f7127decd6` keeps the Python
+  dependencies from `agent:muse-0bdf48be6d10` (retained for rollback).
+  All 15 services running, ten healthy Docker checks, 11 connected MCP
+  servers and 69 tools.
+  - Verified seven HTTPS routes and all 90 release files against the
+    tested build, including the artwork and font headers. Chromium at
+    1440 and 390 pixels verified the HTTPS dashboard, live status, page
+    search and device filtering with synthetic entities. No Android
+    installation, hardware trial or notification test.
 
 - **Muse DFlash low, 2026-12-21 UTC.** Started the full Kokoro stack
   with `agent:muse-0bdf48be6d10` for the agent and MCP host. The same
