@@ -635,7 +635,13 @@ _static_dir = "/srv/agent-static"
 if not os.path.isdir(_static_dir):
     _static_dir = os.path.join(os.path.dirname(__file__), "..", "frontend", "build")
 if os.path.isdir(_static_dir):
+    import mimetypes
+
     from fastapi.responses import FileResponse
+
+    # The runtime image lacks system MIME entries for these dashboard assets.
+    mimetypes.add_type("image/webp", ".webp")
+    mimetypes.add_type("font/woff2", ".woff2")
 
     # Serve static assets (JS, CSS, etc.) under /_app/
     app.mount("/_app", StaticFiles(directory=os.path.join(_static_dir, "_app")), name="frontend_assets")
