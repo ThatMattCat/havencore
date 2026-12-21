@@ -1,0 +1,221 @@
+# HavenCore cameras
+
+**Planned.** Build a local camera service in HavenCore. Run it on the
+same server as the rest of the stack, with the existing USB Coral connected
+directly to that host. HavenCore will own the whole path from video and
+sound to the activity someone sees on their phone. There is no Frigate
+dependency, second camera server or VM passthrough in this design.
+
+| Start here | Purpose |
+|---|---|
+| [Implementation queue](havencore-project.md#camera-work) | Ordered steps, ownership and progress. Use `next` for one step. |
+| [Service design](services/camera/design.md) | Components, contracts, extension points, configuration and upgrades |
+| [Verification and rollout](services/camera/verification.md) | Test scenes, hardware budget, Coral trial, quality measures and recovery |
+| [Current face service](services/face-recognition/README.md) and [camera routines](services/agent/autonomy/cameras.md) | Behavior before the changes |
+
+[Visit examples](#what-a-visit-should-feel-like) · [Phases](#delivery-sequence) ·
+[Owner controls](#what-the-owner-can-change) · [Alert examples](#rules-worth-shipping)
+
+## What a visit should feel like
+
+A person approaches from far away, looks to the side, faces the camera
+briefly and walks back out. Open one visit on the first reliable activity.
+Update it as better evidence arrives. Show the best view and the time
+range. Once a face is reliably recognized, keep the name while the same
+person remains in view. If they never turn around, report **Person seen,
+no clear face**. Leave the review inbox alone.
+
+Three questions have different answers. What happened? Who, if anyone,
+can we identify? Does someone need to hear about it now? The last question
+must still work with a hidden face, missing audio or an unavailable model.
+
+| Example | Activity and evidence | Review and notification |
+|---|---|---|
+| A distant pedestrian stays on the sidewalk | Quiet pass-by or aggregate count, depending on the zone | No face task or interruption |
+| A resident arrives with a visitor | One visit, two distinct tracks, separate best views | Only the clear unmatched face is eligible for review |
+| Two unrelated people enter close together | Preserve both tracks and the evidence for any grouping | A second arrival can alert during the first visit |
+| Someone stays by a side gate after dark | Show entry direction, time spent there and a masked scene | An enabled rule can alert promptly even without a face |
+| A vehicle stops, a person approaches and a box remains | Show a possible delivery, the before and after views, and any gaps | One alert, optional follow-up for removal or an item left outside |
+| An animal crosses the yard repeatedly | Group the encounter, optionally suggest a species | Wildlife gallery or morning digest, no face work |
+| Knocking comes from outside the image | A sound-only event with time and source | Optional knock alert, no invented visitor |
+| An impact coincides with a reversing vehicle | Show both observations together | Report coincidence. Do not claim a collision without evidence. |
+| A camera goes offline | Mark the gap, keep other cameras running | Health warning. Never summarize the gap as an empty yard. |
+
+## Why start with review
+
+The [pipeline](../services/face-recognition/app/pipeline.py) distinguishes
+an unmatched face from a burst with no usable face. The
+[history query](../services/face-recognition/app/db.py), the
+[paired query](../services/agent/selene_agent/api/visitors.py) and
+[Selene's visitor tools](../services/agent/selene_agent/modules/mcp_face_tools/face_mcp_server.py)
+lose some of that distinction. An unnamed row can even be the result of
+deleting a profile. The first change can remove unhelpful work from the
+inbox without deleting a single observation or waiting for new hardware.
+
+Other findings determine the order of work.
+
+- [Quality](../services/face-recognition/app/quality.py) lets brightness
+  and sharpness compensate for tiny crops. A synthetic 20 by 20 pixel
+  candidate scored 0.703 against a floor of 0.40. This tested the scoring
+  function in isolation. It says nothing about detector accuracy.
+- The [MQTT consumer](../services/face-recognition/app/mqtt_bridge.py)
+  serializes entire [six-image bursts](../services/face-recognition/app/ha_snapshot.py)
+  across cameras. Capture dominated processing time in a small timing
+  sample. Prioritize timely frames and independent cameras.
+- The three best faces in a burst can belong to different people.
+  Confirming or rescanning later can select a different face from the
+  saved panorama. Keep each decision attached to one subject.
+- [Rescan](../services/face-recognition/app/api/admin.py) can stop at the
+  first 200 unchanged rows. Fix traversal before relying on it for cleanup.
+
+## Delivery sequence
+
+The [shared board](havencore-project.md#camera-work) is the only checklist.
+Each row below describes a capability. Its lettered steps on the board
+can ship independently behind compatibility checks or feature switches.
+Hardware trials are separate from completing code.
+
+| Phase | Result | Demonstration |
+|---|---|---|
+| CAM-01 | Honest history and a smaller inbox | Replay old and new detections on web, phone and through Selene. No-face activity remains visible and cannot be reviewed as a stranger. |
+| CAM-02 | Measurable face quality | Explain why a crop was skipped. Compare per-camera settings on the same examples without changing matches. |
+| CAM-03 | Safe matching, review and repair | Separate people, fix pagination, correct a label without training and undo a bad reference. |
+| CAM-04 | Custom service, replay and capture | Run simulated cameras concurrently, recover pre-trigger footage and survive a broken stream. |
+| CAM-05 | Object detection, tracking and visits | Swap CPU and Coral detectors behind one interface. Follow two people independently and resolve the best high-resolution face per track. |
+| CAM-06 | Home Assistant and audio | Combine class-specific sensors, motion and optional sound, including events with no visible subject. |
+| CAM-07 | Spatial rules | Draw areas, privacy masks and directional lines. Distinguish passing, entering, stopping and lingering. |
+| CAM-08 | Activity, Needs review and camera setup | Browse a visit and its evidence on authorized devices. Tune a camera with a preview and restore the previous settings. |
+| CAM-09 | Guided enrollment | Show reference coverage and propose genuinely useful new views for approval. |
+| CAM-10 | Household-aware alerts | Compare home, away and sleeping policies in a dry run. Deliver one appropriate alert with controlled updates. |
+| CAM-11 | Scene understanding and search | Explain arrivals, deliveries, wildlife and unusual sequences with source times. Answer questions about camera history. |
+| CAM-12 | Camera health, calibration and releases | Measure errors and resource contention. Rehearse upgrades, cutover and rollback before enabling a camera. |
+
+**First useful release** covers CAM-01–03 on the current capture path.
+**First end-to-end camera trial** follows CAM-05 with alerts, learning and
+permanent media writes disabled. **Household trial** follows the access,
+setup and alert work. **Full rollout** follows the recovery rehearsal.
+Each is a decision point. A checked coding step does not enable a trial.
+
+## What the owner can change
+
+### Camera setup
+
+1. Discover available HA devices and show what each actually exposes.
+   Pair the low and high streams, sensor classes, optional microphone
+   and adjustable settings by device. Allow corrections, replacement
+   cameras and manual local sources. Test each stream independently.
+2. Choose a starting profile such as panoramic yard, driveway or entry.
+   Preview the mapping between streams, seam alignment and any blind
+   areas. Draw exclusions before saving media or enabling analysis.
+3. Choose what runs for this camera. Examples include motion only,
+   person tracking, face recognition, vehicle stops, wildlife, package
+   checks, individual sound classes and event clips. Each can be disabled.
+4. Set zones, hours, household modes, recipients, retention and a disk
+   allowance. Explain which settings affect the physical camera and which
+   affect only HavenCore. Preview before and after outcomes on examples.
+5. Save a named revision, show what changed and offer restore. Show when
+   a device is missing a feature, a setting is inherited or a worker
+   cannot keep up. A reset can restore one camera without disturbing others.
+
+### Everyday use
+
+- **Activity** groups visits, showing duration, cameras, route, people,
+  vehicles, animals, sounds and a best still. Expand a visit for the
+  sequence, clip, alternative crops, missing intervals, correction history
+  and why it did or did not alert. Filter by date, local time, zone,
+  object, direction, identity, rule, outcome or sound. Keep raw diagnostics
+  available separately. Support manual split and merge without relabeling
+  everyone in the group.
+- **Needs review** shows one best clear crop per unresolved person, plus
+  optional possible matches and reported mistakes. Inspect the exact face
+  in context. Offer dismiss, wrong detection, correct identity, create
+  profile and a separate add-reference action. Show related appearances
+  for short-lived, opt-in batch review with individual exclusions and
+  undo. Never enroll a group with one click. Preview the scope of rescans
+  and destructive cleanup separately.
+- **People** shows approved, suggested and automatic references with their
+  sources. A coverage view distinguishes front, left and right angles,
+  outdoor cameras, hats, daylight and infrared. A voluntary guided session
+  prompts for missing angles, previews the selected crop and discards
+  rejected samples. Protect primary and manually approved examples.
+- **Camera health** shows current coverage, lag, missing data, frame
+  duplication, recognition results and resource use. Drill into a camera
+  for actionable reasons, an example with private areas masked, comparison
+  to its own baseline and a reversible suggestion.
+
+### Accessible by default
+
+Keep ordinary operation in the existing SvelteKit dashboard and native
+Android app. Provide sensible presets, plain-language help, advanced
+options with units and bounds, searchable settings, and a documented
+private API and configuration export for repeatable setups. No source
+edits should be needed to add a camera, zone, schedule, sound or rule
+using an installed capability.
+
+Target [WCAG 2.2 AA](https://www.w3.org/TR/WCAG22/) on the web. Provide
+keyboard navigation, visible focus, large touch targets, high contrast,
+adjustable text, reduced motion and light and dark themes. Supply an
+ordered text timeline, labeled sounds and explicit states alongside media.
+Make playback user-controlled, muted initially and usable without audio.
+Support a list of editable polygon vertices, keyboard nudging, named
+regions and undo alongside drawing. Never require dragging, color,
+hovering, hearing a sound or identifying an unlabeled thumbnail to act.
+Test screen readers, TalkBack, zoom, rotation and narrow layouts.
+
+## Rules worth shipping
+
+Use these as editable examples in the simulator. Start with delivery
+disabled. Owners choose recipients, quiet hours, priority and exceptions.
+Keep an explicit policy for missing or conflicting presence information.
+
+| Activity | Home | Away | Sleeping |
+|---|---|---|---|
+| Recognized arrival with no other person | Quiet | History | History |
+| Passing traffic outside the property | Ignore | Ignore | Ignore |
+| Person approaches the door | History | Notify | Notify |
+| Animal enters a selected zone | Digest | Digest | Quiet |
+| Unexpected entry into the yard | Notify | Priority | Priority |
+| Vehicle enters the driveway | History | Notify | Notify |
+| Gate occupied beyond the chosen duration | Notify | Priority | Priority |
+
+- **Arrivals and departures.** Combine direction, door contacts, HA
+  presence transitions, a vehicle stopping and independently confirmed
+  faces. A home phone cannot identify an obscured person. Handle a
+  resident and a guest together.
+- **Deliveries.** Compare the doorstep before and after an approach. Track
+  a possible parcel through arrival, continued presence, removal and
+  uncertainty from obstruction. Offer opt-in reminders for a parcel still
+  out in bad weather and separate rules for a vehicle that stays too long.
+- **Wildlife.** Group repeated sightings, suggest species only with
+  adequate evidence and provide a morning gallery. Allow a specific
+  zone or animal to override the digest.
+- **Unexpected activity.** Detect repeated approaches, time near a parked
+  vehicle, a route across multiple sides of the house, after-hours entry
+  and objects left behind. Expose the conditions and observed sequence.
+  Avoid guessing intent or calling two disconnected sightings the same person.
+- **Sound.** Offer knock, barking, breaking glass, horn, impact,
+  alarm-like sound and unusual nighttime noise. Allow sound-only rules,
+  visual corroboration or optional pre-trigger video review. Keep critical
+  household alarm systems independent of these experimental classifications.
+- **Ask Selene.** Support questions such as “Did anyone stop by while I
+  was out?”, “When did I last leave?”, “What animals visited overnight?”
+  and “Show deliveries between noon and four.” Return a concise answer,
+  supporting visits and gaps. Resolve “I” only with authorized identity
+  context. Never guess from a chat label.
+
+## Decisions to keep
+
+- Preserve Home Assistant, MQTT, PostgreSQL, Qdrant, the existing
+  InsightFace gallery, the agent and paired clients. Add a service for
+  camera processing and a direct USB Coral detector. Keep a CPU option
+  usable without the device. Measure before buying anything.
+- Keep Muse Glimmer for chat and selected scene interpretation. Use
+  tracking and time-stamped evidence for continuous work. Compare other
+  models separately if the camera study warrants it.
+- Keep processing local. Audio analysis, persistent clips, automatic
+  gallery changes, camera setting writes and real notification delivery
+  each require their own opt-in. Provide a visible pause and a per-camera
+  stop that ends capture and clears temporary buffers.
+- Recognition informs a visit. It never grants access, authorizes an
+  action or unlocks a door. Preserve the distinction between a personal
+  phone, a trusted dashboard and a shared tablet.

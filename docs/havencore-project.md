@@ -8,7 +8,9 @@ transcripts, private server details and credentials stay out of Git.
 
 ## Current project
 
-**Deployed through HC-38. The coding queue is empty.**
+**Planned next project — [HavenCore cameras](camera-plan.md).**
+The [camera queue](#camera-work) starts with separating activity from
+face review. HC-01 through HC-38 remain complete and deployed.
 For each `next` or
 `fresh next`, follow [Next steps](#next-steps) and the [handoff instructions](#working-across-checkouts).
 
@@ -18,6 +20,13 @@ server, phone and tablet. Manage paired devices and roles on the
 The [extended device trial](#device-checks)
 and [dashboard follow-ups](#backlog-and-open-decisions) remain separate.
 The dated notes under each milestone describe that step when verified.
+
+**Camera decision, 2026-12-21.** Build our own service for capture,
+tracking, visits, sound and evidence on the HavenCore host. Use the
+existing USB Coral directly on that host with a CPU fallback. Keep
+Glimmer for selected scenes. See the [design](services/camera/design.md)
+and [trial plan](services/camera/verification.md). Planning only.
+No camera code, hardware trial, deployment or installation in this handoff.
 
 | Milestones | What is available | Where to look |
 |---|---|---|
@@ -847,7 +856,189 @@ Record gaps for hardware separately.
   used synthetic devices and verified role CRUD, conflict handling,
   camera confirmation, room removal and revocation.
 
+### Camera work
+
+Follow the [camera plan](camera-plan.md) and [service boundaries](services/camera/design.md).
+Each lettered entry is one coding step. Server includes the dashboard.
+Both means server and Android. Use the [test scenarios](services/camera/verification.md#required-scenarios)
+and [development checks](development.md#companion-development). Keep
+current API, pairing, Android wire and mobile coverage docs aligned as
+changes ship. Test changes with fixtures. Physical checks, capture of
+household media, real notifications and deployment remain separate.
+
+#### Improve the existing recognition path
+
+- [ ] **CAM-01a — Persist explicit face outcomes and review eligibility.**
+  Server. Follow the [first migration](services/camera/design.md#first-migration).
+  Align fresh and upgraded schemas, preserve source IDs and history, and
+  test legacy no-face, null scores, deleted people, rejected and confirmed
+  rows. Keep retention, cleanup and current public contracts unchanged.
+- [ ] **CAM-01b — Apply eligibility to history, tools and review writes.**
+  Server. Filter before limits in face and paired SQL. Recheck eligibility
+  on review. Preserve old reads, receipts and MQTT distinctions. Verify
+  visitor tools, last seen, pagination, expired evidence and grant denial.
+- [ ] **CAM-01c — Show activity separately from review.**
+  Both. Update dashboard and phone labels, counts and available actions.
+  Verify old and new responses, unavailable photos and a mixed timeline.
+- [ ] **CAM-02a — Measure individual quality factors.**
+  Server. Return source dimensions, landmarks, pose, blur, exposure and
+  detector reasons. Add synthetic edge cases and redacted comparison output.
+- [ ] **CAM-02b — Gate matching by camera and conditions.**
+  Server. Compare candidate settings in replay first. Test tiny, turned,
+  obscured and IR faces, independent review and learning floors and rollback.
+- [ ] **CAM-03a — Make rescan complete and resumable.**
+  Server. Use stable cursors, dry run, cancellation, totals and conflict
+  checks. Reach older rows after 200 consecutive misses. Never auto-enroll
+  in preview or send historical alerts.
+- [ ] **CAM-03b — Match one subject at a time.**
+  Server. Prevent mixed embeddings, retain exact crop provenance, compare
+  distinct identities and test ambiguity, seam duplicates and gallery rebuild.
+- [ ] **CAM-03c — Separate correction from adding a reference.**
+  Server. Version review actions, serialize dashboard, phone and job
+  writes, verify receipts and handle undo, stale photos and partial failures.
+- [ ] **CAM-03d — Expose safe corrections on web and phone.**
+  Both. Preview the exact subject. Separate labeling and authorized learning.
+  Test legacy confirmation, wrong matches, concurrent edits and lost replies.
+
+#### Build the local camera service
+
+- [ ] **CAM-04a — Create the camera package and deterministic replay.**
+  Server. Add the private service skeleton, adapter interfaces, fake clock,
+  scenario format and a runnable offline smoke test with no live dependencies.
+- [ ] **CAM-04b — Version camera profiles and settings.**
+  Server. Implement validated configuration, secret references, capabilities,
+  CLI import, redacted export, revision conflict tests and known-good restore.
+- [ ] **CAM-04c — Ingest concurrent local video streams.**
+  Server. Supervise independent readers, bound queues and reconnect safely.
+  Test three generated streams with stalls, format changes and stale frames.
+- [ ] **CAM-04d — Recover pre-roll and aligned high-resolution frames.**
+  Server. Add compressed rings, keyframe lookup, clock alignment, privacy
+  masks and stop controls. Verify memory limits and missing intervals.
+- [ ] **CAM-04e — Store private event evidence.**
+  Server. Add masked stills and optional silent clips, retention, quotas,
+  erasure, crash reconciliation and reserve tests. Default recording off.
+- [ ] **CAM-05a — Add motion filtering and a CPU object detector.**
+  Server. Compare whole-frame and tiled detections, periodic scans and
+  class coverage against known boxes. Save throughput and miss counts.
+- [ ] **CAM-05b — Support the directly attached USB Coral.**
+  Server. Add a versioned Edge TPU worker, runtime manifest and CPU
+  fallback. Simulate device loss, backpressure, reinitialization and fairness.
+- [ ] **CAM-05c — Track individuals and moving objects.**
+  Server. Compare tracker adapters. Test crossings, occlusion, stationary
+  subjects, camera resets, uncertain associations and independent identities.
+- [ ] **CAM-05d — Resolve a face from the best views of each track.**
+  Server. Map panoramic regions across streams, verify timestamps, reuse
+  face decisions and test a late clear view, two people and a busy GPU.
+- [ ] **CAM-05e — Persist visits and publish revision notices.**
+  Server. Add observations, links, visit state, outbox, private reads and
+  recovery. Test duplicate triggers, sound-only visits and reversible grouping.
+- [ ] **CAM-05f — Integrate the new service in shadow mode.**
+  Server. Add opt-in Compose wiring, private service authentication, health,
+  a legacy adapter and one producer per camera. Rehearse isolated comparisons
+  and switching back without duplicate capture, learning or delivery.
+
+#### Understand events
+
+- [ ] **CAM-06a — Map Home Assistant camera capabilities and events.**
+  Server. Bind person, animal, vehicle, motion, contact and doorbell inputs
+  explicitly. Test overlapping classes, renames, disconnects and HA-only fallback.
+- [ ] **CAM-06b — Detect selected sounds locally.**
+  Server. Add microphone opt-in, CPU classifier and level triggers. Test
+  unsupported classes, weather, echo, silence and immediate buffer clearing.
+- [ ] **CAM-06c — Correlate sound and video.**
+  Server. Test multiple microphones, a knock off screen, an impact near a
+  vehicle, uncertain timing and sound-only history without retaining speech.
+- [ ] **CAM-07a — Evaluate spatial rules.**
+  Server. Add polygon entry, exit, line direction, dwell and stopping.
+  Check jitter, masked areas, missing intervals and calibrated coordinates.
+- [ ] **CAM-07b — Link related activity across cameras.**
+  Server. Use adjacency, direction and corroboration. Test conflicting
+  evidence, simultaneous arrivals, reversible links and no identity transfer.
+
+#### Give owners and paired clients control
+
+- [ ] **CAM-08a — Authorize visit history and evidence.**
+  Server. Add default-off grants, typed paired and separate dashboard reads.
+  Test mixed-camera redaction, private audio metadata, range requests,
+  revocation, old roles and display isolation.
+- [ ] **CAM-08b — Build the Activity timeline.**
+  Server. Add web filtering, detail, text sequence, clips, gaps, split and
+  merge. Check keyboard access, narrow screens and stale revisions.
+- [ ] **CAM-08c — Bring visits to personal phones.**
+  Android. Implement scoped history, private playback and evidence detail.
+  Test mock HTTPS, keyguard, large text, interruption and clearing on revoke.
+- [ ] **CAM-08d — Group Needs review by unresolved subject.**
+  Both. Offer best crops, optional related appearances, per-item exclusions,
+  undo and scoped cleanup previews. Test stale groups and permission changes.
+- [ ] **CAM-08e — Build camera setup and profile management.**
+  Server. Add discovery, stream mapping, presets, inheritance, sound choices,
+  quotas, preview, revision comparison, restore and per-camera pause.
+- [ ] **CAM-08f — Edit zones, exclusions and lines accessibly.**
+  Server. Combine drawing with named vertex lists, keyboard controls and
+  replay. Verify mask changes invalidate old derivatives and queued work.
+- [ ] **CAM-08g — Support authorized phone configuration.**
+  Both. Add exact configuration grants and a native editor with preview,
+  revision checks and recovery. Keep administration out of kiosk mode.
+- [ ] **CAM-09a — Curate a diverse gallery.**
+  Server. Measure coverage, limit duplicates, protect approved photos,
+  quarantine uncertain additions and reconcile corrections with the index.
+- [ ] **CAM-09b — Guide enrollment and review suggestions.**
+  Both. Show missing conditions, selected face and source. Test voluntary
+  capture, cancellation, separate consent and discarded samples.
+
+#### Deliver and explain useful activity
+
+- [ ] **CAM-10a — Simulate household rules.**
+  Server. Resolve modes, presence freshness, schedules and priorities.
+  Replay the [example policies](camera-plan.md#rules-worth-shipping) with
+  an explanation and zero side effects.
+- [ ] **CAM-10b — Configure rules and recipients.**
+  Both. Offer editable policies, dry-run comparison, quiet hours and explicit
+  opt-ins. Test conflicts, missing inputs and revoked destinations.
+- [ ] **CAM-10c — Deliver deduplicated, permission-aware alerts.**
+  Server. Integrate autonomy with visit updates, priority escalation,
+  digest, expiry and authenticated pickup. Verify only with fake recipients.
+- [ ] **CAM-10d — Open alerts on phones and shared displays.**
+  Both. Add private phone detail and separately approved public previews.
+  Test lock, mute, expiry, revocation and unrelated tablet isolation.
+- [ ] **CAM-11a — Select short clips and key moments for Glimmer.**
+  Server. Test timed evidence selection against the 32-frame loader with
+  generated clips. Add a local-only queue and factual fallback.
+- [ ] **CAM-11b — Summarize arrivals, departures and unusual movement.**
+  Server. Combine structured context and optional validated descriptions.
+  Test conflicting presence, gaps, repeated approaches and a parked vehicle.
+- [ ] **CAM-11c — Track possible deliveries and removals.**
+  Server. Check before and after scenes, obstruction, weather reminders
+  and single-item follow-ups with synthetic visits.
+- [ ] **CAM-11d — Build wildlife and activity digests.**
+  Both. Group encounters, expose uncertain species and add a browsable
+  gallery and recap. Verify animal-only events skip face work.
+- [ ] **CAM-11e — Answer scoped questions about camera history.**
+  Server. Add time and zone search, evidence references and coverage gaps.
+  Test tool schema parity, caller identity, ambiguous times and privacy.
+
+#### Maintain and release
+
+- [ ] **CAM-12a — Surface camera health and performance.**
+  Both. Show per-camera status, stream quality, recognition and rejection
+  reasons, resource pressure and fallback. Test stale and missing metrics.
+- [ ] **CAM-12b — Preview calibration and reversible HA setting changes.**
+  Server. Simulate sensitivity and delay advice, capability bounds,
+  owner-reviewed write, readback, conflicts and restore using fake HA.
+- [ ] **CAM-12c — Package the benchmark and extension kit.**
+  Server. Include a sample adapter, contract tests, dependency and model
+  manifests, repeatable resource and video comparison reports and upgrade guide.
+- [ ] **CAM-12d — Rehearse migration, coexistence and rollback.**
+  Both. Run isolated end-to-end replay, compatibility, privacy, accessibility,
+  failure and recovery suites. Record remaining hardware gates separately.
+
 ## Device checks
+
+**Camera trials are pending.** Follow [verification and rollout](services/camera/verification.md#release-and-recovery)
+separately for direct USB Coral testing, competing workloads, HA and kiosk
+connection limits, day and IR calibration, opt-in audio, one-camera shadow
+comparison, authorized pilot, phone and tablet checks and sustained operation.
+No purchase, deployment, setting change or recording follows from the queue.
 
 The [HC-25 extended tablet trial](../../havencore-companion-app/docs/kiosk-design.md#extended-device-trial)
 remains open. The paired tablet already has a read-only room and has

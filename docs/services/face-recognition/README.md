@@ -1,5 +1,9 @@
 # Face Recognition Service
 
+For planned changes to capture, matching, review and sound events, see
+the [HavenCore camera plan](../../camera-plan.md). This guide describes
+the current service.
+
 Identifies known people seen by Reolink cameras (or any camera Home Assistant exposes), persists detection history, and publishes results to MQTT for HavenCore and other subscribers. The service is **log-only** — no access-control enforcement; the architecture is shaped so a "welcome home" or smart-lock action can subscribe to the same MQTT topics later without schema changes.
 
 ## Purpose
@@ -94,7 +98,7 @@ InsightFace inference runs in a worker thread (`asyncio.to_thread`) so a burst d
 
 | Topic | Direction | Payload |
 |---|---|---|
-| `haven/face/trigger/{camera}` | HA → face-rec | `{source, event_id, captured_at}` (camera comes from the topic suffix; HA's `event_id` is a timestamp string and is logged but not persisted — see deferred follow-up in [docs/todo.md](../../todo.md)) |
+| `haven/face/trigger/{camera}` | HA → face-rec | `{source, event_id, captured_at}`. The topic suffix supplies the camera. The bridge replaces a non-UUID source ID with a new UUID. [CAM-01a](../../havencore-project.md#camera-work) will preserve the original ID. |
 | `haven/face/identified` | face-rec → world | `{event_id, detection_id, camera, person_id, person_name, confidence, quality_score, snapshot_path, captured_at}` |
 | `haven/face/unknown` | face-rec → world | `{event_id, detection_id, camera, snapshot_path, quality_score, captured_at}` |
 | `haven/face/no_face` | face-rec → world | `{event_id, detection_id, camera, snapshot_path, frames_processed, captured_at}` — person sensor tripped + frames captured, but no face cleared `FACE_REC_QUALITY_FLOOR`. Middle frame is saved so a vision-LLM gather step can still inspect it. |
@@ -266,11 +270,19 @@ HA's `camera_proxy` returned 0 frames. Check `HAOS_URL` / `HAOS_TOKEN` and that 
 
 ### Identified events have `embedding_contributed: false` consistently
 
-One of the three improvement gates is blocking. Most common culprit on outdoor wide-angle cameras: `quality_score` < `FACE_REC_IMPROVEMENT_QUALITY_FLOOR`. The default was lowered to 0.65 specifically for the front_duo_3 install; per-camera overrides are tracked in [docs/todo.md](../../todo.md).
+Check the improvement gates. On outdoor wide-angle cameras, `quality_score`
+often falls below `FACE_REC_IMPROVEMENT_QUALITY_FLOOR` (default 0.65).
+See [CAM-02b](../../havencore-project.md#camera-work) for planned per-camera settings.
 
 ### Unknowns queue is bloated
 
-After confirming several unknowns as the same person, kick `POST /api/admin/rescan-unknowns` to re-match every still-unknown detection against the now-richer index. The dashboard `/people/unknowns` page exposes this as a "Rescan against current index" button. High-quality matches contribute to the gallery on the same pass; the rest stay unknown for manual review.
+The current queue includes events with no usable face. After enrollment,
+**Rescan against current index** on `/people/unknowns` calls
+`POST /api/admin/rescan-unknowns` on the face service. It can update
+matches and add gallery references. It stops when a batch produces no
+matches, so older events beyond the newest 200 can remain unexamined.
+See [CAM-01 and CAM-03](../../havencore-project.md#camera-work) for the
+planned queue and rescan fixes.
 
 For raw cleanup, the same page has "Clear rejected" (deletes `review_state='rejected'` rows and their snapshot files) and "Delete ALL unknowns" (deletes every `person_id IS NULL` row, with a typed-`DELETE` confirmation). Both call `POST /api/detections/bulk-delete` with the appropriate scope.
 

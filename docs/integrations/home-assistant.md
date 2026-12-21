@@ -342,8 +342,9 @@ That points at Reolink HACS's high-resolution stream profile (e.g.
 HA's `camera_proxy` is on-demand: face-recognition pulls a single JPEG
 per call, so having the `_clear` entity exposed in HA does not by itself
 trigger continuous high-res RTSP streaming — only an active live-view
-consumer (HA dashboard, Frigate, etc.) would. Bandwidth cost is one JPEG
-per `binary_sensor.*_person` trip.
+consumer would. Each person trigger currently requests a burst of six
+JPEGs by default. The [planned camera service](../camera-plan.md) will
+use independent stream readers and a short in-memory buffer.
 
 Different camera brands use different suffixes (`_main`, `_sub`, etc.).
 Two ways to handle them:
@@ -366,8 +367,8 @@ drift before the bridge silently fails on it.
 
 The bridge publishes capture lifecycle to `haven/face/status`
 (`{camera, mode: "idle"|"capturing"|"matching", since}`) on a single
-global topic without retain — see deferred follow-up #2 in
-[`docs/todo.md`](../todo.md) for the per-camera retained variant.
+global topic without retain. See [camera service follow-ups](../todo.md#camera-service-follow-ups)
+for the optional per-camera retained variant.
 
 ## Troubleshooting
 

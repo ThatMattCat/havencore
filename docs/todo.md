@@ -28,57 +28,24 @@ for dashboard coverage, shared lists, calendar edits and future phone
 actions. Keep server implementation notes for those items above.
 The [device trial](havencore-project.md#device-checks) is tracked separately.
 
-## Face recognition — deferred polish
+## Camera service follow-ups
 
-Carry-overs from the face-recognition rollout. Each was consciously
-skipped because the trigger condition hasn't shown up in practice.
-**Trigger first, implement second** — don't pre-build any of these
-unless the trigger is actually firing.
+The [camera plan](camera-plan.md) moves the earlier face work into the
+[shared implementation queue](havencore-project.md#camera-work).
+CAM-01a preserves HA source IDs. CAM-02b covers per-camera quality.
+CAM-05e and CAM-10c group visits and suppress duplicate alerts while
+keeping new arrivals visible. Avoid a blanket trigger cooldown that
+could discard a second person or a better face.
 
-- **Per-camera quality thresholds.** `FACE_REC_IMPROVEMENT_QUALITY_FLOOR`
-  is a single global. Outdoor wide-angle (front_duo_3) consistently
-  scores 0.66–0.69; an indoor doorbell will likely score much higher.
-  *Trigger:* more than one camera class is in production AND the global
-  default is causing one camera to either spam improvements or never
-  contribute. *Sketch:* `face_cameras` table (camera, quality_floor) or
-  a JSON env knob; pipeline reads the per-camera value with fallback
-  to the global. ~30 min of work.
-
-- **Per-camera `haven/face/status/{camera}` topic with retain.** Status
-  is currently a single global `haven/face/status` topic, not retained
-  (because retain on a global topic surfaces stale per-camera state).
-  *Trigger:* the dashboard wants persistent per-camera mode display
-  (e.g. show which cameras are mid-capture across page reloads), or an
-  external subscriber (HA card, Grafana) needs persistent state.
-  *Sketch:* `mqtt_bridge._emit_status` publishes to
-  `haven/face/status/{camera}` with `retain=True`; dashboard subscribes
-  per-camera. ~20 min.
-
-- **`face_detections.source_event_id` for HA↔HavenCore correlation.**
-  HA's MQTT trigger payload has an `event_id` (timestamp string); the
-  bridge mints a fresh UUID for the persisted event. The two are not
-  linked beyond an INFO log line. *Trigger:* "HA logged a person
-  detection at 5:42pm but I don't see a corresponding HavenCore
-  detection event" becomes a debugging pattern. Today the only way
-  to correlate is by approximate `captured_at` + camera, which is
-  fuzzy. *Sketch:* add `source_event_id TEXT` column to
-  `face_detections` (idempotent migration in db.py); pipeline writes
-  the original HA id alongside the minted UUID. ~15 min.
-
-- **Per-camera trigger cooldown.** Outdoor wide-angle cameras can fire
-  person-detection events every few seconds when someone walks around
-  the yard, generating a flood of `face_detections` rows (mostly
-  low-quality side/back views that get rejected during review).
-  *Trigger:* the unknowns queue + DB are still bloating after rescan
-  + bulk-delete are in active use. *Sketch:* per-camera in-memory
-  last-fire dict in `mqtt_bridge.FaceMqttBridge`, guarded by a new
-  `FACE_REC_TRIGGER_COOLDOWN_SECONDS` env (default 0 = off, ~15 in
-  production). Skip enqueue if `monotonic() - last < cooldown`. Place
-  the check in `_dispatch` before the HA snapshot fetch so the round-
-  trip is also dropped on cooldown. Pair with HA-side `for: '00:00:02'`
-  on the `binary_sensor.*_person` trigger as a complement. Trade-off:
-  presence/last-camera signal is preserved at coarser (cooldown-window)
-  granularity. ~30 min.
+- **Retained per-camera status for outside subscribers.** CAM-12a
+  includes health and freshness for HavenCore clients. If an external
+  HA card needs status on reconnect, evaluate retained per-camera
+  MQTT state with expiry, offline handling and removal on deregistration.
+  Keep the existing global lifecycle topic unretained.
+- **Alternative local scene models.** Use the [camera video comparison](services/camera/verification.md#video-model-experiment)
+  if selected clips still miss important actions or slow interactive
+  work. Compare larger frame budgets and a dedicated worker separately
+  from changing the chat model.
 
 ## Stretch goals
 

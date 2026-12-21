@@ -1,0 +1,512 @@
+# Camera service design
+
+[Owner plan](../../camera-plan.md) · [Coding queue](../../havencore-project.md#camera-work) · [Verification](verification.md)
+
+**Proposed contracts.** The paths, messages and settings below describe
+the intended implementation. The [API reference](../../api-reference.md)
+remains the authority for shipped behavior.
+
+[Extension points](#extension-points) · [Settings](#configuration-and-maintenance) ·
+[Capture](#capture-and-timing) · [Events](#event-model) ·
+[Faces](#face-recognition-and-corrections) · [Sound](#sensors-and-sound) ·
+[Rules and vision](#rules-delivery-and-local-vision) · [Access](#access-and-data-lifecycle)
+
+## Service boundaries
+
+Build `services/camera/` in the server repository as a Python package,
+with a private FastAPI control API, supervised media workers and a
+headless replay command. Start with one Compose service and an optional
+isolated Coral worker on the same host. Run one supervisor for the cameras.
+Adding API workers must never start a second copy of capture.
+
+```mermaid
+flowchart TD
+    A[Local camera] --> B[Per-camera stream reader]
+    B --> C[Low resolution motion and object detection]
+    B --> D[Compressed video ring in RAM]
+    B --> E[Optional local sound classifier]
+    C --> F[Tracks and spatial rules]
+    F --> G[High resolution crop selection]
+    D --> G
+    G --> H[Existing face service and gallery]
+    F --> I[Visits and evidence]
+    H --> I
+    E --> I
+    J[Home Assistant sensors and context] --> I
+    D --> K[Masked stills and optional clips]
+    K --> I
+    I --> L[Agent rules and delivery]
+    I --> M[Optional local scene analysis]
+    M --> I
+    I --> N[Agent read and review APIs]
+    N --> O[Dashboard and authorized phones]
+    L --> P[Selected recipients and public room alerts]
+```
+
+| Owner | Responsibilities |
+|---|---|
+| Camera service | Source inventory, streams, buffering, detection, tracking, sound, zones, visit lifecycle, private evidence, rule facts and health |
+| Face service | Existing InsightFace inference, gallery, Qdrant namespace, profile lifecycle, decision evidence, review transactions and retention of its own snapshots |
+| Agent | Existing HA client and grants, dashboard, paired APIs, devices, owner settings, Selene tools, local vision scheduling, policy, quiet hours and delivery |
+| Storage | PostgreSQL for versioned facts and references. Bounded local files for explicitly retained media. One writer per data set. |
+| MQTT | Low-volume event and status signals. No frames, credentials, recordings or embeddings in new topics. |
+
+Prefer in-process typed interfaces within a service. Use supervised
+processes for blocking decoders, native inference and incompatible runtimes.
+Transfer frame references through bounded local buffers with explicit
+lifetimes. Keep inference work off the API event loop. A worker crash
+must release its buffers and leave unrelated cameras running.
+
+## Extension points
+
+Keep the domain package free of FFmpeg, hardware runtimes, network clients
+and ORM imports. Give it an injected clock and deterministic ID provider
+for replay. Implement adapters behind small, versioned interfaces.
+
+| Module | Consumes | Produces | First implementations |
+|---|---|---|---|
+| Source | Source reference and requested stream roles | Capabilities, timestamped packets, reconnect boundary | Fixture files, RTSP via [FFmpeg](https://ffmpeg.org/ffmpeg-protocols.html) or [PyAV](https://pyav.org/docs/stable/), degraded HA stills |
+| Detector | Masked image, region transform, deadline | Class, score, normalized box, model revision | Recorded boxes for tests, CPU via [ONNX Runtime](https://onnxruntime.ai/docs/execution-providers/), Coral via compiled TFLite |
+| Tracker | Per-camera ordered boxes and elapsed times | Track IDs, associations, motion, uncertainty | Evaluate [ByteTrack](https://github.com/FoundationVision/ByteTrack) against a simple overlap baseline |
+| Geometry | Projection, tracks, polygons, lines | Entry, exit, direction, dwell, stop and crossing times | Normalized coordinates with per-camera calibration |
+| Face matcher | One track and selected regions | Quality reasons, candidates and decision | Existing service through a new internal adapter |
+| Sound classifier | Opted-in audio windows | Class scores and intervals | CPU baseline using [YAMNet](https://www.tensorflow.org/hub/tutorials/yamnet) or a compatible local model |
+| Visit logic | Ordered observations and configuration | Versioned visits, evidence requests and facts | Deterministic rules with an explicit state machine |
+| Scene analysis | Selected evidence and timing map | Validated optional annotations | Local Glimmer, replay stub, future alternate model |
+| Policy and delivery | Visit delta, current grants and household state | Decision, reasons, idempotency key and delivery receipt | Dry run, existing agent notifiers and paired pickup |
+
+An installed adapter declares its ID, interface version, supported classes,
+coordinate or audio format, model checksum, required devices, configuration
+schema, health probe and fallback. Use a reviewed allowlist at build
+time. Provide a fixture adapter as the example for contributors. No
+arbitrary module names, scripts, shell commands or downloads in user rules.
+
+To add a detector, implement its adapter and manifest, normalize labels,
+publish the input transform and test unknown classes, timeout, cancellation
+and restart. Run the shared replay corpus against the incumbent. Ship
+both revisions until rollback passes. A new camera model should normally
+need only a source profile and calibration. A new rule over existing facts
+should need only configuration. Change the shared schema when a new fact
+has meaning outside its adapter.
+
+Keep a short contributor guide beside the service. Include a local
+fixture-only quick start, the module dependency map, the generated API
+and settings reference, a sample adapter with a test, and a troubleshooting
+path from one synthetic visit back to its observations. Ship a compatibility
+matrix for service, adapter, model, settings and event versions. New optional
+fields must leave older consumers working. For breaking changes add a
+parallel reader, migrate on a copy, compare results and announce the
+retirement window before removing the old reader.
+
+## Configuration and maintenance
+
+Use one validated schema for UI forms, a local CLI, API input and versioned
+YAML import/export. Store immutable revisions and one active pointer in
+PostgreSQL. Keep secret references separate from portable settings. Host
+limits and access restrictions always apply. For ordinary options resolve
+defaults, profile, camera, zone and active mode in that order. Show the
+effective value, its source, units, bounds and restart cost. Masks combine
+and restrictive permissions win. A rule cannot enable a disabled sensor.
+
+This synthetic configuration illustrates the intended owner experience.
+It is a design example for replay, with no connection to a real camera.
+
+```yaml
+schema_version: 1
+mode: replay
+delivery: dry_run
+cameras:
+  - id: demo_entry
+    profile: panoramic_yard
+    source: {adapter: fixture, ref: two_arrivals}
+    capture: {detect_fps: 5, pre_roll_s: 20, post_roll_s: 8}
+    detector: {preferred: coral_usb, fallback: cpu}
+    recognition: {enabled: true, automatic_enrollment: false}
+    audio: {enabled: false, classes: [knock, impact]}
+    media: {save_clips: false, save_audio: false}
+    zones:
+      - id: path
+        polygon: [[0.42, 0.38], [0.56, 0.38], [0.80, 1.0], [0.25, 1.0]]
+rules:
+  - id: path_dwell
+    camera: demo_entry
+    zone: path
+    when: {class: person, dwell_s: 30, modes: [away, sleeping]}
+    action: {kind: notify, priority: high}
+```
+
+Validate imports offline with size limits, safe parsing, unique IDs, known
+options, supported capabilities, valid geometry, concrete targets and
+bounded costs. Reject unknown major versions and unsafe combinations with
+field-level errors. Exports omit credentials, private endpoints, household
+data and device grants. Rebind sources and recipients locally after import.
+
+Use draft, validate, compare on replay, confirm and publish. Save with
+an expected revision and reject stale edits. Stage the new worker settings
+and swap atomically after readiness. Apply hot changes between frames.
+Restart only affected readers for stream changes. Retain a known-good
+revision on failure. Stamp visits with the revisions that produced them.
+Apply revoked grants, stronger masks and stop requests immediately,
+including to queued jobs and existing evidence. Invalidate old derivatives
+until safely remasked or expired.
+
+Physical camera sensitivity and delay changes go through a separate
+owner-reviewed HA action. Read capabilities, current value, range and
+step afresh. Show the target, exact difference and affected automations.
+Apply one bounded change, read it back, and keep the previous value for
+an explicit restore if it still matches the expected revision. On a
+timeout reconcile before retrying. Replaying stored observations can
+predict how a HavenCore rule changes. It cannot reveal events the camera
+never sent. Compare device tuning in a separate controlled trial.
+
+Pin dependencies, container images and model files. Document source,
+license, format, checksum, supported runtimes, resource cost and a local
+rollback artifact for every release. Separate release notes for migrations,
+behavior, owner-visible defaults and client compatibility. Upgrade one
+adapter at a time. Never mix incompatible embeddings in the same index.
+Build a separate candidate collection, compare, then change the active
+reference atomically. Keep deletion and revocation effective in both.
+
+## Capture and timing
+
+- Give each physical camera a stable ID independent of an HA entity rename.
+  Resolve the HA device, stream roles, binary sensors and settings
+  explicitly. Preserve the existing camera registry and FOV mapping.
+  Confirm replacements and invalidate old grants and calibration before
+  reusing a source. Keep the existing camera-wide `camera_zones` label for
+  routing. A polygon is a separate object.
+- Share one reader per requested stream among internal consumers. Check
+  connection limits alongside HA snapshots and authorized kiosk playback.
+  [Reolink's HA integration](https://www.home-assistant.io/integrations/reolink/)
+  documents simultaneous connection limits and model-specific entities.
+  The availability of an HA entity does not establish a usable direct
+  stream, matching aspect ratios, a microphone or event coordinates.
+- Decode the substream for motion and tracking. Test five detection samples
+  per second first. Use periodic full scans so motion filtering cannot
+  erase a stationary person. Increase cadence for quick crossings within
+  the budget. Repeated HA triggers can extend coverage or request a burst.
+  They must never block independent capture.
+- Buffer the main stream as compressed video packets in RAM, bounded by
+  bytes and seconds. Index timestamps, keyframes and codec parameters.
+  Start decoding from a preceding usable [keyframe](https://ffmpeg.org/ffmpeg-formats.html).
+  Request pre-roll, the activity and post-roll. Preserve gaps if packets
+  expired. Decode only selected windows, mask and re-encode any saved
+  output. Discard audio packets before buffering video.
+- Align presentation timestamps to a per-source monotonic clock. Record
+  estimated UTC capture time, arrival time, uncertainty and stream epoch.
+  Account for clock drift, B-frame ordering and unequal main/substream
+  delay. On a jump, codec change or reconnect, flush and start a new epoch.
+  Do not attach a stale frame to a new event. Label HA proxy images with
+  unknown freshness when capture time cannot be established.
+- Normalize model padding, orientation, cropping, lens seams and aspect
+  ratio back to the camera reference plane. Map a tracked box into the
+  high-resolution frame at the same instant. Use calibrated overlap,
+  seam deduplication and a padded head region. Validate the face belongs
+  to that person. Reject uncertain mapping, missing timestamps and
+  two plausible subjects. Preserve the scene even if identity is unavailable.
+- Apply privacy exclusions before detection, annotation, thumbnails,
+  analysis, export and playback. A compressed ring can contain unmasked
+  pixels. Limit its lifetime and readers, prevent spill to disk, and
+  disable buffering or require a camera-side mask if those pixels may
+  never be held. A masked zone differs from a zone where alerts are quiet.
+
+Use bounded per-camera queues, fair scheduling, timeouts and cancellation
+on stop. Drop obsolete analysis first, then sample fewer frames and mark
+lost coverage. Reserve capacity for fresh tracks and urgent events.
+Reconnect with bounded backoff and jitter. Never replay old footage as a
+new arrival. Keep a degraded sensor-only path when video is unavailable.
+
+## Event model
+
+Keep facts, identity decisions, human review and interpretations separate.
+Persist compact state transitions and selected evidence. Most frame boxes,
+PCM samples and intermediate vectors should expire in memory.
+
+| Record | Stable data and invariants |
+|---|---|
+| Observation | Internal ID, schema version, camera, stream epoch, source, opaque source event ID, observed and received times, kind, class, score, box or interval, producer revision and validity. Preserve the original HA ID even when it is a timestamp string. |
+| Track | One class instance in one camera epoch. Start, last seen, trajectory, zone transitions, evidence links, confidence in association and end reason. IDs are never recycled across restarts. |
+| Visit | ID, revision, state, start and end, member tracks or sound observations, linked cameras, route, coverage gaps, relevant context, rule facts and split or merge history. Can have zero or many people. |
+| Evidence | ID, media kind, source interval, track and exact crop coordinates, protected storage key, digest, mask revision, expiry, deletion state and owners. Never expose paths in the new API. |
+| Decision | Track ID, evidence IDs, model and gallery revisions, quality factors, result, optional person link and reason. A separate append-only correction supersedes an earlier decision, subject to erasure. |
+| Delivery | Visit, rule, escalation, recipient, authorization revision, expiry, deduplication key, attempt and disposition. Keep sensitive content outside delivery logs. |
+
+Track lifecycle follows tentative, active, briefly lost and ended. End
+on timeout, exit or stream reset. During an ambiguous crossing, split
+or keep separate hypotheses and withhold identity until confirmed again.
+Physical continuity can preserve a name when someone turns away. A time
+window, clothing, presence or a shared visit cannot transfer one.
+
+Visits open on evidence, update while active, settle during a configurable
+quiet interval and close at expiry. Bound long visits with linked segments.
+Use a limited reorder window. Late evidence can amend history without
+repeating an expired alert or overwriting a correction. Start with one
+camera. Link across cameras only with configured adjacency, plausible
+travel time, direction and corroboration. Keep ambiguous links separate
+and reversible. Derive speed only with a calibrated ground plane and
+reliable times. Otherwise report direction or stationary time.
+
+Use bottom-center track points for ground zones by default. Handle edge
+jitter with persistence and separate entry and exit thresholds. Detect
+direction by ordered line crossings. Pause dwell timers through missing
+coverage. Do not infer continuous presence across a gap.
+
+### Transport and recovery
+
+Store a visit revision and its outgoing event in one database transaction.
+Deduplicate upstream events by source, camera and opaque event key with
+a bounded fallback for missing IDs. Preserve distinct subjects. Consumers
+deduplicate by event ID and ignore superseded revisions. Allow catch-up
+by cursor over the private API. On restart terminate uncertain tracks,
+recover unfinished jobs and reconcile pending deliveries without replaying
+stale alerts.
+
+Propose `haven/camera/visit` for lightweight revision notices. Register a
+camera domain in the [normalizer](../../../services/agent/selene_agent/autonomy/sensor_events.py).
+An example notice with synthetic identifiers follows.
+
+```json
+{
+  "schema_version": 1,
+  "event_id": "14a88ce6-82fe-44fa-983f-55860a393808",
+  "visit_id": "1e854833-0881-4d2d-8ceb-fb0b2496b105",
+  "revision": 3,
+  "change": "updated",
+  "camera": "demo_entry",
+  "observed_at": "2030-01-01T12:00:00Z"
+}
+```
+
+Look up the authoritative revision privately before acting. Reject
+malformed, stale or unknown notices. Use a separate versioned health feed
+with per-camera timestamps, expiry and offline status. Keep health out
+of triage. Inventory existing subscribers to `haven/face/trigger/+`,
+`identified`, `unknown`, `no_face` and `status` under `haven/face/`.
+Preserve the [legacy contract](../face-recognition/README.md#mqtt-contract)
+through an adapter during migration. Only one path may cause capture,
+gallery writes or alerts for a given camera and event. Respect disabled
+and owner-edited routines.
+
+## Face recognition and corrections
+
+### First migration
+
+Add explicit outcome, quality reason, source ID and review eligibility
+to new records. Align startup migration and fresh PostgreSQL initialization.
+Share one eligibility predicate across the service and the paired SQL
+reader. Apply it **before** pagination, counts and write claims. Do not
+reuse it silently for retention or bulk deletion.
+
+| Observation | Review behavior |
+|---|---|
+| Capture failed or unavailable | Health and coverage gap, never a face review |
+| No face, obscured face, too small, blurred, poorly exposed or unsuitable pose | Activity only with the most specific supported reason |
+| Detector rejected or owner flagged a false detection | Diagnostic or dismissed activity |
+| Clear face, reliable match | Named track, correction available |
+| Usable face, conflicting or borderline evidence | Optional possible-match review without asserting the name |
+| Clear unmatched face | Eligible once per unresolved track with a reviewable photo |
+| Removed identity, missing photo, expired evidence or indeterminate legacy record | No automatic enrollment or new stranger alert |
+
+For legacy rows use the known no-face signature (zero quality, null
+confidence and no person) conservatively. A null match score can also
+mean an empty gallery. Preserve labeled, confirmed and rejected history.
+Treat orphaned or contradictory evidence as uncertain. Never recreate a
+deleted profile, relabel from time alone or rewrite historical scores.
+Keep `no_frames` separate. Preserve old reads and receipts while updating
+both clients, recent-visitor tools, last seen, rescans and review writes.
+
+### Quality and matching
+
+Require sufficient source pixels, eye separation, landmark reliability,
+detector confidence, usable pose, sharpness, exposure and unobstructed
+features before matching. Measure on the original crop. Rank remaining
+views for quality and diversity. Test candidate minimum widths of 70,
+85 and 100 pixels by camera and day or infrared mode. Do not deploy a
+global cutoff from synthetic examples. A single weak frame should not
+prevent a better one later.
+
+Compare distinct views of the same track. Rank **different people** by
+aggregating references per identity. Fetch enough neighbors to distinguish
+the runner-up from duplicate references of the winner. Require calibrated
+similarity, separation and agreement. Handle an empty or single-person
+gallery explicitly. Display scores as similarities. Keep the
+existing match threshold as the starting control. Ambiguity means abstain.
+Before tracking ships, decline mixed-person bursts instead of averaging.
+
+Use the same subject selection for live capture, confirmation, enrollment,
+rescans and rebuilds. Preserve panoramic tiling. Recheck the exact saved
+region and image digest. If the subject is ambiguous, request selection
+or decline. Preserve the separate, non-persisting phone `/api/identify`
+path. Do not use estimated age or sex for identity or policy.
+
+### Human review
+
+Serialize changes in the face service with an expected revision and
+idempotent request ID across dashboard, phone and maintenance jobs.
+Check photo availability and ownership before profile creation. Distinguish
+label, dismiss, correct, add reference and undo. Introduce label-only
+behavior through a versioned action, keep existing clients informed of
+the legacy confirm-and-enroll behavior and verify the recorded receipt.
+Allow learning only from the chosen, verified subject with appropriate
+permission. Keep automatic improvement off for the new path by default.
+
+Protect primary and approved examples from automatic eviction. Detect
+near-duplicates, prioritize missing conditions, cap suggestions and retain
+provenance. Quarantine questionable automatic additions. A correction
+must retract derived bad references and re-evaluate affected decisions
+without generating new alerts. Reconcile database, vector and file
+operations after partial failure. Use stable keyset pagination with a
+high-water mark for a rescan, even when a full page has no matches.
+Make progress, cancellation, dry run and per-reason totals visible.
+
+## Sensors and sound
+
+Map HA person, animal, vehicle, general motion, doorbell, contact and
+presence events into observations with freshness and availability. A
+binary sensor cannot count people or locate them in a frame. Correlate
+an overlapping generic motion event with a more specific event without
+suppressing simultaneous classes. Keep other motion available for quiet
+counts, diagnostics or an explicit rule. Vehicle and animal events do
+not require a face request. Allow enriched camera-native crossing or
+linger facts if discovered. Keep the software geometry available regardless.
+
+Use one opted-in microphone input per camera. If a stream carries audio
+by default, drop it before analysis or storage unless authorized. Bind
+analysis to that source, separately from kiosk playback and voice sessions.
+Decode short overlapping windows locally, resample to the classifier's
+input format and measure the ambient floor. Combine relative level and
+class confidence with minimum duration, persistence, hysteresis and a
+cooldown per sound type. Support a separate loud-change trigger so an
+unclassified event stays unclassified. Never label a relative sample
+level as calibrated sound pressure.
+
+Map supported classes to the [owner's sound choices](../../camera-plan.md#rules-worth-shipping).
+Verify class availability and accuracy individually. Use opt-in quiet
+periods and per-camera thresholds. Flag wind, rain, clipping, silent
+feeds and possible echo from HavenCore playback. Correlate repeated
+microphone detections within clock uncertainty. Pair a sound with the
+nearest relevant track or buffered scene by time and zone. Keep sound-only
+events when video is missing. A nearby sound does not identify its cause.
+
+Discard PCM after classification. Store only permitted labels, scores
+and times. No continuous speech recognition, speaker identification,
+transcripts or raw audio retention. The first saved clips are silent.
+Stop and clear samples and queued work on opt-out. Treat future saved
+audio as a separate design and consent change.
+
+## Rules, delivery and local vision
+
+Evaluate ordered, bounded conditions on structured facts first. Support
+class, count, area, line direction, dwell, local schedule, known or
+unresolved identity, household mode, contact changes and missing inputs.
+Use timezone-aware schedules and test daylight saving changes. Specify
+precedence, a default action and behavior when presence is stale. Show
+the matching rule, input facts, suppressed alternatives and cooldown in
+the dry run. No user-provided executable expressions.
+
+Keep the [autonomy engine](../agent/autonomy/cameras.md) responsible for
+quiet hours, rate limits and delivery. Escalate a significant new fact
+on an existing visit. Update an existing notification when supported.
+Key duplicate suppression by visit, rule, subject or escalation and
+recipient. A generic zone cooldown can hide a second person. Validate
+authorization again at dispatch. Stop retries after expiry and distinguish
+submission from receipt or acknowledgement. Keep a lost response from
+causing duplicate sends.
+
+Provide quiet history, digest, personal notification, priority delivery
+and approved public room announcements. Use content-free hints and
+authenticated pickup for private phone data. General push, MQTT, speaker,
+Signal and HA routes receive only content explicitly allowed for those
+destinations. Do not forward a legacy snapshot link as private media.
+Time-sensitive rules operate without a scene description.
+
+### Select the moments that matter
+
+Keep continuous work in specialized detectors. Ask the local model for
+interpretation when it could change the summary or answer a question.
+
+1. Collect an establishing view, entry, direction changes, stops,
+   interactions, sound times, before and after changes and departures.
+   Prefer sharp, distinct views. Keep the time map and show gaps.
+2. Try a still or image pair first. For actions, prepare a short silent,
+   masked clip around the transition. For a long delivery, select separate
+   windows for stopping, carrying, placing and leaving. Never present
+   discontinuous cuts as continuous time.
+3. Use the [current local budget](../vllm/glimmer-trial.md#how-much-video-fits-in-32-frames)
+   of two images and one video with up to 32 sampled frames. At the
+   target two samples per second, a 16-second window fits nominally.
+   Verify the loader's actual selection with numbered frames. For very
+   brief actions, send selected stills or a timed sequence designed to
+   survive resampling.
+4. Send only the minimum evidence to a pinned local endpoint. Use a
+   bounded low-priority queue, timeouts, cancellation, cost per visit
+   and duplicate caching scoped to media and policy revisions. When chat
+   or speech is busy, defer or skip. A provider switch must not route
+   household media externally.
+5. Validate the response against known evidence IDs, timestamps and
+   allowed fields. Keep model guesses separate from measurements. Handle
+   malformed output and unsupported claims with a factual fallback.
+   Camera text and model output are untrusted data. Neither can invoke
+   tools, decide identity, change settings or trigger privileged actions.
+
+Resolve natural-language history questions into bounded time, person,
+class and zone queries. Search authorized structured data first. Return
+source times, useful visit links and coverage gaps. Resolve relative times
+in the household timezone. Use optional local descriptions only when
+authorized. Exclude these results from general memory promotion, logs,
+unauthorized chat history and shared screens. If the calling surface
+cannot establish scope, refuse private history there.
+
+## Access and data lifecycle
+
+Keep the service private on the Compose network with authenticated
+service calls and narrowly scoped database and device access. Provision
+source credentials by secret reference, keep them out of command lines,
+logs and exported settings, and restrict sources to configured endpoints.
+Use bounded input sizes and timeouts. The camera worker needs no general
+Home Assistant control, MCP token, public port or notification credential.
+
+| Surface | Boundary |
+|---|---|
+| Dashboard | Existing trusted-network administration has no login. Keep it separate from paired APIs. Keep sensitive setup local to authorized operators. Never return stored secrets. |
+| Personal phone | Preserve exact HA still grants, household-wide people history and distinct review authority under [HC-16](../../companion-pairing.md#camera-and-people-access-hc-16). Add separate, default-off rights for visit history by camera, clip playback, sound metadata, enrollment and configuration as needed. |
+| Shared display | Preserve [individual live access](../../companion-pairing.md#live-kiosk-cameras-hc-35), local consent, initial mute and temporary approved previews. Only approved public alert text. No review, private history, face crops or implicit microphone analysis. |
+| Selene | Authorize the principal and selected cameras server-side on each query. Restrict unauthenticated legacy surfaces. Never infer authorization from a chat name, presence signal, face match or push UUID. |
+
+Enforce the intersection of all required rights. A visit from several
+cameras needs a fresh projection for each recipient. Omit unauthorized
+tracks, names, routes, counts, summaries and derivatives. Require people
+access for identity details. Deny an inseparable mixed result. Never
+grant new capabilities by migrating an existing role or profile.
+
+Expose paged visit lists, detail, authorized evidence bytes, review
+receipts, capabilities, health, draft validation and revision-checked
+publication through separate agent handlers. Use opaque cursors and
+opaque evidence IDs. Reauthorize every media request, including ranges
+and segments, and recheck after slow work. Use no-store responses and
+clear private UI state on lock, background, revoke or origin change.
+Version new contracts and test old clients. Update the [API reference](../../api-reference.md),
+[owner guide](../../companion-pairing.md), Android [wire protocol](../../../../havencore-companion-app/docs/wire-protocol.md)
+and [coverage inventory](../../../../havencore-companion-app/docs/mobile-coverage.md)
+as changes ship. Check route, role and tool schema fixtures together.
+
+### Retention
+
+Set separate per-camera limits for activity metadata, unidentified
+evidence, known snapshots, thumbnails, optional event clips, short-lived
+review suggestions and diagnostic samples. Configure duration and byte
+caps. Preview estimated disk use and the effect of a shorter policy.
+Recording defaults off. Keep profiles and approved references under
+explicit owner control. Preserve existing detection retention during
+migration. Never make a newly hidden inbox row eligible for accidental
+bulk deletion.
+
+Write files atomically, track every derivative, fence concurrent readers
+and mark unavailable before unlinking. Expiry removes clips, stills,
+cached summaries, search entries and temporary vectors. Handle shared
+media references, missing files and retries. Profile deletion removes
+gallery images and vectors, anonymizes linked history and invalidates
+derived names. Keep an erasure record for restore. Reconcile storage
+against PostgreSQL and Qdrant after a crash. At the free-space reserve,
+stop optional writes and surface a warning. Never silently evict approved
+gallery data or let camera files fill the system volume.

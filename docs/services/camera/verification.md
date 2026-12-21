@@ -1,0 +1,217 @@
+# Camera verification and rollout
+
+[Owner plan](../../camera-plan.md) · [Service design](design.md) · [Queue and evidence](../../havencore-project.md#camera-work)
+
+These are proposed experiments and release criteria. No custom service,
+Coral trial, camera installation or rollout is claimed here. Use generated
+fixtures and isolated data stores for coding. Record hardware checks,
+deployment, phone installation and owner observations separately on the
+board. Keep images, private audio, addresses, device IDs, names and
+household activity out of published test results.
+
+[Sizing](#first-sizing-calculation) · [Coral](#direct-usb-coral-trial) ·
+[Test scenes](#required-scenarios) · [Scorecard](#scorecard) ·
+[Vision comparison](#video-model-experiment) · [Rollout](#release-and-recovery)
+
+## Single-server budget
+
+The initial target is a 16-core EPYC 7302 host with about 251 GiB of
+usable system memory, five 24 GiB RTX 3090s, a directly attached USB
+Coral and three panoramic cameras. Treat stream formats, bitrates,
+connection limits, frame alignment, sound quality and sustained hardware
+capacity as unverified until measured.
+
+| Work | First choice | Constraints and fallback |
+|---|---|---|
+| Stream handling | CPU demux, substream decode, compressed main stream in RAM | Decode high resolution only around selected times. Evaluate hardware decode separately if this dominates. |
+| Object inference | USB Coral on this server | One bounded worker, fair scheduling. Keep a CPU detector and reduced-rate mode. Test each class and field of view. |
+| Motion, tracking, zones and sound | CPU | Bound worker and native thread counts. Lower analysis cadence before capture stalls. |
+| Face identification | Existing service on GPU 4 | Bound and batch requests. Keep visits anonymous if overloaded. No new always-resident GPU model assumed. |
+| Scene summaries | Existing local vLLM on GPUs 0–3 | Preserve chat and voice priority. Skip or defer low-priority work. |
+| Storage | Local media volume with a quota and free-space reserve | Memory-only pre-roll. Persistent clips disabled unless explicitly selected. |
+
+GPU 4 also serves speech, embeddings and image generation. A previous
+[image workload](../vllm/glimmer-trial.md#memory-and-context) left only
+479 MiB spare. Do not budget from idle utilization. Do not allocate
+continuous camera inference on the four chat GPUs.
+
+### First sizing calculation
+
+Use measured aggregate bitrates, including substreams, before committing
+to retention or network requirements. Values below are synthetic.
+
+| Input | Calculation | Implication |
+|---|---|---|
+| Three cameras at 5 detection samples/s | 3 × 5 = 15 frames/s | Two tiles per panorama give 30 detector calls/s before retries or additional regions. Decode cost may still follow source FPS. |
+| One serial detector at 30 calls/s | 1,000 / 30 = 33.3 ms/call at saturation | Aim below 25 ms mean including transfers and preprocessing for roughly 25% time in reserve. Measure tail latency and fairness too. |
+| Three 8 Mbit/s main streams, 20 s each | 3 × 8 × 20 / 8 = 60 MB | Compressed payload only. Allow for bitrate peaks, keyframes, indexes and active decodes. |
+| One 7,680 × 2,160 BGR image | 7,680 × 2,160 × 3 = 49,766,400 bytes | About 47.5 MiB per frame. Avoid decoded full-resolution rings. |
+| 24 Mbit/s saved continuously | 24 × 86,400 / 8 = 259,200 MB/day | About 259 GB/day. At 5% saved time, about 13 GB/day before re-encoding and overhead. |
+
+Start the replay trial with a 20 s pre-roll and 8 s post-roll, per-camera
+ring byte caps, bounded decoder pools and a process memory limit. Count
+drops, gaps and degraded intervals. Report peak RSS, CPU core-seconds,
+I/O, temperatures, power, USB activity, GPU memory and network traffic.
+Select final defaults from results.
+
+### Direct USB Coral trial
+
+1. Implement against a fixture worker and CPU baseline first. Obtain
+   compatible CPU and Edge TPU versions of the same [detector](https://coral.ai/models/object-detection/)
+   where possible. Check label coverage, license, checksums and the
+   [integer quantization and compilation requirements](https://coral.ai/docs/edgetpu/models-intro/).
+   Report operations that remain on CPU. A detector without a package
+   label needs a separate change detector or model for parcels.
+2. During an authorized hardware trial, connect the existing accelerator
+   directly to USB 3 on the HavenCore host. Follow the [Coral runtime guide](https://coral.ai/docs/accelerator/get-started/).
+   Verify the local kernel, userspace library, permissions, device
+   initialization and re-enumeration. Start with the standard clock.
+   Isolate legacy runtime constraints in the worker. Provide only the
+   device access needed, without privileged containers or general USB
+   access for the rest of the stack.
+3. Verify cold start and repeated inference using synthetic input. Check
+   execution really uses the TPU. Benchmark whole images against overlapping
+   tiles for distant subjects. Measure full pipeline latency, misses,
+   duplicate boxes, USB transfers and sustained throughput.
+4. Rehearse unplug, timeout, worker crash, reconnection and host restart.
+   Expose the active backend and reason for any fallback. Continue CPU
+   coverage at a measured rate, then sensor-only if necessary. Recover
+   cleanly without duplicate tracks or a restart loop.
+
+The Coral is an object detector option. It has no responsibility for
+video decompression, tracking, ArcFace, sound analysis or Glimmer.
+
+### When a purchase might help
+
+Compare baseline and candidate with the same recordings and competing
+workloads. Optimize configuration first. A proposed purchase needs an
+observed bottleneck, target improvement, power and cooling estimates,
+slot or port and driver checks, cost, and a rollback path on this host.
+
+| If measurements show | Evaluate |
+|---|---|
+| Excess decode load | Lower substream rate, share readers, then test compatible hardware decoding for the actual codec, resolution and bit depth. A dedicated decoder or small GPU is a candidate only if this still fails. |
+| Insufficient detector throughput or distant-person recall | Better crop scheduling, different input size or model, then compare a supported accelerator or dedicated inference GPU against the Coral and CPU. More calls cannot recover missing pixels. |
+| Good tracks, consistently tiny or backlit faces | Check view, lighting, lens and mounting. An additional entry camera may help more than inference hardware. |
+| Media writes displace databases or other jobs | Reduce retained windows and quotas, then evaluate dedicated local storage and endurance. |
+| Scene summaries block interactive work | Reduce frequency, split clips and constrain scheduling. Benchmark an independent local vision worker before buying hardware or changing the main model. |
+
+## Test harness
+
+Build one deterministic replay command that accepts a versioned scenario,
+fixture streams, optional synthetic HA and sound events, configuration
+revision, clock and backend selection. Emit a machine-readable visit trace,
+resource report and a redacted comparison with the expected result. Include
+the command, fixture generator, seed and dependency versions in the service
+README when they exist. Use a disposable database, local test broker, fake
+notifiers, temporary media root and no route to household services.
+
+Use three levels of replay. Keep the same scoring code across all three.
+
+1. **Logic.** Inject timestamped boxes, landmarks, fake embedding scores,
+   sensor edges and classifier scores. Verify exact states, reasons, expiry,
+   revisions, rights and side effects on every run.
+2. **Media.** Generate numbered clips, moving shapes, marked crops, seam
+   crossings, clock drift, malformed packets, quiet and transient audio.
+   Test synchronized decode, masking, timing and failure recovery with real
+   codecs. Mock detector results when the content is schematic.
+3. **Inference and coexistence.** Benchmark eligible, labeled synthetic
+   scenes with the actual models. Compare with speech, chat, image generation
+   and kiosk playback alone and together. Separate a model's misses from
+   capture gaps. Synthetic tests cannot establish household recognition
+   accuracy. Use separately authorized, local-only calibration before
+   enabling a real match or alert policy.
+
+### Required scenarios
+
+| Replay | Evidence to assert |
+|---|---|
+| Legacy and fresh databases | Migration reruns safely. Ambiguous, deleted, no-face, empty-gallery, rejected, confirmed and missing-photo rows have correct list, action, retention and cleanup behavior. No automatic deletion. |
+| More than 200 unmatched rows | First page completely unchanged. Later match still reached exactly once. Concurrent review, cancellation and resume preserve the newer decision. |
+| Tiny, turned, blurred, occluded, IR and then clear | One continuous subject. No premature unknown. Quality reasons explain abstention. One later match updates the visit. |
+| Two people and a face at a panorama seam | One track per person, no mixed vectors, correct crop for each review, ambiguous crossovers abstain. A known resident never hides a second person. |
+| Duplicate and reordered triggers, doorway across two views | No duplicated alert. Corroborated links preserve direction. Two unrelated close arrivals stay distinct. A missed exit expires. |
+| Three simultaneous cameras, one stalled | Other captures start independently. Fair scheduling, correct pre-roll, timestamped gaps and recovery without old-frame matches. |
+| Animal, vehicle, person and generic motion together | Independent classes survive. Motion does not multiply visits or trigger unnecessary face work. |
+| Street pass, gate dwell, stop, line crossing and mask | Stable boundary handling, correct direction, no inferred dwell through a gap, no excluded pixels in any output. |
+| Knock, bark, impact, alarm-like tone, wind and silence | Class-specific tests, audio-only and correlated cases, cooldown, no duplicate cross-camera event. No audio processing on opt-out or audio in clips. |
+| Package left, moved, hidden and removed | Ordered evidence, single arrival notice, obstruction stays uncertain, follow-up tied to the same item. |
+| Busy or unavailable face, vision, HA, MQTT, SQL or vector service | Explicit degraded state, bounded queues, no invented result, repeatable recovery and no catch-up notification storm. |
+| Access revoked mid-request, stale revision or lost reply | Separate phone, display and dashboard paths. Deny unauthorized mixed-camera derivatives, no stale media or repeated write. |
+| Disk full, expired shared file, profile deletion, rollback | Keep the reserve, clean derivatives and vectors, restore safely without deleted names reappearing. |
+| Accessibility and device lifecycle | Keyboard-only setup including polygons, text equivalents, zoom, screen readers, large text, light and dark layouts. Lock, rotate, background, revoke and reconnect. |
+
+### Scorecard
+
+Compare each release against the same baseline and held-out visits.
+Separate camera, day and infrared, distance band, pose and crowd size.
+Report denominators and unknown ground truth. Classify **no observation**,
+**no usable face**, **unmatched usable face** and **wrong identity**
+separately. Never claim an accuracy win from filtering out difficult cases.
+
+| Metric | Initial acceptance target for the trial |
+|---|---|
+| Review burden | Zero known no-face fixtures in the inbox. At most one open review per unresolved track. Report reviews per 100 person visits and useful reviews retained. |
+| Identity | Zero mixed-person embeddings and false accepts on the release fixtures. Report wrong names per labeled decision, misses per known visit, abstentions and mistaken gallery additions. Require measured improvement without increasing wrong matches before changing thresholds. |
+| Visits and alerts | Count missed visitors, identity switches, false merges, split visits, missed rule matches and duplicate notices. Zero lost scripted critical cases and duplicate deliveries in deterministic tests. |
+| Audio | Per-class misses and false alarms per camera-hour, separately for daytime, night and weather. Keep poorly calibrated classes off. |
+| Responsiveness | Trial targets of p95 under 1 s from available input to first track and under 2 s from a satisfied immediate rule to local decision. Measure time to best face, model summary and external delivery separately. |
+| Host contention | Compare p50 and p95 voice and chat latency to matched control runs. Aim for under 10% p95 regression, no new out-of-memory failures, no unbounded growth or starved camera. |
+| Reliability | Test a 24-hour simulated load and a separate authorized 72-hour soak before broad rollout. Count coverage time, stale frames, decoder restarts, backlog, recoveries, retention lag and peak resource use. |
+| Privacy | Zero prohibited writes, cross-grant disclosures, external media transfers, raw audio artifacts or leaked credentials in the test suite. |
+
+### Video model experiment
+
+The [Glimmer trial](../vllm/glimmer-trial.md) showed a failed 600-frame
+startup profile and a working 32-frame configuration. It did not establish
+a maximum or compare long-video reasoning. Keep the current two-image,
+one-video configuration initially. Compare a still pair, uniform sampling,
+selected short windows and multiple clips on the same labeled actions.
+Measure whether the action survives sampling, sequence accuracy, unsupported
+claims, latency, GPU memory, queue delay and impact on concurrent voice.
+
+If brief actions are still lost, test 48, 64, 96, 128 and 256 frames at
+controlled resolutions in isolated sessions, stopping on resource limits.
+Bound both vLLM profiling and actual media decoding. Hold context, batch,
+reasoning and drafter settings constant where supported. Compare Glimmer,
+Qwen3.8 and a suitable Qwen4 or separate local vision candidate only when
+available and compatible. Include the main assistant regression suite.
+Changing the production model is a separate decision.
+
+## Release and recovery
+
+1. **Preflight.** Inventory legacy subscriptions and enabled rules.
+   Back up configuration, gallery files, PostgreSQL and corresponding
+   vector state. Test restore in isolation. Pin the previous images and
+   schema readers. Add fields first, keep old projections and exercise
+   old phone and dashboard behavior. Ship server support before clients
+   that depend on it.
+2. **Replay.** Pass functional, upgrade, privacy, accessibility and failure
+   scenarios. Use the [development checks](../../development.md#companion-development)
+   and [dashboard browser suite](../../../services/agent/frontend/README.md#build-and-check)
+   for affected surfaces. Report what used stubs. Keep real delivery off.
+3. **Shadow one camera with authorization.** Use isolated state and no
+   production outputs, learning, persistent media, live setting writes or
+   alerts. Keep the current path authoritative. Compare timing, missed
+   events, HA availability, kiosk continuity, network and hardware load.
+   Expand to three concurrent cameras only after the first comparison.
+4. **Pilot one owner-selected camera.** Assign a single producer for
+   each side effect. Fence old workers by camera and revision, drain stale
+   work and test switching back. Enable history first, then optional review,
+   clips, sound and notifications independently. Check a phone and tablet
+   separately. Leave other cameras on the known-good path.
+5. **Expand gradually.** Review the scorecard and remaining blind spots.
+   Validate hot changes, upgrades, cold boot and storage pressure before
+   enabling more cameras. Keep a per-camera stop and a global off switch.
+   Retire a legacy path only after checking every subscriber and restore.
+6. **Rollback.** On privacy failure, wrong identity propagation, missed
+   critical cases or resource instability, stop affected processing and
+   delivery. Invalidate queued work and grants, discard temporary media,
+   restore the previous worker and settings, and verify a single active
+   producer. Restore a legacy path only if current privacy restrictions
+   can be honored. Keep new data readable, honor deletions and revocations,
+   and reconcile partial writes before resuming. No destructive downgrade.
+
+For each trial record revision, fixture set, backend, environment class,
+sample size, result against target, known gaps and next decision. Keep
+the board concise and link to reproducible, sanitized evidence.

@@ -340,6 +340,7 @@ havencore/
 | | |
 |---|---|
 | [Shared HC plan](docs/havencore-project.md) | Milestones, verification and open decisions |
+| [HavenCore camera plan](docs/camera-plan.md) | Proposed local camera service, recognition, audio triggers and rollout |
 | [Android coverage](https://github.com/ThatMattCat/havencore-companion-app/blob/main/docs/mobile-coverage.md) | Phone actions, dashboard administration and gaps |
 | [Companion pairing](docs/companion-pairing.md) | Phone grants, room displays, alerts, playback and management |
 | [Architecture](docs/architecture.md) | System diagrams, data flow, scaling notes |
