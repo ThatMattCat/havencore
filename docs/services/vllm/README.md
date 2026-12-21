@@ -213,6 +213,9 @@ A harmless log line on every boot:
 
 ### Rollback
 
+For the isolated Muse Glimmer trial, use the
+[Qwen3.8-27B recovery check](glimmer-trial.md#recovery).
+
 Both previous known-good pairings are kept in `compose.yaml` comments,
 each with its digest and full command.
 

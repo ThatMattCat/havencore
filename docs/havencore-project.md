@@ -32,6 +32,22 @@ For setup use the [Android integration guide](integrations/companion-app.md).
 Android document links assume the [companion repository](https://github.com/ThatMattCat/havencore-companion-app)
 is checked out alongside this repository.
 
+### Glimmer trial
+
+**Isolated server trial complete, 2026-12-21 UTC. Keep Qwen3.8-27B.**
+The [offline runner](../scripts/vllm-trial/run.py) passed 12 host tests.
+On GPUs 0–3 plain Muse filled 524,288 tokens. A concurrent voice answer
+took 19.67 s. DFlash filled 262,144 tokens and reduced median standalone
+voice latency from 1.11 to 0.83 s. Muse failed the strict schema control.
+Text mode with a JSON example passed 7/8 Enhance checks. Recheck
+[structured output support](services/vllm/glimmer-trial.md#why-enhance-failed)
+before considering a switch. See [other candidates](todo.md#llm-provider-work--follow-ups).
+
+The [pinned Qwen recovery](services/vllm/glimmer-trial.md#recovery)
+passed all 13 functional checks, warmup, generation and schema control.
+Removed the trial containers and verified all five GPUs idle. No production
+changes, deployments, installations or device actions.
+
 ### Image generation
 
 Selene, the dashboard and Android Create share [Qwen-Image 2.1](services/text-to-image/README.md).
