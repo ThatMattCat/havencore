@@ -86,6 +86,7 @@
 	onDestroy(() => {
 		if (reconnectTimer) clearTimeout(reconnectTimer);
 		try {
+			if (ws) ws.onclose = null;
 			ws?.close();
 		} catch {}
 	});
@@ -94,7 +95,7 @@
 <div class="log-stream">
 	<div class="toolbar">
 		<span class="status status-{status}">{status}</span>
-		<input class="filter" type="text" placeholder="filter…" bind:value={filter} />
+		<input class="filter" type="search" aria-label="Filter logs" placeholder="Filter logs…" bind:value={filter} />
 		<button onclick={togglePause}>{paused ? 'Resume' : 'Pause'}</button>
 		<button onclick={clear}>Clear</button>
 		<span class="count">{filtered.length} / {lines.length}</span>
@@ -122,6 +123,7 @@
 		gap: 8px;
 	}
 	.toolbar {
+		flex-wrap: wrap;
 		display: flex;
 		align-items: center;
 		gap: 8px;
@@ -135,30 +137,30 @@
 	}
 	.status-connected { background: rgba(16, 185, 129, 0.15); color: #34d399; }
 	.status-connecting { background: rgba(234, 179, 8, 0.15); color: #facc15; }
-	.status-disconnected, .status-error { background: rgba(239, 68, 68, 0.15); color: #f87171; }
+	.status-disconnected, .status-error { background: rgba(239, 68, 68, 0.15); color: var(--danger); }
 	.filter {
-		flex: 1;
-		background: #0f1117;
-		border: 1px solid #2d3148;
-		color: #e1e4e8;
+		flex: 1 1 150px;
+		background: var(--canvas);
+		border: 1px solid var(--edge);
+		color: var(--text);
 		border-radius: 6px;
 		padding: 4px 8px;
 		font-size: 12px;
 	}
 	button {
-		background: #252a3e;
-		color: #c9cdd5;
-		border: 1px solid #2d3148;
+		background: var(--selected);
+		color: var(--secondary);
+		border: 1px solid var(--edge);
 		border-radius: 6px;
 		padding: 4px 10px;
 		font-size: 12px;
 		cursor: pointer;
 	}
-	button:hover { background: #2d3148; }
-	.count { color: #6b7280; font-size: 11px; margin-left: auto; }
+	button:hover { background: var(--edge); }
+	.count { color: var(--muted); font-size: 11px; margin-left: auto; }
 	.log-body {
 		background: #0b0d14;
-		border: 1px solid #2d3148;
+		border: 1px solid var(--edge);
 		border-radius: 6px;
 		padding: 8px 10px;
 		height: 320px;
@@ -174,18 +176,22 @@
 		white-space: pre-wrap;
 		word-break: break-word;
 	}
-	.ts { color: #6b7280; flex-shrink: 0; }
+	.ts { color: var(--muted); flex-shrink: 0; }
 	.level {
 		flex-shrink: 0;
 		width: 52px;
 		font-weight: 600;
 	}
-	.logger { color: #8b5cf6; flex-shrink: 0; max-width: 180px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-	.msg { color: #c9cdd5; flex: 1; }
+	.logger { color: var(--violet); flex-shrink: 0; max-width: 180px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+	.msg { color: var(--secondary); flex: 1; }
 	.level-info .level { color: #60a5fa; }
 	.level-warning .level, .level-warn .level { color: #facc15; }
-	.level-error .level, .level-critical .level { color: #f87171; }
+	.level-error .level, .level-critical .level { color: var(--danger); }
 	.level-error .msg, .level-critical .msg { color: #fca5a5; }
-	.level-debug .level { color: #6b7280; }
-	.muted { color: #6b7280; font-size: 12px; padding: 8px; }
+	.level-debug .level { color: var(--muted); }
+	.muted { color: var(--muted); font-size: 12px; padding: 8px; }
+	@media(max-width: 590px) {
+		.log-line { flex-wrap: wrap; margin-bottom: 6px; }
+		.msg { flex-basis: 100%; }
+	}
 </style>

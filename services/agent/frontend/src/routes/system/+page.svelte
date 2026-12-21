@@ -1,6 +1,7 @@
 <script>
 	import { onMount } from 'svelte';
 	import Card from '$lib/components/Card.svelte';
+	import Modal from '$lib/components/Modal.svelte';
 	import StatusBadge from '$lib/components/StatusBadge.svelte';
 	import LogStream from '$lib/components/LogStream.svelte';
 	import { getStatus, getTools, getLLMProvider, setLLMProvider } from '$lib/api';
@@ -9,7 +10,12 @@
 	let status = $state(null);
 	let tools = $state(null);
 	let loading = $state(true);
-	let error = $state('');
+	let filter = $state('');
+	let matches = $derived(Object.entries(tools?.tools_by_server ?? {}).map(([server, entries]) => ({
+		server,
+		entries: entries.filter(tool => [server, tool.name, tool.description].some(field =>
+			field?.toLowerCase().includes(filter.trim().toLowerCase())))
+	})).filter(group => group.entries.length));
 
 	let deviceNameDraft = $state($currentDeviceName ?? '');
 	let savedFlash = $state(false);
@@ -21,6 +27,7 @@
 	let llmSavedFlash = $state(false);
 	let llmSavedFlashTimer = null;
 	let llmError = $state('');
+	let pendingProvider = $state(null);
 
 	function saveDeviceName() {
 		setDeviceName(deviceNameDraft || null);
@@ -29,9 +36,14 @@
 		savedFlashTimer = setTimeout(() => (savedFlash = false), 1500);
 	}
 
-	async function selectProvider(name) {
-		if (llmSaving) return;
-		if (llmProvider && llmProvider.provider === name) return;
+	function selectProvider(name) {
+		if (!llmSaving && llmProvider?.provider !== name) pendingProvider = name;
+	}
+
+	async function confirmProvider() {
+		if (!pendingProvider || llmSaving) return;
+		const name = pendingProvider;
+		pendingProvider = null;
 		llmSaving = true;
 		llmError = '';
 		try {
@@ -48,14 +60,9 @@
 	}
 
 	onMount(async () => {
-		try {
-			const [s, t, p] = await Promise.all([getStatus(), getTools(), getLLMProvider()]);
-			status = s;
-			tools = t;
-			llmProvider = p;
-		} catch (e) {
-			error = e.message;
-		}
+		[status, tools, llmProvider] = await Promise.all([
+			getStatus().catch(() => null), getTools().catch(() => null), getLLMProvider().catch(() => null)
+		]);
 		loading = false;
 	});
 
@@ -71,58 +78,44 @@
 <div class="system-page">
 	<h1 class="page-title">System</h1>
 
-	{#if error}
-		<div class="error-banner">{error}</div>
-	{/if}
-
 	{#if loading}
 		<p class="muted">Loading system info...</p>
 	{:else}
 		<div class="grid">
-			<!-- Agent Status -->
-			<Card title="Agent">
+			<Card title="Service health">
 				{#if status}
 					<div class="status-list">
 						<div class="status-row">
-							<span>Name</span>
-							<span class="value">{status.agent.name}</span>
+							<span>{status.agent.name}</span>
+							<StatusBadge status={status.agent.healthy ? 'healthy' : 'unhealthy'} label={status.agent.healthy ? 'Running' : 'Down'}/>
 						</div>
 						<div class="status-row">
-							<span>Health</span>
-							<StatusBadge status={status.agent.healthy ? 'healthy' : 'unhealthy'} label={status.agent.healthy ? 'Running' : 'Down'} />
+							<span>PostgreSQL</span>
+							<StatusBadge status={status.database.connected ? 'healthy' : 'unhealthy'} label={status.database.connected ? 'Connected' : 'Disconnected'}/>
 						</div>
-					</div>
-				{/if}
-			</Card>
-
-			<!-- LLM Backend -->
-			<Card title="LLM Backend">
-				{#if status}
-					<div class="status-list">
 						<div class="status-row">
-							<span>Status</span>
-							<StatusBadge status={status.llm.healthy ? 'healthy' : 'unhealthy'} label={status.llm.healthy ? 'Online' : 'Offline'} />
+							<span>Local vLLM</span>
+							<StatusBadge status={status.llm.healthy ? 'healthy' : 'unhealthy'} label={status.llm.healthy ? 'Online' : 'Offline'}/>
 						</div>
 						{#if status.llm.healthy && status.llm.models}
-							<div class="status-row">
-								<span>Model</span>
-								<span class="value mono">{getModelName(status.llm.models)}</span>
-							</div>
-						{/if}
-						{#if status.llm.error}
+							<div class="mono">{getModelName(status.llm.models)}</div>
+						{:else if status.llm.error}
 							<div class="error-detail">{status.llm.error}</div>
 						{/if}
 					</div>
+				{:else}
+					<p class="muted">Service status unavailable</p>
 				{/if}
 			</Card>
 
-			<!-- Agent LLM Provider (runtime toggle) -->
-			<Card title="Agent LLM Provider">
+			<!-- Model provider (runtime toggle) -->
+			<Card title="Model provider">
 				{#if llmProvider}
 					<div class="status-list">
 						<div class="provider-options">
 							<button
 								class="btn {llmProvider.provider === 'vllm' ? 'primary' : 'ghost'}"
+								aria-pressed={llmProvider.provider === 'vllm'}
 								disabled={llmSaving}
 								onclick={() => selectProvider('vllm')}
 							>
@@ -130,6 +123,7 @@
 							</button>
 							<button
 								class="btn {llmProvider.provider === 'anthropic' ? 'primary' : 'ghost'}"
+								aria-pressed={llmProvider.provider === 'anthropic'}
 								disabled={llmSaving}
 								onclick={() => selectProvider('anthropic')}
 							>
@@ -148,32 +142,20 @@
 							<span class="value mono">{llmProvider.provider}{llmProvider.model ? ` · ${llmProvider.model}` : ''}</span>
 						</div>
 						<p class="provider-hint">
-							Routes chat + autonomy calls. The <span class="mono">/v1/chat/completions</span> compat endpoint stays pinned to vLLM.
+							Applies to chat and autonomy. The compatibility API always uses vLLM.
 							{#if llmSavedFlash}<span class="saved-flash">· saved</span>{/if}
 						</p>
 						{#if llmError}
-							<div class="error-detail">{llmError}</div>
+							<div class="error-detail" role="alert">{llmError}</div>
 						{/if}
 					</div>
 				{:else}
-					<p class="muted">Loading provider...</p>
+					<p class="muted">Provider unavailable</p>
 				{/if}
 			</Card>
 
-			<!-- Database -->
-			<Card title="Database">
-				{#if status}
-					<div class="status-list">
-						<div class="status-row">
-							<span>PostgreSQL</span>
-							<StatusBadge status={status.database.connected ? 'healthy' : 'unhealthy'} label={status.database.connected ? 'Connected' : 'Disconnected'} />
-						</div>
-					</div>
-				{/if}
-			</Card>
-
-			<!-- This Browser (device-name attribution for chat turns) -->
-			<Card title="This Browser">
+			<!-- This browser (device-name attribution for chat turns) -->
+			<Card title="This browser">
 				<div class="status-list">
 					<div class="status-row">
 						<span>Device name</span>
@@ -184,7 +166,7 @@
 							class="device-input"
 							type="text"
 							maxlength="64"
-							placeholder="e.g. Office Laptop"
+							aria-label="Device name" placeholder="e.g. Office laptop"
 							bind:value={deviceNameDraft}
 							onkeydown={(e) => e.key === 'Enter' && saveDeviceName()}
 						/>
@@ -199,6 +181,9 @@
 				</div>
 			</Card>
 
+		</div>
+
+		<div class="catalog">
 			<!-- MCP Servers -->
 			<Card title="MCP Servers">
 				{#if status}
@@ -238,26 +223,33 @@
 							{/each}
 						</div>
 					{/if}
+				{:else}
+					<p class="muted">Server status unavailable</p>
 				{/if}
 			</Card>
 
-			<!-- Tools by Server -->
-			{#if tools}
-				{#each Object.entries(tools.tools_by_server) as [server, serverTools]}
-					<Card title="{server} ({serverTools.length} tools)">
-						<div class="tool-list">
-							{#each serverTools as tool}
-								<div class="tool-item">
-									<span class="tool-name">{tool.name}</span>
-									{#if tool.description}
-										<span class="tool-desc">{tool.description}</span>
-									{/if}
-								</div>
-							{/each}
-						</div>
-					</Card>
-				{/each}
-			{/if}
+			<Card title="Tools by server">
+				{#if tools?.tools_by_server}
+					<input class="device-input" type="search" placeholder="Search tools, servers and descriptions…" aria-label="Search tools" bind:value={filter}/>
+					{#each matches as group (group.server)}
+						<details open={!!filter.trim()}>
+							<summary>{group.server} <span class="tool-badge">{group.entries.length}</span></summary>
+							<div class="tool-list">
+								{#each group.entries as tool}
+									<div class="tool-item">
+										<span class="tool-name">{tool.name}</span>
+										{#if tool.description}<span class="tool-desc">{tool.description}</span>{/if}
+									</div>
+								{/each}
+							</div>
+						</details>
+					{:else}
+						<p class="muted">{filter.trim() ? 'No matching tools' : 'No tools registered'}</p>
+					{/each}
+				{:else}
+					<p class="muted">Tools unavailable</p>
+				{/if}
+			</Card>
 		</div>
 
 		<div class="logs-section">
@@ -268,35 +260,54 @@
 	{/if}
 </div>
 
+{#if pendingProvider}
+	<Modal label="Change model provider" onclose={() => pendingProvider = null}>
+		<div class="confirm">
+			<h2>Switch to {pendingProvider === 'anthropic' ? 'Anthropic' : 'local vLLM'}?</h2>
+			<p>This changes the next chat turn and autonomy run for everyone using HavenCore.</p>
+			{#if pendingProvider === 'anthropic'}
+				<p>Prompts and their context will be sent to Anthropic outside your home network. Usage charges may apply.</p>
+			{/if}
+			<div class="provider-options">
+				<button class="btn ghost" onclick={() => pendingProvider = null}>Cancel</button>
+				<button class="btn primary" onclick={confirmProvider}>Switch provider</button>
+			</div>
+		</div>
+	</Modal>
+{/if}
+
 <style>
+	.confirm { width: min(430px, 90vw); padding: 24px; background: var(--panel); border: 1px solid var(--strong-edge); border-radius: var(--radius); }
+	.confirm h2 { font-size: 20px; }
+	.confirm p { margin-top: 12px; font-size: 15px; line-height: 1.5; color: var(--secondary); }
+	.confirm .provider-options { justify-content: end; margin-top: 24px; }
 	.logs-section {
 		margin-top: 16px;
 	}
 	.page-title {
-		font-size: 24px;
+		font-size: 27px;
 		font-weight: 600;
 		margin-bottom: 20px;
-		color: #f0f0f0;
+		color: var(--heading);
 	}
 
-	.error-banner {
-		background: rgba(239, 68, 68, 0.1);
-		border: 1px solid #7f1d1d;
-		color: #f87171;
-		padding: 12px 16px;
-		border-radius: 8px;
-		margin-bottom: 16px;
-		font-size: 14px;
-	}
+	.system-page { overflow-wrap: anywhere; }
+	.catalog { display: grid; grid-template-columns: minmax(264px, 1fr) minmax(0, 2fr); gap: 16px; margin-top: 16px; align-items: start; }
+	.catalog .device-input { width: 100%; margin-bottom: 14px; min-height: 42px; }
+	details { border-top: 1px solid var(--edge); }
+	summary { font-size: 14px; padding: 11px 0; cursor: pointer; }
+	summary:hover, details[open] summary { color: var(--accent); }
+	summary span { float: right; }
+	@media(max-width: 900px) { .catalog { grid-template-columns: minmax(0, 1fr); } }
 
 	.muted {
-		color: #6b7280;
+		color: var(--muted);
 		font-size: 13px;
 	}
 
 	.grid {
 		display: grid;
-		grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
+		grid-template-columns: repeat(auto-fit, minmax(min(100%, 284px), 1fr));
 		gap: 16px;
 	}
 
@@ -307,15 +318,16 @@
 	}
 
 	.status-row {
+		gap: 10px; flex-wrap: wrap;
 		display: flex;
 		justify-content: space-between;
 		align-items: center;
 		font-size: 14px;
-		color: #c9cdd5;
+		color: var(--secondary);
 	}
 
 	.value {
-		color: #e1e4e8;
+		color: var(--text);
 		font-weight: 500;
 	}
 
@@ -326,7 +338,7 @@
 
 	.error-detail {
 		font-size: 12px;
-		color: #f87171;
+		color: var(--danger);
 		background: rgba(239, 68, 68, 0.1);
 		padding: 8px 10px;
 		border-radius: 6px;
@@ -336,18 +348,19 @@
 	.server-list {
 		margin-top: 12px;
 		padding-top: 10px;
-		border-top: 1px solid #2d3148;
+		border-top: 1px solid var(--edge);
 	}
 
 	.sub-header {
 		font-size: 11px;
 		font-weight: 600;
 		text-transform: uppercase;
-		color: #6b7280;
+		color: var(--muted);
 		margin-bottom: 8px;
 	}
 
 	.server-row {
+		gap: 5px; flex-wrap: wrap;
 		display: flex;
 		justify-content: space-between;
 		align-items: center;
@@ -356,15 +369,15 @@
 
 	.tool-badge {
 		font-size: 11px;
-		color: #6b7280;
-		background: #252a3e;
+		color: var(--muted);
+		background: var(--selected);
 		padding: 2px 8px;
 		border-radius: 10px;
 	}
 
 	.error-text {
 		font-size: 11px;
-		color: #f87171;
+		color: var(--danger);
 		max-width: 200px;
 		overflow: hidden;
 		text-overflow: ellipsis;
@@ -382,7 +395,7 @@
 		flex-direction: column;
 		gap: 2px;
 		padding: 6px 0;
-		border-bottom: 1px solid #1e2235;
+		border-bottom: 1px solid var(--hover);
 	}
 
 	.tool-item:last-child {
@@ -392,13 +405,13 @@
 	.tool-name {
 		font-size: 13px;
 		font-weight: 500;
-		color: #a78bfa;
+		color: var(--accent);
 		font-family: monospace;
 	}
 
 	.tool-desc {
 		font-size: 12px;
-		color: #6b7280;
+		color: var(--muted);
 		line-height: 1.4;
 	}
 
@@ -411,11 +424,11 @@
 	.device-input {
 		flex: 1;
 		min-width: 0;
-		background: #0f1117;
-		border: 1px solid #2d3148;
+		background: var(--canvas);
+		border: 1px solid var(--edge);
 		border-radius: 6px;
 		padding: 8px 10px;
-		color: #e1e4e8;
+		color: var(--text);
 		font-size: 13px;
 		font-family: inherit;
 		outline: none;
@@ -423,32 +436,32 @@
 	}
 
 	.device-input:focus {
-		border-color: #6366f1;
+		border-color: var(--primary);
 	}
 
 	.device-input::placeholder {
-		color: #4b5563;
+		color: var(--muted);
 	}
 
 	.device-save {
 		padding: 6px 14px;
-		background: #252a3e;
-		border: 1px solid #2d3148;
+		background: var(--selected);
+		border: 1px solid var(--edge);
 		border-radius: 6px;
-		color: #a5b4fc;
+		color: var(--accent);
 		font-size: 12px;
 		cursor: pointer;
 		transition: background 0.15s, border-color 0.15s;
 	}
 
 	.device-save:hover {
-		background: #2d3148;
-		border-color: #6366f1;
+		background: var(--edge);
+		border-color: var(--primary);
 	}
 
 	.device-hint {
 		font-size: 12px;
-		color: #6b7280;
+		color: var(--muted);
 		line-height: 1.4;
 		margin-top: 4px;
 	}
@@ -476,7 +489,7 @@
 	}
 
 	.btn.primary {
-		background: linear-gradient(135deg, #6366f1, #8b5cf6);
+		background: linear-gradient(125deg, var(--primary), #7454cf);
 		color: white;
 	}
 
@@ -485,24 +498,24 @@
 	}
 
 	.btn.ghost {
-		background: #1e2235;
-		border-color: #2d3148;
-		color: #c9cdd5;
+		background: var(--hover);
+		border-color: var(--edge);
+		color: var(--secondary);
 	}
 
 	.btn.ghost:hover:not(:disabled) {
-		background: #252a3e;
+		background: var(--selected);
 	}
 
 	.provider-hint {
 		font-size: 12px;
-		color: #6b7280;
+		color: var(--muted);
 		line-height: 1.4;
 		margin-top: 4px;
 	}
 
 	.saved-flash {
-		color: #4ade80;
+		color: var(--mint);
 		font-weight: 500;
 	}
 </style>

@@ -32,8 +32,8 @@
 
 <style>
 	.tool-card {
-		background: #1a1d2e;
-		border: 1px solid #2d3148;
+		background: var(--surface);
+		border: 1px solid var(--edge);
 		border-radius: 8px;
 		margin: 6px 0;
 		overflow: hidden;
@@ -47,14 +47,14 @@
 		padding: 8px 12px;
 		background: none;
 		border: none;
-		color: #c9cdd5;
+		color: var(--secondary);
 		font-size: 12px;
 		cursor: pointer;
 		text-align: left;
 	}
 
 	.tool-header:hover {
-		background: #252a3e;
+		background: var(--selected);
 	}
 
 	.tool-icon {
@@ -67,11 +67,11 @@
 	}
 
 	.tool-name strong {
-		color: #a78bfa;
+		color: var(--accent);
 	}
 
 	.expand-icon {
-		color: #6b7280;
+		color: var(--muted);
 		font-size: 16px;
 		font-weight: bold;
 	}
@@ -81,11 +81,11 @@
 	}
 
 	.tool-data {
-		background: #0f1117;
+		background: var(--canvas);
 		border-radius: 6px;
 		padding: 10px;
 		font-size: 11px;
-		color: #9ca3af;
+		color: var(--muted);
 		overflow-x: auto;
 		max-height: 200px;
 		overflow-y: auto;

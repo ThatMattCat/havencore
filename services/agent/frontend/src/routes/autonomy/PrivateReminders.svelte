@@ -112,7 +112,7 @@
 	.row + .row {
 		margin-top: 12px;
 		padding-top: 12px;
-		border-top: 1px solid #2d3148;
+		border-top: 1px solid var(--edge);
 	}
 	.meta {
 		color: #aeb5c5;
@@ -123,10 +123,10 @@
 	button {
 		min-height: 48px;
 		padding: 8px 16px;
-		border: 1px solid #3b3d55;
+		border: 1px solid var(--strong-edge);
 		border-radius: 8px;
-		background: #252a3e;
-		color: #e1e4e8;
+		background: var(--selected);
+		color: var(--text);
 		cursor: pointer;
 		font-weight: 500;
 	}

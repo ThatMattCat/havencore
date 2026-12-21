@@ -1,4 +1,5 @@
 <script>
+	import Modal from '$lib/components/Modal.svelte';
 	import { onMount } from 'svelte';
 	import Card from '$lib/components/Card.svelte';
 	import StatusBadge from '$lib/components/StatusBadge.svelte';
@@ -228,18 +229,16 @@
 	onMount(refresh);
 </script>
 
-<svelte:head><title>Memory — Selene</title></svelte:head>
-
 <div class="page">
 	<h1 class="page-title">Memory</h1>
-	<p class="subtitle">Tiered memory: L2 episodic logs, L3 consolidated summaries, L4 persistent context.</p>
+	<p class="subtitle">Search past events, review summaries and decide what the assistant remembers.</p>
 
 	{#if error}
 		<div class="error-banner">{error}</div>
 	{/if}
 
 	<div class="phase-bar">
-		<span class="phase-label">Agent phase:</span>
+		<span class="phase-label">Agent phase</span>
 		<div class="phase-options">
 			<button
 				class="btn {phase === 'learning' ? 'primary' : 'ghost'}"
@@ -260,9 +259,8 @@
 			<span class="muted">since {fmtTime(phaseSince)}</span>
 		{/if}
 		<span class="muted phase-hint">
-			{phase === 'learning'
-				? 'Assistant leans into memory creation & retrieval.'
-				: 'Assistant creates memories only for new durable facts.'}
+			{phase === 'learning' ? 'The assistant saves and retrieves memories more often.'
+				: phase === 'operating' ? 'The assistant saves only new, lasting facts.' : ''}
 		</span>
 	</div>
 
@@ -277,10 +275,10 @@
 			<div class="stat">{stats?.l4_count ?? '–'}</div>
 		</Card>
 		<Card title="Pending proposals">
-			<div class="stat" class:warn={proposals.length > 0}>{stats?.pending_proposals ?? 0}</div>
+			<div class="stat" class:warn={proposals.length > 0}>{stats?.pending_proposals ?? '–'}</div>
 		</Card>
-		<Card title="L4 ~tokens">
-			<div class="stat" class:danger={tokensWarn}>{stats?.l4_est_tokens ?? 0}</div>
+		<Card title="L4 token estimate">
+			<div class="stat" class:danger={tokensWarn}>{stats?.l4_est_tokens ?? '–'}</div>
 		</Card>
 	</div>
 
@@ -296,7 +294,7 @@
 			<input
 				type="text"
 				class="input"
-				placeholder="Search memories by meaning (e.g. 'plex media setup', 'user's coffee preference')"
+				aria-label="Search memories" placeholder="Search by meaning…"
 				bind:value={searchQ}
 				onkeydown={onSearchKey}
 			/>
@@ -559,18 +557,8 @@
 </div>
 
 {#if sourcesModal}
-	<div
-		class="modal-backdrop"
-		role="presentation"
-		onclick={() => (sourcesModal = null)}
-	>
-		<div
-			class="modal"
-			role="dialog"
-			aria-modal="true"
-			aria-label="Source L2 entries"
-			onclick={(e) => e.stopPropagation()}
-		>
+	<Modal label="Source L2 entries" onclose={() => sourcesModal = null}>
+		<div class="modal">
 			<div class="modal-header">
 				<h3>Source L2 entries</h3>
 				<button class="link" onclick={() => (sourcesModal = null)}>Close</button>
@@ -587,7 +575,7 @@
 				{/if}
 			</div>
 		</div>
-	</div>
+	</Modal>
 {/if}
 
 <style>
@@ -598,13 +586,13 @@
 	}
 
 	.page-title {
-		font-size: 24px;
+		font-size: 27px;
 		font-weight: 600;
-		color: #f0f0f0;
+		color: var(--heading);
 	}
 
 	.subtitle {
-		color: #6b7280;
+		color: var(--muted);
 		font-size: 14px;
 		margin-top: -8px;
 	}
@@ -612,7 +600,7 @@
 	.error-banner {
 		background: rgba(239, 68, 68, 0.1);
 		border: 1px solid #7f1d1d;
-		color: #f87171;
+		color: var(--danger);
 		padding: 12px 16px;
 		border-radius: 8px;
 		font-size: 14px;
@@ -624,8 +612,8 @@
 		gap: 12px;
 		flex-wrap: wrap;
 		padding: 10px 14px;
-		background: #111827;
-		border: 1px solid #1f2937;
+		background: var(--panel);
+		border: 1px solid var(--edge);
 		border-radius: 8px;
 	}
 
@@ -646,7 +634,7 @@
 	}
 
 	.muted {
-		color: #6b7280;
+		color: var(--muted);
 		font-size: 13px;
 	}
 
@@ -659,18 +647,19 @@
 	.stat {
 		font-size: 28px;
 		font-weight: 700;
-		color: #a78bfa;
+		color: var(--accent);
 	}
 
 	.stat.warn {
-		color: #fbbf24;
+		color: var(--amber);
 	}
 
 	.stat.danger {
-		color: #f87171;
+		color: var(--danger);
 	}
 
 	.action-bar {
+		flex-wrap: wrap;
 		display: flex;
 		align-items: center;
 		gap: 12px;
@@ -700,7 +689,7 @@
 	}
 
 	.btn.primary {
-		background: linear-gradient(135deg, #6366f1, #8b5cf6);
+		background: linear-gradient(125deg, var(--primary), #7454cf);
 		color: white;
 	}
 
@@ -711,7 +700,7 @@
 	.btn.success {
 		background: rgba(34, 197, 94, 0.15);
 		border-color: rgba(34, 197, 94, 0.3);
-		color: #4ade80;
+		color: var(--mint);
 	}
 
 	.btn.success:hover:not(:disabled) {
@@ -719,13 +708,13 @@
 	}
 
 	.btn.ghost {
-		background: #1e2235;
-		border-color: #2d3148;
-		color: #c9cdd5;
+		background: var(--hover);
+		border-color: var(--edge);
+		color: var(--secondary);
 	}
 
 	.btn.ghost:hover:not(:disabled) {
-		background: #252a3e;
+		background: var(--selected);
 	}
 
 	.l4-form {
@@ -736,10 +725,10 @@
 	}
 
 	.input {
-		background: #0f1117;
-		border: 1px solid #2d3148;
+		background: var(--canvas);
+		border: 1px solid var(--edge);
 		border-radius: 8px;
-		color: #e1e4e8;
+		color: var(--text);
 		padding: 8px 10px;
 		font-size: 13px;
 		font-family: inherit;
@@ -749,7 +738,7 @@
 
 	.input:focus {
 		outline: none;
-		border-color: #6366f1;
+		border-color: var(--primary);
 	}
 
 	.input.narrow {
@@ -772,7 +761,7 @@
 
 	.field-label {
 		font-size: 11px;
-		color: #6b7280;
+		color: var(--muted);
 		text-transform: uppercase;
 		letter-spacing: 0.04em;
 	}
@@ -789,10 +778,10 @@
 
 	.table th {
 		text-align: left;
-		color: #6b7280;
+		color: var(--muted);
 		font-weight: 500;
 		padding: 8px;
-		border-bottom: 1px solid #2d3148;
+		border-bottom: 1px solid var(--edge);
 	}
 
 	.table th.num,
@@ -803,8 +792,8 @@
 
 	.table td {
 		padding: 8px;
-		border-bottom: 1px solid #1e2235;
-		color: #c9cdd5;
+		border-bottom: 1px solid var(--hover);
+		color: var(--secondary);
 		vertical-align: top;
 	}
 
@@ -823,13 +812,13 @@
 	}
 
 	.row-error td {
-		color: #f87171;
+		color: var(--danger);
 	}
 
 	.link {
 		background: none;
 		border: none;
-		color: #a78bfa;
+		color: var(--accent);
 		cursor: pointer;
 		padding: 0;
 		font-size: inherit;
@@ -841,7 +830,7 @@
 	}
 
 	.link.danger {
-		color: #f87171;
+		color: var(--danger);
 	}
 
 	.proposal-list {
@@ -851,21 +840,21 @@
 	}
 
 	.proposal {
-		background: #0f1117;
-		border: 1px solid #2d3148;
+		background: var(--canvas);
+		border: 1px solid var(--edge);
 		border-radius: 8px;
 		padding: 12px 14px;
 	}
 
 	.proposal-text {
 		font-size: 14px;
-		color: #e1e4e8;
+		color: var(--text);
 		font-weight: 500;
 	}
 
 	.proposal-rationale {
 		font-size: 12px;
-		color: #9ca3af;
+		color: var(--muted);
 		font-style: italic;
 		margin-top: 4px;
 	}
@@ -898,30 +887,18 @@
 	}
 
 	.chip {
-		background: #252a3e;
-		color: #c9cdd5;
+		background: var(--selected);
+		color: var(--secondary);
 		padding: 2px 8px;
 		border-radius: 10px;
 		font-size: 11px;
 	}
 
-	.modal-backdrop {
-		position: fixed;
-		inset: 0;
-		background: rgba(0, 0, 0, 0.6);
-		display: flex;
-		align-items: center;
-		justify-content: center;
-		z-index: 50;
-		padding: 24px;
-	}
-
 	.modal {
-		background: #161822;
-		border: 1px solid #2d3148;
-		border-radius: 12px;
-		max-width: 720px;
-		width: 100%;
+		background: var(--panel);
+		border: 1px solid var(--edge);
+		border-radius: var(--radius);
+		width: min(720px, 94vw);
 		max-height: 80vh;
 		display: flex;
 		flex-direction: column;
@@ -933,13 +910,13 @@
 		justify-content: space-between;
 		align-items: center;
 		padding: 14px 18px;
-		border-bottom: 1px solid #2d3148;
+		border-bottom: 1px solid var(--edge);
 	}
 
 	.modal-header h3 {
 		font-size: 14px;
 		font-weight: 600;
-		color: #c9cdd5;
+		color: var(--secondary);
 	}
 
 	.modal-body {
@@ -949,7 +926,7 @@
 
 	.source-entry {
 		padding: 10px 0;
-		border-bottom: 1px solid #1e2235;
+		border-bottom: 1px solid var(--hover);
 	}
 
 	.source-entry:last-child {
@@ -958,14 +935,14 @@
 
 	.source-text {
 		font-size: 13px;
-		color: #c9cdd5;
+		color: var(--secondary);
 		white-space: pre-wrap;
 		word-break: break-word;
 	}
 
 	.source-meta {
 		font-size: 11px;
-		color: #6b7280;
+		color: var(--muted);
 		margin-top: 4px;
 	}
 
@@ -991,13 +968,13 @@
 		align-items: center;
 		gap: 6px;
 		font-size: 12px;
-		color: #c9cdd5;
+		color: var(--secondary);
 		cursor: pointer;
 		user-select: none;
 	}
 
 	.tier-toggle input[type='checkbox'] {
-		accent-color: #8b5cf6;
+		accent-color: var(--violet);
 		cursor: pointer;
 	}
 
@@ -1012,19 +989,19 @@
 	}
 
 	.result {
-		background: #0f1117;
-		border: 1px solid #2d3148;
-		border-left: 3px solid #2d3148;
+		background: var(--canvas);
+		border: 1px solid var(--edge);
+		border-left: 3px solid var(--edge);
 		border-radius: 8px;
 		padding: 10px 12px;
 	}
 
 	.result.r-l3 {
-		border-left-color: #6366f1;
+		border-left-color: var(--primary);
 	}
 
 	.result.r-l4 {
-		border-left-color: #a78bfa;
+		border-left-color: var(--accent);
 	}
 
 	.result-header {
@@ -1041,8 +1018,8 @@
 		letter-spacing: 0.04em;
 		padding: 2px 6px;
 		border-radius: 4px;
-		background: #252a3e;
-		color: #c9cdd5;
+		background: var(--selected);
+		color: var(--secondary);
 	}
 
 	.tier-pill.tier-l3 {
@@ -1052,12 +1029,12 @@
 
 	.tier-pill.tier-l4 {
 		background: rgba(167, 139, 250, 0.15);
-		color: #a78bfa;
+		color: var(--accent);
 	}
 
 	.result-score {
 		font-size: 11px;
-		color: #6b7280;
+		color: var(--muted);
 		font-variant-numeric: tabular-nums;
 		font-family: monospace;
 	}
@@ -1073,7 +1050,7 @@
 
 	.result-text {
 		font-size: 13px;
-		color: #e1e4e8;
+		color: var(--text);
 		white-space: pre-wrap;
 		word-break: break-word;
 		line-height: 1.5;

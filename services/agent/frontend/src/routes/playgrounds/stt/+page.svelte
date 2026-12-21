@@ -221,11 +221,11 @@
 		gap: 16px;
 		margin-bottom: 20px;
 	}
-	.back { color: #a78bfa; font-size: 13px; }
-	h1 { font-size: 24px; font-weight: 600; color: #f0f0f0; }
+	.back { color: var(--accent); font-size: 13px; }
+	h1 { font-size: 27px; font-weight: 600; color: var(--heading); }
 	.layout {
 		display: grid;
-		grid-template-columns: repeat(auto-fit, minmax(340px, 1fr));
+		grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr));
 		gap: 16px;
 	}
 	.field {
@@ -234,18 +234,18 @@
 		gap: 4px;
 		margin-bottom: 12px;
 		font-size: 13px;
-		color: #c9cdd5;
+		color: var(--secondary);
 	}
 	input[type="text"], input[type="file"] {
-		background: #0f1117;
-		border: 1px solid #2d3148;
-		color: #e1e4e8;
+		background: var(--canvas);
+		border: 1px solid var(--edge);
+		color: var(--text);
 		border-radius: 8px;
 		padding: 8px 10px;
 		font-size: 14px;
 	}
 	button {
-		background: linear-gradient(135deg, #6366f1, #8b5cf6);
+		background: linear-gradient(125deg, var(--primary), #7454cf);
 		color: white;
 		border: none;
 		border-radius: 8px;
@@ -260,24 +260,24 @@
 	button:disabled { opacity: 0.5; cursor: not-allowed; }
 	.error {
 		background: rgba(239, 68, 68, 0.1);
-		color: #f87171;
+		color: var(--danger);
 		padding: 10px 12px;
 		border-radius: 8px;
 		font-size: 13px;
 		margin-top: 10px;
 	}
 	.transcript { margin-top: 14px; }
-	.transcript-label { color: #6b7280; font-size: 12px; margin-bottom: 4px; }
+	.transcript-label { color: var(--muted); font-size: 12px; margin-bottom: 4px; }
 	.transcript-text {
-		background: #0f1117;
-		border: 1px solid #2d3148;
+		background: var(--canvas);
+		border: 1px solid var(--edge);
 		border-radius: 8px;
 		padding: 10px;
 		font-size: 14px;
 		white-space: pre-wrap;
 	}
 	.hint {
-		color: #9ca3af;
+		color: var(--muted);
 		font-size: 12px;
 		margin-bottom: 10px;
 	}
@@ -288,7 +288,7 @@
 	}
 	.rec-indicator {
 		font-size: 13px;
-		color: #f87171;
+		color: var(--danger);
 		font-family: ui-monospace, monospace;
 		animation: rec-pulse 1.2s ease-in-out infinite;
 	}
@@ -301,5 +301,5 @@
 		width: 100%;
 		margin-top: 12px;
 	}
-	.muted { color: #6b7280; font-size: 13px; }
+	.muted { color: var(--muted); font-size: 13px; }
 </style>

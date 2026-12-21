@@ -1,7 +1,8 @@
 <script>
 	import { onMount } from 'svelte';
-	import { goto } from '$app/navigation';
-	import Card from '$lib/components/Card.svelte';
+	import { goto, replaceState } from '$app/navigation';
+	import { page } from '$app/state';
+	import { ArrowLeft, MessagesSquare, Trash2 } from '$lib/icons';
 	import { listConversations, getConversation, resumeConversation, deleteConversation, deleteAllConversations, getConversationDeviceName } from '$lib/api';
 	import { setSessionId, messages as chatMessages, clearMessages } from '$lib/stores/chat';
 
@@ -18,10 +19,16 @@
 
 	onMount(async () => {
 		await loadConversations();
+		const id = page.url.searchParams.get('entry');
+		const match = id && conversations.find(conv => String(conv.id) === id);
+		if (error) return;
+		if (match) await selectConversation(match);
+		else if (id) error = 'This save is no longer in the most recent conversations.';
 	});
 
 	async function loadConversations() {
 		loading = true;
+		error = '';
 		try {
 			const data = await listConversations(limit, offset);
 			conversations = data.conversations;
@@ -32,15 +39,29 @@
 		loading = false;
 	}
 
-	async function selectConversation(conv) {
+	let detail;
+	function setSelection(conv) {
+		const url = new URL(page.url);
+		if (conv) url.searchParams.set('entry', conv.id);
+		else url.searchParams.delete('entry');
+		replaceState(url, page.state);
 		selectedConv = conv;
 		selectedMessages = null;
+		loadingDetail = false;
+	}
+
+	async function selectConversation(conv) {
+		setSelection(conv);
+		error = '';
+		detail?.scrollTo(0, 0);
 		viewMode = 'llm';
 		loadingDetail = true;
 		try {
 			const data = await getConversation(conv.session_id, conv.id);
+			if (selectedConv?.id !== conv.id) return;
 			selectedMessages = data.conversation;
 		} catch (e) {
+			if (selectedConv?.id !== conv.id) return;
 			error = e.message;
 		}
 		loadingDetail = false;
@@ -95,15 +116,14 @@
 	let deletingAll = $state(false);
 
 	async function handleDeleteAll() {
-		if (!window.confirm('Delete ALL stored conversation history? This cannot be undone.')) {
+		if (!window.confirm('Delete all stored conversations? This cannot be undone. Active sessions can save again.')) {
 			return;
 		}
 		deletingAll = true;
 		try {
 			await deleteAllConversations();
 			conversations = [];
-			selectedConv = null;
-			selectedMessages = null;
+			setSelection(null);
 			offset = 0;
 			atEnd = true;
 		} catch (e) {
@@ -126,8 +146,7 @@
 			await deleteConversation(conv.session_id, conv.id);
 			conversations = conversations.filter((c) => c.id !== conv.id);
 			if (selectedConv?.id === conv.id) {
-				selectedConv = null;
-				selectedMessages = null;
+				setSelection(null);
 			}
 		} catch (e) {
 			error = `Delete failed: ${e.message || e}`;
@@ -222,23 +241,11 @@
 		}
 	}
 
-	function getMessagePreview(messages) {
-		if (!messages || messages.length === 0) return 'Empty conversation';
-		const userMsg = messages.find(m => m.role === 'user');
-		if (userMsg) {
-			const content = typeof userMsg.content === 'string' ? userMsg.content : '';
-			// Strip the system context wrapper
-			const match = content.match(/### User Message\n([\s\S]*)/);
-			const text = match ? match[1].trim() : content.trim();
-			return text.length > 80 ? text.slice(0, 80) + '...' : text;
-		}
-		return 'No user message';
-	}
 </script>
 
 <div class="history-page">
 	<div class="page-header">
-		<h1 class="page-title">Conversation History</h1>
+		<h1 class="page-title">History</h1>
 		{#if conversations.length > 0}
 			<button
 				class="delete-all-btn"
@@ -255,7 +262,7 @@
 		<div class="error-banner">{error}</div>
 	{/if}
 
-	<div class="history-layout">
+	<div class="history-layout" class:reading={!!selectedConv}>
 		<div class="conversation-list-panel">
 			{#if loading}
 				<p class="muted">Loading...</p>
@@ -274,7 +281,7 @@
 							{/if}
 							<div class="conv-time">{formatTime(conv.created_at)}</div>
 							<div class="conv-info">
-								{conv.message_count} messages
+								{conv.message_count} {conv.message_count === 1 ? 'message' : 'messages'}
 								{#if !dname}<span class="conv-sid">· {conv.session_id.slice(-8)}</span>{/if}
 							</div>
 						</button>
@@ -293,7 +300,7 @@
 							title="Delete this conversation"
 							aria-label="Delete conversation"
 						>
-							{deletingId === conv.id ? '…' : '×'}
+							{#if deletingId === conv.id}…{:else}<Trash2 size={16}/>{/if}
 						</button>
 					</div>
 				{/each}
@@ -309,10 +316,18 @@
 			{/if}
 		</div>
 
-		<div class="conversation-detail-panel">
+		<div class="conversation-detail-panel" bind:this={detail}>
+			{#if selectedConv}
+				<div class="mobile-actions">
+					<button onclick={() => setSelection(null)}><ArrowLeft size={16}/>Conversations</button>
+					<button disabled={!!resumingSid} onclick={() => handleResume(selectedConv)}>Resume</button>
+				</div>
+			{/if}
 			{#if !selectedConv}
 				<div class="empty-detail">
-					<p class="muted">Select a conversation to view details</p>
+					<MessagesSquare size={35}/>
+					<p>{conversations.length ? 'Choose a conversation to view its messages' : 'No saved conversations'}</p>
+					<a href="/chat">Open chat →</a>
 				</div>
 			{:else if loadingDetail}
 				<p class="muted">Loading conversation...</p>
@@ -324,7 +339,7 @@
 						<h2>{formatTime(selectedConv.created_at)}</h2>
 						<span class="muted">
 							{#if getConversationDeviceName(selectedConv)}{getConversationDeviceName(selectedConv)} · {/if}
-							{selectedConv.message_count} messages · {selectedConv.session_id.slice(-8)}
+							{selectedConv.message_count} {selectedConv.message_count === 1 ? 'message' : 'messages'} · {selectedConv.session_id.slice(-8)}
 						</span>
 					</div>
 					{#if hasRollingSummary}
@@ -388,6 +403,12 @@
 </div>
 
 <style>
+	.history-page { display: flex; flex-direction: column; height: 100%; }
+	.mobile-actions { display: none; }
+	.empty-detail { flex-direction: column; gap: 14px; font-size: 15px; color: var(--muted); text-align: center; }
+	.empty-detail a { color: var(--accent); }
+	.detail-header { flex-wrap: wrap; overflow-wrap: anywhere; }
+	.msg { overflow-wrap: anywhere; }
 	.page-header {
 		display: flex;
 		align-items: center;
@@ -397,17 +418,17 @@
 	}
 
 	.page-title {
-		font-size: 24px;
+		font-size: 27px;
 		font-weight: 600;
-		color: #f0f0f0;
+		color: var(--heading);
 	}
 
 	.delete-all-btn {
 		padding: 6px 14px;
-		background: #1e2235;
-		border: 1px solid #2d3148;
+		background: var(--hover);
+		border: 1px solid var(--edge);
 		border-radius: 8px;
-		color: #f87171;
+		color: var(--danger);
 		font-size: 13px;
 		font-weight: 500;
 		cursor: pointer;
@@ -427,7 +448,7 @@
 	.error-banner {
 		background: rgba(239, 68, 68, 0.1);
 		border: 1px solid #7f1d1d;
-		color: #f87171;
+		color: var(--danger);
 		padding: 12px 16px;
 		border-radius: 8px;
 		margin-bottom: 16px;
@@ -435,106 +456,46 @@
 	}
 
 	.muted {
-		color: #6b7280;
+		color: var(--muted);
 		font-size: 13px;
 	}
 
 	.history-layout {
 		display: flex;
 		gap: 16px;
-		height: calc(100vh - 120px);
+		flex: 1; min-height: 0;
 	}
 
 	.conversation-list-panel {
-		width: 300px;
+		width: min(39%, 380px);
 		flex-shrink: 0;
 		overflow-y: auto;
 		display: flex;
 		flex-direction: column;
-		gap: 4px;
+		gap: 9px;
 	}
 
-	.conv-row {
-		display: flex;
-		gap: 6px;
-		align-items: stretch;
+	.conv-row { display: flex; gap: 5px; align-items: center; background: var(--panel); border: 1px solid var(--edge); padding: 9px; border-radius: 14px; }
+	.conv-row:hover { background: var(--surface); }
+	.conv-row.selected { background: var(--selected); border-color: var(--violet); }
+	.conv-item { flex: 1; padding: 5px; text-align: left; border-radius: 5px; }
+	.resume-btn, .mobile-actions button { border-radius: 9px; padding: 10px; background: var(--hover); font-size: 13px; font-weight: 550; color: var(--accent); }
+	.resume-btn:hover, .mobile-actions button:hover { background: var(--primary); color: white; }
+	.delete-btn { padding: 9px; display: flex; color: var(--muted); }
+	.delete-btn:hover { color: var(--danger); }
+	.conv-row button:disabled { opacity: .5; }
+	@media(max-width: 1050px) {
+		.history-layout:not(.reading) .conversation-detail-panel, .reading .conversation-list-panel { display: none; }
+		.history-layout .conversation-list-panel { width: 100%; }
+		.mobile-actions { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 18px; }
+		.mobile-actions button { display: flex; gap: 6px; align-items: center; }
 	}
-
-	.conv-row .conv-item {
-		flex: 1;
-	}
-
-	.conv-row.selected .conv-item {
-		background: #252a3e;
-		border-color: #6366f1;
-	}
-
-	.conv-item {
-		display: block;
-		text-align: left;
-		padding: 12px;
-		background: #161822;
-		border: 1px solid #2d3148;
-		border-radius: 8px;
-		color: #c9cdd5;
-		cursor: pointer;
-		transition: all 0.15s;
-	}
-
-	.conv-item:hover {
-		background: #1e2235;
-	}
-
-	.resume-btn {
-		padding: 0 12px;
-		background: #1e2235;
-		border: 1px solid #2d3148;
-		border-radius: 8px;
-		color: #a5b4fc;
-		font-size: 12px;
-		cursor: pointer;
-		transition: background 0.15s, border-color 0.15s;
-	}
-
-	.resume-btn:hover:not(:disabled) {
-		background: #252a3e;
-		border-color: #6366f1;
-	}
-
-	.resume-btn:disabled {
-		opacity: 0.5;
-		cursor: wait;
-	}
-
-	.delete-btn {
-		padding: 0 10px;
-		background: #1e2235;
-		border: 1px solid #2d3148;
-		border-radius: 8px;
-		color: #9ca3af;
-		font-size: 16px;
-		line-height: 1;
-		cursor: pointer;
-		transition: background 0.15s, border-color 0.15s, color 0.15s;
-	}
-
-	.delete-btn:hover:not(:disabled) {
-		background: #2a1a1f;
-		border-color: #7f1d1d;
-		color: #f87171;
-	}
-
-	.delete-btn:disabled {
-		opacity: 0.5;
-		cursor: wait;
-	}
-
 	.conv-device {
 		font-size: 11px;
 		font-weight: 600;
 		text-transform: uppercase;
 		letter-spacing: 0.04em;
-		color: #a5b4fc;
+		color: var(--accent);
 		margin-bottom: 4px;
 		overflow: hidden;
 		text-overflow: ellipsis;
@@ -543,18 +504,18 @@
 
 	.conv-time {
 		font-size: 13px;
-		color: #e1e4e8;
+		color: var(--text);
 		margin-bottom: 4px;
 	}
 
 	.conv-info {
 		font-size: 12px;
-		color: #6b7280;
+		color: var(--muted);
 	}
 
 	.conv-sid {
 		margin-left: 4px;
-		color: #4b5563;
+		color: var(--muted);
 		font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
 	}
 
@@ -568,10 +529,10 @@
 
 	.pagination button {
 		padding: 6px 12px;
-		background: #252a3e;
-		border: 1px solid #2d3148;
+		background: var(--selected);
+		border: 1px solid var(--edge);
 		border-radius: 6px;
-		color: #9ca3af;
+		color: var(--muted);
 		font-size: 12px;
 		cursor: pointer;
 	}
@@ -583,19 +544,19 @@
 
 	.page-info {
 		font-size: 12px;
-		color: #6b7280;
+		color: var(--muted);
 	}
 
 	.end-hint {
-		color: #4b5563;
+		color: var(--muted);
 		margin-left: 4px;
 	}
 
 	.conversation-detail-panel {
 		flex: 1;
-		background: #161822;
-		border: 1px solid #2d3148;
-		border-radius: 12px;
+		background: var(--panel);
+		border: 1px solid var(--edge);
+		border-radius: var(--radius);
 		padding: 16px;
 		overflow-y: auto;
 	}
@@ -614,7 +575,7 @@
 		gap: 12px;
 		margin-bottom: 16px;
 		padding-bottom: 12px;
-		border-bottom: 1px solid #2d3148;
+		border-bottom: 1px solid var(--edge);
 	}
 
 	.detail-header-meta {
@@ -626,15 +587,15 @@
 	.detail-header h2 {
 		font-size: 16px;
 		font-weight: 600;
-		color: #f0f0f0;
+		color: var(--heading);
 	}
 
 	.view-toggle {
 		padding: 6px 10px;
-		background: #1e2235;
-		border: 1px solid #2d3148;
+		background: var(--hover);
+		border: 1px solid var(--edge);
 		border-radius: 6px;
-		color: #a5b4fc;
+		color: var(--accent);
 		font-size: 12px;
 		cursor: pointer;
 		flex-shrink: 0;
@@ -642,8 +603,8 @@
 	}
 
 	.view-toggle:hover {
-		background: #252a3e;
-		border-color: #6366f1;
+		background: var(--selected);
+		border-color: var(--primary);
 	}
 
 	.message-list {
@@ -659,26 +620,26 @@
 	}
 
 	.msg.user {
-		background: #1e2235;
+		background: var(--hover);
 	}
 
 	.msg.assistant {
-		background: #1a1d2e;
+		background: var(--surface);
 	}
 
 	.msg.tool {
 		background: #1a2218;
-		border-left: 3px solid #4ade80;
+		border-left: 3px solid var(--mint);
 	}
 
 	.msg.summary {
-		background: #1a1d2e;
-		border-left: 3px solid #a5b4fc;
+		background: var(--surface);
+		border-left: 3px solid var(--accent);
 		font-style: italic;
 	}
 
 	.msg.summary .msg-role {
-		color: #a5b4fc;
+		color: var(--accent);
 		font-style: normal;
 		letter-spacing: 0.04em;
 	}
@@ -688,23 +649,23 @@
 		font-size: 11px;
 		font-weight: 600;
 		text-transform: uppercase;
-		color: #6b7280;
+		color: var(--muted);
 		margin-bottom: 4px;
 	}
 
 	.msg.user .msg-role { color: #818cf8; }
-	.msg.assistant .msg-role { color: #a78bfa; }
-	.msg.tool .msg-role { color: #4ade80; }
+	.msg.assistant .msg-role { color: var(--accent); }
+	.msg.tool .msg-role { color: var(--mint); }
 
 	.msg-content {
-		color: #c9cdd5;
+		color: var(--secondary);
 		line-height: 1.5;
 		white-space: pre-wrap;
 		word-break: break-word;
 	}
 
 	.msg-content pre {
-		background: #0f1117;
+		background: var(--canvas);
 		padding: 8px;
 		border-radius: 6px;
 		font-size: 11px;
@@ -713,7 +674,7 @@
 
 	.reasoning-card {
 		background: #15182a;
-		border: 1px solid #2d3148;
+		border: 1px solid var(--edge);
 		border-left: 3px solid #c4b5fd;
 		border-radius: 8px;
 		padding: 8px 12px;
@@ -744,7 +705,7 @@
 
 	.reasoning-card-hint {
 		margin-left: auto;
-		color: #6b7280;
+		color: var(--muted);
 		font-weight: 400;
 		font-size: 11px;
 		font-style: italic;
@@ -755,7 +716,7 @@
 	}
 
 	.reasoning-card-body {
-		color: #c9cdd5;
+		color: var(--secondary);
 		line-height: 1.5;
 		margin-top: 8px;
 		white-space: pre-wrap;

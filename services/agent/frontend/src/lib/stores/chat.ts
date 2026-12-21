@@ -33,6 +33,8 @@ function nextMessageId(): number {
 export type ConnectionState = 'connecting' | 'connected' | 'disconnected' | 'reconnecting';
 
 export const messages = writable<ChatMessage[]>([]);
+// Consumed once at Chat mount. Unsent dashboard text never enters a URL or browser storage.
+export const quickPrompt = writable('');
 export const isConnected = writable(false);
 export const isProcessing = writable(false);
 export const connectionState = writable<ConnectionState>('connecting');
@@ -148,6 +150,14 @@ function endTurn() {
 	currentMetric = undefined;
 }
 
+function interruptTurn() {
+	if (pendingAssistantId !== null) {
+		handleChatEvent({type: 'error', error: 'Connection closed before the reply arrived. Check History before trying again.'});
+	} else {
+		endTurn();
+	}
+}
+
 function getWsUrl(): string {
 	const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
 	return `${protocol}//${window.location.host}/ws/chat`;
@@ -161,7 +171,7 @@ function scheduleReconnect() {
 	}, RECONNECT_DELAY_MS);
 }
 
-export function connect() {
+export function connect(onReady?: () => void) {
 	if (ws && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING)) return;
 	if (reconnectTimer) {
 		clearTimeout(reconnectTimer);
@@ -186,6 +196,8 @@ export function connect() {
 		if (dname) frame.device_name = dname;
 		if (ws && ws.readyState === WebSocket.OPEN) {
 			ws.send(JSON.stringify(frame));
+			// Only this connection can send a dashboard prompt. Reconnects have no callback.
+			onReady?.();
 		}
 	};
 
@@ -194,7 +206,7 @@ export function connect() {
 		connectionState.set('reconnecting');
 		// The turn is abandoned with the socket; stop tracking its placeholder
 		// so a late frame can't land on a stale bubble after reconnect.
-		endTurn();
+		interruptTurn();
 		scheduleReconnect();
 	};
 
@@ -292,8 +304,8 @@ export function handleChatEvent(data: ChatEvent) {
 	}
 }
 
-export function sendMessage(text: string) {
-	if (!ws || ws.readyState !== WebSocket.OPEN || !text.trim()) return;
+export function sendMessage(text: string): boolean {
+	if (!ws || ws.readyState !== WebSocket.OPEN || !text.trim() || get(isProcessing)) return false;
 
 	// Add the user message, then the assistant placeholder this turn's events
 	// stream into. The placeholder is followed by id from here on — a
@@ -310,6 +322,7 @@ export function sendMessage(text: string) {
 	isProcessing.set(true);
 
 	ws.send(JSON.stringify({ message: text }));
+	return true;
 }
 
 export function clearMessages() {
@@ -330,15 +343,7 @@ export function startNewChat() {
 	messages.set([]);
 	endTurn();
 	setSessionId(null);
-	if (ws) {
-		ws.onclose = null;
-		try { ws.close(); } catch {}
-		ws = null;
-	}
-	if (reconnectTimer) {
-		clearTimeout(reconnectTimer);
-		reconnectTimer = null;
-	}
+	disconnect();
 	connect();
 }
 
@@ -348,10 +353,12 @@ export function disconnect() {
 		reconnectTimer = null;
 	}
 	if (ws) {
-		ws.onclose = null;
+		ws.onopen = ws.onmessage = ws.onclose = ws.onerror = null;
 		ws.close();
 		ws = null;
 	}
+	interruptTurn();
+	isConnected.set(false);
 	connectionState.set('disconnected');
 }
 

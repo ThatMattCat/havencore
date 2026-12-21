@@ -81,9 +81,7 @@
 		<div>
 			<h1 class="page-title">Cameras</h1>
 			<p class="page-subtitle">
-				Map each camera to a zone (front_door, backyard, driveway). The autonomy
-				engine reasons about zones — not raw camera entity_ids — so the same
-				notification logic generalizes across deployments.
+				Group cameras by location so routines can recognize where an event happened.
 			</p>
 		</div>
 	</header>
@@ -126,14 +124,14 @@
 					<div class="row-controls">
 						<input
 							type="text"
-							placeholder="zone slug (e.g. front_door)"
+							aria-label="Zone for {cam.camera_entity}" placeholder="Zone ID, e.g. front_door"
 							list="known-zones"
 							bind:value={drafts[cam.camera_entity].zone}
 							disabled={savingEntity === cam.camera_entity}
 						/>
 						<input
 							type="text"
-							placeholder="display label (optional)"
+							aria-label="Label for {cam.camera_entity}" placeholder="Display label (optional)"
 							bind:value={drafts[cam.camera_entity].zone_label}
 							disabled={savingEntity === cam.camera_entity}
 						/>
@@ -165,12 +163,12 @@
 		margin-bottom: 24px;
 	}
 	.page-title {
-		font-size: 24px;
+		font-size: 27px;
 		font-weight: 600;
-		color: #f0f0f0;
+		color: var(--heading);
 	}
 	.page-subtitle {
-		color: #9ca3af;
+		color: var(--muted);
 		font-size: 13px;
 		margin-top: 6px;
 		max-width: 720px;
@@ -186,7 +184,7 @@
 		font-size: 13px;
 	}
 	.muted {
-		color: #6b7280;
+		color: var(--muted);
 		font-size: 14px;
 	}
 	.rows {
@@ -195,9 +193,9 @@
 		gap: 10px;
 	}
 	.row {
-		background: #161822;
-		border: 1px solid #2d3148;
-		border-radius: 12px;
+		background: var(--panel);
+		border: 1px solid var(--edge);
+		border-radius: var(--radius);
 		padding: 14px 16px;
 	}
 	.row-header {
@@ -211,7 +209,7 @@
 		font-family:
 			'JetBrains Mono', 'SF Mono', Menlo, Consolas, monospace;
 		font-size: 13px;
-		color: #e1e4e8;
+		color: var(--text);
 	}
 	.meta {
 		display: flex;
@@ -223,15 +221,15 @@
 		padding: 2px 8px;
 		border-radius: 10px;
 		background: rgba(156, 163, 175, 0.15);
-		color: #9ca3af;
+		color: var(--muted);
 	}
 	.chip-warn {
 		background: rgba(251, 191, 36, 0.15);
-		color: #fbbf24;
+		color: var(--amber);
 	}
 	.chip-soft {
 		font-size: 11px;
-		color: #6b7280;
+		color: var(--muted);
 	}
 	.row-controls {
 		display: grid;
@@ -239,19 +237,19 @@
 		gap: 8px;
 	}
 	.row-controls input {
-		background: #0f1117;
-		border: 1px solid #2d3148;
-		color: #e1e4e8;
+		background: var(--canvas);
+		border: 1px solid var(--edge);
+		color: var(--text);
 		padding: 8px 10px;
 		border-radius: 8px;
 		font-size: 13px;
 	}
 	.row-controls input:focus {
 		outline: none;
-		border-color: #6366f1;
+		border-color: var(--primary);
 	}
 	.row-controls button {
-		background: #6366f1;
+		background: var(--primary);
 		color: white;
 		border: 0;
 		padding: 0 16px;
@@ -262,8 +260,11 @@
 		min-width: 88px;
 	}
 	.row-controls button:disabled {
-		background: #2d3148;
-		color: #6b7280;
+		background: var(--edge);
+		color: var(--muted);
 		cursor: not-allowed;
 	}
+	.row-header { flex-wrap: wrap; overflow-wrap: anywhere; }
+	.row-controls > * { min-height: 42px; }
+	@media(max-width: 650px) { .row-controls { grid-template-columns: minmax(0,1fr); } }
 </style>

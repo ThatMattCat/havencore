@@ -1,6 +1,7 @@
 <script>
 	import { onMount, onDestroy, tick } from 'svelte';
-	import { messages, isConnected, isProcessing, connectionState, currentSessionId, currentDeviceName, connect, sendMessage, disconnect, clearMessages, retryNow, startNewChat } from '$lib/stores/chat';
+	import { quickPrompt, messages, isConnected, isProcessing, connectionState, currentSessionId, currentDeviceName, connect, sendMessage, disconnect, clearMessages, retryNow, startNewChat } from '$lib/stores/chat';
+	import { Plus, Eraser, UserRound, CloudSun, Lightbulb, CalendarDays, ArrowUp, ChevronDown } from '$lib/icons';
 	import ToolCallCard from '$lib/components/ToolCallCard.svelte';
 	import { sttTranscribe, ttsSpeakStream, base64ToBlob } from '$lib/api';
 	// Assistant content is untrusted (LLM output that echoes web pages, GitHub
@@ -9,9 +10,26 @@
 
 	let inputText = $state('');
 	let messagesContainer = $state(null);
+	let composer;
+	let pinned = $state(true);
+	const suggestions = [
+		{icon: Lightbulb, label: 'Check lights', text: 'Which lights are on right now?'},
+		{icon: CloudSun, label: 'Weather', text: 'What’s the weather forecast for today?'},
+		{icon: CalendarDays, label: 'My day', text: 'What’s on my calendar today?'}
+	];
+
+	function choose(text) {
+		inputText = text;
+		composer.focus();
+	}
 
 	onMount(() => {
-		connect();
+		const initial = $quickPrompt;
+		$quickPrompt = '';
+		inputText = initial;
+		connect(() => {
+			if (initial && inputText === initial) handleSend();
+		});
 		try {
 			autoSpeak = localStorage.getItem('chat.autoSpeak') === '1';
 		} catch {}
@@ -20,19 +38,19 @@
 	onDestroy(() => {
 		disconnect();
 		stopPlayback();
-		if (recording) stopRecording();
+		cancelRecording();
 	});
 
 	function handleSend() {
-		if (!inputText.trim() || $isProcessing) return;
+		if (!inputText.trim() || $isProcessing || recording || transcribing || !$isConnected) return;
 		stopPlayback();
-		sendMessage(inputText);
+		if (!sendMessage(inputText)) return;
 		inputText = '';
 		scrollToBottom();
 	}
 
 	function handleKeyDown(e) {
-		if (e.key === 'Enter' && !e.shiftKey) {
+		if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
 			e.preventDefault();
 			handleSend();
 		}
@@ -42,12 +60,13 @@
 		await tick();
 		if (messagesContainer) {
 			messagesContainer.scrollTop = messagesContainer.scrollHeight;
+			pinned = true;
 		}
 	}
 
 	// Auto-scroll on new messages
 	$effect(() => {
-		if ($messages.length > 0) {
+		if ($messages.length > 0 && pinned) {
 			scrollToBottom();
 		}
 	});
@@ -70,7 +89,10 @@
 
 	function handleNewChat() {
 		stopPlayback();
-		if (recording) stopRecording();
+		cancelRecording();
+		inputText = '';
+		micError = '';
+		pinned = true;
 		startNewChat();
 	}
 
@@ -85,6 +107,20 @@
 	let transcribing = $state(false);
 	let micError = $state('');
 	let mediaRecorder = null;
+	let voiceGeneration = 0;
+	let requesting = $state(false);
+
+	function cancelRecording() {
+		voiceGeneration++;
+		if (mediaRecorder) {
+			mediaRecorder.onstop = null;
+			mediaRecorder.ondataavailable = null;
+			stopRecording();
+		}
+		audioStream?.getTracks().forEach(t => t.stop());
+		audioStream = mediaRecorder = null;
+		requesting = recording = transcribing = false;
+	}
 	let audioStream = null;
 	let recordedChunks = [];
 	let recordedMime = 'audio/webm';
@@ -105,13 +141,23 @@
 	}
 
 	async function startRecording() {
-		if (!$isConnected || $isProcessing || transcribing) return;
+		if (!$isConnected || $isProcessing || transcribing || requesting) return;
+		const generation = ++voiceGeneration;
+		requesting = true;
 		micError = '';
 		recordedChunks = [];
 		stopPlayback();
 		try {
-			audioStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+			const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+			if (generation !== voiceGeneration) {
+				stream.getTracks().forEach(t => t.stop());
+				return;
+			}
+			requesting = false;
+			audioStream = stream;
 		} catch (e) {
+			if (generation !== voiceGeneration) return;
+			requesting = false;
 			micError = `Microphone access denied: ${e.message || e}`;
 			return;
 		}
@@ -130,7 +176,7 @@
 		mediaRecorder.ondataavailable = (ev) => {
 			if (ev.data && ev.data.size > 0) recordedChunks.push(ev.data);
 		};
-		mediaRecorder.onstop = onRecordingStopped;
+		mediaRecorder.onstop = () => onRecordingStopped(generation);
 		mediaRecorder.start();
 		recording = true;
 	}
@@ -145,7 +191,8 @@
 		recording = false;
 	}
 
-	async function onRecordingStopped() {
+	async function onRecordingStopped(generation) {
+		if (generation !== voiceGeneration) return;
 		try {
 			audioStream?.getTracks().forEach((t) => t.stop());
 		} catch {}
@@ -168,18 +215,22 @@
 		transcribing = true;
 		try {
 			const result = await sttTranscribe(audioFile);
+			if (generation !== voiceGeneration) return;
 			const text = (result.text || '').trim();
 			if (text) {
 				stopPlayback();
-				sendMessage(text);
+				if (!sendMessage(text)) {
+					inputText = [inputText, text].filter(Boolean).join(' ');
+					micError = 'Voice message not sent. Check the connection and review your draft.';
+				}
 				scrollToBottom();
 			} else {
 				micError = 'No speech detected.';
 			}
 		} catch (e) {
-			micError = e.message || String(e);
+			if (generation === voiceGeneration) micError = e.message || String(e);
 		} finally {
-			transcribing = false;
+			if (generation === voiceGeneration) transcribing = false;
 		}
 	}
 
@@ -347,12 +398,13 @@
 
 <div class="chat-page">
 	<div class="chat-header">
-		<h1 class="page-title">Chat with Selene</h1>
-		<div class="header-actions">
+		<div class="title"><h1 class="page-title">Chat</h1>
 			<span class="connection-status" class:connected={$isConnected}>
 				<span class="dot"></span>
 				{$isConnected ? 'Connected' : 'Disconnected'}
 			</span>
+			</div>
+		<div class="header-actions">
 			<span class="session-badge" title={$currentSessionId ?? 'No session yet'}>
 				{#if $currentDeviceName}
 					<span class="device-label">{$currentDeviceName}</span>
@@ -365,7 +417,7 @@
 				class:active={autoSpeak}
 				onclick={toggleAutoSpeak}
 				title={autoSpeak ? 'Auto-speak on (click to disable)' : 'Auto-speak off (click to enable)'}
-				aria-label="Toggle auto-speak"
+				aria-pressed={autoSpeak} aria-label="Toggle auto-speak"
 			>
 				{#if autoSpeak}
 					<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg>
@@ -374,8 +426,9 @@
 				{/if}
 				{#if speaking}<span class="speaking-dot"></span>{/if}
 			</button>
-			<button class="clear-btn" onclick={handleNewChat} title="Start a fresh session">New Chat</button>
-			<button class="clear-btn" onclick={clearMessages} title="Clear visible messages (same session)">Clear</button>
+			<button class="icon-btn" onclick={clearMessages} disabled={!$messages.length || $isProcessing}
+				aria-label="Clear visible messages" title="Clear visible messages (same session)"><Eraser size={17}/></button>
+			<button class="clear-btn" onclick={handleNewChat} title="Start a fresh session" aria-label="New chat"><Plus size={16}/><span>New chat</span></button>
 		</div>
 	</div>
 
@@ -387,14 +440,17 @@
 		</div>
 	{/if}
 
-	<div class="messages" bind:this={messagesContainer}>
+	<div class="messages" bind:this={messagesContainer} role="log" aria-label="Conversation"
+		onscroll={() => pinned = messagesContainer.scrollHeight - messagesContainer.clientHeight - messagesContainer.scrollTop < 60}>
 		{#if $messages.length === 0}
 			<div class="empty-state">
-				<div class="empty-icon">
-					<svg width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="#4b5563" stroke-width="1.5"><path d="M21 15a2 2 0 01-2 2H7l-4 4V5a2 2 0 012-2h14a2 2 0 012 2z"/></svg>
+				<span class="orb" style="--size: 74px"></span>
+				<h2>How can I help?</h2>
+				<div class="suggestions">
+					{#each suggestions as suggestion}
+						<button disabled={!!inputText.trim()} onclick={() => choose(suggestion.text)}><suggestion.icon size={16} />{suggestion.label}</button>
+					{/each}
 				</div>
-				<p>Start a conversation with Selene</p>
-				<p class="muted">Ask about your home, the weather, or anything else</p>
 			</div>
 		{/if}
 
@@ -414,12 +470,13 @@
 				<div class="message" class:user={msg.role === 'user'} class:assistant={msg.role === 'assistant'}>
 					<div class="message-avatar">
 						{#if msg.role === 'user'}
-							<span class="avatar user-avatar">U</span>
+							<span class="avatar user-avatar"><UserRound size={17}/></span>
 						{:else}
-							<span class="avatar assistant-avatar">S</span>
+							<span class="orb" style="--size: 32px"></span>
 						{/if}
 					</div>
 					<div class="message-body">
+						<strong class="speaker">{msg.role === 'user' ? 'You' : 'Selene'}</strong>
 						{#if msg.role === 'assistant'}
 							<!-- Show tool events -->
 							{#each msg.events.filter(e => e.type === 'tool_call' || e.type === 'tool_result') as event}
@@ -439,8 +496,8 @@
 							{/each}
 
 							<!-- Show thinking indicator -->
-							{#if !msg.content && msg.events.length > 0 && !msg.events.some(e => e.type === 'done' || e.type === 'error')}
-								<div class="thinking">
+							{#if !msg.content && $isProcessing && !msg.events.some(e => e.type === 'done' || e.type === 'error')}
+								<div class="thinking" role="status" aria-label="Thinking">
 									<span class="thinking-dot"></span>
 									<span class="thinking-dot"></span>
 									<span class="thinking-dot"></span>
@@ -467,12 +524,13 @@
 						{/if}
 
 						{#if msg.role === 'assistant' && msg.metric}
+							<details class="timing"><summary>Turn details · {fmtMs(msg.metric.total_ms)}</summary>
 							<div class="metric-badges" title="Turn timings">
 								<span class="badge">LLM {fmtMs(msg.metric.llm_ms)}</span>
 								<span class="badge">Tools {fmtMs(msg.metric.tool_ms_total)}</span>
 								<span class="badge">Total {fmtMs(msg.metric.total_ms)}</span>
 								<span class="badge">{msg.metric.iterations} iter</span>
-							</div>
+							</div></details>
 						{/if}
 					</div>
 				</div>
@@ -480,6 +538,9 @@
 		{/each}
 	</div>
 
+	{#if !pinned && $messages.length}
+		<button class="jump" onclick={scrollToBottom}><ChevronDown size={16}/>Latest message</button>
+	{/if}
 	{#if micError}
 		<div class="mic-error">{micError}</div>
 	{/if}
@@ -487,6 +548,8 @@
 	<div class="input-bar">
 		<textarea
 			class="chat-input"
+			aria-label="Message Selene"
+			bind:this={composer}
 			bind:value={inputText}
 			onkeydown={handleKeyDown}
 			placeholder={$isConnected
@@ -494,16 +557,16 @@
 					? 'Recording… click mic to stop'
 					: transcribing
 						? 'Transcribing…'
-						: 'Type a message...'
-				: 'Connecting...'}
-			disabled={!$isConnected || recording || transcribing}
+						: 'Message Selene…'
+				: 'Draft a message…'}
+			disabled={recording || transcribing}
 			rows="1"
 		></textarea>
 		<button
 			class="mic-btn"
 			class:recording
 			onclick={toggleMic}
-			disabled={!$isConnected || $isProcessing || transcribing}
+			disabled={!recording && (!$isConnected || $isProcessing || requesting || transcribing)}
 			title={recording ? 'Stop recording' : 'Record voice message'}
 			aria-label={recording ? 'Stop recording' : 'Record voice message'}
 		>
@@ -516,11 +579,11 @@
 			{/if}
 		</button>
 		<button
-			class="send-btn"
+			class="send-btn" aria-label="Send message" title="Send (Enter)"
 			onclick={handleSend}
-			disabled={!$isConnected || $isProcessing || !inputText.trim()}
+			disabled={!$isConnected || $isProcessing || !inputText.trim() || recording || transcribing}
 		>
-			<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg>
+			<ArrowUp size={22}/>
 		</button>
 	</div>
 </div>
@@ -529,8 +592,9 @@
 	.chat-page {
 		display: flex;
 		flex-direction: column;
-		height: calc(100vh - 48px);
-		max-width: 900px;
+		height: 100%;
+		position: relative;
+		max-width: 1050px;
 		margin: 0 auto;
 	}
 
@@ -539,21 +603,21 @@
 		justify-content: space-between;
 		align-items: center;
 		padding-bottom: 16px;
-		border-bottom: 1px solid #2d3148;
+		border-bottom: 1px solid var(--edge);
 		margin-bottom: 0;
 		flex-shrink: 0;
 	}
 
 	.page-title {
-		font-size: 20px;
+		font-size: 26px;
 		font-weight: 600;
-		color: #f0f0f0;
+		color: var(--heading);
 	}
 
 	.header-actions {
 		display: flex;
 		align-items: center;
-		gap: 12px;
+		gap: 8px;
 	}
 
 	.connection-status {
@@ -561,22 +625,22 @@
 		align-items: center;
 		gap: 6px;
 		font-size: 12px;
-		color: #f87171;
+		color: var(--danger);
 	}
 
 	.connection-status.connected {
-		color: #4ade80;
+		color: var(--mint);
 	}
 
 	.connection-status .dot {
 		width: 8px;
 		height: 8px;
 		border-radius: 50%;
-		background: #f87171;
+		background: var(--danger);
 	}
 
 	.connection-status.connected .dot {
-		background: #4ade80;
+		background: var(--mint);
 	}
 
 	.session-badge {
@@ -584,63 +648,49 @@
 		align-items: center;
 		gap: 4px;
 		padding: 3px 8px;
-		background: #1a1d2e;
-		border: 1px solid #2d3148;
+		background: var(--surface);
+		border: 1px solid var(--edge);
 		border-radius: 10px;
-		color: #9ca3af;
+		color: var(--muted);
 		font-size: 11px;
 	}
 
 	.session-badge .session-id {
 		font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-		color: #c9cdd5;
+		color: var(--secondary);
 	}
 
 	.session-badge .device-label {
-		color: #a5b4fc;
+		color: var(--accent);
 		font-weight: 500;
 	}
 
 	.session-badge .badge-sep {
-		color: #4b5563;
+		color: var(--muted);
 	}
 
-	.clear-btn {
-		padding: 6px 12px;
-		background: #252a3e;
-		border: 1px solid #2d3148;
-		border-radius: 6px;
-		color: #9ca3af;
-		font-size: 12px;
-		cursor: pointer;
-	}
-
-	.clear-btn:hover {
-		background: #2d3148;
-		color: #e1e4e8;
-	}
-
-	.messages {
-		flex: 1;
-		overflow-y: auto;
-		padding: 20px 0;
-	}
-
+	.title, .clear-btn, .suggestions, .suggestions button, .jump { display: flex; align-items: center; gap: 9px; }
+	.title { gap: 16px; }
+	.clear-btn { border-radius: 11px; padding: 0 14px; height: 39px; background: var(--primary); color: white; font-size: 13px; font-weight: 600; }
+	.clear-btn:hover { background: #7862e9; }
+	.messages { flex: 1; min-height: 0; overflow-y: auto; padding: 14px max(5px, (100% - 800px) / 2); }
 	.empty-state {
-		display: flex;
-		flex-direction: column;
-		align-items: center;
-		justify-content: center;
-		height: 100%;
-		gap: 8px;
-		color: #6b7280;
-		font-size: 14px;
+		display: flex; flex-direction: column; align-items: center; justify-content: center;
+		min-height: 100%; gap: 24px; background: radial-gradient(ellipse closest-side, #7360db17, transparent);
 	}
-
-	.empty-state .muted {
-		font-size: 13px;
-		color: #4b5563;
+	.empty-state h2 { font-size: clamp(26px, 3vw, 38px); font-weight: 570; letter-spacing: -.04em; }
+	.suggestions { justify-content: center; flex-wrap: wrap; }
+	.suggestions button, .jump {
+		padding: 11px 14px; color: var(--secondary); background: var(--panel);
+		font-size: 13px; border: 1px solid var(--edge); border-radius: 14px;
 	}
+	.suggestions :global(svg) { color: var(--accent); }
+	.suggestions button:disabled { opacity: .55; }
+	.suggestions button:enabled:hover, .jump:hover { color: var(--heading); border-color: var(--accent); }
+	.jump { position: absolute; bottom: 110px; left: 50%; transform: translateX(-50%); box-shadow: 0 4px 16px #0004; }
+	.speaker { display: block; margin: 5px 0 8px; font-size: 14px; font-weight: 620; }
+	.timing { font-size: 12px; color: var(--muted); margin-top: 10px; }
+	.timing summary { cursor: pointer; width: fit-content; }
 
 	.message {
 		display: flex;
@@ -665,24 +715,26 @@
 		color: #d1d5db;
 	}
 
-	.assistant-avatar {
-		background: linear-gradient(135deg, #6366f1, #8b5cf6);
-		color: white;
-	}
-
 	.message-body {
 		flex: 1;
 		min-width: 0;
 	}
 
 	.message-content {
-		font-size: 14px;
+		overflow-wrap: anywhere;
+		font-size: 15px;
 		line-height: 1.6;
-		color: #e1e4e8;
+		color: var(--text);
 	}
 
+	.message-content :global(:is(ul,ol)) { padding-left: 1.5em; margin: 8px 0; }
+	.message-content :global(a) { color: var(--accent); text-decoration: underline; }
+	.message-content :global(img) { max-width: 100%; height: auto; border-radius: 14px; }
+	.message-content :global(table) { display: block; overflow-x: auto; }
+	.message-content :global(:is(td,th)) { padding: 7px; border: 1px solid var(--edge); }
 	.message.user .message-content {
-		color: #c9cdd5;
+		white-space: pre-wrap;
+		color: var(--secondary);
 	}
 
 	.message-content :global(p) {
@@ -694,14 +746,14 @@
 	}
 
 	.message-content :global(code) {
-		background: #1a1d2e;
+		background: var(--surface);
 		padding: 2px 6px;
 		border-radius: 4px;
 		font-size: 13px;
 	}
 
 	.message-content :global(pre) {
-		background: #0f1117;
+		background: var(--canvas);
 		padding: 12px;
 		border-radius: 8px;
 		overflow-x: auto;
@@ -721,9 +773,9 @@
 	}
 
 	.metric-badges .badge {
-		background: #1a1d2e;
-		color: #9ca3af;
-		border: 1px solid #2d3148;
+		background: var(--surface);
+		color: var(--muted);
+		border: 1px solid var(--edge);
 		padding: 2px 8px;
 		border-radius: 10px;
 		font-size: 11px;
@@ -739,7 +791,7 @@
 	.thinking-dot {
 		width: 8px;
 		height: 8px;
-		background: #6b7280;
+		background: var(--muted);
 		border-radius: 50%;
 		animation: pulse 1.4s ease-in-out infinite;
 	}
@@ -753,43 +805,20 @@
 	}
 
 	.input-bar {
-		display: flex;
-		gap: 10px;
-		padding: 16px 0 0;
-		border-top: 1px solid #2d3148;
-		flex-shrink: 0;
+		width: min(100%, 820px); margin: 10px auto 0; display: flex; align-items: flex-end;
+		gap: 6px; background: var(--panel); border: 1px solid var(--strong-edge);
+		border-radius: 20px; padding: 9px; flex-shrink: 0;
 	}
-
+	.input-bar:focus-within { border-color: var(--violet); box-shadow: 0 0 0 3px #997dff16; }
 	.chat-input {
-		flex: 1;
-		background: #161822;
-		border: 1px solid #2d3148;
-		border-radius: 10px;
-		padding: 12px 16px;
-		color: #e1e4e8;
-		font-size: 14px;
-		font-family: inherit;
-		resize: none;
-		outline: none;
-		transition: border-color 0.15s;
+		flex: 1; background: transparent; border: none; color: var(--heading); font-size: 16px;
+		padding: 10px 12px; resize: none; outline: none; line-height: 24px;
+		field-sizing: content; max-height: min(30dvh, 200px);
 	}
-
-	.chat-input:focus {
-		border-color: #6366f1;
-	}
-
-	.chat-input::placeholder {
-		color: #4b5563;
-	}
-
-	.chat-input:disabled {
-		opacity: 0.5;
-	}
-
 	.send-btn {
 		width: 44px;
 		height: 44px;
-		background: linear-gradient(135deg, #6366f1, #8b5cf6);
+		background: linear-gradient(125deg, var(--primary), #7454cf);
 		border: none;
 		border-radius: 10px;
 		color: white;
@@ -815,26 +844,26 @@
 		display: inline-flex;
 		align-items: center;
 		justify-content: center;
-		width: 32px;
-		height: 28px;
+		width: 39px;
+		height: 39px;
 		padding: 0;
-		background: #252a3e;
-		border: 1px solid #2d3148;
-		border-radius: 6px;
-		color: #9ca3af;
+		background: var(--panel);
+		border: 1px solid var(--edge);
+		border-radius: 10px;
+		color: var(--muted);
 		cursor: pointer;
 		transition: background 0.15s, color 0.15s, border-color 0.15s;
 	}
 
 	.icon-btn:hover {
-		background: #2d3148;
-		color: #e1e4e8;
+		background: var(--edge);
+		color: var(--text);
 	}
 
 	.icon-btn.active {
 		background: rgba(99, 102, 241, 0.15);
-		border-color: #6366f1;
-		color: #a5b4fc;
+		border-color: var(--primary);
+		color: var(--accent);
 	}
 
 	.speaking-dot {
@@ -843,19 +872,19 @@
 		right: -2px;
 		width: 8px;
 		height: 8px;
-		background: #4ade80;
+		background: var(--mint);
 		border-radius: 50%;
-		box-shadow: 0 0 0 2px #161822;
+		box-shadow: 0 0 0 2px var(--panel);
 		animation: pulse 1.4s ease-in-out infinite;
 	}
 
 	.mic-btn {
 		width: 44px;
 		height: 44px;
-		background: #252a3e;
-		border: 1px solid #2d3148;
+		background: var(--panel);
+		border: 1px solid var(--edge);
 		border-radius: 10px;
-		color: #c9cdd5;
+		color: var(--secondary);
 		cursor: pointer;
 		display: flex;
 		align-items: center;
@@ -865,8 +894,8 @@
 	}
 
 	.mic-btn:hover:not(:disabled) {
-		background: #2d3148;
-		color: #e1e4e8;
+		background: var(--edge);
+		color: var(--text);
 	}
 
 	.mic-btn.recording {
@@ -896,7 +925,7 @@
 
 	.mic-error {
 		background: rgba(239, 68, 68, 0.1);
-		color: #f87171;
+		color: var(--danger);
 		padding: 8px 12px;
 		border-radius: 8px;
 		font-size: 12px;
@@ -909,7 +938,7 @@
 		gap: 10px;
 		background: rgba(234, 179, 8, 0.08);
 		border: 1px solid rgba(234, 179, 8, 0.3);
-		color: #fbbf24;
+		color: var(--amber);
 		padding: 8px 12px;
 		border-radius: 8px;
 		font-size: 12px;
@@ -920,7 +949,7 @@
 	.conn-banner.disconnected {
 		background: rgba(239, 68, 68, 0.1);
 		border-color: rgba(239, 68, 68, 0.3);
-		color: #f87171;
+		color: var(--danger);
 	}
 
 	.conn-banner-dot {
@@ -961,7 +990,7 @@
 		display: flex;
 		align-items: center;
 		gap: 6px;
-		color: #f87171;
+		color: var(--danger);
 		font-size: 12px;
 		font-weight: 600;
 		margin-bottom: 4px;
@@ -976,9 +1005,9 @@
 	}
 
 	.summary-card {
-		background: #1a1d2e;
-		border: 1px solid #2d3148;
-		border-left: 3px solid #a5b4fc;
+		background: var(--surface);
+		border: 1px solid var(--edge);
+		border-left: 3px solid var(--accent);
 		border-radius: 8px;
 		padding: 8px 12px;
 		margin: 6px 0;
@@ -990,7 +1019,7 @@
 		align-items: center;
 		gap: 8px;
 		cursor: pointer;
-		color: #a5b4fc;
+		color: var(--accent);
 		font-weight: 600;
 		list-style: none;
 		user-select: none;
@@ -1008,7 +1037,7 @@
 
 	.summary-card-hint {
 		margin-left: auto;
-		color: #6b7280;
+		color: var(--muted);
 		font-weight: 400;
 		font-size: 11px;
 		font-style: italic;
@@ -1019,7 +1048,7 @@
 	}
 
 	.summary-card-body {
-		color: #c9cdd5;
+		color: var(--secondary);
 		font-style: italic;
 		line-height: 1.5;
 		margin-top: 8px;
@@ -1028,8 +1057,8 @@
 	}
 
 	.reasoning-card {
-		background: #1a1d2e;
-		border: 1px solid #2d3148;
+		background: var(--surface);
+		border: 1px solid var(--edge);
 		border-left: 3px solid #c4b5fd;
 		border-radius: 8px;
 		padding: 8px 12px;
@@ -1060,7 +1089,7 @@
 
 	.reasoning-card-hint {
 		margin-left: auto;
-		color: #6b7280;
+		color: var(--muted);
 		font-weight: 400;
 		font-size: 11px;
 		font-style: italic;
@@ -1071,12 +1100,39 @@
 	}
 
 	.reasoning-card-body {
-		color: #c9cdd5;
+		color: var(--secondary);
 		line-height: 1.5;
 		margin-top: 8px;
 		white-space: pre-wrap;
 		word-break: break-word;
 		font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 		font-size: 12px;
+	}
+	.icon-btn:disabled { opacity: .45; }
+	.chat-header { flex-wrap: wrap; gap: 12px; }
+	.session-badge { overflow-wrap: anywhere; max-width: 250px; }
+	@media(max-width: 1060px) {
+		.session-badge { order: 4; flex-basis: 100%; width: fit-content; }
+		.header-actions { justify-content: flex-end; }
+	}
+	@media(max-width: 620px) {
+		.title { gap: 10px; }
+		.page-title { font-size: 21px; }
+		.connection-status { font-size: 11px; }
+		.chat-header { gap: 9px; padding-bottom: 10px; }
+		.header-actions { display: contents; }
+		.title { margin-right: auto; }
+		.clear-btn { gap: 4px; font-size: 12px; padding: 0 10px; }
+		.session-badge { background: none; border: 0; max-width: 100%; padding: 0; }
+		.suggestions { gap: 7px; }
+		.suggestions button { padding: 11px 9px; gap: 6px; font-size: 12px; }
+		.input-bar { padding: 6px; border-radius: 17px; }
+		.message { gap: 10px; }
+	}
+	@media(max-width: 369px) {
+		.clear-btn { width: 39px; justify-content: center; }
+		.clear-btn span { display: none; }
+		.suggestions { max-width: 220px; }
+		.suggestions button { flex: 1 0 100%; justify-content: center; }
 	}
 </style>

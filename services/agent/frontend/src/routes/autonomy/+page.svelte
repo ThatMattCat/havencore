@@ -1,5 +1,5 @@
 <script>
-	import { onMount, onDestroy } from 'svelte';
+	import { onMount, onDestroy, tick } from 'svelte';
 	import Card from '$lib/components/Card.svelte';
 	import StatusBadge from '$lib/components/StatusBadge.svelte';
 	import AgendaForm from './AgendaForm.svelte';
@@ -12,6 +12,7 @@
 	let runs = $state([]);
 	let liveRuns = $state([]);
 	let awaiting = $state([]);
+	let pendingList = $state(null);
 	let error = $state('');
 	let loading = $state(true);
 
@@ -186,22 +187,19 @@
 	}
 
 	onMount(() => {
-		refresh();
 		connectWS();
-		// If arriving via a confirmation deep-link, scroll the pending card
-		// into view once data lands.
-		const params = new URLSearchParams(location.search);
-		if (params.has('confirm')) {
-			queueMicrotask(() => {
-				const el = document.querySelector('.pending-list');
-				if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
-			});
-		}
+		refresh().then(async () => {
+			if (!new URLSearchParams(location.search).has('confirm')) return;
+			await tick();
+			pendingList?.scrollIntoView({ block: 'start' });
+		});
+
 	});
 
 	onDestroy(() => {
 		if (reconnectTimer) clearTimeout(reconnectTimer);
 		try {
+			if (ws) ws.onclose = null;
 			ws?.close();
 		} catch {}
 	});
@@ -269,33 +267,33 @@
 	{:else}
 		<!-- Section 1: Engine stats -->
 		<div class="stats">
-			<Card title="Runs (last hour)">
+			<Card title="Runs last hour">
 				<div class="big-number">{status?.runs_last_hour ?? 0}</div>
 				<div class="muted">of {status?.rate_limit_per_hour ?? '—'} allowed</div>
 			</Card>
-			<Card title="Deferred (quiet hours)">
+			<Card title="Quiet hours">
 				<div class="big-number">{status?.deferred_runs_pending ?? 0}</div>
-				<div class="muted">pending resume</div>
+				<div class="muted">deferred runs</div>
 			</Card>
 			<Card title="MQTT">
 				<StatusBadge
 					status={status?.mqtt_connected ? 'healthy' : 'unhealthy'}
 					label={status?.mqtt_connected ? 'Connected' : 'Offline'}
 				/>
-				<div class="muted">{status?.subscribed_topics?.length ?? 0} topics subscribed</div>
+				<div class="muted">{status?.subscribed_topics?.length ?? 0} {status?.subscribed_topics?.length === 1 ? 'topic' : 'topics'} subscribed</div>
 			</Card>
 			<Card title="Live feed">
 				<StatusBadge
 					status={wsStatus === 'connected' ? 'healthy' : 'unhealthy'}
 					label={wsStatus}
 				/>
-				<div class="muted">WS /ws/autonomy/runs</div>
+				<div class="muted">Run updates</div>
 			</Card>
 		</div>
 
 		{#if awaiting.length > 0}
 			<Card title="Pending confirmations ({awaiting.length})">
-				<div class="pending-list">
+				<div class="pending-list" bind:this={pendingList}>
 					{#each awaiting as run (run.id)}
 						<div class="pending-row">
 							<div class="pending-meta">
@@ -332,7 +330,7 @@
 			{#if items.length === 0}
 				<p class="muted">No agenda items yet. Click "New item" to create one.</p>
 			{:else}
-				<div class="table-wrapper">
+				<div class="table-wrapper agenda">
 					<table class="table">
 						<thead>
 							<tr>
@@ -541,9 +539,9 @@
 	}
 
 	.page-title {
-		font-size: 24px;
+		font-size: 27px;
 		font-weight: 600;
-		color: #f0f0f0;
+		color: var(--heading);
 	}
 
 	.header-actions {
@@ -561,19 +559,19 @@
 	.big-number {
 		font-size: 28px;
 		font-weight: 700;
-		color: #a78bfa;
+		color: var(--accent);
 		margin-bottom: 4px;
 	}
 
 	.muted {
-		color: #6b7280;
+		color: var(--muted);
 		font-size: 13px;
 	}
 
 	.error-banner {
 		background: rgba(239, 68, 68, 0.1);
 		border: 1px solid #7f1d1d;
-		color: #f87171;
+		color: var(--danger);
 		padding: 12px 16px;
 		border-radius: 8px;
 		font-size: 14px;
@@ -585,13 +583,13 @@
 	.dismiss {
 		background: none;
 		border: none;
-		color: #f87171;
+		color: var(--danger);
 		font-size: 18px;
 		cursor: pointer;
 	}
 
 	.btn {
-		border: 1px solid #2d3148;
+		border: 1px solid var(--edge);
 		border-radius: 8px;
 		padding: 8px 14px;
 		font-size: 13px;
@@ -606,7 +604,7 @@
 	}
 
 	.btn.primary {
-		background: linear-gradient(135deg, #6366f1, #8b5cf6);
+		background: linear-gradient(125deg, var(--primary), #7454cf);
 		color: white;
 		border-color: transparent;
 	}
@@ -616,17 +614,17 @@
 	}
 
 	.btn.ghost {
-		background: #252a3e;
-		color: #c9cdd5;
+		background: var(--selected);
+		color: var(--secondary);
 	}
 
 	.btn.ghost:hover {
-		background: #2d3148;
+		background: var(--edge);
 	}
 
 	.btn.danger {
 		background: rgba(239, 68, 68, 0.1);
-		color: #f87171;
+		color: var(--danger);
 		border-color: #7f1d1d;
 	}
 
@@ -641,17 +639,19 @@
 	}
 
 	.pending-row {
+		flex-wrap: wrap;
 		display: flex;
 		justify-content: space-between;
 		align-items: flex-start;
 		gap: 14px;
 		padding: 10px 12px;
-		border: 1px solid #3b3d55;
+		border: 1px solid var(--strong-edge);
 		border-radius: 8px;
 		background: rgba(167, 139, 250, 0.05);
 	}
 
 	.pending-meta {
+		overflow-wrap: anywhere; min-width: min(230px, 100%);
 		display: flex;
 		flex-direction: column;
 		gap: 4px;
@@ -660,7 +660,7 @@
 
 	.pending-summary {
 		font-size: 13px;
-		color: #e1e4e8;
+		color: var(--text);
 	}
 
 	.audit {
@@ -674,7 +674,7 @@
 	}
 
 	.audit li.skipped {
-		color: #6b7280;
+		color: var(--muted);
 	}
 
 	.pending-actions {
@@ -684,7 +684,7 @@
 
 	.small {
 		font-size: 11px;
-		color: #6b7280;
+		color: var(--muted);
 	}
 
 	.table-wrapper {
@@ -701,12 +701,12 @@
 	.table td {
 		text-align: left;
 		padding: 8px 10px;
-		border-bottom: 1px solid #1e2235;
+		border-bottom: 1px solid var(--hover);
 		vertical-align: middle;
 	}
 
 	.table th {
-		color: #9ca3af;
+		color: var(--muted);
 		font-weight: 500;
 		font-size: 12px;
 		text-transform: uppercase;
@@ -720,23 +720,23 @@
 	.mono {
 		font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
 		font-size: 12px;
-		color: #c9cdd5;
+		color: var(--secondary);
 	}
 
 	.chip {
 		display: inline-block;
 		padding: 2px 8px;
 		border-radius: 10px;
-		background: #252a3e;
-		color: #a78bfa;
+		background: var(--selected);
+		color: var(--accent);
 		font-size: 11px;
 		font-weight: 500;
 	}
 
 	.toggle {
-		background: #252a3e;
-		color: #6b7280;
-		border: 1px solid #2d3148;
+		background: var(--selected);
+		color: var(--muted);
+		border: 1px solid var(--edge);
 		border-radius: 10px;
 		padding: 3px 10px;
 		font-size: 11px;
@@ -746,7 +746,7 @@
 
 	.toggle.on {
 		background: rgba(74, 222, 128, 0.1);
-		color: #4ade80;
+		color: var(--mint);
 		border-color: rgba(74, 222, 128, 0.3);
 	}
 
@@ -791,17 +791,17 @@
 	}
 
 	.live-row .ts {
-		color: #6b7280;
+		color: var(--muted);
 	}
 
 	.live-row .src {
-		color: #8b5cf6;
+		color: var(--violet);
 		font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
 		font-size: 11px;
 	}
 
 	.live-row .summary {
-		color: #c9cdd5;
+		color: var(--secondary);
 		overflow: hidden;
 		text-overflow: ellipsis;
 		white-space: nowrap;
@@ -811,18 +811,18 @@
 		padding: 2px 8px;
 		border-radius: 10px;
 		font-size: 11px;
-		background: #252a3e;
-		color: #9ca3af;
+		background: var(--selected);
+		color: var(--muted);
 	}
 
 	.status-pill.ok {
 		background: rgba(74, 222, 128, 0.1);
-		color: #4ade80;
+		color: var(--mint);
 	}
 
 	.status-pill.err {
 		background: rgba(239, 68, 68, 0.1);
-		color: #f87171;
+		color: var(--danger);
 	}
 
 	.status-pill.skip {
@@ -832,7 +832,7 @@
 
 	.status-pill.pending {
 		background: rgba(99, 102, 241, 0.1);
-		color: #a78bfa;
+		color: var(--accent);
 	}
 
 	.src-block {
@@ -846,7 +846,7 @@
 	.src-title {
 		font-size: 13px;
 		font-weight: 600;
-		color: #c9cdd5;
+		color: var(--secondary);
 		margin-bottom: 6px;
 	}
 
@@ -860,7 +860,7 @@
 
 	.topic-list li {
 		padding: 3px 0;
-		color: #8b5cf6;
+		color: var(--violet);
 		font-size: 11px;
 	}
 
@@ -877,7 +877,7 @@
 	}
 
 	.tier-count {
-		color: #a78bfa;
+		color: var(--accent);
 		font-weight: 600;
 	}
 
@@ -889,11 +889,30 @@
 	}
 
 	.input {
-		background: #0f1117;
-		border: 1px solid #2d3148;
-		color: #e1e4e8;
+		background: var(--canvas);
+		border: 1px solid var(--edge);
+		color: var(--text);
 		border-radius: 6px;
 		padding: 6px 10px;
 		font-size: 13px;
+	}
+	@media(max-width: 940px) {
+		.agenda .table, .agenda tbody { display: block; }
+		.agenda thead { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden; }
+		.agenda tr { display: grid; grid-template-columns: minmax(0,1fr) auto; align-items: center; gap: 9px; padding: 14px 0; }
+		.agenda tr + tr { border-top: 1px solid var(--edge); }
+		.agenda .table td { border: 0; padding: 0; white-space: normal; overflow-wrap: anywhere; }
+		.agenda td:first-child { font-size: 15px; font-weight: 600; }
+		.agenda td:nth-child(n+3) { grid-column: 1/-1; display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; }
+		.agenda td:nth-child(n+3)::before { color: var(--muted); min-width: 58px; font: 12px 'DM Sans Variable', sans-serif; }
+		.agenda td:nth-child(3)::before { content: 'Trigger'; }
+		.agenda td:nth-child(4)::before { content: 'Level'; }
+		.agenda td:nth-child(5)::before { content: 'Next'; }
+		.agenda td:nth-child(6)::before { content: 'Last'; }
+		.agenda td:nth-child(7)::before { content: 'Enabled'; }
+		.agenda td.actions { margin-top: 4px; }
+		.agenda .actions button { flex: 1; }
+		.live-row { display: flex; flex-wrap: wrap; }
+		.live-row .summary { flex-basis: 100%; white-space: normal; overflow-wrap: anywhere; }
 	}
 </style>

@@ -177,8 +177,6 @@
 		invite: 'Create invitation' };
 </script>
 
-<svelte:head><title>Permissions · HavenCore</title></svelte:head>
-
 <div class="permissions">
 	<header class="between">
 		<div><h1>Permissions</h1><p>Manage paired phones, shared kiosks and their roles.</p></div>

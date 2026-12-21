@@ -1,9 +1,14 @@
 <script>
+	import Modal from '$lib/components/Modal.svelte';
 	import cronstrue from 'cronstrue';
 	import ReminderTimePicker from './ReminderTimePicker.svelte';
 
-	let { item = null, timezone = 'UTC', onclose, onsaved } = $props();
+	import { untrack } from 'svelte';
 
+	let { item: initialItem = null, timezone = 'UTC', onclose, onsaved } = $props();
+
+	// A draft belongs to the item selected when this dialog opened.
+	const item = untrack(() => initialItem);
 	const isEdit = !!item;
 
 	// --- Reference data (surfaced as help content) ---
@@ -415,11 +420,11 @@
 	}
 </script>
 
-<div class="modal-backdrop" onclick={onclose} role="presentation">
-	<div class="modal" onclick={(e) => e.stopPropagation()} role="dialog">
+<Modal label={isEdit ? 'Edit agenda item' : 'Create agenda item'} {onclose}>
+	<div class="modal">
 		<div class="modal-header">
 			<h2>{isEdit ? 'Edit' : 'Create'} agenda item</h2>
-			<button class="close-btn" onclick={onclose}>×</button>
+			<button class="close-btn" aria-label="Close" onclick={onclose}>×</button>
 		</div>
 
 		<div class="modal-body">
@@ -905,27 +910,15 @@
 			</button>
 		</div>
 	</div>
-</div>
+</Modal>
 
 <style>
-	.modal-backdrop {
-		position: fixed;
-		inset: 0;
-		background: rgba(0, 0, 0, 0.6);
-		display: flex;
-		align-items: center;
-		justify-content: center;
-		z-index: 100;
-		padding: 20px;
-	}
-
 	.modal {
-		background: #161822;
-		border: 1px solid #2d3148;
-		border-radius: 12px;
-		width: 100%;
-		max-width: 720px;
-		max-height: 90vh;
+		background: var(--panel);
+		border: 1px solid var(--edge);
+		border-radius: var(--radius);
+		width: min(720px, 94vw);
+		max-height: 90dvh;
 		display: flex;
 		flex-direction: column;
 	}
@@ -935,24 +928,25 @@
 		display: flex;
 		justify-content: space-between;
 		align-items: center;
-		border-bottom: 1px solid #2d3148;
+		border-bottom: 1px solid var(--edge);
 	}
 
 	.modal-header h2 {
 		font-size: 17px;
 		font-weight: 600;
-		color: #f0f0f0;
+		color: var(--heading);
 	}
 
 	.close-btn {
 		background: none;
 		border: none;
-		color: #9ca3af;
+		color: var(--muted);
 		font-size: 22px;
 		cursor: pointer;
 	}
 
 	.modal-body {
+		overflow-wrap: anywhere;
 		padding: 20px;
 		overflow-y: auto;
 		display: flex;
@@ -962,7 +956,7 @@
 
 	.modal-footer {
 		padding: 14px 20px;
-		border-top: 1px solid #2d3148;
+		border-top: 1px solid var(--edge);
 		display: flex;
 		justify-content: flex-end;
 		gap: 10px;
@@ -982,7 +976,7 @@
 	}
 
 	.field > span {
-		color: #c9cdd5;
+		color: var(--secondary);
 		font-size: 12px;
 		font-weight: 500;
 	}
@@ -997,9 +991,9 @@
 		width: 18px;
 		height: 18px;
 		border-radius: 50%;
-		background: #252a3e;
-		border: 1px solid #2d3148;
-		color: #a78bfa;
+		background: var(--selected);
+		border: 1px solid var(--edge);
+		color: var(--accent);
 		font-size: 11px;
 		font-weight: 700;
 		line-height: 1;
@@ -1011,8 +1005,8 @@
 	}
 
 	.info-btn:hover {
-		background: #2d3148;
-		border-color: #6366f1;
+		background: var(--edge);
+		border-color: var(--primary);
 	}
 
 	.checkbox-field {
@@ -1020,14 +1014,14 @@
 		align-items: center;
 		gap: 8px;
 		font-size: 13px;
-		color: #c9cdd5;
+		color: var(--secondary);
 		cursor: pointer;
 	}
 
 	.input {
-		background: #0f1117;
-		border: 1px solid #2d3148;
-		color: #e1e4e8;
+		background: var(--canvas);
+		border: 1px solid var(--edge);
+		color: var(--text);
 		border-radius: 6px;
 		padding: 7px 10px;
 		font-size: 13px;
@@ -1037,7 +1031,7 @@
 
 	.input:focus {
 		outline: none;
-		border-color: #6366f1;
+		border-color: var(--primary);
 	}
 
 	.mono {
@@ -1046,12 +1040,12 @@
 	}
 
 	.muted {
-		color: #6b7280;
+		color: var(--muted);
 		font-size: 11px;
 	}
 
 	.hint {
-		color: #9ca3af;
+		color: var(--muted);
 		line-height: 1.4;
 	}
 
@@ -1060,22 +1054,22 @@
 	}
 
 	.invalid {
-		color: #f87171;
+		color: var(--danger);
 	}
 
 	.tag {
 		display: inline-block;
 		margin-left: 6px;
 		padding: 1px 6px;
-		background: #252a3e;
+		background: var(--selected);
 		border-radius: 4px;
-		color: #a78bfa;
+		color: var(--accent);
 		font-size: 10px;
 		font-weight: 500;
 	}
 
 	.fieldset {
-		border: 1px solid #2d3148;
+		border: 1px solid var(--edge);
 		border-radius: 8px;
 		padding: 12px 14px;
 		display: flex;
@@ -1085,7 +1079,7 @@
 
 	.fieldset legend {
 		padding: 0 6px;
-		color: #a78bfa;
+		color: var(--accent);
 		font-size: 12px;
 		font-weight: 600;
 	}
@@ -1101,7 +1095,7 @@
 		align-items: center;
 		gap: 5px;
 		font-size: 13px;
-		color: #c9cdd5;
+		color: var(--secondary);
 		cursor: pointer;
 	}
 
@@ -1111,11 +1105,11 @@
 		border-radius: 8px;
 		padding: 12px 14px;
 		font-size: 12px;
-		color: #c9cdd5;
+		color: var(--secondary);
 	}
 
 	.help-title {
-		color: #a78bfa;
+		color: var(--accent);
 		font-weight: 600;
 		margin-bottom: 6px;
 	}
@@ -1123,7 +1117,7 @@
 	.help-lede {
 		margin: 0 0 8px 0;
 		line-height: 1.5;
-		color: #9ca3af;
+		color: var(--muted);
 	}
 
 	.help-list {
@@ -1136,21 +1130,21 @@
 	}
 
 	.help-list code {
-		color: #fbbf24;
+		color: var(--amber);
 	}
 
 	.help-foot {
 		margin: 10px 0 0 0;
 		padding-top: 8px;
-		border-top: 1px solid #2d3148;
-		color: #9ca3af;
+		border-top: 1px solid var(--edge);
+		color: var(--muted);
 		line-height: 1.45;
 	}
 
 	.warning {
 		background: rgba(251, 191, 36, 0.08);
 		border: 1px solid #78350f;
-		color: #fbbf24;
+		color: var(--amber);
 		padding: 8px 12px;
 		border-radius: 6px;
 		font-size: 12px;
@@ -1173,14 +1167,14 @@
 
 	.json-preview {
 		background: #0b0d14;
-		border: 1px solid #2d3148;
+		border: 1px solid var(--edge);
 		border-radius: 8px;
 		padding: 8px 12px;
 	}
 
 	.json-preview summary {
 		cursor: pointer;
-		color: #a78bfa;
+		color: var(--accent);
 		font-size: 12px;
 		font-weight: 500;
 		user-select: none;
@@ -1188,7 +1182,7 @@
 
 	.json-preview pre {
 		margin-top: 8px;
-		color: #c9cdd5;
+		color: var(--secondary);
 		font-size: 11px;
 		max-height: 240px;
 		overflow: auto;
@@ -1198,14 +1192,14 @@
 	.error {
 		background: rgba(239, 68, 68, 0.1);
 		border: 1px solid #7f1d1d;
-		color: #f87171;
+		color: var(--danger);
 		padding: 8px 12px;
 		border-radius: 6px;
 		font-size: 13px;
 	}
 
 	.btn {
-		border: 1px solid #2d3148;
+		border: 1px solid var(--edge);
 		border-radius: 6px;
 		padding: 7px 14px;
 		font-size: 13px;
@@ -1214,7 +1208,7 @@
 	}
 
 	.btn.primary {
-		background: linear-gradient(135deg, #6366f1, #8b5cf6);
+		background: linear-gradient(125deg, var(--primary), #7454cf);
 		color: white;
 		border-color: transparent;
 	}
@@ -1225,11 +1219,11 @@
 	}
 
 	.btn.ghost {
-		background: #252a3e;
-		color: #c9cdd5;
+		background: var(--selected);
+		color: var(--secondary);
 	}
 
 	.btn.ghost:hover:not(:disabled) {
-		background: #2d3148;
+		background: var(--edge);
 	}
 </style>

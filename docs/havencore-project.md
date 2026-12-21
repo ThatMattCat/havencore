@@ -42,6 +42,14 @@ native action since HC-17. The original milestone counts below are historical.
 The coverage script checked 130 method and path references against the agent.
 Device trials remain separate.
 
+**Web UI, 2026-12-21 UTC.** The [dashboard refresh](../services/agent/frontend/README.md)
+adds page search, quick chat from Home, links to saved conversations,
+device filters, activity charts and confirmation before switching model
+providers. The Android inventory records the updated controls. Routes,
+action group counts and paired APIs are unchanged. The production build,
+11 synthetic Chromium tests (19 pages at five widths) and coverage check
+passed locally. No deployment, installation or hardware trial.
+
 ### Glimmer trial
 
 **Active, 2026-12-21 UTC.** [Muse Glimmer 1.5 30B with DFlash](services/vllm/README.md)

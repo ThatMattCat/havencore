@@ -2,32 +2,21 @@
 	let { title = '', children } = $props();
 </script>
 
-<div class="card">
-	{#if title}
-		<div class="card-header">{title}</div>
-	{/if}
-	<div class="card-body">
-		{@render children()}
-	</div>
-</div>
+<section class="card">
+	{#if title}<h2>{title}</h2>{/if}
+	<div class="card-body">{@render children()}</div>
+</section>
 
 <style>
 	.card {
-		background: #161822;
-		border: 1px solid #2d3148;
-		border-radius: 12px;
+		background: var(--panel);
+		border: 1px solid var(--edge);
+		border-radius: var(--radius);
+		min-width: 0;
 		overflow: hidden;
+		--padding: clamp(16px, 1.55vw, 24px);
 	}
-
-	.card-header {
-		padding: 14px 18px;
-		font-size: 14px;
-		font-weight: 600;
-		color: #c9cdd5;
-		border-bottom: 1px solid #2d3148;
-	}
-
-	.card-body {
-		padding: 16px 18px;
-	}
+	h2 { padding: var(--padding) var(--padding) 0; font-size: 16px; font-weight: 620; letter-spacing: -.025em; line-height: 1.3; }
+	.card-body { padding: var(--padding); }
+	h2 + .card-body { padding-top: 15px; }
 </style>

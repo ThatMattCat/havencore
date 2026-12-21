@@ -15,6 +15,8 @@ Voice in, voice out. Your own LLM. Your own tools. Local inference, with integra
 
 ![HavenCore dashboard](docs/images/dashboard.png)
 
+[Phone view](docs/images/dashboard-mobile.png) · [Dashboard controls and browser tests](services/agent/frontend/README.md)
+
 </div>
 
 ---
@@ -49,6 +51,9 @@ The [HC plan](docs/havencore-project.md) records implementation and deployment t
 ---
 
 ## Demo
+
+The screenshots use synthetic data. Press **Ctrl K** or **⌘ K** to find a page.
+On a phone, tap the search icon in the top bar.
 
 <table>
 <tr>

@@ -222,10 +222,10 @@
 			<h1 class="page-title">Unknowns</h1>
 			<p class="page-subtitle">Detections that didn't match a known person — assign or ignore.</p>
 		</div>
-		<nav class="sub-nav">
+		<nav class="sub-nav" aria-label="People">
 			<a href="/people">Known</a>
 			<a href="/people/detections">Detections</a>
-			<a href="/people/unknowns" class="active">Unknowns</a>
+			<a href="/people/unknowns" class="active" aria-current="page">Unknowns</a>
 		</nav>
 	</header>
 
@@ -376,35 +376,14 @@
 		margin-bottom: 20px;
 	}
 	.page-title {
-		font-size: 24px;
+		font-size: 27px;
 		font-weight: 600;
-		color: #f0f0f0;
+		color: var(--heading);
 	}
 	.page-subtitle {
-		color: #9ca3af;
+		color: var(--muted);
 		font-size: 13px;
 		margin-top: 2px;
-	}
-	.sub-nav {
-		display: flex;
-		gap: 4px;
-		background: #161822;
-		border: 1px solid #2d3148;
-		border-radius: 8px;
-		padding: 4px;
-	}
-	.sub-nav a {
-		padding: 6px 12px;
-		border-radius: 6px;
-		font-size: 13px;
-		color: #9ca3af;
-	}
-	.sub-nav a:hover {
-		color: #e1e4e8;
-	}
-	.sub-nav a.active {
-		background: #252a3e;
-		color: #a78bfa;
 	}
 	.error-banner {
 		background: rgba(239, 68, 68, 0.08);
@@ -431,8 +410,8 @@
 		margin-bottom: 14px;
 	}
 	.toolbar .action {
-		background: #2d3148;
-		color: #e1e4e8;
+		background: var(--edge);
+		color: var(--text);
 		border: 0;
 		padding: 8px 14px;
 		border-radius: 6px;
@@ -441,11 +420,11 @@
 		cursor: pointer;
 	}
 	.toolbar .action:hover:not(:disabled) {
-		background: #3a3f56;
+		background: var(--strong-edge);
 	}
 	.toolbar .action.danger {
 		background: rgba(239, 68, 68, 0.15);
-		color: #f87171;
+		color: var(--danger);
 	}
 	.toolbar .action.danger:hover:not(:disabled) {
 		background: rgba(239, 68, 68, 0.25);
@@ -455,7 +434,7 @@
 		cursor: not-allowed;
 	}
 	.muted {
-		color: #6b7280;
+		color: var(--muted);
 		font-size: 13px;
 	}
 	.list {
@@ -466,16 +445,16 @@
 	.row {
 		display: flex;
 		gap: 16px;
-		background: #161822;
-		border: 1px solid #2d3148;
-		border-radius: 12px;
+		background: var(--panel);
+		border: 1px solid var(--edge);
+		border-radius: var(--radius);
 		padding: 14px;
 	}
 	.thumb {
 		flex-shrink: 0;
 		width: 180px;
 		aspect-ratio: 4 / 3;
-		background: #0f1117;
+		background: var(--canvas);
 		border-radius: 6px;
 		overflow: hidden;
 		padding: 0;
@@ -499,17 +478,17 @@
 		gap: 14px;
 		align-items: center;
 		font-size: 12px;
-		color: #9ca3af;
+		color: var(--muted);
 	}
 	.cam {
 		font-family: ui-monospace, SFMono-Regular, monospace;
-		color: #a78bfa;
+		color: var(--accent);
 	}
 	.time {
-		color: #9ca3af;
+		color: var(--muted);
 	}
 	.conf {
-		color: #6b7280;
+		color: var(--muted);
 	}
 	.actions {
 		display: flex;
@@ -520,14 +499,14 @@
 	.mode-tabs {
 		display: flex;
 		gap: 0;
-		background: #0f1117;
-		border: 1px solid #2d3148;
+		background: var(--canvas);
+		border: 1px solid var(--edge);
 		border-radius: 6px;
 		padding: 2px;
 	}
 	.mode-tabs button {
 		background: transparent;
-		color: #9ca3af;
+		color: var(--muted);
 		border: 0;
 		padding: 6px 10px;
 		font-size: 12px;
@@ -535,21 +514,21 @@
 		cursor: pointer;
 	}
 	.mode-tabs button.active {
-		background: #2d3148;
-		color: #e1e4e8;
+		background: var(--edge);
+		color: var(--text);
 	}
 	select,
 	input[type='text'] {
-		background: #0f1117;
-		border: 1px solid #2d3148;
-		color: #e1e4e8;
+		background: var(--canvas);
+		border: 1px solid var(--edge);
+		color: var(--text);
 		padding: 7px 10px;
 		border-radius: 6px;
 		font-size: 13px;
-		min-width: 200px;
+		min-width: min(100%, 200px);
 	}
 	button.primary {
-		background: #6366f1;
+		background: var(--primary);
 		color: white;
 		border: 0;
 		padding: 7px 14px;
@@ -563,19 +542,24 @@
 	}
 	button.ghost {
 		background: transparent;
-		color: #9ca3af;
-		border: 1px solid #2d3148;
+		color: var(--muted);
+		border: 1px solid var(--edge);
 		padding: 7px 14px;
 		border-radius: 6px;
 		font-size: 13px;
 		cursor: pointer;
 	}
 	button.ghost:hover:not(:disabled) {
-		background: #1e2235;
-		color: #e1e4e8;
+		background: var(--hover);
+		color: var(--text);
 	}
 	button:disabled {
 		opacity: 0.5;
 		cursor: not-allowed;
+	}
+	.body { min-width: 0; overflow-wrap: anywhere; }
+	@media(max-width: 630px) {
+		.row { flex-direction: column; }
+		.thumb { width: min(100%, 260px); }
 	}
 </style>

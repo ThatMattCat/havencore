@@ -52,7 +52,7 @@ Review and commit each repository separately.
 - **Docker**: Version 20.10+ with Docker Compose V2
 - **Git**: For version control
 - **Python**: 3.11 for local development and testing
-- **Node.js**: 18 (matches the Docker build, optional, for SvelteKit dashboard development)
+- **Node.js**: 20 or newer for the [dashboard browser tests](../services/agent/frontend/README.md). The Docker build uses 18 to compile static assets.
 
 #### Development Tools (Recommended)
 - **IDE**: VS Code with Docker and Python extensions

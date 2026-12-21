@@ -27,8 +27,8 @@ export interface SystemStatus {
 	llm: { healthy: boolean; models?: any; error?: string };
 }
 
-export function getStatus(): Promise<SystemStatus> {
-	return fetchJSON('/api/status');
+export function getStatus(signal?: AbortSignal): Promise<SystemStatus> {
+	return fetchJSON('/api/status', { signal });
 }
 
 // --- Tools ---
@@ -44,8 +44,8 @@ export interface ToolsResponse {
 	total: number;
 }
 
-export function getTools(): Promise<ToolsResponse> {
-	return fetchJSON('/api/tools');
+export function getTools(signal?: AbortSignal): Promise<ToolsResponse> {
+	return fetchJSON('/api/tools', { signal });
 }
 
 // --- LLM provider toggle ---
@@ -92,8 +92,8 @@ export function getConversationDeviceName(c: { metadata?: Record<string, any> })
 	return typeof v === 'string' && v.trim() ? v : null;
 }
 
-export function listConversations(limit = 20, offset = 0): Promise<{ conversations: ConversationSummary[]; limit: number; offset: number }> {
-	return fetchJSON(`/api/conversations?limit=${limit}&offset=${offset}`);
+export function listConversations(limit = 20, offset = 0, signal?: AbortSignal): Promise<{ conversations: ConversationSummary[]; limit: number; offset: number }> {
+	return fetchJSON(`/api/conversations?limit=${limit}&offset=${offset}`, { signal });
 }
 
 export function getConversation(
@@ -180,8 +180,8 @@ export function getEntities(domain?: string): Promise<{ entities: HAEntity[]; co
 	return fetchJSON(`/api/ha/entities${q}`);
 }
 
-export function getEntitySummary(): Promise<{ domains: HADomainSummary[] }> {
-	return fetchJSON('/api/ha/entities/summary');
+export function getEntitySummary(signal?: AbortSignal): Promise<{ domains: HADomainSummary[] }> {
+	return fetchJSON('/api/ha/entities/summary', { signal });
 }
 
 export function getAutomations(): Promise<{ automations: any[]; count: number }> {
@@ -530,6 +530,7 @@ export interface TurnRow {
 }
 
 export interface MetricsSummary {
+	server_day?: string;
 	turns: number;
 	avg_llm_ms: number;
 	avg_total_ms: number;
@@ -551,8 +552,8 @@ export function getMetricTurns(limit = 50): Promise<{ turns: TurnRow[]; limit: n
 	return fetchJSON(`/api/metrics/turns?limit=${limit}`);
 }
 
-export function getMetricSummary(days = 7): Promise<MetricsSummary> {
-	return fetchJSON(`/api/metrics/summary?days=${days}`);
+export function getMetricSummary(days = 7, signal?: AbortSignal): Promise<MetricsSummary> {
+	return fetchJSON(`/api/metrics/summary?days=${days}`, { signal });
 }
 
 export function getTopTools(days = 7, limit = 10): Promise<{ tools: TopTool[]; days: number }> {

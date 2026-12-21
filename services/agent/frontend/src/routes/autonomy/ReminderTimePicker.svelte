@@ -371,21 +371,21 @@
 	.mode-toggle {
 		display: inline-flex;
 		gap: 0;
-		border: 1px solid #2d3148;
+		border: 1px solid var(--edge);
 		border-radius: 6px;
 		overflow: hidden;
 		width: fit-content;
 	}
 	.mode-btn {
-		background: #161822;
-		color: #c9cdd5;
+		background: var(--panel);
+		color: var(--secondary);
 		border: none;
 		padding: 5px 12px;
 		font-size: 12px;
 		cursor: pointer;
 	}
 	.mode-btn.active {
-		background: linear-gradient(135deg, #6366f1, #8b5cf6);
+		background: linear-gradient(125deg, var(--primary), #7454cf);
 		color: white;
 	}
 	.tabs {
@@ -394,18 +394,18 @@
 		margin-top: 4px;
 	}
 	.tab {
-		background: #161822;
-		color: #c9cdd5;
-		border: 1px solid #2d3148;
+		background: var(--panel);
+		color: var(--secondary);
+		border: 1px solid var(--edge);
 		border-radius: 6px;
 		padding: 5px 12px;
 		font-size: 12px;
 		cursor: pointer;
 	}
 	.tab.active {
-		background: #252a3e;
-		border-color: #6366f1;
-		color: #e1e4e8;
+		background: var(--selected);
+		border-color: var(--primary);
+		color: var(--text);
 	}
 	.row {
 		display: flex;
@@ -417,9 +417,9 @@
 		flex-wrap: wrap;
 	}
 	.input {
-		background: #0f1117;
-		border: 1px solid #2d3148;
-		color: #e1e4e8;
+		background: var(--canvas);
+		border: 1px solid var(--edge);
+		color: var(--text);
 		border-radius: 6px;
 		padding: 6px 10px;
 		font-size: 13px;
@@ -447,9 +447,9 @@
 		flex-wrap: wrap;
 	}
 	.chip {
-		background: #161822;
-		color: #6b7280;
-		border: 1px solid #2d3148;
+		background: var(--panel);
+		color: var(--muted);
+		border: 1px solid var(--edge);
 		border-radius: 999px;
 		padding: 4px 12px;
 		font-size: 12px;
@@ -457,29 +457,29 @@
 	}
 	.chip.on {
 		background: rgba(99, 102, 241, 0.15);
-		color: #a78bfa;
-		border-color: #6366f1;
+		color: var(--accent);
+		border-color: var(--primary);
 	}
 	.checkbox-field {
 		display: flex;
 		gap: 8px;
 		align-items: center;
 		font-size: 13px;
-		color: #c9cdd5;
+		color: var(--secondary);
 		margin-top: 4px;
 	}
 	.muted {
-		color: #6b7280;
+		color: var(--muted);
 		font-size: 11px;
 	}
 	.preview.valid {
 		color: #34d399;
 	}
 	.preview.invalid {
-		color: #f87171;
+		color: var(--danger);
 	}
 	code {
-		background: #161822;
+		background: var(--panel);
 		padding: 1px 4px;
 		border-radius: 3px;
 		font-size: 11px;

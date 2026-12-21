@@ -1,193 +1,164 @@
 <script>
-	let { children } = $props();
-
-	const navItems = [
-		{ href: '/', label: 'Dashboard', icon: 'grid' },
-		{ href: '/chat', label: 'Chat', icon: 'message' },
-		{ href: '/playgrounds', label: 'Playgrounds', icon: 'beaker' },
-		{ href: '/metrics', label: 'Metrics', icon: 'activity' },
-		{ href: '/devices', label: 'Devices', icon: 'cpu' },
-		{ href: '/permissions', label: 'Permissions', icon: 'shield' },
-		{ href: '/people', label: 'People', icon: 'users' },
-		{ href: '/cameras', label: 'Cameras', icon: 'camera' },
-		{ href: '/memory', label: 'Memory', icon: 'brain' },
-		{ href: '/autonomy', label: 'Autonomy', icon: 'zap' },
-		{ href: '/history', label: 'History', icon: 'clock' },
-		{ href: '/system', label: 'System', icon: 'settings' },
-	];
-
+	import '@fontsource-variable/dm-sans';
+	import '$lib/theme.css';
 	import { page } from '$app/state';
+	import { afterNavigate } from '$app/navigation';
+	import { onMount } from 'svelte';
+	import { Menu, X, Search, PanelLeftClose, PanelLeftOpen, ArrowUpRight } from '$lib/icons';
+	import { groups, destinations } from '$lib/navigation';
+	import PageSearch from '$lib/components/PageSearch.svelte';
+
+	let { children } = $props();
+	let content;
+	let drawer;
+	let search;
+	let compact = $state(false);
+	let shortcut = $state('Ctrl K');
+	let title = $derived(destinations.find(item => item.href === page.url.pathname)?.label ?? 'People');
+
+	onMount(() => {
+		if (/Mac|iPhone|iPad/.test(navigator.platform)) shortcut = '⌘ K';
+		try { compact = localStorage.getItem('haven.compact') === '1'; } catch {}
+		const desktop = matchMedia('(min-width: 821px)');
+		const closeDrawer = () => drawer.close();
+		desktop.addEventListener('change', closeDrawer);
+		return () => desktop.removeEventListener('change', closeDrawer);
+	});
+
+	afterNavigate(({ from, to }) => {
+		drawer?.close();
+		if (from?.url?.pathname !== to?.url?.pathname) content?.scrollTo(0, 0);
+	});
+
+	function toggleSidebar() {
+		compact = !compact;
+		try { localStorage.setItem('haven.compact', compact ? '1' : '0'); } catch {}
+	}
+
+	function showSearch() {
+		drawer.close();
+		search.open();
+	}
+
+	function keydown(event) {
+		if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k' && !event.altKey) {
+			event.preventDefault();
+			if (!document.querySelector('dialog[open]') || drawer.open) showSearch();
+		}
+	}
 </script>
 
-<div class="app">
-	<nav class="sidebar">
-		<div class="logo">
-			<span class="logo-mark">H</span>
-			<span class="logo-text">HavenCore</span>
-		</div>
-		<ul class="nav-list">
-			{#each navItems as item}
-				<li>
-					<a
-						href={item.href}
-						class="nav-link"
-						class:active={page.url.pathname === item.href ||
-							(item.href !== '/' && page.url.pathname.startsWith(item.href))}
-					>
-						<!-- Safe: getIcon is a closed map of hardcoded SVG keyed by the
-						     static navItems list above — no external input reaches it. -->
-						<span class="nav-icon">{@html getIcon(item.icon)}</span>
-						<span>{item.label}</span>
+<svelte:head><title>{title} · HavenCore</title></svelte:head>
+<svelte:window onkeydown={keydown} />
+
+{#snippet brand()}
+	<a class="brand" href="/" aria-label="HavenCore home">
+		<img src="/mark.svg" width="34" height="34" alt="" />
+		<span>HavenCore</span>
+	</a>
+{/snippet}
+
+{#snippet navigation(mobile)}
+	<div class="mast">
+		{@render brand()}
+		{#if mobile}
+			<button class="plain" aria-label="Close menu" onclick={() => drawer.close()}><X size={20} /></button>
+		{:else}
+			<button class="plain" title={compact ? 'Expand sidebar' : 'Collapse sidebar'} aria-label={compact ? 'Expand sidebar' : 'Collapse sidebar'} onclick={toggleSidebar}>
+				{#if compact}<PanelLeftOpen size={19} />{:else}<PanelLeftClose size={18} />{/if}
+			</button>
+		{/if}
+	</div>
+
+	<button class="search" aria-label="Search pages" title={'Search pages (' + shortcut + ')'} onclick={showSearch}>
+		<Search size={17}/><span>Search</span><kbd>{shortcut}</kbd>
+	</button>
+
+	<nav aria-label="Main">
+		{#each groups as group}
+			<section aria-label={group.title}>
+				<h2>{group.title}</h2>
+				{#each group.items as item}
+					{@const active = page.url.pathname === item.href || page.url.pathname.startsWith(item.href + '/')}
+					<a class="nav-link" href={item.href} title={item.label} aria-label={item.label} aria-current={active ? 'page' : undefined}>
+						<item.icon size={19} strokeWidth={1.8}/><span>{item.label}</span>
 					</a>
-				</li>
-			{/each}
-		</ul>
-		<div class="sidebar-footer">
-			<span class="version">Selene Agent v1.0</span>
-		</div>
+				{/each}
+			</section>
+		{/each}
 	</nav>
-	<main class="content">
-		{@render children()}
+
+	<a class="assistant" href="/chat" title="Open assistant" aria-label="Open assistant">
+		<span class="orb"></span>
+		<div>Selene<small>AI assistant</small></div>
+		<ArrowUpRight size={17}/>
+	</a>
+{/snippet}
+
+<div class="app">
+	<button class="skip" onclick={() => content.focus()}>Skip to main content</button>
+	<aside class="sidebar" class:compact>{@render navigation(false)}</aside>
+	<header class="mobile">
+		<button class="plain" aria-label="Open menu" onclick={() => drawer.showModal()}><Menu size={22}/></button>
+		{@render brand()}
+		<button class="plain" aria-label="Search pages" onclick={showSearch}><Search size={20}/></button>
+	</header>
+	<main tabindex="-1" bind:this={content}>
+		<div class="wrap">{@render children()}</div>
 	</main>
 </div>
 
-<script module>
-	function getIcon(name) {
-		const icons = {
-			shield: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M12 2 3 6v6c0 5 6 9 9 10 3-1 9-5 9-10V6z"/><path d="m8 12 3 3 5-6"/></svg>',
-			grid: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/></svg>',
-			message: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15a2 2 0 01-2 2H7l-4 4V5a2 2 0 012-2h14a2 2 0 012 2z"/></svg>',
-			cpu: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="4" y="4" width="16" height="16" rx="2"/><rect x="9" y="9" width="6" height="6"/><line x1="9" y1="1" x2="9" y2="4"/><line x1="15" y1="1" x2="15" y2="4"/><line x1="9" y1="20" x2="9" y2="23"/><line x1="15" y1="20" x2="15" y2="23"/><line x1="20" y1="9" x2="23" y2="9"/><line x1="20" y1="14" x2="23" y2="14"/><line x1="1" y1="9" x2="4" y2="9"/><line x1="1" y1="14" x2="4" y2="14"/></svg>',
-			clock: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>',
-			settings: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 010 2.83 2 2 0 01-2.83 0l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 01-2 2 2 2 0 01-2-2v-.09A1.65 1.65 0 009 19.4a1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 01-2.83 0 2 2 0 010-2.83l.06-.06A1.65 1.65 0 004.68 15a1.65 1.65 0 00-1.51-1H3a2 2 0 01-2-2 2 2 0 012-2h.09A1.65 1.65 0 004.6 9a1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 010-2.83 2 2 0 012.83 0l.06.06A1.65 1.65 0 009 4.68a1.65 1.65 0 001-1.51V3a2 2 0 012-2 2 2 0 012 2v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 012.83 0 2 2 0 010 2.83l-.06.06a1.65 1.65 0 00-.33 1.82V9a1.65 1.65 0 001.51 1H21a2 2 0 012 2 2 2 0 01-2 2h-.09a1.65 1.65 0 00-1.51 1z"/></svg>',
-			beaker: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 3v6l-5 9a2 2 0 001.75 3h12.5A2 2 0 0020 18l-5-9V3"/><line x1="8" y1="3" x2="16" y2="3"/><line x1="7" y1="14" x2="17" y2="14"/></svg>',
-			activity: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>',
-			brain: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9.5 2A2.5 2.5 0 0 1 12 4.5v15a2.5 2.5 0 0 1-4.96.44 2.5 2.5 0 0 1-2.96-3.08 3 3 0 0 1-.34-5.58 2.5 2.5 0 0 1 1.32-4.24 2.5 2.5 0 0 1 1.98-3A2.5 2.5 0 0 1 9.5 2Z"/><path d="M14.5 2A2.5 2.5 0 0 0 12 4.5v15a2.5 2.5 0 0 0 4.96.44 2.5 2.5 0 0 0 2.96-3.08 3 3 0 0 0 .34-5.58 2.5 2.5 0 0 0-1.32-4.24 2.5 2.5 0 0 0-1.98-3A2.5 2.5 0 0 0 14.5 2Z"/></svg>',
-			zap: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>',
-			users: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>',
-			camera: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>',
-		};
-		return icons[name] || '';
-	}
-</script>
+<dialog class="drawer" aria-label="Navigation" bind:this={drawer} onclick={e => { if (e.target === drawer) drawer.close(); }}>
+	<div class="sidebar">{@render navigation(true)}</div>
+</dialog>
+<PageSearch bind:this={search}/>
 
 <style>
-	:global(*) {
-		margin: 0;
-		padding: 0;
-		box-sizing: border-box;
-	}
-
-	:global(body) {
-		font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Oxygen, Ubuntu, sans-serif;
-		background: #0f1117;
-		color: #e1e4e8;
-		overflow: hidden;
-		height: 100vh;
-	}
-
-	:global(a) {
-		color: inherit;
-		text-decoration: none;
-	}
-
-	.app {
-		display: flex;
-		height: 100vh;
-	}
-
-	.sidebar {
-		width: 220px;
-		background: #161822;
-		border-right: 1px solid #2d3148;
-		display: flex;
-		flex-direction: column;
-		flex-shrink: 0;
-	}
-
-	.logo {
-		padding: 20px 16px;
-		display: flex;
-		align-items: center;
-		gap: 10px;
-		border-bottom: 1px solid #2d3148;
-	}
-
-	.logo-mark {
-		width: 32px;
-		height: 32px;
-		background: linear-gradient(135deg, #6366f1, #8b5cf6);
-		border-radius: 8px;
-		display: flex;
-		align-items: center;
-		justify-content: center;
-		font-weight: 700;
-		font-size: 18px;
-		color: white;
-	}
-
-	.logo-text {
-		font-size: 16px;
-		font-weight: 600;
-		color: #f0f0f0;
-	}
-
-	.nav-list {
-		overflow-y: auto;
-		list-style: none;
-		padding: 12px 8px;
-		flex: 1;
-	}
-
-	.nav-link {
-		display: flex;
-		align-items: center;
-		gap: 10px;
-		padding: 10px 12px;
-		border-radius: 8px;
-		font-size: 14px;
-		color: #9ca3af;
-		transition: all 0.15s ease;
-	}
-
-	.nav-link:hover {
-		background: #1e2235;
-		color: #e1e4e8;
-	}
-
-	.nav-link.active {
-		background: #252a3e;
-		color: #a78bfa;
-	}
-
-	.nav-icon {
-		display: flex;
-		align-items: center;
-	}
-
-	.sidebar-footer {
-		padding: 12px 16px;
-		border-top: 1px solid #2d3148;
-	}
-
-	.version {
-		font-size: 11px;
-		color: #555;
-	}
-
-	.content {
-		min-width: 0;
-		flex: 1;
-		overflow-y: auto;
-		padding: 24px;
-	}
-
-	@media (max-width: 760px) {
-		.app { flex-direction: column; height: 100dvh; }
-		.sidebar { width: 100%; border: 0; border-bottom: 1px solid #2d3148; }
-		.logo, .sidebar-footer { display: none; }
-		.nav-list { display: flex; padding: 6px; overflow-x: auto; }
-		.nav-link { padding: 10px; }
-		.content { padding: 14px; }
+	.app { height: 100vh; height: 100dvh; display: flex; }
+	.skip { position: fixed; top: 10px; left: 10px; z-index: 10; padding: 12px; background: var(--panel); border-radius: 8px; transform: translateY(-150%); }
+	.skip:focus { transform: none; }
+	main:focus-visible { outline-offset: -2px; }
+	main { flex: 1; min-height: 0; min-width: 0; overflow: auto; }
+	.wrap { max-width: 1510px; margin: 0 auto; padding: var(--gutter); height: 100%; }
+	.wrap::after { content: ''; display: block; height: var(--gutter); }
+	.wrap:has(:global(.chat-page), :global(.history-page))::after { display: none; }
+	.sidebar { display: flex; flex-direction: column; width: 236px; padding: 0 15px; background: var(--sidebar); border-right: 1px solid var(--edge); }
+	.mast, .brand, .nav-link, .search, .plain, .assistant { display: flex; align-items: center; }
+	.mast { justify-content: space-between; gap: 5px; padding: 24px 0 24px 6px; }
+	.brand { font-weight: 720; gap: 9px; font-size: 20px; letter-spacing: -.8px; }
+	.plain { color: var(--muted); justify-content: center; width: 34px; height: 34px; border-radius: 9px; }
+	.plain:hover, .nav-link:hover, .search:hover, .assistant:hover { background: var(--hover); color: var(--heading); }
+	.search { border: 1px solid var(--edge); background: var(--panel); font-size: 14px; color: var(--muted); padding: 0 11px; gap: 10px; border-radius: 10px; min-height: 40px; margin: 0 3px; }
+	kbd { margin-left: auto; border-radius: 5px; font: 500 11px 'DM Sans Variable', sans-serif; border: 1px solid var(--strong-edge); padding: 1px 5px; }
+	nav { flex: 1; overflow: auto; scrollbar-width: thin; padding-bottom: 14px; }
+	section { margin-top: clamp(17px, 2.9vh, 32px); }
+	h2 { font-size: 10.5px; color: var(--muted); font-weight: 700; text-transform: uppercase; letter-spacing: 1.45px; margin: 0 0 9px 14px; }
+	.nav-link { height: clamp(36px, 4.7vh, 46px); padding: 0 14px; color: var(--secondary); border-radius: 10px; font-size: 14.5px; font-weight: 500; gap: 13px; margin-top: 2px; }
+	.nav-link :global(svg) { color: var(--muted); }
+	.nav-link[aria-current] { background: var(--selected); color: var(--accent); font-weight: 640; }
+	.nav-link[aria-current] :global(svg), .nav-link:hover :global(svg) { color: inherit; }
+	.assistant { border-top: 1px solid var(--edge); padding: 18px 9px; gap: 12px; font-size: 14px; font-weight: 620; }
+	.assistant :global(svg) { margin-left: auto; color: var(--muted); }
+	small { display: block; font-size: 12px; color: var(--muted); font-weight: 450; margin-top: 2px; }
+	.compact { width: 74px; }
+	.compact .mast, .compact .search, .compact .nav-link, .compact .assistant { justify-content: center; padding-inline: 0; }
+	.compact .mast { padding-block: 15px; flex-direction: column; gap: 13px; }
+	.compact .nav-link span, .compact .assistant div, .compact .assistant :global(svg), .compact .brand span,
+	.compact h2, .compact .search :is(span,kbd) { display: none; }
+	.compact section + section { border-top: 1px solid var(--edge); margin-top: 12px; padding-top: 10px; }
+	.mobile { display: none; }
+	.drawer { margin: 0; max-width: 100%; max-height: 100%; border-radius: 0; border: 0; }
+	.drawer .sidebar { height: 100dvh; width: min(300px, 90vw); }
+	.drawer .nav-link { height: 45px; }
+	@media(max-width: 820px) {
+		.app { flex-direction: column; }
+		aside.sidebar { display: none; }
+		.mobile { display: flex; justify-content: space-between; align-items: center; padding: 5px 10px; background: var(--sidebar); border-bottom: 1px solid var(--edge); }
+		.brand { font-size: 18px; }
+		.brand img { width: 29px; height: 29px; }
+		.plain { width: 44px; height: 44px; }
+		.drawer .mast { padding-block: 12px; }
+		.drawer .search { display: none; }
+		.drawer section:first-child { margin-top: 0; }
 	}
 </style>

@@ -1,370 +1,208 @@
 <script>
 	import { onMount } from 'svelte';
-	import Card from '$lib/components/Card.svelte';
+	import { page } from '$app/state';
+	import { goto } from '$app/navigation';
+	import { Search, RefreshCw, Cpu, Zap, Clapperboard } from '$lib/icons';
 	import StatusBadge from '$lib/components/StatusBadge.svelte';
-	import { getEntities, getEntitySummary, getAutomations, getScenes } from '$lib/api';
+	import { getEntities, getAutomations, getScenes } from '$lib/api';
+	import { homeDomains } from '$lib/domains';
 
-	let domains = $state([]);
-	let selectedDomain = $state(null);
 	let entities = $state([]);
 	let automations = $state([]);
 	let scenes = $state([]);
 	let loading = $state(true);
-	let loadingEntities = $state(false);
-	let error = $state('');
-
-	const DOMAIN_ICONS = {
-		light: '\u{1F4A1}',
-		switch: '\u{1F50C}',
-		media_player: '\u{1F3B5}',
-		climate: '\u{1F321}',
-		sensor: '\u{1F4CA}',
-		binary_sensor: '\u{1F534}',
-		cover: '\u{1FA9F}',
-		fan: '\u{1F32C}',
-		lock: '\u{1F512}',
-		camera: '\u{1F4F7}',
-		automation: '\u{2699}',
-		scene: '\u{1F3AC}',
-		person: '\u{1F464}',
-		weather: '\u{26C5}',
-		input_boolean: '\u{1F518}',
-	};
-
-	const ACTIVE_STATES = ['on', 'playing', 'open', 'home', 'active', 'heat', 'cool'];
-
-	onMount(async () => {
-		try {
-			const [summary, autoData, sceneData] = await Promise.all([
-				getEntitySummary(),
-				getAutomations().catch(() => ({ automations: [], count: 0 })),
-				getScenes().catch(() => ({ scenes: [], count: 0 })),
-			]);
-			domains = summary.domains.filter(d => d.total > 0);
-			automations = autoData.automations;
-			scenes = sceneData.scenes;
-		} catch (e) {
-			error = e.message;
+	let failed = $state([]);
+	let query = $state('');
+	let section = $state('Entities');
+	let domain = $derived(page.url.searchParams.get('domain') || '');
+	let activeOnly = $state(false);
+	// Match /ha/entities/summary, but use the same snapshot as the search results.
+	const active = new Set(['on', 'playing', 'open', 'home', 'active']);
+	let domains = $derived.by(() => {
+		const counts = new Map();
+		for (const item of entities) {
+			const key = item.domain;
+			if (!key) continue;
+			if (!counts.has(key)) counts.set(key, {domain: key, active: 0, total: 0});
+			const group = counts.get(key);
+			group.total++;
+			if (active.has(item.state?.toLowerCase())) group.active++;
 		}
-		loading = false;
+		return homeDomains({domains: [...counts.values()]});
 	});
+	let current = $derived(domains.find(d => d.domain === domain));
+	const tabs = [
+		{label: 'Entities', icon: Cpu},
+		{label: 'Automations', icon: Zap},
+		{label: 'Scenes', icon: Clapperboard}
+	];
 
-	async function selectDomain(domain) {
-		selectedDomain = domain;
-		loadingEntities = true;
-		try {
-			const data = await getEntities(domain);
-			entities = data.entities;
-		} catch (e) {
-			error = e.message;
-		}
-		loadingEntities = false;
+	let results = $derived.by(() => {
+		const filter = query.trim().toLowerCase();
+		const list = section === 'Automations' ? automations : section === 'Scenes' ? scenes : entities;
+		return list.filter(item =>
+			(section !== 'Entities' || !domain || item.domain === domain) &&
+			(!activeOnly || active.has(item.state?.toLowerCase())) &&
+			[item.friendly_name, item.entity_id, item.state].some(value => value?.toLowerCase().includes(filter))
+		);
+	});
+	let limit = $state(60);
+
+	function reset() {
+		query = '';
+		activeOnly = false;
+		limit = 60;
+	}
+	function choose(value) {
+		const url = new URL(page.url);
+		if (value) url.searchParams.set('domain', value);
+		else url.searchParams.delete('domain');
+		goto(url, {replaceState: true, noScroll: true, keepFocus: true});
+		reset();
 	}
 
-	function isActive(state) {
-		return ACTIVE_STATES.includes(state?.toLowerCase());
+	async function refresh() {
+		loading = true;
+		failed = [];
+		// The HA proxy reads all states even for one domain. Filter one
+		// snapshot locally, including when switching types in quick succession.
+		const [rows, auto, scene] = await Promise.all([
+			getEntities().catch(() => null),
+			getAutomations().catch(() => null),
+			getScenes().catch(() => null)
+		]);
+		entities = rows?.entities ?? [];
+		automations = auto?.automations ?? [];
+		scenes = scene?.scenes ?? [];
+		if (!rows) failed.push('Entities');
+		if (!auto) failed.push('Automations');
+		if (!scene) failed.push('Scenes');
+		loading = false;
 	}
 
-	function domainIcon(domain) {
-		return DOMAIN_ICONS[domain] || '\u{1F4E6}';
-	}
-
-	function formatTime(iso) {
-		if (!iso) return '';
-		return new Date(iso).toLocaleString();
-	}
+	onMount(refresh);
 </script>
 
-<div class="devices-page">
-	<h1 class="page-title">Devices</h1>
-
-	{#if error}
-		<div class="error-banner">{error}</div>
-	{/if}
-
+<div class="devices">
+	<header>
+		<h1>Devices</h1>
+		<button class="refresh" onclick={refresh} disabled={loading}><RefreshCw size={16}/>Refresh</button>
+	</header>
+	<div class="tabs">
+		{#each tabs as tab}
+			<button aria-pressed={section === tab.label} onclick={() => { section = tab.label; reset(); }}>
+				<tab.icon size={17}/>{tab.label}
+			</button>
+		{/each}
+	</div>
 	{#if loading}
-		<p class="muted">Loading devices...</p>
+		<p role="status">Loading devices…</p>
 	{:else}
-		<!-- Domain summary cards -->
-		<div class="domain-grid">
-			{#each domains as d}
-				<button
-					class="domain-card"
-					class:selected={selectedDomain === d.domain}
-					onclick={() => selectDomain(d.domain)}
-				>
-					<span class="domain-icon">{domainIcon(d.domain)}</span>
-					<div class="domain-info">
-						<span class="domain-name">{d.domain}</span>
-						<span class="domain-count">
-							{#if d.active > 0}
-								<span class="active">{d.active} active</span> /
-							{/if}
-							{d.total} total
-						</span>
-					</div>
-				</button>
-			{/each}
-		</div>
-
-		<!-- Entity list for selected domain -->
-		{#if selectedDomain}
-			<div class="entity-section">
-				<h2 class="section-title">{selectedDomain} entities</h2>
-				{#if loadingEntities}
-					<p class="muted">Loading...</p>
-				{:else}
-					<div class="entity-grid">
-						{#each entities as entity}
-							<div class="entity-card" class:active={isActive(entity.state)}>
-								<div class="entity-header">
-									<span class="entity-name">{entity.friendly_name || entity.entity_id}</span>
-									<StatusBadge
-										status={isActive(entity.state) ? 'healthy' : 'unhealthy'}
-										label={entity.state}
-									/>
-								</div>
-								<div class="entity-id">{entity.entity_id}</div>
-								{#if entity.last_changed}
-									<div class="entity-changed">Changed {formatTime(entity.last_changed)}</div>
-								{/if}
-							</div>
-						{/each}
-					</div>
-					{#if entities.length === 0}
-						<p class="muted">No entities in this domain</p>
-					{/if}
-				{/if}
-			</div>
+		{#if failed.length}
+			<p role="alert">Unavailable · {failed.join(', ')}. Check Home Assistant and refresh.</p>
 		{/if}
-
-		<!-- Automations and Scenes -->
-		<div class="extras-grid">
-			<Card title="Automations ({automations.length})">
-				{#if automations.length === 0}
-					<p class="muted">No automations found</p>
-				{:else}
-					<div class="list">
-						{#each automations as auto}
-							<div class="list-item">
-								<div class="list-name">{auto.friendly_name || auto.entity_id}</div>
-								<div class="list-meta">
-									<StatusBadge
-										status={auto.state === 'on' ? 'healthy' : 'unhealthy'}
-										label={auto.state}
-									/>
-									{#if auto.last_triggered}
-										<span class="last-triggered">Last: {formatTime(auto.last_triggered)}</span>
+		<div class="layout" class:with-types={section === 'Entities'}>
+			{#if section === 'Entities'}
+				<aside>
+					<h2>Device types</h2>
+					<button aria-pressed={!domain} onclick={() => choose('')}><Cpu size={17}/>All entities <span>{entities.length}</span></button>
+					{#each domains as d}
+						<button aria-pressed={d.domain === domain} onclick={() => choose(d.domain)}>
+							<d.icon size={17}/>{d.label}<span>{d.active} / {d.total}</span>
+						</button>
+					{/each}
+					<small>Active / total</small>
+				</aside>
+				<select aria-label="Device type" value={domain} onchange={e => choose(e.currentTarget.value)}>
+					<option value="">All entities ({entities.length})</option>
+					{#if domain && !current}<option value={domain}>{domain} (0)</option>{/if}
+					{#each domains as d}<option value={d.domain}>{d.label} · {d.active} / {d.total} active</option>{/each}
+				</select>
+			{/if}
+			<section>
+				<div class="filter">
+					<label class="search">
+						<Search size={18}/>
+						<input type="search" placeholder="Search by name, ID or state" aria-label="Search {section.toLowerCase()}" bind:value={query} oninput={() => limit = 60}/>
+					</label>
+					{#if section !== 'Scenes'}
+						<label><input type="checkbox" bind:checked={activeOnly} />Active only</label>
+					{/if}
+				</div>
+				{#if !failed.includes(section)}
+					<h2>{section === 'Entities' ? current?.label || domain || 'All entities' : section} <span>{results.length}</span></h2>
+					<div class="grid">
+						{#each results.slice(0, limit) as item}
+							{@const state = item.state?.toLowerCase() || 'unknown'}
+							<article>
+								<div>
+									<h3>{item.friendly_name || item.entity_id}</h3>
+									{#if section !== 'Scenes'}
+										<StatusBadge status={active.has(state) ? 'healthy' : state === 'unavailable' ? 'unhealthy' : 'unknown'} label={item.state || 'Unknown'}/>
 									{/if}
 								</div>
-							</div>
+								{#if item.friendly_name}<code>{item.entity_id}</code>{/if}
+								{#if section === 'Automations'}
+									<small>Last triggered · {item.last_triggered ? new Date(item.last_triggered).toLocaleString() : 'Never'}</small>
+								{:else if item.last_changed}
+									<small>Changed · {new Date(item.last_changed).toLocaleString()}</small>
+								{/if}
+							</article>
+						{:else}
+							<p role="status">No {section.toLowerCase()} {query || activeOnly ? 'match these filters.' : 'found.'}</p>
 						{/each}
 					</div>
+					{#if results.length > limit}<button class="more" onclick={() => limit += 60}>Show more ({results.length - limit} left)</button>{/if}
 				{/if}
-			</Card>
-
-			<Card title="Scenes ({scenes.length})">
-				{#if scenes.length === 0}
-					<p class="muted">No scenes found</p>
-				{:else}
-					<div class="list">
-						{#each scenes as scene}
-							<div class="list-item">
-								<span class="list-name">{scene.friendly_name || scene.entity_id}</span>
-							</div>
-						{/each}
-					</div>
-				{/if}
-			</Card>
+			</section>
 		</div>
 	{/if}
 </div>
 
 <style>
-	.page-title {
-		font-size: 24px;
-		font-weight: 600;
-		margin-bottom: 20px;
-		color: #f0f0f0;
+	.devices { container-type: inline-size; }
+	header, button, .tabs, .filter, label, article div { display: flex; align-items: center; gap: 10px; }
+	header, .filter, article div { justify-content: space-between; flex-wrap: wrap; }
+	h1 { font-size: 27px; font-weight: 640; }
+	h2 { font-size: 16px; font-weight: 610; letter-spacing: -.02em; margin-bottom: 14px; text-transform: capitalize; }
+	h3 { font-size: 15px; font-weight: 580; }
+	button { color: var(--secondary); font-size: 14px; padding: 11px 14px; border-radius: 10px; font-weight: 520; }
+	.refresh, .more, aside, article, .search, select { background: var(--panel); border: 1px solid var(--edge); }
+	.tabs { margin: 20px 0; border-bottom: 1px solid var(--edge); gap: 6px; }
+	.tabs button { border-radius: 0; border-bottom: 2px solid transparent; }
+	.tabs button[aria-pressed=true] { color: var(--accent); border-color: var(--accent); }
+	button:hover { background: var(--hover); color: var(--heading); }
+	.layout, .grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--gap); }
+	.with-types { grid-template-columns: clamp(222px, 23%, 282px) minmax(0, 1fr); }
+	aside { padding: 12px; align-self: start; border-radius: var(--radius); }
+	aside h2 { margin: 8px 12px 15px; }
+	aside button { width: 100%; text-transform: capitalize; overflow-wrap: anywhere; text-align: left; padding: 12px; }
+	aside button[aria-pressed=true] { background: var(--selected); color: var(--accent); }
+	span { font-size: 12px; color: var(--muted); margin-left: auto; white-space: nowrap; }
+	h2 span { margin-left: 5px; }
+	aside small { text-align: right; padding: 0 12px 5px; }
+	select { display: none; color: var(--heading); width: 100%; }
+	.filter { margin-bottom: 20px; gap: 15px; }
+	label, p { font-size: 14px; color: var(--secondary); }
+	[role=alert] { color: var(--amber); margin: 16px 0; }
+	.search, select { flex: 1 1 220px; border-radius: 12px; padding: 0 15px; height: 45px; }
+	.search:focus-within { border-color: var(--accent); }
+	input[type=search] { flex: 1; border: none; outline: none; color: var(--heading); background: transparent; }
+	input[type=checkbox] { width: 17px; height: 17px; }
+	.grid { grid-template-columns: repeat(auto-fill, minmax(min(100%, 260px), 1fr)); gap: 12px; }
+	article { border-radius: 14px; padding: 17px; overflow-wrap: anywhere; }
+	small, code { display: block; font-size: 12px; color: var(--muted); margin-top: 10px; }
+	code { font-size: 11.5px; color: var(--secondary); }
+	.more { margin: 16px auto; }
+	@container (max-width: 720px) {
+		aside { display: none; }
+		.with-types { grid-template-columns: minmax(0, 1fr); }
+		select { display: block; }
 	}
-
-	.error-banner {
-		background: rgba(239, 68, 68, 0.1);
-		border: 1px solid #7f1d1d;
-		color: #f87171;
-		padding: 12px 16px;
-		border-radius: 8px;
-		margin-bottom: 16px;
-		font-size: 14px;
+	@container (max-width: 440px) {
+		.tabs button { font-size: 13px; flex: 1; justify-content: center; gap: 5px; padding: 12px 0; }
+		.filter { gap: 12px; }
+		.search { flex-basis: 100%; }
 	}
-
-	.muted {
-		color: #6b7280;
-		font-size: 13px;
-	}
-
-	.domain-grid {
-		display: grid;
-		grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
-		gap: 10px;
-		margin-bottom: 24px;
-	}
-
-	.domain-card {
-		display: flex;
-		align-items: center;
-		gap: 10px;
-		padding: 12px;
-		background: #161822;
-		border: 1px solid #2d3148;
-		border-radius: 10px;
-		color: #c9cdd5;
-		cursor: pointer;
-		text-align: left;
-		transition: all 0.15s;
-	}
-
-	.domain-card:hover {
-		background: #1e2235;
-	}
-
-	.domain-card.selected {
-		background: #252a3e;
-		border-color: #6366f1;
-	}
-
-	.domain-icon {
-		font-size: 22px;
-		flex-shrink: 0;
-	}
-
-	.domain-info {
-		display: flex;
-		flex-direction: column;
-		min-width: 0;
-	}
-
-	.domain-name {
-		font-size: 13px;
-		font-weight: 600;
-		text-transform: capitalize;
-		color: #e1e4e8;
-	}
-
-	.domain-count {
-		font-size: 11px;
-		color: #6b7280;
-	}
-
-	.domain-count .active {
-		color: #4ade80;
-	}
-
-	.section-title {
-		font-size: 16px;
-		font-weight: 600;
-		color: #e1e4e8;
-		margin-bottom: 12px;
-		text-transform: capitalize;
-	}
-
-	.entity-section {
-		margin-bottom: 24px;
-	}
-
-	.entity-grid {
-		display: grid;
-		grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
-		gap: 10px;
-	}
-
-	.entity-card {
-		background: #161822;
-		border: 1px solid #2d3148;
-		border-radius: 10px;
-		padding: 14px;
-		transition: all 0.15s;
-	}
-
-	.entity-card.active {
-		border-left: 3px solid #4ade80;
-	}
-
-	.entity-header {
-		display: flex;
-		justify-content: space-between;
-		align-items: center;
-		gap: 8px;
-		margin-bottom: 6px;
-	}
-
-	.entity-name {
-		font-size: 14px;
-		font-weight: 500;
-		color: #e1e4e8;
-		overflow: hidden;
-		text-overflow: ellipsis;
-		white-space: nowrap;
-	}
-
-	.entity-id {
-		font-size: 11px;
-		color: #4b5563;
-		font-family: monospace;
-		overflow: hidden;
-		text-overflow: ellipsis;
-		white-space: nowrap;
-	}
-
-	.entity-changed {
-		font-size: 11px;
-		color: #6b7280;
-		margin-top: 4px;
-	}
-
-	.extras-grid {
-		display: grid;
-		grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
-		gap: 16px;
-		margin-top: 8px;
-	}
-
-	.list {
-		display: flex;
-		flex-direction: column;
-		gap: 6px;
-	}
-
-	.list-item {
-		display: flex;
-		justify-content: space-between;
-		align-items: center;
-		padding: 8px 0;
-		border-bottom: 1px solid #1e2235;
-		font-size: 13px;
-	}
-
-	.list-item:last-child {
-		border-bottom: none;
-	}
-
-	.list-name {
-		color: #c9cdd5;
-		overflow: hidden;
-		text-overflow: ellipsis;
-		white-space: nowrap;
-		min-width: 0;
-	}
-
-	.list-meta {
-		display: flex;
-		align-items: center;
-		gap: 8px;
-		flex-shrink: 0;
-	}
-
-	.last-triggered {
-		font-size: 11px;
-		color: #6b7280;
-	}
+	@container (max-width: 340px) { .tabs :global(svg) { display: none; } }
 </style>

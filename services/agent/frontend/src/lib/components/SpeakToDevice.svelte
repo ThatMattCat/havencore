@@ -1,12 +1,12 @@
 <script>
-	import { onMount } from 'svelte';
+	import { onMount, untrack } from 'svelte';
 	import Card from './Card.svelte';
 
 	let { defaultVoice = 'Olivia' } = $props();
 
 	let text = $state('');
 	let device = $state('');
-	let voice = $state(defaultVoice);
+	let voice = $state(untrack(() => defaultVoice));
 	let volume = $state(0.5);
 	let voices = $state([{ id: 'Olivia', label: 'Olivia' }]);
 	let players = $state([]);
@@ -20,7 +20,12 @@
 			const r = await fetch('/api/tts/voices');
 			if (r.ok) {
 				const j = await r.json();
-				if (Array.isArray(j.voices)) voices = j.voices;
+				if (Array.isArray(j.voices) && j.voices.length) {
+					voices = j.voices;
+					if (!voices.some(v => v.id === voice)) {
+						voice = voices.find(v => v.id === j.default)?.id ?? voices[0].id;
+					}
+				}
 			}
 		} catch {}
 		// Players
@@ -154,14 +159,14 @@
 		font-size: 13px;
 	}
 	.field > span {
-		color: #c9cdd5;
+		color: var(--secondary);
 		font-size: 12px;
 		font-weight: 500;
 	}
 	.input {
-		background: #0f1117;
-		border: 1px solid #2d3148;
-		color: #e1e4e8;
+		background: var(--canvas);
+		border: 1px solid var(--edge);
+		color: var(--text);
 		border-radius: 6px;
 		padding: 7px 10px;
 		font-size: 13px;
@@ -170,7 +175,7 @@
 	}
 	.input:focus {
 		outline: none;
-		border-color: #6366f1;
+		border-color: var(--primary);
 	}
 	.mono {
 		font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
@@ -181,7 +186,7 @@
 		justify-content: flex-end;
 	}
 	.btn {
-		border: 1px solid #2d3148;
+		border: 1px solid var(--edge);
 		border-radius: 6px;
 		padding: 7px 14px;
 		font-size: 13px;
@@ -189,7 +194,7 @@
 		font-weight: 500;
 	}
 	.btn.primary {
-		background: linear-gradient(135deg, #6366f1, #8b5cf6);
+		background: linear-gradient(125deg, var(--primary), #7454cf);
 		color: white;
 		border-color: transparent;
 	}
@@ -200,7 +205,7 @@
 	.error {
 		background: rgba(239, 68, 68, 0.1);
 		border: 1px solid #7f1d1d;
-		color: #f87171;
+		color: var(--danger);
 		padding: 6px 10px;
 		border-radius: 6px;
 		font-size: 12px;
@@ -208,7 +213,7 @@
 	.status {
 		background: rgba(34, 197, 94, 0.1);
 		border: 1px solid #14532d;
-		color: #4ade80;
+		color: var(--mint);
 		padding: 6px 10px;
 		border-radius: 6px;
 		font-size: 12px;

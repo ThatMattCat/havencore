@@ -60,9 +60,9 @@
 			<h1 class="page-title">Detections</h1>
 			<p class="page-subtitle">Recent face-recognition events across all cameras</p>
 		</div>
-		<nav class="sub-nav">
+		<nav class="sub-nav" aria-label="People">
 			<a href="/people">Known</a>
-			<a href="/people/detections" class="active">Detections</a>
+			<a href="/people/detections" class="active" aria-current="page">Detections</a>
 			<a href="/people/unknowns">Unknowns</a>
 		</nav>
 	</header>
@@ -162,35 +162,14 @@
 		margin-bottom: 20px;
 	}
 	.page-title {
-		font-size: 24px;
+		font-size: 27px;
 		font-weight: 600;
-		color: #f0f0f0;
+		color: var(--heading);
 	}
 	.page-subtitle {
-		color: #9ca3af;
+		color: var(--muted);
 		font-size: 13px;
 		margin-top: 2px;
-	}
-	.sub-nav {
-		display: flex;
-		gap: 4px;
-		background: #161822;
-		border: 1px solid #2d3148;
-		border-radius: 8px;
-		padding: 4px;
-	}
-	.sub-nav a {
-		padding: 6px 12px;
-		border-radius: 6px;
-		font-size: 13px;
-		color: #9ca3af;
-	}
-	.sub-nav a:hover {
-		color: #e1e4e8;
-	}
-	.sub-nav a.active {
-		background: #252a3e;
-		color: #a78bfa;
 	}
 	.filter-row {
 		display: flex;
@@ -201,20 +180,20 @@
 	}
 	.filter-row input,
 	.filter-row select {
-		background: #161822;
-		border: 1px solid #2d3148;
-		color: #e1e4e8;
+		background: var(--panel);
+		border: 1px solid var(--edge);
+		color: var(--text);
 		padding: 8px 10px;
 		border-radius: 6px;
 		font-size: 13px;
 	}
 	.filter-row input {
 		flex: 1;
-		min-width: 240px;
+		min-width: min(100%, 240px);
 	}
 	.filter-row button {
-		background: #2d3148;
-		color: #e1e4e8;
+		background: var(--edge);
+		color: var(--text);
 		border: 0;
 		padding: 8px 14px;
 		border-radius: 6px;
@@ -231,7 +210,7 @@
 		font-size: 13px;
 	}
 	.muted {
-		color: #6b7280;
+		color: var(--muted);
 		font-size: 13px;
 	}
 	.list {
@@ -242,8 +221,8 @@
 	.row {
 		display: flex;
 		gap: 14px;
-		background: #161822;
-		border: 1px solid #2d3148;
+		background: var(--panel);
+		border: 1px solid var(--edge);
 		border-radius: 10px;
 		padding: 10px;
 	}
@@ -251,7 +230,7 @@
 		flex-shrink: 0;
 		width: 120px;
 		aspect-ratio: 4 / 3;
-		background: #0f1117;
+		background: var(--canvas);
 		border-radius: 6px;
 		overflow: hidden;
 		padding: 0;
@@ -272,39 +251,39 @@
 		gap: 4px;
 	}
 	.line {
-		display: flex;
+		display: flex; flex-wrap: wrap;
 		gap: 10px;
 		align-items: center;
 		font-size: 13px;
-		color: #c9cdd5;
+		color: var(--secondary);
 	}
 	.line.top {
 		gap: 12px;
 	}
 	.name {
 		font-weight: 600;
-		color: #e1e4e8;
+		color: var(--text);
 	}
 	.name.unknown {
-		color: #fbbf24;
+		color: var(--amber);
 		font-style: italic;
 	}
 	.cam {
 		font-family: ui-monospace, SFMono-Regular, monospace;
 		font-size: 12px;
-		color: #a78bfa;
+		color: var(--accent);
 	}
 	.time {
-		color: #9ca3af;
+		color: var(--muted);
 		font-size: 12px;
 	}
 	.meta {
 		font-size: 11px;
-		color: #6b7280;
+		color: var(--muted);
 		gap: 14px;
 	}
 	.contrib {
-		color: #4ade80;
+		color: var(--mint);
 	}
 	.demo {
 		color: #94a3b8;
@@ -319,18 +298,23 @@
 	}
 	.state-auto {
 		background: rgba(99, 102, 241, 0.15);
-		color: #a5b4fc;
+		color: var(--accent);
 	}
 	.state-confirmed {
 		background: rgba(34, 197, 94, 0.15);
-		color: #4ade80;
+		color: var(--mint);
 	}
 	.state-rejected {
 		background: rgba(239, 68, 68, 0.15);
-		color: #f87171;
+		color: var(--danger);
 	}
 	.state-pending {
 		background: rgba(251, 191, 36, 0.15);
-		color: #fbbf24;
+		color: var(--amber);
+	}
+	.body { min-width: 0; overflow-wrap: anywhere; }
+	@media(max-width: 630px) {
+		.row { flex-direction: column; }
+		.thumb { width: min(100%, 260px); }
 	}
 </style>

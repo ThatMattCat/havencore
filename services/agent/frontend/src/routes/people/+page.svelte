@@ -88,8 +88,8 @@
 			<h1 class="page-title">People</h1>
 			<p class="page-subtitle">Known faces and their recent activity</p>
 		</div>
-		<nav class="sub-nav">
-			<a href="/people" class="active">Known</a>
+		<nav class="sub-nav" aria-label="People">
+			<a href="/people" class="active" aria-current="page">Known</a>
 			<a href="/people/detections">Detections</a>
 			<a href="/people/unknowns">Unknowns</a>
 		</nav>
@@ -158,35 +158,14 @@
 		margin-bottom: 24px;
 	}
 	.page-title {
-		font-size: 24px;
+		font-size: 27px;
 		font-weight: 600;
-		color: #f0f0f0;
+		color: var(--heading);
 	}
 	.page-subtitle {
-		color: #9ca3af;
+		color: var(--muted);
 		font-size: 13px;
 		margin-top: 2px;
-	}
-	.sub-nav {
-		display: flex;
-		gap: 4px;
-		background: #161822;
-		border: 1px solid #2d3148;
-		border-radius: 8px;
-		padding: 4px;
-	}
-	.sub-nav a {
-		padding: 6px 12px;
-		border-radius: 6px;
-		font-size: 13px;
-		color: #9ca3af;
-	}
-	.sub-nav a:hover {
-		color: #e1e4e8;
-	}
-	.sub-nav a.active {
-		background: #252a3e;
-		color: #a78bfa;
 	}
 	.error-banner {
 		background: rgba(239, 68, 68, 0.08);
@@ -204,19 +183,19 @@
 	}
 	.create-row input {
 		flex: 1;
-		background: #161822;
-		border: 1px solid #2d3148;
-		color: #e1e4e8;
+		background: var(--panel);
+		border: 1px solid var(--edge);
+		color: var(--text);
 		padding: 10px 12px;
 		border-radius: 8px;
 		font-size: 14px;
 	}
 	.create-row input:focus {
 		outline: none;
-		border-color: #6366f1;
+		border-color: var(--primary);
 	}
 	.create-row button {
-		background: #6366f1;
+		background: var(--primary);
 		color: white;
 		border: 0;
 		padding: 10px 18px;
@@ -226,12 +205,12 @@
 		cursor: pointer;
 	}
 	.create-row button:disabled {
-		background: #2d3148;
-		color: #6b7280;
+		background: var(--edge);
+		color: var(--muted);
 		cursor: not-allowed;
 	}
 	.muted {
-		color: #6b7280;
+		color: var(--muted);
 		font-size: 14px;
 	}
 	.grid {
@@ -240,21 +219,21 @@
 		gap: 16px;
 	}
 	.card {
-		background: #161822;
-		border: 1px solid #2d3148;
-		border-radius: 12px;
+		background: var(--panel);
+		border: 1px solid var(--edge);
+		border-radius: var(--radius);
 		overflow: hidden;
 		display: flex;
 		flex-direction: column;
 		transition: border-color 0.15s, transform 0.15s;
 	}
 	.card:hover {
-		border-color: #4b5168;
+		border-color: var(--strong-edge);
 		transform: translateY(-2px);
 	}
 	.avatar {
 		aspect-ratio: 16 / 10;
-		background: #0f1117;
+		background: var(--canvas);
 		display: flex;
 		align-items: center;
 		justify-content: center;
@@ -268,7 +247,7 @@
 	.avatar-initial {
 		font-size: 56px;
 		font-weight: 700;
-		color: #4b5168;
+		color: var(--strong-edge);
 	}
 	.card-body {
 		padding: 12px 14px;
@@ -282,14 +261,14 @@
 	.name {
 		font-size: 15px;
 		font-weight: 600;
-		color: #e1e4e8;
+		color: var(--text);
 	}
 	.meta {
 		display: flex;
 		gap: 6px;
 		flex-wrap: wrap;
 		font-size: 12px;
-		color: #9ca3af;
+		color: var(--muted);
 	}
 	.chip {
 		font-size: 11px;
@@ -300,18 +279,18 @@
 	}
 	.chip-unknown {
 		background: rgba(156, 163, 175, 0.15);
-		color: #9ca3af;
+		color: var(--muted);
 	}
 	.chip-resident {
 		background: rgba(34, 197, 94, 0.15);
-		color: #4ade80;
+		color: var(--mint);
 	}
 	.chip-guest {
 		background: rgba(251, 191, 36, 0.15);
-		color: #fbbf24;
+		color: var(--amber);
 	}
 	.chip-blocked {
 		background: rgba(239, 68, 68, 0.15);
-		color: #f87171;
+		color: var(--danger);
 	}
 </style>

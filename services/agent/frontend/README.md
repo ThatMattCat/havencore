@@ -1,0 +1,36 @@
+# HavenCore dashboard
+
+[Desktop](../../../docs/images/dashboard.png) · [Phone](../../../docs/images/dashboard-mobile.png) · [Chat](../../../docs/images/chat-live.png) · [Playgrounds](../../../docs/images/playgrounds.png)
+
+## Find your way around
+
+- Press **Ctrl K** or **⌘ K**, or select Search. Type a page name or a keyword such as `lights`, `voices` or `roles`. Use the arrow keys and Enter to open a result. Escape closes the search.
+- Submit a question on Dashboard to send it in Chat. Submit an empty field to open Chat without sending. In Chat, selecting a suggestion fills the editor. Press Shift+Enter for a new line.
+- Pick a recent conversation to review that save in History. Choose **Resume** to continue it. A disconnected chat never automatically repeats a sent question.
+- Open a device type from Home overview, then search by name, entity ID or state. **Active only** uses the same states as the Home Assistant summary. Use **Refresh** for a new snapshot.
+- Choose **7d** or **14d** on the activity chart. Hover, tap or focus a point to read the count for that day. The greeting follows your browser clock. The chart uses the server's calendar day.
+
+Keep the dashboard on a trusted network. Anyone who can reach it can administer [Permissions](../../../docs/companion-pairing.md#dashboard-permissions). The saved browser name labels chat sessions and carries no grants. Changing the model provider affects everyone.
+
+## Build and check
+
+Run these commands here with Node.js 20 or newer. The browser install is only needed if the matching Chromium version is missing.
+
+```sh
+npm ci
+npx playwright install chromium
+npm run build
+npm test
+```
+
+Rebuild before testing changes. Playwright loads the compiled files from `build/`, intercepts HTTP and WebSocket traffic and supplies [synthetic fixtures](tests/fixtures.js). The tests cover all 19 routes at widths of 320, 390, 768, 1024 and 1366 pixels. The suite needs no running agent, model or household devices.
+
+For development against a disposable agent, `npm run dev` proxies API and WebSocket requests to `localhost:6002`. Actions in that mode reach the configured services. See the [development guide](../../../docs/development.md#live-development-with-volume-mounts) for the separate deployment process.
+
+## Artwork
+
+The dashboard bundles [DM Sans](static/DM-Sans-LICENSE.txt), [Lucide](static/Lucide-LICENSE.txt), the [HavenCore mark](static/mark.svg) and a [panoramic illustration](static/haven.webp) locally. The Playgrounds cards use SVG illustrations.
+
+The built-in ImageGen tool generated the panorama with the following prompt. The web asset is a WebP export.
+
+> Generate an original edge-to-edge, ultra-wide 3:1 landscape illustration for a smart home dashboard banner. NO typography, no UI, just art. Very wide panoramic view across a calm mountain lake at twilight. On the right shore a beautiful modern angular cedar and glass cabin with a pitched gable roof and a low annex, large glowing amber floor-to-ceiling window panes, nestled among tall black-blue pines, tiny reflections on the water. It sits at 77% of the width and 58% of height, big enough to be the distinct focal point. Behind it layers of sweeping indigo alpine ridgelines and hazy purple mountains recede to a glowing periwinkle and muted rose horizon. A small pale luminous moon in the twilight sky just left of the cabin at 63% width, 28% height, subtle sparse stars. The left 42% is moody and very dark ink navy with subdued silhouetted pine hills, quiet negative space for later copy. Restrained, stylish, high-end digital landscape illustration, art-directed screenprint with crisp graphic shapes, exquisitely fine pine silhouettes and subtle grain, beautiful soft light and atmospheric gradients, rich midnight blues, hints of violet and peach. Cozy, tranquil, magical. Keep visual interest within the middle 60% vertically for a wide crop. No people, no letters, no objects in front of the lake, no watermark.

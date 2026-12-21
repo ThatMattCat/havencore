@@ -1,7 +1,4 @@
 .permissions {
-	--edge: #30354b;
-	--muted: #a0a9bc;
-	--accent: #bcabff;
 	color: #e9ebf4;
 	font-size: 14px;
 	line-height: 1.45;
@@ -11,7 +8,7 @@
 	overflow-wrap: anywhere;
 }
 .permissions :is(h1,h2,h3) { color: #f5f6ff; line-height: 1.25; font-weight: 630; }
-.permissions h1 { font-size: 25px; letter-spacing: -.6px; }
+.permissions h1 { font-size: 27px; letter-spacing: -.6px; }
 .permissions h2 { font-size: 20px; letter-spacing: -.3px; }
 .permissions h3 { color: #c2b4ff; font-size: 14px; font-weight: 600; }
 .permissions strong { font-weight: 550; }
@@ -31,7 +28,7 @@
 	justify-content: center; align-items: center; gap: 7px; max-width: 100%;
 }
 .permissions button:hover:enabled { background: #2b3149; border-color: #595f7c; }
-.permissions button.primary { color: white; background: #7051da; border-color: #876be3; }
+.permissions button.primary { color: white; background: var(--primary); border-color: #876be3; }
 .permissions button.primary:hover:enabled { background: #805feb; border-color: #a590ff; }
 .permissions button.danger { color: #ffa8af; border-color: #683b4c; background: #321f2a; }
 .permissions button.danger:hover:enabled { background: #552636; border-color: #c75568; }
@@ -47,15 +44,15 @@
 .permissions .bad { color: #ffa8af; }
 .permissions .notice { display: flex; align-items: center; gap: 10px; padding: 12px 16px; background: #212434; margin: 0 0 14px; border-radius: 9px; }
 .permissions .workspace { display: grid; grid-template-columns: minmax(245px, 29%) minmax(0,1fr); align-items: start; gap: 20px; }
-.permissions :is(article, aside, dialog) { background: #171a26; border: 1px solid var(--edge); border-radius: 14px; }
+.permissions :is(article, aside, dialog) { background: var(--panel); border: 1px solid var(--edge); border-radius: 14px; }
 .permissions aside { position: sticky; top: 0; display: flex; flex-direction: column; max-height: calc(100dvh - 42px); min-width: 0; padding: 12px; }
 .permissions .search { position: relative; color: var(--muted); }
 .permissions .search svg { position: absolute; top: 12px; left: 11px; }
-.permissions .search input[type=search] { padding-left: 35px; color: #eef0fa; background: #10131e; font-size: 13px; }
+.permissions .search input[type=search] { padding-left: 35px; color: #eef0fa; background: var(--canvas); font-size: 13px; }
 .permissions .items { margin-top: 8px; overflow: auto; }
 .permissions .item { border: 1px solid transparent; text-align: left; justify-content: flex-start; width: 100%; gap: 11px; padding: 12px 10px; background: none; margin-top: 3px; font-size: 14px; }
 .permissions .item small { font-weight: 400; font-size: 12px; }
-.permissions .item[aria-pressed=true] { background: #282643; border-color: #665399; }
+.permissions .item[aria-pressed=true] { background: var(--selected); border-color: #665399; }
 .permissions .item[aria-pressed=true] .tag { background: #413764; color: #d6c7ff; }
 .permissions .symbol { display: grid; place-items: center; flex: none; width: 35px; height: 38px; background: #302b50; border-radius: 10px; color: var(--accent); }
 .permissions .identity .symbol { width: 46px; height: 46px; border-radius: 13px; }
