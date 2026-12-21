@@ -68,6 +68,8 @@ class TrialTests(unittest.TestCase):
     @patch("run.sp.check_output")
     def test_conflicting_options_rejected_before_start(self, output):
         for args in (
+            ["compare", "--capacity"],
+            ["compare", "--glimmer-effort", "medium"],
             ["qwen", "--dflash"],
             ["trial", "--dflash", "--glimmer-context", "524288"],
             ["check", "--capacity"],
@@ -75,6 +77,29 @@ class TrialTests(unittest.TestCase):
             with self.subTest(args=args), redirect_stderr(StringIO()), self.assertRaises(SystemExit):
                 run.main(args)
         output.assert_not_called()
+
+    @patch("run.sp.run")
+    @patch("run.Server.check")
+    @patch("run.check_gpus")
+    @patch("run.clip")
+    @patch("run.qwen")
+    @patch("run.run")
+    def test_reasoning_comparison_is_fixed_and_synthetic(self, launch, qwen, clip, *_):
+        run.main(["compare"])
+        clip.assert_not_called()
+        self.assertEqual(
+            launch.call_args_list,
+            [call(run.glimmer(262144, "low", True), None, False), call(qwen.return_value, None, False)],
+        )
+
+    @patch("run.sp.run")
+    def test_reasoning_client_cannot_reach_production(self, command):
+        run.probe("trial-id", "262144", None, False)
+        cmd = command.call_args.args[0]
+        self.assertEqual(cmd[cmd.index("--network") + 1], "container:trial-id")
+        self.assertIn(f"{run.HERE}/reasoning.py:/reasoning.py:ro", cmd)
+        self.assertNotIn("--env-file", cmd)
+        self.assertEqual(cmd[-1], "/reasoning.py")
 
     def test_glimmer_limits_both_profiling_and_input(self):
         cmd = run.glimmer().command

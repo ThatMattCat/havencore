@@ -48,6 +48,13 @@ passed all 13 functional checks, warmup, generation and schema control.
 Removed the trial containers and verified all five GPUs idle. No production
 changes, deployments, installations or device actions.
 
+In the separate [30-scenario comparison](services/vllm/reasoning-comparison.md)
+on the same day, Qwen scored 27/30, Muse DFlash low 29/30 and medium
+30/30 on first attempts. All three passed all eight simulated actions.
+Muse low took a median 2.92 s for actions against Qwen's 9.45 s. Consider
+an isolated voice and tool pilot. The runner passed 14 host tests.
+All 114 runs used synthetic inputs and the five GPUs returned to idle.
+
 ### Image generation
 
 Selene, the dashboard and Android Create share [Qwen-Image 2.1](services/text-to-image/README.md).

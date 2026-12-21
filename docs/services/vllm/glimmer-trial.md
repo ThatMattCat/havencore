@@ -12,6 +12,9 @@ Keep the production prompt and validators until a fixed parser passes
 the control and a wider set of previews. No deployment, installation,
 device operation or notification was performed.
 
+For a separate comparison of general reasoning, home automation and
+simulated device actions, see [Qwen and Muse on 30 scenarios](reasoning-comparison.md).
+
 ## Hardware trial on 2026-12-21 UTC
 
 The stack was stopped. All five 24 GiB RTX 3090s were idle on driver

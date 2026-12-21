@@ -214,6 +214,8 @@ def clip(image):
 
 
 def probe(cid, context, video, capacity):
+    # The comparison has no media input. Its client uses probe.py's prompt and fixtures.
+    compare = video is None
     sp.run(
         [
             "docker",
@@ -233,17 +235,17 @@ def probe(cid, context, video, capacity):
             "CURRENT_TIMEZONE=UTC",
             "-v",
             f"{HERE}/probe.py:/probe.py:ro",
+            *(["-v", f"{HERE}/reasoning.py:/reasoning.py:ro"] if compare else []),
             "-v",
             f"{ROOT}/services/agent/tests/fixtures/tool_schemas:/schemas:ro",
             "--entrypoint",
             "python",
             AGENT,
             "-u",
-            "/probe.py",
-            context,
+            *(["/reasoning.py"] if compare else ["/probe.py", context]),
             *(["--capacity"] if capacity else []),
         ],
-        input=video,
+        input=video or b"",
         check=True,
     )
 
@@ -364,7 +366,11 @@ def run(server, video, capacity=False):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("mode", choices=["check", "trial", "qwen"])
+    parser.add_argument(
+        "mode",
+        choices=["check", "trial", "qwen", "compare"],
+        help="compare runs the fixed DFlash and Qwen reasoning cases, printing synthetic answers",
+    )
     parser.add_argument(
         "--glimmer-context",
         type=int,
@@ -379,6 +385,12 @@ def main(argv=None):
         help="Also fill the first server's context. This can take tens of minutes.",
     )
     args = parser.parse_args(argv)
+    if args.mode == "compare":
+        if args.capacity or args.dflash or args.glimmer_context or args.glimmer_effort:
+            parser.error("compare uses a fixed 262144-token DFlash configuration")
+        args.glimmer_context = 262144
+        args.glimmer_effort = "low"
+        args.dflash = True
     if args.mode == "qwen" and (args.dflash or args.glimmer_context or args.glimmer_effort):
         parser.error("Glimmer options are unavailable for the Qwen-only check")
     if args.dflash and args.glimmer_context == 524288:
@@ -394,8 +406,8 @@ def main(argv=None):
     check_gpus()
     if args.mode == "check":
         return
-    video = clip(recovery.image)
-    if args.mode == "trial":
+    video = None if args.mode == "compare" else clip(recovery.image)
+    if args.mode in ("trial", "compare"):
         try:
             run(candidate, video, args.capacity)
         except Exception as exc:
@@ -406,7 +418,10 @@ def main(argv=None):
             print("Qwen recovery passed. Glimmer failed.", flush=True)
             raise
     run(recovery, video, args.mode == "qwen" and args.capacity)
-    print("Qwen recovery passed.", flush=True)
+    if args.mode == "compare":
+        print("Comparison complete. Review synthetic answers and calls against the grading keys.", flush=True)
+    else:
+        print("Qwen recovery passed.", flush=True)
 
 
 def terminate(signum, frame):
