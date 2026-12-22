@@ -10,6 +10,7 @@ from psycopg.types.json import Jsonb
 from pydantic import Field, TypeAdapter, model_validator
 
 from .domain import Signal
+from .routes import visit_links
 from .scenario import HA_CLASSES, SOUNDS
 from .settings import Id, Inventory, Model, Unit, resolve
 from .settings_store import RevisionConflict, SettingsStore
@@ -99,12 +100,18 @@ class VisitStore:
                 raise RevisionConflict("reload spatial settings")
             self.spatial_config = resolve(settings, host)[camera]
         self.rules = [r for r in settings.rules if r.camera == camera]
+        self.routes = [
+            r
+            for r in settings.routes
+            if camera in (r.departure.camera, r.arrival.camera)
+            and config.source.adapter != "legacy"
+        ]
         self.sounds = set(config.audio.classes) if config.audio.enabled else set()
         self.microphone = config.audio.microphone
         self.run_id = None
 
     @contextmanager
-    def _write(self, *, startup=False):
+    def _write(self, *, startup=False, peer_visit=None):
         # Camera-local serialization. A settings publication fences all writers.
         with transaction(self.db) as cur:
             state = cur.execute(
@@ -112,7 +119,21 @@ class VisitStore:
             ).fetchone()
             if state["active"] != self.revision:
                 raise RevisionConflict("reload visit settings")
-            if not startup:
+            if peer_visit is not None:
+                # Lock both camera writers in one order, including for edits
+                # going the other way. Readers do not take these locks.
+                writers = cur.execute(
+                    """SELECT camera,run_id FROM camera_visit_streams WHERE camera=%s
+                       OR camera=(SELECT camera FROM camera_visits WHERE id=%s)
+                       ORDER BY camera FOR UPDATE""",
+                    (self.camera, peer_visit),
+                ).fetchall()
+                if len(writers) != 2 or not any(
+                    w["camera"] == self.camera and w["run_id"] == self.run_id
+                    for w in writers
+                ):
+                    raise RevisionConflict("inactive visit writer or missing peer")
+            elif not startup:
                 stream = cur.execute(
                     "SELECT run_id FROM camera_visit_streams WHERE camera=%s FOR UPDATE",
                     (self.camera,),
@@ -121,7 +142,7 @@ class VisitStore:
                     raise RevisionConflict("inactive visit writer")
             yield cur
 
-    def recover(self):
+    def recover(self, *, session_id: UUID | None = None):
         """Call once on supervisor startup, before accepting any fresh observations."""
         run_id = self.next_id()
         with self._write(startup=True) as cur:
@@ -133,6 +154,8 @@ class VisitStore:
             if visit := self._live(cur):
                 self._close(cur, visit, "restart")
         self.run_id = run_id
+        # Only writers started together share a monotonic time base.
+        self.session_id = session_id or run_id
 
     def _live(self, cur):
         return cur.execute(
@@ -407,6 +430,53 @@ class VisitStore:
                 ),
             )
             return self._emit(cur, visit, change)
+
+    def set_link(
+        self,
+        departure_id: UUID,
+        arrival_id: UUID,
+        *,
+        source: UUID,
+        expected: int,
+        target: UUID,
+        target_revision: int,
+        enabled: bool,
+    ) -> None:
+        """Dismiss or restore a current suggestion without moving any member."""
+        if type(enabled) is not bool:
+            raise ValueError("expected a boolean")
+        with self._write(peer_visit=target) as cur:
+            visits = {
+                v["id"]: v
+                for v in cur.execute(
+                    "SELECT * FROM camera_visits WHERE id IN (%s,%s) AND state='closed'",
+                    (source, target),
+                )
+            }
+            if (
+                len(visits) != 2
+                or visits[source]["camera"] != self.camera
+                or visits[source]["revision"] != expected
+                or visits[target]["revision"] != target_revision
+            ):
+                raise RevisionConflict("expected two current closed visits")
+            links = visit_links(cur, visits[source]["config_revision"], [departure_id])
+            if not links or not (
+                links[0]["departure"]["observation_id"] == departure_id
+                and links[0]["departure"]["visit_id"] == source
+                and links[0]["arrival"]["observation_id"] == arrival_id
+                and links[0]["arrival"]["visit_id"] == target
+            ):
+                raise RevisionConflict("link unavailable")
+            if links[0]["enabled"] == enabled:
+                return
+            cur.execute(
+                """INSERT INTO camera_link_edits (departure_id,arrival_id,enabled,edited_at)
+                   VALUES (%s,%s,%s,%s)""",
+                (departure_id, arrival_id, enabled, self.clock()),
+            )
+            for visit in visits.values():
+                self._emit(cur, visit, "amended")
 
     def move(
         self,

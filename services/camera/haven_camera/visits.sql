@@ -79,6 +79,36 @@ CREATE TABLE IF NOT EXISTS camera_visit_faces (
     result jsonb NOT NULL
 );
 
+-- Index configured crossings on the shared supervisor clock. The observation
+-- owns the facts and follows its member through local splits and merges.
+CREATE TABLE IF NOT EXISTS camera_route_passages (
+    observation_id uuid NOT NULL REFERENCES camera_observations,
+    route_id text NOT NULL,
+    session_id uuid NOT NULL,
+    config_revision bigint NOT NULL REFERENCES camera_settings_revisions,
+    departure boolean NOT NULL,
+    label text NOT NULL,
+    at_ms bigint NOT NULL,
+    uncertainty_ms integer CHECK (uncertainty_ms >= 0),
+    peer_min_ms bigint NOT NULL,
+    peer_max_ms bigint NOT NULL CHECK (peer_max_ms > peer_min_ms),
+    PRIMARY KEY (observation_id, route_id)
+);
+CREATE INDEX IF NOT EXISTS camera_route_neighbors ON camera_route_passages
+    (session_id, config_revision, route_id, departure, label, at_ms);
+
+-- Keep an explicit dismissal across re-reads, restarts and regrouping.
+CREATE TABLE IF NOT EXISTS camera_link_edits (
+    position bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    departure_id uuid NOT NULL REFERENCES camera_observations,
+    arrival_id uuid NOT NULL REFERENCES camera_observations,
+    enabled boolean NOT NULL,
+    edited_at timestamptz NOT NULL,
+    CHECK (departure_id <> arrival_id)
+);
+CREATE INDEX IF NOT EXISTS camera_link_pair ON camera_link_edits
+    (departure_id, arrival_id, position DESC);
+
 -- Membership edits are explicit and reversible. Both sides get a revision.
 CREATE TABLE IF NOT EXISTS camera_visit_moves (
     position bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,

@@ -1,0 +1,30 @@
+schema_version: 1
+mode: shadow
+delivery: dry_run
+cameras:
+  - id: demo_drive
+    profile: driveway
+    source: {adapter: fixture, ref: vehicle}
+    detector: {preferred: cpu}
+    spatial:
+      lines:
+        - id: path
+          points: [[0.5, 0.05], [0.5, 0.95]]
+  - id: demo_entry
+    profile: entry
+    source: {adapter: fixture, ref: two_arrivals}
+    detector: {preferred: cpu}
+    ha_inputs:
+      - {id: gate, label: contact}
+      - {id: general, label: motion}
+    spatial:
+      lines:
+        - id: steps
+          points: [[0.5, 0.95], [0.5, 0.05]]
+routes:
+  - id: approach
+    departure: {camera: demo_drive, line: path, direction: positive_to_negative}
+    arrival: {camera: demo_entry, line: steps, direction: negative_to_positive}
+    min_ms: 1000
+    max_ms: 3000
+    arrival_input: gate

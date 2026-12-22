@@ -31,8 +31,9 @@ CAM-06a adds explicitly mapped Home Assistant observations with or without video
 CAM-06b adds opt-in local sound classification and relative level changes.
 CAM-06c groups overlapping microphone reports and shows nearby video when timing permits.
 CAM-07a records confirmed zone changes, directional crossings, dwell and stops.
+CAM-07b links corroborated crossings across configured camera routes.
 Verified locally, awaiting rollout. Next in the [camera queue](#camera-work),
-CAM-07b links related activity across cameras.
+CAM-08a authorizes visit history and evidence.
 HC-01 through HC-38 remain complete and deployed.
 For each `next` or `fresh next`, follow [Next steps](#next-steps)
 and the [handoff instructions](#working-across-checkouts).
@@ -1181,7 +1182,7 @@ household media, real notifications and deployment remain separate.
     Verified opt-in spatial facts, jitter, combined masks, gaps, calibrated
     coordinates and atomic retry. Hardware calibration remains open.
     No deployment, live capture, device changes or real notifications.
-- [ ] **CAM-07b — Link related activity across cameras.**
+- [x] **CAM-07b — Link related activity across cameras.**
   Server. Use adjacency, direction and corroboration. Test conflicting
   evidence, simultaneous arrivals, reversible links and no identity transfer.
   - [Private visit detail](api-reference.md#private-camera-visits) keeps
@@ -1189,6 +1190,12 @@ household media, real notifications and deployment remain separate.
     configured line orientation and source timing uncertainty. Legacy
     bursts have unknown upstream delay. Preserve camera-local membership
     and keep identity decisions on their original tracks.
+  - Server, 2026-12-22. Passed 226 camera tests and two
+    [isolated image checks](services/camera/verification.md#cross-camera-links).
+    Verified directed links, timing uncertainty, conflicting evidence,
+    simultaneous arrivals, reversible edits and separate identity decisions.
+    Field calibration remains open. No deployment, live capture, device
+    changes or real notifications.
 
 #### Give owners and paired clients control
 
@@ -1196,6 +1203,11 @@ household media, real notifications and deployment remain separate.
   Server. Add default-off grants, typed paired and separate dashboard reads.
   Test mixed-camera redaction, private audio metadata, range requests,
   revocation, old roles and display isolation.
+  - [Private visit detail](api-reference.md#private-camera-visits) derives
+    `links` from both cameras on each read. Omit unauthorized references,
+    dismissed suggestions and derivatives. Recheck peer access and people
+    rights for independent face matches. The local revision alone cannot
+    validate a cached route. Keep sound groups and context private.
 - [ ] **CAM-08b — Build the Activity timeline.**
   Server. Add web filtering, detail, text sequence, clips, gaps, split and
   merge. Check keyboard access, narrow screens and stale revisions.

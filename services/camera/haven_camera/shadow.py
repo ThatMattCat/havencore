@@ -5,6 +5,7 @@ from collections import Counter
 from contextlib import AsyncExitStack, asynccontextmanager
 from datetime import timedelta
 from pathlib import Path
+from uuid import uuid4
 
 import psycopg
 
@@ -351,6 +352,7 @@ class Shadow:
                         cpu,
                     )
                 )
+            session_id = uuid4()
             for key, config in configs.items():
                 writer = await asyncio.to_thread(
                     VisitStore,
@@ -359,7 +361,7 @@ class Shadow:
                     self.revision,
                     inventory=self.inventory,
                 )
-                await asyncio.to_thread(writer.recover)
+                await asyncio.to_thread(writer.recover, session_id=session_id)
                 if not config.binding.video:
                     source = None
                 elif config.binding.adapter == "legacy":

@@ -66,6 +66,7 @@ class _Occupancy:
 class _Crossing:
     side: _Side = _Side()
     at: int | None = None
+    uncertainty_ms: int | None = None
 
 
 @dataclass(frozen=True)
@@ -75,6 +76,7 @@ class TrackPath:
     ms: int
     foot: Point
     point: Point
+    uncertainty_ms: int | None
     zones: dict[str, _Occupancy] = field(default_factory=dict)
     lines: dict[str, _Crossing] = field(default_factory=dict)
 
@@ -165,7 +167,7 @@ def _line(
     sample = 1 if offset > margin else -1 if offset < -margin else 0
     side = old.side.sample(sample, current.ms, options.persistence)
     origin = old.side.stable
-    at = old.at
+    at, error = old.at, old.uncertainty_ms
     if origin:
         # Intersect consecutive measured steps, never a shortcut from the
         # last stable side. Remember the crossing while confirming direction.
@@ -180,21 +182,40 @@ def _line(
                 if EPSILON < along < 1 - EPSILON
                 else None
             )
+            # The intersection estimates where within a measured step the
+            # crossing happened. Allow the entire step plus both clock errors.
+            error = None
+            if (
+                at is not None
+                and prior.uncertainty_ms is not None
+                and current.uncertainty_ms is not None
+                and min(prior.uncertainty_ms, current.uncertainty_ms) >= 0
+            ):
+                error = max(
+                    at - prior.ms + prior.uncertainty_ms,
+                    current.ms - at + current.uncertainty_ms,
+                )
         elif offset == 0 and not EPSILON < position < 1 - EPSILON:
             at = None
         if side.stable != origin and at is not None:
+            confirmation = current.uncertainty_ms
             facts.append(
                 {
                     "kind": "crossing",
                     "line": line.id,
                     "at_ms": at,
+                    "uncertainty_ms": max(error, confirmation)
+                    if error is not None
+                    and confirmation is not None
+                    and confirmation >= 0
+                    else None,
                     "direction": "negative_to_positive"
                     if origin < 0
                     else "positive_to_negative",
                 }
             )
             at = None
-    return _Crossing(side, at)
+    return _Crossing(side, at, error)
 
 
 class SpatialRules:
@@ -265,7 +286,9 @@ class SpatialRules:
             ):
                 continue
             old = paths.get(track.track_id)
-            path = TrackPath(stamp.epoch, track.segment, now, foot, point)
+            path = TrackPath(
+                stamp.epoch, track.segment, now, foot, point, stamp.uncertainty_ms
+            )
             if (
                 not old
                 or old.epoch != path.epoch

@@ -527,6 +527,37 @@ These results use generated scenes and coordinates. Real camera calibration,
 threshold tuning and field accuracy remain unverified. No deployment,
 live capture, device changes or real notifications.
 
+### Cross-camera links
+
+CAM-07b, 2026-12-22. All 226 camera tests passed from the 0.16.0 wheel
+with disposable PostgreSQL and Mosquitto, loopback video and both CPU
+models. Ruff, formatting, offline replay, schema generation, both settings
+examples and Compose validation passed.
+
+- The 22 [route tests](../../../services/camera/tests/test_routes.py)
+  used generated tracker input. The [example](../../../services/camera/fixtures/routes.yaml)
+  points the two lines in opposite directions. Crossings 1750 ms apart
+  had a combined error radius of 152 ms. Their confirmations were 1900 ms
+  apart. Private HTTP detail on a read-only connection kept the departure
+  identity out of the arrival visit.
+- Reordered writes produced the same direction. Duplicate HA reports
+  produced no extra revision. Incorrect, late and ambiguous corroboration,
+  unknown legacy delay, different sessions, turnarounds, conflicting people
+  and excessive travel times gave no link. Simultaneous departures and
+  arrivals stayed separate. A second possibility at the time boundary
+  or a fork to a third camera withdrew the earlier suggestion.
+- An injected outbox failure rolled back both revisions and the dismissal.
+  Two concurrent dismissals committed one edit. The decision survived
+  restart, schema initialization and local regrouping. Undo restored
+  the suggestion without changing members or face decisions.
+- Both [isolated image checks](../../../services/camera/README.md#isolated-image-check)
+  passed on the existing single-camera legacy path. Video alone returned
+  four observations. Video with synthetic HA and audio returned eleven.
+
+These checks do not establish field accuracy, clock calibration or travel
+times for any physical route. No deployment, live capture, device changes
+or real notifications.
+
 ### Required scenarios
 
 | Replay | Evidence to assert |

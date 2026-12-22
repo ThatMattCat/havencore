@@ -21,6 +21,9 @@ compares object tracks against legacy burst outcomes on the same samples.
 It has passed an [isolated rehearsal](services/camera/verification.md#shadow-comparison)
 with generated video. [Home Assistant inputs](../services/camera/README.md#home-assistant-inputs)
 can now supply shadow observations alongside video or on their own.
+[Cross-camera links](../services/camera/README.md#cross-camera-links)
+can suggest a route between independently supported observations while
+keeping visits and identity decisions local to each camera.
 Live trials remain separate.
 The plan is to
 run the local service on the same server as the rest of the stack, with

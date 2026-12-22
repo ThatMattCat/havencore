@@ -288,6 +288,17 @@ Commit the [facts](../../api-reference.md#private-camera-visits) with
 the confirming sighting, then advance in-memory state. Mode, scheduling
 and delivery decisions remain separate.
 
+CAM-07b adds [directed routes](../../../services/camera/README.md#cross-camera-links).
+Index each configured crossing with the confirming observation in the
+same writer transaction. The shared supervisor session scopes monotonic
+times across cameras. Private reads look in both directions for a unique
+same-class candidate across all routes before checking corroboration.
+Each endpoint retains its own visit, member and decision evidence.
+An [edit](../../../services/camera/haven_camera/visits.py) locks both
+writers in camera order and records the observation pair. A later split
+can separate an arrival from its supporting sensor. Recompute from current
+membership and the original settings on each read.
+
 ### Transport and recovery
 
 Store a visit revision and its outgoing event in one database transaction.
@@ -302,9 +313,9 @@ CAM-05e implements [local visit history](../../../services/camera/README.md#visi
 and [private reads](../../api-reference.md#private-camera-visits).
 The [CAM-05f supervisor](../../../services/camera/README.md#shadow-service)
 authenticates service requests and sends lightweight `haven/camera/visit`
-notices only to an isolated Unix socket broker. Cross-camera links and
-registration with the agent [normalizer](../../../services/agent/selene_agent/autonomy/sensor_events.py)
-remain separate work.
+notices only to an isolated Unix socket broker. Registration with the agent
+[normalizer](../../../services/agent/selene_agent/autonomy/sensor_events.py)
+remains separate work.
 An example notice with synthetic identifiers follows.
 
 ```json
@@ -443,7 +454,7 @@ independently. The private read derives nearby video from the same visit
 and epoch, using its saved settings, optional local zone and tracker
 timestamps. It withholds a link for gaps and ambiguous or uncalibrated
 timing. A sound group carries no location, identity or causal claim.
-Cross-camera visit links remain separate work.
+Sound groups provide no corroboration for cross-camera routes.
 
 Use one opted-in microphone input per camera. If a stream carries audio
 by default, drop it before analysis or storage unless authorized. Bind

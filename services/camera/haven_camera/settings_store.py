@@ -40,6 +40,8 @@ def _widens_recording(now: Media, target: Media) -> bool:
 def _check_restore(current: Settings, target: Settings) -> None:
     """A rollback must not restart stopped inputs or weaken existing exclusions."""
     active = {c.id: c for c in current.cameras}
+    if any(route not in current.routes for route in target.routes):
+        raise SettingsError("routes restore requires explicit review and import")
     for i, camera in enumerate(target.cameras):
         now = active.get(camera.id)
         if (

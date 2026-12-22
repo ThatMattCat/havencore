@@ -186,6 +186,7 @@ class GeometryTests(unittest.TestCase):
                     "line": "gate",
                     "direction": "positive_to_negative",
                     "at_ms": 500,
+                    "uncertainty_ms": 101,
                 },
                 {"kind": "entry", "zone": "path", "at_ms": 600},
             ],

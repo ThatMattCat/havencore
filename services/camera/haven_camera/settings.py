@@ -366,6 +366,26 @@ class Rule(Model):
     action: Action
 
 
+class Crossing(Model):
+    camera: Id
+    line: Id
+    direction: Literal["negative_to_positive", "positive_to_negative"]
+
+
+class Route(Model):
+    """One directed journey. The reverse requires its own orientation and bounds."""
+
+    id: Id
+    departure: Crossing
+    arrival: Crossing
+    min_ms: int = Field(ge=1, le=120000)
+    max_ms: int = Field(ge=1, le=120000)
+    arrival_input: Id | None = Field(
+        None,
+        description="Local HA corroboration. Otherwise require independent face matches.",
+    )
+
+
 class Settings(Model):
     schema_version: Version
     mode: Literal["replay", "shadow"]
@@ -373,6 +393,7 @@ class Settings(Model):
     profiles: list[Profile] = Field(default_factory=list, max_length=32)
     cameras: list[Camera] = Field(min_length=1, max_length=32)
     rules: list[Rule] = Field(default_factory=list, max_length=128)
+    routes: list[Route] = Field(default_factory=list, max_length=64)
 
 
 @dataclass(frozen=True)
@@ -543,7 +564,54 @@ def resolve(settings: Settings, inventory: Inventory) -> dict[str, EffectiveCame
             raise SettingsError(f"{path}.when.class unavailable")
         if len(set(rule.when.modes)) != len(rule.when.modes):
             raise SettingsError(f"{path}.when.modes duplicate mode")
+    _validate_routes(settings.routes, result)
     return result
+
+
+def _validate_routes(routes: list[Route], cameras: dict[str, EffectiveCamera]):
+    names, paths = set(), set()
+    for i, route in enumerate(routes):
+        path = f"routes.{i}"
+        start, end = route.departure, route.arrival
+        key = (
+            start.camera,
+            start.line,
+            start.direction,
+            end.camera,
+            end.line,
+            end.direction,
+        )
+        if route.id in names or key in paths:
+            raise SettingsError(f"{path} duplicate route")
+        names.add(route.id)
+        paths.add(key)
+        if start.camera == end.camera or route.min_ms >= route.max_ms:
+            raise SettingsError(f"{path} invalid endpoints or travel times")
+        for endpoint in (start, end):
+            target = cameras.get(endpoint.camera)
+            if (
+                not target
+                or not target.camera.spatial
+                or not any(
+                    line.id == endpoint.line for line in target.camera.spatial.lines
+                )
+            ):
+                raise SettingsError(f"{path} unknown camera or line")
+        origin, destination = cameras[start.camera], cameras[end.camera]
+        common = set(origin.objects).intersection(destination.objects)
+        if route.arrival_input:
+            label = next(
+                (
+                    b.label
+                    for b in destination.camera.ha_inputs
+                    if b.id == route.arrival_input
+                ),
+                None,
+            )
+            if not common or label not in common | {"contact", "doorbell"}:
+                raise SettingsError(f"{path}.arrival_input unavailable or incompatible")
+        elif "person" not in common:
+            raise SettingsError(f"{path} requires person detection or an arrival input")
 
 
 def redacted_template(settings: Settings) -> dict:

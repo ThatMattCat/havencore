@@ -11,6 +11,7 @@ from psycopg.pq import TransactionStatus
 from psycopg.rows import dict_row
 from pydantic import AwareDatetime, Field
 
+from .routes import visit_links
 from .settings import Id, Model, Version
 from .settings_store import SettingsStore
 from .sound_context import sound_context
@@ -167,6 +168,16 @@ class VisitFeed:
                 (visit_id,),
             ).fetchall()
             visit["sound_context"] = []
+            crossings = [
+                o["id"]
+                for o in visit["observations"]
+                if any(f["kind"] == "crossing" for f in o["spatial"])
+            ]
+            visit["links"] = (
+                visit_links(cur, visit["config_revision"], crossings)
+                if crossings
+                else []
+            )
             if any(o["kind"] == "sound" for o in visit["observations"]):
                 settings = SettingsStore(self.db).read(visit["config_revision"])
                 camera = next(c for c in settings.cameras if c.id == visit["camera"])

@@ -4,7 +4,8 @@ The package supports local logic replay, versioned settings, supervised
 video ingest, masked frame recovery, opt-in event storage, CPU and
 [USB Coral detection](#usb-coral-worker), [tracking](#object-tracking),
 [face selection](#face-selection), [spatial rules](#spatial-rules),
-[local sound](#local-sound) and [private visit history](#visit-history-v1).
+[local sound](#local-sound), [private visit history](#visit-history-v1)
+and [cross-camera links](#cross-camera-links).
 The [shadow service](#shadow-service) can compare these results with a
 legacy burst. The existing camera path stays in service.
 See the [design](../../docs/services/camera/design.md)
@@ -106,7 +107,8 @@ explicitly checkpoints the verified active revision. Restore revalidates
 the checkpoint against current host limits and bindings, then publishes
 a new revision. In this example revision 3 restores 1 and retains 2.
 Restoring a removed or rebound camera, restarting a stopped input,
-widening audio consent or dropping an active mask requires a separately
+bringing back a removed or changed route, widening audio consent
+or dropping an active mask requires a separately
 reviewed import. A failed transaction leaves both pointers intact.
 After a lost response, check `status` before any retry. Exit codes are
 0 for success, 2 for invalid input or missing prerequisites, 3 for a
@@ -776,6 +778,56 @@ psycopg connection with `autocommit=True` to each worker or request.
    both visits and records the move. The member keeps its observations
    and decisions. An emptied source remains available by ID for history.
 
+### Cross-camera links
+
+CAM-07b adds optional directed routes. Start with the
+[two-camera fixture](fixtures/routes.yaml). Check the lines against
+the [direction convention](#spatial-rules) in each calibrated view.
+The example lines point opposite ways, so the same left-to-right
+motion has different signs.
+
+```sh
+haven-camera-settings validate fixtures/routes.yaml --inventory fixtures/inventory.yaml
+```
+
+- Define up to 64 top-level `routes`. Give each a unique `id` and
+  distinct `departure` and `arrival` cameras. Both ends require a local
+  `line` and its expected `direction`. Set `min_ms` and `max_ms` between
+  1 and 120000 with the minimum strictly lower. Define the reverse
+  separately if needed. Portable exports omit routes.
+- Supply an `arrival_input` from the destination's HA bindings. Require
+  exactly one current opening, ring or matching class onset from that
+  input in the arrival visit, within two seconds of the crossing including
+  uncertainty. General motion, late reports, sound groups and time alone
+  cannot corroborate a route. If the input is omitted, both person
+  segments must independently identify the same person in the same
+  gallery revision. Shadow has no face matcher, so use an HA binding there.
+- Pass the same fresh UUID to `recover(session_id=...)` on writers sharing
+  a supervisor run and monotonic clock. Shadow does this at startup.
+  The per-camera writer fences stay separate. A missing shared ID keeps
+  the writer isolated. Crossings need the same settings revision and class.
+  Legacy proxy arrivals have unknown delay and cannot support a link.
+- Use the estimated intersection time on each sighting. Allow the whole
+  measured step plus source clock uncertainty and take at least the
+  confirmation frame's error. Reject unknown errors, errors over two
+  seconds per crossing or a travel interval that extends outside the bounds.
+  A second plausible crossing at either end, even on another route,
+  prevents a link. Returns during transit, uncertain face decisions
+  and conflicting identifications also veto a link.
+
+[Private detail](../../docs/api-reference.md#private-camera-visits)
+computes direct suggestions from the saved facts each time. Later
+evidence can withdraw a suggestion. Keep local visits, membership and
+identity decisions separate. Only follow links with `enabled` true.
+To dismiss a suggestion between two closed visits, call the departure
+writer's `set_link(departure_id, arrival_id, source=..., expected=...,
+target=..., target_revision=..., enabled=False)`. Pass the two observation
+IDs, visit IDs and current visit revisions in travel order. Restore with
+fresh revisions and `enabled=True`. Each change appends one edit and
+amends both histories atomically. A dismissal stays with the observations
+through regrouping. It cannot force an unsupported link. See the
+[route tests](tests/test_routes.py).
+
 ### Revision transport
 
 Each write commits the visit revision and outgoing event together. A
@@ -825,7 +877,7 @@ and the PostgreSQL and Mosquitto images from Compose cached locally, run
 
 ```sh
 docker compose --profile kokoro --profile camera-shadow config --quiet
-docker build -t havencore-camera:0.15.0 services/camera
+docker build -t havencore-camera:0.16.0 services/camera
 HAVEN_CAMERA_TEST_MODEL=/absolute/path/to/ssd_mobilenet_v1_12.onnx services/camera/test-shadow.sh
 ```
 
@@ -1149,6 +1201,7 @@ vehicle and delayed motion at 500 ms. Compare `observed_at` with
 
 | Package | Adapter interface | Scenario and report | Settings | Models and live contracts |
 |---|---|---|---|---|
+| 0.16.0 | Directed links between camera-local sightings | Replay unchanged | YAML v1 adds optional routes | Private crossing uncertainty and visit links, unchanged notices |
 | 0.15.0 | Spatial rules on ordered tracker updates | Replay unchanged | YAML v1 adds optional spatial analysis and projection | Private sighting facts, unchanged notices |
 | 0.14.0 | Sound grouping and local sighting context | Replay unchanged | YAML v1 adds optional audio area and zone | Private group IDs, window timing and sighting references, unchanged notices |
 | 0.13.0 | CPU YAMNet and relative level triggers v1 | Adds horn and glass_break | YAML v1 adds explicit microphone binding and tuning | Private audio health and sound observations, unchanged notices |

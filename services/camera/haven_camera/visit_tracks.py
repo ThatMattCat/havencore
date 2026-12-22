@@ -9,6 +9,7 @@ from psycopg.types.json import Jsonb
 from .detection import StaleFrame
 from .face_views import Calibration, Head, Reply
 from .faces import Decision, aligned
+from .routes import record_passages
 from .spatial import SpatialRules, TrackPath
 from .tracking import HISTORY, IdentityKey, Sighting, Track, Update, check_order
 from .video import Timestamp
@@ -210,14 +211,17 @@ class TrackRecorder:
             if not member:
                 raise StaleFrame
             segment = a.identity_key[1] if a.identity_key else None
-            self._sighting(
+            facts = events.get(track.track_id, ())
+            sighting_id = self._sighting(
                 cur,
                 member["id"],
                 track.track_id,
                 track.last,
                 segment,
-                events.get(track.track_id, ()),
+                facts,
             )
+            if facts and self.store.routes:
+                record_passages(cur, self.store, sighting_id, a.detection.label, facts)
             saved[track.track_id] = (track.last, segment)
         if (
             update.coverage == "gap"

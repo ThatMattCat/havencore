@@ -629,7 +629,7 @@ serve the three history reads without starting workers.
 |---|---|
 | `/v1/health` | Supervisor only. Status, revision, observed and expiry times, active backend and reason, pool counters, storage and broker state, per-camera producer, timestamps, counts and comparison totals. |
 | `/v1/visits?camera={id}` | Visit IDs, revisions, state, source time range and end reason for one camera, newest creation first. Merged empty entries are omitted. |
-| `/v1/visits/{visit_id}` | Current revision and settings revision, previous segment, members, ordered observations with spatial facts, sound context, decisions with timing and crop, available face evidence IDs, latest 100 moves and nullable current notice. Unknown IDs return 404. |
+| `/v1/visits/{visit_id}` | Current revision and settings revision, previous segment, members, ordered observations with spatial facts, sound context, direct links, decisions with timing and crop, available face evidence IDs, latest 100 moves and nullable current notice. Unknown IDs return 404. |
 | `/v1/changes` | [Revision notices](services/camera/design.md#transport-and-recovery) in commit order across cameras, including history-only changes. |
 
 Both lists return `{schema_version, items, next}`. Supply `limit` (1–100,
@@ -747,6 +747,28 @@ or treat the interpolated times as exact capture times.
 
 Facts follow their observation through a split or merge. They are absent
 from MQTT notices and confer no identity, permission or delivery decision.
+
+From camera 0.16.0 new crossings include `uncertainty_ms`. Missing or null
+means unknown. Visit detail adds `links`, empty by default. Each entry
+describes one [possible route](../services/camera/README.md#cross-camera-links)
+between observations. Both endpoint visits show the same direction.
+
+| Field | Meaning |
+|---|---|
+| `route_id` | Directed adjacency in the saved settings revision |
+| `departure`, `arrival` | Each contains `camera`, `visit_id`, confirming `observation_id`, `line` and `direction` |
+| `travel_ms`, `uncertainty_ms` | Estimated time between crossings and the sum of the two error radii |
+| `corroboration` | `kind` is `arrival_input` with a local HA `observation_id`, or `independent_matches` with no person data |
+| `enabled` | False marks a dismissed suggestion. Exclude it from related activity. |
+
+Links are derived at read time. A peer update can change them without
+changing the requested visit's own revision. Reread both ends before
+use. Manual dismissal or restoration requires both closed revisions and
+produces two history-only `amended` changes. No new MQTT fields or HTTP
+writes. Keep these references private. Any onward projection needs
+authorization for both cameras and all contributing evidence, including
+people access for identity-derived links. A link cannot identify a
+subject, group other members or authorize a further hop.
 
 ### Cameras (zone mapping)
 
