@@ -1,0 +1,58 @@
+#!/usr/bin/env bash
+# Exercise the built image without joining Compose or using any household input.
+set -euo pipefail
+cd "$(dirname "$0")"
+image=${1:-havencore-camera:0.11.0}
+model=${HAVEN_CAMERA_TEST_MODEL:?set the absolute path to the pinned ONNX model}
+test -f "$model"
+work=$(mktemp -d)
+camera= broker= pg= mqtt_socket= db_socket=
+cleanup_shadow_test() {
+    set +e
+    if [[ -n $camera ]]; then docker stop "$camera" >/dev/null; fi
+    if [[ -n $broker ]]; then docker stop "$broker" >/dev/null; fi
+    if [[ -n $pg ]]; then docker stop "$pg" >/dev/null; fi
+    if [[ -n ${mqtt_socket:-} ]]; then docker volume rm "$mqtt_socket" >/dev/null; fi
+    if [[ -n ${db_socket:-} ]]; then docker volume rm "$db_socket" >/dev/null; fi
+    rm -f "$work/config/"{settings.yaml,inventory.yaml,read,mirror}
+    rmdir "$work/config" "$work"
+}
+trap cleanup_shadow_test EXIT
+mkdir "$work/config"
+cp fixtures/shadow.yaml "$work/config/settings.yaml"
+cp fixtures/shadow-inventory.yaml "$work/config/inventory.yaml"
+for name in read mirror; do
+    python3 -c 'import secrets; print(secrets.token_urlsafe(32))' > "$work/config/$name"
+done
+chmod 755 "$work/config"
+chmod 444 "$work/config/"*
+isolated=(--pull never --rm -d --network none)
+db_socket=$(docker volume create)
+mqtt_socket=$(docker volume create)
+pg=$(docker run "${isolated[@]}" --tmpfs /var/lib/postgresql/data \
+    -e POSTGRES_HOST_AUTH_METHOD=trust -e POSTGRES_DB=camera_shadow \
+    -v "$db_socket:/var/run/postgresql" \
+    -v "$PWD/shadow-db.sql:/docker-entrypoint-initdb.d/shadow.sql:ro" \
+    -v "$PWD/shadow-hba.conf:/shadow-hba.conf:ro" \
+    postgres@sha256:fceb6f86328c36f2438fae3b851b0cc57c4a7e69a58c866d9ce24281f2cf0c9c \
+    postgres -c listen_addresses= -c hba_file=/shadow-hba.conf)
+broker=$(docker run "${isolated[@]}" -v "$mqtt_socket:/mosquitto/data" \
+    -v "$PWD/shadow-broker.conf:/mosquitto/config/mosquitto.conf:ro" \
+    eclipse-mosquitto@sha256:9cfdd46ad59f3e3e5f592f6baf57ab23e1ad00605509d0f5c1e9b179c5314d87)
+for attempt in {1..30}; do
+    if docker exec "$pg" psql -U camera_shadow -d camera_shadow -c 'SELECT 1' >/dev/null 2>&1; then
+        break
+    fi
+    if (( attempt == 30 )); then exit 1; fi
+    sleep 1
+done
+camera=$(docker run "${isolated[@]}" --read-only --cap-drop ALL --security-opt no-new-privileges \
+    --tmpfs /tmp:mode=1777,size=64m -v /media \
+    -v "$work/config:/config:ro" -v "$model:/models/ssd_mobilenet_v1_12.onnx:ro" \
+    -v "$mqtt_socket:/run/shadow-mqtt:ro" -v "$db_socket:/run/shadow-db:ro" "$image")
+for attempt in {1..10}; do
+    if docker exec "$camera" haven-camera-shadow health 2>/dev/null; then break; fi
+    if (( attempt == 10 )); then echo "shadow not ready" >&2; exit 1; fi
+    sleep 1
+done
+docker exec -i "$camera" python - < tests/shadow_smoke.py

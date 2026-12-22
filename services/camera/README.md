@@ -4,7 +4,8 @@ The package supports local logic replay, versioned settings, supervised
 video ingest, masked frame recovery, opt-in event storage, CPU and
 [USB Coral detection](#usb-coral-worker), [tracking](#object-tracking),
 [face selection](#face-selection) and [private visit history](#visit-history-v1).
-The existing camera path stays in service.
+The [shadow service](#shadow-service) can compare these results with a
+legacy burst. The existing camera path stays in service.
 See the [design](../../docs/services/camera/design.md)
 and [verification plan](../../docs/services/camera/verification.md).
 
@@ -28,8 +29,8 @@ is `haven-camera-replay fixtures/smoke.json`.
 
 ## Camera settings v1
 
-CAM-04b adds a local operator CLI. Settings v1 accepts fixture sources,
-replay mode and dry-run delivery only. The CLI checks proposed capabilities
+CAM-04b adds a local operator CLI. Settings v1 supports fixture replay
+and opt-in shadow analysis. Both require dry-run delivery. The CLI checks proposed capabilities
 without opening a stream or executing a rule. The standalone replay
 command still takes its revision label from the scenario.
 
@@ -155,10 +156,10 @@ and checks recovery for both stream roles. Timing depends on the host.
   retries, clears queues and reaps decoder processes.
 - [fixture_streams](haven_camera/video.py) accepts validated settings,
   inventory and a mapping from `(source_ref, role)` to local `Path`
-  objects for `.mkv` or `.ts` files. It skips disabled cameras, uses
+  objects for `.mkv` or `.ts` files. It skips disabled and legacy inputs, uses
   effective sample rates and binds the combined host and camera masks to
-  both roles. A positive pre-roll requests a buffered main stream. Settings
-  v1 stays fixture-only. Separately, trusted host code can construct a
+  both roles. A positive pre-roll requests a buffered main stream.
+  Separately, trusted host code can construct a
   `Stream` with a private RTSP endpoint in a `SecretStr`. Only literal
   private or loopback IPv4 addresses are accepted. Use a trusted network.
   The endpoint travels to the worker through stdin. Keep it out of logs,
@@ -436,7 +437,7 @@ continues to use only its recorded boxes.
   If `healthy()` fails, recreate the detector and its scanners. Call
   `scanner.stop()` alongside capture stop and before replacing settings.
   This cancels outstanding work and clears motion history. Keep previous
-  fixture settings for rollback. Live integration remains separate work.
+  fixture settings for rollback. See [shadow service](#shadow-service) for integration.
 
 ## USB Coral worker
 
@@ -530,10 +531,12 @@ async with CoralPool(camera_ids, worker_python, compiled_path, cpu) as pool:
   this, cancellation, stale input and timeouts as missing coverage.
 - Inspect `pool.active`, `pool.reason` and `pool.counts` for degradation.
   `sensor_only` leaves independent signals available. `healthy()` reports
-  USB readiness. New scans trigger one background reconnect after 1 s,
+  readiness of the preferred backend. With USB selected, new scans trigger
+  one background reconnect after 1 s,
   doubling to 60 s until a successful USB scan. No old frames are replayed.
   Stop scanners before closing the pool. To roll back, select `cpu` and
-  recreate scanners with the [ONNX adapter](#scanner-contract).
+  recreate the pool with `worker_python=None`. It then serializes native
+  ONNX calls across cameras without probing USB or limiting fallback cadence.
 
 ## Object tracking
 
@@ -664,8 +667,8 @@ services/face-recognition/test.sh -k track_matcher
 
 ## Visit history v1
 
-CAM-05e adds PostgreSQL history, private reads and an outbox. The package
-starts no listener, capture, scheduler or MQTT client. Use synthetic
+CAM-05e adds PostgreSQL history, private reads and an outbox. Importing
+the package starts no listener, capture, scheduler or MQTT client. Use synthetic
 settings and a disposable database as in [Publish and restore](#publish-and-restore).
 Run synchronous database work outside the capture loop. Dedicate an idle
 psycopg connection with `autocommit=True` to each worker or request.
@@ -730,7 +733,7 @@ current revision, settings and expiry. Deduplicate by event ID at each
 consumer. Use the [private reads](../../docs/api-reference.md#private-camera-visits)
 for history and cursor recovery. Catch-up includes superseded revisions.
 Never treat catch-up as a queue of alerts. The default app has no routes.
-CAM-05f owns service credentials, opt-in startup and shadow wiring.
+The [shadow entry point](#shadow-service) supplies credentials and workers.
 
 Run the [visit tests](tests/test_visits.py) with `HAVEN_CAMERA_TEST_DSN`
 and the `api,test,detection,video` extras. For the optional broker test
@@ -740,6 +743,110 @@ disposable Mosquitto Unix listener isolated from all household services.
 ```sh
 python -m unittest discover -s tests -p test_visits.py -v
 ```
+
+## Shadow service
+
+CAM-05f adds the off-by-default `camera-shadow` Compose profile. One
+[supervisor](haven_camera/shadow.py) holds a PostgreSQL session lock,
+reconciles the private media directory, recovers each enabled visit writer
+once and starts the shared scanner pool. Each camera consumes its latest
+sample independently. A scan gets up to 400 ms including both tiles, capped
+by the remaining 1 s sample lifetime. Busy, stale and timed-out scans count
+as gaps. The supervisor ticks silent cameras every half second and sweeps
+storage and checks free space every minute. A lost database session or
+changed revision stops the run. A second supervisor cannot take over an
+active session. Read replicas use `service.reads(dsn, token)` only.
+
+### Isolated image check
+
+From the repository root with the [pinned CPU model](#reproduce-the-benchmark)
+and the PostgreSQL and Mosquitto images from Compose cached locally, run
+
+```sh
+docker compose --profile kokoro --profile camera-shadow config --quiet
+docker build -t havencore-camera:0.11.0 services/camera
+HAVEN_CAMERA_TEST_MODEL=/absolute/path/to/ssd_mobilenet_v1_12.onnx services/camera/test-shadow.sh
+```
+
+[The test](tests/shadow_smoke.py) runs three disposable containers with
+networking disabled. It generates credentials, sends a synthetic burst over
+loopback, reads a visit and checks the private broker. No household services,
+USB or GPU are needed. See the [results and limitations](../../docs/services/camera/verification.md#shadow-comparison).
+
+### Operator configuration
+
+Keep all existing Compose profiles when adding `camera-shadow`. Explicit
+`--profile` options replace the configured selection on the test host.
+The validation example assumes Kokoro is already selected.
+
+The profile alone has no host ports, household network, agent credentials,
+HA client, real broker or device mounts. PostgreSQL and Mosquitto have no
+network and use separate private Unix socket volumes. Only the camera
+service receives those mounts. The database stores shadow history in
+`shadow_pgdata`. Treat that volume and its backups as private. Only the
+isolated broker receives `haven/camera/visit`. Never bridge it to production.
+Keep a trial time-limited and budget for metadata growth. Media sweeps
+do not expire visit history.
+
+- Use a private, ignored `volumes/camera-shadow/` on the host. In `config/`,
+  place [settings.yaml](fixtures/shadow.yaml), [inventory.yaml](fixtures/shadow-inventory.yaml)
+  and two different files named `read` and `mirror`. Generate each token
+  independently with `secrets.token_urlsafe(32)`. Allow container UID 1883
+  to read the files. Keep them out of environment dumps and command lines.
+  Place `ssd_mobilenet_v1_12.onnx` in `models/`. No downloads occur at startup.
+- Validate with `haven-camera-settings validate settings.yaml --inventory inventory.yaml`.
+  Use `mode: shadow` and `delivery: dry_run`. Choose one preferred backend
+  for all enabled cameras. The shipped image uses CPU. Choosing `coral_usb`
+  probes the [isolated interpreter](#runtime-and-model-pins) at
+  `/opt/coral/bin/python` and the compiled model under `/models`. Without
+  a separately provisioned runtime and approved USB access expect reduced-rate
+  CPU fallback. Inspect `backend`, `reason` and camera counts in
+  [private health](../../docs/api-reference.md#private-camera-visits).
+- Each camera has one source. For `fixture`, put generated video under
+  `fixtures/<ref>.sub.mkv`, plus `<ref>.main.mkv` for positive pre-roll.
+  Playback runs once. For `legacy`, set pre-roll to zero. Only an
+  explicitly mapped burst can supply samples. Apply masks from both files
+  before motion and detection. The service rejects source credentials,
+  recording, sound, recognition and automatic enrollment. It never executes
+  rules, opens reviews, saves pictures or sends alerts.
+- First startup publishes revision 1 in an empty shadow database. Later
+  starts require the mounted settings and inventory to match the active
+  revision. For changes, stop analysis, use the [revision CLI](#publish-and-restore)
+  against the isolated socket with `HAVEN_CAMERA_SETTINGS_DSN` set to
+  `host=/run/shadow-db dbname=camera_shadow user=camera_shadow`, update
+  the mounted files and restart. Disable an individual camera with
+  `enabled: false`. Leave the service stopped when none are enabled.
+
+### Passive legacy comparison and rollback
+
+Live comparison needs separate owner authorization. Review masks, the
+existing capture and learning policy, enabled routines and recipients first.
+The profile does not change them. For an authorized trial only, the additional
+[mirror override](../../compose.camera-mirror.yaml) joins the existing face
+service to the internal camera network and mounts only the mirror credential
+and a local `bindings.json` from `volumes/camera-shadow/`. Map exact HA
+entity IDs to unique inventory references, for example
+`{"camera.synthetic_entry":"entry_burst"}`. The [adapter](../face-recognition/app/camera_shadow.py)
+reads this map at startup. The face service remains the sole subscriber
+responsible for the [legacy burst and outcomes](../../docs/services/face-recognition/README.md#mqtt-contract).
+No new topic reaches the agent. No manual HTTP trigger or enrollment is copied.
+
+The adapter offers the latest decoded frame to a background task without
+waiting for the observer. It sends bounded RGB over private HTTP and a final
+outcome code. No name, snapshot path, person or event identifier crosses.
+This link can carry unmasked pixels in memory. Use it only inside the trusted
+single host where this is allowed. Source time is HA proxy receipt on that host,
+with unknown exposure uncertainty. Each burst starts a new epoch. A busy
+mirror, rejected input or disconnect can lose comparison data. There is no
+retry, fallback capture or attempt to infer a person's identity.
+
+To switch back, stop the shadow supervisor, remove the mirror override
+and recreate the face service with its original configuration. Keep the
+shadow volumes isolated. Verify a single legacy consumer and unchanged
+routine selection. Never replay the outbox to an agent or reissue missed
+triggers. If privacy settings have changed, verify the legacy policy still
+satisfies them before continuing. Full producer cutover remains a separate
+[pilot](../../docs/services/camera/verification.md#release-and-recovery).
 
 ## Scenario v1
 
@@ -802,6 +909,7 @@ vehicle and delayed motion at 500 ms. Compare `observed_at` with
 
 | Package | Adapter interface | Scenario and report | Settings | Models and live contracts |
 |---|---|---|---|---|
+| 0.11.0 | Passive legacy adapter v1 and shared scanner pool | JSON v1, panorama v1, tracking fixture v1 | YAML v1 adds shadow and legacy | Authenticated private health and reads, isolated notices, unchanged legacy MQTT |
 | 0.10.0 | Face matcher v1, tracker v1, region detector v1, USB worker `haven-ssd/1` | JSON v1, panorama v1, tracking fixture v1 | YAML v1 unchanged | Visit reads and MQTT notices v1, opt-in fixtures only |
 | 0.9.0 | Face matcher v1, tracker v1, region detector v1, USB worker `haven-ssd/1` | JSON v1, panorama v1, tracking fixture v1 | YAML v1 unchanged | Private masked crops and read-only face decisions |
 | 0.8.0 | Tracker v1, region detector v1, USB worker `haven-ssd/1` | JSON v1, panorama v1, tracking fixture v1 | YAML v1 unchanged | Local box association only |

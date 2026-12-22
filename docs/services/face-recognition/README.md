@@ -321,6 +321,12 @@ orphan points.
 
 `no_frames` outcomes (HA `camera_proxy` returned zero decoded frames — capture itself failed) are still intentionally not published; there's nothing to attach.
 
+The optional [camera comparison](../../../services/camera/README.md#passive-legacy-comparison-and-rollback)
+copies samples from this same MQTT burst for explicitly mapped inputs.
+The face bridge remains responsible for capture, gallery policy, status and
+results. The observer cannot submit a trigger, publish a face outcome or
+delay the next capture waiting for an HTTP reply. The override is off by default.
+
 The HA-side automation that fires the trigger is documented in [`docs/integrations/home-assistant.md` → Face recognition camera triggers](../../integrations/home-assistant.md#face-recognition-camera-triggers).
 
 ## HTTP API

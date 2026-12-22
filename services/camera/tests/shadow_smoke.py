@@ -1,0 +1,70 @@
+"""Run only inside the throwaway camera test container. No external inputs."""
+
+import json
+import time
+import urllib.request
+from pathlib import Path
+from queue import Queue
+from threading import Event
+
+import paho.mqtt.client as mqtt
+
+from haven_camera.legacy import millis
+from haven_camera.panorama import scene
+from haven_camera.service import SOCKET
+from haven_camera.visit_feed import TOPIC
+
+
+def request(path, data=None, **headers):
+    token = (
+        Path("/config/read" if data is None else "/config/mirror").read_text().strip()
+    )
+    req = urllib.request.Request(
+        "http://127.0.0.1:6070/v1/" + path,
+        data=data,
+        headers={"Authorization": "Bearer " + token, **headers},
+    )
+    with urllib.request.urlopen(req, timeout=3) as response:
+        assert response.headers["Cache-Control"] == "no-store"
+        if response.status != 204:
+            return json.load(response)
+
+
+ready, received = Event(), Queue()
+client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2, transport="unix")
+client.on_connect = lambda *_: client.subscribe("#", qos=1)
+client.on_subscribe = lambda *_: ready.set()
+client.on_message = lambda _, __, message: received.put(message)
+client.connect(SOCKET)
+client.loop_start()
+assert ready.wait(3)
+base = "legacy/entry_burst/"
+ticket = request(base + "begin", b"")["ticket"]
+for i in range(1, 12):
+    frame, _ = scene(i, object())
+    request(
+        base + "frame",
+        frame.sample.data,
+        **{
+            "X-Burst": ticket,
+            "X-Sample-Ms": str(millis()),
+            "X-Width": "960",
+            "X-Height": "320",
+        },
+    )
+    time.sleep(0.22)
+request(base + "finish", b"", **{"X-Burst": ticket, "X-Outcome": "no_face"})
+message = received.get(timeout=3)
+assert message.topic == TOPIC and not message.retain and message.qos == 1
+assert not any(m.topic != TOPIC for m in received.queue)
+(visit,) = request("visits?camera=demo_entry")["items"]
+assert json.loads(message.payload)["visit_id"] == visit["visit_id"]
+detail = request("visits/" + visit["visit_id"])
+assert detail["observations"] and not detail["face_evidence"]
+assert all(o["decision"] is None for o in detail["observations"])
+health = request("health")
+assert health["status"] == "ok" and health["backend"] == "cpu"
+assert health["cameras"]["demo_entry"]["comparison"].get("no_face/person") == 1
+print(health["cameras"]["demo_entry"], len(detail["observations"]), "observations")
+client.disconnect()
+client.loop_stop()

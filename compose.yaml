@@ -518,6 +518,59 @@ services:
       retries: 3
       start_period: 40s
     restart: unless-stopped
+  # Passive analysis only. No inherited .env, production broker, DB or device.
+  camera-shadow:
+    profiles: ["camera-shadow"]
+    build: ./services/camera
+    image: havencore-camera:0.11.0
+    networks: [camera_private]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    tmpfs: ["/tmp:mode=1777,size=64m"]
+    volumes:
+      - ./volumes/camera-shadow/config:/config:ro
+      - ./volumes/camera-shadow/models:/models:ro
+      - ./volumes/camera-shadow/fixtures:/fixtures:ro
+      - shadow_db_socket:/run/shadow-db:ro
+      - shadow_mqtt_socket:/run/shadow-mqtt:ro
+      - shadow_media:/media
+    depends_on:
+      camera-shadow-db:
+        condition: service_healthy
+      camera-shadow-broker:
+        condition: service_started
+    healthcheck:
+      test: ["CMD", "haven-camera-shadow", "health"]
+      interval: 20s
+      timeout: 8s
+      retries: 3
+      start_period: 30s
+  camera-shadow-db:
+    profiles: ["camera-shadow"]
+    image: postgres@sha256:fceb6f86328c36f2438fae3b851b0cc57c4a7e69a58c866d9ce24281f2cf0c9c
+    network_mode: none
+    command: ["postgres", "-c", "listen_addresses=", "-c", "hba_file=/shadow-hba.conf"]
+    environment:
+      POSTGRES_DB: camera_shadow
+      POSTGRES_HOST_AUTH_METHOD: trust
+    volumes:
+      - shadow_pgdata:/var/lib/postgresql/data
+      - shadow_db_socket:/var/run/postgresql
+      - ./services/camera/shadow-db.sql:/docker-entrypoint-initdb.d/shadow.sql:ro
+      - ./services/camera/shadow-hba.conf:/shadow-hba.conf:ro
+    healthcheck:
+      test: ["CMD-SHELL", "psql -U camera_shadow -d camera_shadow -c 'SELECT 1'"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+  camera-shadow-broker:
+    profiles: ["camera-shadow"]
+    image: eclipse-mosquitto@sha256:9cfdd46ad59f3e3e5f592f6baf57ab23e1ad00605509d0f5c1e9b179c5314d87
+    network_mode: none
+    volumes:
+      - shadow_mqtt_socket:/mosquitto/data
+      - ./services/camera/shadow-broker.conf:/mosquitto/config/mosquitto.conf:ro
   face-recognition:
     # InsightFace buffalo_l (RetinaFace + ArcFace); host GPU from FACE_RECOGNITION_GPU.
     # Volume-mounted app dir so step-by-step changes don't require a rebuild.
@@ -633,6 +686,8 @@ services:
     restart: unless-stopped
 
 networks:
+  camera_private:
+    internal: true
   api_proxy:
     internal: true
     ipam:
@@ -640,5 +695,9 @@ networks:
         - subnet: 172.31.253.0/29
 
 volumes:
+  shadow_db_socket:
+  shadow_mqtt_socket:
+  shadow_pgdata:
+  shadow_media:
   postgres_data:
   github_repo_clone:

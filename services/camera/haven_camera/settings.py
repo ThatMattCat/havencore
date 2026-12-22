@@ -91,7 +91,7 @@ class Profile(Model):
 
 
 class Source(Model):
-    adapter: Literal["fixture"]
+    adapter: Literal["fixture", "legacy"]
     ref: Id
 
 
@@ -159,7 +159,7 @@ class Audio(Model):
 
 def _disabled(value: bool) -> bool:
     if value:
-        raise ValueError("unavailable in replay")
+        raise ValueError("unavailable in dry run")
     return value
 
 
@@ -256,7 +256,7 @@ class Rule(Model):
 
 class Settings(Model):
     schema_version: Version
-    mode: Literal["replay"]
+    mode: Literal["replay", "shadow"]
     delivery: Literal["dry_run"]
     profiles: list[Profile] = Field(default_factory=list, max_length=32)
     cameras: list[Camera] = Field(min_length=1, max_length=32)
@@ -367,6 +367,17 @@ def resolve(settings: Settings, inventory: Inventory) -> dict[str, EffectiveCame
         if camera.profile not in profiles:
             raise SettingsError(f"{path}.profile unknown profile")
         result[camera.id] = _camera(camera, binding, profiles[camera.profile], path)
+        if settings.mode == "replay" and binding.adapter != "fixture":
+            raise SettingsError(f"{path}.source replay requires fixtures")
+        if settings.mode == "shadow" and (
+            camera.audio.enabled
+            or camera.media.save_stills
+            or camera.media.save_clips
+            or binding.secret_ref
+            or camera.detector.preferred == "fixture"
+            or (binding.adapter == "legacy" and result[camera.id].capture.pre_roll_s)
+        ):
+            raise SettingsError(f"{path} unsupported shadow capability")
     if sum(c.capture.detect_fps for c in result.values()) > inventory.max_total_fps:
         raise SettingsError("capture.detect_fps exceeds host budget")
     if (
@@ -436,7 +447,7 @@ def redacted_template(settings: Settings) -> dict:
     ]
     return {
         "schema_version": 1,
-        "mode": "replay",
+        "mode": settings.mode,
         "delivery": "dry_run",
         "profiles": profiles,
         "cameras": cameras,

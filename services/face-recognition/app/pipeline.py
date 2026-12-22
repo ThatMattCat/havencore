@@ -392,6 +392,7 @@ async def process_event(
     *,
     source_event_id: Optional[str] = None,
     status_emitter: Optional[StatusEmitter] = None,
+    mirror=None,
 ) -> PipelineResult:
     """Run one trigger end-to-end. Capture failures raise; expected outcomes
     (no_frames, no_face, unknown, identified) all return a PipelineResult.
@@ -422,6 +423,7 @@ async def process_event(
             camera=camera,
             n=config.BURST_FRAMES,
             interval_ms=config.BURST_INTERVAL_MS,
+            mirror=mirror,
         )
 
         if not frames:

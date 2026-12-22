@@ -89,6 +89,8 @@ def fixture_streams(
         camera = effective.camera
         if not camera.enabled:
             continue
+        if camera.source.adapter != "fixture":
+            continue
         for role in ("sub", "main"):
             if role == "main" and not effective.capture.pre_roll_s:
                 continue

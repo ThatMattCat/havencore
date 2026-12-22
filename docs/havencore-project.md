@@ -26,8 +26,9 @@ CAM-05b adds a shared USB Coral worker with reduced-rate CPU fallback.
 CAM-05c tracks people and moving objects with separate face evidence keys.
 CAM-05d selects aligned views and reuses face decisions within reliable segments.
 CAM-05e persists camera-local visits and publishes private revision notices.
+CAM-05f adds opt-in shadow comparisons from copies of legacy bursts.
 Verified locally, awaiting rollout. Next in the [camera queue](#camera-work),
-CAM-05f integrates the new service in shadow mode.
+CAM-06a maps Home Assistant camera capabilities and events.
 HC-01 through HC-38 remain complete and deployed.
 For each `next` or `fresh next`, follow [Next steps](#next-steps)
 and the [handoff instructions](#working-across-checkouts).
@@ -1103,7 +1104,7 @@ household media, real notifications and deployment remain separate.
     covered competing triggers, sound alone, reversible membership, exact
     face evidence, rollback, restart and notice retries. No deployment,
     live access or real notification.
-- [ ] **CAM-05f — Integrate the new service in shadow mode.**
+- [x] **CAM-05f — Integrate the new service in shadow mode.**
   Server. Add opt-in Compose wiring, private service authentication, health,
   a legacy adapter and one producer per camera. Rehearse isolated comparisons
   and switching back without duplicate capture, learning or delivery.
@@ -1114,12 +1115,24 @@ household media, real notifications and deployment remain separate.
     `create_app(authorized_feed=...)`. Only the supervisor should
     [recover writers and schedule ticks](../services/camera/README.md#visit-history-v1).
     Keep shadow state and broker traffic isolated from legacy side effects.
+  - Server, 2026-12-22. Passed 151 camera and 216 face tests. The
+    [isolated image trial](services/camera/verification.md#shadow-comparison)
+    compared generated bursts with ONNX, private PostgreSQL and Mosquitto.
+    Verified authenticated reads, one supervisor, simulated USB fallback,
+    stop, restart and rollback without extra legacy work. The opt-in
+    [mirror](../services/camera/README.md#shadow-service) copies existing
+    frames. Proxy receipt time has unknown exposure uncertainty. No
+    deployment, device access, household capture or real notifications.
 
 #### Understand events
 
 - [ ] **CAM-06a — Map Home Assistant camera capabilities and events.**
   Server. Bind person, animal, vehicle, motion, contact and doorbell inputs
   explicitly. Test overlapping classes, renames, disconnects and HA-only fallback.
+  - Keep HA credentials in the agent. The [shadow supervisor](../services/camera/README.md#shadow-service)
+    owns the per-camera writers and ticks. A copied burst, topic suffix or
+    outcome does not establish a sensor class. Preserve opaque source IDs
+    and avoid a second capture or delivery path.
 - [ ] **CAM-06b — Detect selected sounds locally.**
   Server. Add microphone opt-in, CPU classifier and level triggers. Test
   unsupported classes, weather, echo, silence and immediate buffer clearing.

@@ -40,7 +40,7 @@ class HASnapshotError(RuntimeError):
     """Raised when HA capture is unrecoverable (auth, missing entity, network)."""
 
 
-async def capture_burst(camera: str, n: int, interval_ms: int) -> list[np.ndarray]:
+async def capture_burst(camera: str, n: int, interval_ms: int, *, mirror=None) -> list[np.ndarray]:
     """Pull N frames from `camera_proxy/<camera>`, decode to BGR.
 
     Returns the decoded frames in capture order. Frames that fail to decode
@@ -88,6 +88,8 @@ async def capture_burst(camera: str, n: int, interval_ms: int) -> list[np.ndarra
                 logger.warning("Failed to decode JPEG from camera_proxy frame %d/%d", i + 1, n)
             else:
                 frames.append(frame)
+                if mirror is not None:
+                    mirror.offer(frame)
 
             if i < n - 1:
                 await asyncio.sleep(interval_sec)

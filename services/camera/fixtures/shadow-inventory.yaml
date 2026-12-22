@@ -1,0 +1,7 @@
+schema_version: 1
+sources:
+  - camera: demo_entry
+    adapter: legacy
+    ref: entry_burst
+    masks:
+      - polygon: [[0, 0], [0.15, 0], [0.15, 0.25], [0, 0.25]]

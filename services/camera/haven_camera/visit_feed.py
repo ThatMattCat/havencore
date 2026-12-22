@@ -123,10 +123,13 @@ class VisitFeed:
 
     def detail(self, visit_id: UUID, *, notice: Notice | None = None):
         with transaction(self.db) as cur:
+            # One coherent revision across the projection, even on a read-only
+            # connection. A shared row lock would require write privileges.
+            cur.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
             visit = cur.execute(
                 """SELECT id AS visit_id, revision, camera, epoch, config_revision, state,
                           started_at, last_at, end_reason, previous_id
-                   FROM camera_visits WHERE id=%s FOR SHARE""",
+                   FROM camera_visits WHERE id=%s""",
                 (visit_id,),
             ).fetchone()
             if not visit:

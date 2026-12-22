@@ -1,0 +1,4 @@
+*
+!pyproject.toml
+!haven_camera/
+**/__pycache__

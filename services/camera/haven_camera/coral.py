@@ -29,7 +29,7 @@ class CoralPool:
     def __init__(
         self,
         cameras: Collection[str],
-        python: Path,
+        python: Path | None,
         model: Path,
         cpu: RegionDetector | None,
         *,
@@ -46,6 +46,10 @@ class CoralPool:
             raise ValueError("incompatible CPU fallback")
         self._cameras = frozenset(cameras)
         self._python, self._model, self._cpu = python, model, cpu
+        if python is None:
+            if not cpu:
+                raise ValueError("CPU mode requires a detector")
+            self.manifest = cpu.manifest
         self._clock = clock
         self._lock = asyncio.Lock()
         self._admitted: set[str] = set()
@@ -70,10 +74,12 @@ class CoralPool:
         return "sensor_only"
 
     def healthy(self) -> bool:
-        return self.active == "coral_usb"
+        return self.active == ("cpu" if self._python is None else "coral_usb")
 
     @property
     def reason(self) -> str | None:
+        if self._open and self._python is None and not self._cpu.healthy():
+            return "cpu_unavailable"
         if self._edge and not self._edge.healthy():
             return "worker_lost"
         return self._reason
@@ -81,7 +87,10 @@ class CoralPool:
     async def __aenter__(self):
         if self._open:
             raise RuntimeError("pool already open")
-        await self._connect()
+        if self._python is None:
+            self._reason = "cpu_selected"
+        else:
+            await self._connect()
         self._open = True
         return self
 
@@ -169,7 +178,11 @@ class CoralPool:
                 self._last_cpu.pop(camera, None)
                 self.counts["coral_frames"] += 1
                 return result
-        elif self._connecting is None and self._clock() >= self._retry:
+        elif (
+            self._python is not None
+            and self._connecting is None
+            and self._clock() >= self._retry
+        ):
             # Cold start can take seconds. Continue serving fresh CPU work.
             self._connecting = asyncio.create_task(self._connect())
 
@@ -178,7 +191,8 @@ class CoralPool:
             raise CoverageGap("sensor_only")
         last = self._last_cpu.get(camera)
         if (
-            last
+            self._python is not None
+            and last
             and source.session is last[0]
             and source.epoch == last[1]
             and source.observed_ms - last[2] < 400

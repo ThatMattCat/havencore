@@ -13,7 +13,7 @@ board. Keep images, private audio, addresses, device IDs, names and
 household activity out of published test results.
 
 [Sizing](#first-sizing-calculation) · [CPU](#cpu-detection-baseline) · [Coral](#direct-usb-coral-trial) ·
-[Tracking](#tracker-comparison) · [Face selection](#track-face-selection) ·
+[Tracking](#tracker-comparison) · [Face selection](#track-face-selection) · [Shadow](#shadow-comparison) ·
 [Test scenes](#required-scenarios) · [Scorecard](#scorecard) ·
 [Vision comparison](#video-model-experiment) · [Rollout](#release-and-recovery)
 
@@ -372,6 +372,44 @@ Unix socket with networking disabled.
 
 These tests used synthetic inputs. The agent, production broker, live
 cameras, device grants and notification delivery stayed outside the run.
+
+### Shadow comparison
+
+CAM-05f, 2026-12-22. The [image check](../../../services/camera/README.md#isolated-image-check)
+ran the 0.11.0 Docker image with a disposable PostgreSQL 15 database,
+Mosquitto 2.1.2 and the pinned ONNX model. Networking was disabled
+outside test loopback. The fixture supplied 11 generated panorama frames
+and a synthetic legacy `no_face` result. Six scans used 12 tiles, five
+frames were quiet, and one visit held four observations. The broker
+subscriber saw only private visit notices. No face decision or media
+was recorded. A second pass sent the same sequence through the actual
+face mirror in a separate container on the test loopback with local
+name resolution stubbed. Both bursts counted as `no_face/person`.
+They committed two visits and the supervisor exited cleanly on stop.
+This checks transport and object tracking. It cannot measure identity
+accuracy, events outside a legacy burst or physical camera latency.
+
+- All 151 camera tests passed from the wheel. The [supervisor tests](../../../services/camera/tests/test_shadow.py)
+  used a simulated USB failure and deterministic detector. Three concurrent
+  cameras completed six tiled fallback frames. A frame already 750 ms old
+  had at most 250 ms left. Shutdown cancelled blocked inference. Silent
+  ticks closed visits and a forced free-space reserve produced a warning.
+  Verified credential separation, a read replica, a rejected competing
+  supervisor, restart fencing, one decoder per fixture and a disabled input.
+- All 216 face tests passed. [Four synthetic triggers](../../../services/face-recognition/app/tests/test_camera_shadow.py)
+  exercised legacy alone, an enabled mirror, a disconnect and legacy alone
+  again. Mock HA requests, learning and result publication each ran exactly
+  once per trigger. Busy copies were skipped. No delivery or gallery change
+  was attempted outside the test doubles.
+- Rendered Compose with the same TTS profile in each case. The shadow
+  profile added three isolated services and left existing service definitions
+  unchanged. Only the separate mirror override attached the face service.
+  The [existing rules](../../../services/agent/selene_agent/autonomy/seeds/camera_events.py)
+  select identified, unknown and no-face topics. The bridge consumes
+  triggers and publishes status as before. Check actual subscriptions,
+  owner edits and enabled routines separately before a live trial.
+
+No deployment, household media, real USB work or notifications in this step.
 
 ### Required scenarios
 

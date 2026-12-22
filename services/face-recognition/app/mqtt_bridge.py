@@ -64,6 +64,7 @@ import paho.mqtt.client as mqtt
 
 import config
 import pipeline
+from camera_shadow import Mirror
 from ha_snapshot import HASnapshotError
 from models import PipelineResult
 
@@ -115,6 +116,7 @@ class FaceMqttBridge:
     """
 
     def __init__(self) -> None:
+        self._mirror = Mirror.load()
         self._client: Optional[mqtt.Client] = None
         self._connected = False
         self._loop: Optional[asyncio.AbstractEventLoop] = None
@@ -165,6 +167,7 @@ class FaceMqttBridge:
                 task.cancel()
         self._consumer_task = None
         self._connect_task = None
+        await self._mirror.stop()
         self._client = None
         self._connected = False
         logger.info("MQTT bridge stopped")
@@ -293,6 +296,8 @@ class FaceMqttBridge:
             camera, event_id, source,
         )
 
+        burst = self._mirror.begin(camera)
+        outcome = "failed"
         try:
             result = await pipeline.process_event(
                 camera=camera,
@@ -300,13 +305,18 @@ class FaceMqttBridge:
                 source_event_id=source_event_id,
                 captured_at=captured_at,
                 status_emitter=self._publish_status,
+                mirror=burst,
             )
+            outcome = result.outcome
         except HASnapshotError as e:
             logger.warning("HA capture failed for %s: %s", camera, e)
             return
         except Exception as e:
             logger.exception("Pipeline error for %s: %s", camera, e)
             return
+        finally:
+            if burst is not None:
+                burst.finish(outcome)
 
         await self._publish_result(result)
 

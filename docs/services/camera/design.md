@@ -109,7 +109,7 @@ effective value, its source, units, bounds and restart cost. Masks combine
 and restrictive permissions win. A rule cannot enable a disabled sensor.
 
 The [settings CLI](../../../services/camera/README.md#camera-settings-v1)
-implements v1 validation and publication for synthetic sources. Validate
+implements v1 validation and publication for replay and passive shadow sources. Validate
 this example with the [fixture inventory](../../../services/camera/fixtures/inventory.yaml).
 The [private video reader](../../../services/camera/README.md#reader-contract)
 runs separately. The CLI does not connect to a camera. The private
@@ -292,9 +292,10 @@ recover unfinished jobs and reconcile pending deliveries without replaying
 stale alerts.
 
 CAM-05e implements [local visit history](../../../services/camera/README.md#visit-history-v1)
-and [private reads](../../api-reference.md#private-camera-visits) with
-fixture settings. The outbox sends lightweight `haven/camera/visit`
-notices to an injected publisher. Cross-camera links, service startup and
+and [private reads](../../api-reference.md#private-camera-visits).
+The [CAM-05f supervisor](../../../services/camera/README.md#shadow-service)
+authenticates service requests and sends lightweight `haven/camera/visit`
+notices only to an isolated Unix socket broker. Cross-camera links and
 registration with the agent [normalizer](../../../services/agent/selene_agent/autonomy/sensor_events.py)
 remain separate work.
 An example notice with synthetic identifiers follows.

@@ -616,14 +616,18 @@ for shapes.
 
 ### Private camera visits
 
-The [camera service](../services/camera/README.md#visit-history-v1)
-has a separate read-only API for trusted service callers. The default
-app mounts no routes. Tests supply the authorization dependency to
-`create_app(authorized_feed=...)`. The gateway, dashboard and paired
-APIs expose none of these reads. Responses use `Cache-Control: no-store`.
+The opt-in [shadow service](../services/camera/README.md#shadow-service)
+listens on port 6070 on its private Compose network. The gateway, dashboard
+and paired APIs expose none of these routes. Requests require exactly one
+`Authorization: Bearer <token>` header. Use the read credential for GET.
+Missing or wrong credentials return 401. Responses use `Cache-Control: no-store`.
+The default app mounts no routes. `service.reads` injects a request-scoped
+read-only connection through `create_app(authorized_feed=...)` and can
+serve the three history reads without starting workers.
 
 | Camera service GET | Version 1 result |
 |---|---|
+| `/v1/health` | Supervisor only. Status, revision, observed and expiry times, active backend and reason, pool counters, storage and broker state, per-camera producer, timestamps, counts and comparison totals. |
 | `/v1/visits?camera={id}` | Visit IDs, revisions, state, source time range and end reason for one camera, newest creation first. Merged empty entries are omitted. |
 | `/v1/visits/{visit_id}` | Current revision and settings revision, previous segment, members, ordered observations, decisions with timing and crop, available face evidence IDs, latest 100 moves and nullable current notice. Unknown IDs return 404. |
 | `/v1/changes` | [Revision notices](services/camera/design.md#transport-and-recovery) in commit order across cameras, including history-only changes. |
@@ -635,6 +639,26 @@ last processed change's `event_id` to continue polling. Validate any MQTT
 hint against the detail response's current `notice` before use. A null
 notice or mismatch rules it out. Private history can include identity
 and sound metadata. Never forward this projection directly to clients.
+
+Health responses expire after five seconds. Treat an expired or unreachable
+supervisor as unavailable. A degraded supervisor can still serve reads.
+Stopped returns 503. A legacy camera waiting for a trigger says nothing
+about camera connectivity. In `comparison`, keys like `no_face/person`
+count the legacy outcome alongside a reliable shadow person track.
+`other` means at least one scan completed without a confirmed person track
+in the burst. `gap` means none completed. These are process-local counters.
+
+The [passive adapter](../services/face-recognition/app/camera_shadow.py)
+uses a separate mirror credential for `POST /v1/legacy/{ref}/{action}`.
+An enabled binding accepts `begin` with an empty body and returns a random
+`ticket`. Supply it in `X-Burst` for `frame` and `finish`. The ticket
+expires after 15 seconds without an accepted sample or on finish or stop.
+An inactive binding returns 404, a competing or expired burst 409 and an
+invalid sample 400. A frame is packed RGB24 with `Content-Length`,
+`X-Width`, `X-Height` (up to 960 × 540) and `X-Sample-Ms` (host monotonic
+milliseconds at proxy receipt). Finish takes an empty body and `X-Outcome`
+of `identified`, `unknown`, `no_face`, `no_frames` or `failed`.
+Both return 204 on acceptance. No response requests capture or delivery.
 
 ### Cameras (zone mapping)
 
