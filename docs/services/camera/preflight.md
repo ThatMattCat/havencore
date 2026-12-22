@@ -148,8 +148,9 @@ if a switchback is planned. This tool provides no runtime fence.
   this preflight, including stale or orphan pins. A matching delivery
   action counts as a potential independent sender. Review targets, presence,
   schedules, quiet hours, pending digests and pickup separately. The
-  [agent](../../../services/agent/selene_agent/utils/camera_alerts.py) checks
-  policy revision independently of the worker's dry-run rules.
+  [updated agent](../../../services/agent/selene_agent/utils/camera_alerts.py) also
+  requires [production authority](design.md#deliver-camera-alerts). Keep the
+  preflight conservative across old versions and rollback.
 
 ## Recovery evidence
 

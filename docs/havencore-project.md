@@ -36,6 +36,12 @@ for the CAM-15 operator handoff. The [example report](../services/camera/fixture
 shows simulated gaps. Only the owner-approved preflight can establish
 actual coverage, ownership, current deletions and restore results.
 
+CAM-13d, 2026-12-22 UTC. The server [blocks shadow and replay alerts](services/camera/readiness.md#delivery-boundary)
+even with armed test policies. Paired formats are unchanged. Keep
+production authority absent during stream integration. CAM-14f must
+bind it to exclusive ownership and a new writer run after any pause,
+replacement, restart or switchback. No deployment or device changes.
+
 ### Completed camera development
 
 [HavenCore cameras](camera-plan.md) through CAM-12d, 2026-12-22.

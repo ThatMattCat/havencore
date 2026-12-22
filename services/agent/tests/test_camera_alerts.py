@@ -87,6 +87,11 @@ def change(f, *rows, revision=1, camera="entry", visit=None, **extra):
         "camera": camera,
         "revision": revision,
         "notice": event,
+        "mode": f.mode,
+        "producer": f.producer,
+        "config_revision": f.revision,
+        "run_id": f.runs[camera],
+        "delivery_authorized": True,
         "visit_id": event["visit_id"],
         "observations": list(rows),
         "state": "active",
@@ -123,12 +128,20 @@ async def fake(client, monkeypatch, tmp_path):
         events=[],
         details={},
         hints=[],
-        producer="fixture",
+        # Only this loopback double asserts production ownership.
+        producer="rtsp",
+        mode="production",
+        revision=1,
+        runs={camera: key() for camera in ("entry", "back", "demo_entry", "unknown")},
+        health={},
+        health_status=200,
+        worker={},
         status=200,
         lost=False,
         public=f"/api/companion/pairing/display/{assignment}/camera-alerts",
     )
     monkeypatch.setattr(inbox, "now", lambda: f.now)
+    f.engine.camera_resume_at = START
     monkeypatch.setattr(config, "AUTONOMY_CAMERA_ALERTS", '{"entry":2}')
     monkeypatch.setattr(config, "AUTONOMY_CAMERA_PRESENCE", "")
     token = tmp_path / "read"
@@ -159,16 +172,28 @@ async def fake(client, monkeypatch, tmp_path):
                 }
             )
         if req.path == "/health":
+            if f.health_status != 200:
+                return web.Response(status=f.health_status)
             return web.json_response(
                 {
                     "schema_version": 1,
                     "observed_at": f.now.isoformat(),
                     "expires_at": (f.now + timedelta(seconds=5)).isoformat(),
                     "status": "ok",
+                    **({"mode": f.mode} if f.mode is not None else {}),
+                    "revision": f.revision,
+                    "paused": [],
                     "cameras": {
-                        k: {"producer": f.producer}
+                        k: {
+                            "producer": f.producer,
+                            "run_id": f.runs[k],
+                            "status": "running",
+                            "delivery_authorized": True,
+                            **f.worker,
+                        }
                         for k in ("entry", "back", "demo_entry")
                     },
+                    **f.health,
                 }
             )
         return web.json_response(f.details[req.path.split("/")[-1]], status=f.status)
@@ -192,12 +217,12 @@ async def fake(client, monkeypatch, tmp_path):
         await runner.cleanup()
 
 
-async def poll():
-    return await camera_feed._poll(START, lambda: True)
+async def poll(f):
+    return await camera_feed._poll(f.engine)
 
 
-async def dispatch():
-    await camera_feed.dispatch(lambda: True)
+async def dispatch(f):
+    await camera_feed.dispatch(f.engine)
 
 
 async def items(c, f, public=False):
@@ -215,8 +240,8 @@ async def test_concurrent_replay_lost_hint_and_priority_receipts(client, pool, f
     f.lost = True
     row = object_row(f.now)
     vid = change(f, row)["visit_id"]
-    await asyncio.gather(poll(), poll())
-    await asyncio.gather(dispatch(), dispatch())
+    await asyncio.gather(poll(f), poll(f))
+    await asyncio.gather(dispatch(f), dispatch(f))
     (alert,) = await items(client, f)
     assert (
         alert["visit_id"] == vid
@@ -243,8 +268,8 @@ async def test_concurrent_replay_lost_hint_and_priority_receipts(client, pool, f
         ],
     )
     change(f, row, wait, revision=2, visit=vid)
-    await poll()
-    await dispatch()
+    await poll(f)
+    await dispatch(f)
     assert (await client.delete(receipt, headers=f.auth)).status_code == 204
     (high,) = await items(client, f)
     assert high["id"] == alert["id"] and high["delivery_id"] != alert["delivery_id"]
@@ -253,21 +278,21 @@ async def test_concurrent_replay_lost_hint_and_priority_receipts(client, pool, f
     f.now += timedelta(seconds=1)
     heartbeat = object_row(f.now, member_id=row["member_id"])
     change(f, row, wait, heartbeat, revision=3, visit=vid)
-    await poll()
-    await dispatch()
+    await poll(f)
+    await dispatch(f)
     assert [high] == await items(client, f) and len(f.hints) == 2
     # A second arrival is a distinct member even during the long cooldown.
     change(f, row, wait, heartbeat, object_row(f.now), revision=4, visit=vid)
-    await poll()
-    await dispatch()
+    await poll(f)
+    await dispatch(f)
     assert len(await items(client, f)) == 2 and len(f.hints) == 3
 
 
 async def test_assignment_and_phone_isolation(client, fake):
     f = fake
     change(f, object_row(f.now))
-    await poll()
-    await dispatch()
+    await poll(f)
+    await dispatch(f)
     (room,) = await items(client, f, True)
     assert set(room) == {"id", "delivery_id", "message", "observed_at", "expires_at"}
     assert room["message"] == "Camera activity"
@@ -294,11 +319,11 @@ async def test_digest_groups_subjects_and_expires(client, fake):
     f = fake
     for _ in range(3):
         change(f, object_row(f.now, label="animal"))
-    await poll()
-    await dispatch()
+    await poll(f)
+    await dispatch(f)
     assert not f.hints and not await items(client, f)
     f.now += timedelta(minutes=30)
-    await asyncio.gather(dispatch(), dispatch())
+    await asyncio.gather(dispatch(f), dispatch(f))
     (digest,) = await items(client, f)
     assert digest["count"] == 3 and digest["outcome"] == "digest"
     assert not await items(client, f, True) and len(f.hints) == 1
@@ -306,7 +331,7 @@ async def test_digest_groups_subjects_and_expires(client, fake):
     assert (await items(client, f))[0]["posted"]
     f.now += timedelta(minutes=15)
     assert not await items(client, f)
-    await dispatch()
+    await dispatch(f)
     assert len(f.hints) == 1
 
 
@@ -315,14 +340,12 @@ async def test_digest_groups_subjects_and_expires(client, fake):
 async def test_withdrawal_before_each_delivery_step(client, fake, stage, action):
     f = fake
     change(f, object_row(f.now))
-    await poll()
+    await poll(f)
     if stage == "before_hint":
-        claimed = await camera_delivery._submit(
-            lambda: True, await camera_visits._read(camera_feed.Health, "/health")
-        )
+        claimed = await camera_delivery._submit(f.engine)
         assert set(claimed) == {f.uid}
     elif stage == "before_pickup":
-        await dispatch()
+        await dispatch(f)
         assert len(await items(client, f)) == 1
     if action == "revoke":
         await registry.revoke(f.uid)
@@ -333,8 +356,8 @@ async def test_withdrawal_before_each_delivery_step(client, fake, stage, action)
         consent = dict(BASE, expected=2, action="consent", opted_in=False)
         assert (await client.post(APP, headers=f.auth, json=consent)).status_code == 200
     if stage == "before_hint":
-        await camera_delivery._hint(f.uid, claimed[f.uid], lambda: True)
-    await dispatch()
+        await camera_delivery._hint(f.uid, claimed[f.uid], f.engine)
+    await dispatch(f)
     if action == "revoke":
         assert (await client.get(PHONE, headers=f.auth)).status_code == 401
     else:
@@ -345,20 +368,20 @@ async def test_withdrawal_before_each_delivery_step(client, fake, stage, action)
 async def test_sound_permission_and_expiry(client, fake):
     f = fake
     change(f, object_row(f.now, kind="sound", label="knock", sound_group_id=key()))
-    await poll()
-    await dispatch()
+    await poll(f)
+    await dispatch(f)
     assert not await items(client, f) and not f.hints
     await registry.set_visits(f.uid, ["entry"], [], ["entry"])
     change(f, object_row(f.now, kind="sound", label="knock", sound_group_id=key()))
-    await poll()
-    await dispatch()
+    await poll(f)
+    await dispatch(f)
     (sound,) = await items(client, f)
     assert sound["label"] == "knock" and "sound_group" not in str(sound)
     await registry.set_visits(f.uid, ["entry"], [], [])
     assert not await items(client, f)
     change(f, object_row(f.now))
-    await poll()
-    await dispatch()
+    await poll(f)
+    await dispatch(f)
     f.now += timedelta(seconds=45)
     assert not await items(client, f, True)
     assert len(await items(client, f)) == 1
@@ -384,8 +407,8 @@ async def test_hint_origin_and_unrelated_recipient(client, fake):
         await client.post(PHONE, headers=f.auth, json={"endpoint": None})
     ).status_code == 204
     change(f, object_row(f.now))
-    await poll()
-    await dispatch()
+    await poll(f)
+    await dispatch(f)
     assert not f.hints and len(await items(client, f)) == 1
 
 
@@ -409,8 +432,8 @@ async def test_off_by_default_invalid_and_unreviewed_revisions(
     monkeypatch.setattr(config, "AUTONOMY_CAMERA_ALERTS", setting)
     f = fake
     change(f, object_row(f.now))
-    await poll()
-    await dispatch()
+    await poll(f)
+    await dispatch(f)
     assert (
         not await items(client, f) and not f.hints and not await items(client, f, True)
     )
@@ -431,21 +454,21 @@ async def test_closed_stale_reordered_unknown_and_mixed_inputs(client, fake, poo
     change(f, object_row(f.now))["end_reason"] = "restart"
     change(f, object_row(f.now, validity="late"))
     change(f, object_row(f.now), object_row(f.now, camera="other"))
-    await poll()
-    await dispatch()
+    await poll(f)
+    await dispatch(f)
     assert not f.hints and not await items(client, f)
     f.producer = "legacy"
     change(f, object_row(f.now))
-    await poll()
-    await dispatch()
+    await poll(f)
+    await dispatch(f)
     assert not f.hints
-    f.producer = "fixture"
+    f.producer = "rtsp"
     obj = object_row(f.now)
     d = change(f, obj, revision=2)
     f.events.append(dict(d["notice"], event_id=key(), revision=1))
     d.update(state="closed", end_reason="quiet")
-    await poll()
-    await dispatch()
+    await poll(f)
+    await dispatch(f)
     assert len(f.hints) == 1
     assert (
         str(await pool.fetchval("SELECT event_id FROM camera_alert_cursor"))
@@ -457,16 +480,16 @@ async def test_quiet_hours_checked_on_ingress_and_digest_dispatch(client, fake):
     f = fake
     f.now = START.replace(hour=21, minute=59)
     change(f, object_row(f.now, label="animal"))
-    await poll()
+    await poll(f)
     f.now += timedelta(minutes=1)
     change(f, object_row(f.now))
-    await poll()
-    await dispatch()
+    await poll(f)
+    await dispatch(f)
     assert not f.hints and not await items(client, f)
     f.now += timedelta(hours=9)
     change(f, object_row(f.now))
-    await poll()
-    await dispatch()
+    await poll(f)
+    await dispatch(f)
     assert len(f.hints) == 1 and (await items(client, f))[0]["label"] == "person"
 
 
@@ -493,8 +516,8 @@ async def test_two_cameras_corroborated_link_and_sound_group(
     group = key()
     sound = object_row(f.now, kind="sound", label="knock", sound_group_id=group)
     a = change(f, person, sound)
-    await poll()
-    await dispatch()
+    await poll(f)
+    await dispatch(f)
     assert len(await items(client, f)) == 2 and len(f.hints) == 1
     f.now += timedelta(seconds=2)
     arrival = object_row(f.now, camera="back", spatial=[crossing])
@@ -527,8 +550,8 @@ async def test_two_cameras_corroborated_link_and_sound_group(
             "corroboration": {"kind": "arrival_input", "observation_id": contact["id"]},
         }
     ]
-    await poll()
-    await dispatch()
+    await poll(f)
+    await dispatch(f)
     (back,) = [r for r in await items(client, f) if r["camera"] == "back"]
     assert back["label"] == "person" and len(f.hints) == 2
     assert (
@@ -553,24 +576,24 @@ async def test_identity_escalation_requires_people_and_never_includes_identity(
     )
     row = object_row(f.now, segment=1)
     vid = change(f, row)["visit_id"]
-    await poll()
-    await dispatch()
+    await poll(f)
+    await dispatch(f)
     (first,) = await items(client, f)
     identity = key()
     row.update(
         decision_id=key(), decision={"outcome": "identified", "person_id": identity}
     )
     change(f, row, revision=2, visit=vid)
-    await poll()
-    await dispatch()
+    await poll(f)
+    await dispatch(f)
     (current,) = await items(client, f)
     assert current["id"] == first["id"] and current["outcome"] == "priority"
     assert identity not in str(current)
     await registry.set_people(f.uid, "off")
     assert not await items(client, f)
     change(f, dict(row, id=key(), member_id=key()))
-    await poll()
-    await dispatch()
+    await poll(f)
+    await dispatch(f)
     assert not await items(client, f) and len(f.hints) == 2
 
 
@@ -590,18 +613,18 @@ async def test_authenticated_whole_house_read_fresh_and_stale(
         json.dumps(dict(SETTINGS, rules=[RULE])),
     )
     change(f, object_row(f.now))
-    await poll()
-    await dispatch()
+    await poll(f)
+    await dispatch(f)
     assert len(f.hints) == 1
     f.now += timedelta(minutes=6)
     change(f, object_row(f.now))
-    await poll()
-    await dispatch()
+    await poll(f)
+    await dispatch(f)
     assert not await items(client, f)
     ha.fail = True
     change(f, object_row(f.now))
-    await poll()
-    await dispatch()
+    await poll(f)
+    await dispatch(f)
     assert not await items(client, f) and len(f.hints) == 1 and not ha.calls
 
 
@@ -610,14 +633,14 @@ async def test_rate_and_dispatch_age_limits(client, fake, monkeypatch):
     monkeypatch.setattr(config, "AUTONOMY_MAX_RUNS_PER_HOUR", 1)
     for _ in range(3):
         change(f, object_row(f.now))
-    await poll()
-    await dispatch()
+    await poll(f)
+    await dispatch(f)
     assert len(await items(client, f)) == 1
     f.now += timedelta(hours=1)
     change(f, object_row(f.now))
-    await poll()
+    await poll(f)
     f.now += timedelta(seconds=31)
-    await dispatch()
+    await dispatch(f)
     assert len(f.hints) == 1 and not await items(client, f)
 
 
@@ -644,13 +667,21 @@ async def test_engine_owns_worker_pause_shutdown_and_default_off(
     assert f.engine._camera_task is None and not f.calls
     await f.engine.stop()
     monkeypatch.setattr(config, "AUTONOMY_CAMERA_ALERTS", '{"entry":2}')
+    # Both notices are fresh. Only the second belongs to the new engine lifetime.
     change(f, object_row(f.now))
+    f.now += timedelta(seconds=1)
+    fresh = change(f, object_row(f.now))
     await f.engine.start()
     try:
         async with asyncio.timeout(5):
             while not f.hints:
                 await asyncio.sleep(0.01)
-        assert len(await items(client, f)) == 1
+        (current,) = await items(client, f)
+        assert current["visit_id"] == fresh["visit_id"]
+        await f.engine.stop()
+        await f.engine.start()
+        assert not await items(client, f) and not await items(client, f, True)
+        assert len(f.hints) == 1
         f.engine.pause()
         assert (await client.get(PHONE, headers=f.auth)).status_code == 503
         assert (await client.get(f.public, headers=f.kiosk)).status_code == 503
@@ -674,14 +705,14 @@ async def test_stalled_detail_retries_without_blocking_other_visits(
 
     monkeypatch.setattr(camera_visits, "_read", delayed)
     async with asyncio.timeout(4):
-        await poll()
-        await dispatch()
+        await poll(f)
+        await dispatch(f)
     (one,) = await items(client, f)
     assert one["visit_id"] == healthy["visit_id"]
     assert not await pool.fetchval("SELECT event_id FROM camera_alert_cursor")
     monkeypatch.setattr(camera_visits, "_read", read)
-    await poll()
-    await dispatch()
+    await poll(f)
+    await dispatch(f)
     assert len(f.hints) == 2 and len(await items(client, f)) == 2
     assert (
         str(await pool.fetchval("SELECT event_id FROM camera_alert_cursor"))
@@ -695,57 +726,57 @@ async def test_stale_pages_and_disabled_source_at_dispatch(client, fake):
         change(f, object_row(f.now))
     f.now += timedelta(minutes=1)
     change(f, object_row(f.now))
-    assert await poll()
+    assert await poll(f)
     assert f.calls == ["/changes"]
-    assert not await poll()
+    assert not await poll(f)
     f.producer = "legacy"
-    await dispatch()
+    await dispatch(f)
     assert not f.hints and not await items(client, f)
 
 
 async def test_expired_or_withdrawn_digest_is_not_released(client, fake):
     f = fake
     change(f, object_row(f.now, label="animal"))
-    await poll()
+    await poll(f)
     f.now += timedelta(minutes=31)
-    await dispatch()
+    await dispatch(f)
     assert not f.hints and not await items(client, f)
     change(f, object_row(f.now, label="animal"))
-    await poll()
+    await poll(f)
     await registry.set_visits(f.uid, [], [], [])
     f.now = f.now.replace(hour=14, minute=0)
-    await dispatch()
+    await dispatch(f)
     assert not f.hints and not await items(client, f)
 
 
 async def test_kiosk_role_loss_between_record_and_submit(client, fake, pool):
     f = fake
     change(f, object_row(f.now))
-    await poll()
+    await poll(f)
     await pool.execute(
         """UPDATE paired_devices SET role_id=(SELECT id FROM permission_roles WHERE name='Custom')
            WHERE pairing_id=$1""",
         f.room,
     )
-    await dispatch()
+    await dispatch(f)
     assert len(await items(client, f)) == 1 and not await items(client, f, True)
 
 
 async def test_pause_fences_inflight_and_skips_paused_activity_on_resume(client, fake):
     f = fake
     change(f, object_row(f.now))
-    await poll()
+    await poll(f)
     f.engine.pause()
     f.now += timedelta(seconds=1)
     change(f, object_row(f.now))
     f.now += timedelta(seconds=1)
     f.engine.resume()
-    await camera_feed._poll(f.engine.camera_resume_at, lambda: True)
-    await camera_feed.dispatch(lambda: True, f.engine.camera_resume_at)
+    await poll(f)
+    await dispatch(f)
     assert not f.hints and not await items(client, f)
     change(f, object_row(f.now))
-    await poll()
-    await dispatch()
+    await poll(f)
+    await dispatch(f)
     assert len(f.hints) == 1 and len(await items(client, f)) == 1
 
 
@@ -754,8 +785,8 @@ async def test_replacement_counts_toward_hourly_budget(client, fake, monkeypatch
     monkeypatch.setattr(config, "AUTONOMY_MAX_RUNS_PER_HOUR", 2)
     person = object_row(f.now)
     vid = change(f, person)["visit_id"]
-    await poll()
-    await dispatch()
+    await poll(f)
+    await dispatch(f)
     f.now += timedelta(seconds=10)
     wait = object_row(
         f.now,
@@ -765,11 +796,11 @@ async def test_replacement_counts_toward_hourly_budget(client, fake, monkeypatch
         ],
     )
     change(f, person, wait, revision=2, visit=vid)
-    await poll()
-    await dispatch()
+    await poll(f)
+    await dispatch(f)
     change(f, object_row(f.now))
-    await poll()
-    await dispatch()
+    await poll(f)
+    await dispatch(f)
     (alert,) = await items(client, f)
     assert alert["outcome"] == "priority" and len(f.hints) == 2
 
@@ -815,8 +846,8 @@ async def test_public_approval_does_not_upgrade_existing_alert_or_other_display(
 ):
     f = fake
     change(f, object_row(f.now))
-    await poll()
-    await dispatch()
+    await poll(f)
+    await dispatch(f)
     (first,) = await items(client, f, True)
     assert await approve(f) == 0
     path = f.public + "/" + first["delivery_id"] + "/frame"
@@ -824,8 +855,8 @@ async def test_public_approval_does_not_upgrade_existing_alert_or_other_display(
     assert (await client.get(path, headers=f.kiosk)).status_code == 410
     f.now += timedelta(seconds=1)
     change(f, object_row(f.now))
-    await poll()
-    await dispatch()
+    await poll(f)
+    await dispatch(f)
     (new,) = [r for r in await items(client, f, True) if r.get("preview")]
     assert set(new) == set(first) | {"preview"}
     path = f.public + "/" + new["delivery_id"] + "/frame"
@@ -851,7 +882,8 @@ async def test_public_approval_does_not_upgrade_existing_alert_or_other_display(
 
 
 @pytest.mark.parametrize(
-    "action", ["revoke", "role", "remove", "edit", "move", "expire", "dismiss", "pause"]
+    "action",
+    ["revoke", "role", "remove", "edit", "move", "expire", "dismiss", "pause", "swap"],
 )
 async def test_public_preview_rechecks_after_slow_jpeg(
     client, fake, house, pool, action
@@ -860,8 +892,8 @@ async def test_public_preview_rechecks_after_slow_jpeg(
     assert await approve(f) == 0
     f.now += timedelta(seconds=1)
     change(f, object_row(f.now))
-    await poll()
-    await dispatch()
+    await poll(f)
+    await dispatch(f)
     (event,) = await items(client, f, True)
     path = f.public + "/" + event["delivery_id"]
 
@@ -889,6 +921,8 @@ async def test_public_preview_rechecks_after_slow_jpeg(
             f.now += timedelta(seconds=45)
         elif action == "dismiss":
             await client.delete(path, headers=f.kiosk)
+        elif action == "swap":
+            f.runs["entry"] = key()
         else:
             f.engine.pause()
 
@@ -896,3 +930,197 @@ async def test_public_preview_rechecks_after_slow_jpeg(
     result = await client.get(path + "/frame", headers=f.kiosk)
     assert result.status_code == (503 if action == "pause" else 410)
     assert JPEG not in result.content and "no-store" in result.headers["cache-control"]
+
+
+async def assert_blocked(client, f, house, delivery_id):
+    assert not f.hints
+    assert not await items(client, f)
+    assert not await items(client, f, public=True)
+    frame = await client.get(f"{f.public}/{delivery_id}/frame", headers=f.kiosk)
+    assert frame.status_code == 410 and JPEG not in frame.content
+    assert not house.calls
+
+
+@pytest.mark.parametrize("producer", ["fixture", "ha", "microphone", "legacy", "rtsp"])
+@pytest.mark.parametrize("mode", ["shadow", "replay", None])
+async def test_armed_nonproduction_feed_never_queues(
+    client, pool, fake, house, producer, mode
+):
+    f = fake
+    assert await approve(f) == 0
+    f.now += timedelta(seconds=1)
+    f.producer, f.mode = producer, mode
+    # Same synthetic person for each of the audit's five health reports.
+    change(f, object_row(f.now))
+    change(f, object_row(f.now, label="animal"))
+    await poll(f)
+    await dispatch(f)
+    assert not await pool.fetchval("SELECT count(*) FROM camera_alert_visits")
+    assert not await pool.fetchval("SELECT count(*) FROM camera_alerts")
+    assert "/health" in f.calls and not any(p.startswith("/visits/") for p in f.calls)
+    await assert_blocked(client, f, house, key())
+    f.now = START.replace(hour=13, minute=0)
+    await dispatch(f)
+    await assert_blocked(client, f, house, key())
+    assert not await pool.fetchval("SELECT count(*) FROM camera_alert_submissions")
+
+
+async def test_production_health_cannot_authorize_a_different_visit_source(
+    client, fake, pool
+):
+    f = fake
+    for field in (
+        "mode",
+        "run_id",
+        "config_revision",
+        "delivery_authorized",
+        "producer",
+    ):
+        del change(f, object_row(f.now))[field]
+    for overrides in (
+        {"mode": "shadow"},
+        {"mode": "replay"},
+        {"mode": "live"},
+        {"producer": "fixture"},
+        {"producer": "legacy"},
+        {"delivery_authorized": False},
+        {"run_id": f.runs["back"]},
+        {"config_revision": 2},
+    ):
+        change(f, object_row(f.now)).update(overrides)
+    await poll(f)
+    await dispatch(f)
+    assert not await pool.fetchval("SELECT count(*) FROM camera_alert_visits")
+    assert (
+        not await items(client, f) and not await items(client, f, True) and not f.hints
+    )
+
+
+@pytest.mark.parametrize(
+    "loss",
+    [
+        "shadow",
+        "replay",
+        "missing_mode",
+        "unknown_mode",
+        "paused",
+        "missing_pauses",
+        "stalled",
+        "restart",
+        "revision",
+        "legacy",
+        "fixture",
+        "withdrawn",
+        "invalid",
+        "stale",
+        "future",
+        "overlong",
+        "offline",
+        "resume",
+        "new_agent",
+        "upgrade",
+    ],
+)
+async def test_authority_loss_blocks_claimed_pending_and_digest(
+    client, pool, fake, house, loss
+):
+    f = fake
+    assert await approve(f) == 0
+    f.now += timedelta(seconds=1)
+    change(f, object_row(f.now))
+    change(f, object_row(f.now, label="animal"))
+    await poll(f)
+    claimed = await camera_delivery._submit(f.engine)
+    assert set(claimed) == {f.uid}
+    (room,) = await items(client, f, True)
+    assert room["preview"] and len(await items(client, f)) == 1
+    change(f, object_row(f.now))
+    await poll(f)
+    assert (
+        await pool.fetchval(
+            "SELECT count(*) FROM camera_alerts WHERE submitted_at IS NULL"
+        )
+        == 3
+    )
+    assert await pool.fetchval("SELECT count(*) FROM camera_alert_submissions") == 2
+
+    if loss in ("shadow", "replay", "unknown_mode"):
+        f.mode = loss
+    elif loss == "missing_mode":
+        f.mode = None
+    elif loss == "paused":
+        f.health["paused"] = ["entry"]
+    elif loss == "missing_pauses":
+        f.health["paused"] = None
+    elif loss == "stalled":
+        f.worker["status"] = "stalled"
+    elif loss == "restart":
+        f.runs["entry"] = key()
+    elif loss == "revision":
+        f.revision += 1
+    elif loss in ("legacy", "fixture"):
+        f.producer = loss
+    elif loss == "withdrawn":
+        f.worker["delivery_authorized"] = False
+    elif loss == "invalid":
+        f.worker["delivery_authorized"] = "true"
+    elif loss == "stale":
+        f.health["expires_at"] = f.now.isoformat()
+    elif loss == "future":
+        f.health["observed_at"] = (f.now + timedelta(hours=1)).isoformat()
+    elif loss == "overlong":
+        f.health["expires_at"] = (f.now + timedelta(hours=1)).isoformat()
+    elif loss == "offline":
+        f.health_status = 503
+    elif loss == "resume":
+        f.engine.pause()
+        f.engine.resume()
+    elif loss == "new_agent":
+        f.engine = AutonomyEngine(
+            client=None, mcp_manager=None, model_name="", base_tools=[]
+        )
+        client._transport.app.state.autonomy_engine = f.engine
+    elif loss == "upgrade":
+        # Recreate the pre-upgrade schema with real submitted and pending rows.
+        await pool.execute("ALTER TABLE camera_alert_visits DROP COLUMN source")
+        await pool.execute("ALTER TABLE camera_alerts DROP COLUMN control_revision")
+        await registry.ensure_schema()
+        await registry.ensure_schema()
+
+    await camera_delivery._hint(f.uid, claimed[f.uid], f.engine)
+    await dispatch(f)
+    await assert_blocked(client, f, house, room["delivery_id"])
+    await client.delete(f.public + "/" + room["delivery_id"], headers=f.kiosk)
+    assert not await pool.fetchval(
+        "SELECT count(*) FROM camera_alerts WHERE posted_at IS NOT NULL"
+    )
+    f.now = START.replace(hour=13, minute=0)
+    await dispatch(f)
+    await assert_blocked(client, f, house, room["delivery_id"])
+    assert await pool.fetchval("SELECT count(*) FROM camera_alert_submissions") == 2
+
+
+async def test_replacement_cannot_adopt_old_visit_or_mix_digest_members(
+    client, fake, pool
+):
+    f = fake
+    old = change(f, object_row(f.now, label="animal"))
+    await poll(f)
+    f.runs["entry"] = key()
+    # Even a new matching detail cannot rewrite the origin of a known visit.
+    change(f, object_row(f.now), visit=old["visit_id"], revision=2)
+    fresh = change(f, object_row(f.now, label="animal"))
+    await poll(f)
+    await dispatch(f)
+    assert not f.hints and not await items(client, f, True)
+    f.now = START.replace(hour=13, minute=0)
+    await dispatch(f)
+    (digest,) = await items(client, f)
+    assert digest["visit_id"] == fresh["visit_id"] and digest["count"] == 1
+    assert len(f.hints) == 1
+    assert (
+        await pool.fetchval(
+            "SELECT count(*) FROM camera_alerts WHERE submitted_at IS NOT NULL"
+        )
+        == 1
+    )

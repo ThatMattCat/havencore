@@ -110,8 +110,8 @@ threshold, activation or delivery.
 Use these checks in the [queue](../../next-steps.md). CAM-13b changes
 tests and documentation only.
 
-1. **P0 · State what stops and what can still send.** CAM-13d must first
-   block [shadow delivery](readiness.md#delivery-boundary). CAM-14a and
+1. **P0 · State what stops and what can still send.** CAM-13d blocks
+   [shadow delivery](readiness.md#delivery-boundary) in the updated agent. CAM-14a and
    CAM-14i should identify file, mirror, HA status and stream sources,
    show the active processor beside its revision and scope every Pause
    control. Check setup, Rules and the pause receipt with independent

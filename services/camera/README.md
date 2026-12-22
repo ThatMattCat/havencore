@@ -892,8 +892,10 @@ changed revision stops the run. A second supervisor cannot take over an
 active session. Read replicas use `service.reads(dsn, token)` only.
 
 Keep the agent's `AUTONOMY_CAMERA_ALERTS` at `{}` outside isolated tests.
-The worker's `delivery: dry_run` does not protect against a separately
-armed agent polling its change feed. See the [delivery check](../../docs/services/camera/readiness.md#delivery-boundary).
+The updated agent [blocks shadow and replay delivery](../../docs/services/camera/readiness.md#delivery-boundary)
+even with an armed policy. This package issues no production delivery
+authority. Older agents can still act on shadow visits independently
+of the worker's `delivery: dry_run`.
 
 ### Camera health
 

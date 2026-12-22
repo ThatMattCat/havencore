@@ -60,7 +60,7 @@ def _winners(visit, policy, context, seen, since):
     return winners.values()
 
 
-async def _prior(conn, visit, pins, at):
+async def _prior(conn, visit, allowed, at):
     peers = {
         endpoint.visit_id
         for link in visit.links
@@ -72,11 +72,9 @@ async def _prior(conn, visit, pins, at):
         return []
     return await conn.fetch(
         f"""SELECT a.pairing_id,a.camera,a.visit_id,a.member_id,a.sound_group,
-                   a.id,a.outcome,a.label,v.crossings FROM ({inbox.INBOX}) a
-            JOIN camera_alert_visits v USING(visit_id)
-            WHERE a.visit_id<>$3 AND (a.visit_id=ANY($4::uuid[]) OR a.sound_group=ANY($5::uuid[]))""",
-        pins,
-        at,
+                   a.id,a.outcome,a.label,a.crossings FROM ({inbox.INBOX}) a
+            WHERE a.visit_id<>$5 AND (a.visit_id=ANY($6::uuid[]) OR a.sound_group=ANY($7::uuid[]))""",
+        *allowed.params(at),
         visit.visit_id,
         list(peers),
         groups,
@@ -111,7 +109,7 @@ def _same_subject(visit, row, target, previous):
     return False
 
 
-async def _queue(conn, target, visit, row, rule, prior, at):
+async def _queue(conn, target, visit, row, rule, prior, at, control):
     outcome = rule.action.outcome
     room = target["assignment"] is not None
     people = rule.when.identity is not None
@@ -145,15 +143,16 @@ async def _queue(conn, target, visit, row, rule, prior, at):
     queued = await conn.fetchval(
         """INSERT INTO camera_alerts AS a
            (pairing_id,assignment,camera,policy_revision,visit_id,member_id,sound_group,rule_id,
-            requires_people,requires_sound,label,outcome,id,delivery_id,observed_at,due_at,expires_at)
-           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17)
+            requires_people,requires_sound,label,outcome,id,delivery_id,observed_at,due_at,expires_at,
+            control_revision)
+           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18)
            ON CONFLICT (pairing_id,visit_id,member_id) DO UPDATE SET
              policy_revision=excluded.policy_revision, rule_id=excluded.rule_id,
              requires_people=excluded.requires_people, requires_sound=excluded.requires_sound,
              outcome=excluded.outcome, observed_at=excluded.observed_at, due_at=excluded.due_at,
              expires_at=excluded.expires_at, submitted_at=NULL, posted_at=NULL,
              id=CASE WHEN a.outcome='digest' THEN excluded.id ELSE a.id END,
-             delivery_id=excluded.delivery_id
+             delivery_id=excluded.delivery_id, control_revision=excluded.control_revision
            WHERE a.camera=excluded.camera AND a.assignment IS NOT DISTINCT FROM excluded.assignment
              AND ((a.outcome='digest' AND excluded.outcome<>'digest')
                   OR (a.outcome='notify' AND excluded.outcome='priority')) RETURNING true""",
@@ -174,6 +173,7 @@ async def _queue(conn, target, visit, row, rule, prior, at):
         row.observed_at,
         due,
         expires,
+        control,
     )
 
     if queued and linked:
@@ -183,12 +183,19 @@ async def _queue(conn, target, visit, row, rule, prior, at):
         )
 
 
-async def record(visit, presence, since, active):
+async def record(visit, presence, allowed):
     """Commit the revision fence and its recipients together, before advancing the cursor."""
+    source = visit.binding(visit.camera, visit.mode, visit.config_revision)
+    if (
+        not source
+        or source != allowed.sources.get(visit.camera)
+        or not allowed.current()
+    ):
+        return
     async with registry.transaction() as conn:
         await conn.execute("SELECT pg_advisory_xact_lock(7103)")
         previous = await conn.fetchrow(
-            """SELECT revision,seen,event_id FROM camera_alert_visits
+            """SELECT revision,seen,event_id,source FROM camera_alert_visits
                WHERE visit_id=$1 OR event_id=$2 ORDER BY (event_id=$2) DESC LIMIT 1""",
             visit.visit_id,
             visit.notice.event_id,
@@ -196,6 +203,8 @@ async def record(visit, presence, since, active):
         if previous and (
             previous["event_id"] == visit.notice.event_id
             or previous["revision"] >= visit.revision
+            or not previous["source"]
+            or json.loads(previous["source"]) != source
         ):
             return
         pins = json.dumps(inbox.enabled())
@@ -207,7 +216,7 @@ async def record(visit, presence, since, active):
         at = inbox.now()
         if (
             not targets
-            or not active()
+            or not allowed.current()
             or not timedelta(0) <= at - visit.notice.observed_at < FRESH
         ):
             return
@@ -221,8 +230,8 @@ async def record(visit, presence, since, active):
             if o.validity == "current" and any(f.kind == "crossing" for f in o.spatial)
         }
         await conn.execute(
-            """INSERT INTO camera_alert_visits(visit_id,event_id,revision,seen,crossings,checked_at)
-               VALUES ($1,$2,$3,$4,$5,$6) ON CONFLICT (visit_id) DO UPDATE SET
+            """INSERT INTO camera_alert_visits(visit_id,event_id,revision,seen,crossings,checked_at,source)
+               VALUES ($1,$2,$3,$4,$5,$6,$7) ON CONFLICT (visit_id) DO UPDATE SET
                  revision=$3,event_id=$2,seen=$4,crossings=$5,checked_at=$6""",
             visit.visit_id,
             visit.notice.event_id,
@@ -230,22 +239,30 @@ async def record(visit, presence, since, active):
             list(seen),
             json.dumps(crossings),
             at,
+            json.dumps(source),
         )
         if _quiet(policy, at):
             return
         context = Context(at=at, presence=presence)
         winners = _winners(
-            visit, policy, context, set(previous["seen"]) if previous else set(), since
+            visit,
+            policy,
+            context,
+            set(previous["seen"]) if previous else set(),
+            allowed.engine.camera_resume_at,
         )
-        prior = await _prior(conn, visit, pins, at)
+        prior = await _prior(conn, visit, allowed, at)
         for row, rule in winners:
             for target in targets:
-                await _queue(conn, target, visit, row, rule, prior, at)
+                await _queue(conn, target, visit, row, rule, prior, at, allowed.control)
 
 
-async def _submit(active, health, since=None):
+async def _submit(engine):
     """Publish a bounded batch once. A crash after commit can lose only a wake-up hint."""
     hints = {}
+    allowed = await inbox.authority(engine)
+    if not allowed or not allowed.sources:
+        return hints
     async with registry.transaction() as conn:
         await conn.execute("SELECT pg_advisory_xact_lock(7103)")
         at = inbox.now()
@@ -256,21 +273,17 @@ async def _submit(active, health, since=None):
                 GROUP BY pairing_id,camera,policy_revision,rule_id,outcome,due_at,
                          CASE WHEN outcome<>'digest' THEN delivery_id END
                 ORDER BY (outcome='priority') DESC, due_at LIMIT 64""",
-            json.dumps(inbox.enabled()),
-            at,
+            *allowed.params(at),
         )
         for group in groups:
-            if not active():
+            if not allowed.current():
                 break
-            if not health.available(group["camera"]):
-                continue
             uid, ids = group["pairing_id"], group["deliveries"]
             at = inbox.now()
             live = await conn.fetchrow(
-                f"""SELECT * FROM ({inbox.INBOX}) a WHERE delivery_id=$3
+                f"""SELECT * FROM ({inbox.INBOX}) a WHERE delivery_id=$5
                     AND submitted_at IS NULL FOR SHARE""",
-                json.dumps(inbox.enabled()),
-                at,
+                *allowed.params(at),
                 ids[0],
             )
             if not live:
@@ -287,7 +300,7 @@ async def _submit(active, health, since=None):
                 group["due_at"] if live["outcome"] == "digest" else live["observed_at"]
             )
             if (
-                (since is not None and deadline < since)
+                live["observed_at"] < engine.camera_resume_at
                 or not timedelta(0) <= at - deadline < FRESH
                 or _quiet(policy, at)
                 or count >= config.AUTONOMY_MAX_RUNS_PER_HOUR
@@ -302,7 +315,7 @@ async def _submit(active, health, since=None):
                     at,
                 )
                 continue
-            if not active() or not health.available(group["camera"]):
+            if not allowed.current():
                 break
             await conn.execute(
                 "INSERT INTO camera_alert_submissions(delivery_id,pairing_id,submitted_at) VALUES ($1,$2,$3)",
@@ -323,17 +336,19 @@ async def _submit(active, health, since=None):
     return hints
 
 
-async def _hint(uid, delivery_id, active):
+async def _hint(uid, delivery_id, engine):
+    allowed = await inbox.authority(engine)
+    if not allowed or not allowed.sources:
+        return
     row = await registry._pool.fetchrow(
         f"""SELECT camera_alert_endpoint,expires_at FROM ({inbox.INBOX}) a
-            WHERE pairing_id=$3 AND delivery_id=$4 AND assignment IS NULL
+            WHERE pairing_id=$5 AND delivery_id=$6 AND assignment IS NULL
               AND submitted_at IS NOT NULL AND posted_at IS NULL""",
-        json.dumps(inbox.enabled()),
-        inbox.now(),
+        *allowed.params(inbox.now()),
         uid,
         delivery_id,
     )
-    if not active() or not row or row["expires_at"] <= inbox.now():
+    if not allowed.current() or not row or row["expires_at"] <= inbox.now():
         return
     endpoint = row["camera_alert_endpoint"]
     if not reminders.allowed(endpoint):
@@ -348,8 +363,8 @@ async def _hint(uid, delivery_id, active):
         pass  # No retry on an uncertain submission. HTTPS pickup reconciles.
 
 
-async def dispatch(active, health, since):
-    hints = await _submit(active, health, since)
+async def dispatch(engine):
+    hints = await _submit(engine)
     await asyncio.gather(
-        *(_hint(uid, delivery_id, active) for uid, delivery_id in hints.items())
+        *(_hint(uid, delivery_id, engine) for uid, delivery_id in hints.items())
     )

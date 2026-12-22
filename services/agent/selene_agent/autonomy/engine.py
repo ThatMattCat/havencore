@@ -106,6 +106,9 @@ class AutonomyEngine:
         except Exception as e:
             logger.warning(f"[engine] camera-event seed failed: {e}")
         self.started_at = datetime.now(timezone.utc)
+        # A restarted consumer must not replay activity from before startup.
+        self.camera_resume_at = camera_alerts.now()
+        self.control_revision = uuid4()
         self._shutdown.clear()
         await self._start_zone_listener()
         await self._start_mqtt_listener()

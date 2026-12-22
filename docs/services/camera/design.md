@@ -632,26 +632,45 @@ approves generic public text.
 
 CAM-10c keeps the simulator and policy editors in dry-run mode.
 [Activation](../../companion-pairing.md#camera-alerts) is an independent
-operator choice for an exact policy revision. Keep this disabled on
-shadow data. The [delivery audit](readiness.md#delivery-boundary) found
-that an armed agent ignores supervisor mode. The [autonomy worker](../../../services/agent/selene_agent/autonomy/camera_feed.py)
+operator choice for an exact policy revision. Keep this disabled outside
+isolated tests. The [autonomy worker](../../../services/agent/selene_agent/autonomy/camera_feed.py)
 starts only with a valid nonempty map of up to 64 camera IDs to positive
 revisions. It never changes agenda items or invokes the LLM, general
 push fanout, speaker, Signal or HA notification tools.
 
+**Production authority (CAM-13d).** The agent requires both of the
+following [private responses](../../api-reference.md#private-camera-visits).
+Only the [isolated tests](verification.md#shadow-and-replay-isolation)
+currently supply the positive case.
+
+- Health must report `mode=production`, status `ok`, a positive revision
+  and an explicit paused list excluding this camera. The observation
+  must be current with at most five seconds to expiry from observation.
+  The camera must be running with `producer=rtsp`, a UUIDv4 `run_id`
+  and `delivery_authorized=true`. An adapter name alone grants nothing.
+- The exact current visit detail must independently carry its original
+  `mode`, `producer`, `run_id`, `config_revision` and explicit
+  `delivery_authorized=true`. Match the camera, writer and revision
+  against health. Store this binding once per visit. Never infer it for
+  an old row, derive it from current settings or update it on a later
+  notice. A future owner must rotate the writer run on pause, replacement,
+  restart and switchback. CAM-14f owns issuance. Keep it absent during
+  stream integration and shadow comparisons.
+
 1. Poll the private `/changes` feed every two seconds, faster while
    paging through backlog. Checkpoint the last processed event even
    at the end of the feed. Coalesce by visit and verify the entire notice
-   against current private detail. Accept only fresh supervisor health
-   and an active fixture, HA or microphone producer. Skip history edits,
+   against current private detail. Skip history edits,
    stale, future, mixed-camera and superseded facts. Read up to four
    visits concurrently. Retry failed reads while fresh, preserving
    processed revisions across restarts. Rebuild a rejected cursor from
    the beginning with the same age and duplicate checks.
 2. Evaluate new observations and new face decisions on current observations
    less than 30 seconds old. Apply the saved mode, schedule and quiet
-   rules and autonomy default quiet hours. Pausing stops pending sends.
-   Ignore activity during pause on resume. Keep the revision, event ID,
+   rules and autonomy default quiet hours. Bind each queued item to the
+   engine control revision. Pause and restart invalidate pending and
+   submitted items, including digests. Ignore observations before startup
+   or resume. Keep the revision, event ID,
    seen observations and decisions, crossing membership and pending
    alerts in one transaction before advancing the cursor.
 3. The [delivery worker](../../../services/agent/selene_agent/autonomy/camera_delivery.py)
@@ -662,7 +681,8 @@ push fanout, speaker, Signal or HA notification tools.
    across authorized visits only with the same sound group or an enabled
    corroborated link to that member. Never return a cross-camera composite.
 4. At the next UTC hour, batch digest subjects by phone, camera, policy
-   revision and rule. Recheck quiet hours, health and current recipients.
+   revision and rule. Check each visit against fresh writer authority
+   before grouping. Recheck quiet hours and current recipients.
    Drop submissions 30 seconds late or over budget. The worker checks
    up to 64 groups at a time, priority first. Each recipient has a camera
    budget using `AUTONOMY_DEFAULT_EVENT_RATE_LIMIT` and
@@ -671,7 +691,8 @@ push fanout, speaker, Signal or HA notification tools.
    before attempting one content-free hint per phone per batch. A lost
    reply never repeats that send. A crash can lose the hint. Reconcile
    the snapshot on resume. The [same grant checks](../../../services/agent/selene_agent/utils/camera_alerts.py)
-   guard dispatch, hints, pickup and receipts. A posting receipt records
+   guard dispatch, hints, pickup and receipts. Each step reads fresh
+   health and matches the saved source and engine revision. A posting receipt records
    only client posting. Displays can dismiss only their current assignment's
    generic public text.
 6. CAM-10d keeps a phone notification generic and hidden on lock. The
@@ -680,7 +701,7 @@ push fanout, speaker, Signal or HA notification tools.
    for [public snapshots](../../companion-pairing.md#public-camera-snapshots).
    A local owner binds one exact public HA entity to the display target,
    assignment and policy revision. Only observations after approval qualify.
-   Check the pending delivery and mapping on both sides of the JPEG read.
+   Check writer authority, pending delivery and mapping on both sides of the JPEG read.
    Never accept a camera name or upstream URL from a display.
 
 Expired items immediately disappear from pickup. On schema initialization

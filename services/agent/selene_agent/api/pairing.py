@@ -385,28 +385,30 @@ async def active_inbox(request: Request):
     engine = getattr(request.app.state, "autonomy_engine", None)
     if not engine or engine.is_paused():
         camera_visits.deny(503)
+    return engine
 
 
-@router.get("/camera-alerts", dependencies=[Depends(active_inbox)])
-async def camera_inbox(uid: RulesPhone):
-    return await camera_alerts.pickup(uid)
+@router.get("/camera-alerts")
+async def camera_inbox(request: Request, uid: RulesPhone):
+    return await camera_alerts.pickup(await active_inbox(request), uid)
 
 
 @router.delete("/camera-alerts/{delivery_id}", status_code=204)
-async def camera_receipt(delivery_id: UUID, uid: RulesPhone):
-    await camera_alerts.pickup(uid, receipt=delivery_id)
+async def camera_receipt(request: Request, delivery_id: UUID, uid: RulesPhone):
+    engine = getattr(request.app.state, "autonomy_engine", None)
+    await camera_alerts.pickup(engine, uid, receipt=delivery_id)
 
 
-@router.get("/display/{assignment}/camera-alerts", dependencies=[Depends(active_inbox)])
-async def public_camera_inbox(assignment: UUID, uid: AlertRoom):
-    return await camera_alerts.pickup(uid, assignment)
+@router.get("/display/{assignment}/camera-alerts")
+async def public_camera_inbox(request: Request, assignment: UUID, uid: AlertRoom):
+    return await camera_alerts.pickup(await active_inbox(request), uid, assignment)
 
 
 @router.get("/display/{assignment}/camera-alerts/{delivery_id}/frame")
 async def public_camera_frame(request: Request, assignment: UUID, delivery_id: UUID, uid: AlertRoom):
     async def authorized():
-        await active_inbox(request)
-        entity = await camera_alerts.preview_entity(uid, assignment, delivery_id)
+        engine = await active_inbox(request)
+        entity = await camera_alerts.preview_entity(engine, uid, assignment, delivery_id)
         if not entity:
             camera_visits.deny(410)
         return entity
@@ -419,8 +421,9 @@ async def public_camera_frame(request: Request, assignment: UUID, delivery_id: U
 
 
 @router.delete("/display/{assignment}/camera-alerts/{delivery_id}", status_code=204)
-async def dismiss_public_camera_alert(assignment: UUID, delivery_id: UUID, uid: AlertRoom):
-    await camera_alerts.pickup(uid, assignment, delivery_id)
+async def dismiss_public_camera_alert(request: Request, assignment: UUID, delivery_id: UUID, uid: AlertRoom):
+    engine = getattr(request.app.state, "autonomy_engine", None)
+    await camera_alerts.pickup(engine, uid, assignment, delivery_id)
 
 
 async def camera_editor(request: Request, device: Paired, credential: Secret):

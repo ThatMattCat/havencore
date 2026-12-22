@@ -922,6 +922,35 @@ Qdrant version discovery.
   Real notification transport, Android pickup, installation, deployment,
   device behavior and household capture were outside this verification.
 
+### Shadow and replay isolation
+
+CAM-13d, 2026-12-22 UTC. We reproduced the [five producer results](readiness.md#delivery-boundary)
+on `51548a8` and ran the updated [camera alert tests](../../../services/agent/tests/test_camera_alerts.py)
+in the agent image with the checkout mounted read-only. Only the
+disposable PostgreSQL 15 container shared its offline network namespace.
+The camera, HA and hint receiver used loopback doubles. From `/app`,
+`python -m pytest -q --ignore=tests/test_integration_memory_review.py`
+passed 1,158 tests including 84 camera alert cases. Two origin tests
+warned about offline Qdrant version discovery.
+
+- Armed the reviewed policy with a consenting phone, an assigned room
+  and a separately approved public preview. Each of the five producers
+  in shadow, replay and missing mode yielded zero queue rows, hints,
+  phone or display items, HA preview requests and submissions, including
+  at the next UTC hour. Replay health was simulated.
+- A production health response could not promote a visit with missing,
+  nonproduction or mismatched source fields. Changed the writer, mode,
+  revision and authority after submission but before sending a hint.
+  Checked pause, restart, stale or unavailable health, pending immediate
+  alerts, queued digests, receipts and a swap during JPEG transfer.
+  Restoring the old schema and applying the upgrade twice left old rows
+  ineligible. A new run could deliver its own digest without counting
+  the previous run's members.
+- Only the isolated double supplied matching [production authority](design.md#deliver-camera-alerts).
+  Positive controls exercised delivery, deduplication and authorized
+  public JPEG reads. No live access, deployment, device or real alert.
+  Repeat with the packaged worker once production ownership exists.
+
 ### Opening camera alerts
 
 CAM-10d, 2026-12-22. Synthetic fixtures and fake recipients only.
@@ -1343,7 +1372,7 @@ rotation and background checks do not establish physical device behavior.
 **Remaining gates.** Keep the legacy producer authoritative. The
 [production audit](readiness.md) traces the missing worker connections
 and reproduces two cases to add to the next rehearsal. Check that an
-armed test policy cannot deliver shadow events and that a previewed
+armed test policy [cannot deliver shadow events](#shadow-and-replay-isolation) and that a previewed
 dwell threshold has corresponding facts from the worker. Before any
 pilot, inventory actual subscriptions and owner rules, verify current
 backup and deletion records, and rehearse the pinned artifacts. Obtain

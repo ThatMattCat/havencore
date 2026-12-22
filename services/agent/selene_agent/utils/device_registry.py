@@ -80,6 +80,9 @@ CREATE TABLE IF NOT EXISTS camera_alert_visits (
     crossings JSONB NOT NULL,
     checked_at TIMESTAMPTZ NOT NULL
 );
+-- Deliberately leave old visits and deliveries unbound. Current health
+-- cannot tell us which writer or agent originally authorized them.
+ALTER TABLE camera_alert_visits ADD COLUMN IF NOT EXISTS source JSONB;
 -- One high-water mark per recipient and subject. Digest members share
 -- a delivery ID only when the batch is published to the private inbox.
 CREATE TABLE IF NOT EXISTS camera_alerts (
@@ -104,6 +107,7 @@ CREATE TABLE IF NOT EXISTS camera_alerts (
     posted_at TIMESTAMPTZ,
     PRIMARY KEY (pairing_id, visit_id, member_id)
 );
+ALTER TABLE camera_alerts ADD COLUMN IF NOT EXISTS control_revision UUID;
 CREATE INDEX IF NOT EXISTS camera_alert_due ON camera_alerts(due_at) WHERE submitted_at IS NULL;
 CREATE INDEX IF NOT EXISTS camera_alert_delivery ON camera_alerts(delivery_id);
 CREATE INDEX IF NOT EXISTS camera_alert_expiry ON camera_alerts(expires_at);

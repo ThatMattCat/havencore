@@ -13,7 +13,6 @@ from pydantic import AwareDatetime, Field
 from selene_agent.api import camera_visits, rooms
 from selene_agent.api.visit_models import (
     Camera,
-    Record,
     Revision,
     SourceObservation,
     Visit,
@@ -49,30 +48,11 @@ class Observation(SourceObservation):
     sound_group_id: UUID | None = None
 
 
-class Snapshot(Visit):
+class Snapshot(Visit, inbox.Source):
+    mode: str | None = None
+    config_revision: Revision | None = None
     notice: Notice | None
     observations: list[Observation] = Field(max_length=512)
-
-
-class Producer(Record):
-    producer: str
-
-
-class Health(Record):
-    schema_version: Literal[1]
-    observed_at: AwareDatetime
-    expires_at: AwareDatetime
-    status: Literal["ok", "degraded"]
-    cameras: dict[Camera, Producer]
-
-    def available(self, camera):
-        # Mirrored legacy bursts must stay on their existing alert path.
-        source = self.cameras.get(camera)
-        return (
-            self.observed_at <= inbox.now() < self.expires_at
-            and source is not None
-            and source.producer in ("ha", "microphone", "fixture")
-        )
 
 
 async def presence():
@@ -126,7 +106,9 @@ async def _resolve(notice):
         return visit
 
 
-async def _poll(since, active):
+async def _poll(engine):
+    since = engine.camera_resume_at
+    revision = engine.control_revision
     pool = registry._pool
     cursor = await pool.fetchval("SELECT event_id FROM camera_alert_cursor")
     params = {"limit": 100}
@@ -156,14 +138,16 @@ async def _poll(since, active):
             latest[item.visit_id] = item
 
     if latest:
-        occupants = await presence()
-        health = await camera_visits._read(Health, "/health")
-        pending = [item for item in latest.values() if health.available(item.camera)]
+        allowed = await inbox.authority(engine)
+        if not allowed or allowed.control != revision:
+            return False
+        pending = [item for item in latest.values() if item.camera in allowed.sources]
+        occupants = await presence() if pending else ()
         retry = False
         # Resolve small batches concurrently. Commit in feed order so that
         # cross-camera decisions are independent of network completion order.
         for start in range(0, len(pending), 4):
-            if not active():
+            if not allowed.current():
                 return False
             visits = await asyncio.gather(
                 *(_resolve(item) for item in pending[start : start + 4]),
@@ -175,17 +159,14 @@ async def _poll(since, active):
                 elif isinstance(visit, BaseException):
                     raise visit
                 elif visit:
-                    if not health.available(visit.camera):
-                        retry = True
-                        continue
                     try:
-                        await camera_delivery.record(visit, occupants, since, active)
+                        await camera_delivery.record(visit, occupants, allowed)
                     except ValueError:
                         logger.warning("Rejected inconsistent camera visit or policy")
-        if retry or not health.observed_at <= inbox.now() < health.expires_at:
+        if retry or not allowed.current():
             logger.warning("Camera visit read unavailable, retrying fresh notices")
             return False
-    if page.items and active():
+    if page.items and engine.control_revision == revision and not engine.is_paused():
         await pool.execute(
             "UPDATE camera_alert_cursor SET event_id=$1 WHERE event_id IS NOT DISTINCT FROM $2",
             page.items[-1].event_id,
@@ -194,40 +175,29 @@ async def _poll(since, active):
     return page.next is not None
 
 
-async def dispatch(active, since=None):
+async def dispatch(engine):
     if await registry._pool.fetchval(
         """SELECT EXISTS (SELECT FROM camera_alerts WHERE submitted_at IS NULL
-            AND due_at <= $1 AND expires_at > $1)""",
+            AND due_at <= $1 AND expires_at > $1 AND control_revision=$2)""",
         inbox.now(),
+        engine.control_revision,
     ):
-        health = await camera_visits._read(Health, "/health")
-        await camera_delivery.dispatch(active, health, since)
+        await camera_delivery.dispatch(engine)
 
 
 async def run(engine):
     """A slow camera or lost hint cannot stall agenda dispatch or trigger a general notifier."""
     cleanup = inbox.now()
     while not engine._shutdown.is_set():
-        revision = engine.control_revision
-
-        def active(revision=revision):
-            return (
-                not engine.is_paused()
-                and revision == engine.control_revision
-                and not engine._shutdown.is_set()
-            )
-
         delay = 2
         try:
             if cleanup <= inbox.now():
                 await registry.expire_camera_alerts(registry._pool)
                 cleanup = inbox.now() + timedelta(minutes=5)
-            if active():
-                since = engine.camera_resume_at
-                if await _poll(since, active):
+            if not engine.is_paused():
+                if await _poll(engine):
                     delay = 0.1
-                if active():
-                    await dispatch(active, since)
+                await dispatch(engine)
         except Exception:  # noqa: BLE001 - isolate failures from the agenda loop
             # No request paths, camera names, device identifiers or upstream error text.
             logger.warning("Camera alert processing unavailable, will retry")

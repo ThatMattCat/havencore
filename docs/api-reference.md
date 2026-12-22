@@ -669,7 +669,7 @@ project [authorized activity](#authorized-camera-visits).
 
 | Camera service GET | Version 1 result |
 |---|---|
-| `/v1/health` | Supervisor only. Status, revision, observed and expiry times, active backend and reason, pool counters, storage and broker state, paused camera IDs, per-camera producer, timestamps, counts, comparison totals and [health metrics](#camera-health). |
+| `/v1/health` | Supervisor only. Mode, status, revision, observed and expiry times, active backend and reason, pool counters, storage and broker state, paused camera IDs, per-camera producer, timestamps, counts, comparison totals and [health metrics](#camera-health). |
 | `/v1/visits?camera={id}` | Visit IDs, revisions, state, source time range and end reason for one camera, newest creation first. Merged empty entries are omitted. |
 | `/v1/visits/{visit_id}` | Current revision and settings revision, previous segment, members, ordered observations with spatial facts, sound context, direct links, decisions with timing and crop, available face evidence IDs, latest 100 moves and nullable current notice. Unknown IDs return 404. |
 | `/v1/cameras` | Configured and historical camera service IDs in `cameras`. Version 0.18.0 adds `edit_cameras` for active writers with editing enabled. No source bindings. |
@@ -685,6 +685,13 @@ last processed change's `event_id` to continue polling. Validate any MQTT
 hint against the detail response's current `notice` before use. A null
 notice or mismatch rules it out. Private history can include identity
 and sound metadata. Never forward this projection directly to clients.
+
+The shipped supervisor reports `mode=shadow`. Neither this report nor
+private visit history authorizes delivery. The agent reserves a
+[production check](services/camera/design.md#deliver-camera-alerts)
+for matching explicit authority on the visit and its current writer.
+No shipped writer asserts it. These checks leave the [paired inbox
+formats](#camera-alert-pickup) unchanged.
 
 Only the supervisor with a [distinct edit credential](../services/camera/README.md#dashboard-visit-edits)
 mounts `POST /v1/visits/{visit_id}/move`. Use the [dashboard edit body](#dashboard-activity)

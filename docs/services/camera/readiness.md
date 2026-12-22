@@ -9,10 +9,9 @@ face decisions, retained evidence and owner review. Its database lock
 does not stop the existing producer.
 
 **Leave `AUTONOMY_CAMERA_ALERTS` at its default `{}` outside isolated tests.**
-The camera's `dry_run` setting does not disable an
-independently armed agent. A [synthetic test](#delivery-boundary) reached
-both paired inboxes and a fake phone endpoint. CAM-13d must close this
-gap before connecting production sources.
+CAM-13d closes the [delivery gap](#delivery-boundary) found in CAM-13a.
+The updated agent requires explicit production authority on both the
+source visit and current writer. No shipped camera supplies it.
 
 The [release rehearsal](verification.md#isolated-release-rehearsal)
 tested upgrade and rollback with generated input. Its 11 observations
@@ -24,8 +23,8 @@ for the work, the [camera package](../../../services/camera/README.md)
 for setup and the [design](design.md) for the intended system.
 
 The [owner walkthrough](owner-review.md) compares the dashboard and
-phone against these limits. In particular, the setup message about
-delivery cannot guarantee what an independently configured agent does.
+phone against these limits. Setup cannot stop legacy routines or
+establish which agent version is installed.
 
 ## Current capture and review
 
@@ -193,47 +192,34 @@ fact availability and preview agreement before activation.
 
 ### Delivery boundary
 
-1. With autonomy enabled, [engine.start](../../../services/agent/selene_agent/autonomy/engine.py)
-   launches the HTTP consumer only for a valid nonempty policy revision
-   map. The visits override supplies its private read credential.
-   [camera_feed](../../../services/agent/selene_agent/autonomy/camera_feed.py)
-   checkpoints `/changes`, coalesces fresh notices and resolves a matching
-   current visit. `Health.available` checks time and producer. Its model
-   ignores the supervisor's `mode`. It checks neither ownership nor a
-   production authorization for the originating visit.
-2. [camera_delivery](../../../services/agent/selene_agent/autonomy/camera_delivery.py)
-   evaluates new facts, applies quiet hours, deduplicates subjects,
-   queues digests and checks health and budgets before submission.
-   [camera_alerts](../../../services/agent/selene_agent/utils/camera_alerts.py)
-   joins current policy, grant, consent or assignment for inbox access.
-   A phone may receive a content-free hint. Displays poll. Pickup of
-   submitted alerts does not consult the original producer mode.
-3. **Reproduced with fake recipients.** In a disposable copy of
-   [test_camera_alerts](../../../services/agent/tests/test_camera_alerts.py),
-   add `"mode": "shadow"` to the fake health response. In a fresh `fake`
-   fixture for each producer, keep the exact revision pin, consent,
-   room selection and test clock. Set `fake.producer`, then run the
-   following inside the async test.
+**CAM-13d · 2026-12-22 UTC.** The agent checks two authenticated private
+responses before recording an alert decision. A policy pin enables polling.
+It grants no production authority. The [delivery design](design.md#deliver-camera-alerts)
+describes the visit, writer and engine checks. The current shadow worker
+issues no grant. Standalone replay has no feed.
 
-   ```python
-   change(fake, object_row(fake.now))
-   await poll()
-   await dispatch()
-   counts = (len(fake.hints), len(await items(client, fake)),
-             len(await items(client, fake, public=True)))
-   ```
+We reproduced CAM-13a on server `51548a8` before changing the agent.
+In a disposable copy of [test_camera_alerts](../../../services/agent/tests/test_camera_alerts.py),
+add `"mode": "shadow"` to the fake health response and set `fake.producer`
+in a fresh fixture for each row. Keep the exact revision pin, phone consent,
+room selection and test clock. Submit the same synthetic person using
+`change(fake, object_row(fake.now))`, poll once and dispatch once. This
+isolates the gate without assuming a microphone can detect a person.
 
-   | Producer reported by fake health | Loopback hints | Phone items | Room items |
-   |---|---:|---:|---:|
-   | `fixture`, `ha`, `microphone` (each) | 1 | 1 | 1 |
-   | `legacy`, unrecognized `rtsp` (each) | 0 | 0 | 0 |
+| Producer | Before, hints / phone / room | After, hints / phone / room |
+|---|---|---|
+| `fixture` | 1 / 1 / 1 | 0 / 0 / 0 |
+| `ha` | 1 / 1 / 1 | 0 / 0 / 0 |
+| `microphone` | 1 / 1 / 1 | 0 / 0 / 0 |
+| `legacy` | 0 / 0 / 0 | 0 / 0 / 0 |
+| `rtsp` | 0 / 0 / 0 | 0 / 0 / 0 |
 
-   The same synthetic object was used in all five cases to isolate the
-   gate. This did not simulate a microphone detecting a person. The
-   ordinary fixture omits mode. Standalone replay has no feed. No live
-   endpoint or alert was used. CAM-13d should turn these observations
-   into negative tests, including absent mode, restart, stale notices,
-   pending digests and a change of producer after submission.
+The [regression checks](verification.md#shadow-and-replay-isolation)
+also report zero preview reads and zero deliveries at the digest hour
+for shadow, simulated replay and omitted mode. Only a loopback test
+double asserts production authority. CAM-14f still needs exclusive
+ownership and switchback before a production writer can issue it.
+CAM-14h must verify policy activation against emitted facts.
 
 ## Clients and controls
 

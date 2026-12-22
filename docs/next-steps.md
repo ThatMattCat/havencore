@@ -20,8 +20,8 @@ Never create a new branch for each item. Pushing needs a separate request.
 [isolated verification](services/camera/verification.md#isolated-release-rehearsal).
 The existing face service still owns capture and alerts follow existing
 routines. The camera service supports replay and shadow mode. Keep the
-agent's alert map empty outside isolated tests. An armed agent can
-[accept shadow events](services/camera/readiness.md#delivery-boundary).
+agent's alert map empty outside isolated tests. The updated agent
+[requires production authority](services/camera/readiness.md#delivery-boundary).
 The mirror compares bursts without identifying people. The USB Coral
 ran on generated images. Keep CPU fallback and Glimmer for selected
 scenes. The goal is fewer needless reviews without missing visitors or
@@ -113,16 +113,26 @@ Start with the [audit](services/camera/readiness.md).
     [release checks](services/camera/verification.md#release-and-recovery)
     and [board](havencore-project.md). Synthetic only. Actual coverage,
     ownership and restore remain unverified. No deployment or alerts.
-- [ ] **CAM-13d — Block delivery from shadow and replay.**
+- [x] **CAM-13d — Block delivery from shadow and replay.**
   Server. Reproduce the [five producer cases](services/camera/readiness.md#delivery-boundary).
   Require explicit production authority tied to the source visit. Fail
   closed on old or absent mode, pause, replacement and restart. With
   armed test policies verify zero hints, phone or display items and
   previews, including queued digests. Keep positive tests isolated.
+  - 2026-12-22 UTC. Reproduced all five cases. [1,158 isolated agent tests](services/camera/verification.md#shadow-and-replay-isolation)
+    passed including 84 alert checks. No shadow or replay delivery.
+    Queue, coverage and links passed. Ruff found no new issues (75
+    existing in `engine.py`). Updated the [audit](services/camera/readiness.md#delivery-boundary),
+    [design](services/camera/design.md#deliver-camera-alerts), [API](api-reference.md#private-camera-visits),
+    [package](../services/camera/README.md), [owner guide](companion-pairing.md#camera-alerts),
+    [walkthrough](services/camera/owner-review.md), [preflight](services/camera/preflight.md),
+    [plan](camera-plan.md) and [board](havencore-project.md). Only a
+    test double grants production authority. No rollout or live alerts.
 
 ### CAM-14 · Production integration
 
-See the [audit](services/camera/readiness.md). Keep new behavior off by default.
+See the [audit](services/camera/readiness.md#delivery-boundary). Keep new
+behavior off by default.
 
 - [ ] **CAM-14a — Connect a stream source to the supervisor.**
   Both. Bind private main and preview references and timing to the existing
@@ -160,7 +170,7 @@ See the [audit](services/camera/readiness.md). Keep new behavior off by default.
   views, later identification, wrong names, dismissal, revocation and
   deletion across linked history, derivatives and restore. No auto-learning.
 - [ ] **CAM-14f — Enforce one producer per camera.**
-  Server. Implement explicit pilot ownership and safe switchback.
+  Server. Bind delivery to explicit pilot ownership and safe switchback.
   Fence MQTT and manual triggers as well as the supervisor. Test a
   competing worker, restart, stale revision and queued work.
   Verify a single capture, review and delivery path with fake recipients.
