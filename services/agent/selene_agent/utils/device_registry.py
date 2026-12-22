@@ -63,6 +63,55 @@ CREATE TABLE IF NOT EXISTS camera_policy_targets (
     CHECK (kind='phone' OR NOT opted_in),
     PRIMARY KEY (camera, pairing_id, kind)
 );
+ALTER TABLE paired_devices ADD COLUMN IF NOT EXISTS camera_alert_endpoint TEXT;
+CREATE TABLE IF NOT EXISTS camera_alert_cursor (
+    singleton BOOLEAN PRIMARY KEY DEFAULT true CHECK (singleton),
+    event_id UUID
+);
+INSERT INTO camera_alert_cursor DEFAULT VALUES ON CONFLICT DO NOTHING;
+CREATE TABLE IF NOT EXISTS camera_alert_visits (
+    visit_id UUID PRIMARY KEY,
+    event_id UUID UNIQUE NOT NULL,
+    revision BIGINT NOT NULL,
+    seen UUID[] NOT NULL,
+    crossings JSONB NOT NULL,
+    checked_at TIMESTAMPTZ NOT NULL
+);
+-- One high-water mark per recipient and subject. Digest members share
+-- a delivery ID only when the batch is published to the private inbox.
+CREATE TABLE IF NOT EXISTS camera_alerts (
+    pairing_id UUID NOT NULL REFERENCES paired_devices,
+    assignment UUID,
+    camera TEXT NOT NULL REFERENCES camera_policies,
+    policy_revision BIGINT NOT NULL,
+    visit_id UUID NOT NULL,
+    member_id UUID NOT NULL,
+    sound_group UUID,
+    rule_id TEXT NOT NULL,
+    requires_people BOOLEAN NOT NULL,
+    requires_sound BOOLEAN NOT NULL,
+    label TEXT NOT NULL,
+    outcome TEXT NOT NULL CHECK (outcome IN ('digest','notify','priority')),
+    id UUID NOT NULL,
+    delivery_id UUID NOT NULL,
+    observed_at TIMESTAMPTZ NOT NULL,
+    due_at TIMESTAMPTZ NOT NULL,
+    expires_at TIMESTAMPTZ NOT NULL,
+    submitted_at TIMESTAMPTZ,
+    posted_at TIMESTAMPTZ,
+    PRIMARY KEY (pairing_id, visit_id, member_id)
+);
+CREATE INDEX IF NOT EXISTS camera_alert_due ON camera_alerts(due_at) WHERE submitted_at IS NULL;
+CREATE INDEX IF NOT EXISTS camera_alert_delivery ON camera_alerts(delivery_id);
+CREATE INDEX IF NOT EXISTS camera_alert_expiry ON camera_alerts(expires_at);
+CREATE INDEX IF NOT EXISTS camera_alert_sound ON camera_alerts(pairing_id, sound_group) WHERE sound_group IS NOT NULL;
+-- Replacing a notification must not refund its hourly budget.
+CREATE TABLE IF NOT EXISTS camera_alert_submissions (
+    delivery_id UUID PRIMARY KEY,
+    pairing_id UUID NOT NULL REFERENCES paired_devices,
+    submitted_at TIMESTAMPTZ NOT NULL
+);
+CREATE INDEX IF NOT EXISTS camera_alert_budget ON camera_alert_submissions(pairing_id, submitted_at);
 CREATE TABLE IF NOT EXISTS companion_detection_claims (
     detection_id UUID PRIMARY KEY,
     expires_at TIMESTAMPTZ NOT NULL
@@ -225,6 +274,14 @@ class DeviceRegistry:
         async with self.transaction() as conn:
             await conn.execute(_SCHEMA)
             await permission_roles.initialize(conn)
+            await self.expire_camera_alerts(conn)
+
+    @staticmethod
+    async def expire_camera_alerts(conn):
+        # Retain deduplication state beyond the maximum one-hour visit.
+        await conn.execute("DELETE FROM camera_alert_submissions WHERE submitted_at <= now() - interval '1 hour'")
+        await conn.execute("DELETE FROM camera_alerts WHERE expires_at <= now() - interval '2 hours'")
+        await conn.execute("DELETE FROM camera_alert_visits WHERE checked_at <= now() - interval '2 hours'")
 
     async def invite(self, ttl: timedelta = timedelta(minutes=10)) -> Invitation:
         if ttl <= timedelta(0):
@@ -689,7 +746,8 @@ class DeviceRegistry:
             status = await conn.execute(
                 """UPDATE paired_devices SET setup_hash=NULL, editor_hash=NULL, editor_cameras='{}',
                           dashboard=NULL, dashboard_streams=NULL, dashboard_revision=0,
-                          role_id=NULL, revoked_at = clock_timestamp(), credential_hash = NULL, reminder_endpoint = NULL
+                          role_id=NULL, revoked_at = clock_timestamp(), credential_hash = NULL,
+                          reminder_endpoint = NULL, camera_alert_endpoint = NULL
                    WHERE pairing_id = $1 AND revoked_at IS NULL""", pairing_id,
             )
             await conn.execute("DELETE FROM camera_policy_targets WHERE pairing_id=$1", pairing_id)

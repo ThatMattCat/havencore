@@ -37,7 +37,7 @@ from selene_agent.autonomy.notifiers import (
     SignalNotifier,
     SpeakerNotifier,
 )
-from selene_agent.utils import config, reminders
+from selene_agent.utils import camera_alerts, config, reminders
 from selene_agent.utils import logger as custom_logger
 from selene_agent.utils.mcp_client_manager import MCPClientManager
 
@@ -90,6 +90,8 @@ class AutonomyEngine:
         self._mqtt_listener = None  # wired in start() when enabled
         self.mqtt_refresh = asyncio.Event()
         self._zone_listener_task: Optional[asyncio.Task] = None
+        self._camera_task: Optional[asyncio.Task] = None
+        self.camera_resume_at = datetime.min.replace(tzinfo=timezone.utc)
 
     # --- lifecycle ------------------------------------------------------
 
@@ -107,6 +109,9 @@ class AutonomyEngine:
         self._shutdown.clear()
         await self._start_zone_listener()
         await self._start_mqtt_listener()
+        if camera_alerts.enabled():
+            from selene_agent.autonomy import camera_feed
+            self._camera_task = asyncio.create_task(camera_feed.run(self), name="autonomy-camera-alerts")
         self._task = asyncio.create_task(self._loop(), name="autonomy-engine")
         logger.info("AutonomyEngine started")
 
@@ -114,6 +119,10 @@ class AutonomyEngine:
         if self._task is None:
             return
         self._shutdown.set()
+        if self._camera_task:
+            self._camera_task.cancel()
+            await asyncio.gather(self._camera_task, return_exceptions=True)
+            self._camera_task = None
         try:
             await asyncio.wait_for(self._task, timeout=5)
         except asyncio.TimeoutError:
@@ -200,6 +209,8 @@ class AutonomyEngine:
         logger.info("AutonomyEngine paused")
 
     def resume(self) -> None:
+        if self.paused:
+            self.camera_resume_at = camera_alerts.now()
         self.control_revision = uuid4()
         self.paused = False
         logger.info("AutonomyEngine resumed")

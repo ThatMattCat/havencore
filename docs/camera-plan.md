@@ -208,7 +208,8 @@ replays this table with an editable JSON policy and delivery disabled.
 It explains the winning rule, alternatives and cooldown. The examples
 use history when presence is missing or conflicting. [Dashboard and phone editors](companion-pairing.md#camera-rules)
 compare saved and proposed rules with quiet hours and separate device
-consent. Delivery stays disabled.
+consent. [Server delivery](companion-pairing.md#camera-alerts) requires
+separate activation of an exact policy revision and defaults off.
 
 | Activity | Home | Away | Sleeping |
 |---|---|---|---|

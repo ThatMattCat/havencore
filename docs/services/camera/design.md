@@ -336,8 +336,8 @@ The [CAM-05f supervisor](../../../services/camera/README.md#shadow-service)
 authenticates service requests and sends lightweight `haven/camera/visit`
 notices only to an isolated Unix socket broker. Registration with the agent
 [normalizer](../../../services/agent/selene_agent/autonomy/sensor_events.py)
-remains separate work.
-An example notice with synthetic identifiers follows.
+remains separate. [Camera delivery](#deliver-camera-alerts) uses the
+authenticated change cursor directly. An example notice with synthetic identifiers follows.
 
 ```json
 {
@@ -617,10 +617,57 @@ that selection. Neither a setup grant alone nor a visit grant alone
 enables a target. A room selection binds the exact assignment and only
 approves generic public text.
 
-For CAM-10c, recheck current targets, consent, grants, assignment, evidence
-scope and expiry at dispatch and pickup. A saved selection is insufficient.
-Keep live delivery separately disabled by default. A shared display still
-needs local consent. Media previews need independent approval in CAM-10d.
+### Deliver camera alerts
+
+CAM-10c keeps the simulator and policy editors in dry-run mode.
+[Activation](../../companion-pairing.md#camera-alerts) is an independent
+operator choice for an exact policy revision. The [autonomy worker](../../../services/agent/selene_agent/autonomy/camera_feed.py)
+starts only with a valid nonempty map of up to 64 camera IDs to positive
+revisions. It never changes agenda items or invokes the LLM, general
+push fanout, speaker, Signal or HA notification tools.
+
+1. Poll the private `/changes` feed every two seconds, faster while
+   paging through backlog. Checkpoint the last processed event even
+   at the end of the feed. Coalesce by visit and verify the entire notice
+   against current private detail. Accept only fresh supervisor health
+   and an active fixture, HA or microphone producer. Skip history edits,
+   stale, future, mixed-camera and superseded facts. Read up to four
+   visits concurrently. Retry failed reads while fresh, preserving
+   processed revisions across restarts. Rebuild a rejected cursor from
+   the beginning with the same age and duplicate checks.
+2. Evaluate new observations and new face decisions on current observations
+   less than 30 seconds old. Apply the saved mode, schedule and quiet
+   rules and autonomy default quiet hours. Pausing stops pending sends.
+   Ignore activity during pause on resume. Keep the revision, event ID,
+   seen observations and decisions, crossing membership and pending
+   alerts in one transaction before advancing the cursor.
+3. The [delivery worker](../../../services/agent/selene_agent/autonomy/camera_delivery.py)
+   records the winning rule and highest urgency per recipient, visit and
+   member. One slot lasts through the visit even if a cooldown ends.
+   A new subject has its own slot. A priority escalation replaces an
+   ordinary alert with the same ID and a new receipt. Suppress a duplicate
+   across authorized visits only with the same sound group or an enabled
+   corroborated link to that member. Never return a cross-camera composite.
+4. At the next UTC hour, batch digest subjects by phone, camera, policy
+   revision and rule. Recheck quiet hours, health and current recipients.
+   Drop submissions 30 seconds late or over budget. The worker checks
+   up to 64 groups at a time, priority first. Each recipient has a camera
+   budget using `AUTONOMY_DEFAULT_EVENT_RATE_LIMIT` and
+   `AUTONOMY_MAX_RUNS_PER_HOUR`. A replacement consumes another submission.
+5. Commit to the [paired inbox](../../api-reference.md#camera-alert-pickup)
+   before attempting one content-free hint per phone per batch. A lost
+   reply never repeats that send. A crash can lose the hint. Reconcile
+   the snapshot on resume. The [same grant checks](../../../services/agent/selene_agent/utils/camera_alerts.py)
+   guard dispatch, hints, pickup and receipts. A posting receipt records
+   only client posting. Displays can dismiss only their current assignment's
+   generic public text. Local consent and separately approved previews
+   belong to CAM-10d. Fetch any media through its own authorization path.
+
+Expired items immediately disappear from pickup. On schema initialization
+and every five minutes while running, remove hourly budget records after
+one hour and deduplication records two hours after expiry or last check.
+The agent stores no media, face identities or household presence log
+in the alert tables.
 
 ### Select the moments that matter
 

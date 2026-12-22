@@ -43,8 +43,9 @@ CAM-09a measures gallery coverage and protects approved references.
 CAM-09b guides enrollment and suggestion review on the dashboard and phone.
 CAM-10a simulates household rules without side effects.
 CAM-10b adds reviewed policies, quiet hours and per-camera opt-ins.
+CAM-10c adds deduplicated server alerts and separate paired inboxes.
 Verified locally, awaiting rollout. Next in the [camera queue](#camera-work),
-CAM-10c handles permission-aware delivery with fake recipients.
+CAM-10d opens alerts on phones and shared displays.
 HC-01 through HC-38 remain complete and deployed.
 For each `next` or `fresh next`, follow [Next steps](#next-steps)
 and the [handoff instructions](#working-across-checkouts).
@@ -85,7 +86,7 @@ The phone comparison includes 85 native, 15 partial and 20 open groups.
 Nine dashboard-only groups cover Permissions, visit grouping, camera
 recipient selection and HA discovery. Phones filter visits by camera. Other search filters remain on the dashboard.
 The original milestone counts below are historical.
-The coverage script checked 165 method and path references against the agent.
+The coverage script checked 170 method and path references against the agent.
 Device trials remain separate.
 
 **[Web UI deployed](#deployment-and-hardware-evidence), 2026-12-21 UTC.**
@@ -1332,9 +1333,16 @@ household media, real notifications and deployment remain separate.
     text. CAM-10c must recheck recipients and rights at dispatch and
     pickup. Keep delivery off by default. No deployment, installation,
     device changes, household capture or notifications.
-- [ ] **CAM-10c — Deliver deduplicated, permission-aware alerts.**
+- [x] **CAM-10c — Deliver deduplicated, permission-aware alerts.**
   Server. Integrate autonomy with visit updates, priority escalation,
   digest, expiry and authenticated pickup. Verify only with fake recipients.
+  - Verified in havencore, 2026-12-22. [963 isolated agent tests](services/camera/verification.md#camera-alert-delivery)
+    passed, including 36 alert checks with fake recipients. The companion
+    contract and inventory cover 170 route references. [Delivery](companion-pairing.md#camera-alerts)
+    defaults off and requires an exact policy revision. CAM-10d should
+    use [paired pickup](api-reference.md#camera-alert-pickup), stable replacement
+    IDs and separate posting receipts. Keep public previews independently
+    approved. No deployment, installation, devices, capture or real notices.
 - [ ] **CAM-10d — Open alerts on phones and shared displays.**
   Both. Add private phone detail and separately approved public previews.
   Test lock, mute, expiry, revocation and unrelated tablet isolation.

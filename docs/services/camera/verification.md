@@ -890,6 +890,38 @@ installation or device changes.
   The inventory covers 20 pages and 165 method and path references.
   Hardware, screen reader and real alert checks remain separate.
 
+### Camera alert delivery
+
+CAM-10c, 2026-12-22. [Agent tests](../../../services/agent/tests/test_camera_alerts.py)
+used temporary PostgreSQL 15 schemas, synthetic time and pairings, a
+loopback camera feed, fake HA and a fake ntfy receiver. The agent and
+disposable database shared an isolated network namespace without external
+network access. The suite passed 963 tests including 36 camera alert
+checks, excluding live memory review. Two origin tests warned about
+Qdrant version discovery.
+
+- Concurrent workers, a replayed cursor, reordered revisions, a lost hint
+  response, repeated pickup and stale receipts produced one ordinary
+  notification for a member and one priority replacement with the same
+  ID. A second member still alerted. Cross-camera tests suppressed the
+  corroborated arrival and a grouped knock while keeping a separate person.
+- Three animal subjects produced one hourly phone digest. Exercised
+  rate limits, pause and resume, quiet transitions, stale HA, disabled
+  and legacy producers, a stalled read alongside a healthy visit,
+  100 stale changes before a fresh event and expiry at pickup. Checked
+  withdrawal before dispatch, hint and pickup, removed people and
+  sound grants, room reassignment and role loss. Only the content-free
+  hint reached the fake topic. The display got only generic public text.
+- A separate check used the camera package's real visit writer and v1
+  FastAPI reads against disposable PostgreSQL. Replaying the two changes
+  and authoritative detail for a synthetic HA person and animal through
+  the agent produced one immediate alert and one digest at the next hour.
+- [Android contract](../../../../havencore-companion-app/docs/wire-protocol.md#camera-alerts)
+  and inventory updated. The coverage check passed for 20 dashboard pages
+  and 170 distinct method and path references. No Android code changed.
+  Real notification transport, Android pickup, installation, deployment,
+  device behavior and household capture were outside this verification.
+
 ### Required scenarios
 
 | Replay | Evidence to assert |

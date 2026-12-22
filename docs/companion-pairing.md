@@ -661,6 +661,37 @@ new public approval. Revoke access before retiring a camera ID and use a
 new ID for a replacement. If a save is uncertain, reload the [current
 revision](api-reference.md#camera-rules-and-recipients) before doing anything else.
 
+## Camera alerts
+
+CAM-10c provides [server pickup](api-reference.md#camera-alert-pickup).
+The Android reader and separate public preview controls are pending
+CAM-10d. Delivery is off by default. Saving or accepting [camera rules](#camera-rules)
+alone never starts it.
+
+For an isolated rehearsal use [private visit reads](../services/camera/README.md#agent-visit-reads),
+synthetic cameras and fake recipients. Keep legacy mirror inputs on the
+existing alert path. The operator can independently enable an exact
+reviewed policy revision in the agent environment. For example,
+`AUTONOMY_CAMERA_ALERTS='{"demo_entry":2}'` selects only revision 2 of
+that camera, including its recipient choices. Review the policy **after**
+consent. Every save or consent change advances the revision and stops
+delivery for that entire camera until the operator reviews and selects
+the new revision. An empty object disables the worker. Leave live
+systems unchanged until a separate rollout.
+
+- An optional `AUTONOMY_CAMERA_PRESENCE` names one HA `binary_sensor`
+  reporting whole-house occupancy. On means home and off means away.
+  Use a sensor with regular timestamps. Without fresh data only rules
+  explicitly matching unknown mode can deliver. Sleep and quiet windows
+  use the policy time zone. Autonomy pause and default quiet hours apply.
+- Only an opted-in phone can register a camera wake-up endpoint. The
+  trusted origin is `REMINDER_NTFY_ORIGIN`. Camera registration has its
+  own storage. No reminder permission or general push registration is
+  required. Leave the endpoint unset to rely on authenticated reads.
+- An approved room gets only “Camera activity” through its own short-lived
+  feed. Leave polling off without local consent. The [delivery rules](services/camera/design.md#deliver-camera-alerts)
+  describe expiry, replacement and missed hints.
+
 ## Visit history and evidence (CAM-08a)
 
 [Enable the private read integration](../services/camera/README.md#agent-visit-reads)

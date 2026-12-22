@@ -6,7 +6,7 @@ from selene_agent.api import (
     automation_decisions, automations, autonomy, companion_memory, display_alerts, display_streams, displays,
     camera_rules, camera_visits, phone_setup, face, face_gallery, face_review, review_groups, operations, room_audio, rooms, speakers, visitors,
 )
-from selene_agent.utils import reminders
+from selene_agent.utils import camera_alerts, reminders
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
@@ -345,6 +345,49 @@ async def rules_settings(target: Annotated[camera_visits.wire.Target, Query()], 
 async def rules_change(request: Request, uid: RulesPhone):
     item = await camera_rules.read_change(request)
     return await camera_rules.policy(item.camera, uid, item)
+
+
+@router.post("/camera-alerts", status_code=204)
+async def camera_hint_endpoint(body: Pickup, uid: RulesPhone):
+    if not await camera_alerts.set_endpoint(uid, body.endpoint):
+        camera_visits.deny(403)
+
+
+async def alert_room(request: Request, assignment: UUID, device: Paired):
+    if "x-havencore-dashboard" in request.headers or not device.display:
+        camera_visits.deny(403)
+    if device.assignment != assignment:
+        camera_visits.deny(409)
+    return device.pairing_id
+
+
+AlertRoom = Annotated[UUID, Depends(alert_room)]
+
+
+async def active_inbox(request: Request):
+    engine = getattr(request.app.state, "autonomy_engine", None)
+    if not engine or engine.is_paused():
+        camera_visits.deny(503)
+
+
+@router.get("/camera-alerts", dependencies=[Depends(active_inbox)])
+async def camera_inbox(uid: RulesPhone):
+    return await camera_alerts.pickup(uid)
+
+
+@router.delete("/camera-alerts/{delivery_id}", status_code=204)
+async def camera_receipt(delivery_id: UUID, uid: RulesPhone):
+    await camera_alerts.pickup(uid, receipt=delivery_id)
+
+
+@router.get("/display/{assignment}/camera-alerts", dependencies=[Depends(active_inbox)])
+async def public_camera_inbox(assignment: UUID, uid: AlertRoom):
+    return await camera_alerts.pickup(uid, assignment)
+
+
+@router.delete("/display/{assignment}/camera-alerts/{delivery_id}", status_code=204)
+async def dismiss_public_camera_alert(assignment: UUID, delivery_id: UUID, uid: AlertRoom):
+    await camera_alerts.pickup(uid, assignment, delivery_id)
 
 
 async def camera_editor(request: Request, device: Paired, credential: Secret):
