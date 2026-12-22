@@ -1695,7 +1695,8 @@ armed. Pausing here affects only the selected shadow worker.
 4. Test each role independently. A file test reads the first local
    sample. A stream test briefly connects to the selected private RTSP
    feed and checks clock progress, even while paused. Only dimensions
-   return. Allow for extra connections during tests and publication.
+   return. Both clients show the requested role and the input used after
+   any role swap. Allow for extra connections during tests and publication.
    Swap roles only for aligned views of the same scene. Availability and
    dimensions alone cannot verify alignment, blind spots or timing.
 5. Preview a named change. To reuse the capture and object score choices,
@@ -1710,9 +1711,10 @@ switches the selected writer between frames. Preparation probes the selected inp
 and checks model availability for new readers. An unchanged capture and sound
 configuration with the same masks keeps the readers running. Changed inputs start a new
 session. Peer workers retain their readers, trackers and eligible notices.
-**Pause this camera** stops its shadow processing, including microphone
+**Pause shadow processing** stops this worker, including microphone
 analysis, even for the last camera. HA devices, the agent's passive HA
 observer, face recognition and kiosk streams have separate lifecycles.
+Existing face routines can still send alerts. Pilot controls stay separate.
 
 With setup enabled the mounted settings seed can remain at the original
 revision across restarts. The database records that base and verifies

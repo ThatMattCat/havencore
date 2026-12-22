@@ -290,15 +290,24 @@ Keep new behavior off by default.
     [API](api-reference.md#camera-rules-and-recipients), pairing, design,
     plan, audit, preflight, board and companion guides. Old policies
     need review. Delivery remains off. No rollout, devices or real alerts.
-- [ ] **CAM-14i — Close the priority usability gaps.**
+- [x] **CAM-14i — Close the priority usability gaps.**
   Both. Apply the [owner review](services/camera/owner-review.md#priority-fixes).
   Preserve [verified rule previews](services/camera/verification.md#policy-activation)
   and the distinction between configured inputs and recorded decisions.
   Show source, pause scope, coverage gaps, review eligibility and
   simulated versus recorded outcomes. Verify setup, visits, health,
   review and rule previews including empty, offline and denied states.
+  - 2026-12-22 UTC. [Owner checks](services/camera/owner-review.md#camera-controls-and-visit-decisions)
+    passed with 52 Chromium tests, 63 captures and 128 camera tests on
+    simulated Android. All 476 [Android tests](../../havencore-companion-app/docs/companion-roadmap.md#implementation-handoff)
+    passed on repeat after wall and speaker failures. Builds, lint,
+    coverage, links and queue tests passed. Updated [owner guide](companion-pairing.md#visit-history-and-evidence-cam-08a),
+    [API](api-reference.md#camera-alert-pickup), setup, plan, audit,
+    board and phone guides. Only the phone can match an inbox outcome
+    to a visit. No activation, deployment, devices or real alerts.
 - [ ] **CAM-14i2 — Keep camera controls readable at large text.**
-  Both. Reproduce the [render checks](services/camera/owner-review.md#repeat-the-review).
+  Both. Start from the [current controls](services/camera/owner-review.md#camera-controls-and-visit-decisions)
+  and repeat the [render checks](services/camera/owner-review.md#repeat-the-review).
   Fix tab overlap, vertex precision, times, crop labels and review text.
   Keep phone destinations identifiable. Test individual controls,
   keyboard focus and reflow in narrow and wide layouts.

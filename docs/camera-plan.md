@@ -47,7 +47,7 @@ show which person or object made a sound.
 [Cross-camera links](../services/camera/README.md#cross-camera-links)
 can suggest a route between independently supported observations while
 keeping visits and identity decisions local to each camera.
-The dashboard [Activity timeline](api-reference.md#dashboard-activity)
+The dashboard [Camera visits timeline](api-reference.md#dashboard-activity)
 supports search, evidence playback and optional grouping edits. The
 [personal phone view](../../havencore-companion-app/docs/mobile-design.md#camera-visits)
 uses separate per-camera grants for history, silent clips and sound labels.
@@ -198,11 +198,12 @@ Each is a decision point. A checked coding step does not enable a trial.
 
 ### Everyday use
 
-These are owner goals. The [CAM-13b walkthrough](services/camera/owner-review.md)
-shows the current screens, gaps and [priority fixes](services/camera/owner-review.md#priority-fixes).
-Face events still supply **Needs review** independently of visit history.
+These are owner goals. The [walkthrough](services/camera/owner-review.md#camera-controls-and-visit-decisions)
+shows the current screens and [remaining gaps](services/camera/owner-review.md#priority-fixes).
+Visit history has no alert decision field. A phone can show a matching
+inbox outcome. Face events supply **Needs review** independently of visit history.
 
-- **Activity** groups visits, showing duration, cameras, route, people,
+- **Camera visits** groups visits, showing duration, cameras, route, people,
   vehicles, animals, sounds and a best still. Expand a visit for the
   sequence, clip, alternative crops, missing intervals, correction history
   and why it did or did not alert. Filter by date, local time, zone,

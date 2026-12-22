@@ -50,6 +50,12 @@
 		filters = {...defaults};
 	}
 
+	function accessDenied() {
+		clear();
+		error = 'Visit access denied. Check dashboard access and refresh.';
+		focusHeading();
+	}
+
 	function pause() {
 		paused = true;
 		clear();
@@ -105,8 +111,9 @@
 				await load(false, signal);
 			}
 			if (!signal.aborted) note = message;
-		} catch {
+		} catch (e) {
 			if (signal.aborted) return;
+			if ([401,403].includes(e.status)) return accessDenied();
 			clear();
 			error = 'Visit history is unavailable. Check the camera service and dashboard connection.';
 		}
@@ -138,6 +145,7 @@
 			}
 		} catch (e) {
 			if (signal.aborted) return;
+			if ([401,403].includes(e.status)) return accessDenied();
 			clear();
 			error = e.status === 400 ? 'History changed. Refresh to start again.' : 'Could not load visits. Refresh to try again.';
 		}
@@ -177,8 +185,9 @@
 			busy = '';
 			await tick();
 			document.getElementById('visit-' + selected)?.focus();
-		} catch {
+		} catch (e) {
 			if (signal.aborted) return;
+			if ([401,403].includes(e.status)) return accessDenied();
 			clear();
 			error = 'Visit or route unavailable. Refresh for current activity.';
 			focusHeading();
@@ -188,7 +197,7 @@
 	async function reviewFace(item, person) {
 		const source = detail;
 		const face = source.observations.find(o => o.id === item.observation_id)?.face;
-		if (!face || !item.review || !source.evidence.includes(item)) return;
+		if (!face || !item.review || !source.evidence.includes(item) || !(Date.parse(item.expires_at) > Date.now())) return;
 		const action = person ? (face.person_id ? 'correct' : 'label') : 'dismiss';
 		const before = {id:item.evidence_id, revision:item.review.revision, evidence_id:item.review.proof,
 			person_id:face.person_id ?? null, actions:[action], embedding_contributed:false};
@@ -217,6 +226,7 @@
 			note = person ? 'Label saved. No reference photo added.' : 'Face dismissed. History refreshed.';
 		} catch (e) {
 			if (signal.aborted) return;
+			if ([401,403].includes(e.status)) return accessDenied();
 			clear();
 			error = e.status === 409 ? 'This review changed. Refresh and check the current photo.'
 				: 'Review could not be confirmed. Refresh and check history before trying again.';
@@ -256,8 +266,8 @@
 <div class="activity">
 	<header>
 		<div>
-			<h1 tabindex="-1" bind:this={heading}>Activity</h1>
-			<p>Camera visits · Local time ({zone})</p>
+			<h1 tabindex="-1" bind:this={heading}>Camera visits</h1>
+			<p>Local time ({zone}) · Face service reviews are in People → Face events.</p>
 		</div>
 		<div class="toolbar">
 			{#if access?.visit_cameras.length}
@@ -367,7 +377,7 @@
 					<ChevronDown size={18}/>
 				</button>
 				{#if expanded && detail}
-					<Visit visit={detail} {rows} {people} {reviewFace} canEdit={access.edit_cameras?.includes(detail.camera)} {save}
+					<Visit visit={detail} {accessDenied} {rows} {people} {reviewFace} canEdit={access.edit_cameras?.includes(detail.camera)} {save}
 						follow={(peer, link) => open(peer, {...link, from:'/' + detail.visit_id + '?camera=' + detail.camera})}/>
 				{/if}
 			</article>

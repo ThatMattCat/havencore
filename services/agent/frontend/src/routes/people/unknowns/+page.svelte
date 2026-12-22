@@ -102,9 +102,9 @@
 	// Only retry reads. A lost reply can follow a committed change.
 	async function rescan(action = 'latest') {
 		if (action === 'preview' && resumable &&
-			!confirm('Start a new preview? This replaces the saved rescan. Completed changes will stay in Activity.')) return;
+			!confirm('Start a new preview? This replaces the saved rescan. Completed changes will stay in Face events.')) return;
 		if (action === 'apply' &&
-			!confirm('Confirm the previewed matches that still agree? This updates Activity without adding reference photos.')) return;
+			!confirm('Confirm the previewed matches that still agree? This updates Face events without adding reference photos.')) return;
 		const request = ++revision;
 		clearTimeout(rescanTimer);
 		rescanPending = action !== 'poll';
@@ -206,11 +206,11 @@
 	<header class="page-header">
 		<div>
 			<h1 class="page-title">Needs review</h1>
-			<p class="page-subtitle">Label a face or ignore the event. Add a reference separately from Activity.</p>
+			<p class="page-subtitle">Face service events only. Review visit crops in Camera visits. Add reference photos separately in Face events.</p>
 		</div>
 		<nav class="sub-nav" aria-label="People">
 			<a href="/people">Known</a>
-			<a href="/people/detections">Activity</a>
+			<a href="/people/detections">Face events</a>
 			<a href="/people/unknowns" class="active" aria-current="page">Needs review</a>
 		</nav>
 	</header>
@@ -317,7 +317,7 @@
 	{:else if !error || events.length}
 		<p class="summary" role="status">Faces shown · {queue.length}</p>
 		{#if legacy}
-			<p class="muted">Some events lack review information and appear only in Activity.</p>
+			<p class="muted">Some events lack review information and appear only in Face events.</p>
 		{/if}
 		{#if Object.keys(failed).length}
 			<p class="muted">Photo unavailable. Refresh to check again.</p>

@@ -124,6 +124,15 @@ inputs and quiet hours in examples. Preserve this in CAM-14i and identify
 recorded decisions separately. Generated RTSP and fake recipients only.
 No deployment, installation or physical trial.
 
+CAM-14i, 2026-12-22 UTC. Both clients explain [shadow pause scope,
+input samples and coverage gaps](services/camera/owner-review.md#camera-controls-and-visit-decisions).
+Keep **Camera visits** and **Face events** separate. Visit review
+requires a current offer. The visit API has no alert decision field.
+Only the personal phone can match a current inbox outcome by camera
+and visit. An example or missing item proves nothing about delivery.
+No new routes, grants, activation or deployment. Keep individual
+control reflow and focus checks in CAM-14i2.
+
 ### Completed camera development
 
 [HavenCore cameras](camera-plan.md) through CAM-12d, 2026-12-22.

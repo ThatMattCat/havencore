@@ -6,7 +6,7 @@
 	const states = {
 		running: 'Receiving frames', waiting: 'Waiting for video', stalled: 'Stream stalled',
 		idle: 'Between bursts', sensor_only: 'Sensors only', ended: 'Stream ended',
-		paused: 'Camera paused', stopped: 'Service stopped', missing: 'No report available', stale: 'Report expired'
+		paused: 'Camera worker paused', stopped: 'Service stopped', missing: 'No report available', stale: 'Report expired'
 	};
 	const causes = {
 		worker_lost: 'Coral worker disconnected', worker_unavailable: 'Coral worker unavailable',
@@ -77,8 +77,13 @@
 				report = data;
 				timer = setTimeout(() => expired = true, end - now);
 			}
-		} catch {
-			if (!signal.aborted) message = 'Camera health unavailable. Check the service connection and refresh.';
+		} catch (error) {
+			if (signal.aborted) return;
+			if ([401,403].includes(error.status)) {
+				cameras = [];
+				camera = '';
+				message = 'Camera health access denied. Check dashboard access and refresh.';
+			} else message = 'Camera health unavailable. Check the service connection and refresh.';
 		} finally {
 			if (!signal.aborted) busy = false;
 		}
@@ -123,13 +128,21 @@
 	{@const fallback = report.backend === 'cpu' && s?.preferred === 'coral_usb'}
 	{#if report.status === 'stalled'}<p class="warning">Check the video source. Activity may be missing during this gap.</p>{/if}
 	{#if report.status === 'idle'}<p>The camera sends short bursts. Gaps between bursts are expected.</p>{/if}
+	{#if report.status !== 'sensor_only'}
+		<p class:warning={fallback || report.backend === 'sensor_only'}>
+			{fallback ? 'CPU fallback · Reduced rate' : backends[report.backend] ?? unavailable}
+			{#if causes[report.reason]} · {causes[report.reason]}{/if}
+		</p>
+		<p>Last scan · {stamp(report.last_scan)}<br/>Last sample · {stamp(report.last_sample)}</p>
+		{#if s?.gaps > 0}<p class="warning">Scan gaps since restart · {measure(s.gaps)}. Activity may be missing.</p>{/if}
+	{/if}
+	{#if report.sensor_offline > 0}<p class="warning">Sensors offline · {measure(report.sensor_offline)}</p>{/if}
 	{#if report.started_at}<p>Worker started {stamp(report.started_at)}. Counts reset when it restarts.</p>{/if}
 	<div class="grid">
 		{#if report.status !== 'sensor_only'}
 			<section>
 				<h3><Cctv size={19}/> Stream quality</h3>
 				<dl>
-					{@render metric('Last sample', stamp(report.last_sample))}
 					{#if s}
 						{@render metric('Input lag', measure(s.lag_ms, ' ms'))}
 						{@render metric('Sampling limit', measure(s.target_fps, ' fps'))}
@@ -143,12 +156,7 @@
 			</section>
 			<section>
 				<h3><Cpu size={19}/> Detector and load</h3>
-				<p class:warning={fallback || report.backend === 'sensor_only'}>
-					{fallback ? 'CPU fallback · Reduced rate' : backends[report.backend] ?? unavailable}
-					{#if causes[report.reason]} · {causes[report.reason]}{/if}
-				</p>
 				<dl>
-					{@render metric('Last scan', stamp(report.last_scan))}
 					{#if s}
 						{@render metric('Scans', measure(s.scans))}
 						{@render metric('Mean scan time', measure(s.mean_scan_ms, ' ms'))}

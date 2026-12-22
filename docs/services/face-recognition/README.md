@@ -154,7 +154,7 @@ If no usable subject remains, the middle frame provides context for
 [scene analysis](../agent/autonomy/cameras.md). Its row has no name,
 similarity or demographic estimates and records zero quality. When
 subject selection succeeded but the gallery search was inconclusive,
-the best view and any valid similarity remain available in Activity.
+the best view and any valid similarity remain available in Face events.
 
 ### Matching one subject
 
@@ -178,7 +178,7 @@ the winner must also lead the next person by at least
 rollout.
 
 All views must agree. A mix of names or a match and a miss records
-`conflicting_views`. Ambiguity stays in Activity, uses the existing
+`conflicting_views`. Ambiguity stays in Face events, uses the existing
 `no_face` topic and never trains or enters Needs review. When all views
 identify the same person, the weakest winning similarity controls
 automatic learning. When all miss, history keeps the highest available
@@ -363,7 +363,7 @@ writing one non-primary `guided` reference. Protect it like other
 approved references. If confirmation fails, refresh before deciding
 whether to start over. A suggestion instead uses the existing snapshot
 and the v2 review transaction. Skip removes only the proposal. Use
-Activity to correct a wrong name or undo a saved suggestion.
+Face events to correct a wrong name or undo a saved suggestion.
 
 ### Saved subject and gallery rebuild
 
@@ -544,7 +544,7 @@ All paths below are served on port 6006 directly. The [agent proxy](../../api-re
 | `GET` | `/api/detections/{id}/snapshot` | Streams the snapshot JPEG |
 | `GET`, `POST` | `/api/detections/{id}/review/v2` | [Preview, label, correct, dismiss, add reference or undo](#versioned-detection-review). |
 | `POST` | `/api/detections/{id}/confirm` | Supply exactly one of `{person_id}` or `{name}` (get or create). A lost or ambiguous subject returns 409. Check `embedding_contributed` separately from label success. |
-| `POST` | `/api/detections/{id}/reject` | Marks `review_state='rejected'` so it leaves Needs review and remains in Activity |
+| `POST` | `/api/detections/{id}/reject` | Marks `review_state='rejected'` so it leaves Needs review and remains in Face events |
 | `GET` | `/api/detections/groups/v1` | [Grouped open reviews](#grouped-reviews) with up to 100 best views |
 | `GET`, `POST` | `/api/detections/{id}/related/v1` | Preview suggestions, review selected appearances or undo |
 | `POST` | `/api/detections/cleanup/v1`, `/api/detections/cleanup/v1/apply` | Preview ignored or all unlinked events. Only the dashboard can confirm deletion. |
@@ -737,22 +737,22 @@ Check the [camera profile](#camera-quality-profiles), `automatic_learning` and t
 
 ### Managing the review queue
 
-Under **People → Activity** (`/people/detections`), the counts cover the
+Under **People → Face events** (`/people/detections`), the counts cover the
 events shown after filtering and the subset eligible for review. No-face
 events, uncertain identities, unavailable profiles and ignored events
 remain in history. **Needs review** (`/people/unknowns`) requests up to
-100 [unresolved subjects](#grouped-reviews) independently of the Activity filters. Older responses
+100 [unresolved subjects](#grouped-reviews) independently of the Face events filters. Older responses
 without eligibility flags still support browsing.
 
 Choose **Review face** to see the [selected crop](#versioned-detection-review)
-before labeling or ignoring an unmatched face. In Activity, review a
+before labeling or ignoring an unmatched face. In Face events, review a
 named event to correct a wrong match or remove its name. These changes
 can withdraw an existing reference and affect related matches. Learning
 requires a separate **Add reference photo** confirmation on a named
 event. The option appears only when the service allows it. Use **Undo
 last review** to inspect and restore the prior state. For ignored events
 or unavailable photos, **Check for undo** asks whether that is possible.
-After a conflict or missing reply, refresh Activity before acting again.
+After a conflict or missing reply, refresh Face events before acting again.
 Neither client automatically repeats a write.
 
 **Rescan faces** starts a preview of open reviews across all cameras,
@@ -764,7 +764,7 @@ still agree, and skips changed or closed reviews. It adds no references.
 Neither action publishes historical events or alerts.
 
 **Cancel rescan** stops before the next decision. An in-flight transaction
-can finish. Confirmed matches remain in Activity. Return to Needs review
+can finish. Confirmed matches remain in Face events. Return to Needs review
 to check the latest job, including after a lost response. Resume keeps
 the original job ID, mode, position and totals. A restart leaves unfinished
 work stopped until explicitly resumed. **Starting a new scan replaces
@@ -839,7 +839,7 @@ still work per detection. No visit evidence enters the household gallery.
   and any phone grant. All selected rows commit together. Verify the
   ordered v2 receipt array. Undo uses the same ticket, new request IDs,
   saved revisions and each `undo_request_id`. After expiry or a lost
-  response inspect Activity for individual undo. Never retry automatically.
+  response inspect Face events for individual undo. Never retry automatically.
 - `POST /api/detections/cleanup/v1` takes `scope` of `rejected` or
   `all_unknowns` plus optional exact `camera` (omit for all). Count
   unlinked `events`, including those outside the queue, `ignored`,

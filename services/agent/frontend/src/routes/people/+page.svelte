@@ -90,7 +90,7 @@
 		</div>
 		<nav class="sub-nav" aria-label="People">
 			<a href="/people" class="active" aria-current="page">Known</a>
-			<a href="/people/detections">Activity</a>
+			<a href="/people/detections">Face events</a>
 			<a href="/people/unknowns">Needs review</a>
 		</nav>
 	</header>

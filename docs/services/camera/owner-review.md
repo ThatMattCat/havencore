@@ -15,6 +15,9 @@ The [production audit](readiness.md#clients-and-controls) describes what
 the worker can actually supply. No deployment, installation, household
 input, device access or notification was involved.
 
+The [CAM-14i follow-up](#camera-controls-and-visit-decisions) supersedes
+the labels and behavior below. The original captures describe CAM-13b.
+
 ## What the owner sees
 
 The checks follow the goals for [setup](../../camera-plan.md#camera-setup),
@@ -88,7 +91,7 @@ establish review eligibility.
 choose **Review face** for a full crop in a closed visit. Check the current
 name, select a profile and save, or confirm dismissal. Both clients
 reload that visit. Camera activity and Needs review keep their own events.
-CAM-14i still covers navigation and explanations for unavailable reviews.
+See the [updated review guidance](#camera-controls-and-visit-decisions) for missing offers.
 
 ### Diagnose coverage
 
@@ -167,6 +170,40 @@ tests and documentation only.
    from one fresh frame. Retain visible navigation cues at large text.
    Baselines, masked examples and physical alignment remain future work.
 
+## Camera controls and visit decisions
+
+CAM-14i · 2026-12-22 UTC. Both clients use the existing contracts. The
+[owner guide](../../companion-pairing.md#visit-history-and-evidence-cam-08a)
+and [phone guide](../../../../havencore-companion-app/docs/mobile-design.md#camera-visits)
+describe the current screens.
+
+| Where to look | What the result means |
+|---|---|
+| **Camera setup** | The revision applies to shadow processing. The dashboard adds worker status. The phone shows the configured setting. Check health separately. Local files, private RTSP streams and mirrored face service bursts have distinct labels. Home Assistant main and sub labels report availability only. A sample identifies the requested role, the input after any swap and dimensions. |
+| **Pause shadow processing** | On the dashboard the scope stays visible in Rules. The phone asks for confirmation. Check the new revision and disabled setting on readback. Face capture, displays and existing routines continue independently. Those routines can still send alerts. Pilot controls remain separate. |
+| **Camera visits** | Check the latest gap and last visible observation before the media. A lull can close a visit independently of quiet hours. The dashboard has no alert decision. On a phone, only a current inbox item for this camera and visit can show an outcome. A digest points to the last included visit. A posting receipt establishes only what the phone reported. |
+| **Visit evidence** | An unmatched score or thumbnail cannot open a review. Look for **Review face** on a current full crop. The sequence can explain poor views, an identified sighting on the same track, missing media or no offer. An absent crop has no definitive expiry reason. After a confirmed label or dismissal the same visit reloads. A visit label adds no reference. |
+| **Face events** and **Needs review** | These use the face service. On the phone the **Faces** and **Review** tabs retain visible names at large text. Reference consent remains a separate choice in Face events. |
+| **Camera health** | A worker receiving frames can have scan gaps, reduced-rate CPU fallback or offline sensors. Read the last scan and sample separately. Missing and stale responses provide no current readings. Counters follow the summary. |
+| **Camera rules** | The expanded example and save area show the effective result. Check the rule and reason for History, including missing inputs or quiet hours. Comparing uses synthetic activity. Saving a policy, consenting on a phone and enabling server delivery are separate. |
+
+The intercepted dashboard build passed 52 tests. The 63 captures include
+`shadow-scope` and `visit-summary`. Main content had no horizontal overflow
+at 1366 or 320 CSS pixels, including doubled root text at 320. One
+early run kept the Rules toggle selected after losing setup access.
+The editor now clears that state. The tests also check failed pause
+readback, offline and denied access, empty lists, a missing input
+report, unsupported dwell and expiry while a crop is open.
+
+The four [Android test classes](../../../../havencore-companion-app/docs/companion-roadmap.md#implementation-handoff)
+cover the same owner flows with synthetic HTTPS responses, including a
+later match, withdrawn access and an unavailable crop. The narrow health
+render shows CPU fallback and scan gaps above the counters. The visit
+sheet shows the interruption before the still or clip controls. The
+[remaining control checks](../../next-steps.md#next-steps)
+belong to CAM-14i2. No live inputs, rollout, installation, hardware trial
+or real notifications.
+
 ## Repeat the review
 
 From the server checkout, with the frontend dependencies and Playwright
@@ -182,7 +219,7 @@ CAMERA_RENDER_DIR="$shots" npm test
 printf '%s\n' "$shots"
 ```
 
-Build and 46 tests passed. Compare each `NAME-1366-100.png` with
+Compare each `NAME-1366-100.png` with
 `NAME-320-100.png` and `NAME-320-200.png` at 844 px height. The last
 number sets root font size in percent. This isolates root text reflow.
 Check single controls at native size. Enter opened setup, discovery,
@@ -202,8 +239,8 @@ run the [phone tests](../../../../havencore-companion-app/docs/mobile-design.md#
 python3 scripts/check-mobile-coverage.py
 ```
 
-Debug assembly and lint passed with 11 existing warnings. All 111 tests
-in those four classes passed. Coverage checked 20 pages and 179 distinct
+Debug assembly and lint passed with 11 existing warnings. All 128 tests
+in those four classes passed. Coverage checked 20 pages and 181 distinct
 route references. Compare `narrow-*.png` (320 × 680 dp, dark, 150% text)
 and `wide-*.png` (800 × 1024 dp, light, default text) in
 `app/build/reports/{camera-setup,visits,hc16,camera-rules}/`.
@@ -214,10 +251,9 @@ pause and labeling, tested a file and expanded Away. Right moved the
 selected point from 0.20 to 0.21, Tab focused point two and the preview
 contained the edit. The phone tests use semantics for other actions.
 
-The [full Android suite](../../../../havencore-companion-app/docs/companion-roadmap.md#implementation-handoff)
-had intermittent failures. The last run passed 457 of 459. The visit
-revocation timeout and wall mode assertion passed on separate reruns.
-Recheck them in CAM-15a.
+See the [full Android suite results](../../../../havencore-companion-app/docs/companion-roadmap.md#implementation-handoff)
+for intermittent failures. Recheck speaker selection, wall mode and
+visit revocation in CAM-15a.
 
 This sampled keyboard paths and visual states. Full keyboard traversal,
 browser zoom, screen readers, TalkBack, dynamic system insets, a real

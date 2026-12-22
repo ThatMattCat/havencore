@@ -624,7 +624,7 @@ test('new profile and ignore target only the selected open review', async t => {
 	await button(page,'Ignore event').click();
 	await button(page,'Ignore event').click();
 	await page.getByText('No faces to review.').waitFor();
-	await page.getByText('Ignored. The event stays in Activity.').waitFor();
+	await page.getByText('Ignored. The event stays in Face events.').waitFor();
 	checkWrite(state.writes[0], {action:'label',name:'River'});
 	checkWrite(state.writes[1], {action:'dismiss'}, 'second');
 });
@@ -698,8 +698,8 @@ test('lost rescan reply recovers with a read and polling stops on exit', async t
 	await page.getByRole('button', {name:'Rescan faces'}).click();
 	await page.getByRole('button', {name:'Check rescan status'}).click();
 	await page.getByText('1 of 2 checked').waitFor();
-	await page.locator('main nav').getByText('Activity').click();
-	await page.getByRole('heading', {name:'Camera activity'}).waitFor();
+	await page.locator('main nav').getByText('Face events').click();
+	await page.getByRole('heading', {name:'Face events'}).waitFor();
 	await page.waitForTimeout(1650);
 	assert.equal(writes, 1);
 	assert.equal(reads, 2);
@@ -846,6 +846,7 @@ test('visit reviews require a displayed crop, bind the action and reject stale r
 		await first.click();
 		await page.getByAltText(/Thumbnail/).waitFor();
 		assert.equal(await button('Dismiss face').count(),0);
+		assert.equal(await page.locator('option').filter({hasText:/Review face/}).count(),1);
 		await page.getByLabel('Still image').selectOption(id);
 		await button('Dismiss face').waitFor();
 	}
@@ -910,7 +911,12 @@ test('keyboard sequence, silent clip, alternative crop, expiry, background clear
 	await list.first().waitFor();
 	assert.deepEqual((await list.allTextContents()).map(s => /Person 1|Knock 1|Coverage gap/.exec(s)?.[0]),
 		['Person 1','Knock 1','Coverage gap','Person 1']);
-	await page.getByText(/Duration unknown/).waitFor();
+	await list.getByText(/Duration unknown/).waitFor();
+	await page.getByText(/Coverage interrupted · .*Duration unknown/).waitFor();
+	await cameraRender(page, 'visit-summary', page.getByText(/Coverage interrupted ·/));
+	await page.getByText(/Last observation ·/).waitFor();
+	await page.getByText('Recorded alert decision unavailable. Delivery unknown.').waitFor();
+	await page.getByText(/Closed · No further activity/).waitFor();
 	await page.getByText(/Crossing · gate/).waitFor();
 	await page.getByRole('link',{name:'Robin'}).waitFor();
 	await page.locator('article img').waitFor();
@@ -1076,6 +1082,7 @@ async function setupPage(t, width=1366, adapter='fixture') {
 		assert.ok(!request.headers().authorization);
 		const body=request.postDataJSON();
 		if (body) state.writes.push(body);
+		if (state.ignorePause && body?.action==='pause') return route.fulfill({json:{schema_version:1,revision:body.expected+1}});
 		if (state.fail && body?.action==='publish') return state.fail==='lost' ? route.abort() :
 			route.fulfill({status:state.fail,json:{detail:'stale'}});
 		return route.fulfill({json:reply(body)});
@@ -1097,7 +1104,7 @@ test('setup tests private RTSP roles independently of HA availability',async t=>
 	assert.equal(state.writes.at(-1).draft.reverse_streams,false);
 	await page.getByLabel('Swap sub and main streams').check();
 	await page.getByRole('button',{name:'Test main stream'}).click();
-	await page.getByText(/1920 × 1080/).waitFor();
+	await page.getByText('main role · Private RTSP stream (sub input) · 1920 × 1080').waitFor();
 	assert.equal(await page.getByText(/640 × 360/).count(),0);
 	const body=state.writes.at(-1);
 	assert.equal(body.role,'main');
@@ -1115,6 +1122,7 @@ test('setup previews inheritance, stream roles, sound and quotas before a named 
 	await page.getByText(/camera.sample_main/).waitFor();
 	await page.getByRole('button',{name:'Test sub file'}).press('Enter');
 	await page.getByText(/640 × 360/).waitFor();
+	await page.getByText('sub role · Local video file (sub input) · 640 × 360').waitFor();
 	await cameraRender(page, 'sources', page.getByText(/640 × 360/));
 	await page.getByLabel(/^small ·/).selectOption('main');
 	await page.getByLabel(/^Starting profile/).selectOption('driveway');
@@ -1154,8 +1162,8 @@ test('setup previews inheritance, stream roles, sound and quotas before a named 
 	await page.getByText('Confirm restore').click();
 	await page.getByText(/Saved entry at revision 4/).waitFor();
 	assert.equal(state.writes.at(-1).restore,2);
-	await page.getByText('Pause this camera').click();
-	await page.getByText(/Paused entry at revision 5/).waitFor();
+	await page.getByText('Pause shadow processing').click();
+	await page.getByText(/Paused shadow processing for entry at revision 5.*routines continue/).waitFor();
 	assert.deepEqual(state.writes.at(-1),{schema_version:1,expected:4,camera:'entry',action:'pause'});
 	await page.getByText('Preview changes',{exact:true}).click();
 	await page.getByText('Confirm and start').click();
@@ -1454,7 +1462,7 @@ test('rule review binds explicit recipients and clears stale drafts on conflict 
 	};
 	const result = {effective:'history',outcome:'history',household:{local:'23:00',mode:'away',presence:'away',source:'presence'},
 		facts:{label:'person',count:1,identity:'unresolved',contact:'missing',spatial:[]},checks:[]};
-	let last, fail, saves = 0;
+	let last, fail, unchecked = false, saves = 0;
 	await page.route(origin+'/api/camera-rules**', route => {
 		const request = route.request(), headers = request.headers();
 		assert.equal(headers['x-havencore-dashboard'],'camera-rules');
@@ -1464,7 +1472,7 @@ test('rule review binds explicit recipients and clears stale drafts on conflict 
 		if (body.action === 'preview') {
 			last = body;
 			const blocked = body.settings.rules[0].id === 'yard';
-			return route.fulfill({json:{...data,review:'fixture',unsupported:blocked ? {yard:'dwell'} : {},cases:[
+			return route.fulfill({json:{...data,review:'fixture',unsupported:unchecked ? null : blocked ? {yard:'dwell'} : {},cases:[
 				{case:'away',before:result,after:{...result,quiet:!blocked,facts_blocked:blocked,outcome:'priority',rule_id:body.settings.rules[0].id}}
 			]}});
 		}
@@ -1498,6 +1506,8 @@ test('rule review binds explicit recipients and clears stale drafts on conflict 
 	await page.keyboard.press('Enter');
 	await page.getByText('Proposed · person_1 · History (Priority held by quiet hours)').waitFor();
 	await page.getByText('Example only · History (Priority held by quiet hours) · No alert sent').waitFor();
+	await page.getByText('Away · person_1 · History (Priority held by quiet hours)', {exact:true}).waitFor();
+	await page.getByText(/Saving the policy, phone consent and server activation/).waitFor();
 	await cameraRender(page, 'rules', away);
 	await cameraRender(page, 'recipients', page.getByText('Selected access'));
 	for (const width of [320,390,768,1366]) {
@@ -1512,7 +1522,16 @@ test('rule review binds explicit recipients and clears stale drafts on conflict 
 	assert.match(await away.innerText(), /History \(camera inputs unverified\)/);
 	await cameraRender(page, "unsupported", page.getByText(/yard · Unsupported condition/));
 	await button('Confirm and save rules');
-	await page.getByText(/Saved and verified/).waitFor();
+	await page.getByText(/Policy saved with unverified inputs/).waitFor();
+	unchecked = true;
+	await button('Compare dry run');
+	await page.getByText(/Camera inputs could not be verified/).waitFor();
+	await page.getByText(/Review and save again with verified inputs/).waitFor();
+	unchecked = false;
+	await page.getByLabel('Rule ID').fill('supported');
+	await button('Compare dry run');
+	await button('Confirm and save rules');
+	await page.getByText(/Policy revision saved. Phone consent and server activation are separate/).waitFor();
 	for (fail of ['conflict','lost']) {
 		await button('Compare dry run');
 		await button('Confirm and save rules');
@@ -1521,7 +1540,7 @@ test('rule review binds explicit recipients and clears stale drafts on conflict 
 		await button('Reload rules');
 		await page.getByLabel('Rule ID').waitFor();
 	}
-	assert.equal(saves,3);
+	assert.equal(saves,4);
 });
 
 test('wildlife recap keeps the source visits, requests frames on demand and clears on hide', async t => {
@@ -1579,6 +1598,8 @@ test('camera health isolates readings, distinguishes missing metrics and expires
 		const camera = searchParams.get('camera');
 		reads.push(camera);
 		if (mode === 'offline') return route.fulfill({status:503,json:{}});
+		if (mode === 'denied') return route.fulfill({status:403});
+		if (mode === 'missing') return route.fulfill({json:{schema_version:1,camera,status:'missing'}});
 		const at = Date.now() - (mode === 'stale' ? 6000 : 50);
 		const data = {schema_version:1, camera, observed_at:new Date(at).toISOString(),
 			expires_at:new Date(at + (mode === 'short' ? 1100 : 5000)).toISOString()};
@@ -1597,6 +1618,10 @@ test('camera health isolates readings, distinguishes missing metrics and expires
 	await button('Health').press('Enter');
 	await page.getByText(/CPU fallback · Reduced rate/).waitFor();
 	await page.getByText('Blurred image').waitFor();
+	await page.getByText(/Scan gaps since restart · 3/).waitFor();
+	await page.getByText('Sensors offline · 1').waitFor();
+	await page.getByText(/Reduced rate · Coral worker disconnected/).waitFor();
+	await page.getByText(/Last scan ·/).waitFor();
 	await cameraRender(page, 'health', page.getByText(/CPU fallback · Reduced rate/));
 	assert.equal(await page.locator('dl div').filter({hasText:'Repeated frames'}).locator('dd').innerText(), '0');
 	for (const width of [1366,768,390,320]) {
@@ -1611,7 +1636,7 @@ test('camera health isolates readings, distinguishes missing metrics and expires
 	assert.equal(await page.locator('p').filter({hasText:long}).innerText(), long);
 	assert.equal(await page.getByText('Blurred image').count(),0);
 	await page.getByRole('combobox',{name:'Camera'}).selectOption('drive');
-	await page.getByText('Camera paused',{exact:true}).waitFor();
+	await page.getByText('Camera worker paused',{exact:true}).waitFor();
 	assert.equal(await page.getByText('Stream quality').count(),0);
 	mode = 'stale';
 	await page.getByRole('combobox',{name:'Camera'}).selectOption('entry');
@@ -1620,13 +1645,20 @@ test('camera health isolates readings, distinguishes missing metrics and expires
 	mode = 'offline';
 	await button('Refresh health').press('Enter');
 	await page.getByText(/Camera health unavailable/).waitFor();
+	mode = 'missing';
+	await button('Refresh health').press('Enter');
+	await page.getByText('No report available').waitFor();
+	mode = 'denied';
+	await button('Refresh health').press('Enter');
+	await page.getByText(/health access denied/).waitFor();
+	assert.equal(await page.getByRole('combobox',{name:'Camera'}).count(),0);
 	mode = 'short';
 	await button('Refresh health').press('Enter');
 	await page.getByText(/Last report · Receiving frames/).waitFor();
 	await page.evaluate(() => window.dispatchEvent(new Event('pagehide')));
 	await page.getByText(/Health hidden/).waitFor();
 	assert.equal(await page.getByText('Blurred image').count(),0);
-	assert.deepEqual(reads,['entry',long,'drive','entry','entry','entry']);
+	assert.deepEqual(reads,['entry',long,'drive','entry','entry','entry','entry','entry']);
 });
 
 test('calibration requires separate reviews and reads back after a lost reply', async t => {
@@ -1718,4 +1750,102 @@ test('calibration requires separate reviews and reads back after a lost reply', 
 	await page.getByText(/Simulation hidden/).waitFor();
 	assert.equal(await button('Confirm simulated change').count(),0);
 	assert.deepEqual(actions,['start','review','read','review','confirm','read','review','confirm','review','confirm','read','review']);
+});
+
+test('setup and rules keep the shadow source and pause scope visible across failures', async t => {
+	const {page, state} = await setupPage(t,320);
+	const button = name => page.getByRole('button',{name,exact:true});
+	await page.getByText('Shadow worker · running · Revision 2').waitFor();
+	state.ignorePause = true;
+	await button('Pause shadow processing').click();
+	await page.getByText(/Could not verify the change/).waitFor();
+	assert.equal(await page.getByText(/Paused shadow processing/).count(),0);
+	assert.equal(state.writes.length,1);
+	state.ignorePause = false;
+	await page.getByRole('combobox',{name:'Camera',exact:true}).selectOption('drive');
+	await page.getByText(/Mirrored face service bursts · cpu/).waitFor();
+	assert.equal(await page.getByRole('button',{name:/Test (sub|main)/}).count(),0);
+	let code = 503;
+	await page.route(origin+'/api/camera-rules**', route => route.fulfill({status:code,json:{}}));
+	await button('Rules and recipients').click();
+	await page.getByText(/Rules unavailable/).waitFor();
+	code = 403;
+	await button('Reload rules').click();
+	await page.getByText(/Rule access denied/).waitFor();
+	await page.getByText(/Pause stops this worker.*can still send alerts/).waitFor();
+	await cameraRender(page, 'shadow-scope', button('Pause shadow processing'));
+	await button('Pause shadow processing').click();
+	await page.getByText(/Paused shadow processing for drive.*Face capture/).waitFor();
+	assert.equal(state.writes.length,2);
+	assert.equal(await button('Pause shadow processing').count(),0);
+	await page.route(origin+'/api/camera-setup',route=>route.fulfill({status:code,
+		json:code===200 ? {schema_version:1,cameras:[],history:[],profiles:[]} : {}}));
+	await button('Refresh').click();
+	await page.getByText(/setup access denied/).waitFor();
+	code = 503;
+	await button('Refresh').click();
+	await page.getByText(/Setup unavailable/).waitFor();
+	code = 200;
+	await button('Refresh').click();
+	await page.getByText(/No eligible local sources/).waitFor();
+	assert.ok(await button('Rules and recipients').isDisabled());
+});
+
+test('visit review explains poor, matched and expired views and clears after denial', async t => {
+	const {page, first, state} = await activity(t,320);
+	const person = entry.observations[0];
+	const unmatched = {...person,face:{outcome:'unmatched',quality:0.98}};
+	const crop = {...entry.evidence[1],review:{revision:0,proof:'a'.repeat(64)}};
+	let row = {...entry,observations:[{...person,face:{outcome:'no_face',reason:'below_quality_floor'}}],evidence:[]};
+	await page.route(origin+'/api/camera-visits/entry?*',route => route.fulfill({json:row}));
+	await first.click();
+	await page.getByText(/No usable face in this view/).waitFor();
+	async function reopen(observations,evidence,expected) {
+		await first.click();
+		row = {...entry,observations,evidence};
+		await first.click();
+		await page.getByText(expected).waitFor();
+		assert.equal(await page.locator('option').filter({hasText:/Review face/}).count(),0);
+	}
+	await reopen([unmatched,{...entry.observations[3],face:person.face}],[],/Another view of this track has a match/);
+	await reopen([unmatched],[{...crop,expires_at:'2001-01-01T00:00:00Z'}],/Crop expired or unavailable/);
+	assert.ok(!state.requests.some(path=>path.includes('/evidence/')));
+	await first.click();
+	row = {...entry,observations:[unmatched],evidence:[crop]};
+	await page.route(origin+'/api/camera-visits/entry/evidence/**', route => route.fulfill({status:403}));
+	await first.click();
+	await page.getByText(/Visit access denied/).waitFor();
+	assert.equal(await page.locator('article').count(),0);
+	assert.equal(state.writes.length,0);
+});
+
+test('empty, offline and denied history never claim an outcome', async t => {
+	const {page, first} = await activity(t);
+	await first.click();
+	await page.getByText(/Recorded alert decision unavailable/).waitFor();
+	let code = 200;
+	await page.route(origin+'/api/camera-visits/access',route=>route.fulfill({status:code,
+		json:{schema_version:1,visit_cameras:[]}}));
+	for (const [status,message] of [[200,/No cameras have visit history/],[503,/Visit history is unavailable/],[403,/Visit access denied/]]) {
+		code = status;
+		await page.getByRole('button',{name:'Refresh',exact:true}).click();
+		await page.getByText(message).waitFor();
+		assert.equal(await page.locator('article').count(),0);
+	}
+});
+
+test('a displayed visit offer expires without a review write', async t => {
+	const {page, first, state} = await activity(t);
+	await page.clock.install();
+	const at = await page.evaluate(() => Date.now());
+	const crop = {...entry.evidence[1],expires_at:new Date(at+60000).toISOString(),review:{revision:0,proof:'a'.repeat(64)}};
+	await page.route(origin+'/api/camera-visits/entry?*', route=>route.fulfill({json:{...entry,evidence:[crop]}}));
+	await first.click();
+	await page.getByRole('button',{name:'Dismiss face'}).waitFor();
+	await page.clock.fastForward(61000);
+	await page.getByText('Evidence expired.').waitFor();
+	await page.getByText(/Crop expired or unavailable/).waitFor();
+	assert.equal(await page.locator('article img').count(),0);
+	assert.equal(await page.getByRole('button',{name:'Dismiss face'}).count(),0);
+	assert.equal(state.writes.length,0);
 });

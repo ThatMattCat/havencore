@@ -1,14 +1,30 @@
 <script>
 	import { AudioLines, CircleAlert, MapPin } from '$lib/icons';
-	import { day, time, groupMembers, label, title, words } from './visits';
+	import { day, time, groupMembers, label, title, words, reviewLabels } from './visits';
 	import Evidence from './Evidence.svelte';
 
-	let {visit, people, reviewFace, rows, canEdit, save, follow} = $props();
+	let {visit, people, accessDenied, reviewFace, rows, canEdit, save, follow} = $props();
 	let members = $derived(groupMembers(visit.observations));
 	let targets = $derived(rows.filter(r => r.visit_id !== visit.visit_id && r.state === 'closed' && r.camera === visit.camera));
 	let memberId = $state('');
 	let targetId = $state('');
 	let target = $derived(targets.find(row => row.visit_id === targetId));
+	let unavailable = $state([]);
+	let now = $state(Date.now());
+	let available = $derived(visit.evidence.filter(item =>
+		Date.parse(item.expires_at) > now && !unavailable.includes(item.evidence_id)));
+	let reviews = $derived(reviewLabels(visit, available));
+	let lastGap = $derived(visit.observations.findLast(o => o.kind === 'gap'));
+	let lastObservation = $derived(visit.observations.findLast(o => o.kind !== 'gap'));
+
+	// Remove even unselected offers as their media expires.
+	$effect(() => {
+		if (!available.length) return;
+		const expiry = Math.min(...available.map(item => Date.parse(item.expires_at)));
+		const timer = setTimeout(() => now = Date.now(), Math.min(expiry - Date.now(), 2147483647));
+		return () => clearTimeout(timer);
+	});
+
 	let dialog;
 	let change = $state(null);
 
@@ -27,9 +43,17 @@
 	}
 </script>
 
+<div class="overview">
+	{#if lastGap}
+		<strong class="warning"><CircleAlert size={16}/> Coverage interrupted · {day(lastGap.observed_at)} · {time(lastGap.observed_at)} · Duration unknown</strong>
+		{#if lastObservation}<p>Last observation · {label(lastObservation.label)} · {day(lastObservation.observed_at)} · {time(lastObservation.observed_at)}</p>{/if}
+	{/if}
+	<p>Recorded alert decision unavailable. Delivery unknown.</p>
+</div>
 <div class="detail">
 	<aside aria-label="Visit evidence and actions">
-		<Evidence {visit} {members} {people} {reviewFace}/>
+		<Evidence {visit} {available} {members} {people} {reviewFace} {accessDenied}
+			onmissing={item => unavailable.push(item.evidence_id)}/>
 		{#if visit.links.length}
 			<h3><MapPin size={17}/> Possible routes</h3>
 			{#each visit.links as link}
@@ -39,7 +63,7 @@
 			{/each}
 		{/if}
 		<h3>Visit details</h3>
-		<p>Revision {visit.revision} · {label(visit.state)}{visit.end_reason ? ' · ' + words(visit.end_reason) : ''}</p>
+		<p>Revision {visit.revision} · {label(visit.state)}{visit.end_reason === 'quiet' ? ' · No further activity' : visit.end_reason ? ' · ' + words(visit.end_reason) : ''}</p>
 		{#if visit.moves?.length}
 			<details>
 				<summary>Grouping history</summary>
@@ -107,6 +131,7 @@
 								{/if}
 								{item.face.reason ? ' · ' + words(item.face.reason) : ''}
 							</p>
+							<p>{reviews.get(item.id)}</p>
 						{/if}
 						{#each item.spatial as fact}
 							<p>{label(fact.kind)} · {fact.zone || fact.line}
@@ -155,7 +180,8 @@
 	li:last-child { border-color:transparent; padding-bottom:0; }
 	li::before { content:''; position:absolute; left:-.38rem; top:.26rem; width:.64rem; height:.64rem; border-radius:50%; background:var(--accent); box-shadow:0 0 0 4px var(--panel); }
 	.gap::before { background:var(--amber); }
-	.gap strong { color:var(--amber); }
+	.overview { padding:clamp(.9rem,2vw,1.65rem); padding-bottom:0; }
+	.warning, .gap strong { color:var(--amber); }
 	dialog { width:min(92%,28rem); padding:1.4rem; }
 	dialog p { margin:.9rem 0; }
 	.actions { justify-content:flex-end; }

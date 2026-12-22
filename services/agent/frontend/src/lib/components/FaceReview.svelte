@@ -25,7 +25,7 @@
 	let target = $derived(person?.name ?? name.trim());
 	let duplicate = $derived(!person && people?.some(p => p.name.toLowerCase() === target.toLowerCase()));
 	let canLabel = $derived(!!person || (selected === 'new' && target && !duplicate && !/[\x00-\x1f\x7f]/.test(target)));
-	const unavailable = 'No verified review is available. Refresh Activity to check the event.';
+	const unavailable = 'No verified review is available. Refresh Face events to check the event.';
 
 	onMount(() => {
 		const controller = new AbortController();
@@ -75,7 +75,7 @@
 			const message = {
 				label: 'Label saved for ' + target + '. No reference photo was added.',
 				correct: 'Name corrected to ' + target + '. No reference photo was added.',
-				dismiss: 'Ignored. The event stays in Activity.',
+				dismiss: 'Ignored. The event stays in Face events.',
 				add_reference: 'Reference photo added for ' + preview.person_name + '.',
 				undo: 'Review undone. No reference photo was added.'
 			}[action];
@@ -84,7 +84,7 @@
 			if (!active) return;
 			onresult('', /^(409|410):/.test(e.message)
 				? 'The event or photo changed, or a reference is protected. Refresh before choosing again.'
-				: 'Could not verify the review. Refresh and check Activity before trying again.');
+				: 'Could not verify the review. Refresh and check Face events before trying again.');
 		}
 	}
 
@@ -130,7 +130,7 @@
 				{:else if action === 'add_reference'}
 					<p>Use this face to recognize <b>{preview.person_name}</b> in future photos?</p>
 				{:else if action === 'dismiss'}
-					<p>Clear any name and keep this event in Activity as ignored?</p>
+					<p>Clear any name and keep this event in Face events as ignored?</p>
 				{:else}
 					<p>{person ? 'Label this face as' : 'Create a profile and label this face as'} <b>{target}</b>
 						{person ? ' · ID ' + person.id.slice(0, 8) : ''}? No reference photo will be added.</p>

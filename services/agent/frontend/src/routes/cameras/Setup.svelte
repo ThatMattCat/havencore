@@ -33,6 +33,13 @@
 		return key === 'max_bytes' ? amounts(value) : title(String(value));
 	};
 	const roles = ['sub','main'];
+	const sources = {
+		fixture:'Local video file', rtsp:'Private RTSP stream', legacy:'Mirrored face service bursts',
+		ha:'Home Assistant sensors · No video', microphone:'Microphone input · No video'
+	};
+	const continues = 'Face capture, displays and existing routines continue. Those routines can still send alerts.';
+	const worker = item => !item.effective ? 'unconfigured' : !item.effective.enabled ? 'paused'
+		: item.health?.status ?? 'enabled · status unavailable';
 	const labels = {
 		enabled:'Shadow processing', profile:'Profile', inputs:'HA inputs', reverse_streams:'Swap stream roles',
 		listen:'Sound analysis', sounds:'Sound classes', max_bytes:'Disk allowance',
@@ -42,6 +49,7 @@
 
 	function clear() {
 		active?.abort();
+		rules = false;
 		catalog = draft = preview = restore = replay = null;
 		name = selected = error = note = busy = '';
 		tests = {};
@@ -59,6 +67,7 @@
 
 	function select(id) {
 		selected = id;
+		if (!id) rules = false;
 		const camera = catalog.cameras.find(c => c.id === id);
 		draft = camera && $state.snapshot(camera.draft);
 		replay = {axis:'x',offset:.5,reverse:false};
@@ -88,6 +97,7 @@
 					schema_version:1, expected:catalog.revision, camera:current, action, ...parts
 				})
 			});
+			if ([401,403].includes(response.status)) throw new Error('denied');
 			const result = await response.json();
 			if (signal.aborted) return;
 			if (response.status === 422 || response.status === 413) {
@@ -105,7 +115,9 @@
 				select(result.cameras.some(c => c.id === current) ? current : result.cameras[0]?.id);
 			} else if (action === 'test') {
 				if (result.role !== parts.role || ![result.width, result.height].every(n => Number.isInteger(n) && n > 0)) throw new Error();
-				tests[parts.role] = result.width + ' × ' + result.height;
+				const input = parts.draft.reverse_streams ? (parts.role === 'main' ? 'sub' : 'main') : parts.role;
+				tests[parts.role] = parts.role + ' role · ' + sources[row.adapter] + ' (' + input + ' input) · ' +
+					result.width + ' × ' + result.height;
 			} else if (action === 'preview') {
 				preview = result;
 				await tick();
@@ -114,12 +126,20 @@
 				preview = catalog = draft = null;
 				busy = '';
 				await refresh();
-				if (catalog) note = (action === 'pause' ? 'Paused ' : 'Saved ') + current + ' at revision ' + result.revision + '.';
+				if (!catalog) return;
+				if (catalog.revision !== result.revision || row?.id !== current ||
+					(action === 'pause' && row.effective?.enabled !== false)) {
+					error = 'Could not verify the change. Refresh before trying again.';
+				} else {
+					note = action === 'pause' ? 'Paused shadow processing for ' + current + ' at revision ' + result.revision + '. ' + continues
+						: 'Saved ' + current + ' at revision ' + result.revision + '.';
+				}
 			}
 		} catch (failure) {
 			if (signal.aborted) return;
 			clear();
 			error = failure.message === '409' ? 'Settings changed. Refresh and review the latest revision.'
+				: failure.message === 'denied' ? 'Camera setup access denied. Check dashboard access and refresh.'
 				: write ? 'Could not verify the change. Refresh before trying again.'
 				: 'Setup unavailable. Check the local camera service and its setup credential.';
 		} finally {
@@ -147,7 +167,7 @@
 	<div class="bar">
 		<div>
 			<h2>Camera setup</h2>
-			<p>Shadow mode · Recording and delivery stay off. Physical camera settings are read-only.</p>
+			<p>Setup controls shadow processing only. Physical camera settings and pilot controls are separate.</p>
 		</div>
 		<button disabled={!!busy} onclick={refresh}><RefreshCw size={16} /> Refresh</button>
 	</div>
@@ -157,24 +177,31 @@
 	{#if catalog}
 		<div class="bar">
 			<label>Camera
-				<select disabled={!!busy} value={selected} onchange={e => select(e.currentTarget.value)}>
+				<select disabled={!!busy || !row} value={selected} onchange={e => select(e.currentTarget.value)}>
 					{#each catalog.cameras as item}
-						<option value={item.id}>{item.id} · {item.health?.status ?? (item.effective ? 'paused' : 'new')}</option>
+						<option value={item.id}>{item.id} · {worker(item)}</option>
 					{/each}
 				</select>
 			</label>
-			<button disabled={!!busy} aria-pressed={rules} onclick={() => rules = !rules}>
+			<button disabled={!!busy || !row} aria-pressed={rules} onclick={() => rules = !rules}>
 				{rules ? 'Back to setup' : 'Rules and recipients'}
 			</button>
-			<p>Revision {catalog.revision} · {catalog.backend} · Disk {catalog.storage}</p>
-			{#if row?.effective?.enabled}
-				<button class="pause" disabled={!!busy} onclick={() => send('pause')}>Pause this camera</button>
-			{/if}
 		</div>
+		{#if row}
+			<div class="bar">
+				<div>
+					<strong>Shadow worker · {worker(row)} · Revision {catalog.revision}</strong>
+					<p>{sources[row.adapter] ?? 'Source unavailable'} · {catalog.backend} · Disk {catalog.storage}</p>
+					<p>{row.effective?.enabled ? 'Pause stops this worker and clears its buffers. ' : ''}{continues}</p>
+				</div>
+				{#if row.effective?.enabled}
+					<button class="pause" disabled={!!busy} onclick={() => send('pause')}>Pause shadow processing</button>
+				{/if}
+			</div>
+		{/if}
 		{#if row && rules}
 			{#key row}<Rules camera={row.id} geometry={row.draft.geometry} />{/key}
 		{:else if row && draft && profile}
-			<p>Pause stops this shadow worker and clears its buffers. Other cameras and the original HA or face service keep running.</p>
 			<details>
 				<summary>Home Assistant discovery · {catalog.devices?.length ?? 'offline'} </summary>
 				<p>Grouped by device. Only approved bindings appear in the editor. Camera entities report availability only.</p>
@@ -193,7 +220,7 @@
 					<div class="grid">
 						<label>Operation
 							<select bind:value={mode}>
-								<option value="edit">{row.health ? 'Edit setup' : row.effective ? 'Resume with reviewed settings' : 'Add local source'}</option>
+								<option value="edit">{row.effective?.enabled ? 'Edit setup' : row.effective ? 'Resume with reviewed settings' : 'Add local source'}</option>
 								{#if row.effective && catalog.history.length > 1}<option value="restore">Compare and restore</option>{/if}
 							</select>
 						</label>
@@ -214,17 +241,18 @@
 					{:else}
 						<section>
 							<h3><Cctv size={19} /> Sources</h3>
-							<p>{row.adapter} · {row.masks} {row.masks === 1 ? 'exclusion' : 'exclusions'} · {row.health?.status ?? 'Inactive'}</p>
+							<p>{sources[row.adapter] ?? 'Source unavailable'} · {row.masks} {row.masks === 1 ? 'exclusion' : 'exclusions'}</p>
 							{#if row.adapter === 'fixture' || row.adapter === 'rtsp'}
 								{@const rtsp = row.adapter === 'rtsp'}
 								{#if row.main}
 									<label class="check"><input type="checkbox" bind:checked={draft.reverse_streams} onchange={() => tests = {}} />Swap sub and main {rtsp ? 'streams' : 'files'}</label>
 									<p>Use two views of the same scene. Check alignment and blind spots separately.</p>
 								{/if}
-								<p>{rtsp ? 'A test briefly opens the selected RTSP stream, even while paused.' : 'Tests read the first local sample even when paused.'} Only dimensions are returned.</p>
+								<p>{rtsp ? 'A test briefly opens the selected RTSP stream, even while paused.' : 'Tests read the first local sample even when paused.'} One sample cannot confirm continuous coverage or alignment.</p>
 								<div class="actions">
 									{#each row.main ? roles : ['sub'] as role}
-										<button type="button" onclick={() => send('test', {role, draft})}>Test {role} {rtsp ? 'stream' : 'file'} {tests[role] ?? ''}</button>
+										<button type="button" onclick={() => send('test', {role, draft})}>Test {role} {rtsp ? 'stream' : 'file'}</button>
+										{#if tests[role]}<p role="status">{tests[role]}</p>{/if}
 									{/each}
 								</div>
 							{:else if row.adapter === 'legacy'}
@@ -329,7 +357,7 @@
 			{#if preview}
 				<section class="review">
 					<h3 tabindex="-1" bind:this={reviewHeading}>Review {selected} · {name}</h3>
-					<p>Revision {catalog.revision} → {mode === 'restore' ? 'restore from ' + restore : 'proposed settings'}. {preview.keep_readers ? 'Readers keep running.' : preview.after.enabled ? 'This camera’s shadow worker will start a new session.' : 'This camera will be paused.'}</p>
+					<p>Revision {catalog.revision} → {mode === 'restore' ? 'restore from ' + restore : 'proposed settings'}. {preview.keep_readers ? 'Readers keep running.' : preview.after.enabled ? 'This camera’s shadow worker will start a new session.' : 'Only this shadow worker will pause. Existing face capture and routines can still send alerts.'}</p>
 					{#if row.adapter === 'rtsp' && preview.after.enabled && !preview.keep_readers}
 						<p>Publishing opens the private RTSP preview. Positive pre-roll also opens the main stream for buffering in memory.</p>
 					{/if}
@@ -353,7 +381,7 @@
 					{#if preview.blocked}<p class="error">{preview.blocked}</p>
 					{:else}
 						<button class="primary" disabled={!!busy} onclick={() => send('publish',{...changes(),review:preview.review})}>
-							{mode === 'restore' ? 'Confirm restore' : !row.health ? 'Confirm and start' : 'Confirm and save'}
+							{mode === 'restore' ? 'Confirm restore' : !row.effective?.enabled ? 'Confirm and start' : 'Confirm and save'}
 						</button>
 					{/if}
 				</section>

@@ -3,6 +3,8 @@
 	let {camera, geometry} = $props();
 	let state = $state(null), draft = $state(null), review = $state(null);
 	let busy = $state(false), message = $state(''), error = $state('');
+	let example = $state('');
+	let selectedCase = $derived(review?.cases.find(row => row.case === example) ?? review?.cases[0]);
 	let index = $state(0), at = $state('2030-01-10T23:00');
 	let rule = $derived(draft?.rules[index]);
 	let active, heading = $state(), alert = $state();
@@ -71,6 +73,7 @@
 				headers:{'X-HavenCore-Dashboard':'camera-rules','Content-Type':'application/json'},
 				body:load ? undefined : JSON.stringify(body)
 			});
+			if ([401,403].includes(response.status)) throw new Error('denied');
 			const result = await response.json();
 			if (signal.aborted) return;
 			if (!response.ok || result.camera !== camera || result.schema_version !== 1) throw new Error(String(response.status));
@@ -80,24 +83,29 @@
 				index = 0;
 				review = null;
 			} else if (action === 'preview' && result.revision === body.expected && result.review) {
+				example = '';
 				review = result;
 				await tick();
 				heading?.focus();
 			} else if (action === 'save' && result.revision === body.expected+1) {
+				const supported = review.unsupported && !Object.keys(review.unsupported).length;
 				review = draft = state = null;
 				busy = false;
 				await send('load');
-				if (!signal.aborted && state?.revision === result.revision) message = 'Saved and verified · Server activation is separate.';
+				if (!signal.aborted && state?.revision === result.revision) message = supported
+					? 'Policy revision saved. Phone consent and server activation are separate.'
+					: 'Policy saved with unverified inputs. Review and save again before activation.';
 				else throw new Error();
 			} else throw new Error();
 		} catch(e) {
 			if (signal.aborted) return;
 			review = null;
 			if (e.message === '409') error = 'Revision, permissions or review changed. Reload before editing.';
+			else if (e.message === 'denied') error = 'Rule access denied. Check dashboard access and reload.';
 			else if (action === 'save') error = 'Save unconfirmed. Reload and check the revision before making another change.';
 			else if (e.message === '422') error = 'Check the time zone, distinct times and days, unique rule IDs and required conditions.';
 			else error = 'Rules unavailable. Check the connection and reload.';
-			if (action === 'save' || load || e.message === '409') state = draft = null;
+			if (action === 'save' || load || ['409','denied'].includes(e.message)) state = draft = null;
 			await tick();
 			alert?.focus();
 		} finally {
@@ -138,7 +146,7 @@
 	{#if error}<p role="alert" tabindex="-1" bind:this={alert}>{error}</p>{/if}
 	{#if busy || message}<p role="status">{busy ? 'Checking settings…' : message}</p>{/if}
 	{#if draft}
-		<p>Policy revision {state.revision} · Dry run only. Changes here are independent of setup drafts. No messages will be sent.</p>
+		<p>Policy revision {state.revision} · Dry run only. Examples use configured inputs. Existing routines can still send alerts independently.</p>
 		<form onsubmit={e => {e.preventDefault();send('preview')}} oninput={() => review = null} onchange={() => review = null}>
 			<fieldset disabled={busy}>
 				<section>
@@ -267,7 +275,7 @@
 					{/each}
 				{/if}
 				{#each review.cases as row}
-					<details>
+					<details name="policy-example" ontoggle={e => { if (e.currentTarget.open) example = row.case; }}>
 						<summary>{title(row.case)} · {summary(row.before)} → {summary(row.after)}</summary>
 						<p>Example only · {summary(row.after)} · No alert sent</p>
 						{#each [row.before,row.after] as result,i}
@@ -286,15 +294,13 @@
 					<p>{describe[o.target.kind]} · {o.label} {o.area ?? ''} · {o.target.pairing_id}
 						{o.target.kind === 'phone' && !o.opted_in ? ' · Waiting for opt-in' : ''}</p>
 				{:else}<p>No recipients or phone editors selected.</p>{/each}
+				{#if selectedCase}
+					<p>{title(selectedCase.case)} · {selectedCase.after.rule_id ?? 'Default'} · {summary(selectedCase.after)}</p>
+				{/if}
 				{#if !review.unsupported || Object.keys(review.unsupported).length}
-					<p>Example only · No alert sent. Review and save again with verified inputs before activation.</p>
+					<p>Example only · No alert sent. Review and save again with verified inputs before activation. Phone consent is separate.</p>
 				{:else}
-					{#each review.cases as row}
-						{#if row.after.outcome !== row.after.effective}
-							<p>{title(row.case)} · {summary(row.after)}</p>
-						{/if}
-					{/each}
-					<p>Example only · No alert sent. Phone consent and server activation are separate.</p>
+					<p>Example only · No alert sent. Saving the policy, phone consent and server activation are separate.</p>
 				{/if}
 				<button class="primary" disabled={busy} onclick={() => send('save')}>Confirm and save rules</button>
 			</section>

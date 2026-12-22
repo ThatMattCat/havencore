@@ -23,7 +23,7 @@
 		const controller = new AbortController();
 		const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(25000)]);
 		const timer = setTimeout(() => {
-			if (!saving) onresult('', 'This preview expired. Refresh the queue. Check Activity for saved changes.');
+			if (!saving) onresult('', 'This preview expired. Refresh the queue. Check Face events for saved changes.');
 		}, 120000);
 		async function load() {
 			try {
@@ -58,7 +58,7 @@
 
 	function close(e) {
 		if (saving) e?.preventDefault();
-		else if (saved) onresult('Review saved. You can undo individual changes in Activity.');
+		else if (saved) onresult('Review saved. You can undo individual changes in Face events.');
 		else onclose();
 	}
 
@@ -81,7 +81,7 @@
 				await choose('');
 			}
 		} catch {
-			if (active) onresult('', 'Could not verify the group. Refresh and check Activity before trying again.');
+			if (active) onresult('', 'Could not verify the group. Refresh and check Face events before trying again.');
 		} finally {
 			saving = false;
 		}

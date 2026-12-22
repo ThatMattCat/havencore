@@ -570,8 +570,8 @@ checks saved results against the shared database.
 | `GET`  | `/api/face/detections/{id}/snapshot` | Stream a detection snapshot JPEG |
 | `GET`, `POST` | `/api/face/detections/{id}/review/v2` | [Selected crop, actions and receipts](services/face-recognition/README.md#versioned-detection-review). Label and correction never enroll a face. |
 | `POST` | `/api/face/detections/{id}/confirm` | Legacy confirmation may enroll a reference. Body `{person_id}` or `{name}` (exactly one). Check `embedding_contributed` separately from the saved label. |
-| `POST` | `/api/face/detections/{id}/reject` | Marks `rejected` so it leaves Needs review and remains in Activity |
-| `GET` | `/api/face/detections?grouped=true&unknowns_only=true&limit=100` | [Best available face per unresolved subject](services/face-recognition/README.md#grouped-reviews), independently of Activity filters. |
+| `POST` | `/api/face/detections/{id}/reject` | Marks `rejected` so it leaves Needs review and remains in Face events |
+| `GET` | `/api/face/detections?grouped=true&unknowns_only=true&limit=100` | [Best available face per unresolved subject](services/face-recognition/README.md#grouped-reviews), independently of Face events filters. |
 | `GET`, `POST` | `/api/face/detections/{id}/related/v1` | Short-lived suggestion preview, selected labels or dismissals and undo. |
 | `POST` | `/api/face/detections/cleanup/v1`, `/api/face/detections/cleanup/v1/apply` | Preview by scope and optional exact camera. Only the dashboard can apply the unchanged preview. Replaces unpreviewed bulk deletion. |
 | `POST` | `/api/face/admin/rescan-unknowns/preview` | Start a dry run across all cameras. Returns `job_id`, `status` and `dry_run`. |
@@ -601,7 +601,7 @@ Both dashboard and paired detection history include [capture outcomes](services/
 person and review state can change after capture. The dashboard returns
 409 for closed reviews or an unverifiable subject and 410 for unavailable
 photos, including a changed JPEG. [Ambiguous recognition](services/face-recognition/README.md#matching-one-subject)
-stays in Activity with outcome `uncertain`. Paired reviews
+stays in Face events with outcome `uncertain`. Paired reviews
 require a separate [phone grant](companion-pairing.md#private-images-and-review)
 and report stale evidence as 409 on the legacy route. V2 distinguishes
 unavailable photos with 410. Legacy receipt fields are unchanged.
@@ -910,6 +910,12 @@ visits and available evidence when this integration is enabled.
 | `/{visit_id}?camera={id}` | Summary plus `schema_version`, ordered `observations`, `links` and `evidence`. Empty arrays are valid. Null detail fields are omitted. |
 | `/{visit_id}/evidence/{evidence_id}?camera={id}` | PNG face or thumbnail, or silent MP4 clip. A full GET returns 200. A single `Range: bytes=…` supports closed, open and suffix intervals with 206 and `Content-Range`. Invalid or multiple ranges return 416 after authorization. No validators, so If-Range gets a full response. |
 
+Visit detail has no alert decision field. The personal phone can show
+a current [inbox outcome](#camera-alert-pickup) matching both camera
+and visit ID. Only `posted: true` indicates that the phone reported
+posting a notification. An absent item gives no delivery or suppression
+result.
+
 Summaries contain `camera`, `visit_id`, `started_at`, `last_at` and distinct
 `labels` from visible observations. Times are ISO 8601 with offset. Only
 the dashboard receives `revision`, `state` and `end_reason` values. Phone
@@ -1139,8 +1145,9 @@ has empty arrays and performs no camera read. An `answer` adds `since`,
 
 ### Dashboard Activity
 
-CAM-08b adds these capabilities only to `/api/camera-visits`. The phone
-contract stays read-only. Use the same dashboard header and origin checks
+The dashboard labels this page **Camera visits**. CAM-08b adds these
+capabilities only to `/api/camera-visits`. Grouping edits remain
+dashboard-only. Use the same dashboard header and origin checks
 as for reads. Writes also require a matching `Origin` and a separate
 server credential. The dashboard has no login.
 

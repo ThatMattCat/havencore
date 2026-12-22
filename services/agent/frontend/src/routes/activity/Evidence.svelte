@@ -3,18 +3,20 @@
 	import { Clapperboard } from '$lib/icons';
 	import { request, time } from './visits';
 
-	let {visit, members, people, reviewFace} = $props();
+	let {visit, available, members, people, reviewFace, onmissing, accessDenied} = $props();
 	let selected = $state('');
 	let decoded = $state(false);
 	let target = $state('');
 	let dismissing = $state(false);
 	let url = $state('');
 	let status = $state('');
-	let current = $derived(visit.evidence.find(item => item.evidence_id === selected));
-	let clips = $derived(visit.evidence.filter(item => item.kind === 'clip'));
-	let stills = $derived(visit.evidence.filter(item => item.kind !== 'clip'));
+	let current = $derived(available.find(item => item.evidence_id === selected));
+	let clips = $derived(available.filter(item => item.kind === 'clip'));
+	let stills = $derived(available.filter(item => item.kind !== 'clip'));
 	let active;
-	let expiry;
+	$effect(() => {
+		if (selected && !current) clear('Evidence expired.');
+	});
 
 	function caption(item) {
 		const member = members.get(item.member_id).name;
@@ -25,7 +27,6 @@
 
 	function clear(message = '') {
 		active?.abort();
-		clearTimeout(expiry);
 		if (url) URL.revokeObjectURL(url);
 		url = selected = target = '';
 		decoded = dismissing = false;
@@ -33,6 +34,10 @@
 	}
 
 	async function show(item) {
+		if (!(Date.parse(item.expires_at) > Date.now())) {
+			onmissing(item);
+			return clear('Evidence expired.');
+		}
 		clear('Loading evidence…');
 		active = new AbortController();
 		const signal = active.signal;
@@ -41,13 +46,14 @@
 		try {
 			const blob = await request(path, signal, null, item.kind === 'clip' ? 'video/mp4' : 'image/png');
 			if (signal.aborted) return;
-			const remaining = Date.parse(item.expires_at) - Date.now();
-			if (!(remaining > 0)) throw new Error();
-			expiry = setTimeout(() => clear('Evidence expired.'), Math.min(remaining, 2147483647));
+			if (!(Date.parse(item.expires_at) > Date.now())) throw new Error();
 			url = URL.createObjectURL(blob);
 			status = '';
-		} catch {
-			if (!signal.aborted) clear('Evidence unavailable. Refresh to check current recordings.');
+		} catch (error) {
+			if (signal.aborted) return;
+			if ([401,403].includes(error.status)) return accessDenied();
+			onmissing(item);
+			clear('Evidence unavailable. Refresh to check current recordings.');
 		}
 	}
 
@@ -60,6 +66,13 @@
 </script>
 
 <h3>Evidence</h3>
+{#if stills.some(item => item.review)}
+	<p>Visit review available. Choose Review face under Still image. Labels here never add reference photos.</p>
+{:else if visit.observations.some(item => item.face)}
+	<p>No visit review available. See each sighting in the sequence.</p>
+{:else if visit.labels.includes('person')}
+	<p>No review · No face decision available in this visit.</p>
+{/if}
 {#if stills.length}
 	<label>Still image
 		<select value={current?.kind === 'clip' ? '' : selected} onchange={e => {
@@ -86,7 +99,7 @@
 		{:else}
 			{#key url}
 				<img src={url} alt={caption(current)} onload={() => decoded = true}
-					onerror={() => clear('This image could not be shown.')}/>
+					onerror={() => { if (current) onmissing(current); clear('This image could not be shown.'); }}/>
 			{/key}
 		{/if}
 		<figcaption>{caption(current)}</figcaption>

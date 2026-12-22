@@ -563,10 +563,10 @@ History includes activity with no usable face. Each event adds the capture
 `outcome`, `quality_reason`, `snapshot_available` and `review_eligible`.
 The [face service](services/face-recognition/README.md#detection-outcomes-and-review-eligibility)
 checks the photo, any recorded digest and expiry. A mixed burst or
-ambiguous match stays in Activity as `uncertain`. The `unknowns=true` filter
+ambiguous match stays in Face events as `uncertain`. The `unknowns=true` filter
 selects only eligible events before the page limit. The page's `can_review` reflects the phone grant.
 On a review phone, **Review face** opens a fresh v2 preview for an
-eligible unmatched event or a named match in Activity. Check the selected
+eligible unmatched event or a named match in Face events. Check the selected
 crop and profile before confirming. Saving a label never adds a reference.
 To learn from a named event, reopen it and confirm **Add reference photo**
 when offered. A correction or dismissal can withdraw a linked reference.
@@ -590,7 +590,7 @@ In **Needs review**, open the saved scene and choose **Related appearances**
 to compare nearby events. Only the first photo starts selected. Check the
 others individually and exclude any incorrect suggestions, including
 the first. Confirm one existing name or ignore the selection. Undo the
-selection promptly or reopen individual events from Activity. Suggestions
+selection promptly or reopen individual events from Face events. Suggestions
 expire in two minutes. They add no recognition photos. **Preview cleanup**
 counts ignored or all unlinked events for one camera or the whole home,
 including events outside Needs review. The phone receives no deletion token.
@@ -624,15 +624,18 @@ On an unlocked phone, open **More → Camera setup**. Select a camera,
 edit its [settings and shapes](../../havencore-companion-app/docs/mobile-design.md#camera-setup),
 name the revision and preview it. Review any exposed areas before
 publishing. **Compare and restore** keeps the current geometry.
-**Test main stream** and **Test sub stream** read approved files or
+The setup revision names the shadow worker and its configured source.
+Test the main or sub role to read an approved local file or
 briefly open a [private RTSP feed](../services/camera/README.md#private-rtsp-inputs)
-even while paused. Only dimensions return. A role swap moves calibration
+even while paused. Compare the requested role with the input shown
+beside the dimensions. A role swap moves calibration
 with the feed. HA labels report availability independently. Publishing
 starts the preview and, with positive pre-roll, buffers main video in
 memory. Dimensions alone do not establish continuous coverage.
-**Pause this camera** needs a separate confirmation on the phone. It
+**Pause shadow processing** needs a separate confirmation on the phone. It
 stops the shadow worker. The physical camera, existing face service,
-its routines and kiosk streams can continue. Keep [agent alerts](#camera-alerts)
+its routines and kiosk streams can continue. Existing routines can still
+send alerts. Keep [agent alerts](#camera-alerts)
 disabled for shadow sources regardless of the setup screen. If the result is
 uncertain, refresh and inspect the active revision before taking further
 action. Revoking a grant cannot cancel a write already dispatched.
@@ -648,8 +651,8 @@ then **Rules and recipients**. Each camera starts with history only,
 UTC and no recipients. Set the time zone, sleep schedule and quiet hours.
 Add rules and choose the one to test. **Compare dry run** shows how the
 same sample fares under both revisions. Expand a case to see why.
-Read the summary for the effective result. If quiet hours hold Priority,
-the example stays in History. The comparison sends nothing.
+The example beside the save button shows the effective result. If quiet
+hours hold Priority, the example stays in History. The comparison sends nothing.
 
 **Check camera inputs before saving.** The agent uses the private
 [visit read](../services/camera/README.md#agent-visit-reads) to check every
@@ -783,6 +786,13 @@ Use **Refresh** to check again. [Generated replay](../services/camera/README.md#
 and the [isolated pilot](../services/camera/README.md#single-camera-pilot)
 support recording. Shadow still saves no visit media.
 
+Look above the media for the latest gap and last visible observation.
+The dashboard has no recorded alert decision for the visit. A phone can
+show the current inbox outcome for that exact camera and visit. A digest
+links to its latest visit. A posting receipt only confirms that the phone
+reported posting a notification. An empty inbox cannot establish whether an
+alert was sent, suppressed or received.
+
 The [visit analysis API](api-reference.md#private-visit-analysis) is off by
 default and has no Android control yet. With a [server profile](../services/camera/README.md#selected-visit-analysis),
 an explicit request can summarize movement. Clip access also permits the
@@ -792,7 +802,9 @@ delivery or carrying hint cannot identify anyone.
 
 Choose **Camera health** for the selected camera on the phone or
 **Cameras → Health** on the trusted dashboard. The [report](api-reference.md#camera-health)
-shows gaps, repeated frames, processing delays and detector fallback.
+shows the last scan and sample, scan gaps and detector fallback above
+the counters. Receiving frames can coexist with missed scans or an
+offline sensor.
 Refresh to check the latest status. The phone needs visit history for
 that service ID. People access adds counts and rejection reasons from
 copied recognition bursts. Sound access adds microphone diagnostics.
@@ -805,7 +817,7 @@ is a rehearsal and grants no authority to control a physical camera.
 Neither phone nor kiosk has a calibration route.
 
 Choose **Wildlife and activity recap** in **Camera visits** on a personal
-phone or in **Activity** on the dashboard. Browse the last 24 hours for
+phone or in **Camera visits** on the dashboard. Browse the last 24 hours for
 one camera or choose **Earlier activity**. Open the source visits to check
 an uncertain sighting. Visit history alone includes the grouped sightings.
 Sound counts and **Show clip frame** follow their separate grants below.
@@ -818,11 +830,11 @@ people access. The server cannot tell who is holding a phone or infer when
 they were away. This is a server feature with no Android question control
 yet. Keep private questions out of ordinary chat and shared displays.
 
-For the dashboard, use **Activity** to filter and expand camera visits.
+On the dashboard, use **Camera visits** to filter and expand visits.
 [Split and merge](../services/camera/README.md#dashboard-visit-edits)
 require a separate opt-in. This lets anyone with dashboard access change
 visit grouping. Phone and display permissions cannot enable these edits.
-**People → Activity** and the phone’s **Camera activity** show individual
+**People → Face events** and the phone’s **Face events** show individual
 face service events. That service still supplies **Needs review**. The
 visit end reason “quiet” describes a lull in activity, independent of
 alert quiet hours.
@@ -832,8 +844,10 @@ enabled, open a closed visit and choose **Review face** in the evidence
 list or the dashboard still selector. On a personal phone grant both
 visit history for that camera and people review. Anyone who can reach the
 trusted dashboard can review. Only available full crops qualify. A poor
-view or an unmatched score alone gives no action. Choose an existing
-profile to identify or correct this sighting, or confirm dismissal to
+view or an unmatched score alone gives no action. Check the sequence
+for a later match on the same track, an unavailable crop or a missing
+review offer. Choose an existing profile to identify or correct this
+sighting, or confirm dismissal to
 clear its name and hide the crop. Dismissal is final. Check the updated
 visit before making another change. This flow never trains recognition.
 

@@ -78,12 +78,12 @@
 <div class="page">
 	<header class="page-header">
 		<div>
-			<h1 class="page-title">Camera activity</h1>
-			<p class="page-subtitle">Recent events, including activity without a usable face.</p>
+			<h1 class="page-title">Face events</h1>
+			<p class="page-subtitle">The face service keeps poor views here. Review visit crops separately in Camera visits.</p>
 		</div>
 		<nav class="sub-nav" aria-label="People">
 			<a href="/people">Known</a>
-			<a href="/people/detections" class="active" aria-current="page">Activity</a>
+			<a href="/people/detections" class="active" aria-current="page">Face events</a>
 			<a href="/people/unknowns">Needs review</a>
 		</nav>
 	</header>
@@ -122,7 +122,7 @@
 	{:else}
 		<p class="summary" role="status">Events shown · {detections.length} &nbsp; Needs review · {count}</p>
 		{#if detections.some(d => d.review_eligible == null)}
-			<p class="muted">Some events lack review information and appear only in Activity.</p>
+			<p class="muted">Some events lack review information and appear only in Face events.</p>
 		{/if}
 		<div class="list">
 			{#each detections as d (d.id)}
