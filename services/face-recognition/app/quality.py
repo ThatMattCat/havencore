@@ -1,31 +1,12 @@
-"""Multi-factor face quality scoring.
+"""Source-pixel measurements for a detection, before any quality filtering.
 
-Returns a score in [0, 1] combining four signals about a detected face:
-
-  bbox_area     — bigger faces have more pixels to embed reliably; saturates
-                  at AREA_SATURATION_PX absolute pixels (~200×200), since
-                  ArcFace's input is fixed 112×112 and a face crop with at
-                  least that many pixels has all the info the embedder can
-                  use. Frame-relative ratio scoring penalized panoramic and
-                  wide-angle cameras unfairly — same face is "small" in a
-                  7680×2160 panorama but pixel-rich for embedding.
-  sharpness     — Laplacian variance of the face crop; low variance means
-                  blurry. Saturates at variance=300 (typical "very sharp"
-                  point for face crops at 640px detection size).
-  pose          — eye symmetry around the nose, derived from the 5-point
-                  landmarks insightface returns. Frontal ≈ 1.0, strong yaw
-                  toward 0.
-  brightness    — mean grayscale of the face crop, peaking at mid-tone (127).
-                  Penalizes both over- and under-exposed crops.
-
-Weights are tuning knobs, not deployment knobs — left as constants here.
-With QUALITY_FLOOR=0.40 and IMPROVEMENT_QUALITY_FLOOR=0.70 (the env
-defaults), a "usable" face roughly clears the floor when at least three of
-the four signals are decent, and a "learn from it" face needs all four to be
-strong.
+Only the historical four-factor score participates in selection. Diagnostic
+reasons are independent observations for comparing synthetic examples.
 """
 
 import logging
+import math
+from dataclasses import dataclass
 
 import cv2
 import numpy as np
@@ -33,97 +14,217 @@ import numpy as np
 
 logger = logging.getLogger("face-recognition.quality")
 
-
 W_AREA = 0.30
 W_SHARPNESS = 0.30
 W_POSE = 0.25
 W_BRIGHTNESS = 0.15
 
-# Saturation point for bbox area in *absolute* pixel count, not a ratio of
-# the frame. ArcFace resizes every face crop to 112×112 (12,544 px) before
-# embedding, so a face crop above ~200×200 has all the information ArcFace
-# can use; bigger crops add no value and a face-area-as-fraction-of-frame
-# metric punishes wide-angle and panoramic cameras unfairly. 40000 ≈ 200×200,
-# slightly above the embedder input so there's headroom before saturation.
+# Absolute area keeps the same crop comparable across standard and panoramic
+# frames. Preserve the detector box for ranking, even for a clipped crop.
 AREA_SATURATION_PX = 40000.0
-# Saturation point for Laplacian variance — a sharp face crop typically
-# lands around this value. Resolution-independent in practice because the
-# Laplacian operator's variance scales with both signal and noise.
 SHARPNESS_SATURATION = 300.0
 
 
-def _crop(frame: np.ndarray, bbox: np.ndarray) -> np.ndarray | None:
+@dataclass(frozen=True)
+class FaceQuality:
+    """Scalar observations only. No source pixels, coordinates or identity."""
+
+    frame_width_px: int
+    frame_height_px: int
+    crop_width_px: int = 0
+    crop_height_px: int = 0
+    detector_confidence: float | None = None
+    landmark_count: int = 0
+    landmarks_valid: bool = False
+    eye_distance_px: float | None = None
+    pose_symmetry: float | None = None
+    pitch_deg: float | None = None
+    yaw_deg: float | None = None
+    roll_deg: float | None = None
+    laplacian_variance: float | None = None
+    mean_luma: float | None = None
+    dark_fraction: float | None = None
+    bright_fraction: float | None = None
+    area_score: float = 0.0
+    reasons: tuple[str, ...] = ()
+
+    @property
+    def sharpness_score(self) -> float:
+        return min((self.laplacian_variance or 0.0) / SHARPNESS_SATURATION, 1.0)
+
+    @property
+    def brightness_score(self) -> float:
+        if self.mean_luma is None:
+            return 0.0
+        return max(0.0, 1.0 - abs(self.mean_luma - 127.0) / 127.0)
+
+    @property
+    def score(self) -> float:
+        return (
+            W_AREA * self.area_score
+            + W_SHARPNESS * self.sharpness_score
+            + W_POSE * (self.pose_symmetry or 0.0)
+            + W_BRIGHTNESS * self.brightness_score
+        )
+
+
+def _numeric_array(value) -> np.ndarray:
+    """Keep model float precision. Treat ragged or nonnumeric data as invalid."""
+    try:
+        array = np.asarray(value)
+    except (ValueError, TypeError):
+        return np.empty(0)
+    if array.dtype.kind in "iu":
+        return array.astype(float)
+    return array if array.dtype.kind == "f" else np.empty(0)
+
+
+def _landmarks(
+    kps, bounds: tuple[int, int, int, int], reasons: list[str],
+) -> tuple[int, bool, float | None, float | None]:
+    """Summarize InsightFace's two eyes, nose and two mouth corners.
+
+    The legacy pose score uses only the first three points. Keep that signal
+    separate from the reliability of the full five-point set.
+    """
+    if kps is None:
+        reasons.append("missing_landmarks")
+        return 0, False, None, None
+    points = _numeric_array(kps)
+    if points.ndim != 2 or points.shape[1] != 2:
+        reasons.append("invalid_landmarks")
+        return 0, False, None, None
+
+    count = len(points)
+    valid = True
+    if count != 5 or not np.isfinite(points).all():
+        reasons.append("invalid_landmarks")
+        valid = False
+    else:
+        x1, y1, x2, y2 = bounds
+        if not ((points >= (x1, y1)) & (points < (x2, y2))).all():
+            reasons.append("landmarks_outside_crop")
+            valid = False
+        if len({tuple(p) for p in points}) < 5:
+            reasons.append("degenerate_landmarks")
+            valid = False
+
+    if count < 2 or not np.isfinite(points[:2]).all():
+        return count, valid, None, None
+    left, right = points[:2]
+    distance = math.dist(left, right)
+    if not math.isfinite(distance):
+        return count, False, None, None
+    if distance < 20:
+        reasons.append("small_eye_distance")
+
+    symmetry = None
+    if count >= 3 and np.isfinite(points[2]).all():
+        nose = points[2]
+        d_left = float(np.linalg.norm(left - nose))
+        d_right = float(np.linalg.norm(right - nose))
+        total = d_left + d_right
+        if total > 1e-6 and math.isfinite(total):
+            symmetry = max(0.0, 1.0 - abs(d_left - d_right) / total)
+            if symmetry < 0.7:
+                reasons.append("asymmetric_pose")
+    return count, valid, distance, symmetry
+
+
+def measure_face(frame: np.ndarray, face) -> FaceQuality:
+    """Measure one detection in the original BGR frame, after tile translation.
+
+    Pass None for a detector miss. The flags below are diagnostic probes,
+    never matching, review or enrollment rules.
+    """
     h, w = frame.shape[:2]
+    if face is None:
+        return FaceQuality(w, h, reasons=("not_detected",))
+
+    reasons = []
+    confidence = getattr(face, "det_score", None)
+    if confidence is None:
+        reasons.append("missing_detector_score")
+    elif (
+        not isinstance(confidence, (float, int, np.floating, np.integer))
+        or not 0 <= confidence <= 1
+    ):
+        reasons.append("invalid_detector_score")
+        confidence = None
+    else:
+        confidence = float(confidence)
+        if confidence < 0.6:
+            reasons.append("low_detector_confidence")
+
+    bbox = _numeric_array(getattr(face, "bbox", None))
+    if bbox.ndim != 1 or bbox.size < 4 or not np.isfinite(bbox[:4]).all():
+        return FaceQuality(
+            w, h, detector_confidence=confidence, reasons=(*reasons, "invalid_bbox"),
+        )
     x1, y1, x2, y2 = (int(round(v)) for v in bbox[:4])
-    x1 = max(0, min(x1, w - 1))
-    y1 = max(0, min(y1, h - 1))
-    x2 = max(x1 + 1, min(x2, w))
-    y2 = max(y1 + 1, min(y2, h))
-    crop = frame[y1:y2, x1:x2]
-    if crop.size == 0:
-        return None
-    return crop
+    if x1 < 0 or y1 < 0 or x2 > w or y2 > h:
+        reasons.append("clipped_crop")
+    x1, y1, x2, y2 = max(0, x1), max(0, y1), min(w, x2), min(h, y2)
+    if x2 <= x1 or y2 <= y1:
+        return FaceQuality(
+            w, h, detector_confidence=confidence, reasons=(*reasons, "empty_crop"),
+        )
+    if x2 - x1 < 70:
+        reasons.append("small_crop")
+    area = float(bbox[2] - bbox[0]) * float(bbox[3] - bbox[1])
 
+    count, valid, distance, symmetry = _landmarks(
+        getattr(face, "kps", None), (x1, y1, x2, y2), reasons,
+    )
+    # Optional InsightFace 3D landmark model output, in degrees.
+    angles = _numeric_array(getattr(face, "pose", None))
+    pitch = yaw = roll = None
+    if angles.shape == (3,) and np.isfinite(angles).all():
+        pitch, yaw, roll = map(float, angles)
+        if max(abs(pitch), abs(yaw), abs(roll)) > 30:
+            reasons.append("large_pose_angle")
+    else:
+        reasons.append("pose_unavailable")
 
-def _area_score(bbox: np.ndarray) -> float:
-    bw = max(0.0, float(bbox[2] - bbox[0]))
-    bh = max(0.0, float(bbox[3] - bbox[1]))
-    return float(min((bw * bh) / AREA_SATURATION_PX, 1.0))
+    gray = cv2.cvtColor(frame[y1:y2, x1:x2], cv2.COLOR_BGR2GRAY)
+    variance = float(cv2.Laplacian(gray, cv2.CV_64F).var())
+    mean = float(gray.mean())
+    dark = float((gray < 8).mean())
+    bright = float((gray >= 248).mean())
+    if variance < 75:
+        reasons.append("low_sharpness")
+    if mean < 40:
+        reasons.append("underexposed")
+    if mean > 215:
+        reasons.append("overexposed")
+    if dark >= 0.2:
+        reasons.append("clipped_shadows")
+    if bright >= 0.2:
+        reasons.append("clipped_highlights")
 
-
-def _sharpness_score(crop_gray: np.ndarray) -> float:
-    var = float(cv2.Laplacian(crop_gray, cv2.CV_64F).var())
-    return float(min(var / SHARPNESS_SATURATION, 1.0))
-
-
-def _pose_score(kps: np.ndarray) -> float:
-    # insightface 5-point order: left_eye, right_eye, nose, left_mouth, right_mouth.
-    if kps is None or len(kps) < 3:
-        return 0.0
-    left_eye, right_eye, nose = kps[0], kps[1], kps[2]
-    d_left = float(np.linalg.norm(left_eye - nose))
-    d_right = float(np.linalg.norm(right_eye - nose))
-    denom = d_left + d_right
-    if denom <= 1e-6:
-        return 0.0
-    asymmetry = abs(d_left - d_right) / denom
-    return float(max(0.0, 1.0 - asymmetry))
-
-
-def _brightness_score(crop_gray: np.ndarray) -> float:
-    mean = float(crop_gray.mean())
-    return float(max(0.0, 1.0 - abs(mean - 127.0) / 127.0))
+    return FaceQuality(
+        frame_width_px=w, frame_height_px=h,
+        crop_width_px=x2 - x1, crop_height_px=y2 - y1,
+        detector_confidence=confidence,
+        landmark_count=count, landmarks_valid=valid, eye_distance_px=distance,
+        pose_symmetry=symmetry, pitch_deg=pitch, yaw_deg=yaw, roll_deg=roll,
+        laplacian_variance=variance, mean_luma=mean,
+        dark_fraction=dark, bright_fraction=bright,
+        area_score=min(area / AREA_SATURATION_PX, 1.0),
+        reasons=tuple(reasons),
+    )
 
 
 def score_face(frame: np.ndarray, face) -> float:
-    """Compute a quality score in [0, 1] for one detected face.
-
-    `face` is an insightface Face object — uses `.bbox` and `.kps`.
-    Returns 0.0 if the bbox can't be cropped (degenerate detection).
-    """
-    crop = _crop(frame, face.bbox)
-    if crop is None:
-        return 0.0
-    crop_gray = cv2.cvtColor(crop, cv2.COLOR_BGR2GRAY)
-
-    area = _area_score(face.bbox)
-    sharpness = _sharpness_score(crop_gray)
-    pose = _pose_score(face.kps)
-    brightness = _brightness_score(crop_gray)
-
-    score = (
-        W_AREA * area
-        + W_SHARPNESS * sharpness
-        + W_POSE * pose
-        + W_BRIGHTNESS * brightness
-    )
-    score = float(max(0.0, min(score, 1.0)))
-    bw = int(round(face.bbox[2] - face.bbox[0]))
-    bh = int(round(face.bbox[3] - face.bbox[1]))
+    """Compatibility entry point for live, re-embedding and identify callers."""
+    quality = measure_face(frame, face)
     logger.info(
         "quality score=%.3f (area=%.2f sharp=%.2f pose=%.2f bright=%.2f) "
-        "face=%dx%d det=%.2f",
-        score, area, sharpness, pose, brightness,
-        bw, bh, float(getattr(face, "det_score", 0.0)),
+        "face=%dx%d det=%s reasons=%s",
+        quality.score, quality.area_score, quality.sharpness_score,
+        quality.pose_symmetry or 0.0, quality.brightness_score,
+        quality.crop_width_px, quality.crop_height_px,
+        "n/a" if quality.detector_confidence is None else f"{quality.detector_confidence:.2f}",
+        ",".join(quality.reasons) or "none",
     )
-    return score
+    return quality.score

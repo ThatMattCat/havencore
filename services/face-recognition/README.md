@@ -198,6 +198,31 @@ a disposable PostgreSQL instance. Tests use temporary images and fake
 capture, detection, gallery search and MQTT. No camera, GPU, production
 database or service restart is needed. See the [detection migration](../../docs/services/face-recognition/README.md#detection-outcomes-and-review-eligibility).
 
+### Compare face quality offline
+
+From the repository root, run the cached image with the checkout mounted
+read-only. The first lines of the JSON give the counts.
+
+```bash
+docker run --pull never --rm --network none \
+  -v "$PWD/services/face-recognition/app:/app:ro" \
+  face-recognition:latest -B -m tests.compare_quality
+```
+
+The [fixture generator](app/tests/compare_quality.py) uses fixed patterns
+and simulated detections with no random seed or external inputs. Verified
+with NumPy 1.26.4 and OpenCV 4.10.0. It runs the [service scorer](app/quality.py)
+on 14 cases, including a detector miss, blur, covered eyes, a dim grayscale
+example and a clear crop. The command exits nonzero if the diagnostic
+reasons or the pass result at the default 0.40 floor differ from expectations.
+The report includes scalar measurements and fixed labels. It omits images,
+coordinates, embeddings, identities, camera names and paths.
+
+Each row also shows whether the same crop would clear the floor with a
+minimum visible width of 70, 85 or 100 pixels. These comparisons leave
+service settings untouched. The [measurement guide](../../docs/services/face-recognition/README.md#quality-scoring)
+explains the limits of the synthetic examples.
+
 ## Smoke test
 
 ```bash

@@ -10,9 +10,11 @@ transcripts, private server details and credentials stay out of Git.
 
 **In progress — [HavenCore cameras](camera-plan.md).**
 CAM-01a through CAM-01c separate activity from review in the server APIs,
-visitor tools, dashboard and phone. Verified locally, awaiting rollout.
-Next in the [camera queue](#camera-work), CAM-02a measures individual
-face quality factors. HC-01 through HC-38 remain complete and deployed.
+visitor tools, dashboard and phone. CAM-02a adds face quality measurements
+and an offline comparison. Verified locally, awaiting rollout.
+Next in the [camera queue](#camera-work), CAM-02b compares settings in
+replay before gating matching by camera and conditions.
+HC-01 through HC-38 remain complete and deployed.
 For each `next` or `fresh next`, follow [Next steps](#next-steps)
 and the [handoff instructions](#working-across-checkouts).
 
@@ -909,9 +911,17 @@ household media, real notifications and deployment remain separate.
     dashboard build, 18 Chromium tests, mobile coverage, Android debug build,
     offline lint (13 warnings) and [367 simulated tests on rerun](../../havencore-companion-app/docs/companion-roadmap.md#implementation-handoff).
     No deployment, installation, hardware trial or real notification.
-- [ ] **CAM-02a — Measure individual quality factors.**
+- [x] **CAM-02a — Measure individual quality factors.**
   Server. Return source dimensions, landmarks, pose, blur, exposure and
   detector reasons. Add synthetic edge cases and redacted comparison output.
+  - Server, 2026-12-22. The [face scorer](services/face-recognition/README.md#quality-scoring)
+    reports independent diagnostics. Empty crops score zero. All 81 isolated
+    face tests passed. Scores matched the previous scorer on 1,024 synthetic
+    detections with visible crops. Two [offline comparisons](../services/face-recognition/README.md#compare-face-quality-offline)
+    produced identical redacted JSON and all 14 cases met expectations.
+    The 20 × 20 crop still passed at 0.703. CAM-02b can compare minimum
+    widths of 70, 85 and 100 pixels by camera and lighting condition.
+    No deployment, installation, hardware trial or real notification.
 - [ ] **CAM-02b — Gate matching by camera and conditions.**
   Server. Compare candidate settings in replay first. Test tiny, turned,
   obscured and IR faces, independent review and learning floors and rollback.

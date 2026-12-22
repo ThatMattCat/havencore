@@ -292,28 +292,42 @@ Operators can force a sweep via `POST /api/admin/retention/sweep` (useful right 
 
 ### Quality scoring
 
-Every detected face is scored 0–1 from four signals: bbox area, sharpness
-(Laplacian variance of the crop), pose (eye symmetry around the nose),
-and brightness (mean grayscale). The composite uses fixed weights —
-0.30 area, 0.30 sharpness, 0.25 pose, 0.15 brightness — and the per-face
-breakdown is logged at INFO so tuning is observable:
+The [scorer](../../../services/face-recognition/app/quality.py) ranks
+detected faces from 0 to 1. It weights detector box area at 30%, sharpness
+at 30%, symmetry of the eyes around the nose at 25% and brightness at 15%.
+Area saturates at 40,000 pixels regardless of frame size. Sharpness saturates
+at a Laplacian variance of 300. Brightness peaks at mean grayscale 127.
+In a burst, a crop needs a quality score of at least 0.40 by default
+(`FACE_REC_QUALITY_FLOOR`) to qualify for matching. Automatic gallery
+additions have a higher quality floor of 0.65
+(`FACE_REC_IMPROVEMENT_QUALITY_FLOOR`) and additional match requirements.
+
+CAM-02a adds `measure_face(frame, face)` before filtering. It measures the
+visible crop in original pixels after panoramic tile translation. The INFO
+log for a synthetic 20 × 20 crop illustrates why the score alone can mislead.
 
 ```
-quality score=0.83 (area=0.75 sharp=1.00 pose=0.97 bright=0.40) face=156x191 det=0.82
+quality score=0.703 (area=0.01 sharp=1.00 pose=1.00 bright=1.00) face=20x20 det=0.95 reasons=small_crop,small_eye_distance
 ```
 
-`area` saturates at ~200×200 pixels in the face crop (`AREA_SATURATION_PX`,
-40000 px), an *absolute* count rather than a fraction of the frame —
-ArcFace resizes everything to 112×112 internally, and frame-relative
-ratios punish wide-angle/panoramic cameras unfairly. A close-up face on
-a 7680×2160 panorama saturates area to 1.0; a small distant face still
-scores low.
+The following diagnostic flags help compare crops. They have no effect
+on selection, review or learning. The stored event-level `quality_reason`
+and API and MQTT responses stay unchanged.
 
-Two thresholds gate the score: `FACE_REC_QUALITY_FLOOR` (default 0.40) is
-the bar to be considered for matching; `FACE_REC_IMPROVEMENT_QUALITY_FLOOR`
-(default 0.65) is the higher bar to feed back into the gallery via
-continuous improvement. Tune both by watching the score breakdown logs
-across a few weeks of real events.
+| Measurement | What the scorer flags |
+|---|---|
+| Frame and visible crop width and height | Clipping and visible width below 70 pixels. A missing or malformed box or an empty intersection scores zero. The scorer no longer samples an unrelated border pixel for an empty crop. |
+| Five landmarks and eye separation | Missing, malformed, nonfinite, repeated or out-of-crop points and eye separation below 20 pixels. Validity checks geometry only. The detector can estimate points behind a covering. |
+| Pose | Symmetry below 0.70, an unavailable angle estimate or absolute pitch, yaw or roll above 30 degrees. Only symmetry contributes to the score. |
+| Sharpness | Laplacian variance below 75. Blur and a lack of texture can both give low readings. |
+| Exposure | Mean grayscale below 40 or above 215. Separate shadow and highlight flags indicate at least 20% of pixels in the 0–7 or 248–255 bands. |
+| Detector | No detection, absent or invalid confidence, or confidence below 0.60. This measures the detector's confidence in a face independently of gallery similarity. |
+
+Run the [offline comparison](../../../services/face-recognition/README.md#compare-face-quality-offline)
+to reproduce this example. The simulated landmarks, pose and detector
+results exercise scoring only. They cannot establish camera accuracy or
+calibrate matching thresholds. CAM-02b will compare settings by camera
+and lighting condition.
 
 ## Troubleshooting
 
