@@ -423,7 +423,8 @@ the legacy confirm-and-enroll behavior and verify the recorded receipt.
 Allow learning only from the chosen, verified subject with appropriate
 permission. Keep automatic improvement off for the new path by default.
 
-Protect primary and approved examples from automatic eviction. Detect
+CAM-09a implements [gallery coverage and suggestions](../face-recognition/README.md#gallery-coverage-and-suggestions)
+in the face service. Protect primary and approved examples from automatic eviction. Detect
 near-duplicates, prioritize missing conditions, cap suggestions and retain
 provenance. Quarantine questionable automatic additions. A correction
 must retract derived bad references and re-evaluate affected decisions

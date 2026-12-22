@@ -22,6 +22,7 @@ import config
 import pipeline
 from api import people
 from evidence import Evidence
+from tests.test_quality_gates import approved_hit, profiles
 
 
 # ---- helpers -------------------------------------------------------------
@@ -142,7 +143,7 @@ def test_delete_person_logs_and_skips_undeletable_path(monkeypatch, tmp_path, ca
     )
 
 
-# ---- pipeline FIFO eviction ----------------------------------------------
+# ---- pipeline diversity and eviction --------------------------------------
 
 
 @pytest.mark.asyncio
@@ -157,22 +158,26 @@ async def test_evicted_auto_improvement_file_is_unlinked(
     await pipeline.db.migrate()
     _use_snapshot_dir(monkeypatch, tmp_path)
     monkeypatch.setattr(pipeline, "AUTO_IMPROVE_DIR", tmp_path / "auto")
-    monkeypatch.setattr(config, "MAX_EMBEDDINGS_PER_PERSON", 1)
+    monkeypatch.setattr(config, "MAX_EMBEDDINGS_PER_PERSON", 2)
+    monkeypatch.setattr(config, "QUALITY_PROFILES", profiles(automatic_learning=True))
+    monkeypatch.setattr(people, "ENROLLMENT_DIR", tmp_path / "gallery")
     person_id = (await pipeline.db.create_person("Demo", "guest", None))["id"]
     old = uuid.uuid4()
     path = f"auto/{person_id}/{old}.jpg"
     file = _write_face_image(tmp_path, path)
-    evidence = Evidence.capture(
-        np.zeros((8, 8, 3), np.uint8), SimpleNamespace(bbox=[1, 1, 7, 7]),
-        "camera.demo", "standard", 0,
-    )
+    face = SimpleNamespace(bbox=[1, 1, 7, 7], pose=[0, 20, 0], normed_embedding=np.array([1., 0.]))
+    evidence = Evidence.capture(np.zeros((8, 8, 3), np.uint8), face, "camera.demo", "standard", 0)
+    previous = Evidence.capture(np.ones((8, 8, 3), np.uint8), face, "camera.demo", "standard", 0)
+    monkeypatch.setattr(pipeline.vector_store, "upsert_point", lambda **kw: None)
+    hit = await approved_hit(person_id)
+    monkeypatch.setattr(pipeline.vector_store, "query", lambda *_: [hit])
     (tmp_path / "new.jpg").write_bytes(evidence.photo)
     await pipeline.db.insert_face_image(old, person_id, path, old, source, .9, primary,
-                                        evidence.subject.model_dump_json())
+                                        previous.subject.model_dump_json())
     event = await pool.fetchval("""
-        INSERT INTO face_detections(event_id,camera,snapshot_path,person_id,subject,outcome)
-        VALUES (gen_random_uuid(),'camera.demo','new.jpg',$1,$2,'identified') RETURNING id
-    """, person_id, evidence.subject.model_dump_json())
+        INSERT INTO face_detections(event_id,camera,snapshot_path,person_id,subject,outcome,quality_score,matched_images)
+        VALUES (gen_random_uuid(),'camera.demo','new.jpg',$1,$2,'identified',.9,ARRAY[$3::uuid]) RETURNING id
+    """, person_id, evidence.subject.model_dump_json(), hit.payload["face_image_id"])
     deleted = []
     monkeypatch.setattr(pipeline.vector_store, "delete_point", deleted.append)
 
@@ -183,10 +188,11 @@ async def test_evicted_auto_improvement_file_is_unlinked(
     monkeypatch.setattr(pipeline.vector_store, "upsert_point", upsert)
     assert await pipeline.contribute_embedding_for_detection(
         person_id=person_id, detection_id=event, expected_revision=0,
-        face=SimpleNamespace(normed_embedding=np.zeros(512, dtype=np.float32)),
-        evidence=evidence, limits=None, quality=.9, confidence=.9,
+        face=face, evidence=evidence, limits=config.QUALITY_PROFILES["camera.demo"].ir,
+        quality=.9, confidence=.9,
     ) is evicts
     assert file.exists() != evicts
     assert (str(old) in deleted) == evicts
-    assert await pool.fetchval("SELECT count(*) FROM face_images") == 1
+    assert await pool.fetchval("SELECT count(*) FROM face_images") == 2
+    assert bool(deleted) == (evicts or fail)
     assert not await pool.fetchval("SELECT count(*) FROM face_cleanup")

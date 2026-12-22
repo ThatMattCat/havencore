@@ -781,6 +781,33 @@ No deployment, installation, live input or real notifications. Physical
 alignment, keyboard handling with an on-screen keyboard and TalkBack
 remain hardware checks.
 
+### Gallery curation
+
+CAM-09a, 2026-12-22. The isolated face runner passed 239 tests with
+temporary PostgreSQL, synthetic JPEGs, injected detections, mocked
+publishing and both simulated search and in-memory Qdrant. The isolated
+agent suite passed 874 tests excluding live memory review. Mobile coverage
+remained at 20 pages and 155 method/path pairs.
+
+- Fresh initialization and repeated upgrades preserved legacy rows.
+  A verified automatic photo kept its reference links after its detection
+  expired. A subsequent correction withdrew both photos and cleared a
+  dependent name. Simulated vector deletion failure left a durable retry.
+  Repair matched the dependent again without publishing or learning.
+- A blocked unlink still allowed vector deletion. A second point claiming
+  a current image failed SQL verification and rebuild removed it.
+- Tests covered camera and angle counts, explicit hat and outdoor tags,
+  missing files, exact and near duplicates, the selected view versus
+  the weakest match, protection at capacity and rollback. Unconfigured
+  cameras, automatic-only evidence and disabled modes could not train.
+- The bounded review queue ranked missing conditions first and counted
+  an identical JPEG under two camera IDs just once. Expiry,
+  edits, deletion and missing evidence suppressed stale candidates.
+  Review required an explicit reference action to add a searchable photo.
+
+These checks do not calibrate the pose bands, duplicate cutoff or
+day/IR proxy. Real capture, deployment and physical checks remain separate.
+
 ### Required scenarios
 
 | Replay | Evidence to assert |

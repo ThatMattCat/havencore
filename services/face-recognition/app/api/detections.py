@@ -175,6 +175,8 @@ async def confirm_detection(
         person = await db.review_person(conn, payload.person_id, payload.name, create_only=bool(phone))
         if person is None:
             raise HTTPException(status_code=404, detail="person not found")
+        if contribute and await gallery.duplicate(conn, person["id"], evidence):
+            contribute = False
         updated = await db.confirm_detection(
             detection_id=detection_id, person_id=person["id"],
             embedding_contributed=contribute, snapshot_path=path, conn=conn,

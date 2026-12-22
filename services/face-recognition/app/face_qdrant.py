@@ -110,8 +110,7 @@ class FaceVectorStore:
     def scroll_all_payload(self) -> list[tuple[str, dict]]:
         """Walk every point in the collection, returning (id, payload) pairs.
 
-        Used by the rebuild-embeddings admin endpoint to find orphans (points
-        whose payload.face_image_id has no matching face_images row).
+        Rebuild checks the stored point IDs and payloads against face_images.
         """
         out: list[tuple[str, dict]] = []
         offset = None

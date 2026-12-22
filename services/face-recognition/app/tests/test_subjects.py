@@ -23,6 +23,8 @@ from evidence import encode
 import matching
 from models import ConfirmDetectionRequest, EnrollFromCameraRequest
 from mqtt_bridge import bridge
+from tests.compare_quality import sample
+from tests.test_quality_gates import approved_hit, profiles
 import pipeline
 import rescan
 
@@ -40,7 +42,11 @@ def face(x=20, vector=(1., 0.), quality=.85):
 
 
 def hit(person, score):
-    return SimpleNamespace(score=score, payload={"person_id": str(person)})
+    return SimpleNamespace(id=person, score=score, payload={"person_id": str(person)})
+
+
+async def legacy_reference(scene):
+    await db.insert_face_image(uuid4(), scene.person, "legacy.jpg", scene.person, "upload", .9, False, None)
 
 
 def test_exact_search_reaches_another_person_after_many_duplicate_references(monkeypatch):
@@ -159,6 +165,7 @@ async def test_mixed_burst_abstains_before_search_or_enrollment(scene, pool, mon
 @pytest.mark.asyncio
 @pytest.mark.parametrize("mode", ["agree", "conflict", "miss", "tie", "boundary"])
 async def test_only_individual_views_reach_gallery(scene, pool, monkeypatch, mode):
+    await legacy_reference(scene)
     first, second = face(), face(25, (.8, .6), .8)
     capture(monkeypatch, [first], [first], [second])
     other = uuid4()
@@ -176,10 +183,10 @@ async def test_only_individual_views_reach_gallery(scene, pool, monkeypatch, mod
     assert not row["review_eligible"]
     if mode == "agree":
         assert row["person_id"] == scene.person and result.confidence == .7
-        assert scene.put.call_args.kwargs["vector"] == [1., 0.]
-        image, = await db.list_all_face_images()
-        assert image["subject"] == row["subject"]
-        assert await pool.fetchval("SELECT detection_id FROM face_images") == row["id"]
+        # Unprofiled cameras still identify but have no learning opt-in.
+        assert json.loads(row["subject"])["frame_index"] == 0
+        assert not result.embedding_contributed
+        scene.put.assert_not_called()
     else:
         assert row["outcome"] == "uncertain" and row["person_id"] is None
         assert row["quality_reason"] == ("ambiguous_identity" if mode == "tie" else "conflicting_views")
@@ -211,6 +218,7 @@ async def test_original_panorama_subject_survives_rescan_confirmation_and_rebuil
     job = await rescan.prepare(dry_run=True)
     await rescan.run(job)
     assert job["totals"]["no_match"] == 1 and job["totals"]["matched"] == 0
+    await legacy_reference(scene)
     scene.query.return_value = [hit(scene.person, .88)]
     detect_again()
     job = await rescan.prepare(dry_run=True)
@@ -218,6 +226,7 @@ async def test_original_panorama_subject_survives_rescan_confirmation_and_rebuil
     assert job["totals"]["matched"] == 1 and not job["errors"]
     assert scene.query.call_args.args[0].tolist() == [1., 0.]
     scene.put.assert_not_called()
+    await pool.execute("DELETE FROM face_images WHERE qdrant_point_id=$1", scene.person)
     detect_again()
     receipt = await detections.confirm_detection(
         ConfirmDetectionRequest(person_id=scene.person), row["id"],
@@ -279,6 +288,7 @@ async def test_unverified_evidence_cannot_claim_a_review_or_create_a_profile(
 
 @pytest.mark.asyncio
 async def test_even_legacy_proposal_is_bound_to_one_box(scene, pool, monkeypatch):
+    await legacy_reference(scene)
     capture(monkeypatch, [face()], [face()], [face(170)], frames=[FRAME])
     await trigger()
     await pool.execute("UPDATE face_detections SET subject=NULL")
@@ -299,6 +309,7 @@ def upload():
 
 @pytest.mark.asyncio
 async def test_group_upload_and_ephemeral_phone_identify(scene, pool, tmp_path, monkeypatch):
+    await legacy_reference(scene)
     group = [face(), face(180)]
     capture(monkeypatch, group, group, [face()], [face()])
     with pytest.raises(HTTPException) as exc:
@@ -315,7 +326,7 @@ async def test_group_upload_and_ephemeral_phone_identify(scene, pool, tmp_path, 
     scene.put.assert_not_called()
     assert not list(tmp_path.iterdir())
     assert not await pool.fetchval("SELECT count(*) FROM face_detections")
-    assert not await pool.fetchval("SELECT count(*) FROM face_images")
+    assert await pool.fetchval("SELECT count(*) FROM face_images") == 1
 
 
 @pytest.mark.asyncio
@@ -374,8 +385,9 @@ def test_seam_duplicate_does_not_hide_a_second_subject(monkeypatch):
 @pytest.mark.asyncio
 async def test_rebuild_only_pins_an_unambiguous_legacy_upload(scene, pool, monkeypatch):
     capture(monkeypatch, [face()], [face()], [face()])
-    for source in ("agent_enroll", "upload"):
-        await people.enroll_image(scene.person, upload(), False, source)
+    for i, source in enumerate(("agent_enroll", "upload")):
+        photo = UploadFile(io.BytesIO(encode(FRAME + i * 20)), filename="demo.jpg")
+        await people.enroll_image(scene.person, photo, False, source)
     await pool.execute("UPDATE face_images SET subject=NULL")
     scene.put.reset_mock()
     job = await rebuild()
@@ -393,18 +405,20 @@ async def test_rebuild_only_pins_an_unambiguous_legacy_upload(scene, pool, monke
 
 @pytest.mark.asyncio
 async def test_rescan_pins_a_legacy_detection_and_its_reference(scene, pool, monkeypatch):
-    capture(monkeypatch, [face()], [face()], frames=[FRAME])
+    monkeypatch.setattr(config, "QUALITY_PROFILES", profiles(automatic_learning=True))
+    frame, probe = sample()
+    capture(monkeypatch, [probe], [probe], frames=[frame])
     result = await trigger()
     await pool.execute("UPDATE face_detections SET subject=NULL")
-    scene.query.return_value = [hit(scene.person, .96)]
+    scene.query.return_value = [await approved_hit(scene.person, .96)]
     job = await rescan.prepare()
     await rescan.run(job)
     assert job["totals"]["matched"] == job["totals"]["contributed"] == 1
     row = await db.get_detection(result.detection_id)
-    image, = await db.list_all_face_images()
+    image, = [p for p in await db.list_all_face_images() if p["source"] == "detection_auto"]
     assert image["subject"] == row["subject"]
     assert json.loads(row["subject"])["frame_index"] is None
-    assert await pool.fetchval("SELECT detection_id FROM face_images") == result.detection_id
+    assert await pool.fetchval("SELECT detection_id FROM face_images WHERE id=$1", image["id"]) == result.detection_id
     scene.publish.assert_not_called()
 
 

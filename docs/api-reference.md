@@ -547,11 +547,11 @@ The agent service at `http://localhost:6002` serves both the SvelteKit dashboard
 
 The agent's `/api/face/*` is a thin pass-through to the
 [face-recognition service](services/face-recognition/README.md) at
-`FACE_REC_API_BASE` (default `http://face-recognition:6006`). Same
-routes, same shapes, same status codes — only the path prefix changes
-(agent `/api/face/*` ↔ face-recognition `/api/*`). The proxy exists so
-the dashboard stays single-port and nginx config doesn't need to change;
-it's also the only surface the SvelteKit `/people` UI calls.
+`FACE_REC_API_BASE` (default `http://face-recognition:6006`). The proxy
+preserves shapes and status codes on the mirrored routes (agent
+`/api/face/*` ↔ face-recognition `/api/*`). The SvelteKit `/people` UI uses it.
+The [gallery coverage and suggestion read](services/face-recognition/README.md#gallery-coverage-and-suggestions)
+is private to the face service in CAM-09a.
 
 | Method | Endpoint | Purpose |
 |--------|----------|---------|
@@ -560,9 +560,9 @@ it's also the only surface the SvelteKit `/people` UI calls.
 | `GET`  | `/api/face/people/{id}` | Detail with the image gallery |
 | `PATCH`| `/api/face/people/{id}` | Partial update of `access_level` and/or `notes` |
 | `DELETE`| `/api/face/people/{id}` | Cascade delete (rows + files + Qdrant points) |
-| `POST` | `/api/face/people/{id}/images` | Multipart upload. Requires one clear face or returns 422. |
-| `POST` | `/api/face/people/{id}/enroll-from-camera` | HA burst with `{camera, is_primary?}`. Requires one consistent subject or returns 422. |
-| `DELETE`| `/api/face/people/{id}/images/{img_id}` | Delete a non-primary image |
+| `POST` | `/api/face/people/{id}/images` | Multipart upload with optional `hat` flag. Requires one clear face or returns 422. Identical photo returns 409. |
+| `POST` | `/api/face/people/{id}/enroll-from-camera` | HA burst with `{camera, is_primary?, hat?}`. Requires one consistent subject or returns 422. Identical photo returns 409. |
+| `DELETE`| `/api/face/people/{id}/images/{img_id}` | Withdraw the image and dependent automatic references. A primary in the set blocks removal with 409. |
 | `POST` | `/api/face/people/{id}/images/{img_id}/set-primary` | Atomic primary swap |
 | `GET`  | `/api/face/face_images/{id}/bytes` | Stream a face_image JPEG |
 | `GET`  | `/api/face/detections` | Full activity by default. Supports `camera`, `person_id`, `since_seconds_ago`, `review_state`, `unknowns_only` for reviews, `visitors_only` for sightings and `limit` (1–200). |

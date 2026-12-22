@@ -4,7 +4,7 @@ import asyncio
 import base64
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import cv2
 import numpy as np
@@ -202,7 +202,7 @@ async def test_phone_dashboard_rescan_and_bulk_delete_share_revision(client, sce
     job = await rescan.prepare()
     row, = await rescan.page(job)
     monkeypatch.setattr(pipeline.vector_store, "query", Mock(return_value=[
-        SimpleNamespace(payload={"person_id": scene.person}, score=.97)]))
+        SimpleNamespace(id=uuid4(), payload={"person_id": scene.person}, score=.97)]))
     match = await rescan.match(row)
     label = await command(client, scene, "label", name="First")
     other = dict(label, name="Second", request_id=str(uuid4()))
@@ -229,7 +229,9 @@ async def test_repair_dependents_silently_and_preserve_reviewed_labels(client, s
     assert result["removed"] == 1
     assert not (await db.get_detection(child))["person_id"]
     assert (await db.get_detection(keep))["person_id"] == wrong
-    query = Mock(return_value=[SimpleNamespace(score=.96, payload={"person_id": scene.person})])
+    point = uuid4()
+    await db.insert_face_image(uuid4(), scene.person, "legacy.jpg", point, "upload", .9, False, None)
+    query = Mock(return_value=[SimpleNamespace(id=point, score=.96, payload={"person_id": scene.person})])
     monkeypatch.setattr(pipeline.vector_store, "query", query)
     await rescan.recheck_dependents()
     assert str((await db.get_detection(child))["person_id"]) == scene.person
@@ -315,7 +317,8 @@ async def test_rescan_learns_only_from_unchanged_claim_and_uses_current_referenc
     await apply(client, scene, "label", person_id=scene.person)
     root = await apply(client, scene, "add_reference", person_id=scene.person)
     child = await add(pool)
-    hit = SimpleNamespace(score=.95, payload={"person_id": scene.person, "face_image_id": root["reference_id"]})
+    point = await pool.fetchval("SELECT qdrant_point_id FROM face_images WHERE id=$1", root["reference_id"])
+    hit = SimpleNamespace(id=point, score=.95, payload={"person_id": scene.person, "face_image_id": root["reference_id"]})
     monkeypatch.setattr(pipeline.vector_store, "query", Mock(return_value=[hit]))
     original = pipeline.contribute_embedding_for_detection
 
@@ -351,7 +354,8 @@ async def test_gallery_removal_invalidates_receipt_and_allows_fresh_correction(c
     await apply(client, scene, "label", person_id=scene.person)
     learn = await command(client, scene, "add_reference", person_id=scene.person)
     receipt = (await client.post(scene.path, json=learn)).json()
-    assert await db.delete_face_image(scene.person, receipt["reference_id"])
+    from api import people
+    await people.delete_face_image(UUID(scene.person), UUID(receipt["reference_id"]))
     assert (await client.post(scene.path, json=learn)).status_code == 409
     corrected = await apply(client, scene, "correct", name="Robin")
     assert corrected["person_name"] == "Robin" and corrected["removed"] == 0

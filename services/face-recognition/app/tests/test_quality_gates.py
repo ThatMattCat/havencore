@@ -17,6 +17,7 @@ import config
 import pipeline
 from api import admin, detections, people
 from db import db
+from evidence import Evidence
 from models import ConfirmDetectionRequest, EnrollFromCameraRequest
 from quality import measure_face
 from quality_gates import QualityLimits, lighting_condition, parse_profiles, rejection_reason
@@ -157,7 +158,8 @@ async def gallery(pool, tmp_path, monkeypatch):
     monkeypatch.setattr(admin, "SNAPSHOT_DIR", tmp_path)
     monkeypatch.setattr(admin, "_jobs", {})
     person = (await db.create_person("Example", "guest", None))["id"]
-    hit = SimpleNamespace(score=.90, payload={"person_id": str(person)})
+    hit = SimpleNamespace(id=uuid4(), score=.90, payload={"person_id": str(person)})
+    await db.insert_face_image(uuid4(), person, "legacy.jpg", hit.id, "upload", .9, False, None)
     query, upsert = Mock(return_value=[]), Mock()
     monkeypatch.setattr(pipeline.vector_store, "query", query)
     monkeypatch.setattr(pipeline.vector_store, "upsert_point", upsert)
@@ -176,6 +178,18 @@ def capture(monkeypatch, *views):
 
 async def trigger(camera=CAMERA):
     return await pipeline.process_event(camera, uuid4(), datetime.now(timezone.utc))
+
+
+async def approved_hit(person, score=.90):
+    frame, face = sample()
+    frame[:20] = 80
+    evidence = Evidence.capture(frame, face, None, "standard", 0)
+    saved = await people._persist_enrollment(
+        person_id=person, evidence=evidence, embedding=face.normed_embedding,
+        quality_score=.9, is_primary=False, source="upload",
+    )
+    return SimpleNamespace(id=str(saved["qdrant_point_id"]), score=score,
+                           payload={"person_id": str(person), "face_image_id": str(saved["row"]["id"])})
 
 
 @pytest.mark.asyncio
@@ -226,7 +240,8 @@ async def test_review_floor_only_controls_review(gallery, monkeypatch):
     with pytest.raises(HTTPException) as exc:
         await detections.confirm_detection(ConfirmDetectionRequest(name="Closed"), result.detection_id)
     assert exc.value.status_code == 409
-    gallery.query.return_value = [gallery.hit]
+    gallery.query.return_value = [await approved_hit(gallery.person)]
+    gallery.upsert.reset_mock()
     matched = await trigger()
     assert matched.outcome == "identified" and matched.embedding_contributed
     gallery.upsert.assert_called_once()
@@ -242,7 +257,7 @@ async def test_no_automatic_write_or_eviction(gallery, monkeypatch, settings, co
     capture(monkeypatch, sample())
     monkeypatch.setattr(config, "QUALITY_PROFILES", profiles(**settings))
     evict = AsyncMock()
-    monkeypatch.setattr(db, "evict_oldest_non_primary_face_image", evict)
+    monkeypatch.setattr(db, "evict_automatic", evict)
     monkeypatch.setattr(config, "MAX_EMBEDDINGS_PER_PERSON", 0)
     gallery.hit.score = confidence
     gallery.query.return_value = [gallery.hit]

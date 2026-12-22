@@ -4,13 +4,15 @@ import asyncio
 import logging
 import uuid
 from pathlib import Path
+from typing import Annotated
 
 import asyncpg
 import cv2
 import numpy as np
-from fastapi import APIRouter, File, Form, HTTPException, Path as PathParam, UploadFile
+from fastapi import APIRouter, File, Form, HTTPException, Path as PathParam, Response, UploadFile
 
 import config
+import curation
 import gallery
 import ha_snapshot
 import pipeline
@@ -94,6 +96,13 @@ async def update_person(
     return PersonOut(**row)
 
 
+@router.get("/{person_id}/gallery/v1")
+async def gallery_summary(person_id: uuid.UUID, response: Response):
+    """Private coverage and review candidates. No files, paths or embeddings."""
+    response.headers["Cache-Control"] = "private, no-store"
+    return await curation.summary(person_id)
+
+
 @router.post(
     "/{person_id}/images",
     response_model=EnrollmentResult,
@@ -104,6 +113,7 @@ async def enroll_image(
     file: UploadFile = File(...),
     is_primary: bool = Form(False),
     source: str = Form("upload"),
+    hat: Annotated[bool | None, Form()] = None,
 ) -> EnrollmentResult:
     person = await db.get_person(person_id)
     if person is None:
@@ -128,7 +138,7 @@ async def enroll_image(
 
     persisted = await _persist_enrollment(
         person_id=person_id,
-        evidence=Evidence.capture(img, best.face, None, pipeline.FOV_STANDARD, 0),
+        evidence=Evidence.capture(img, best.face, None, pipeline.FOV_STANDARD, 0, hat=hat),
         embedding=best.face.normed_embedding,
         quality_score=best.quality,
         is_primary=is_primary,
@@ -194,7 +204,7 @@ async def enroll_from_camera(
     persisted = await _persist_enrollment(
         person_id=person_id,
         evidence=Evidence.capture(
-            frames[best.frame_idx], best.face, payload.camera, fov_type, best.frame_idx,
+            frames[best.frame_idx], best.face, payload.camera, fov_type, best.frame_idx, hat=payload.hat,
         ),
         embedding=best.face.normed_embedding,
         quality_score=best.quality,
@@ -276,35 +286,16 @@ async def delete_face_image(
     Refuses to delete a row marked is_primary — caller should set-primary
     on a different image first so the gallery always has a primary.
     """
-    img = await db.get_face_image(person_id=person_id, face_image_id=face_image_id)
-    if img is None:
-        raise HTTPException(status_code=404, detail="face image not found")
-    if img["is_primary"]:
-        raise HTTPException(
-            status_code=409,
-            detail="cannot delete primary image; set another image as primary first",
-        )
-
-    async with gallery.lock:
-        deleted = await db.delete_face_image(person_id=person_id, face_image_id=face_image_id)
-    if deleted is None:
-        # Lost a race or concurrent edit flipped it to primary — surface the
-        # collision rather than silently 404'ing.
-        raise HTTPException(status_code=409, detail="face image could not be deleted")
-
-    abs_path = _resolve_face_image_path(deleted["path"])
-    try:
-        abs_path.unlink(missing_ok=True)
-    except Exception as e:
-        logger.warning("Failed to unlink %s during image delete: %s", abs_path, e)
-
-    try:
-        vector_store.delete_point(str(deleted["qdrant_point_id"]))
-    except Exception as e:
-        logger.warning(
-            "Failed to delete Qdrant point %s: %s", deleted["qdrant_point_id"], e,
-        )
-
+    async with gallery.write() as conn:
+        image = await conn.fetchrow("""
+            SELECT * FROM face_images WHERE id=$1 AND person_id=$2 FOR UPDATE
+        """, face_image_id, person_id)
+        if not image:
+            raise HTTPException(404, "face image not found")
+        await gallery.withdraw(conn, [image], person_id, image["detection_id"])
+        if image["detection_id"]:
+            await conn.execute("UPDATE face_detections SET embedding_contributed=false WHERE id=$1",
+                               image["detection_id"])
     return FaceImageDeleteResult(id=face_image_id)
 
 
@@ -317,9 +308,10 @@ async def set_primary_face_image(
     face_image_id: uuid.UUID = PathParam(...),
 ) -> FaceImageOut:
     """Atomically swap the primary marker to `face_image_id`."""
-    row = await db.set_primary_face_image(
-        person_id=person_id, face_image_id=face_image_id,
-    )
+    async with gallery.lock:
+        row = await db.set_primary_face_image(
+            person_id=person_id, face_image_id=face_image_id,
+        )
     if row is None:
         raise HTTPException(status_code=404, detail="face image not found")
     return FaceImageOut(**row)

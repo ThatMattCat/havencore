@@ -16,7 +16,7 @@ class Match:
     score: float | None = None
     # None with no person means a clean miss (including an empty gallery).
     reason: str | None = None
-    images: tuple[UUID, ...] = ()
+    points: tuple[tuple[UUID, UUID | None], ...] = ()
 
 
 def valid_embedding(face) -> bool:
@@ -39,12 +39,15 @@ def _rank(face) -> Match:
     while True:
         hits = vector_store.query(face.normed_embedding, limit)
         scores = {}
-        images = {}
+        points = {}
         for hit in hits:
             try:
                 score = float(hit.score)
-                if not math.isfinite(score) or not -1 <= score <= 1:
+                # A normalized float32 dot product can overshoot by an
+                # ulp on an exact repeat. Reject larger excursions.
+                if not math.isfinite(score) or abs(score) > 1 + np.finfo(np.float32).eps:
                     return Match(reason="invalid_score")
+                score = min(1., max(-1., score))
             except (AttributeError, TypeError, ValueError):
                 return Match(reason="invalid_score")
             try:
@@ -55,8 +58,9 @@ def _rank(face) -> Match:
                 scores[person] = score
                 raw = hit.payload.get("face_image_id")
                 try:
-                    images[person] = (UUID(str(raw)),) if raw is not None else ()
-                except ValueError:
+                    point = UUID(str(hit.id))
+                    points[person] = (point, UUID(str(raw)) if raw is not None else None)
+                except (AttributeError, ValueError):
                     return Match(reason="invalid_reference")
         if len(scores) >= 2 or len(hits) < limit:
             break
@@ -72,7 +76,7 @@ def _rank(face) -> Match:
         return Match(score=score)
     if len(ranked) > 1 and score - ranked[1][1] < config.MATCH_MARGIN:
         return Match(score=score, reason="ambiguous_identity")
-    return Match(winner, score, images=images[winner])
+    return Match(winner, score, points=(points[winner],))
 
 
 def match_views(faces) -> Match:
@@ -88,5 +92,5 @@ def match_views(faces) -> Match:
     if not matches or matches[0].person is None:
         return Match(score=max((m.score for m in matches if m.score is not None), default=None))
     # The weakest agreeing view also has to pass any improvement threshold.
-    images = tuple(dict.fromkeys(image for match in matches for image in match.images))
-    return Match(matches[0].person, min(m.score for m in matches), images=images)
+    points = tuple(dict.fromkeys(point for match in matches for point in match.points))
+    return Match(matches[0].person, min(m.score for m in matches), points=points)

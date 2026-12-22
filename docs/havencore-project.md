@@ -39,8 +39,9 @@ CAM-08d groups Needs review and adds optional batch review and cleanup previews.
 CAM-08e adds camera setup and profile management.
 CAM-08f adds named zones, exclusions and lines with a synthetic walk preview.
 CAM-08g adds authorized personal phone configuration.
+CAM-09a measures gallery coverage and protects approved references.
 Verified locally, awaiting rollout. Next in the [camera queue](#camera-work),
-CAM-09a curates a diverse face gallery.
+CAM-09b guides enrollment and suggestion review on the dashboard and phone.
 HC-01 through HC-38 remain complete and deployed.
 For each `next` or `fresh next`, follow [Next steps](#next-steps)
 and the [handoff instructions](#working-across-checkouts).
@@ -1287,9 +1288,15 @@ household media, real notifications and deployment remain separate.
     tests and an isolated publish, restore and pause rehearsal. No deployment,
     installation, device changes or real notifications. TalkBack, physical
     input and alignment remain separate checks.
-- [ ] **CAM-09a — Curate a diverse gallery.**
+- [x] **CAM-09a — Curate a diverse gallery.**
   Server. Measure coverage, limit duplicates, protect approved photos,
   quarantine uncertain additions and reconcile corrections with the index.
+  - Verified in havencore, 2026-12-22. [Synthetic checks](services/camera/verification.md#gallery-curation)
+    passed with 239 face and 874 agent tests plus unchanged mobile coverage.
+    Automatic learning and suggestions default off. CAM-09b can use the
+    private [gallery read](services/face-recognition/README.md#gallery-coverage-and-suggestions)
+    and fresh v2 previews. No paired change, deployment, device access
+    or real notifications. Camera calibration remains separate.
 - [ ] **CAM-09b — Guide enrollment and review suggestions.**
   Both. Show missing conditions, selected face and source. Test voluntary
   capture, cancellation, separate consent and discarded samples.

@@ -294,7 +294,8 @@ async def _run_rebuild(job_id: str) -> None:
                                 "source": source,
                             },
                         )
-                        await db.record_rebuild(fi_id, best.quality, evidence.subject.model_dump_json())
+                        await db.record_rebuild(fi_id, best.quality, evidence.subject.model_dump_json(),
+                                                evidence.conditions.model_dump_json())
                         job["totals"]["re_embedded"] += 1
                 except Exception as e:
                     job["totals"]["embed_failed"] += 1
@@ -308,13 +309,22 @@ async def _run_rebuild(job_id: str) -> None:
             try:
                 async with gallery.lock:
                     # Include additions committed during the rebuild.
-                    db_image_ids = {str(r["id"]) for r in await db.pool.fetch("SELECT id FROM face_images")}
+                    committed = {str(r["qdrant_point_id"]): (str(r["id"]), str(r["person_id"]))
+                                 for r in await db.pool.fetch(
+                                     "SELECT id, person_id, qdrant_point_id FROM face_images")}
                     pairs = await asyncio.to_thread(vector_store.scroll_all_payload)
                     orphan_ids: List[str] = []
                     for point_id, payload in pairs:
-                        fi = payload.get("face_image_id")
-                        if fi and fi not in db_image_ids:
+                        # A duplicate point may claim a real image ID. Only
+                        # the committed point belongs in this namespace.
+                        if point_id not in committed:
                             orphan_ids.append(point_id)
+                        else:
+                            image, person = committed[point_id]
+                            if (payload.get("face_image_id", image) != image
+                                    or payload.get("person_id") != person):
+                                job["errors"].append({"face_image_id": image,
+                                                      "reason": "point_payload_mismatch"})
                     if orphan_ids:
                         removed = await asyncio.to_thread(
                             vector_store.delete_points, orphan_ids,

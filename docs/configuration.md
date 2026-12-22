@@ -385,9 +385,9 @@ FACE_REC_MATCH_MARGIN=0.05
 # stricter than the match threshold so we only learn from confident hits.
 FACE_REC_IMPROVEMENT_THRESHOLD=0.65
 FACE_REC_QUALITY_FLOOR=0.40
-FACE_REC_QUALITY_PROFILES='{}'             # optional checks by snapshot camera and lighting
+FACE_REC_QUALITY_PROFILES='{}'             # automatic learning and suggestions off by default
 FACE_REC_IMPROVEMENT_QUALITY_FLOOR=0.65   # tune via the per-face quality logs (area/sharp/pose/bright breakdown)
-FACE_REC_MAX_EMBEDDINGS_PER_PERSON=50     # FIFO eviction on cap
+FACE_REC_MAX_EMBEDDINGS_PER_PERSON=50     # cap for automatic additions, preserves approved photos
 
 # Detector input size — InsightFace resizes the longest edge to this value
 # before RetinaFace runs. 1280 (vs buffalo_l's 640 default) gives ~3x the

@@ -24,6 +24,7 @@ import cv2
 import numpy as np
 
 import config
+import curation
 import gallery
 import snapshots
 import ha_snapshot
@@ -103,11 +104,10 @@ async def contribute_embedding_for_detection(
     expected_revision: int,
 ) -> bool:
     """Never improve from a detection edited since the match, even after undo."""
-    if limits is not None and (not limits.automatic_learning or not limits.allows_learning(quality)):
+    if limits is None or not (limits.automatic_learning or limits.suggest_references):
         return False
-    if quality < config.IMPROVEMENT_QUALITY_FLOOR:
-        return False
-    if confidence < config.IMPROVEMENT_THRESHOLD:
+    if not (limits.allows_learning(quality) and config.IMPROVEMENT_QUALITY_FLOOR <= quality <= 1
+            and config.MATCH_THRESHOLD < confidence <= 1):
         return False
 
     try:
@@ -115,23 +115,15 @@ async def contribute_embedding_for_detection(
             row = await db.lock_detection(conn, detection_id)
             if (not row or row["revision"] != expected_revision or row["person_id"] != person_id
                     or row["embedding_contributed"] or row["review_state"] == "rejected"
+                    or not row["subject"] or row["quality_score"] is None
+                    or not limits.allows_learning(row["quality_score"])
                     or await asyncio.to_thread(snapshots.read, row) != evidence.photo):
                 return False
-            count = await conn.fetchval("SELECT count(*) FROM face_images WHERE person_id=$1", person_id)
-            if count >= config.MAX_EMBEDDINGS_PER_PERSON:
-                if not await db.evict_oldest_non_primary_face_image(conn, person_id):
-                    return False
-            await gallery.persist(
-                conn=conn, directory=AUTO_IMPROVE_DIR, person_id=person_id, evidence=evidence,
-                embedding=face.normed_embedding, quality_score=quality, source="detection_auto",
-                detection_id=detection_id, is_primary=False,
-            )
-            await conn.execute("UPDATE face_detections SET embedding_contributed=true WHERE id=$1",
-                               detection_id)
+            return await curation.consider(conn, row, face, evidence, quality, confidence,
+                                           limits, AUTO_IMPROVE_DIR)
     except Exception:
         logger.warning("Automatic gallery contribution failed for %s", detection_id)
         return False
-    return True
 
 
 def _iou(a, b) -> float:
@@ -483,7 +475,8 @@ async def process_event(
         async with gallery.lock:
             confidence = match.score
             person_id = match.person
-            if person_id and not await db.references_current(person_id, match.images):
+            images = await db.resolve_match(match) if person_id else ()
+            if images is None:
                 person_id = None
             person_name = await db.get_person_name(person_id) if person_id else None
             if person_name is None:
@@ -522,7 +515,7 @@ async def process_event(
                 quality_score=best_quality,
                 snapshot_path=snapshot_rel_path,
                 subject=evidence.subject.model_dump_json(),
-                matched_images=match.images if person_id else (),
+                matched_images=images if person_id else (),
                 age=best_age,
                 sex=best_sex,
             )

@@ -52,7 +52,7 @@ def _compare(camera: str, views: tuple[Head, ...]):
         "index": best.frame_idx,
         "box": source_box(best.face.bbox, view.width, view.height),
         "passes_review_floor": match.person is None and best.limits.allows_review(best.quality),
-    }, match.images
+    }, match
 
 
 class TrackMatcher:
@@ -83,12 +83,12 @@ class TrackMatcher:
         # A timeout cannot preempt InsightFace. Keep the slot occupied until
         # native work actually finishes, and consume errors after cancellation.
         self._work.add_done_callback(self._finished)
-        result, images = await asyncio.shield(self._work)
+        result, match = await asyncio.shield(self._work)
         person = result.get("person_id")
         if person:
             async with gallery.lock:
                 if not (
-                    await db.references_current(person, images)
+                    await db.resolve_match(match) is not None
                     and await db.get_person_name(person) is not None
                 ):
                     return {"outcome": "uncertain", "reason": "gallery_changed"}

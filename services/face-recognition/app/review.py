@@ -126,6 +126,8 @@ async def preview(event):
                                 review_state=last["previous_state"]))
     try:
         _, evidence, token, actions = await verified(row)
+        if "add_reference" in actions and await gallery.duplicate(db.pool, row["person_id"], evidence):
+            actions.remove("add_reference")
         crop = await asyncio.to_thread(_crop, evidence)
         if await asyncio.to_thread(snapshots.read, row) != evidence.photo:
             conflict()
@@ -182,31 +184,7 @@ async def _retract(conn, row, reference_id=None):
             or (reference_id and (not images or images[0]["id"] != reference_id))):
         # A pre-provenance contribution cannot be safely attributed.
         conflict()
-    removed = 0
-    while images:
-        ids = []
-        for image in images:
-            if image["is_primary"] or (not removed and image["person_id"] != row["person_id"]):
-                conflict()
-            ids.append(image["id"])
-        await conn.execute("DELETE FROM face_images WHERE id=ANY($1::uuid[])", ids)
-        removed += len(ids)
-        dependents = await conn.fetch("""
-            WITH changed AS (
-                UPDATE face_detections SET person_id=NULL, matched_images=NULL,
-                    review_state='pending', embedding_contributed=false
-                WHERE matched_images && $1::uuid[] AND id<>$2
-                RETURNING id, revision
-            )
-            INSERT INTO face_rechecks (detection_id, revision) SELECT id, revision FROM changed
-            ON CONFLICT (detection_id) DO UPDATE SET revision=EXCLUDED.revision
-            RETURNING detection_id
-        """, ids, row["id"])
-        images = await conn.fetch("""
-            SELECT * FROM face_images WHERE detection_id=ANY($1::uuid[])
-              AND source='detection_auto' FOR UPDATE
-        """, [item["detection_id"] for item in dependents])
-    return removed
+    return await gallery.withdraw(conn, images, row["person_id"], row["id"])
 
 
 async def _change(conn, row, command, phone_id, verified_subject):

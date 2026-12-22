@@ -43,7 +43,7 @@ def gallery(monkeypatch, *results):
 
 
 def hit(person, score=0.81, **fields):
-    return SimpleNamespace(score=score, payload=dict(person_id=str(person), **fields))
+    return SimpleNamespace(id=person, score=score, payload=dict(person_id=str(person), **fields))
 
 
 @pytest.mark.asyncio
@@ -53,6 +53,8 @@ async def test_camera_contract_late_clear_best_region_and_no_writes(matcher, mon
 
     await db.migrate()
     person = (await db.create_person("Example", "guest", None))["id"]
+    image = uuid4()
+    await db.insert_face_image(image, person, "legacy.jpg", person, "upload", .9, False, None)
     query = gallery(monkeypatch, [hit(person)], [hit(person, 0.76)])
     for case, frame, face, *_ in scenarios():
         expected = {
@@ -82,7 +84,7 @@ async def test_camera_contract_late_clear_best_region_and_no_writes(matcher, mon
     assert reply.similarity == 0.76 and reply.index == 1 and reply.box == (30, 20, 150, 140)
     assert [c.args[0].tolist() for c in query.call_args_list] == [[1.0, 0.0], [0.8, 0.6]]
     assert not await pool.fetchval("SELECT count(*) FROM face_detections")
-    assert not await pool.fetchval("SELECT count(*) FROM face_images")
+    assert [r["id"] for r in await db.list_all_face_images()] == [image]
 
 
 @pytest.mark.asyncio
@@ -93,6 +95,7 @@ async def test_seam_and_guest_reach_gallery_separately(matcher, monkeypatch, poo
 
     await db.migrate()
     person = (await db.create_person("Example", "guest", None))["id"]
+    await db.insert_face_image(uuid4(), person, "legacy.jpg", person, "upload", .9, False, None)
     query = gallery(monkeypatch, [hit(person)], [])
     frame, resident = sample()
     _, guest = sample()

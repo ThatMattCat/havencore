@@ -48,6 +48,7 @@ CREATE TABLE IF NOT EXISTS face_images (
   created_at TIMESTAMPTZ DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS idx_face_images_person ON face_images(person_id);
+CREATE INDEX IF NOT EXISTS idx_face_images_point ON face_images(qdrant_point_id);
 
 CREATE TABLE IF NOT EXISTS face_detections (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -145,6 +146,35 @@ BEGIN
 END $$;
 CREATE OR REPLACE TRIGGER face_revision BEFORE UPDATE ON face_detections
     FOR EACH ROW EXECUTE FUNCTION bump_face_revision();
+
+-- Keep the measured view and automatic ancestry with the reference even
+-- after retention removes the source detection. Never guess legacy views.
+ALTER TABLE face_images ADD COLUMN IF NOT EXISTS conditions JSONB;
+ALTER TABLE face_images ADD COLUMN IF NOT EXISTS basis_images UUID[];
+UPDATE face_images i SET basis_images=d.matched_images FROM face_detections d
+    WHERE i.source='detection_auto' AND i.basis_images IS NULL AND i.detection_id=d.id
+      AND i.person_id=d.person_id AND d.matched_images IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_face_basis ON face_images USING gin(basis_images);
+
+-- Suggestions only link to existing evidence. No second file or point.
+CREATE TABLE IF NOT EXISTS face_suggestions (
+    detection_id UUID PRIMARY KEY REFERENCES face_detections ON DELETE CASCADE,
+    person_id UUID NOT NULL REFERENCES people ON DELETE CASCADE,
+    revision BIGINT NOT NULL,
+    conditions JSONB NOT NULL,
+    quality_score REAL NOT NULL,
+    similarity REAL NOT NULL,
+    reason TEXT NOT NULL,
+    expires_at TIMESTAMPTZ NOT NULL DEFAULT now() + interval '24 hours'
+);
+CREATE INDEX IF NOT EXISTS idx_face_suggestions_person ON face_suggestions(person_id);
+CREATE OR REPLACE FUNCTION clear_face_suggestion() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    DELETE FROM face_suggestions WHERE detection_id=OLD.id;
+    RETURN NEW;
+END $$;
+CREATE OR REPLACE TRIGGER invalidate_face_suggestion AFTER UPDATE ON face_detections
+    FOR EACH ROW EXECUTE FUNCTION clear_face_suggestion();
 
 -- Only the current revision may be undone or replayed. No copied names,
 -- photos, paths or vectors. Erase history with either profile or the event.
@@ -457,6 +487,8 @@ class Database:
         subject: str,
         detection_id: Optional[UUID] = None,
         conn: Optional[asyncpg.Connection] = None,
+        conditions: Optional[str] = None,
+        basis_images=(),
     ) -> dict[str, Any]:
         """Insert one face_images row, optionally swapping primary in the same tx."""
         assert self.pool is not None
@@ -471,12 +503,12 @@ class Database:
                     """
                     INSERT INTO face_images
                         (id, person_id, path, qdrant_point_id, source,
-                         quality_score, is_primary, subject, detection_id)
-                    VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+                         quality_score, is_primary, subject, detection_id, conditions, basis_images)
+                    VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
                     RETURNING id, path, is_primary, source, quality_score, created_at
                     """,
                     face_image_id, person_id, path, qdrant_point_id, source,
-                    quality_score, is_primary, subject, detection_id,
+                    quality_score, is_primary, subject, detection_id, conditions, basis_images or None,
                 )
         return dict(row)
 
@@ -546,34 +578,6 @@ class Database:
             )
         return dict(row) if row else None
 
-    async def delete_face_image(
-        self, person_id: UUID, face_image_id: UUID
-    ) -> Optional[dict[str, Any]]:
-        """Delete one face_image row; return path + qdrant_point_id for cleanup.
-
-        Returns None if the row doesn't belong to `person_id` (or doesn't
-        exist). Refuses to delete a row marked is_primary so the gallery
-        always has a primary as long as it has any images — the caller
-        should set-primary on another image first.
-        """
-        assert self.pool is not None
-        async with self.pool.acquire() as conn:
-            row = await conn.fetchrow(
-                """
-                WITH removed AS (
-                    DELETE FROM face_images
-                    WHERE id = $1 AND person_id = $2 AND is_primary = false
-                    RETURNING id, path, qdrant_point_id, detection_id
-                ), changed AS (
-                    UPDATE face_detections SET embedding_contributed=false
-                    FROM removed WHERE face_detections.id=removed.detection_id
-                )
-                SELECT id, path, qdrant_point_id FROM removed
-                """,
-                face_image_id, person_id,
-            )
-        return dict(row) if row else None
-
     async def set_primary_face_image(
         self, person_id: UUID, face_image_id: UUID
     ) -> Optional[dict[str, Any]]:
@@ -639,11 +643,26 @@ class Database:
 
     # --- detections ----------------------------------------------------
 
+    async def resolve_match(self, match, *, conn=None):
+        """Resolve legacy payloads by point ID. Never accept a second
+        point claiming the ID of a committed reference.
+        """
+        if not match.points:
+            return None
+        rows = await (conn or self.pool).fetch("""
+            SELECT qdrant_point_id, id FROM face_images
+            WHERE qdrant_point_id=ANY($1::uuid[]) AND person_id=$2 FOR KEY SHARE
+        """, [point for point, _ in match.points], match.person)
+        ids = dict(rows)
+        if len(ids) != len(rows) or any(
+            point not in ids or (image and ids[point] != image) for point, image in match.points
+        ):
+            return None
+        return tuple(dict.fromkeys(ids[point] for point, _ in match.points))
+
     async def references_current(self, person_id, images, *, conn=None):
-        # Pre-provenance hits have no image IDs. A stale or staged reference
-        # from a new writer must never be used even if Qdrant is behind.
         if not images:
-            return True
+            return False
         rows = await (conn or self.pool).fetch(
             "SELECT id FROM face_images WHERE id=ANY($1::uuid[]) AND person_id=$2 FOR KEY SHARE",
             images, person_id,
@@ -829,14 +848,15 @@ class Database:
         return [dict(r) for r in rows]
 
     async def record_rebuild(
-        self, face_image_id: UUID, quality_score: float, subject: str,
+        self, face_image_id: UUID, quality_score: float, subject: str, conditions: str,
     ) -> None:
         assert self.pool is not None
         async with self.pool.acquire() as conn:
             await conn.execute(
                 """UPDATE face_images SET quality_score = $2,
-                       subject = COALESCE(subject, $3::jsonb) WHERE id = $1""",
-                face_image_id, quality_score, subject,
+                       subject = COALESCE(subject, $3::jsonb),
+                       conditions = COALESCE(conditions, $4::jsonb) WHERE id = $1""",
+                face_image_id, quality_score, subject, conditions,
             )
 
     async def list_aged_detections(
@@ -962,14 +982,14 @@ class Database:
 
     # --- continuous improvement ---------------------------------------
 
-    async def evict_oldest_non_primary_face_image(self, conn, person_id: UUID) -> bool:
-        """Only evict automatic additions. Roll back eviction if replacement fails."""
+    async def evict_automatic(self, conn, image_id: UUID) -> bool:
+        """Recheck ownership of the slot before the transactional replacement."""
         row = await conn.fetchrow("""
-            DELETE FROM face_images WHERE id = (
-                SELECT id FROM face_images WHERE person_id=$1 AND NOT is_primary
-                  AND source='detection_auto' ORDER BY created_at, id LIMIT 1 FOR UPDATE
-            ) RETURNING detection_id
-        """, person_id)
+            DELETE FROM face_images WHERE id=$1 AND NOT is_primary AND source='detection_auto'
+              AND NOT EXISTS (SELECT FROM face_detections WHERE matched_images && ARRAY[$1::uuid])
+              AND NOT EXISTS (SELECT FROM face_images WHERE basis_images && ARRAY[$1::uuid])
+            RETURNING detection_id
+        """, image_id)
         if row and row["detection_id"]:
             await conn.execute("UPDATE face_detections SET embedding_contributed=false WHERE id=$1",
                                row["detection_id"])

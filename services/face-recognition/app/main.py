@@ -57,6 +57,7 @@ async def repair_reviews():
         try:
             async with gallery.lock:
                 await gallery.cleanup()
+                await db.pool.execute("DELETE FROM face_suggestions WHERE expires_at<=now()")
             await rescan.recheck_dependents()
         except Exception:
             logger.warning("Review repair deferred")

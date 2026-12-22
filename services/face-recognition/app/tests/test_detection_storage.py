@@ -43,11 +43,14 @@ async def _legacy_schema(pool, has_estimates):
     # Exercise both versions of the legacy detection table.
     await pool.execute("""
         DROP TRIGGER face_revision ON face_detections;
+        DROP TRIGGER invalidate_face_suggestion ON face_detections;
+        DROP TABLE face_suggestions;
         ALTER TABLE face_detections DROP COLUMN revision, DROP COLUMN matched_images, DROP COLUMN review_track,
             DROP COLUMN review_eligible,
             DROP COLUMN outcome, DROP COLUMN quality_reason,
             DROP COLUMN source_event_id, DROP COLUMN subject;
-        ALTER TABLE face_images DROP COLUMN subject, DROP COLUMN detection_id
+        ALTER TABLE face_images DROP COLUMN subject, DROP COLUMN detection_id,
+            DROP COLUMN conditions, DROP COLUMN basis_images
     """)
     if not has_estimates:
         await pool.execute("ALTER TABLE face_detections DROP COLUMN age, DROP COLUMN sex")
@@ -112,7 +115,8 @@ async def test_upgrade_preserves_history_and_cleanup_scopes(pool, has_estimates,
     await db.migrate()
     assert await pool.fetch("SELECT * FROM face_detections ORDER BY camera") == rows
     image = await pool.fetchrow("SELECT * FROM face_images")
-    assert dict(image) == dict(legacy_image, subject=None, detection_id=None)
+    assert dict(image) == dict(legacy_image, subject=None, detection_id=None, conditions=None, basis_images=None)
+    assert not await pool.fetchval("SELECT count(*) FROM face_suggestions")
 
     # Replay upgraded records with a photo for each nonblank path. Only the
     # two legacy empty-gallery cases can be reviewed, and only before expiry.
@@ -228,6 +232,9 @@ async def test_trigger_storage_and_wire_contract(
         id=uuid4(), score=.3 if hit == "below" else .7,
         payload={"person_id": str(uuid4() if hit == "stale" else person_id)},
     )
+    reference = uuid4()
+    if hit == "matched":
+        await db.insert_face_image(reference, person_id, "legacy.jpg", top.id, "upload", .9, False, None)
     monkeypatch.setattr(pipeline.vector_store, "query", lambda v, limit: [top] if hit else [])
     bridge = mqtt_bridge.FaceMqttBridge()
     sent = []
@@ -243,6 +250,7 @@ async def test_trigger_storage_and_wire_contract(
     assert row["source_event_id"] == "1893456000.123400"
     assert row["quality_score"] == pytest.approx(0 if outcome == "no_face" else quality)
     assert row["person_id"] == (person_id if hit == "matched" else None)
+    assert row["matched_images"] == ([reference] if hit == "matched" else None)
     assert row["snapshot_path"] == f"2030/01/01/{row['event_id']}.jpg"
     assert (tmp_path / row["snapshot_path"]).is_file()
 

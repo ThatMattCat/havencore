@@ -68,10 +68,11 @@ Returns 200 in all face-not-recognized cases:
 | `POST` | `/api/people` | Create person (`{name, access_level?, notes?}`) |
 | `GET` | `/api/people` | List all people with `image_count` and `access_level` |
 | `GET` | `/api/people/{id}` | Person detail + face_image rows |
+| `GET` | `/api/people/{id}/gallery/v1` | Private [gallery coverage and suggestions](../../docs/services/face-recognition/README.md#gallery-coverage-and-suggestions) |
 | `PATCH` | `/api/people/{id}` | Update `access_level` and/or `notes` |
 | `DELETE` | `/api/people/{id}` | Delete person, unlink JPEGs, drop Qdrant points (detection rows survive with `person_id` NULL'd) |
-| `POST` | `/api/people/{id}/images` | Multipart upload. Requires one clear face or returns 422. |
-| `POST` | `/api/people/{id}/enroll-from-camera` | Enroll the best view of a single subject from an HA burst. Mixed bursts return 422. |
+| `POST` | `/api/people/{id}/images` | Multipart upload with optional `hat`. Requires one clear face or returns 422. Identical photos return 409. |
+| `POST` | `/api/people/{id}/enroll-from-camera` | Enroll the best view of a single subject from an HA burst with optional `hat`. Mixed bursts return 422 and identical photos return 409. |
 | `DELETE` | `/api/people/{id}/images/{image_id}` | Remove one face image (refuses to delete `is_primary`) |
 | `POST` | `/api/people/{id}/images/{image_id}/set-primary` | Atomically swap the primary marker |
 
@@ -203,7 +204,7 @@ Run `services/face-recognition/test.sh` from the repository root with
 `face-recognition:latest` and `postgres:15-alpine` cached locally. The
 runner mounts the checkout read-only and shares a private loopback with
 a disposable PostgreSQL instance. Tests use temporary images and fake
-capture, detection, gallery search and MQTT. No camera, GPU, production
+capture, detection and MQTT. Gallery search uses synthetic matches and in-memory Qdrant. No camera, GPU, production
 database or service restart is needed. See the [detection migration](../../docs/services/face-recognition/README.md#detection-outcomes-and-review-eligibility).
 
 ### Compare face quality offline
@@ -302,10 +303,10 @@ container start).
 | `FACE_REC_MATCH_THRESHOLD` | `0.50` | Cosine similarity must exceed this between views and for each winning match |
 | `FACE_REC_MATCH_MARGIN` | `0.05` | Minimum similarity lead over a different person, in (0, 2]. Requires local calibration. |
 | `FACE_REC_IMPROVEMENT_THRESHOLD` | `0.65` | Match must clear this to additionally feed the gallery |
-| `FACE_REC_QUALITY_PROFILES` | `{}` | Optional [day and IR settings by camera](../../docs/services/face-recognition/README.md#camera-quality-profiles). Profiled cameras default to automatic learning off. |
+| `FACE_REC_QUALITY_PROFILES` | `{}` | Optional [day and IR settings by camera](../../docs/services/face-recognition/README.md#camera-quality-profiles). Automatic learning and review suggestions require explicit settings. |
 | `FACE_REC_QUALITY_FLOOR` | `0.40` | Faces below this quality are discarded outright |
 | `FACE_REC_IMPROVEMENT_QUALITY_FLOOR` | `0.65` | Quality cutoff for adding a detection to the gallery |
-| `FACE_REC_MAX_EMBEDDINGS_PER_PERSON` | `50` | FIFO cap on stored face images per person |
+| `FACE_REC_MAX_EMBEDDINGS_PER_PERSON` | `50` | Automatic additions respect the total image count and protect approved photos, primary photos and unique views. |
 
 ### Capture (burst)
 

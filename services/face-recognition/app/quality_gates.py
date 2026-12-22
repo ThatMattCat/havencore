@@ -27,6 +27,7 @@ class QualityLimits(BaseModel):
     review_floor: float = Field(default=.40, ge=0, le=1)
     learning_floor: float = Field(default=.65, ge=0, le=1)
     automatic_learning: bool = False
+    suggest_references: bool = False
 
     @model_validator(mode="after")
     def check_exposure(self):
@@ -46,6 +47,7 @@ class CameraProfile(BaseModel):
 
     day: QualityLimits
     ir: QualityLimits
+    outdoor: bool | None = None
 
     def for_frame(self, frame: np.ndarray) -> QualityLimits:
         return self.ir if lighting_condition(frame) == "ir" else self.day

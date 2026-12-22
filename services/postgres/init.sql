@@ -62,6 +62,7 @@ CREATE TABLE IF NOT EXISTS face_images (
     subject JSONB
 );
 CREATE INDEX IF NOT EXISTS idx_face_images_person ON face_images(person_id);
+CREATE INDEX IF NOT EXISTS idx_face_images_point ON face_images(qdrant_point_id);
 
 CREATE TABLE IF NOT EXISTS face_detections (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -111,6 +112,35 @@ BEGIN
 END $$;
 CREATE OR REPLACE TRIGGER face_revision BEFORE UPDATE ON face_detections
     FOR EACH ROW EXECUTE FUNCTION bump_face_revision();
+
+-- Keep the measured view and automatic ancestry with the reference even
+-- after retention removes the source detection. Never guess legacy views.
+ALTER TABLE face_images ADD COLUMN IF NOT EXISTS conditions JSONB;
+ALTER TABLE face_images ADD COLUMN IF NOT EXISTS basis_images UUID[];
+UPDATE face_images i SET basis_images=d.matched_images FROM face_detections d
+    WHERE i.source='detection_auto' AND i.basis_images IS NULL AND i.detection_id=d.id
+      AND i.person_id=d.person_id AND d.matched_images IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_face_basis ON face_images USING gin(basis_images);
+
+-- Suggestions only link to existing evidence. No second file or point.
+CREATE TABLE IF NOT EXISTS face_suggestions (
+    detection_id UUID PRIMARY KEY REFERENCES face_detections ON DELETE CASCADE,
+    person_id UUID NOT NULL REFERENCES people ON DELETE CASCADE,
+    revision BIGINT NOT NULL,
+    conditions JSONB NOT NULL,
+    quality_score REAL NOT NULL,
+    similarity REAL NOT NULL,
+    reason TEXT NOT NULL,
+    expires_at TIMESTAMPTZ NOT NULL DEFAULT now() + interval '24 hours'
+);
+CREATE INDEX IF NOT EXISTS idx_face_suggestions_person ON face_suggestions(person_id);
+CREATE OR REPLACE FUNCTION clear_face_suggestion() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    DELETE FROM face_suggestions WHERE detection_id=OLD.id;
+    RETURN NEW;
+END $$;
+CREATE OR REPLACE TRIGGER invalidate_face_suggestion AFTER UPDATE ON face_detections
+    FOR EACH ROW EXECUTE FUNCTION clear_face_suggestion();
 
 -- Only the current revision may be undone or replayed. No copied names,
 -- photos, paths or vectors. Erase history with either profile or the event.

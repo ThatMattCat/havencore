@@ -34,7 +34,8 @@ async def scan(pool, tmp_path, monkeypatch):
     monkeypatch.setattr(config, "RETENTION_UNKNOWN_DAYS", 30)
     assert cv2.imwrite(str(tmp_path / "demo.jpg"), np.zeros((64, 64, 3), np.uint8))
     person = (await db.create_person("Example", "guest", None))["id"]
-    hit = SimpleNamespace(score=.97, payload={"person_id": str(person)})
+    hit = SimpleNamespace(id=uuid4(), score=.97, payload={"person_id": str(person)})
+    await db.insert_face_image(uuid4(), person, "legacy.jpg", hit.id, "upload", .9, False, None)
     query = Mock(return_value=[hit])
     learn, publish = AsyncMock(return_value=True), Mock()
     monkeypatch.setattr(bridge, "_publish", publish)
@@ -163,7 +164,7 @@ async def test_apply_revalidates_proposals_and_versions(scan, pool, tmp_path):
     await pool.execute("UPDATE face_detections SET review_state='pending' WHERE id=$1", ids[1])
     await pool.execute("UPDATE face_detections SET review_state='rejected' WHERE id=$1", ids[2])
     other = (await db.create_person("Other", "guest", None))["id"]
-    scan.query.side_effect = [[scan.hit], [SimpleNamespace(score=.98, payload={"person_id": str(other)})], [scan.hit]]
+    scan.query.side_effect = [[scan.hit], [SimpleNamespace(id=uuid4(), score=.98, payload={"person_id": str(other)})], [scan.hit]]
     applied = await finish(scan, await start(scan, route + "/apply"))
     assert applied["totals"]["conflicts"] == 4
     assert applied["totals"]["matched"] == 1

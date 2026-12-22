@@ -162,7 +162,7 @@ async def test_rescan_skips_closed_evidence_and_loses_to_concurrent_review(clien
         return "standard"
 
     face = SimpleNamespace(bbox=[4, 4, 44, 44], normed_embedding=np.array([1., 0.]))
-    hit = SimpleNamespace(score=.95, payload={"person_id": str(person)})
+    hit = SimpleNamespace(id=uuid4(), score=.95, payload={"person_id": str(person)})
     contribute = AsyncMock()
     monkeypatch.setattr(pipeline, "select_best_face", lambda *_, **kw: pipeline.BestFace(face, .8, 0, 1, 1))
     monkeypatch.setattr(admin.vector_store, "query", lambda *_: [hit])

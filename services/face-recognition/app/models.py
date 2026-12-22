@@ -56,6 +56,7 @@ class EnrollmentResult(BaseModel):
 class EnrollFromCameraRequest(BaseModel):
     camera: str = Field(..., min_length=1, description="HA camera entity_id")
     is_primary: bool = False
+    hat: bool | None = Field(None, strict=True)
 
 
 class CameraEnrollmentResult(BaseModel):

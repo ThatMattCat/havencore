@@ -141,7 +141,7 @@ def _confirm_fixture(monkeypatch, tmp_path, rel):
     monkeypatch.setattr(detections.db, "lock_detection", _lock)
     pool = MagicMock()
     pool.fetch = AsyncMock(return_value=[])
-    pool.acquire.return_value.__aenter__.return_value = MagicMock(fetchval=AsyncMock())
+    pool.acquire.return_value.__aenter__.return_value = MagicMock(fetchval=AsyncMock(return_value=False))
     monkeypatch.setattr(detections.db, "pool", pool)
     monkeypatch.setattr(detections.db, "review_person", _review_person)
     monkeypatch.setattr(detections.db, "confirm_detection", _confirm)
@@ -335,7 +335,7 @@ def test_rescan_tiles_panoramic_snapshots(monkeypatch, tmp_path):
         admin.vector_store,
         "query",
         lambda vec, k: [
-            SimpleNamespace(score=0.95, payload={"person_id": str(person_id)})
+            SimpleNamespace(id=uuid.uuid4(), score=0.95, payload={"person_id": str(person_id)})
         ],
     )
 

@@ -73,7 +73,8 @@ The full env reference lives in [`docs/configuration.md` → Face recognition](.
 | Table | Purpose |
 |---|---|
 | `people` | Identity records — name (unique), `access_level` (`unknown\|resident\|guest\|blocked`), notes |
-| `face_images` | Per-person gallery — JPEG path, Qdrant point id, source (`upload\|detection_confirmed\|detection_auto\|agent_enroll`), is_primary, quality_score |
+| `face_images` | Per-person gallery with JPEG path, Qdrant point ID, source, primary flag, quality, subject, conditions and automatic reference ancestry |
+| `face_suggestions` | Short-lived review candidates linked to existing named detections |
 | `face_detections` | One snapshot per captured burst, including bursts with no usable face. Stores the outcome, scores, current person link, review state and whether the detection contributed a gallery image. Age and sex estimates are for display only. |
 
 `face_images.path` and `face_detections.snapshot_path` are stored relative to `SNAPSHOT_DIR` so rows survive container or mount-point moves.
@@ -146,7 +147,7 @@ the migrated columns and uses the private batch lookup below for
 4. Check for multiple subjects and apply `FACE_REC_QUALITY_FLOOR` and any [camera quality profile](#camera-quality-profiles). A later clear view can pass after earlier weak ones.
 5. [Match each distinct usable view](#matching-one-subject) separately. Pick the best quality frame for the snapshot.
 6. Persist one `face_detections` row and a full JPEG at `{SNAPSHOT_DIR}/{yyyy/mm/dd}/{event_id}.jpg`. A repeated ID gets a unique filename suffix to preserve the first photo.
-7. For an identification, check automatic learning permission, quality, `FACE_REC_IMPROVEMENT_QUALITY_FLOOR` and `FACE_REC_IMPROVEMENT_THRESHOLD` before adding a gallery image. At the `FACE_REC_MAX_EMBEDDINGS_PER_PERSON` cap only the oldest non-primary automatic addition may be evicted. Failed replacements preserve the previous gallery.
+7. For an identification, apply the [gallery policy](#gallery-coverage-and-suggestions) for this camera and lighting. Automatic learning and suggestions default off.
 8. Publish the result and return to `idle`. The manual HTTP trigger skips publication.
 
 If no usable subject remains, the middle frame provides context for
@@ -201,6 +202,58 @@ only the outcome, reason or selected region and scores, review quality
 flag and optional person ID. No embedding leaves the face service. No
 snapshot, detection row, reference, review or MQTT message is created.
 The companion upload path remains separate.
+
+### Gallery coverage and suggestions
+
+The private face-service read `GET /api/people/{id}/gallery/v1` returns
+`person_id`, `coverage` counts, `missing` conditions, counts by source
+in `cameras`, `images` and `suggestions`. It uses `private, no-store`.
+The dashboard proxy and paired APIs do not expose this read in CAM-09a.
+Counts include available gallery JPEGs only. A suggestion never counts.
+Each image gives its ID, source, optional detection ID, primary and
+automatic flags, availability, camera and conditions. The read omits
+file paths, subject digests, regions and vectors.
+
+| Condition | Evidence |
+|---|---|
+| `front`, `left`, `right` | Selected face yaw within ±12°, below −12° or above +12°. Check orientation on the intended cameras before rollout. |
+| `day`, `ir` | The existing [camera lighting estimate](#camera-quality-profiles). Uploads have no camera lighting tag. |
+| `outdoor` | Explicit optional boolean beside `day` and `ir` on the camera profile. |
+| `hat` | Optional owner-supplied boolean on upload or camera enrollment. No automatic clothing inference. |
+
+Missing metadata stays unknown. Verified rebuilds fill absent conditions
+and preserve stored tags. Identical saved JPEGs for the same person
+return 409 on enrollment. V2 omits the duplicate add action and legacy
+confirm can keep just the label. Explicit enrollments remain under owner
+control, including similar views and additions above the automatic cap.
+
+For a named detection, both automatic learning and suggestions require
+an enabled camera mode, a verified snapshot, the learning floor and
+`FACE_REC_IMPROVEMENT_QUALITY_FLOOR`. Check the selected view again
+against the current gallery. Skip a changed identity, an existing
+camera/angle/lighting combination or cosine similarity at least 0.97.
+This duplicate filter and the angle bands are provisional curation
+settings. Identity thresholds are unchanged.
+
+Automatic additions need `automatic_learning`, the improvement similarity
+threshold across views and verified approved references behind the match.
+Automatic photos cannot train further automatic additions. At
+`FACE_REC_MAX_EMBEDDINGS_PER_PERSON`, a new condition or camera may
+replace the lowest-quality expendable automatic photo. Keep primary
+photos, approved photos, the last sample of each measured condition
+and camera, and references still supporting matches. Above the cap,
+pause automatic additions. A failed replacement rolls back.
+
+Review-only mode and uncertain additions use a separate queue with
+reasons `review_only`, `weak_match`, `unverified_basis` or `gallery_full`.
+Keep up to five distinct JPEGs per person for 24 hours, prioritizing
+missing conditions, then new cameras and higher quality. Each suggestion gives the detection
+ID and revision, capture time, camera, conditions, reason, quality,
+similarity and expiry. It has no separate file or Qdrant point.
+Edits invalidate the suggestion and deletion cascades. Missing or
+expired evidence and disabled modes hide candidates. Request a fresh
+[v2 preview](#versioned-detection-review) to check the selected crop,
+identity, revision and allowed actions before any explicit addition.
 
 ### Saved subject and gallery rebuild
 
@@ -289,9 +342,13 @@ recheck the claimed revision before learning. Rebuild checks ownership
 after inference. Keep one face-service process, as required for the
 maintenance job registry and the gallery writer lock.
 
-New automatic matches record the winning image IDs when present in the
-vector payload. Withdrawing a derived reference clears affected automatic
-labels and their dependent automatic references in the same transaction.
+For every winning point, verify its ID, person and any supplied image ID
+against PostgreSQL. Legacy points can resolve by point ID alone within
+the person's gallery. Store the winning image IDs with the decision and
+any automatic photo. Migration copies known dependencies from surviving
+detections. The photo keeps those links after detection expiry.
+Correcting a label or removing a reference withdraws dependent automatic
+photos and clears affected automatic labels in the same transaction.
 The service retries matching those decisions against remaining references
 without learning or publishing. A newer human edit wins. Old decisions
 without this provenance cannot be traced automatically. Original capture
@@ -301,7 +358,9 @@ PostgreSQL tracks cleanup before a reference write. Commit cancels that
 cleanup alongside the reference insert. Removing a gallery row queues
 cleanup in the deleting transaction. Snapshot purges check revisions and
 remove only unshared files after committing. The service retries pending
-cleanup and rechecks at startup and every 30 seconds. A withdrawn or
+cleanup and rechecks at startup and every 30 seconds. File and vector
+deletions can succeed independently. Silent rechecks wait for pending
+vector deletions so a stale runner-up cannot force a tie. A withdrawn or
 uncommitted image ID cannot substantiate a match even if its vector
 remains in Qdrant. Check `face_cleanup` and `face_rechecks` counts if
 storage or inference remains unavailable. Rebuild can also remove older
@@ -331,7 +390,7 @@ The HA-side automation that fires the trigger is documented in [`docs/integratio
 
 ## HTTP API
 
-All paths below are served on port 6006 directly. The agent at port 6002 mirrors them under `/api/face/*` for the SvelteKit `/people` UI — see [API reference](../../api-reference.md#face-recognition-agent-proxy).
+All paths below are served on port 6006 directly. The [agent proxy](../../api-reference.md#face-recognition-agent-proxy) exposes the dashboard subset under `/api/face/*`.
 
 ### People
 
@@ -340,6 +399,7 @@ All paths below are served on port 6006 directly. The agent at port 6002 mirrors
 | `GET` | `/api/people` | List with `image_count` per person |
 | `POST` | `/api/people` | Create — body `{name, access_level?, notes?}` |
 | `GET` | `/api/people/{id}` | Detail with image gallery (primary first) |
+| `GET` | `/api/people/{id}/gallery/v1` | Private [coverage and suggestions](#gallery-coverage-and-suggestions) |
 | `PATCH` | `/api/people/{id}` | Partial update of `access_level` and/or `notes` |
 | `DELETE` | `/api/people/{id}` | Cascade: face_images rows (FK), JPEG files, Qdrant points by payload filter. Detection rows survive with `person_id=NULL` |
 
@@ -347,8 +407,8 @@ All paths below are served on port 6006 directly. The agent at port 6002 mirrors
 
 | Method | Path | Notes |
 |---|---|---|
-| `POST` | `/api/people/{id}/images` | Multipart upload with optional `is_primary`. Requires one clear face or returns 422. |
-| `POST` | `/api/people/{id}/enroll-from-camera` | Requires a single consistent subject across the HA burst or returns 422. Body `{camera, is_primary?}`. Does NOT create a detection row or publish MQTT |
+| `POST` | `/api/people/{id}/images` | Multipart upload with optional `is_primary` and `hat`. Requires one clear face or returns 422. |
+| `POST` | `/api/people/{id}/enroll-from-camera` | Requires a single consistent subject across the HA burst or returns 422. Body `{camera, is_primary?, hat?}`. Skips detection history and MQTT. |
 | `DELETE` | `/api/people/{id}/images/{img_id}` | Deletes file + Qdrant point + DB row. Refuses to delete `is_primary` rows — set another primary first |
 | `POST` | `/api/people/{id}/images/{img_id}/set-primary` | Atomic primary swap |
 
@@ -449,7 +509,7 @@ A periodic asyncio task started by the FastAPI lifespan prunes old detection row
 - `FACE_REC_RETENTION_SWEEP_INTERVAL_MIN` (default 60) — set to 0 to disable the periodic loop.
 - `FACE_REC_RETENTION_SWEEP_ON_STARTUP` (default true) — runs one sweep when the service starts.
 
-Auto-improvement face_images are NOT touched here — they're gallery state, capped by the FIFO eviction the pipeline does.
+The sweep leaves gallery photos alone. [Gallery curation](#gallery-coverage-and-suggestions) manages automatic additions separately.
 
 Operators can force a sweep via `POST /api/admin/retention/sweep` (useful right after lowering a threshold).
 
@@ -501,8 +561,9 @@ calibrate matching thresholds.
 
 ### Camera quality profiles
 
-**Off by default.** With no profile for a camera, the existing score,
-review behavior and automatic improvement settings still apply. Compare
+**Off by default.** With no profile a camera keeps score-based matching
+and review. As of CAM-09a it cannot add automatic photos or suggestions.
+Compare
 [synthetic views](../../../services/face-recognition/README.md#compare-camera-gates-offline)
 before changing settings. The example below is for replay only.
 
@@ -516,8 +577,8 @@ unknown fields, invalid ranges and missing modes stop startup without
 printing the configuration. Keep the last known good value. For rollback,
 restore that value or remove the camera entry and recreate the face
 service during an authorized rollout. An empty object or unset variable
-restores the previous behavior for every camera, **including automatic
-improvement**. No setting change rewrites historical review eligibility,
+disables automatic learning and suggestions for every camera.
+No setting change rewrites historical review eligibility,
 removes existing references or reruns past triggers.
 
 The HA snapshot provides BGR pixels without a verified day/night signal.
@@ -536,7 +597,8 @@ Use identical settings in both modes if the distinction is unreliable.
 | `match_floor` | 0.40. Both this and the global quality floor must pass before gallery search. The gallery similarity threshold is unchanged. |
 | `review_floor` | 0.40. At capture, an unmatched face must also clear this score to enter review. |
 | `learning_floor` | 0.65. Applies to camera enrollment, confirmation and automatic contributions. Saved photos require both the capture and remeasured scores to pass. Confirmation can save a label alone. |
-| `automatic_learning` | False. Enabling it permits live and legacy direct rescan contributions only if the existing improvement thresholds also pass. |
+| `suggest_references` | False. Enable to propose review candidates without automatic enrollment. |
+| `automatic_learning` | False. Enables [curated additions and quarantine](#gallery-coverage-and-suggestions) for live matches and legacy direct rescans in this mode. |
 
 Each failed view has a specific reason such as `small_crop`,
 `large_pose_angle`, `low_feature_contrast` or `below_quality_floor`.
@@ -561,7 +623,7 @@ HA's `camera_proxy` returned 0 frames. Check `HAOS_URL` / `HAOS_TOKEN` and that 
 
 Check the improvement gates. On outdoor wide-angle cameras, `quality_score`
 often falls below `FACE_REC_IMPROVEMENT_QUALITY_FLOOR` (default 0.65).
-For [profiled cameras](#camera-quality-profiles), also check `automatic_learning` and the learning floor.
+Check the [camera profile](#camera-quality-profiles), `automatic_learning` and the learning floor.
 
 ### Managing the review queue
 
@@ -684,7 +746,7 @@ still work per detection. No visit evidence enters the household gallery.
 
 ### Postgres + Qdrant drift suspected
 
-`POST /api/admin/rebuild-embeddings`, then poll `GET /api/admin/jobs/{job_id}`. The orphan-cleanup pass removes Qdrant points whose payload references no DB row. Per-row failures land in `errors[]`.
+`POST /api/admin/rebuild-embeddings`, then poll `GET /api/admin/jobs/{job_id}`. The orphan check removes uncommitted point IDs even if their payload claims an active image. Inspect `errors[]` for skipped photos or remaining payload mismatches.
 
 ## Related files
 
