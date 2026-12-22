@@ -15,6 +15,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
 from .api import create_app
+from .ha import Report
 from .legacy import MAX_RGB
 from .settings import Inventory, Settings
 from .settings_io import load
@@ -70,9 +71,10 @@ def reads(dsn, token):
     return app
 
 
-def application(shadow: Shadow, read_token, mirror_token):
+def application(shadow: Shadow, read_token, mirror_token, ha_token=None):
     read, mirror = credential(read_token), credential(mirror_token)
-    if read == mirror:
+    ha = credential(ha_token) if ha_token is not None else None
+    if read == mirror or ha in (read, mirror):
         raise ValueError("separate credentials required")
     app = reads(shadow.dsn, read_token)
 
@@ -118,6 +120,25 @@ def application(shadow: Shadow, read_token, mirror_token):
             raise HTTPException(400, "invalid sample") from None
         return Response(status_code=204)
 
+    if ha:
+
+        @app.post("/v1/ha/{camera}")
+        async def report(request: Request, camera: str):
+            authorize(request, ha)
+            worker = shadow.cameras.get(camera)
+            if not worker or not worker.ha.labels or shadow.stopping.is_set():
+                raise HTTPException(404, "inactive binding")
+            try:
+                data = await asyncio.wait_for(sample_bytes(request, 8192), 0.5)
+                message = Report.model_validate_json(data)
+                if shadow.stopping.is_set():
+                    raise HTTPException(503, "stopped")
+                if not worker.ha.accept(message, worker.epoch):
+                    raise HTTPException(429, "busy")
+            except (ValueError, asyncio.TimeoutError):
+                raise HTTPException(400, "invalid report") from None
+            return Response(status_code=202)
+
     return app
 
 
@@ -135,6 +156,9 @@ async def serve():
         shadow,
         (CONFIG / "read").read_text().strip(),
         (CONFIG / "mirror").read_text().strip(),
+        (CONFIG / "ha").read_text().strip()
+        if any(c.enabled and c.ha_inputs for c in shadow.settings.cameras)
+        else None,
     )
     server = uvicorn.Server(
         uvicorn.Config(

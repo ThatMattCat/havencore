@@ -155,7 +155,7 @@ class VisitFeed:
             visit["observations"] = cur.execute(
                 """SELECT o.id, o.schema_version, o.member_id, o.camera, o.epoch,
                           o.source, o.source_event_id, o.observed_at, o.received_at,
-                          o.kind, o.label, o.score, o.producer, o.validity, o.box,
+                          o.kind, o.label, o.ha_state, o.score, o.producer, o.validity, o.box,
                           o.overlap, o.sequence, o.segment, o.timing,
                           f.id AS decision_id, f.model_revision, f.gallery_revision,
                           f.main_timing, f.crop, f.result AS decision

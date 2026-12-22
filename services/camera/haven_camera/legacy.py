@@ -36,6 +36,11 @@ class LegacySource:
         self._last = 0
         self._stopped = False
 
+    @property
+    def epoch(self):
+        # Signals can precede the first ever copied burst or arrive without video.
+        return max(1, self._epoch)
+
     def begin(self) -> UUID | None:
         now = millis()
         if self._stopped or self._busy or (self._ticket and now < self._expires):

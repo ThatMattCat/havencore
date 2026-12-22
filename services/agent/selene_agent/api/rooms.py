@@ -9,6 +9,7 @@ from fastapi import HTTPException
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from selene_agent.utils import config
+from selene_agent.utils.ha_socket import authenticated_socket as _authenticated_socket
 from selene_agent.utils.device_registry import CONTROL_ENTITY, Device, device_registry
 
 
@@ -66,18 +67,6 @@ async def _rest(client, path, payload=None):
             raise _failure()
         if payload is None:
             return await response.json()
-
-
-@asynccontextmanager
-async def _authenticated_socket(client):
-    async with client.ws_connect(config.HA_WS_URL) as ws:
-        if (await ws.receive_json()).get("type") != "auth_required":
-            raise ValueError()
-        await ws.send_json({"type": "auth", "access_token": config.HAOS_TOKEN})
-        if (await ws.receive_json()).get("type") != "auth_ok":
-            raise ValueError()
-
-        yield ws
 
 
 async def _registries(client, *names):

@@ -29,6 +29,7 @@ from selene_agent.providers import build_provider
 from selene_agent.providers.vllm import VLLMProvider
 from selene_agent.utils.session_pool import SessionOrchestratorPool
 from selene_agent.utils.origins import install_origin_policy
+from selene_agent.services.camera_bridge import camera_bridge
 
 # API routers
 from selene_agent.api.chat import router as chat_router, ws_router as chat_ws_router
@@ -341,7 +342,8 @@ async def lifespan(app: FastAPI):
 
     logger.info("Selene Agent initialized successfully")
 
-    yield
+    async with camera_bridge():
+        yield
 
     logger.info("Shutting down Selene Agent")
     try:

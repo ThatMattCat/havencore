@@ -12,6 +12,7 @@ from .coral import CoralPool
 from .cpu import CpuDetector
 from .detection import Scanner, StaleFrame
 from .evidence import EvidenceStore
+from .ha import HAInbox
 from .ingest import Supervisor
 from .legacy import MAX_AGE_MS, LegacySource, millis
 from .media_volume import StoragePressure, locked_volume
@@ -67,12 +68,23 @@ class CameraWorker:
 
     def __init__(self, config, source, pool, store):
         self.source, self.store = source, store
-        self.scanner = Scanner(config, pool)
-        self.tracker = Tracker(store.camera)
-        self.recorder = TrackRecorder(store)
+        self.producer = config.binding.adapter
+        if source is not None:
+            self.scanner = Scanner(config, pool)
+            self.tracker = Tracker(store.camera)
+            self.recorder = TrackRecorder(store)
+        self.ha = HAInbox(config.camera.ha_inputs)
         self.counts = Counter()
-        self.status = "waiting"
+        self.status = "waiting" if source is not None else "sensor_only"
         self.last_sample = self.last_scan = None
+
+    @property
+    def epoch(self):
+        if self.source is None:
+            return 1
+        if isinstance(self.source, LegacySource):
+            return self.source.epoch
+        return self.source.buffers[self.store.camera, "sub"].epoch
 
     async def process(self, frame):
         self.last_sample = frame.received_at
@@ -104,8 +116,9 @@ class CameraWorker:
     async def run(self, stopping):
         loop = asyncio.get_running_loop()
         tick = loop.time() + TICK_S
-        ended = False
+        ended = self.source is None
         while not stopping.is_set():
+            await self.ha.drain(self.store)
             if loop.time() >= tick:
                 await asyncio.to_thread(self.store.tick)
                 tick = loop.time() + TICK_S
@@ -128,8 +141,10 @@ class CameraWorker:
                     raise
                 break
             del frame
-        for track in self.tracker.stop():
-            await asyncio.to_thread(self.recorder.end, track)
+        self.ha.pending.clear()
+        if self.source is not None:
+            for track in self.tracker.stop():
+                await asyncio.to_thread(self.recorder.end, track)
 
     def health(self, now):
         legacy = isinstance(self.source, LegacySource)
@@ -137,18 +152,19 @@ class CameraWorker:
         if status == "running" and self.last_sample + timedelta(seconds=3) < now:
             status = "idle" if legacy else "stalled"
         if (
-            not legacy
+            isinstance(self.source, Supervisor)
             and status == "waiting"
             and any(b.gaps for b in self.source.buffers.values())
         ):
             status = "stalled"
         return {
-            "producer": "legacy" if legacy else "fixture",
+            "producer": self.producer,
             "status": status,
             "last_sample": self.last_sample,
             "last_scan": self.last_scan,
             "counts": dict(self.counts),
             "comparison": dict(self.source.counts) if legacy else {},
+            "ha": self.ha.health(now),
         }
 
 
@@ -173,10 +189,15 @@ class Shadow:
         now = utcnow()
         cameras = {key: worker.health(now) for key, worker in self.cameras.items()}
         degraded = (
-            not self.pool.healthy()
+            (self.pool is not None and not self.pool.healthy())
             or self.broker != "connected"
             or self.storage != "ok"
             or any(c["status"] == "stalled" for c in cameras.values())
+            or any(
+                item["status"] != "available"
+                for c in cameras.values()
+                for item in c["ha"]["inputs"]
+            )
         )
         return {
             "schema_version": 1,
@@ -190,9 +211,9 @@ class Shadow:
             "failure": self.failure,
             "observed_at": now,
             "expires_at": now + timedelta(seconds=5),
-            "backend": self.pool.active,
-            "reason": self.pool.reason,
-            "pool_counts": dict(self.pool.counts),
+            "backend": self.pool.active if self.pool else "sensor_only",
+            "reason": self.pool.reason if self.pool else "no_video_configured",
+            "pool_counts": dict(self.pool.counts) if self.pool else {},
             "broker": self.broker,
             "storage": self.storage,
             "sweeps": self.sweeps,
@@ -246,8 +267,14 @@ class Shadow:
             for k, v in resolve(self.settings, self.inventory).items()
             if v.camera.enabled
         }
-        backends = {c.camera.detector.preferred for c in configs.values()}
-        if self.settings.mode != "shadow" or len(backends) != 1 or self.tasks:
+        video = {k: c for k, c in configs.items() if c.binding.adapter != "ha"}
+        backends = {c.camera.detector.preferred for c in video.values()}
+        if (
+            self.settings.mode != "shadow"
+            or not configs
+            or len(backends) > 1
+            or self.tasks
+        ):
             raise ValueError("expected enabled shadow cameras sharing one pool")
         paths = {
             (c.binding.ref, role): fixtures / f"{c.binding.ref}.{role}.mkv"
@@ -281,23 +308,30 @@ class Shadow:
                 startup=True,
             )
             feed = VisitFeed(await database())
-            cpu = await asyncio.to_thread(
-                CpuDetector, models / "ssd_mobilenet_v1_12.onnx"
-            )
-            self.pool = await stack.enter_async_context(
-                CoralPool(
-                    configs,
-                    Path("/opt/coral/bin/python") if "coral_usb" in backends else None,
-                    models / "ssd_mobilenet_v1_coco_quant_postprocess_edgetpu.tflite",
-                    cpu,
+            self.pool = None
+            if video:
+                cpu = await asyncio.to_thread(
+                    CpuDetector, models / "ssd_mobilenet_v1_12.onnx"
                 )
-            )
+                self.pool = await stack.enter_async_context(
+                    CoralPool(
+                        video,
+                        Path("/opt/coral/bin/python")
+                        if "coral_usb" in backends
+                        else None,
+                        models
+                        / "ssd_mobilenet_v1_coco_quant_postprocess_edgetpu.tflite",
+                        cpu,
+                    )
+                )
             for key, config in configs.items():
                 writer = await asyncio.to_thread(
                     VisitStore, await database(), key, self.revision
                 )
                 await asyncio.to_thread(writer.recover)
-                if config.binding.adapter == "legacy":
+                if config.binding.adapter == "ha":
+                    source = None
+                elif config.binding.adapter == "legacy":
                     source = LegacySource(key, config.capture.detect_fps)
                     self.sources[config.binding.ref] = source
                 else:
@@ -315,10 +349,11 @@ class Shadow:
                 yield self
             finally:
                 self.stopping.set()
-                for camera in self.cameras.values():
+                producers = [self.cameras[k] for k in video]
+                for camera in producers:
                     camera.scanner.stop()
                 await asyncio.gather(
-                    *(c.source.stop() for c in self.cameras.values()),
+                    *(c.source.stop() for c in producers),
                     return_exceptions=True,
                 )
                 await asyncio.gather(*self.tasks, return_exceptions=True)

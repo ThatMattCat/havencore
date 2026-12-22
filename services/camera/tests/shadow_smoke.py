@@ -62,6 +62,19 @@ assert json.loads(message.payload)["visit_id"] == visit["visit_id"]
 detail = request("visits/" + visit["visit_id"])
 assert detail["observations"] and not detail["face_evidence"]
 assert all(o["decision"] is None for o in detail["observations"])
+if Path("/config/ha").is_file():
+    signals = [o for o in detail["observations"] if o["kind"] == "ha"]
+    assert sorted(o["label"] for o in signals) == [
+        "animal",
+        "contact",
+        "doorbell",
+        "motion",
+        "person",
+        "vehicle",
+    ]
+    assert all(o["source_event_id"] == "001700000000.004500" for o in signals)
+    assert any(o["kind"] == "object" for o in detail["observations"])
+    print("One visit contains all six HA classes and tracked video.")
 health = request("health")
 assert health["status"] == "ok" and health["backend"] == "cpu"
 assert health["cameras"]["demo_entry"]["comparison"].get("no_face/person") == 1

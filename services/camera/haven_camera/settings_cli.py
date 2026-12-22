@@ -75,6 +75,7 @@ def _run(args: argparse.Namespace) -> str:
                             "capture": c.capture.model_dump(),
                             "detector": c.camera.detector.model_dump(),
                             "objects": c.objects,
+                            "ha_inputs": [i.label for i in c.camera.ha_inputs],
                             "origins": c.origins,
                             "min_score": c.min_score,
                             "score_origin": c.score_origin,

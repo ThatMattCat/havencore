@@ -40,6 +40,14 @@ class VisitPolicy(Model, frozen=True):
 DEFAULT_POLICY = VisitPolicy()
 
 
+def valid_edge(label, state):
+    if label == "contact":
+        return state in ("on", "off")
+    if label == "doorbell":
+        return state == "ring"
+    return label in HA_CLASSES and state == "on"
+
+
 def identifier(value):
     return TypeAdapter(Id).validate_python(value, strict=True)
 
@@ -306,6 +314,10 @@ class VisitStore:
                 raise ValueError("sound unavailable")
         elif signal.kind != "ha" or signal.label not in HA_CLASSES:
             raise ValueError("unsupported signal")
+        if signal.ha_state is not None and (
+            signal.kind != "ha" or not valid_edge(signal.label, signal.ha_state)
+        ):
+            raise ValueError("invalid HA transition")
         if signal.score is not None:
             TypeAdapter(Unit).validate_python(signal.score, strict=True)
         key = signal.source_event_id
@@ -350,8 +362,8 @@ class VisitStore:
             cur.execute(
                 """INSERT INTO camera_observations
                    (id,member_id,camera,epoch,source,source_event_id,observed_at,received_at,
-                    kind,label,score,producer,validity)
-                   VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
+                    kind,label,ha_state,score,producer,validity)
+                   VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
                 (
                     self.next_id(),
                     member,
@@ -363,6 +375,7 @@ class VisitStore:
                     received_at,
                     signal.kind,
                     signal.label,
+                    signal.ha_state,
                     signal.score,
                     Jsonb({"revision": producer}),
                     "late" if change == "amended" else "current",

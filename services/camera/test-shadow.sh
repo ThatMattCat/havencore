@@ -2,7 +2,7 @@
 # Exercise the built image without joining Compose or using any household input.
 set -euo pipefail
 cd "$(dirname "$0")"
-image=${1:-havencore-camera:0.11.0}
+image=${1:-havencore-camera:0.12.0}
 model=${HAVEN_CAMERA_TEST_MODEL:?set the absolute path to the pinned ONNX model}
 test -f "$model"
 work=$(mktemp -d)
@@ -14,14 +14,20 @@ cleanup_shadow_test() {
     if [[ -n $pg ]]; then docker stop "$pg" >/dev/null; fi
     if [[ -n ${mqtt_socket:-} ]]; then docker volume rm "$mqtt_socket" >/dev/null; fi
     if [[ -n ${db_socket:-} ]]; then docker volume rm "$db_socket" >/dev/null; fi
-    rm -f "$work/config/"{settings.yaml,inventory.yaml,read,mirror}
+    rm -f "$work/config/"{settings.yaml,inventory.yaml,read,mirror,ha}
     rmdir "$work/config" "$work"
 }
 trap cleanup_shadow_test EXIT
 mkdir "$work/config"
-cp fixtures/shadow.yaml "$work/config/settings.yaml"
+draft=shadow
+tokens=(read mirror)
+if [[ -n ${HAVEN_CAMERA_TEST_AGENT_IMAGE:-} ]]; then
+    draft=shadow-ha
+    tokens+=(ha)
+fi
+cp "fixtures/$draft.yaml" "$work/config/settings.yaml"
 cp fixtures/shadow-inventory.yaml "$work/config/inventory.yaml"
-for name in read mirror; do
+for name in "${tokens[@]}"; do
     python3 -c 'import secrets; print(secrets.token_urlsafe(32))' > "$work/config/$name"
 done
 chmod 755 "$work/config"
@@ -55,4 +61,12 @@ for attempt in {1..10}; do
     if (( attempt == 10 )); then echo "shadow not ready" >&2; exit 1; fi
     sleep 1
 done
+if [[ $draft == shadow-ha ]]; then
+    # Share only the disposable camera's loopback. No other service tokens.
+    docker run --pull never --rm -i --network "container:$camera" \
+        -v "$PWD/../agent/selene_agent:/app/selene_agent:ro" \
+        -v "$work/config/ha:/run/camera-ha/ha:ro" \
+        -v "$PWD/fixtures/ha-bindings.json:/run/camera-ha/bindings.json:ro" \
+        -w /app "$HAVEN_CAMERA_TEST_AGENT_IMAGE" python -B - < tests/ha_smoke.py
+fi
 docker exec -i "$camera" python - < tests/shadow_smoke.py

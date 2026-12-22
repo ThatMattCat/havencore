@@ -27,8 +27,9 @@ CAM-05c tracks people and moving objects with separate face evidence keys.
 CAM-05d selects aligned views and reuses face decisions within reliable segments.
 CAM-05e persists camera-local visits and publishes private revision notices.
 CAM-05f adds opt-in shadow comparisons from copies of legacy bursts.
+CAM-06a adds explicitly mapped Home Assistant observations with or without video.
 Verified locally, awaiting rollout. Next in the [camera queue](#camera-work),
-CAM-06a maps Home Assistant camera capabilities and events.
+CAM-06b detects selected sounds locally.
 HC-01 through HC-38 remain complete and deployed.
 For each `next` or `fresh next`, follow [Next steps](#next-steps)
 and the [handoff instructions](#working-across-checkouts).
@@ -1126,16 +1127,26 @@ household media, real notifications and deployment remain separate.
 
 #### Understand events
 
-- [ ] **CAM-06a — Map Home Assistant camera capabilities and events.**
+- [x] **CAM-06a — Map Home Assistant camera capabilities and events.**
   Server. Bind person, animal, vehicle, motion, contact and doorbell inputs
   explicitly. Test overlapping classes, renames, disconnects and HA-only fallback.
   - Keep HA credentials in the agent. The [shadow supervisor](../services/camera/README.md#shadow-service)
     owns the per-camera writers and ticks. A copied burst, topic suffix or
     outcome does not establish a sensor class. Preserve opaque source IDs
     and avoid a second capture or delivery path.
+  - Server, 2026-12-22. Passed 156 camera and 138 agent tests. The
+    [isolated trial](services/camera/verification.md#home-assistant-observation)
+    recorded six HA classes and four video observations in one visit.
+    Verified [explicit inputs](../services/camera/README.md#home-assistant-inputs),
+    opaque keys, duplicate suppression, renames, disconnects and HA alone
+    without a model. No deployment, live HA, device changes or real notifications.
 - [ ] **CAM-06b — Detect selected sounds locally.**
   Server. Add microphone opt-in, CPU classifier and level triggers. Test
   unsupported classes, weather, echo, silence and immediate buffer clearing.
+  - Keep microphone consent independent of HA and kiosk playback. The
+    [supervisor](../services/camera/README.md#shadow-service) owns all visit
+    writers and ticks, including sensors without a video reader. Keep raw
+    samples out of observations, notices and storage.
 - [ ] **CAM-06c — Correlate sound and video.**
   Server. Test multiple microphones, a knock off screen, an impact near a
   vehicle, uncertain timing and sound-only history without retaining speech.

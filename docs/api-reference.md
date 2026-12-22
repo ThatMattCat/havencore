@@ -660,6 +660,43 @@ milliseconds at proxy receipt). Finish takes an empty body and `X-Outcome`
 of `identified`, `unknown`, `no_face`, `no_frames` or `failed`.
 Both return 204 on acceptance. No response requests capture or delivery.
 
+The agent's [HA observer](../services/camera/README.md#home-assistant-inputs)
+uses a third, write-only service credential for `POST /v1/ha/{camera}`.
+The supervisor mounts this inlet only when HA inputs are enabled. Send
+at most 8192 bytes of JSON. A minimal synthetic report follows.
+
+```json
+{
+  "schema_version": 1,
+  "sent_at": "2030-01-01T12:00:00.100Z",
+  "inputs": [{"id": "gate", "label": "contact", "status": "available"}],
+  "event": {
+    "source": "gate", "state": "on",
+    "observed_at": "2030-01-01T12:00:00Z",
+    "source_event_id": "001893499200.000000"
+  }
+}
+```
+
+Supply the full configured set of logical inputs on every report. Each
+status is `available`, `missing`, `disabled`, `mismatch`, `unavailable` or
+`disconnected`. Omit `event` or send null for health alone. A single event
+must refer to an available input. Accept `on` for person, animal, vehicle
+and motion, `on` or `off` for contact and `ring` for doorbell. Visit detail
+preserves `ha_state` (otherwise null) and the opaque 1–128 printable
+character key. Deduplication is per camera and logical input. All times
+must have offsets. Require increasing send times, observation no later
+than send time, neither in the future and both at most two seconds old.
+Return 202 for accepted reports including queued events, 400 for invalid
+reports, 404 for inactive inputs and 429 for a full queue. Acceptance
+does not guarantee persistence. Never retry old activity.
+
+Per-camera health includes `ha` with `inputs`, `last_report`, `pending`
+and the supervisor's `dropped` count. The agent sends a heartbeat after
+three quiet seconds. After ten seconds without a report all mapped
+inputs show `disconnected`. Any unavailable input degrades health.
+The `ha` producer runs without video and reports `sensor_only`.
+
 ### Cameras (zone mapping)
 
 `/api/cameras/*` manages the camera-to-zone map the autonomy engine reads

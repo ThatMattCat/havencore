@@ -59,6 +59,7 @@ class Signal:
     label: str
     score: float | None = None
     source_event_id: str | None = None
+    ha_state: Literal["on", "off", "ring"] | None = None
 
 
 Payload = Frame | Signal | Literal["reset"]

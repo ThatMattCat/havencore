@@ -396,6 +396,16 @@ Make progress, cancellation, dry run and per-reason totals visible.
 
 ## Sensors and sound
 
+CAM-06a connects [explicit HA bindings](../../../services/camera/README.md#home-assistant-inputs)
+to the supervisor's existing writer. The agent resolves registry entries
+and checks their device IDs on startup, registry changes and reconnect.
+Only logical inputs and fresh changes reach the [private inlet](../../api-reference.md#private-camera-visits).
+The writer records overlapping classes as distinct observations in the
+same camera visit, with no inferred tracks. HA reconnects affect input
+health independently of the video epoch. The sensor-only adapter uses
+epoch one within the fenced writer run. No capture or delivery flows
+back from this observer. Presence, rule evaluation and audio are separate.
+
 Map HA person, animal, vehicle, general motion, doorbell, contact and
 presence events into observations with freshness and availability. A
 binary sensor cannot count people or locate them in a frame. Correlate

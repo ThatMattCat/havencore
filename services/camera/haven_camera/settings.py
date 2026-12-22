@@ -16,7 +16,7 @@ from pydantic import (
     field_validator,
 )
 
-from .scenario import OBJECTS, SOUNDS, ObjectClass, SoundClass
+from .scenario import HA_CLASSES, OBJECTS, SOUNDS, HAClass, ObjectClass, SoundClass
 from .settings_io import SettingsError
 
 Id = Annotated[str, Field(pattern=r"^[a-z][a-z0-9_]{0,47}$")]
@@ -91,7 +91,7 @@ class Profile(Model):
 
 
 class Source(Model):
-    adapter: Literal["fixture", "legacy"]
+    adapter: Literal["fixture", "legacy", "ha"]
     ref: Id
 
 
@@ -219,11 +219,19 @@ class ModeOverride(Model):
     min_score: Unit
 
 
+class HAInput(Model):
+    """Logical binding only. Physical device and registry IDs stay in the agent."""
+
+    id: Id
+    label: HAClass | Literal["main", "sub"]
+
+
 class Camera(Model):
     id: Id
     profile: Id
     source: Source
     enabled: bool = True
+    ha_inputs: list[HAInput] = Field(default_factory=list, max_length=32)
     capture: Capture = Field(default_factory=Capture)
     detector: Detector = Field(default_factory=Detector)
     audio: Audio = Field(default_factory=Audio)
@@ -233,6 +241,14 @@ class Camera(Model):
     modes: list[ModeOverride] = Field(default_factory=list, max_length=3)
     zones: list[Zone] = Field(default_factory=list, max_length=16)
     masks: list[Region] = Field(default_factory=list, max_length=16)
+
+    @field_validator("ha_inputs")
+    @classmethod
+    def unique_inputs(cls, inputs):
+        roles = [i.label for i in inputs if i.label in ("main", "sub")]
+        if len(set(roles)) != len(roles) or len({i.id for i in inputs}) != len(inputs):
+            raise ValueError("duplicate HA input or stream role")
+        return inputs
 
 
 class Condition(Model):
@@ -275,6 +291,8 @@ class EffectiveCamera:
 
     @property
     def objects(self) -> tuple[str, ...]:
+        if self.binding.adapter == "ha":
+            return ()
         available = (
             OBJECTS if self.camera.detector.preferred == "fixture" else SSD_CLASSES
         )
@@ -311,7 +329,15 @@ def _camera(
         key: "camera" if key in explicit else "profile" if key in profile else "default"
         for key in Capture.model_fields
     }
-    if capture.detect_fps > binding.max_detect_fps:
+    if binding.adapter == "ha":
+        if (
+            not any(i.label in HA_CLASSES for i in camera.ha_inputs)
+            or capture.pre_roll_s
+            or binding.main_stream
+            or camera.detector != Detector()
+        ):
+            raise SettingsError(f"{path} expected sensors without video")
+    elif capture.detect_fps > binding.max_detect_fps:
         raise SettingsError(f"{path}.capture.detect_fps exceeds source capability")
     if capture.pre_roll_s and not binding.main_stream:
         raise SettingsError(f"{path}.capture.pre_roll_s requires main stream")
@@ -369,16 +395,19 @@ def resolve(settings: Settings, inventory: Inventory) -> dict[str, EffectiveCame
         result[camera.id] = _camera(camera, binding, profiles[camera.profile], path)
         if settings.mode == "replay" and binding.adapter != "fixture":
             raise SettingsError(f"{path}.source replay requires fixtures")
+        if settings.mode == "replay" and camera.ha_inputs:
+            raise SettingsError(f"{path}.ha_inputs requires shadow mode")
         if settings.mode == "shadow" and (
             camera.audio.enabled
             or camera.media.save_stills
             or camera.media.save_clips
             or binding.secret_ref
-            or camera.detector.preferred == "fixture"
+            or (binding.adapter != "ha" and camera.detector.preferred == "fixture")
             or (binding.adapter == "legacy" and result[camera.id].capture.pre_roll_s)
         ):
             raise SettingsError(f"{path} unsupported shadow capability")
-    if sum(c.capture.detect_fps for c in result.values()) > inventory.max_total_fps:
+    video = [c for c in result.values() if c.binding.adapter != "ha"]
+    if sum(c.capture.detect_fps for c in video) > inventory.max_total_fps:
         raise SettingsError("capture.detect_fps exceeds host budget")
     if (
         sum(c.capture.ring_mib for c in result.values() if c.capture.pre_roll_s)

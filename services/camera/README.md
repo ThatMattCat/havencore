@@ -764,7 +764,7 @@ and the PostgreSQL and Mosquitto images from Compose cached locally, run
 
 ```sh
 docker compose --profile kokoro --profile camera-shadow config --quiet
-docker build -t havencore-camera:0.11.0 services/camera
+docker build -t havencore-camera:0.12.0 services/camera
 HAVEN_CAMERA_TEST_MODEL=/absolute/path/to/ssd_mobilenet_v1_12.onnx services/camera/test-shadow.sh
 ```
 
@@ -793,10 +793,10 @@ do not expire visit history.
   and two different files named `read` and `mirror`. Generate each token
   independently with `secrets.token_urlsafe(32)`. Allow container UID 1883
   to read the files. Keep them out of environment dumps and command lines.
-  Place `ssd_mobilenet_v1_12.onnx` in `models/`. No downloads occur at startup.
+  For video, place `ssd_mobilenet_v1_12.onnx` in `models/`. No downloads occur at startup.
 - Validate with `haven-camera-settings validate settings.yaml --inventory inventory.yaml`.
   Use `mode: shadow` and `delivery: dry_run`. Choose one preferred backend
-  for all enabled cameras. The shipped image uses CPU. Choosing `coral_usb`
+  for all enabled video cameras. The shipped image uses CPU. Choosing `coral_usb`
   probes the [isolated interpreter](#runtime-and-model-pins) at
   `/opt/coral/bin/python` and the compiled model under `/models`. Without
   a separately provisioned runtime and approved USB access expect reduced-rate
@@ -805,7 +805,8 @@ do not expire visit history.
 - Each camera has one source. For `fixture`, put generated video under
   `fixtures/<ref>.sub.mkv`, plus `<ref>.main.mkv` for positive pre-roll.
   Playback runs once. For `legacy`, set pre-roll to zero. Only an
-  explicitly mapped burst can supply samples. Apply masks from both files
+  explicitly mapped burst can supply samples. For `ha`, use the
+  [sensor-only configuration](#home-assistant-inputs). Apply masks from both files
   before motion and detection. The service rejects source credentials,
   recording, sound, recognition and automatic enrollment. It never executes
   rules, opens reviews, saves pictures or sends alerts.
@@ -847,6 +848,75 @@ routine selection. Never replay the outbox to an agent or reissue missed
 triggers. If privacy settings have changed, verify the legacy policy still
 satisfies them before continuing. Full producer cutover remains a separate
 [pilot](../../docs/services/camera/verification.md#release-and-recovery).
+
+## Home Assistant inputs
+
+CAM-06a adds passive sensor observations to shadow history. An authorized
+trial requires the separate [HA override](../../compose.camera-ha.yaml).
+It attaches only the agent to the private camera network and mounts two
+read-only files. The face mirror remains independently optional. Keep the
+existing face registry, field of view, zones, pairing grants and HA
+automations unchanged. No input requests a picture or runs a rule.
+
+1. In the shadow settings, list the allowed logical input IDs and labels
+   for each camera as in [shadow-ha.yaml](fixtures/shadow-ha.yaml). Use
+   the [shadow inventory](fixtures/shadow-inventory.yaml) for the example.
+   Validate and publish as for other settings changes. Omitting
+   `ha_inputs` disables the inlet for that camera. Restore cannot add back
+   removed inputs. Portable exports omit the list.
+2. For sensors alone, set `adapter: ha` in both the source and inventory,
+   specify `pre_roll_s: 0`, leave `main_stream` false and omit `detector`.
+   Bind at least one sensor. An all-HA run loads no model and reports
+   `sensor_only`. Cameras using the legacy or fixture adapter also record
+   fresh signals while waiting for video or after frames stop. Their video
+   setup still requires the pinned model at startup.
+3. In the ignored host directory `volumes/camera-shadow/`, create
+   `config/ha` with a third independent token like the read and mirror
+   tokens. Give the agent read access to this token and
+   `ha-bindings.json` only. Follow the [synthetic mapping](fixtures/ha-bindings.json).
+   The two files must agree on the camera ID and every input ID and label.
+   The agent uses its existing HA connection settings. Never copy its
+   HA credential into the camera service.
+4. For each physical sensor, pin the HA entity registry entry's `id`
+   as `registry_id` and its expected `device_id`. Contact and doorbell
+   entries can explicitly override the camera's device ID. Bind each
+   registry entry once. The [agent](../agent/selene_agent/services/camera_ha.py)
+   follows entity renames after refreshing the registry. A replacement,
+   disabled entry, ambiguous name, unexpected device or wrong domain
+   cannot supply activity. Review replacements and issue fresh logical
+   IDs before reuse. Keep legacy mappings and grants under separate review.
+
+| Label | Accepted input |
+|---|---|
+| `person`, `animal`, `vehicle`, `motion` | A bound binary sensor changes from off to on. |
+| `contact` | Both on and off transitions. Verify physical polarity locally. |
+| `doorbell` | A rising binary sensor or a new HA event timestamp with event type `ring`. |
+| `main`, `sub` | Optional camera entity availability only. No stream probe, geometry, audio or playback authority. |
+
+The [observer](../agent/selene_agent/services/camera_bridge.py) uses
+[HA WebSocket subscriptions](https://developers.home-assistant.io/docs/api/websocket/)
+and [entity registry entries](https://github.com/home-assistant/core/blob/dev/homeassistant/components/config/entity_registry.py).
+The HA account needs access to the registry, states and both subscribed
+event types. Initial and reconnect snapshots establish availability only.
+The [doorbell event state](https://developers.home-assistant.io/docs/core/entity/event/)
+supplies its own timestamp. Binary changes use `last_changed`. Preserve
+`data.event_id` verbatim if present, otherwise use the original timestamp
+string. Never substitute a context ID, MQTT topic, burst ticket or outcome.
+
+Each camera has a 32-event sender and a 32-event supervisor queue. The
+[private inlet](../../docs/api-reference.md#private-camera-visits) expires
+observations after two seconds. Synchronize the HA and HavenCore clocks.
+During a registry refresh or reconnect the observer discards queued
+changes and starts with fresh availability. Busy senders can drop old
+events. There is no retry or catch-up. Monitor input status in private
+health. To stop, remove the HA override when recreating the agent and
+remove the logical inputs through a reviewed settings revision. For an
+HA-only source, disable the camera or remove it from the revision.
+
+To repeat the [combined test](../../docs/services/camera/verification.md#home-assistant-observation)
+with a locally cached agent image, run the isolated image check above with
+`HAVEN_CAMERA_TEST_AGENT_IMAGE=agent:latest` alongside `HAVEN_CAMERA_TEST_MODEL`.
+The agent uses a synthetic HA server on disposable loopback.
 
 ## Scenario v1
 
@@ -909,6 +979,7 @@ vehicle and delayed motion at 500 ms. Compare `observed_at` with
 
 | Package | Adapter interface | Scenario and report | Settings | Models and live contracts |
 |---|---|---|---|---|
+| 0.12.0 | Agent HA observer and private inlet v1 | Replay unchanged | YAML v1 adds logical HA inputs and sensor-only source | Separate HA report credential, input health and optional observation state |
 | 0.11.0 | Passive legacy adapter v1 and shared scanner pool | JSON v1, panorama v1, tracking fixture v1 | YAML v1 adds shadow and legacy | Authenticated private health and reads, isolated notices, unchanged legacy MQTT |
 | 0.10.0 | Face matcher v1, tracker v1, region detector v1, USB worker `haven-ssd/1` | JSON v1, panorama v1, tracking fixture v1 | YAML v1 unchanged | Visit reads and MQTT notices v1, opt-in fixtures only |
 | 0.9.0 | Face matcher v1, tracker v1, region detector v1, USB worker `haven-ssd/1` | JSON v1, panorama v1, tracking fixture v1 | YAML v1 unchanged | Private masked crops and read-only face decisions |

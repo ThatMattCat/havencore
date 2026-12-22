@@ -46,6 +46,7 @@ def _check_restore(current: Settings, target: Settings) -> None:
             not now
             or now.source != camera.source
             or (camera.enabled and not now.enabled)
+            or any(item not in now.ha_inputs for item in camera.ha_inputs)
             or _widens_recording(now.media, camera.media)
             or (
                 camera.audio.enabled

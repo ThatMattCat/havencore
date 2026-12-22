@@ -411,6 +411,35 @@ accuracy, events outside a legacy burst or physical camera latency.
 
 No deployment, household media, real USB work or notifications in this step.
 
+### Home Assistant observation
+
+CAM-06a, 2026-12-22. The [combined test](../../../services/camera/README.md#home-assistant-inputs)
+ran the agent observer against a synthetic HA WebSocket and the 0.12.0
+camera image on isolated loopback. The [fixture](../../../services/camera/tests/ha_smoke.py)
+sent six simultaneous classes with the same timestamp-like key, then
+repeated one. A generated 11-frame burst followed. One visit contained
+six HA observations and four video observations, with the key unchanged,
+one legacy comparison and no face decisions. The private broker carried
+only revision notices. Running without HA produced four video observations.
+
+- All 156 camera tests passed from the wheel with disposable PostgreSQL
+  and Mosquitto. [Sensor tests](../../../services/camera/tests/test_ha.py)
+  covered independent credentials, rejected class changes, stale and
+  oversized requests, bounded queues, expiry, both contact transitions,
+  no frames and a sensor-only run without a model. Ticks continued and
+  a removed input stayed disabled on restore.
+- 138 agent tests passed across [HA mapping and reconnects](../../../services/agent/tests/test_camera_ha.py),
+  sensor events, visitors, pairing, rooms and displays. A renamed entity
+  kept its binding. Old names, replacements, disabled entries and a
+  reconnect snapshot with an active sensor produced no new activity.
+- Compared rendered Compose configurations with and without the face
+  mirror. The HA override added a private network and two read-only
+  mounts to the agent. No dashboard, paired or Android API changes.
+
+No deployment, live HA, physical devices, household capture or real
+notifications. Check actual registry permissions, clock skew, event
+types and contact polarity separately before any authorized trial.
+
 ### Required scenarios
 
 | Replay | Evidence to assert |

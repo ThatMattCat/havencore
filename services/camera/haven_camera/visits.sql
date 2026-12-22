@@ -57,6 +57,8 @@ CREATE TABLE IF NOT EXISTS camera_observations (
     timing jsonb,
     CHECK (segment IS NULL OR (kind = 'object' AND label = 'person'))
 );
+ALTER TABLE camera_observations ADD COLUMN IF NOT EXISTS ha_state text
+    CHECK (ha_state IS NULL OR (kind = 'ha' AND ha_state IN ('on','off','ring')));
 CREATE UNIQUE INDEX IF NOT EXISTS camera_observation_event
     ON camera_observations (camera,source,source_event_id) WHERE source_event_id IS NOT NULL;
 CREATE INDEX IF NOT EXISTS camera_observation_fallback

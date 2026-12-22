@@ -12,7 +12,8 @@ from .domain import Detection, Frame, Packet, Payload, Signal
 MAX_BYTES = 1_048_576
 ObjectClass = Literal["person", "animal", "vehicle", "package"]
 OBJECTS = get_args(ObjectClass)
-HA_CLASSES = ("motion", "person", "animal", "vehicle", "doorbell", "contact")
+HAClass = Literal["motion", "person", "animal", "vehicle", "doorbell", "contact"]
+HA_CLASSES = get_args(HAClass)
 SoundClass = Literal["knock", "bark", "impact", "alarm", "loud_change"]
 SOUNDS = get_args(SoundClass)
 CLASSES = {"object": OBJECTS, "ha": HA_CLASSES, "sound": SOUNDS}
