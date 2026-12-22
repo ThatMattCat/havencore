@@ -67,7 +67,7 @@ for replay. Implement adapters behind small, versioned interfaces.
 |---|---|---|---|
 | Source | Source reference and requested stream roles | Capabilities, timestamped packets, reconnect boundary | Fixture files, RTSP via [FFmpeg](https://ffmpeg.org/ffmpeg-protocols.html) or [PyAV](https://pyav.org/docs/stable/), degraded HA stills |
 | Detector | Masked image, region transform, deadline | Class, score, normalized box, model revision | Recorded boxes for tests, CPU via [ONNX Runtime](https://onnxruntime.ai/docs/execution-providers/), Coral via compiled TFLite |
-| Tracker | Per-camera ordered boxes and elapsed times | Track IDs, associations, motion, uncertainty | Evaluate [ByteTrack](https://github.com/FoundationVision/ByteTrack) against a simple overlap baseline |
+| Tracker | Per-camera ordered boxes and elapsed times | Track IDs, associations, motion, uncertainty | [Local BYTE and overlap comparison](verification.md#tracker-comparison) |
 | Geometry | Projection, tracks, polygons, lines | Entry, exit, direction, dwell, stop and crossing times | Normalized coordinates with per-camera calibration |
 | Face matcher | One track and selected regions | Quality reasons, candidates and decision | Existing service through a new internal adapter |
 | Sound classifier | Opted-in audio windows | Class scores and intervals | CPU baseline using [YAMNet](https://www.tensorflow.org/hub/tutorials/yamnet) or a compatible local model |
@@ -253,6 +253,15 @@ on timeout, exit or stream reset. During an ambiguous crossing, split
 or keep separate hypotheses and withhold identity until confirmed again.
 Physical continuity can preserve a name when someone turns away. A time
 window, clothing, presence or a shared visit cannot transfer one.
+
+The [tracker v1 contract](../../../services/camera/README.md#tracker-v1)
+separates physical tracks from uninterrupted runs of reliable sightings.
+Pass only current person associations with the same nonempty `identity_key`
+to a face selector. The key includes the segment start sequence. On
+uncertainty, invalidate pending identity work for the old segment. Keep
+the detector manifest on each sighting since fallback can change it
+without resetting the stream. Face ownership and alignment still require
+independent checks.
 
 Visits open on evidence, update while active, settle during a configurable
 quiet interval and close at expiry. Bound long visits with linked segments.

@@ -223,16 +223,7 @@ class Scanner:
         elif frame.observed_ms - self._periodic >= self._config.periodic_ms:
             reason = "periodic"
 
-        source = Timestamp(
-            frame.stream,
-            frame.epoch,
-            frame.sequence,
-            frame.observed_ms,
-            frame.observed_at,
-            frame.received_at,
-            frame.uncertainty_ms,
-            frame.session,
-        )
+        source = frame.timestamp()
         self._active = loop.create_task(
             self._run(frame, source, current, deadline, reason)
         )

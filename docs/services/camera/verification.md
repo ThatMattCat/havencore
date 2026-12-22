@@ -13,7 +13,7 @@ board. Keep images, private audio, addresses, device IDs, names and
 household activity out of published test results.
 
 [Sizing](#first-sizing-calculation) · [CPU](#cpu-detection-baseline) · [Coral](#direct-usb-coral-trial) ·
-[Test scenes](#required-scenarios) · [Scorecard](#scorecard) ·
+[Tracking](#tracker-comparison) · [Test scenes](#required-scenarios) · [Scorecard](#scorecard) ·
 [Vision comparison](#video-model-experiment) · [Rollout](#release-and-recovery)
 
 ## Single-server budget
@@ -274,6 +274,42 @@ to sample freshness. Never extend a deadline after a fault.
 The USB device was already enumerated. Physical unplug and re-enumeration,
 host restart, isolated USB transfer timing, contention, sustained trials
 and live-camera accuracy remain open. No device settings changed.
+
+### Tracker comparison
+
+CAM-05c, 2026-12-22. Two runs of the
+[tracking replay](../../../services/camera/README.md#object-tracking)
+on the installed 0.8.0 wheel produced identical JSON (Python 3.10.12,
+NumPy 2.2.6, lap 0.5.13). Both adapters received 34 labeled detections
+of seven synthetic subjects in five independent scenes. The scorer
+kept subject labels outside the tracker. One extra detection represented
+two merged people and one represented noise.
+
+| Adapter | Labeled boxes assigned | Switches | Splits | Tracks mixing subjects | Noise starts | Merged boxes withheld |
+|---|---:|---:|---:|---:|---:|---:|
+| Last-box overlap | 34/34 | 2 | 3 | 2 | 1 | 1/1 |
+| Elapsed-time BYTE | 34/34 | 0 | 2 | 0 | 0 | 1/1 |
+
+A switch assigns a previously seen subject another existing track ID.
+A split assigns a fresh ID. Both adapters deliberately split the two
+subjects after the merged box. Overlap also split a moving vehicle
+after an empty scan and swapped the people who crossed between samples.
+BYTE kept the vehicle, recovered a weak animal box and followed a person
+who stopped before quiet frames. Use BYTE for the next fixture stage.
+It emitted seven distinct person grouping keys with no mixed labels.
+Overlap disables these keys. No faces, vectors or names were evaluated.
+
+The [camera tests](../../../services/camera/tests/test_tracking.py) also
+ran the pinned CPU model on the tiled panorama at the default periodic
+cadence. The seam person kept one track for nine detections across
+the pause. The second person had a separate track on frames 16–18.
+There were 11 quiet samples. Early animal scores near 0.51 fell below
+the 0.60 start threshold, delaying that track until frame 15. Repeated
+coverage gaps can prevent confirmation even when a track survives.
+The [simulated scheduler](../../../services/camera/tests/test_coral.py)
+preserved one track through USB loss, CPU fallback, a rate limit and
+USB recovery. The gap broke its face grouping key. These cases cannot
+establish real-camera identity accuracy or tune production thresholds.
 
 ### Required scenarios
 

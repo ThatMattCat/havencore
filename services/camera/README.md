@@ -2,7 +2,8 @@
 
 The package supports local logic replay, versioned settings, supervised
 video ingest, masked frame recovery, opt-in event storage, CPU and
-[USB Coral detection](#usb-coral-worker) and a private FastAPI shell.
+[USB Coral detection](#usb-coral-worker), [tracking](#object-tracking)
+and a private FastAPI shell.
 The existing camera path stays in service.
 See the [design](../../docs/services/camera/design.md)
 and [verification plan](../../docs/services/camera/verification.md).
@@ -435,8 +436,7 @@ continues to use only its recorded boxes.
   If `healthy()` fails, recreate the detector and its scanners. Call
   `scanner.stop()` alongside capture stop and before replacing settings.
   This cancels outstanding work and clears motion history. Keep previous
-  fixture settings for rollback. Live integration and tracking remain
-  separate work.
+  fixture settings for rollback. Live integration remains separate work.
 
 ## USB Coral worker
 
@@ -535,6 +535,77 @@ async with CoralPool(camera_ids, worker_python, compiled_path, cpu) as pool:
   Stop scanners before closing the pool. To roll back, select `cpu` and
   recreate scanners with the [ONNX adapter](#scanner-contract).
 
+## Object tracking
+
+CAM-05c adds two [association adapters](haven_camera/association.py)
+behind the same [tracker](haven_camera/tracking.py). From `services/camera`
+install `.[detection]` in a virtual environment. Compare the adapters
+on [fixed boxes](haven_camera/tracking_replay.py) with no random inputs,
+model, media or devices. The [measurements](../../docs/services/camera/verification.md#tracker-comparison)
+include the optional generated panorama test, which requires
+`HAVEN_CAMERA_TEST_MODEL` from the [CPU benchmark](#reproduce-the-benchmark).
+
+```sh
+python -m haven_camera.tracking_replay
+python -m unittest discover -s tests -p test_tracking.py -v
+python -m unittest discover -s tests -p test_coral.py -k tracking -v
+```
+
+### Tracker v1
+
+Use one `Tracker(camera_id)` per scanner session, with one writer. Pass
+each complete `Scan` to `tracker.update(scan)` before dropping the original
+substream frame. If a sample could not be scanned, use `tracker.gap(sub)`
+instead. Both return an immutable update and retain timing without pixels.
+Discard late completions. Never submit the same sample twice.
+
+| Coverage | Effect |
+|---|---|
+| `observed` | One association per detection in scan order. Check its reason even if it has no track. Unmatched tracks record a miss. |
+| `empty` | The detector ran and returned no boxes. Count one miss per track. |
+| `quiet` | Motion filtering skipped the detector. No sightings or misses. |
+| `gap` | Coverage was lost, for example through a timeout or CPU rate limit. Break continuity without counting a miss. |
+
+- `update.tracks` includes tentative, active and briefly lost tracks.
+  Only `update.associations` describes this sample. A miss or gap marks
+  a track lost. Expire before matching at `timeout_ms` since last sighting
+  (default 2000, maximum 60000). Set this above the expected periodic
+  interval to follow stationary subjects. Quiet frames cannot renew a track.
+- Use increasing `Scan.source.sequence` and `observed_ms` within an epoch.
+  Timing drives prediction and expiry. New epochs end all old tracks even
+  if the clock restarts. Other sessions, cameras, roles and late samples
+  raise `StaleFrame`. Producer changes preserve the camera epoch. Inspect
+  `update.ended`, use `tracker.exit(track_id)` for a confirmed exit and
+  drain `tracker.stop()` alongside the scanner before replacing the session.
+- Keep at most 128 tracks with 32 measured sightings each. Excess starts
+  report `capacity`. Each sighting includes the producer, source, box,
+  detection score and association IoU when matched. Use normalized foot
+  displacement for direction. Stationary time measures change within 0.01
+  of a fixed bottom-center point. A miss, gap or weak match breaks the run.
+  No physical speed, zone decision or predicted sighting is produced.
+- Track IDs default to fresh UUIDs. Inject `next_id` for replay only.
+  Group person views by the complete `association.identity_key`, a track
+  UUID and segment start sequence. A key requires two reliable observations
+  in that segment. A missing key means abstain. Never pool a whole trail
+  for a face decision. A physical track may resume with a new segment.
+  Recheck the original frame, alignment and face ownership separately.
+
+The default `ByteTrack` adapts [BYTE association](https://arxiv.org/abs/2110.06864)
+to elapsed seconds and the scanner's existing score floor. Kalman prediction
+uses center velocity and the latest box size. Both adapters use same-class
+linear assignment (NumPy 2.2.6 and lap 0.5.13). Plausible alternatives
+within 0.10 IoU of the best in either direction end the affected tracks
+and withhold their detections. After quiet frames a last-box IoU of at
+least 0.70 can recover a stop if neither side has a plausible prediction.
+
+First associate scores ≥ 0.60 at IoU ≥ 0.20. Lower scores may continue
+active tracks at IoU ≥ 0.50. Reserve an active track for that pass if a
+weak box fits better than every strong one. Only strong detections start
+tracks. Reliable matches require mutual best overlap ≥ 0.35 and a strong
+detection. For a geometry-only comparison start a fresh
+`Tracker(camera_id, Overlap())`. It uses last boxes in one pass and
+never issues face grouping keys. These thresholds are fixture settings.
+
 ## Scenario v1
 
 Use only synthetic data. Supply one UTF-8 JSON file up to 1 MiB. Duplicate
@@ -565,8 +636,8 @@ Put the ordered rows to check in `expected`. Each row specifies `at_ms`,
 An empty frame or reset produces no observation.
 
 The harness groups observations by camera and epoch to exercise visit
-IDs and revisions. Epochs and revisions start at 1. Production tracking,
-visit boundaries, persistence and notifications come later. The
+IDs and revisions. Epochs and revisions start at 1. Tracking has its own
+replay. Visit boundaries, persistence and notifications come later. The
 `resources` section counts work and simulated elapsed time. Device and
 host benchmarks require separate trials.
 
@@ -596,6 +667,7 @@ vehicle and delayed motion at 500 ms. Compare `observed_at` with
 
 | Package | Adapter interface | Scenario and report | Settings | Models and live contracts |
 |---|---|---|---|---|
+| 0.8.0 | Tracker v1, region detector v1, USB worker `haven-ssd/1` | JSON v1, panorama v1, tracking fixture v1 | YAML v1 unchanged | Local box association only |
 | 0.7.0 | Region detector v1, USB worker `haven-ssd/1` | JSON v1, panorama v1 | YAML v1, optional `coral_usb` | Compiled SSD MobileNet V1, ONNX fallback |
 | 0.6.0 | fixture v1, private PyAV stream v1, region detector v1 | JSON v1, panorama v1 | YAML v1, optional CPU detector | Local SSD MobileNet V1 opset 12 |
 | 0.5.0 | fixture v1, private PyAV stream v1 with event storage | JSON v1 | YAML v1, optional media policy | Private PNG and silent MP4 |

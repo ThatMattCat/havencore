@@ -170,6 +170,19 @@ class Timestamp:
     uncertainty_ms: int | None
     session: object = field(repr=False)
 
+    def timestamp(self) -> "Timestamp":
+        """Detach timing from any video or picture payload."""
+        return Timestamp(
+            self.stream,
+            self.epoch,
+            self.sequence,
+            self.observed_ms,
+            self.observed_at,
+            self.received_at,
+            self.uncertainty_ms,
+            self.session,
+        )
+
 
 @dataclass(frozen=True)
 class Video(Timestamp):

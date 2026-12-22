@@ -170,6 +170,43 @@ class SchedulerTests(unittest.IsolatedAsyncioTestCase):
             replace(frame, stream=(name, "sub")), (image,), fresh, deadline()
         )
 
+    @unittest.skipUnless(find_spec("lap"), "requires tracking dependency")
+    async def test_tracking_preserves_source_across_switch_gap_and_recovery(self):
+        from haven_camera.tracking import Tracker
+
+        self.devices = [Pipe(reply(1, 0), b""), Pipe(reply(1, 0))]
+        profile = camera(preferred="coral_usb", motion=False)
+        cpu_rows = (Detection("person", 0.9, (0.125, 0.25, 0.5, 0.75)),)
+        tracker = Tracker("panorama")
+        async with self.pool as pool:
+            scanner = Scanner(profile, pool)
+            with patch.object(self.cpu, "detect", return_value=cpu_rows):
+                start = tracker.update(await self.scan(scanner, 0))
+                cpu = tracker.update(await self.scan(scanner, 1))
+                self.assertIsNotNone(cpu.associations[0].identity_key)
+                with self.assertRaisesRegex(CoverageGap, "rate_limited"):
+                    await self.scan(scanner, 2)
+                frame, _ = scene(2, self.session)
+                gap = tracker.gap(frame)
+                self.assertFalse(hasattr(gap.source, "sample"))
+                self.assertEqual(gap.tracks[0].misses, 0)
+                self.clock = 1
+                resumed = tracker.update(await self.scan(scanner, 3))
+                self.assertIsNone(resumed.associations[0].identity_key)
+                usb = tracker.update(await self.scan(scanner, 4))
+            scanner.stop()
+        (track,) = usb.tracks
+        self.assertEqual(track.track_id, start.tracks[0].track_id)
+        self.assertEqual([s.source.sequence for s in track.trail], [1, 2, 4, 5])
+        self.assertEqual(
+            [s.producer.adapter_id for s in track.trail],
+            ["coral_usb", "cpu", "cpu", "coral_usb"],
+        )
+        self.assertIsNotNone(usb.associations[0].identity_key)
+        self.assertNotEqual(
+            usb.associations[0].identity_key, cpu.associations[0].identity_key
+        )
+
     async def test_unplug_on_second_tile_replays_both_on_cpu_then_recovers(self):
         first = Pipe(reply(1, 0), b"")
         second = Pipe(reply(1, 0), reply(2, 1))

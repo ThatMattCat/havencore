@@ -23,8 +23,9 @@ CAM-04d adds masked pre-roll, aligned main frames and per-camera stops.
 CAM-04e adds private event storage with recording off by default.
 CAM-05a adds motion filtering and CPU object detection.
 CAM-05b adds a shared USB Coral worker with reduced-rate CPU fallback.
+CAM-05c tracks people and moving objects with separate face evidence keys.
 Verified locally, awaiting rollout. Next in the [camera queue](#camera-work),
-CAM-05c tracks individuals and moving objects.
+CAM-05d selects the best views for each person's face decision.
 HC-01 through HC-38 remain complete and deployed.
 For each `next` or `fresh next`, follow [Next steps](#next-steps)
 and the [handoff instructions](#working-across-checkouts).
@@ -1069,15 +1070,23 @@ household media, real notifications and deployment remain separate.
     three-camera fairness, CPU fallback, sensor-only gaps and recovery.
     See [worker and runtime pins](../services/camera/README.md#usb-coral-worker)
     and [device checks](#device-checks). No deployment or notifications.
-- [ ] **CAM-05c — Track individuals and moving objects.**
+- [x] **CAM-05c — Track individuals and moving objects.**
   Server. Compare tracker adapters. Test crossings, occlusion, stationary
   subjects, camera resets, uncertain associations and independent identities.
-  - Use `Scan.source` timing and epoch. Keep quiet frames, coverage gaps
-    and successful empty scans distinct. A whole scan can switch producer
-    between USB and CPU without a camera reset.
+  - Server, 2026-12-22. All 110 camera tests passed on wheel 0.8.0
+    with isolated PostgreSQL, generated video, ONNX and simulated USB.
+    Two [tracker replays](services/camera/verification.md#tracker-comparison)
+    agreed on zero BYTE switches versus two for overlap across 34 boxes.
+    Both split the ambiguous pair. Source timing, resets, gaps, quiet
+    frames, empty scans and producer changes verified. No deployment,
+    hardware trial or notifications.
 - [ ] **CAM-05d — Resolve a face from the best views of each track.**
   Server. Map panoramic regions across streams, verify timestamps, reuse
   face decisions and test a late clear view, two people and a busy GPU.
+  - Group current person associations by the full nonempty
+    [`identity_key`](../services/camera/README.md#tracker-v1). A track UUID
+    can outlast a reliable segment. Keep the matching substream frame
+    for `Supervisor.aligned` and recheck freshness before accepting work.
 - [ ] **CAM-05e — Persist visits and publish revision notices.**
   Server. Add observations, links, visit state, outbox, private reads and
   recovery. Test duplicate triggers, sound-only visits and reversible grouping.
