@@ -11,7 +11,7 @@ deployment, phone installation and owner observations separately on the
 board. Keep images, private audio, addresses, device IDs, names and
 household activity out of published test results.
 
-[Sizing](#first-sizing-calculation) · [Coral](#direct-usb-coral-trial) ·
+[Sizing](#first-sizing-calculation) · [CPU](#cpu-detection-baseline) · [Coral](#direct-usb-coral-trial) ·
 [Test scenes](#required-scenarios) · [Scorecard](#scorecard) ·
 [Vision comparison](#video-model-experiment) · [Rollout](#release-and-recovery)
 
@@ -155,6 +155,62 @@ Use three levels of replay. Keep the same scoring code across all three.
    capture gaps. Synthetic tests cannot establish household recognition
    accuracy. Use separately authorized, local-only calibration before
    enabling a real match or alert policy.
+
+### CPU detection baseline
+
+CAM-05a, 2026-12-22. Two [offline runs](../../../services/camera/README.md#reproduce-the-benchmark)
+of package 0.6.0 on Linux, EPYC 7302, Python 3.10.12, ONNX Runtime 1.23.2
+with four intra-op threads, NumPy 2.2.6 and Pillow 12.2.0. The
+[pinned SSD MobileNet V1 model](../../../services/camera/haven_camera/cpu.py)
+processed 24 generated 960 by 320 RGB samples per policy. The
+[panorama v1 sequence](../../../services/camera/haven_camera/panorama.py)
+uses fixed geometry without randomness. Subjects grow, pause with one
+person at the tile seam, then move again. A second person appears. The last
+scene includes a parcel. The clock advances 200 ms per sample without
+sleeping. The 30 s interval puts the first periodic scan beyond this clip.
+
+The [scorer](../../../services/camera/haven_camera/benchmark.py) pairs
+predictions scoring at least 0.5 with same-class silhouette bounds in
+descending score order, one-to-one at IoU ≥ 0.5. Counts agreed on both
+runs. There are 57 supported boxes including repeats of stationary subjects.
+Misses count unmatched targets on scanned frames. Skips count targets on
+quiet frames. The model lacks a parcel label, so **four more boxes were
+unsupported in every run**. No run produced a false positive after merging.
+
+| Coverage | Gate | Calls | Person hits / 21 | Animal hits / 18 | Vehicle hits / 18 | Misses | Skips |
+|---|---|---:|---:|---:|---:|---:|---:|
+| Whole | Every frame | 24 | 6 | 0 | 15 | 36 | 0 |
+| Whole | Motion + 30 s | 10 | 6 | 0 | 5 | 16 | 30 |
+| Whole | Motion + 1 s | 13 | 6 | 0 | 7 | 20 | 24 |
+| Two tiles | Every frame | 48 | 20 | 12 | 17 | 8 | 0 |
+| Two tiles | Motion + 30 s | 20 | 10 | 2 | 7 | 8 | 30 |
+| Two tiles | Motion + 1 s | 26 | 12 | 4 | 9 | 8 | 24 |
+
+Timing below uses the first run after one warm-up call. Include masking,
+motion checks, preprocessing, inference and merging. Exclude fixture
+generation, scoring and model startup. Rates and mean cost per call
+use total processing time including quiet frames. The p95 covers only
+scanned frames. Peak process RSS including all fixtures and startup was
+233–239 MiB across the two runs.
+
+| Coverage | Gate | Input frames/s | Calls/s | Mean ms/call | p95 ms/scanned frame | CPU seconds |
+|---|---|---:|---:|---:|---:|---:|
+| Whole | Every frame | 35.83 | 35.83 | 27.91 | 28.05 | 2.674 |
+| Whole | Motion + 30 s | 81.52 | 33.97 | 29.44 | 27.93 | 1.182 |
+| Whole | Motion + 1 s | 64.16 | 34.75 | 28.77 | 28.11 | 1.502 |
+| Two tiles | Every frame | 19.04 | 38.08 | 26.26 | 52.75 | 5.053 |
+| Two tiles | Motion + 30 s | 45.00 | 37.50 | 26.67 | 52.62 | 2.130 |
+| Two tiles | Motion + 1 s | 35.17 | 38.10 | 26.25 | 51.89 | 2.736 |
+
+Scanning both tiles every frame sustained 38.08 and 37.96 calls/s in
+these short runs. That clears the 30 calls/s sizing example but misses
+the 25 ms mean reserve target. Four periodic scans at 1 s recovered six
+extra tiled hits during the pause. One periodic scan coincided with
+motion. Keep the two-tile comparison for CAM-05b. Budget reduced CPU
+cadence under load and measure fairness and contention separately.
+Drawings cannot establish real-camera recall, site calibration or
+sustained capacity. No capture gaps, live cameras or accelerators were
+part of this comparison.
 
 ### Required scenarios
 

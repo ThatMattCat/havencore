@@ -134,6 +134,37 @@ class ValidationTests(unittest.TestCase):
             ):
                 self.resolve()
 
+    def test_cpu_class_coverage_and_bounded_motion_options(self):
+        config = {"preferred": "cpu", "layout": "tiles", "periodic_ms": 800}
+        self.first["detector"] = config
+        entry = self.resolve()["demo_entry"]
+        self.assertEqual(entry.objects, ("person", "animal", "vehicle"))
+        self.assertEqual(entry.camera.detector.periodic_ms, 800)
+        self.assertEqual(
+            redacted_template(Settings(**self.draft))["cameras"][0]["detector"], config
+        )
+        for key, invalid in [
+            ("motion", 1),
+            ("layout", "unknown"),
+            ("periodic_ms", 0),
+            ("periodic_ms", 30001),
+            ("fraction", 0),
+            ("fraction", 1.1),
+            ("delta", 256),
+            ("model", "unreviewed.onnx"),
+        ]:
+            with (
+                self.subTest(key=key),
+                patch.dict(config, {key: invalid}),
+                self.assertRaises(SettingsError),
+            ):
+                self.resolve()
+        self.draft["rules"][0]["when"]["class"] = "package"
+        with self.assertRaisesRegex(SettingsError, "class unavailable"):
+            self.resolve()
+        config["preferred"] = "fixture"
+        self.assertIn("package", self.resolve()["demo_entry"].objects)
+
     def test_recording_needs_main_buffer_and_kind_specific_host_permission(self):
         self.source["allow_stills"] = True
         self.first["media"] = {"save_stills": True, "save_clips": True}

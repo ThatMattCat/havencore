@@ -1,8 +1,8 @@
 # HavenCore camera service
 
 The package supports local logic replay, versioned settings, supervised
-video ingest, masked frame recovery, opt-in event storage and a private
-FastAPI shell.
+video ingest, masked frame recovery, opt-in event storage, CPU detection
+and a private FastAPI shell.
 The existing camera path stays in service.
 See the [design](../../docs/services/camera/design.md)
 and [verification plan](../../docs/services/camera/verification.md).
@@ -362,6 +362,82 @@ schedule startup, expiry or health reporting.
 python -m unittest discover -s tests -p test_evidence.py -v
 ```
 
+## Motion and CPU detection
+
+CAM-05a adds a [scanner](haven_camera/detection.py) for masked substream
+samples. Use the [benchmark](haven_camera/benchmark.py) to run the same
+[generated panorama](haven_camera/panorama.py) through six scan policies.
+It needs no camera, capture process, database, Coral, network or external
+media. The package contains no weights and never downloads them.
+
+### Reproduce the benchmark
+
+In a Python 3.10 virtual environment, install the detection extra from
+`services/camera`. Provision a local copy of the Apache-2.0
+[ONNX Model Zoo SSD MobileNet V1](https://huggingface.co/onnxmodelzoo/ssd_mobilenet_v1_12)
+[opset 12 file](https://huggingface.co/onnxmodelzoo/ssd_mobilenet_v1_12/resolve/019281f3fcb151a90e491f3b2f0273f9f31bd6be/ssd_mobilenet_v1_12.onnx).
+The [CPU adapter](haven_camera/cpu.py) checks the SHA-256 before loading
+the same bytes into ONNX Runtime. Keep the local file for repeat runs.
+
+```sh
+python -m pip install '.[detection,video,api,test]'
+export HAVEN_CAMERA_TEST_MODEL=/path/to/ssd_mobilenet_v1_12.onnx
+echo "b8fba5e404077d4048d27fcd1667e85e27e192eb9bf51e696c46a3acd7d21058  $HAVEN_CAMERA_TEST_MODEL" | sha256sum --check
+haven-camera-benchmark "$HAVEN_CAMERA_TEST_MODEL" > cpu.json
+python -m unittest discover -s tests -p test_detection.py -v
+```
+
+The [results](../../docs/services/camera/verification.md#cpu-detection-baseline)
+separate misses on scanned frames, boxes skipped by the gate, unsupported
+labels and false positives. The tests use recorded outputs as well as
+the real model when `HAVEN_CAMERA_TEST_MODEL` is set. The optional video
+test decodes a generated H.264 stream. The standard-library JSON replay
+continues to use only its recorded boxes.
+
+### Scanner contract
+
+- The default detector preference stays `fixture`. For a CPU rehearsal
+  set `detector: {preferred: cpu, layout: tiles}` on the fixture camera.
+  Validation reports the intersection of model and host labels. The
+  [COCO categories](https://github.com/tensorflow/models/blob/master/research/object_detection/data/mscoco_label_map.pbtxt)
+  used are person (1), vehicle (bicycle, car, motorcycle, bus and truck)
+  and animal (16–25). Other IDs are ignored. A package rule cannot use
+  this model. Settings validation neither loads weights nor starts a worker.
+- Construct one `CpuDetector(local_path)` outside the capture loop. Share
+  it serially across cameras on one event loop. One inference at a time
+  uses [ONNX Runtime](https://onnxruntime.ai/docs/api/python/api_summary.html)
+  1.23.2 with the CPU provider and four intra-op threads. Give each enabled
+  camera its own `Scanner(effective_camera, backend)` for the session.
+  Pass a masked `sub` sample from the reader to
+  `await scanner.scan(sub, current=capture.current, deadline=end)`.
+  Use an absolute `asyncio.get_running_loop().time()` deadline in seconds
+  covering preparation and all tiles. Keep dispatch queues bounded.
+- The scanner reapplies both masks and compares a 160 by 90 luma
+  thumbnail against the last successful scan. Default `delta: 20`
+  is the minimum absolute change on a 0–255 scale. Default
+  `fraction: 0.005` requires at least 0.5% changed pixels. Scan the
+  first sample of each epoch and repeat full coverage every
+  `periodic_ms: 1000` of observation time even during motion.
+  Set `motion: false` to scan every sample. A `quiet` result has zero
+  calls and says nothing about whether a subject is still present.
+- `layout: whole` fits the entire picture into the model square.
+  `tiles` fits left and right crops covering 9/16 of the width each.
+  Both use centered padding, bicubic resize and RGB bytes. A
+  `RegionDetector` returns normalized left, top, right, bottom edges in
+  its padded square. The scanner removes padding, clips, projects into
+  the original frame, applies the effective camera score floor and keeps
+  the highest score among overlapping same-class boxes at IoU ≥ 0.5.
+  The result carries timestamps, epoch, producer manifest, reason and
+  boxes without pixels. Recheck the original sample before delayed use.
+- A timeout, busy worker, stale sample, cancellation or backend error
+  invalidates the entire scan. Report lost coverage. Cancellation
+  requests native termination and the slot stays busy until completion.
+  If `healthy()` fails, recreate the detector and its scanners. Call
+  `scanner.stop()` alongside capture stop and before replacing settings.
+  This cancels outstanding work and clears motion history. Keep previous
+  fixture settings for rollback. Scheduling, live integration and
+  tracking are separate work.
+
 ## Scenario v1
 
 Use only synthetic data. Supply one UTF-8 JSON file up to 1 MiB. Duplicate
@@ -423,6 +499,7 @@ vehicle and delayed motion at 500 ms. Compare `observed_at` with
 
 | Package | Adapter interface | Scenario and report | Settings | Models and live contracts |
 |---|---|---|---|---|
+| 0.6.0 | fixture v1, private PyAV stream v1, region detector v1 | JSON v1, panorama v1 | YAML v1, optional CPU detector | Local SSD MobileNet V1 opset 12 |
 | 0.5.0 | fixture v1, private PyAV stream v1 with event storage | JSON v1 | YAML v1, optional media policy | Private PNG and silent MP4 |
 | 0.4.0 | fixture v1, private PyAV stream v1 with buffered recovery | JSON v1 | YAML v1 | Local masked video only |
 | 0.3.0 | fixture v1, private PyAV stream v1 | JSON v1 | YAML v1 | Local video input only |

@@ -112,8 +112,11 @@ The [settings CLI](../../../services/camera/README.md#camera-settings-v1)
 implements v1 validation and publication for synthetic sources. Validate
 this example with the [fixture inventory](../../../services/camera/fixtures/inventory.yaml).
 The [private video reader](../../../services/camera/README.md#reader-contract)
-runs separately. The CLI does not connect to a camera. CPU and Coral
-detection, recognition and rule evaluation remain separate steps.
+runs separately. The CLI does not connect to a camera. The private
+[CPU scanner](../../../services/camera/README.md#scanner-contract)
+accepts masked substream samples and has a separate
+[offline comparison](verification.md#cpu-detection-baseline).
+Coral support, recognition and rule evaluation remain separate steps.
 
 ```yaml
 schema_version: 1

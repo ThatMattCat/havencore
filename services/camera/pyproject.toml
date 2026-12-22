@@ -4,22 +4,28 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "haven-camera"
-version = "0.5.0"
+version = "0.6.0"
 requires-python = ">=3.10"
 description = "Private HavenCore camera service and offline replay"
 dependencies = ["pydantic==2.13.4", "PyYAML==6.0.3", "psycopg[binary]==3.3.3"]
 
 [project.optional-dependencies]
 video = ["av==16.1.0"]
+detection = ["numpy==2.2.6", "onnxruntime==1.23.2", "Pillow==12.2.0"]
 api = ["fastapi==0.136.3"]
 test = ["httpx==0.28.1"]
 
 [project.scripts]
 haven-camera-replay = "haven_camera.replay:main"
 haven-camera-settings = "haven_camera.settings_cli:main"
+haven-camera-benchmark = "haven_camera.benchmark:main"
 
 [tool.setuptools.packages.find]
 include = ["haven_camera*"]
 
 [tool.setuptools.package-data]
 haven_camera = ["settings.sql", "evidence.sql"]
+
+[tool.ruff]
+# Resolve Python compatibility and local imports from this package even at repo root.
+target-version = "py310"

@@ -5,6 +5,9 @@ supports offline replay, versioned fixture settings and concurrent
 [video ingest](../services/camera/README.md#concurrent-video-ingest)
 tested with generated streams. [Private event storage](../services/camera/README.md#private-event-evidence)
 supports masked stills and silent clips with recording off by default.
+The [CPU detector](../services/camera/README.md#motion-and-cpu-detection)
+has a [synthetic baseline](services/camera/verification.md#cpu-detection-baseline)
+for whole frames, overlapping tiles and periodic scans.
 The plan is to
 run the local service on the same server as the rest of the stack, with
 the existing USB Coral connected directly to that host. HavenCore will

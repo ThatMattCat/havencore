@@ -73,6 +73,8 @@ def _run(args: argparse.Namespace) -> str:
                     "cameras": [
                         {
                             "capture": c.capture.model_dump(),
+                            "detector": c.camera.detector.model_dump(),
+                            "objects": c.objects,
                             "origins": c.origins,
                             "min_score": c.min_score,
                             "score_origin": c.score_origin,

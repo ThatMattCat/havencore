@@ -21,8 +21,9 @@ versioned profiles, local capability checks and settings recovery.
 CAM-04c adds independent video readers and bounded delivery queues.
 CAM-04d adds masked pre-roll, aligned main frames and per-camera stops.
 CAM-04e adds private event storage with recording off by default.
-Verified locally, awaiting rollout. Next in the [camera queue](#camera-work),
 CAM-05a adds motion filtering and CPU object detection.
+Verified locally, awaiting rollout. Next in the [camera queue](#camera-work),
+CAM-05b adds the USB Coral worker and CPU fallback.
 HC-01 through HC-38 remain complete and deployed.
 For each `next` or `fresh next`, follow [Next steps](#next-steps)
 and the [handoff instructions](#working-across-checkouts).
@@ -1047,12 +1048,22 @@ household media, real notifications and deployment remain separate.
     quotas and [simulated disk and crash recovery](services/camera/verification.md#test-harness).
     CAM-05f should schedule reconciliation, sweeps and storage warnings.
     No deployment, device access or notifications.
-- [ ] **CAM-05a — Add motion filtering and a CPU object detector.**
+- [x] **CAM-05a — Add motion filtering and a CPU object detector.**
   Server. Compare whole-frame and tiled detections, periodic scans and
   class coverage against known boxes. Save throughput and miss counts.
+  - Server, 2026-12-22. All 83 camera tests passed with package 0.6.0,
+    isolated PostgreSQL, generated video and the pinned ONNX CPU model.
+    Two [synthetic runs](services/camera/verification.md#cpu-detection-baseline)
+    agreed on 36 whole-frame and 8 tiled misses among 57 supported boxes
+    at full cadence. Parcels are unsupported. Tiling reached 38 calls/s
+    but exceeded the 25 ms mean target. No hardware trial, deployment,
+    device changes or real notifications.
 - [ ] **CAM-05b — Support the directly attached USB Coral.**
   Server. Add a versioned Edge TPU worker, runtime manifest and CPU
   fallback. Simulate device loss, backpressure, reinitialization and fairness.
+  - Handoff from CAM-05a. The user has offered the connected USB Coral
+    for use if helpful. Use synthetic inputs only and record any hardware
+    check separately. Compare with the [CPU baseline](services/camera/verification.md#cpu-detection-baseline).
 - [ ] **CAM-05c — Track individuals and moving objects.**
   Server. Compare tracker adapters. Test crossings, occlusion, stationary
   subjects, camera resets, uncertain associations and independent identities.

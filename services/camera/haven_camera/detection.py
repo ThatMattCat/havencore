@@ -1,0 +1,248 @@
+"""Bounded, camera-local motion filtering and masked RGB object scans."""
+
+import asyncio
+import math
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from typing import Protocol
+
+from PIL import Image, ImageChops
+
+from .domain import Adapter, Detection, Manifest
+from .masking import Mask
+from .settings import EffectiveCamera
+from .video import Timestamp, Video
+
+
+class RegionDetector(Adapter, Protocol):
+    """One square RGB input. Boxes are relative to the padded square."""
+
+    size: int
+
+    async def detect(
+        self, image: Image.Image, deadline: float
+    ) -> tuple[Detection, ...]:
+        """Deadline in event loop seconds, shared by all regions of a frame."""
+        ...
+
+
+@dataclass(frozen=True)
+class Scan:
+    source: Timestamp
+    producer: Manifest
+    reason: str
+    calls: int
+    detections: tuple[Detection, ...]
+
+
+class StaleFrame(Exception):
+    """Lost coverage. Never interpret a stale or failed scan as an empty scene."""
+
+
+def iou(a, b) -> float:
+    """Intersection over union for two positive-area xyxy boxes."""
+    x = max(0, min(a[2], b[2]) - max(a[0], b[0]))
+    y = max(0, min(a[3], b[3]) - max(a[1], b[1]))
+    area = (a[2] - a[0]) * (a[3] - a[1]) + (b[2] - b[0]) * (b[3] - b[1])
+    return x * y / (area - x * y)
+
+
+def _merge(candidates: list[Detection]) -> tuple[Detection, ...]:
+    kept = []
+    for item in sorted(candidates, key=lambda d: -d.score):
+        if not any(
+            item.label == other.label and iou(item.box, other.box) >= 0.5
+            for other in kept
+        ):
+            kept.append(item)
+    return tuple(kept)
+
+
+@dataclass(frozen=True)
+class Window:
+    """The exact resize and horizontal crop used for one inference call."""
+
+    image: Image.Image = field(repr=False)
+    offset: int
+    width: int
+    frame_width: int
+    scaled: tuple[int, int]
+
+    def project(self, detection: Detection) -> Detection | None:
+        """Undo letterboxing, clip at the crop edges and return camera coordinates."""
+        if not all(math.isfinite(v) for v in detection.box):
+            return None
+        size = self.image.width
+        w, h = self.scaled
+
+        def unpad(value, length):
+            coord = (value * size - (size - length) // 2) / length
+            return min(1.0, max(0.0, coord))
+
+        def horizontal(value):
+            return (self.offset + self.width * unpad(value, w)) / self.frame_width
+
+        x, y, u, v = detection.box
+        box = horizontal(x), unpad(y, h), horizontal(u), unpad(v, h)
+        if box[0] >= box[2] or box[1] >= box[3]:
+            return None
+        return Detection(detection.label, detection.score, box)
+
+
+def _windows(image: Image.Image, size: int, tiled: bool) -> list[Window]:
+    # Each panorama tile covers 9/16 of the width, sharing the central eighth.
+    width, height = image.size
+    span = (width * 9 + 15) // 16 if tiled else width
+    scale = size / max(span, height)
+    scaled = max(1, round(span * scale)), max(1, round(height * scale))
+    pad = tuple((size - length) // 2 for length in scaled)
+    result = []
+    for left in (0, width - span) if span < width else (0,):
+        tile = image.crop((left, 0, left + span, height))
+        square = Image.new("RGB", (size, size), (114, 114, 114))
+        square.paste(tile.resize(scaled, Image.Resampling.BICUBIC), pad)
+        result.append(Window(square, left, span, width, scaled))
+    return result
+
+
+class Scanner:
+    """Use one instance per resolved camera and capture session on the capture loop."""
+
+    def __init__(self, camera: EffectiveCamera, backend: RegionDetector):
+        manifest = backend.manifest
+        if not camera.camera.enabled or (
+            manifest.adapter_id != camera.camera.detector.preferred
+            or manifest.interface_version != 1
+            or not 1 <= backend.size <= 1024
+        ):
+            raise ValueError("unavailable detector or camera")
+        self._camera = camera
+        self._config = camera.camera.detector
+        self._mask = Mask(camera.masks)
+        self._backend = backend
+        self._classes = set(camera.objects).intersection(manifest.classes)
+        self._reference: Image.Image | None = None
+        self._last: Timestamp | None = None
+        self._periodic = 0
+        self._active: asyncio.Task | None = None
+        self._preparing = False
+        self._stopped = False
+
+    def stop(self) -> None:
+        self._stopped = True
+        self._reference = self._last = None
+        if self._active is not None:
+            self._active.cancel()
+
+    def _prepare(self, frame: Video, forced: str | None, reference: Image.Image | None):
+        h = frame.sample.header
+        data = self._mask.apply(frame.sample.data, h.width, h.height)
+        image = Image.frombytes("RGB", (h.width, h.height), data)
+        thumb = image.convert("L").resize((160, 90), Image.Resampling.BOX)
+        if forced is None and reference is not None:
+            delta = ImageChops.difference(reference, thumb).histogram()
+            changed = sum(delta[self._config.delta :])
+            if changed < self._config.fraction * sum(delta):
+                return thumb, []
+        return thumb, _windows(
+            image, self._backend.size, self._config.layout == "tiles"
+        )
+
+    async def scan(
+        self, frame: Video, *, current: Callable[[Video], bool], deadline: float
+    ) -> Scan:
+        """Check freshness on the capture loop. Commit only complete, current scans."""
+        if self._active is not None or self._preparing:
+            raise RuntimeError("camera scanner busy")
+        key = (self._camera.camera.id, "sub")
+        if frame.stream != key or frame.sample.header.size != len(frame.sample.data):
+            raise ValueError("expected packed substream RGB")
+        loop = asyncio.get_running_loop()
+        if not math.isfinite(deadline) or deadline <= loop.time():
+            raise asyncio.TimeoutError
+        if self._stopped or current(frame) is not True:
+            raise StaleFrame
+        last = self._last
+        if last and (
+            frame.session is not last.session
+            or frame.epoch < last.epoch
+            or (
+                frame.epoch == last.epoch
+                and (
+                    frame.sequence <= last.sequence
+                    or frame.observed_ms < last.observed_ms
+                )
+            )
+        ):
+            raise StaleFrame
+        reason = None
+        if not last or last.epoch != frame.epoch:
+            reason = "initial"
+        elif not self._config.motion:
+            reason = "always"
+        elif frame.observed_ms - self._periodic >= self._config.periodic_ms:
+            reason = "periodic"
+
+        self._active = loop.create_task(self._run(frame, current, deadline, reason))
+        try:
+            thumb, calls, detections = await asyncio.wait_for(
+                self._active, deadline - loop.time()
+            )
+        finally:
+            self._active = None
+        if loop.time() >= deadline:
+            raise asyncio.TimeoutError
+        if self._stopped or current(frame) is not True:
+            raise StaleFrame
+        self._last = Timestamp(
+            frame.stream,
+            frame.epoch,
+            frame.sequence,
+            frame.observed_ms,
+            frame.observed_at,
+            frame.received_at,
+            frame.uncertainty_ms,
+            frame.session,
+        )
+        if calls:
+            self._reference = thumb
+        if reason in ("initial", "periodic"):
+            self._periodic = frame.observed_ms
+        return Scan(
+            self._last,
+            self._backend.manifest,
+            reason or ("motion" if calls else "quiet"),
+            calls,
+            detections,
+        )
+
+    def _prepared(self, job: asyncio.Future) -> None:
+        self._preparing = False
+        if not job.cancelled():
+            job.exception()
+
+    async def _run(self, frame, current, deadline, reason):
+        # Cancellation cannot preempt a native resize. Keep its slot and
+        # mask cache exclusive until the thread has actually finished.
+        job = asyncio.get_running_loop().run_in_executor(
+            None, self._prepare, frame, reason, self._reference
+        )
+        self._preparing = True
+        job.add_done_callback(self._prepared)
+        thumb, windows = await asyncio.shield(job)
+        candidates = []
+        for window in windows:
+            if current(frame) is not True:
+                raise StaleFrame
+            rows = await self._backend.detect(window.image, deadline)
+            if len(rows) > 128:
+                raise ValueError("too many detector outputs")
+            for row in rows:
+                if (
+                    row.label in self._classes
+                    and self._camera.min_score <= row.score <= 1
+                ):
+                    projected = window.project(row)
+                    if projected is not None:
+                        candidates.append(projected)
+        return thumb, len(windows), _merge(candidates)

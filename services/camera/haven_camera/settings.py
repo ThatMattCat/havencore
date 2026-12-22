@@ -195,8 +195,18 @@ class Recognition(Model):
     automatic_enrollment: Disabled = False
 
 
+CPU_CLASSES = ("person", "animal", "vehicle")
+
+
 class Detector(Model):
-    preferred: Literal["fixture"] = "fixture"
+    preferred: Literal["fixture", "cpu"] = "fixture"
+    layout: Literal["whole", "tiles"] = "whole"
+    motion: bool = True
+    delta: int = Field(20, ge=1, le=255, description="Minimum luma change")
+    fraction: float = Field(0.005, gt=0, le=1, description="Changed area fraction")
+    periodic_ms: int = Field(
+        1000, ge=100, le=30000, description="Full coverage interval in ms"
+    )
 
 
 class Zone(Region):
@@ -262,6 +272,11 @@ class EffectiveCamera:
     masks: tuple[Region, ...]
     min_score: float
     score_origin: str
+
+    @property
+    def objects(self) -> tuple[str, ...]:
+        available = CPU_CLASSES if self.camera.detector.preferred == "cpu" else OBJECTS
+        return tuple(label for label in self.binding.objects if label in available)
 
     @property
     def mask_revision(self) -> str:
@@ -366,7 +381,7 @@ def resolve(settings: Settings, inventory: Inventory) -> dict[str, EffectiveCame
         target = result.get(rule.camera)
         if not target or rule.zone not in {z.id for z in target.camera.zones}:
             raise SettingsError(f"{path}.zone unknown camera or zone")
-        if rule.when.label not in target.binding.objects:
+        if rule.when.label not in target.objects:
             raise SettingsError(f"{path}.when.class unavailable")
         if len(set(rule.when.modes)) != len(rule.when.modes):
             raise SettingsError(f"{path}.when.modes duplicate mode")
