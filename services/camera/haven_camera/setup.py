@@ -29,6 +29,7 @@ from .settings import (
 )
 from .settings_io import SettingsError, validate_document
 from .settings_store import RevisionConflict, SettingsStore, _check_restore
+from .setup_geometry import Geometry, Walk
 from .shadow import connect
 from .video import RingLimits, Stream
 
@@ -49,6 +50,7 @@ class Tuning(Model):
     max_bytes: int = Field(ge=1, le=1 << 40)
     retention: dict[Literal["known", "unidentified", "thumbnail", "clip"], int]
     save_profile: Id | None = None
+    geometry: Geometry | None = None
 
 
 class Request(Model):
@@ -61,6 +63,7 @@ class Request(Model):
     restore: Revision | None = None
     name: Id | None = None
     review: str | None = Field(None, pattern="^[0-9a-f]{64}$")
+    replay: Walk = Field(default_factory=Walk)
 
 
 def profiles(settings):
@@ -101,6 +104,7 @@ def snapshot(config):
     if config.binding.video:
         result.update(config.capture.model_dump(), min_score=config.min_score)
         result["origins"] = dict(config.origins, min_score=config.score_origin)
+        result["spatial"] = camera.spatial is not None
     return result
 
 
@@ -148,6 +152,10 @@ def _new_camera(shadow, binding):
 
 def _edit(settings, camera, binding, edit):
     row = camera.model_dump(exclude_unset=True)
+    if edit.geometry is not None:
+        if not binding.video:
+            raise SettingsError("geometry requires video")
+        edit.geometry.apply(camera, row)
     row.update(
         enabled=True,
         profile=edit.profile,
@@ -213,6 +221,10 @@ class Setup:
             if b.secret_ref:
                 continue
             c = current.get(b.camera)
+            camera = c.camera if c else _new_camera(s, b)
+            draft = tuning(camera)
+            if b.video:
+                draft["geometry"] = Geometry.read(camera).model_dump(exclude_unset=True)
             worker = health["cameras"].get(b.camera)
             rows.append(
                 {
@@ -226,7 +238,9 @@ class Setup:
                     "inputs": s.inlet(b),
                     "health": worker,
                     "effective": snapshot(c) if c else None,
-                    "draft": tuning(c.camera if c else _new_camera(s, b)),
+                    "draft": draft,
+                    "host_masks": [m.polygon for m in b.masks],
+                    "projected": bool(camera.spatial and camera.spatial.projection),
                     "masks": len(c.masks if c else b.masks),
                 }
             )
@@ -355,17 +369,35 @@ class Setup:
                     req.camera,
                     req.name,
                     req.restore,
+                    req.replay.model_dump(),
                     draft.model_dump(by_alias=True, exclude_unset=True),
                 ],
                 sort_keys=True,
             )
             review = hmac.digest(self.key, payload.encode(), "sha256").hex()
             if req.action == "preview":
+                replay = None
+                if binding.video:
+                    replay = {
+                        "before": req.replay.replay(before, s.settings.rules),
+                        "after": req.replay.replay(after, draft.rules),
+                    }
                 return {
                     "schema_version": 1,
                     "review": None if blocked else review,
                     "blocked": blocked,
                     "keep_readers": s.keep_readers(after),
+                    "replay": replay,
+                    "mask_changed": bool(
+                        before and before.mask_revision != after.mask_revision
+                    ),
+                    "may_uncover": bool(
+                        before
+                        and any(
+                            old.polygon not in [m.polygon for m in after.masks]
+                            for old in before.masks
+                        )
+                    ),
                     "before": snapshot(before) if before else {},
                     "after": snapshot(after),
                     "previous_examples": examples(before),

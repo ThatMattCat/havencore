@@ -14,7 +14,7 @@ import psycopg
 from fastapi import HTTPException, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from .api import create_app
 from .ha import Report
@@ -155,8 +155,21 @@ def application(
         async def change(request: Request):
             authorize(request, setup)
             try:
-                data = await asyncio.wait_for(sample_bytes(request, 32768), 1)
+                data = await asyncio.wait_for(sample_bytes(request, 65536), 1)
                 body = SetupRequest.model_validate_json(data)
+            except ValidationError as exc:
+                loc = exc.errors(include_input=False, include_context=False)[0]["loc"]
+                detail = "check the fields and their limits"
+                if loc[:2] == ("draft", "geometry") and len(loc) >= 4:
+                    kind, index = loc[2:4]
+                    if kind in ("zones", "lines", "masks") and isinstance(index, int):
+                        hint = (
+                            "choose two distinct endpoints"
+                            if kind == "lines"
+                            else "use 3 to 32 vertices without crossings, repeats or straight corners"
+                        )
+                        detail = f"{kind} item {index + 1}, check the name and coordinates and {hint}"
+                raise HTTPException(422, detail) from None
             except (ValueError, asyncio.TimeoutError):
                 raise HTTPException(422, "check the fields and their limits") from None
             # A lost HTTP reply must not interrupt a transaction and worker swap.

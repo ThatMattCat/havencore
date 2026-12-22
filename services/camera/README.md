@@ -878,7 +878,7 @@ and the PostgreSQL and Mosquitto images from Compose cached locally, run
 
 ```sh
 docker compose --profile kokoro --profile camera-shadow config --quiet
-docker build -t havencore-camera:0.19.0 services/camera
+docker build -t havencore-camera:0.20.0 services/camera
 HAVEN_CAMERA_TEST_MODEL=/absolute/path/to/ssd_mobilenet_v1_12.onnx services/camera/test-shadow.sh
 ```
 
@@ -937,7 +937,7 @@ do not expire visit history.
 
 ### Dashboard camera setup
 
-Camera 0.19.0 offers optional [setup administration](../../docs/api-reference.md#dashboard-camera-setup)
+Camera 0.20.0 offers optional [setup administration](../../docs/api-reference.md#dashboard-camera-setup)
 under **Cameras → Setup & profiles**. The dashboard has no login. Restrict
 access to trusted operators before enabling it. Keep the ordinary profile
 and [agent visit reads](#agent-visit-reads) independent of setup.
@@ -977,7 +977,7 @@ and [agent visit reads](#agent-visit-reads) independent of setup.
 The supervisor publishes a new immutable revision in PostgreSQL and
 switches the selected writer between frames. Preparation checks files
 and model availability for new readers. An unchanged capture and sound
-configuration keeps the readers running. Changed inputs start a new
+configuration with the same masks keeps the readers running. Changed inputs start a new
 session. Peer workers retain their readers, trackers and eligible notices.
 **Pause this camera** stops its shadow processing, including microphone
 analysis, even for the last camera. HA devices, the agent's passive HA
@@ -992,6 +992,47 @@ Never restore a stale seed over a newer pause or exclusion. A dashboard
 restore applies only the selected camera's setup controls. It preserves
 advanced policy, geometry and other cameras. Resuming, re-enabling
 sound classes or restoring removed inputs requires a new explicit draft.
+
+#### Edit zones, exclusions and lines
+
+In **Setup & profiles**, choose a video source. **Zones, exclusions and
+lines** uses a normalized grid without fetching a camera image. Check the
+physical alignment separately. This editor applies to the shadow processor.
+The original HA stream, face service and camera location labels are separate.
+
+1. Choose a shape type. A zone records activity, an exclusion hides pixels
+   and a line measures crossings from one side to the other. Select a
+   named shape or add one with **New zone**, **New exclusion** or **New line**.
+   Use up to 16 of each. Older unnamed camera exclusions get suggested IDs.
+   **Fixed host exclusions** shows the operator's read-only vertices.
+2. Adjust the starting shape or choose **Redraw shape**. Tap in order or
+   use **Add vertex** and enter X and Y from 0 to 1. The top left is
+   (0, 0). Use **Finish drawing** for a polygon. A line needs two points.
+   Facing from A toward B, the right side is positive. **Reverse endpoints**
+   flips that convention. The camera's [projection](#spatial-rules), if
+   present, applies only to zones and lines. Exclusions stay in the source
+   image plane.
+3. Focus a numbered vertex or endpoint button and use the arrow keys for
+   steps of 0.01 or Shift and an arrow for 0.001. Select a vertex to move
+   it with one tap on the grid. Insert after a selected polygon vertex,
+   delete a corner or remove a whole shape. **Undo edit** steps back
+   through up to 30 edits in this editor. Keep IDs referenced by rules,
+   sound or routes. A camera with custom spatial tuning must retain a
+   zone or line. Changing zones or lines turns on spatial evaluation
+   when at least one remains.
+4. Pick a horizontal or vertical walk, set the fixed coordinate and
+   optionally reverse the walk. **Preview changes** compares the same
+   synthetic person in both configurations. It samples 61 reliable foot
+   positions over 12 seconds, including a four-second stop halfway.
+   Check the ordered facts, excluded samples and any points outside the
+   calibrated plane. The walk assumes perfect detections and tests
+   geometry only. It does not predict real tracking or alerts.
+5. Review the vertex changes, especially any previously covered area.
+   Confirm the named revision. A mask geometry change clears the selected
+   readers, queues and ring and blocks older media through expiry. Renaming
+   an exclusion alone leaves pixel coverage unchanged. Restoring a setup
+   revision preserves the current geometry. To change it again, edit and
+   preview a new draft.
 
 ### Agent visit reads
 
@@ -1324,9 +1365,10 @@ vehicle and delayed motion at 500 ms. Compare `observed_at` with
 
 | Package | Adapter interface | Scenario and report | Settings | Models and live contracts |
 |---|---|---|---|---|
-| 0.17.0 | Scoped history and evidence reads | Replay unchanged | No change | Private ID catalog, activity pages, clip references and evidence bytes |
+| 0.20.0 | Setup geometry and walk preview | Scenario replay unchanged | YAML v1 adds optional exclusion IDs | Camera-local edits, revision checks on evidence in progress |
 | 0.19.0 | Optional setup credential and per-camera worker changes | Replay unchanged | Optional logical inlet and local role reversal | Preview, named revisions, restore and pause |
 | 0.18.0 | Dashboard visit search and optional grouping edits | Replay unchanged | No change | Filtered pages, edit capability and separate write credential. Silent RGB clip color metadata |
+| 0.17.0 | Scoped history and evidence reads | Replay unchanged | No change | Private ID catalog, activity pages, clip references and evidence bytes |
 | 0.16.0 | Directed links between camera-local sightings | Replay unchanged | YAML v1 adds optional routes | Private crossing uncertainty and visit links, unchanged notices |
 | 0.15.0 | Spatial rules on ordered tracker updates | Replay unchanged | YAML v1 adds optional spatial analysis and projection | Private sighting facts, unchanged notices |
 | 0.14.0 | Sound grouping and local sighting context | Replay unchanged | YAML v1 adds optional audio area and zone | Private group IDs, window timing and sighting references, unchanged notices |

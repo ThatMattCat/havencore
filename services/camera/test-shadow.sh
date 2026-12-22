@@ -2,7 +2,7 @@
 # Exercise the built image without joining Compose or using any household input.
 set -euo pipefail
 cd "$(dirname "$0")"
-image=${1:-havencore-camera:0.19.0}
+image=${1:-havencore-camera:0.20.0}
 model=${HAVEN_CAMERA_TEST_MODEL:?set the absolute path to the pinned ONNX model}
 test -f "$model"
 work=$(mktemp -d)

@@ -896,7 +896,7 @@ with availability and any logical mappings. Null indicates unavailable
 discovery. The response omits endpoints, registry IDs, arbitrary state
 attributes, credentials, raw samples and microphone references.
 
-POST takes at most 32 KiB of JSON. Send `schema_version: 1`, the current
+POST takes at most 64 KiB of JSON. Send `schema_version: 1`, the current
 `expected` revision, exact service `camera` and an `action`.
 
 | Action | Additional fields and result |
@@ -916,6 +916,41 @@ of `known`, `unidentified`, `thumbnail` and `clip`. See the
 [settings schema](../services/camera/haven_camera/settings.py) for bounds.
 New profile and revision names use 1–48 lowercase letters, digits or
 underscores, starting with a letter. Keep names free of private data.
+
+#### Camera geometry and replay
+
+CAM-08f adds `draft.geometry` for video cameras. Omit the entire field to
+preserve geometry. Send all three lists to replace it, up to 16 shapes
+per type. Each shape needs a unique ID within that type using the revision
+name format. The following fragment uses normalized X and Y coordinates.
+
+```json
+{
+  "zones": [{"id":"porch","polygon":[[0.3,0.2],[0.7,0.2],[0.7,0.8],[0.3,0.8]]}],
+  "masks": [{"id":"window","polygon":[[0.8,0],[1,0],[1,0.4],[0.8,0.4]]}],
+  "lines": [{"id":"gate","points":[[0.4,0.1],[0.4,0.9]]}]
+}
+```
+
+Keep any zone `min_score`. Polygons take 3–32 ordered vertices and lines
+take two distinct endpoints. Camera-level `host_masks` contains read-only
+arrays of exclusion vertices. Both exclusion lists apply in source
+coordinates. When `projected` is true, zones and lines use a separate
+calibrated plane. Setup leaves that calibration in place. The snapshot's
+`spatial` flag indicates whether spatial analysis is enabled. Restoring
+setup leaves all current shapes intact.
+
+Optionally send a top-level `replay` object on preview and publish. Its
+defaults are `{"axis":"x","offset":0.5,"reverse":false}`. The walk moves
+along `x` or `y`, holding the other source coordinate at `offset` (0–1).
+The review proof binds these choices and the validated settings.
+Video previews return `replay.before` and `replay.after`, each null for
+an inactive camera or an object with `samples`, `masked`, `outside` and
+ordered [spatial facts](../services/camera/README.md#spatial-rules)
+in `facts`. Times start at zero in milliseconds. `mask_changed` flags
+invalidation of the previous media policy. `may_uncover` warns when an
+old exclusion polygon no longer appears unchanged. Review both warnings
+before publishing. The preview uses no camera frames or stored visits.
 
 A 422 indicates invalid settings or failed preparation. On 409, missing
 reply or service failure, refresh and inspect history before starting a

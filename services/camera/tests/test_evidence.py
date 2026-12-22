@@ -20,10 +20,11 @@ import psycopg
 from test_recovery import drain, numbered
 from test_settings_store import PostgresCase
 
+from haven_camera import encoding
 from haven_camera.evidence import Cleanup, EvidenceStore, StoragePressure, Unavailable
 from haven_camera.ingest import Supervisor
 from haven_camera.media_volume import Volume
-from haven_camera.settings import Media, Retention, redacted_template
+from haven_camera.settings import Media, Region, Retention, redacted_template, resolve
 from haven_camera.settings_store import RevisionConflict, SettingsError
 from haven_camera.video import Picture, fixture_streams
 
@@ -380,6 +381,63 @@ class EvidenceTests(PostgresCase):
         self.activate()
         with self.assertRaises(Unavailable):
             self.read(saved.id)
+
+    def test_reload_during_encode_cannot_publish_old_pixels_under_a_new_mask(self):
+        self.activate()
+        saved = self.save(thumbnail=True)
+        clip = self.files.save_clip(
+            [self.live, self.second], (self.owner,), current=fresh
+        )
+        original = encoding.still
+
+        def change_mask(*args):
+            data = original(*args)
+            self.draft.cameras[0].masks.append(
+                Region(id="private", polygon=[[0.3, 0], [0.6, 0], [0.6, 1], [0.3, 1]])
+            )
+            self.revision = self.publish(self.revision).active
+            self.files.reload(self.revision, resolve(self.draft, self.inventory))
+            return data
+
+        with (
+            patch.object(encoding, "still", change_mask),
+            self.assertRaises(RevisionConflict),
+        ):
+            self.save(thumbnail=True)
+        self.assertEqual(self.count(), 3)
+        for key in (saved.id, saved.thumbnail, clip.id):
+            with self.assertRaises(Unavailable):
+                self.read(key)
+        (new,) = decode(self.read(self.save().id))
+        self.assertEqual(pixel(new, 120, 60), bytes(3))
+        self.draft.cameras[0].masks.pop()
+        self.activate()
+        for key in (saved.id, saved.thumbnail, clip.id):
+            with self.assertRaises(Unavailable):
+                self.read(key)
+        self.assertEqual(self.files.sweep(), Cleanup(0))
+        self.now += timedelta(days=1)
+        self.assertEqual(self.files.sweep(), Cleanup(4))
+
+    def test_supervisor_reload_during_read_still_fences_the_old_revision(self):
+        self.activate()
+        saved = self.save(thumbnail=True)
+        original = Volume.read
+
+        def reload_before_release(volume, *args):
+            data = original(volume, *args)
+            self.draft.cameras[0].masks.append(self.inventory.sources[0].masks[0])
+            self.revision = self.publish(self.revision).active
+            self.files.reload(self.revision, resolve(self.draft, self.inventory))
+            return data
+
+        with (
+            patch.object(Volume, "read", reload_before_release),
+            self.assertRaises(RevisionConflict),
+        ):
+            self.read(saved.thumbnail)
+        with self.assertRaises(Unavailable):
+            self.read(saved.thumbnail)
 
     def test_camera_kind_host_caps_and_no_eviction(self):
         self.activate()

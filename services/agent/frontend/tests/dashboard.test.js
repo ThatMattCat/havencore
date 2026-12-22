@@ -1017,3 +1017,102 @@ test('setup clears background state, reconciles conflict and never repeats an un
 	assert.equal(await page.getByText('Confirm and save').count(),0);
 	assert.equal(state.writes.filter(body=>body.action==='publish').length,2);
 });
+
+test('keyboard geometry edits, walk comparison, undo and camera isolation',async t=>{
+	const {page,state}=await setupPage(t,320);
+	const press=name=>page.getByRole('button',{name,exact:true}).press('Enter');
+	const type=page.getByLabel('Shape type');
+	await page.emulateMedia({colorScheme:'light'});
+	await type.selectOption('zones');
+	await press('New zone');
+	await page.getByLabel(/^Zone name/).fill('side_gate');
+	const vertex=page.getByRole('button',{name:'Vertex 1',exact:true});
+	const x=page.getByRole('spinbutton',{name:'Vertex 1 X'});
+	const y=page.getByRole('spinbutton',{name:'Vertex 1 Y'});
+	await vertex.press('ArrowRight');
+	await vertex.press('Shift+ArrowUp');
+	assert.equal(await x.inputValue(),'0.26');
+	assert.equal(await y.inputValue(),'0.199');
+	await press('Undo edit');
+	assert.equal(await y.inputValue(),'0.2');
+	await press('Insert after 1');
+	await page.getByLabel('Vertex 2 Y').fill('0.14');
+	await press('Delete vertex 2');
+	await press('Undo edit');
+	assert.equal(await page.getByLabel('Vertex 2 Y').inputValue(),'0.14');
+	await type.selectOption('lines');
+	await press('Reverse endpoints');
+	await type.selectOption('masks');
+	await press('New exclusion');
+	await page.getByLabel(/^Exclusion name/).fill('window');
+	await press('Redraw shape');
+	await type.selectOption('zones');
+	await type.selectOption('masks');
+	for (const [i,[u,v]] of [[.7,.2],[.9,.2],[.8,.7]].entries()) {
+		await press('Add vertex');
+		await page.getByLabel('Vertex '+(i+1)+' X').fill(String(u));
+		await page.getByLabel('Vertex '+(i+1)+' Y').fill(String(v));
+	}
+	await press('Finish drawing');
+	assert.equal(await page.getByRole('list',{name:'window vertices'}).getByRole('listitem').count(),3);
+	await page.getByLabel('Walk along').selectOption('y');
+	await page.getByLabel(/^Fixed X/).fill('0.75');
+	await page.getByLabel('Reverse walk').press('Space');
+	await press('Preview changes');
+	await page.getByText('Walk replay').waitFor();
+	await page.getByText(/discard queued work/).waitFor();
+	assert.equal(await page.getByText(/positive to negative/).count(),2);
+	const body=state.writes.at(-1);
+	assert.deepEqual(body.replay,{axis:'y',offset:.75,reverse:true});
+	const shapes=body.draft.geometry;
+	assert.deepEqual(shapes.lines[0].points,[[.2,.86],[.2,.2]]);
+	assert.deepEqual(shapes.masks,[{id:'window',polygon:[[.7,.2],[.9,.2],[.8,.7]]}]);
+	assert.equal(shapes.zones[1].id,'side_gate');
+	assert.equal(shapes.zones[1].polygon.length,5);
+	assert.ok(!('host_masks' in body.draft));
+	await page.evaluate(()=>document.documentElement.style.fontSize='200%');
+	for (const width of [320,768,1366]) {
+		await page.setViewportSize({width,height:740});
+		const overflow=await page.locator('main').evaluate(el=>el.scrollWidth-el.clientWidth);
+		assert.ok(overflow<2,'geometry overflow '+overflow+' at '+width);
+	}
+	await press('Remove exclusion');
+	assert.equal(await page.getByText('Confirm and save').count(),0);
+	await press('Undo edit');
+	await press('Preview changes');
+	await press('Confirm and save');
+	await page.getByText(/Saved entry at revision 3/).waitFor();
+	await type.selectOption('masks');
+	assert.equal(await page.getByLabel(/^Exclusion name/).inputValue(),'window');
+	await press('Remove exclusion');
+	await press('Preview changes');
+	await page.getByText(/Previously hidden pixels/).waitFor();
+	await page.getByRole('combobox',{name:'Camera',exact:true}).selectOption('drive');
+	assert.equal(await page.getByText('Confirm and save').count(),0);
+	assert.ok(await page.getByText('Undo edit').isDisabled());
+	assert.equal(await page.getByLabel(/^Exclusion name/).count(),0);
+});
+
+test('draw a zone with single taps and invalidate the review when a point moves',async t=>{
+	const {page,state}=await setupPage(t);
+	const click=name=>page.getByRole('button',{name,exact:true}).click();
+	await click('Redraw shape');
+	const map=page.getByRole('button',{name:'Place next vertex'});
+	await map.scrollIntoViewIfNeeded();
+	const box=await map.boundingBox();
+	for (const [u,v] of [[.2,.2],[.8,.2],[.5,.85]]) {
+		await map.click({position:{x:box.width*u,y:box.height*v}});
+	}
+	await click('Finish drawing');
+	await click('Preview changes');
+	await page.getByText('Confirm and save').waitFor();
+	const polygon=state.writes.at(-1).draft.geometry.zones[0].polygon;
+	assert.equal(polygon.length,3);
+	assert.ok(Math.abs(polygon[2][1]-.85)<.01);
+	await page.getByRole('button',{name:'Move selected vertex'}).click({position:{x:40,y:40}});
+	assert.equal(await page.getByText('Confirm and save').count(),0);
+	await click('Undo edit');
+	await click('Preview changes');
+	await page.getByText('Confirm and save').waitFor();
+	assert.deepEqual(state.writes.at(-1).draft.geometry.zones[0].polygon,polygon);
+});

@@ -48,6 +48,8 @@ def _intersects(a: Point, b: Point, c: Point, d: Point) -> bool:
 
 class Region(Model):
     polygon: list[Point] = Field(min_length=3, max_length=32)
+    # Old exclusions are unnamed. Keep their inventory serialization stable.
+    id: Id | None = Field(None, exclude_if=lambda value: value is None)
 
     def touches(self, start, end) -> bool:
         """Include edge and vertex contact, including a zero-length path."""
@@ -286,8 +288,11 @@ class Detector(Model):
     )
 
 
-class Zone(Region):
+class NamedRegion(Region):
     id: Id
+
+
+class Zone(NamedRegion):
     min_score: Unit | None = None
 
 
@@ -440,7 +445,10 @@ class EffectiveCamera:
     @property
     def mask_revision(self) -> str:
         # Include the binding so a replacement cannot inherit earlier evidence.
-        parts = [self.camera.source.ref, *(r.model_dump_json() for r in self.masks)]
+        parts = [
+            self.camera.source.ref,
+            *(r.model_dump_json(include={"polygon"}) for r in self.masks),
+        ]
         if self.camera.reverse_streams:
             parts.append("reversed")
         return sha256("\n".join(parts).encode()).hexdigest()
@@ -508,6 +516,9 @@ def _camera(
         raise SettingsError(f"{path}.audio.classes missing, duplicate or unavailable")
     if len({z.id for z in camera.zones}) != len(camera.zones):
         raise SettingsError(f"{path}.zones duplicate id")
+    mask_ids = [m.id for m in camera.masks if m.id]
+    if len(set(mask_ids)) != len(mask_ids):
+        raise SettingsError(f"{path}.masks duplicate id")
     if spatial := camera.spatial:
         if not binding.video or not (camera.zones or spatial.lines):
             raise SettingsError(f"{path}.spatial requires video and a zone or line")

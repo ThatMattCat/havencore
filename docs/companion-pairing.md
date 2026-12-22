@@ -483,7 +483,8 @@ separate from these grants.
 
 ## Camera and people access (HC-16)
 
-[Camera setup and profiles](../services/camera/README.md#dashboard-camera-setup)
+[Camera setup](../services/camera/README.md#dashboard-camera-setup),
+profiles and [geometry edits](api-reference.md#camera-geometry-and-replay)
 are trusted dashboard administration. The dashboard has no login. Keep
 setup on a restricted operator network. Pairing, visit history, live
 tiles and people review grant no setup authority. Pausing the shadow

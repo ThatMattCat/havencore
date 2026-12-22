@@ -115,6 +115,13 @@ add a reusable profile. The [setup API](../../api-reference.md#dashboard-camera-
 keeps configuration separate from history, HA observations and visit edits.
 Recording and device writes remain disabled.
 
+CAM-08f uses the [geometry editor](../../../services/camera/README.md#edit-zones-exclusions-and-lines)
+to apply the same validation to grid and keyboard edits. A synthetic walk
+feeds reliable feet into the spatial evaluator with each revision's masks
+and projection. Exclusion names are metadata. A changed polygon replaces
+the readers, and evidence reads and encoders keep the revision they
+started with through their final database check.
+
 The [settings CLI](../../../services/camera/README.md#camera-settings-v1)
 implements v1 validation and publication for replay and passive shadow sources. Validate
 this example with the [fixture inventory](../../../services/camera/fixtures/inventory.yaml).

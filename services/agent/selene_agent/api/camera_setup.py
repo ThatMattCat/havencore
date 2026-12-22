@@ -135,7 +135,7 @@ async def catalog():
 async def change(request: Request):
     raw = bytearray()
     async for chunk in request.stream():
-        if len(chunk) + len(raw) > 32768:
+        if len(chunk) + len(raw) > 65536:
             deny(413)
         raw.extend(chunk)
     try:

@@ -285,29 +285,36 @@ class SpatialRules:
                 or match.detection.score < self.minimum
             ):
                 continue
-            old = paths.get(track.track_id)
-            path = TrackPath(
-                stamp.epoch, track.segment, now, foot, point, stamp.uncertainty_ms
+            path, facts = self.step(
+                paths.get(track.track_id),
+                TrackPath(
+                    stamp.epoch, track.segment, now, foot, point, stamp.uncertainty_ms
+                ),
+                match.detection.label,
+                match.detection.score,
             )
-            if (
-                not old
-                or old.epoch != path.epoch
-                or old.segment != path.segment
-                or now - old.ms > options.max_gap_ms
-                or any(m.touches(old.foot, foot) for m in self.masks)
-            ):
-                old = path
-            facts = []
-            for z in self.zones:
-                if z.min_score is not None and match.detection.score < z.min_score:
-                    continue
-                thresholds = self.thresholds.get(
-                    (z.id, match.detection.label), (options.dwell_s,)
-                )
-                path.zones[z.id] = _zone(z, options, old, path, thresholds, facts)
-            for line in options.lines:
-                path.lines[line.id] = _line(line, options, old, path, facts)
             current[track.track_id] = path
             if facts:
-                events[track.track_id] = sorted(facts, key=lambda fact: fact["at_ms"])
+                events[track.track_id] = facts
         return visible, current, events
+
+    def step(self, old: TrackPath | None, path: TrackPath, label: str, score: float):
+        """Advance one reliable, visible foot in both live processing and preview."""
+        options = self.options
+        if (
+            not old
+            or old.epoch != path.epoch
+            or old.segment != path.segment
+            or path.ms - old.ms > options.max_gap_ms
+            or any(m.touches(old.foot, path.foot) for m in self.masks)
+        ):
+            old = path
+        facts = []
+        for z in self.zones:
+            if z.min_score is not None and score < z.min_score:
+                continue
+            thresholds = self.thresholds.get((z.id, label), (options.dwell_s,))
+            path.zones[z.id] = _zone(z, options, old, path, thresholds, facts)
+        for line in options.lines:
+            path.lines[line.id] = _line(line, options, old, path, facts)
+        return path, sorted(facts, key=lambda fact: fact["at_ms"])

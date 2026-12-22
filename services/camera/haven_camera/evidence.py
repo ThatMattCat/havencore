@@ -99,7 +99,7 @@ class EvidenceStore:
         self._cameras = configs
 
     @contextmanager
-    def _active(self):
+    def _active(self, expected=None):
         # Publication takes FOR UPDATE on this row. File I/O and encoding
         # happen outside the transaction. Check again before releasing bytes.
         if self.db.info.transaction_status != TransactionStatus.IDLE:
@@ -109,13 +109,16 @@ class EvidenceStore:
                 """SELECT active, media_inventory FROM camera_settings_state
                    WHERE singleton FOR SHARE"""
             ).fetchone()
-            if row != (self._revision, self._inventory.media_revision):
+            if row != (self._revision, self._inventory.media_revision) or (
+                expected is not None and expected != self._revision
+            ):
                 raise RevisionConflict("reload media policy")
             yield
 
     def _policy(self, picture: Picture, kind: MediaKind, current: Current):
         if not isinstance(picture, Picture) or picture.stream[1] != "main":
             raise ValueError("expected a recovered main picture")
+        revision = self._revision
         policy = self._cameras.get(picture.stream[0])
         if (
             not policy
@@ -124,8 +127,8 @@ class EvidenceStore:
             or current(picture) is not True
         ):
             raise Unavailable
-        with self._active():
-            return policy
+        with self._active(revision):
+            return revision, policy
 
     def save_still(
         self,
@@ -139,10 +142,10 @@ class EvidenceStore:
         thumbnail: bool = False,
     ) -> Saved:
         kind = "known" if known else "unidentified"
-        policy = self._policy(picture, kind, current)
+        revision, policy = self._policy(picture, kind, current)
         data, small = encoding.still(picture, Mask(policy.masks), crop, thumbnail)
         return self._save(
-            picture, owners, current, track_id, crop, kind, data, small, 0
+            revision, picture, owners, current, track_id, crop, kind, data, small, 0
         )
 
     def save_clip(
@@ -155,7 +158,7 @@ class EvidenceStore:
     ) -> Saved:
         frames = iter(pictures)
         first = next(frames, None)
-        policy = self._policy(first, "clip", current)
+        revision, policy = self._policy(first, "clip", current)
 
         def checked():
             for frame in frames:
@@ -165,11 +168,30 @@ class EvidenceStore:
 
         data, duration = encoding.clip(first, checked(), Mask(policy.masks))
         return self._save(
-            first, owners, current, track_id, None, "clip", data, None, duration
+            revision,
+            first,
+            owners,
+            current,
+            track_id,
+            None,
+            "clip",
+            data,
+            None,
+            duration,
         )
 
     def _save(
-        self, picture, owners, current, track_id, crop, kind, data, small, duration
+        self,
+        revision,
+        picture,
+        owners,
+        current,
+        track_id,
+        crop,
+        kind,
+        data,
+        small,
+        duration,
     ):
         if (
             not 1 <= len(owners) <= 64
@@ -179,6 +201,9 @@ class EvidenceStore:
         ):
             raise ValueError("expected opaque owners and track")
         camera = picture.stream[0]
+        # A supervisor reload during encoding cannot relabel bytes with a new mask.
+        if revision != self._revision:
+            raise RevisionConflict("reload media policy")
         policy = self._cameras[camera]
         media = policy.camera.media
         start = picture.observed_at
@@ -199,7 +224,7 @@ class EvidenceStore:
         with locked_volume(self._root) as volume:
             # Reserve in the catalog first. Other writers cannot use the bytes
             # of partial files, blocked derivatives or pending unlinks.
-            with self._active():
+            with self._active(revision):
                 check()
                 if self.db.execute(
                     "SELECT 1 FROM camera_evidence_erased WHERE scope='owner' AND id=ANY(%s)",
@@ -219,7 +244,7 @@ class EvidenceStore:
                             ids[0] if asset.kind == "thumbnail" else None,
                             camera,
                             asset.kind,
-                            self._revision,
+                            revision,
                             policy.mask_revision,
                             picture.epoch,
                             start,
@@ -236,7 +261,7 @@ class EvidenceStore:
                 for asset in assets:
                     volume.write(asset.id, asset.data)
                 volume.check_space([], self._inventory.reserve_bytes)
-                with self._active():
+                with self._active(revision):
                     check()
                     self.db.execute(
                         "UPDATE camera_evidence SET state='ready' WHERE id=ANY(%s)",
@@ -292,8 +317,9 @@ class EvidenceStore:
         """Internal bounded copy only. Owner links are not device authorization."""
         if not isinstance(key, UUID) or not isinstance(owner, UUID):
             raise Unavailable
+        revision = self._revision
         with locked_volume(self._root, shared=True) as volume:
-            with self._active():
+            with self._active(revision):
                 row = self.db.execute(
                     """SELECT size_bytes, digest, expires_at FROM camera_evidence e
                        WHERE id=%s AND camera=%s AND %s=ANY(owners)
@@ -309,7 +335,7 @@ class EvidenceStore:
                 data = volume.read(key, row[0], row[1])
             except (MissingMedia, OSError):
                 raise Unavailable from None
-            with self._active():
+            with self._active(revision):
                 if row[2] <= self.clock():
                     raise Unavailable
                 return data

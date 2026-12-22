@@ -113,6 +113,13 @@ async def main():
         assert camera["id"] == "demo_entry"
         draft = camera["draft"]
         draft.update(min_score=0.75, listen=False)
+        assert draft["geometry"]["zones"][0]["id"] == "path"
+        draft["geometry"]["lines"] = [
+            {"id": "gate", "points": [[0.3, 0.1], [0.3, 0.9]]}
+        ]
+        draft["geometry"]["masks"] = [
+            {"id": "window", "polygon": [[0.8, 0], [1, 0], [1, 1], [0.8, 1]]}
+        ]
         request = dict(
             query,
             action="preview",
@@ -123,9 +130,16 @@ async def main():
         )
         preview = (await client.post(setup, json=request)).json()
         assert preview["after"]["min_score"] == 0.75
+        assert preview["mask_changed"] and not preview["keep_readers"]
+        assert preview["replay"]["after"]["masked"] == 9
+        assert preview["replay"]["after"]["facts"][0]["line"] == "gate"
         request.update(action="publish", review=preview["review"])
         assert (await client.post(setup, json=request)).json()["revision"] == 2
         assert (await client.post(setup, json=request)).status_code == 409
+        current = (await client.get(setup)).json()["cameras"][0]
+        assert (
+            current["draft"]["geometry"] == draft["geometry"] and current["masks"] == 2
+        )
         pause = dict(query, action="pause", expected=2, schema_version=1)
         assert (await client.post(setup, json=pause)).json()["revision"] == 3
         assert (await client.get(setup)).json()["cameras"][0]["health"] is None

@@ -30,6 +30,8 @@ supports search, evidence playback and optional grouping edits. The
 uses separate per-camera grants for history, silent clips and sound labels.
 The [setup editor](../services/camera/README.md#dashboard-camera-setup)
 can configure and pause individual shadow cameras using preapproved inputs.
+Owners can [draw or enter vertices](../services/camera/README.md#edit-zones-exclusions-and-lines)
+and compare synthetic walks before publishing a change.
 Live trials remain separate.
 The plan is to
 run the local service on the same server as the rest of the stack, with

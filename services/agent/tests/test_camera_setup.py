@@ -131,7 +131,7 @@ async def test_only_dashboard_can_use_separate_credential_and_fixed_destination(
                 DASH | {"X-HavenCore-Dashboard": "camera-visits"},
             ):
                 assert (await client.post(PATH, json=BODY, headers=headers)).status_code == 403
-            assert (await client.post(PATH, headers=DASH, content=b"x" * 32769)).status_code == 413
+            assert (await client.post(PATH, headers=DASH, content=b"x" * 65537)).status_code == 413
             assert (
                 await client.post(
                     PATH, headers=DASH, content=b'{"action":"pause","action":"pause"}'

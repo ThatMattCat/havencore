@@ -706,6 +706,46 @@ No deployment, live cameras, microphone capture, real notifications or
 device changes. Screen reader checks, optical alignment, upstream lag
 and real resource limits remain separate trials.
 
+### Geometry editor
+
+CAM-08f, 2026-12-22. Camera 0.20.0 built offline. All 237 tests passed
+with disposable PostgreSQL and Mosquitto, generated video, loopback
+streams and the pinned CPU models. Ruff, formatting, schema generation,
+smoke replay, both settings examples and Compose configuration passed.
+
+- [Setup tests](../../../services/camera/tests/test_setup.py) rejected
+  crossing polygons, repeated endpoints, duplicate IDs, out-of-range
+  vertices, host overrides and tampered reviews. Reversing a walk reversed
+  its crossing direction and moved the stop before the crossing. A
+  projected walk applied exclusions before projection. The restored
+  camera kept its geometry through restart.
+- A synthetic burst frame arrived while publication held the worker
+  lock. The old worker skipped it and the replacement rejected its
+  session. The pending visit notice became ineligible. Changing a
+  local file camera's mask emptied its ring and both queues and started
+  both readers with the new mask.
+- [Evidence tests](../../../services/camera/tests/test_evidence.py)
+  changed masks during a thumbnail read and still encoding. Neither
+  could release old pixels after a supervisor reload. New pixels in
+  the exclusion were black. Old stills, thumbnails and clips remained
+  blocked after relaxing the policy and were removed on expiry.
+- The [isolated rehearsal](../../../services/camera/test-shadow.sh)
+  exercised draft geometry, walk results, save, stale review rejection,
+  readback and pause through the agent. All 870 isolated agent tests
+  passed excluding live memory review. Two offline Qdrant compatibility
+  warnings. Companion documentation only, 152 method and path references
+  checked. No change to phone or display grants.
+- The production dashboard built and all 36 Chromium tests passed.
+  Keyboard input, single taps, undo, review clearing and camera changes
+  ran against synthetic responses. Layout checks included 320 to 1366
+  pixels and double text size. The standalone offline simulation passed
+  at 320 and 1120 pixels. Its illustrative walk approximates the server
+  evaluator.
+
+No deployment, installation, live camera use, device changes or real
+notifications. Screen readers, physical controls and alignment still
+need separate trials.
+
 ### Required scenarios
 
 | Replay | Evidence to assert |

@@ -1,6 +1,8 @@
 <script>
 	import { onMount, tick } from 'svelte';
 	import { Cctv, Settings2, AudioLines, RefreshCw } from '$lib/icons';
+	import Geometry from './Geometry.svelte';
+	import GeometryReview from './GeometryReview.svelte';
 
 	let catalog = $state(null);
 	let selected = $state('');
@@ -11,6 +13,7 @@
 	let mode = $state('edit');
 	let restore = $state(null);
 	let preview = $state(null);
+	let replay = $state(null);
 	let busy = $state('');
 	let error = $state('');
 	let note = $state('');
@@ -32,12 +35,12 @@
 		enabled:'Shadow processing', profile:'Profile', inputs:'HA inputs', reverse_streams:'Swap local files',
 		listen:'Sound analysis', sounds:'Sound classes', max_bytes:'Disk allowance',
 		detect_fps:'Samples per second', pre_roll_s:'Pre-roll (s)', post_roll_s:'Post-roll (s)',
-		ring_mib:'Buffer (MiB)', min_score:'Minimum object score'
+		ring_mib:'Buffer (MiB)', min_score:'Minimum object score', spatial:'Spatial analysis'
 	};
 
 	function clear() {
 		active?.abort();
-		catalog = draft = preview = restore = null;
+		catalog = draft = preview = restore = replay = null;
 		name = selected = error = note = busy = '';
 		tests = {};
 	}
@@ -56,6 +59,7 @@
 		selected = id;
 		const camera = catalog.cameras.find(c => c.id === id);
 		draft = camera && $state.snapshot(camera.draft);
+		replay = {axis:'x',offset:.5,reverse:false};
 		name = 'revision_' + (catalog.revision + 1);
 		mode = 'edit';
 		restore = catalog.history[1]?.revision ?? null;
@@ -83,9 +87,9 @@
 			});
 			const result = await response.json();
 			if (signal.aborted) return;
-			if (response.status === 422) {
+			if (response.status === 422 || response.status === 413) {
 				preview = null;
-				error = 'Check your settings. ' + result.detail;
+				error = response.status === 413 ? 'Draft too large. Simplify the shapes and preview again.' : 'Check your settings. ' + result.detail;
 				await tick();
 				alert?.focus();
 				return;
@@ -121,7 +125,7 @@
 
 	function refresh() { return send('load'); }
 	function changes() {
-		return mode === 'restore' ? {name, restore} : {name, draft};
+		return mode === 'restore' ? {name, restore} : draft.geometry ? {name, draft, replay} : {name, draft};
 	}
 	function map(id, label) {
 		draft.ha_inputs = draft.ha_inputs.filter(i => i.id !== id && (!roles.includes(label) || i.label !== label));
@@ -197,7 +201,7 @@
 								{/each}
 							</select>
 						</label>
-						<p>Restore setup fields for {selected} only. Zones, exclusions and other cameras stay as they are.</p>
+						<p>Restore setup fields for {selected} only. Zones, exclusions, lines and other cameras stay as they are.</p>
 					{:else}
 						<section>
 							<h3><Cctv size={19} /> Sources</h3>
@@ -230,6 +234,13 @@
 								{/each}
 							</div>
 						</section>
+
+						{#if draft.geometry}
+							{#key row}
+								<Geometry geometry={draft.geometry} host={row.host_masks} projected={row.projected}
+									bind:replay onedit={next => { draft.geometry = next; preview = null; }} />
+							{/key}
+						{/if}
 
 						<section>
 							<h3><Settings2 size={19} /> Profile</h3>
@@ -305,6 +316,9 @@
 				<section class="review">
 					<h3 tabindex="-1" bind:this={reviewHeading}>Review {selected} · {name}</h3>
 					<p>Revision {catalog.revision} → {mode === 'restore' ? 'restore from ' + restore : 'proposed settings'}. {preview.keep_readers ? 'Readers keep running.' : preview.after.enabled ? 'This camera’s shadow worker will start a new session.' : 'This camera will be paused.'}</p>
+					{#if preview.replay && mode === 'edit'}
+						<GeometryReview original={row.draft.geometry} proposed={draft.geometry} {preview} {replay} />
+					{/if}
 					<div class="compare"><strong>Setting</strong><strong>Current</strong><strong>Proposed</strong></div>
 					{#each Object.keys(preview.after).filter(k => k !== 'origins') as key}
 						{@const before = show(key,preview.before[key]) + origin(key,preview.before)}
