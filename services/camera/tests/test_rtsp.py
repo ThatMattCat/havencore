@@ -19,11 +19,11 @@ SDP = (
 )
 
 
-def pictures():
+def pictures(width=96):
     import av
 
     codec = av.CodecContext.create("libx264", "w")
-    codec.width, codec.height = 96, 64
+    codec.width, codec.height = width, 64
     codec.pix_fmt = "yuv420p"
     codec.time_base = Fraction(1, 15)
     codec.options = {"preset": "ultrafast", "tune": "zerolatency", "g": "10"}
@@ -73,6 +73,23 @@ async def play(reader, writer, frames):
         pass
     finally:
         writer.close()
+
+
+def serve_pair():
+    """Two generated roles for the disposable internal test bridge only."""
+
+    async def listen(width, port):
+        frames = list(pictures(width)) * 6
+        server = await asyncio.start_server(
+            lambda r, w: play(r, w, frames), "0.0.0.0", port
+        )
+        async with server:
+            await server.serve_forever()
+
+    async def serve():
+        await asyncio.gather(listen(96, 8554), listen(128, 8555))
+
+    asyncio.run(serve())
 
 
 @unittest.skipUnless(

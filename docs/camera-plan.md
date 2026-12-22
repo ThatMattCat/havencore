@@ -27,7 +27,8 @@ camera-local observations and publishes revision notices in isolation.
 The [opt-in shadow supervisor](../services/camera/README.md#shadow-service)
 compares object tracks against legacy burst outcomes on the same samples.
 It has passed an [isolated rehearsal](services/camera/verification.md#shadow-comparison)
-with generated video. [Home Assistant inputs](../services/camera/README.md#home-assistant-inputs)
+with generated video. It also accepts [private RTSP inputs](../services/camera/README.md#private-rtsp-inputs)
+through an optional isolated binding. [Home Assistant inputs](../services/camera/README.md#home-assistant-inputs)
 can now supply shadow observations alongside video or on their own.
 [Cross-camera links](../services/camera/README.md#cross-camera-links)
 can suggest a route between independently supported observations while

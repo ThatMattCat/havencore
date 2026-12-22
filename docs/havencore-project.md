@@ -42,6 +42,13 @@ production authority absent during stream integration. CAM-14f must
 bind it to exclusive ownership and a new writer run after any pause,
 replacement, restart or switchback. No deployment or device changes.
 
+CAM-14a, 2026-12-22 UTC. The [opt-in RTSP adapter](../services/camera/README.md#private-rtsp-inputs)
+feeds shadow video from private role files and timing. HA availability
+is independent. The dashboard and phone can test approved roles even
+while paused and see dimensions only. [Isolated checks](services/camera/verification.md#private-rtsp-shadow-inputs)
+covered the packaged worker and both agent paths. Keep legacy ownership
+and delivery isolation. No live trial, deployment or device installation.
+
 ### Completed camera development
 
 [HavenCore cameras](camera-plan.md) through CAM-12d, 2026-12-22.

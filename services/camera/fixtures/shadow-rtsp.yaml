@@ -1,0 +1,13 @@
+schema_version: 1
+mode: shadow
+delivery: dry_run
+cameras:
+  - id: demo_stream
+    enabled: false
+    profile: entry
+    source: {adapter: rtsp, ref: stream_pair}
+    capture: {detect_fps: 5, pre_roll_s: 3, post_roll_s: 1, ring_mib: 4}
+    detector: {preferred: cpu}
+    masks:
+      - id: window
+        polygon: [[0.8, 0], [1, 0], [1, 1], [0.8, 1]]

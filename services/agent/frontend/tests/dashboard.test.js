@@ -997,9 +997,10 @@ test('a changed group closes the preview and never repeats a write', async t => 
 	assert.equal(writes,1);
 });
 
-async function setupPage(t, width=1366) {
+async function setupPage(t, width=1366, adapter='fixture') {
 	const {page}=await dashboard(t,width);
 	const reply=simulation();
+	reply().cameras[0].adapter=adapter;
 	const state={writes:[],fail:null};
 	await page.route(origin+'/api/camera-setup',route=>{
 		const request=route.request();
@@ -1016,6 +1017,28 @@ async function setupPage(t, width=1366) {
 	await page.getByText('Camera setup',{exact:true}).waitFor();
 	return {page,state};
 }
+
+test('setup tests private RTSP roles independently of HA availability',async t=>{
+	const {page,state}=await setupPage(t,320,'rtsp');
+	await page.getByText(/briefly opens the selected RTSP stream/).waitFor();
+	await page.getByText(/Main and sub report availability only/).waitFor();
+	await page.getByLabel(/^small ·/).selectOption('main');
+	await page.getByRole('button',{name:'Test sub stream'}).click();
+	await page.getByText(/640 × 360/).waitFor();
+	await cameraRender(page, 'rtsp-probe', page.getByText(/briefly opens the selected RTSP stream/));
+	assert.equal(state.writes.at(-1).draft.reverse_streams,false);
+	await page.getByLabel('Swap sub and main streams').check();
+	await page.getByRole('button',{name:'Test main stream'}).click();
+	await page.getByText(/1920 × 1080/).waitFor();
+	assert.equal(await page.getByText(/640 × 360/).count(),0);
+	const body=state.writes.at(-1);
+	assert.equal(body.role,'main');
+	assert.equal(body.draft.reverse_streams,true);
+	assert.ok(!JSON.stringify(body).includes('endpoint'));
+	await page.getByRole('button',{name:'Preview changes'}).click();
+	await page.getByText(/Publishing opens the private RTSP preview/).waitFor();
+	await cameraRender(page, 'rtsp-preview', page.getByText(/Publishing opens the private RTSP preview/));
+});
 
 test('setup previews inheritance, stream roles, sound and quotas before a named revision',async t=>{
 	const {page,state}=await setupPage(t,320);

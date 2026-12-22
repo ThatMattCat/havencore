@@ -1,0 +1,17 @@
+# Optional RTSP inputs from a trusted publisher on an isolated bridge.
+# No LAN route, published port, agent mount or publisher is added here.
+services:
+  camera-shadow:
+    networks:
+      camera_streams: {}
+    volumes:
+      - type: bind
+        source: ./volumes/camera-shadow/streams
+        target: /run/camera-streams
+        read_only: true
+        bind:
+          create_host_path: false
+
+networks:
+  camera_streams:
+    internal: true

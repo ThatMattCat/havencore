@@ -7,7 +7,8 @@ video ingest, masked frame recovery, opt-in event storage, CPU and
 [local sound](#local-sound), [private visit history](#visit-history-v1)
 and [cross-camera links](#cross-camera-links).
 The [shadow service](#shadow-service) compares object tracks with coarse
-legacy burst outcomes. The [production path audit](../../docs/services/camera/readiness.md)
+legacy burst outcomes. A separate [private RTSP source](#private-rtsp-inputs)
+can now feed the same shadow scanner. The [production path audit](../../docs/services/camera/readiness.md)
 distinguishes worker behavior from library tests. The existing face
 service still owns capture, recognition and review.
 The [private preflight](../../docs/services/camera/preflight.md) compares
@@ -81,7 +82,9 @@ and combines two masks. The second inherits a 12 s post-roll.
   value outside the files and command line. Import and restore check
   availability for enabled sources. Revisions store symbolic source IDs.
   The inventory, secret references and values stay outside PostgreSQL.
-  No file accepts a raw endpoint, credential, recipient or grant.
+  Neither YAML file accepts a raw endpoint, credential, recipient or grant.
+  Shadow mode rejects `secret_ref`. Use the separate [RTSP inventory](#private-rtsp-inputs)
+  and private file mount for supervised video.
 - Audio defaults off. [Microphone analysis](#local-sound) needs its own binding.
   Recognition, automatic enrollment and audio storage are unavailable.
   [Event media](#private-event-evidence) requires separate host and
@@ -170,7 +173,7 @@ and checks recovery for both stream roles. Timing depends on the host.
   objects for `.mkv` or `.ts` files. It skips disabled and legacy inputs, uses
   effective sample rates and binds the combined host and camera masks to
   both roles. A positive pre-roll requests a buffered main stream.
-  Separately, trusted host code can construct a
+  The [shadow adapter](#private-rtsp-inputs) can also construct a
   `Stream` with a private RTSP endpoint in a `SecretStr`. Only literal
   private or loopback IPv4 addresses are accepted. Use a trusted network.
   The endpoint travels to the worker through stdin. Keep it out of logs,
@@ -932,7 +935,7 @@ and the PostgreSQL and Mosquitto images from Compose cached locally, run
 
 ```sh
 docker compose --profile kokoro --profile camera-shadow config --quiet
-docker build -t havencore-camera:0.23.0 services/camera
+docker build -t havencore-camera:0.24.0 services/camera
 HAVEN_CAMERA_TEST_MODEL=/absolute/path/to/ssd_mobilenet_v1_12.onnx services/camera/test-shadow.sh
 ```
 
@@ -1013,8 +1016,9 @@ do not expire visit history.
   `fixtures/<ref>.sub.mkv`, plus `<ref>.main.mkv` for positive pre-roll.
   Playback runs once. For `legacy`, set pre-roll to zero. Only an
   explicitly mapped burst can supply samples. For `ha`, use the
-  [sensor-only configuration](#home-assistant-inputs). Apply masks from both files
-  before motion and detection. The service rejects source credentials,
+  [sensor-only configuration](#home-assistant-inputs). For `rtsp`, use
+  [private inputs](#private-rtsp-inputs). Apply masks from both YAML files
+  before motion and detection. The service rejects credentials in settings,
   recording, recognition and automatic enrollment. For optional sound,
   bind a [separate local input](#local-sound). The service can record
   spatial facts. It never executes rule actions, opens reviews, saves
@@ -1027,6 +1031,73 @@ do not expire visit history.
   `host=/run/shadow-db dbname=camera_shadow user=camera_shadow`, update
   the mounted files and restart. Disable an individual camera with
   `enabled: false`. Leave the service stopped when none are enabled.
+
+### Private RTSP inputs
+
+Camera 0.24.0 adds a shadow source. Keep the existing face service
+authoritative and leave delivery off. The [example](fixtures/shadow-rtsp.yaml)
+starts paused. It needs setup enabled if it is the only camera. Validate
+the binding offline from `services/camera` with no stream, token or database.
+
+```sh
+haven-camera-settings validate fixtures/shadow-rtsp.yaml --inventory fixtures/rtsp-inventory.yaml
+```
+
+1. Match the camera ID, `adapter: rtsp` and logical `ref` in settings and
+   [operator inventory](fixtures/rtsp-inventory.yaml). Supply `rtsp.sub`
+   and optionally `rtsp.main`. Set `main_stream: true` exactly when main
+   is supplied. Each `endpoint_ref` names a distinct file using the same
+   lowercase ID syntax as a camera. Only the supervisor resolves these
+   names. The CLI checks structure and capabilities offline. SQL stores
+   the logical source ID and a host policy digest. Use a fresh camera ID
+   and new grants for a replacement.
+2. The optional [streams override](../../compose.camera-streams.yaml)
+   mounts only `volumes/camera-shadow/streams/` at `/run/camera-streams`
+   read-only on the worker and adds an internal bridge. The base profile
+   has neither. Supply one regular file per reference, readable by UID
+   1883. Use one ASCII RTSP URL of at most 2,048 characters per file,
+   with a literal private or loopback IPv4 address. Symlinks, hostnames,
+   public addresses and non-RTSP schemes fail. Keep files out of Git,
+   environment dumps, arguments and logs. Rotation takes effect on reader
+   replacement or service restart. Automatic retries use the same binding.
+3. Use only a trusted, isolated publisher. RTSP over TCP here is plaintext.
+   The override supplies no relay, host port or LAN route. A publisher
+   sharing the bridge can reach the authenticated worker API. Keep the
+   bridge private and restrict any future upstream connectivity separately.
+   Do not join a household network for this test. Validate the merge
+   from the repository root without starting services.
+
+   ```sh
+   docker compose -f compose.yaml -f compose.camera-streams.yaml --profile kokoro --profile camera-shadow config --quiet
+   ```
+
+4. Each input can specify measured `timing.delay_ms` and
+   `timing.uncertainty_ms` together. The example values are synthetic.
+   Leave timing out when unknown. [Alignment](#masked-recovery) then
+   refuses to pair the frames. Delay counts against the reader's 1 s
+   freshness limit. A fresh timestamp cannot prove exposure time.
+   The microphone fixture clock is independent of RTSP.
+5. The preview reader masks decoded frames before scanning. Positive
+   pre-roll also opens main and buffers compressed, potentially unmasked
+   packets in RAM. Recovered RGB uses the combined exclusions. Set
+   `pre_roll_s: 0` for preview alone. Swapping roles moves calibration
+   with each input. Confirm both views cover the same normalized scene.
+   Home Assistant main and sub labels control only availability reporting.
+   A stalled required reader marks video stalled even if HA is available.
+
+For the [isolated image test](../../docs/services/camera/verification.md#private-rtsp-shadow-inputs),
+provide the pinned SSD and a cached agent image. Run separately from the
+sound and rollback checks, with their optional variables unset.
+
+```sh
+HAVEN_CAMERA_TEST_MODEL=/absolute/path/to/ssd_mobilenet_v1_12.onnx \
+HAVEN_CAMERA_TEST_AGENT_IMAGE=agent:latest HAVEN_CAMERA_TEST_RTSP=1 \
+services/camera/test-shadow.sh havencore-camera:0.24.0
+```
+
+The script creates a disposable internal network and generated H.264
+publisher. It tests both setup paths, checks CPU scans and pauses the
+worker. It accepts no camera address.
 
 ### Dashboard camera setup
 
@@ -1064,10 +1135,12 @@ armed. Pausing here affects only the selected shadow worker.
    mounted camera's `ha_inputs` supplies this list. The owner can select a
    subset and assign the two camera roles. Sensor labels stay pinned.
    Discovery is read-only and never starts an HA stream.
-4. **Test sub file** and **Test main file** check the first local sample
-   independently. Swap roles only for aligned views of the same scene.
-   Pre-roll above zero requires the main file. Availability and dimensions
-   alone cannot verify seam alignment, blind spots or timing.
+4. Test each role independently. A file test reads the first local
+   sample. A stream test briefly connects to the selected private RTSP
+   feed and checks clock progress, even while paused. Only dimensions
+   return. Allow for extra connections during tests and publication.
+   Swap roles only for aligned views of the same scene. Availability and
+   dimensions alone cannot verify alignment, blind spots or timing.
 5. Preview a named change. To reuse the capture and object score choices,
    enter an unused profile ID. Existing profiles stay unchanged. Sound
    needs a bound [microphone and pinned model](#local-sound). A disk
@@ -1076,8 +1149,8 @@ armed. Pausing here affects only the selected shadow worker.
    onsets. It cannot estimate detection accuracy or recover missing events.
 
 The supervisor publishes a new immutable revision in PostgreSQL and
-switches the selected writer between frames. Preparation checks files
-and model availability for new readers. An unchanged capture and sound
+switches the selected writer between frames. Preparation probes the selected inputs
+and checks model availability for new readers. An unchanged capture and sound
 configuration with the same masks keeps the readers running. Changed inputs start a new
 session. Peer workers retain their readers, trackers and eligible notices.
 **Pause this camera** stops its shadow processing, including microphone
@@ -1248,7 +1321,7 @@ automations unchanged. No input requests a picture or runs a rule.
 2. For sensors alone, set `adapter: ha` in both the source and inventory,
    specify `pre_roll_s: 0`, leave `main_stream` false and omit `detector`.
    Bind at least one sensor. A run with only HA inputs loads no model and reports
-   `sensor_only`. Cameras using the legacy or fixture adapter also record
+   `sensor_only`. Cameras using legacy, fixture or RTSP video also record
    fresh signals while waiting for video or after frames stop. Their video
    setup still requires the pinned model at startup.
 3. In the ignored host directory `volumes/camera-shadow/`, create
@@ -1475,6 +1548,7 @@ and [upgrade steps](EXTENDING.md#upgrade-or-revert).
 
 | Package | Adapter interface | Scenario and report | Settings | Models and live contracts |
 |---|---|---|---|---|
+| 0.24.0 | Private RTSP input through the existing PyAV reader v1 | Unchanged scenario v1 | YAML v1 adds `rtsp` and per-role inventory bindings | Setup v1 role tests and swaps, same visit and notice formats, shadow only |
 | 0.23.0 | Replay-only painted parcel region detector v1 | Kit reports v1, unchanged scenario v1 | YAML v1 unchanged | Same model pins, private visits and notices v1 |
 | 0.22.0 | Masked sample repeats and worker counters | Replay unchanged | No change | Additive health fields and optional rejection category, unchanged notices |
 | 0.21.0 | Scoped recap observations and candidate clips | Scenario replay unchanged | No change | Optional animal type on tracked sightings, unchanged notices |

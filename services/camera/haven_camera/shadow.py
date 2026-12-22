@@ -15,7 +15,7 @@ from .cpu import CpuDetector
 from .detection import Scanner, StaleFrame
 from .evidence import EvidenceStore
 from .ha import HAInbox
-from .ingest import Supervisor
+from .ingest import Supervisor, probe
 from .legacy import MAX_AGE_MS, LegacySource, millis
 from .media_volume import StoragePressure, locked_volume
 from .microphone import Microphone
@@ -24,7 +24,7 @@ from .settings_io import SettingsError
 from .settings_store import RevisionConflict, SettingsStore
 from .sound_context import SoundGroups
 from .tracking import Tracker
-from .video import fixture_streams
+from .video import bind_stream
 from .visit_feed import VisitFeed, mqtt_publisher, utcnow
 from .visit_tracks import TrackRecorder
 from .visits import VisitStore
@@ -117,7 +117,7 @@ class CameraWorker:
 
     @property
     def video_start_ms(self):
-        if isinstance(self.source, Supervisor):
+        if self.producer == "fixture":
             return self.source.buffers[self.store.camera, "sub"].start_ms
         return None
 
@@ -233,6 +233,13 @@ class CameraWorker:
         status = self.status
         if status == "running" and self.last_sample + timedelta(seconds=3) < now:
             status = "idle" if legacy else "stalled"
+        # Neither an HA heartbeat nor a good preview vouches for main.
+        if (
+            self.producer == "rtsp"
+            and status == "running"
+            and not self.source.healthy()
+        ):
+            status = "waiting"
         if (
             isinstance(self.source, Supervisor)
             and status == "waiting"
@@ -263,8 +270,10 @@ class Shadow:
         root: Path,
         *,
         managed=False,
+        endpoints: Path | None = None,
     ):
         self.managed = managed
+        self.endpoints = endpoints
         self.seed = settings
         self.changes = asyncio.Lock()
         self.dsn, self.settings, self.inventory, self.root = (
@@ -378,24 +387,38 @@ class Shadow:
             (c.ha_inputs for c in self.seed.cameras if c.id == binding.camera), []
         )
 
-    def streams(self, settings, key):
-        # Validate only this camera's files. A missing peer cannot prevent pause.
-        one = settings.model_copy(
-            update={
-                "cameras": [c for c in settings.cameras if c.id == key],
-                "routes": [],
-                "rules": [],
-            }
-        )
-        ref = one.cameras[0].source.ref
-        return fixture_streams(
-            one,
-            self.inventory,
-            {
-                (ref, role): self.fixtures / f"{ref}.{role}.mkv"
-                for role in ("sub", "main")
+    def stream(self, binding, role, reverse, capture, masks):
+        return bind_stream(
+            binding,
+            role,
+            reverse=reverse,
+            capture=capture,
+            masks=masks,
+            paths={
+                (binding.ref, r): self.fixtures / f"{binding.ref}.{r}.mkv"
+                for r in ("sub", "main")
             },
+            endpoints=self.endpoints,
         )
+
+    def streams(self, config):
+        # Only open the selected camera. A missing peer must never block pause.
+        if not config.camera.enabled or config.binding.adapter not in (
+            "fixture",
+            "rtsp",
+        ):
+            return []
+        return [
+            self.stream(
+                config.binding,
+                role,
+                config.camera.reverse_streams,
+                config.capture,
+                config.masks,
+            )
+            for role in ("sub", "main")
+            if role == "sub" or config.capture.pre_roll_s
+        ]
 
     async def _ensure_pool(self, backend):
         if self.pool is not None:
@@ -493,7 +516,15 @@ class Shadow:
         if self.keep_readers(config):
             streams = None
         elif config.camera.enabled and config.binding.video:
-            streams = self.streams(draft, key)
+            streams = self.streams(config)
+            # Probe exactly the inputs we will install, within a single open
+            # deadline. Drain both children on failure before releasing changes.
+            results = await asyncio.gather(
+                *(probe(s) for s in streams), return_exceptions=True
+            )
+            for result in results:
+                if isinstance(result, BaseException):
+                    raise result
             await self._ensure_pool(config.camera.detector.preferred)
         db = await asyncio.to_thread(connect, self.dsn)
         try:
@@ -598,9 +629,7 @@ class Shadow:
                     inventory=self.inventory,
                 )
                 await asyncio.to_thread(writer.recover, session_id=self.session_id)
-                workers.append(
-                    self._worker(config, self.streams(self.settings, key), writer)
-                )
+                workers.append(self._worker(config, self.streams(config), writer))
             operations = [
                 self._watch(leader),
                 self._publish(feed, client),

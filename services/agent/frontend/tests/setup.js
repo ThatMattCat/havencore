@@ -46,7 +46,7 @@ export function simulation(walk = () => ({samples:61,masked:0,outside:0,
 		if (!body) return data;
 		const c = data.cameras.find(c=>c.id===body.camera);
 		const d = body.draft ?? {...revisions[body.restore]?.find(item=>item.id===c.id).draft,geometry:c.draft.geometry};
-		if (body.action==='test') return {schema_version:1,width:body.role==='sub'?640:1920,height:body.role==='sub'?360:1080};
+		if (body.action==='test') return {schema_version:1,role:body.role,width:body.role==='sub'?640:1920,height:body.role==='sub'?360:1080};
 		if (body.action==='preview') {
 			const after = snapshot(d);
 			const beforeMasks = c.draft.geometry.masks.map(m=>JSON.stringify(m.polygon));

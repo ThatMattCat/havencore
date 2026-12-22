@@ -134,20 +134,28 @@ Start with the [audit](services/camera/readiness.md).
 See the [audit](services/camera/readiness.md#delivery-boundary). Keep new
 behavior off by default.
 
-- [ ] **CAM-14a — Connect a stream source to the supervisor.**
+- [x] **CAM-14a — Connect a stream source to the supervisor.**
   Both. Bind private main and preview references and timing to the existing
   reader. Separate stream access from HA status. Update setup probes and
   clients. Check isolated networking, generated RTSP, reconnects, stale
   inputs, masks, redaction and local stop. Preserve replay and the mirror.
+  - 2026-12-22 UTC. [Isolated checks](services/camera/verification.md#private-rtsp-shadow-inputs)
+    passed for the 0.24.0 wheel on a cached runtime, generated RTSP,
+    replay and mirror rollback, 268 camera, 127 agent, 47 dashboard
+    and 460 Android tests. Updated [setup](../services/camera/README.md#private-rtsp-inputs),
+    [API](api-reference.md#dashboard-camera-setup), [owner guide](companion-pairing.md#phone-camera-setup),
+    design, audit, board and [phone docs](../../havencore-companion-app/docs/companion-roadmap.md#implementation-handoff).
+    Shadow only. No device trial, live access, deployment or alerts.
 - [ ] **CAM-14b — Package the Coral runtime and CPU fallback.**
   Server. Package the pinned interpreter, delegate and model checks.
   Add optional scoped USB access. Check the image, simulated loss,
   re-enumeration and fair reduced-rate CPU recovery without a device.
 - [ ] **CAM-14c — Follow a person through a visit.**
   Server. Exercise the existing scanner, tracker, spatial facts and HA
-  writer together on generated streams. Verify buffered timing, arrival,
-  crossing, departure and duplicate triggers in isolated history. Distinguish
-  missing scans from a stalled reader and keep its peer running.
+  writer on [generated RTSP](services/camera/verification.md#private-rtsp-shadow-inputs).
+  Verify buffered timing, arrival, crossing, departure and duplicate
+  triggers in isolated history. Distinguish missing scans from a stalled
+  reader and keep its peer running.
 - [ ] **CAM-14c2 — Bound stored visit history.**
   Server. Media sweeps leave metadata and the outbox untouched. Add safe
   limits and recovery for visits, links, edits and change cursors. Test a

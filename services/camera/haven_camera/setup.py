@@ -31,7 +31,6 @@ from .settings_io import SettingsError, validate_document
 from .settings_store import RevisionConflict, SettingsStore, _check_restore
 from .setup_geometry import Geometry, Walk
 from .shadow import connect
-from .video import RingLimits, Stream
 
 Revision = Annotated[int, Field(ge=1, le=2**63 - 1)]
 STREAMS = ("main", "sub")
@@ -231,7 +230,7 @@ class Setup:
                     "id": b.camera,
                     "adapter": b.adapter,
                     "video": b.video,
-                    "main": b.main_stream and b.adapter == "fixture",
+                    "main": b.main_stream and b.adapter in ("fixture", "rtsp"),
                     "max_fps": b.max_detect_fps,
                     "microphone": bool(b.microphone),
                     "sounds": b.sounds if b.microphone else [],
@@ -316,27 +315,19 @@ class Setup:
         return draft, blocked
 
     async def _test(self, binding, role, reverse):
-        if (
-            binding.adapter != "fixture"
-            or not role
-            or ((reverse or role == "main") and not binding.main_stream)
-        ):
-            raise SettingsError("local stream unavailable")
-        suffix = ("sub" if role == "main" else "main") if reverse else role
-        stream = Stream(
-            camera=binding.camera,
-            role=role,
-            source=self.shadow.fixtures / f"{binding.ref}.{suffix}.mkv",
-            ring=RingLimits(seconds=1, bytes=1 << 20) if role == "main" else None,
-            masks=(
-                *binding.masks,
-                *(
-                    m
-                    for c in self.shadow.settings.cameras
-                    if c.id == binding.camera
-                    for m in c.masks
-                ),
-            ),
+        if not role:
+            raise SettingsError("choose a stream role")
+        current = next(
+            (c for c in self.shadow.settings.cameras if c.id == binding.camera), None
+        )
+        if reverse is None:
+            reverse = current.reverse_streams if current else False
+        stream = self.shadow.stream(
+            binding,
+            role,
+            reverse,
+            Capture(pre_roll_s=1, post_roll_s=0, ring_mib=1),
+            (*binding.masks, *(current.masks if current else ())),
         )
         return {"schema_version": 1, "role": role, **await probe(stream)}
 
@@ -422,13 +413,15 @@ class Setup:
                 }
             if blocked or not req.review or not hmac.compare_digest(req.review, review):
                 raise RevisionConflict("preview required")
-            if after.camera.enabled and not s.keep_readers(after):
-                for stream in s.streams(draft, req.camera):
-                    await probe(stream)
-                if after.camera.audio.enabled and not await asyncio.to_thread(
+            if (
+                after.camera.enabled
+                and after.camera.audio.enabled
+                and not s.keep_readers(after)
+                and not await asyncio.to_thread(
                     _audio_ready, s.models, s.fixtures, after.camera.audio
-                ):
-                    raise SettingsError("microphone or pinned model unavailable")
+                )
+            ):
+                raise SettingsError("microphone or pinned model unavailable")
         await s.apply(
             draft,
             req.camera,

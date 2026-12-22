@@ -211,6 +211,13 @@ reference atomically. Keep deletion and revocation effective in both.
 
 ## Capture and timing
 
+CAM-14a connects [operator-bound RTSP](../../../services/camera/README.md#private-rtsp-inputs)
+to the shadow supervisor. The supervisor resolves the physical role and
+its optional timing together. A setup probe uses the same binding in a
+short-lived reader. Publication checks the selected streams before
+switching. HA supplies independent metadata and cannot initiate capture.
+Shadow has no production authority.
+
 The private [reader](../../../services/camera/README.md#reader-contract)
 and [masked recovery](../../../services/camera/README.md#masked-recovery)
 support synthetic checks of pre-roll, timing and stop controls. The

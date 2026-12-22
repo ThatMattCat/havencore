@@ -2,7 +2,7 @@
 # Exercise the built image without joining Compose or using any household input.
 set -euo pipefail
 cd "$(dirname "$0")"
-image=${1:-havencore-camera:0.23.0}
+image=${1:-havencore-camera:0.24.0}
 previous=${HAVEN_CAMERA_TEST_PREVIOUS_IMAGE:-}
 if [[ -n $previous ]]; then
     : "${HAVEN_CAMERA_TEST_AGENT_IMAGE:?rollback needs the agent setup and visit checks}"
@@ -13,10 +13,16 @@ fi
 model=${HAVEN_CAMERA_TEST_MODEL:?set the absolute path to the pinned ONNX model}
 test -f "$model"
 work=$(mktemp -d)
-camera= broker= pg= mqtt_socket= db_socket= media=
+camera= broker= pg= mqtt_socket= db_socket= media= publisher= bridge=
 cleanup_shadow_test() {
     set +e
     if [[ -n $camera ]]; then docker stop "$camera" >/dev/null; fi
+    if [[ -n $publisher ]]; then docker stop "$publisher" >/dev/null; fi
+    if [[ -n $bridge ]]; then docker network rm "$bridge" >/dev/null; fi
+    if [[ -d $work/streams ]]; then
+        rm -f "$work/streams/"{low_feed,high_feed}
+        rmdir "$work/streams"
+    fi
     if [[ -n $broker ]]; then docker stop "$broker" >/dev/null; fi
     if [[ -n $pg ]]; then docker stop "$pg" >/dev/null; fi
     if [[ -n ${mqtt_socket:-} ]]; then docker volume rm "$mqtt_socket" >/dev/null; fi
@@ -29,13 +35,23 @@ cleanup_shadow_test() {
 trap cleanup_shadow_test EXIT
 mkdir "$work/config"
 draft=shadow
+inventory=shadow-inventory
 tokens=(read mirror)
 if [[ -n ${HAVEN_CAMERA_TEST_AGENT_IMAGE:-} ]]; then
     draft=shadow-ha
     tokens+=(ha edit setup)
 fi
+if [[ ${HAVEN_CAMERA_TEST_RTSP:-} == 1 ]]; then
+    : "${HAVEN_CAMERA_TEST_AGENT_IMAGE:?RTSP needs the agent setup and health checks}"
+    if [[ -n $previous || -n ${HAVEN_CAMERA_TEST_YAMNET:-} ]]; then
+        echo "Run RTSP separately from rollback and sound" >&2
+        exit 1
+    fi
+    draft=shadow-rtsp
+    inventory=rtsp-inventory
+fi
 cp "fixtures/$draft.yaml" "$work/config/settings.yaml"
-cp fixtures/shadow-inventory.yaml "$work/config/inventory.yaml"
+cp "fixtures/$inventory.yaml" "$work/config/inventory.yaml"
 cat >> "$work/config/settings.yaml" <<'YAML'
     zones:
       - id: path
@@ -115,6 +131,38 @@ start_shadow() {
     echo "shadow not ready" >&2
     exit 1
 }
+check_agent_visits() {
+    docker run --pull never --rm -i --network "container:$camera" \
+        -v "$PWD/../agent/selene_agent:/app/selene_agent:ro" \
+        -v "$work/config/read:/run/camera-visits/read:ro" \
+        -v "$work/config/setup:/run/camera-setup/setup:ro" \
+        -v "$work/config/edit:/run/camera-visits/edit:ro" \
+        -w /app "$HAVEN_CAMERA_TEST_AGENT_IMAGE" python -B - "$@" < tests/visits_smoke.py
+}
+
+if [[ $draft == shadow-rtsp ]]; then
+    bridge=$(docker network create --internal "camera-test-${work##*/}")
+    [[ $(docker network inspect -f '{{.Internal}}' "$bridge") == true ]]
+    publisher=$(docker run --pull never --rm -d --network "$bridge" --read-only --cap-drop ALL \
+        -v "$PWD/tests/test_rtsp.py:/synthetic/test_rtsp.py:ro" -w /synthetic \
+        --entrypoint python "$image" -c 'from test_rtsp import serve_pair; serve_pair()')
+    ip=$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "$publisher")
+    test -n "$ip"
+    mkdir "$work/streams"
+    printf 'rtsp://test:never_echo@%s:8554/generated\n' "$ip" > "$work/streams/low_feed"
+    printf 'rtsp://test:never_echo@%s:8555/generated\n' "$ip" > "$work/streams/high_feed"
+    chmod 755 "$work/streams"
+    chmod 444 "$work/streams/"*
+    isolated=(--pull never --rm -d --network "$bridge" -v "$work/streams:/run/camera-streams:ro")
+    start_shadow "$image"
+    check_agent_visits rtsp
+    if docker logs "$camera" 2>&1 | grep -E 'never_echo|rtsp://|low_feed|high_feed' >/dev/null; then
+        echo "Unexpected stream details in logs" >&2
+        exit 1
+    fi
+    exit 0
+fi
+
 start_shadow "$image"
 if [[ $draft == shadow-ha ]]; then
     # Share only the disposable camera's loopback. No other service tokens.
@@ -125,14 +173,6 @@ if [[ $draft == shadow-ha ]]; then
         -w /app "$HAVEN_CAMERA_TEST_AGENT_IMAGE" python -B - < tests/ha_smoke.py
 fi
 docker exec -i "$camera" python - < tests/shadow_smoke.py
-check_agent_visits() {
-    docker run --pull never --rm -i --network "container:$camera" \
-        -v "$PWD/../agent/selene_agent:/app/selene_agent:ro" \
-        -v "$work/config/read:/run/camera-visits/read:ro" \
-        -v "$work/config/setup:/run/camera-setup/setup:ro" \
-        -v "$work/config/edit:/run/camera-visits/edit:ro" \
-        -w /app "$HAVEN_CAMERA_TEST_AGENT_IMAGE" python -B - "$@" < tests/visits_smoke.py
-}
 if [[ -n ${HAVEN_CAMERA_TEST_AGENT_IMAGE:-} ]]; then
     check_agent_visits
 fi

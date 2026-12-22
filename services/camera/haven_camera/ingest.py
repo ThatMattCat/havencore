@@ -156,6 +156,11 @@ class Buffer:
         if allowance:
             self._offset += max(-allowance, min(allowance, residual))
             self._slew_ms += allowance * 1000
+        if self.stream.timing and (
+            now - (order + self._offset - self.stream.timing.delay_ms)
+            > self.limits.max_age_ms
+        ):
+            return self._stale()
         self._last_order = order
         self.last_ms = arrival
         self.counts["received"] += 1
@@ -211,7 +216,7 @@ class Buffer:
         return True
 
 
-class ClockReset(Exception):
+class ClockReset(ValueError):
     """Reconnect before accepting a regressed source clock."""
 
 
@@ -483,11 +488,26 @@ class Supervisor:
 
 
 async def probe(stream: Stream) -> dict:
-    """Check one local file independently. Return dimensions, never samples."""
-    if not isinstance(stream.source, Path) or stream.source.is_symlink():
+    """Return dimensions only. Require fresh clock progress for a private feed."""
+    fixture = isinstance(stream.source, Path)
+    if fixture and stream.source.is_symlink():
         raise ValueError("expected local file")
-    async with _decoder(stream, _now()) as pipe:
-        first = await asyncio.wait_for(_read(pipe, stream), 3)
-        if not first:
-            raise ValueError("empty stream")
-        return {"width": first.header.width, "height": first.header.height}
+    limits = Limits()
+    origin = _now()
+    buffer = Buffer(stream, limits, origin)
+    deadline = origin + (3000 if fixture else limits.open_ms)
+    async with _decoder(stream, origin) as pipe:
+        while True:
+            sample = await asyncio.wait_for(
+                _read(pipe, stream), (deadline - _now()) / 1000
+            )
+            if not sample:
+                raise ValueError("incomplete stream")
+            if not fixture:
+                buffer.push(sample, _now())
+                if buffer.counts["stale"] or buffer.gaps:
+                    raise ValueError("stale or discontinuous stream")
+                if buffer.counts["received"] < 2:
+                    deadline = min(deadline, buffer.last_ms + limits.stall_ms)
+                    continue
+            return {"width": sample.header.width, "height": sample.header.height}

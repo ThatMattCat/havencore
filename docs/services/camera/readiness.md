@@ -26,6 +26,12 @@ The [owner walkthrough](owner-review.md) compares the dashboard and
 phone against these limits. Setup cannot stop legacy routines or
 establish which agent version is installed.
 
+**CAM-14a update.** The tables below describe the audited 0.23.0 tree.
+Version 0.24.0 now connects [private RTSP inputs](../../../services/camera/README.md#private-rtsp-inputs)
+to shadow capture, probes and role swaps. The [isolated check](verification.md#private-rtsp-shadow-inputs)
+covers generated inputs only. Legacy ownership, withheld production
+authority and the remaining matcher, evidence and review limits still apply.
+
 ## Current capture and review
 
 1. [Face startup](../../../services/face-recognition/app/main.py) loads

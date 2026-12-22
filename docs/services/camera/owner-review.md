@@ -37,6 +37,11 @@ shadow worker without saying that existing face capture continues. Neither a
 successful sample nor HA availability establishes continuous coverage or
 alignment.
 
+**CAM-14a follow-up.** Both clients now distinguish [private RTSP probes](../../../services/camera/README.md#private-rtsp-inputs)
+from HA availability. The phone pause sheet also names continuing
+face routines and displays. These changes were tested with synthetic
+responses. The captures above describe CAM-13b.
+
 ### Exclude part of the view
 
 In setup, open **Zones, exclusions and lines**. Both show a normalized grid,

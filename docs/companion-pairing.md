@@ -624,8 +624,12 @@ On an unlocked phone, open **More → Camera setup**. Select a camera,
 edit its [settings and shapes](../../havencore-companion-app/docs/mobile-design.md#camera-setup),
 name the revision and preview it. Review any exposed areas before
 publishing. **Compare and restore** keeps the current geometry.
-**Test main stream** and **Test sub stream** currently sample approved
-local files. Dimensions alone do not establish live coverage.
+**Test main stream** and **Test sub stream** read approved files or
+briefly open a [private RTSP feed](../services/camera/README.md#private-rtsp-inputs)
+even while paused. Only dimensions return. A role swap moves calibration
+with the feed. HA labels report availability independently. Publishing
+starts the preview and, with positive pre-roll, buffers main video in
+memory. Dimensions alone do not establish continuous coverage.
 **Pause this camera** needs a separate confirmation on the phone. It
 stops the shadow worker. The physical camera, existing face service,
 its routines and kiosk streams can continue. Keep [agent alerts](#camera-alerts)

@@ -124,9 +124,12 @@ missing observation require different fixes. See [scenario v1](README.md#scenari
 
 ## Upgrade or revert
 
-Camera 0.23.0 adds offline commands and additive timing fields. There is
-no data migration, owner default change, new active detector, client update
-or change to settings, pairing, visits or MQTT. The
+Camera 0.24.0 adds the optional [RTSP binding](README.md#private-rtsp-inputs)
+and setup controls. Existing inventories keep their digest without this
+binding. Older workers cannot load a revision containing `rtsp`, even
+when paused. Before reverting, stop capture and publish compatible
+settings and inventory with the newer CLI, preserving pauses, masks and
+deletions. The rollback test uses a compatible legacy inventory. The
 [compatibility table](README.md#extending-the-service) tracks older readers.
 
 1. **Freeze the baseline.** Keep the previous wheel, constraints, exact

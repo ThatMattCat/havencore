@@ -911,7 +911,9 @@ readings.
 - A worker can be `waiting`, `running`, `idle` between legacy bursts,
   `stalled`, `ended` or `sensor_only`. After three seconds without a
   sample, running becomes idle for legacy or stalled for continuous
-  video. Check `started_at`, `last_sample` and `last_scan` separately.
+  video. With RTSP, a stalled main reader can also cause `stalled`
+  while preview scanning continues. HA availability has its own counters.
+  Check `started_at`, `last_sample` and `last_scan` separately.
   All stamps include a UTC offset. Missing fields are unavailable.
   Only a reported zero means zero.
 - Video has `backend` and optional `reason` plus `stream` with
@@ -1127,7 +1129,7 @@ POST takes at most 64 KiB of JSON. Send `schema_version: 1`, the current
 
 | Action | Additional fields and result |
 |---|---|
-| `test` | Send `role` (`sub` or `main`) and the draft to honor its role swap. Test one operator-provided Matroska file, even if paused. Returns role, width and height only. |
+| `test` | Send `role` (`sub` or `main`) and the draft to honor its role swap. Check one approved file or briefly open one private RTSP feed, even if paused. Returns role, width and height only. |
 | `preview` | Send a lowercase revision `name` and either `draft` or an earlier `restore` revision. Returns `before`, `after`, `previous_examples`, `examples`, aggregate `fps` and `ring_mib`, retention `usage`, `keep_readers` and a `review` proof. A blocked restore returns a reason and no proof. No inputs start. |
 | `publish` | Repeat the reviewed request with the new action and returned `review`. The proof binds the supervisor, camera, revision, name, restore target and validated result. Recheck capabilities, then advance the active pointer. A draft starts or resumes the selected camera. A restore preserves the saved enabled state subject to current restrictions. |
 | `pause` | No draft or proof. Immediately publish a disabled camera, stop its shadow inputs and clear temporary buffers. Both writes return the new `revision`. |
@@ -1136,12 +1138,21 @@ Start from the returned draft. Choose a `profile`, optional new reusable
 `save_profile`, explicit `capture` overrides and nullable `min_score`.
 Omit individual overrides or set the score to null to inherit.
 Use `ha_inputs` with approved logical IDs and labels, `reverse_streams`
-for paired local files, `listen` and selected `sounds` for local analysis,
+for paired files or RTSP feeds, `listen` and selected `sounds` for local analysis,
 `max_bytes` for the camera allowance and `retention` seconds for each
 of `known`, `unidentified`, `thumbnail` and `clip`. See the
 [settings schema](../services/camera/haven_camera/settings.py) for bounds.
 New profile and revision names use 1–48 lowercase letters, digits or
 underscores, starting with a letter. Keep names free of private data.
+
+For [private RTSP](../services/camera/README.md#private-rtsp-inputs),
+`adapter` is `rtsp` and `video` is true. `main` means a second input is
+bound. Positive pre-roll requests it. Swap both roles and their timing
+with `reverse_streams`. HA labels `main` and `sub` only report availability.
+No client supplies a URL, file reference or calibration. A probe needs two
+fresh ordered samples in one epoch within the reader deadline. Publication
+probes changed readers before switching. A failed probe returns 422 and
+leaves the active revision unchanged.
 
 #### Camera geometry and replay
 
@@ -1198,7 +1209,8 @@ list is unchanged.
 | `GET ?camera={id}` | Active `revision`, earlier revision numbers in `history` from the latest 50 entries, `profiles` containing built-in and current IDs, and one `camera` with its draft, effective values, approved input choices, video and sound capabilities, projection flag and fixed masks. No HA discovery, health, storage totals, other cameras or revision names. |
 | `POST` | Use the [dashboard action fields](#dashboard-camera-setup) and [geometry](#camera-geometry-and-replay) with the exact `camera` ID and `expected` revision. Maximum 64 KiB. Each result includes that camera ID. |
 
-`test` returns role and dimensions only. A named `preview` compares
+For `fixture` and `rtsp`, `test` returns role and dimensions only.
+An explicit test can open the selected input even while paused. A named `preview` compares
 either a draft or a single-camera restore. Choose a listed profile as
 the base. A new `save_profile` creates a reusable profile without editing
 an existing one. Preview returns `before` (null for an unused binding),

@@ -1,5 +1,7 @@
 """Private compressed packets and masked video. No reader starts at import time."""
 
+import os
+import stat
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -10,7 +12,18 @@ from urllib.parse import urlsplit
 
 from pydantic import Field, SecretStr, model_validator
 
-from .settings import Id, Inventory, Model, Region, Settings, resolve
+from .settings import (
+    Binding,
+    Capture,
+    Id,
+    Inventory,
+    Model,
+    Region,
+    Settings,
+    Timing,
+    resolve,
+)
+from .settings_io import SettingsError
 
 Role = Literal["sub", "main"]
 StreamKey = tuple[str, Role]
@@ -21,13 +34,6 @@ LOCAL_NETWORKS = tuple(
     IPv4Network(network)
     for network in ("127.0.0.0/8", "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16")
 )
-
-
-class Timing(Model, frozen=True):
-    """Operator calibration of this role's delay relative to its decode clock."""
-
-    delay_ms: int = Field(ge=0, le=10000)
-    uncertainty_ms: int = Field(ge=0, le=10000)
 
 
 class RingLimits(Model, frozen=True):
@@ -69,7 +75,10 @@ class Stream(Model, frozen=True):
                 and value.isascii()
                 and all(32 < ord(c) < 127 for c in value)
                 and url.scheme == "rtsp"
-                and not url.fragment
+                and "#" not in value
+                and "\\" not in value
+                and url.netloc.rsplit("@", 1)[-1]
+                == (str(address) if url.port is None else f"{address}:{url.port}")
                 and url.port != 0
                 and url.netloc.count("@") <= 1
                 and any(address in network for network in LOCAL_NETWORKS)
@@ -80,43 +89,78 @@ class Stream(Model, frozen=True):
         raise ValueError("expected a local RTSP endpoint")
 
 
+def _endpoint(root: Path, ref: str) -> SecretStr:
+    # Never follow links or block on a pipe. Only the operator sets the basename.
+    try:
+        fd = os.open(root / ref, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        with os.fdopen(fd, "rb") as file:
+            if stat.S_ISREG(os.fstat(fd).st_mode):
+                raw = file.read(2051).removesuffix(b"\n").removesuffix(b"\r")
+                return SecretStr(raw.decode("ascii"))
+    except (OSError, ValueError):
+        pass
+    raise SettingsError("private stream unavailable")
+
+
+def bind_stream(
+    binding: Binding,
+    role: Role,
+    *,
+    reverse: bool,
+    capture: Capture,
+    masks: tuple[Region, ...],
+    paths: Mapping[StreamKey, Path],
+    endpoints: Path | None = None,
+) -> Stream:
+    """Resolve one physical input and its calibration together, including probes."""
+    if (reverse or role == "main") and not binding.main_stream:
+        raise SettingsError("paired streams unavailable")
+    physical = ("main" if role == "sub" else "sub") if reverse else role
+    timing = None
+    if binding.adapter == "fixture":
+        source = paths.get((binding.ref, physical))
+        if not isinstance(source, Path):
+            raise TypeError("missing local fixture binding")
+    elif binding.adapter == "rtsp" and binding.rtsp and endpoints is not None:
+        inlet = binding.rtsp.sub if physical == "sub" else binding.rtsp.main
+        source = _endpoint(endpoints, inlet.endpoint_ref)
+        timing = inlet.timing
+    else:
+        raise SettingsError("stream unavailable")
+    return Stream(
+        camera=binding.camera,
+        role=role,
+        source=source,
+        timing=timing,
+        detect_fps=capture.detect_fps,
+        masks=masks,
+        ring=RingLimits(
+            seconds=capture.pre_roll_s + capture.post_roll_s,
+            bytes=capture.ring_mib * 1024 * 1024,
+        )
+        if role == "main"
+        else None,
+    )
+
+
 def fixture_streams(
-    settings: Settings, inventory: Inventory, paths: Mapping[tuple[str, Role], Path]
+    settings: Settings, inventory: Inventory, paths: Mapping[StreamKey, Path]
 ) -> list[Stream]:
     """Bind enabled replay inputs to operator-supplied files by reference and role."""
-    streams = []
-    for effective in resolve(settings, inventory).values():
-        camera = effective.camera
-        if not camera.enabled:
-            continue
-        if camera.source.adapter != "fixture":
-            continue
-        for role in ("sub", "main"):
-            if role == "main" and not effective.capture.pre_roll_s:
-                continue
-            file_role = (
-                ("main" if role == "sub" else "sub") if camera.reverse_streams else role
-            )
-            path = paths.get((camera.source.ref, file_role))
-            if not isinstance(path, Path):
-                raise TypeError("missing local fixture binding")
-            capture = effective.capture
-            streams.append(
-                Stream(
-                    camera=camera.id,
-                    role=role,
-                    source=path,
-                    detect_fps=capture.detect_fps,
-                    masks=effective.masks,
-                    ring=RingLimits(
-                        seconds=capture.pre_roll_s + capture.post_roll_s,
-                        bytes=capture.ring_mib * 1024 * 1024,
-                    )
-                    if role == "main"
-                    else None,
-                )
-            )
-    return streams
+    return [
+        bind_stream(
+            c.binding,
+            role,
+            reverse=c.camera.reverse_streams,
+            capture=c.capture,
+            masks=c.masks,
+            paths=paths,
+        )
+        for c in resolve(settings, inventory).values()
+        if c.camera.enabled and c.binding.adapter == "fixture"
+        for role in ("sub", "main")
+        if role == "sub" or c.capture.pre_roll_s
+    ]
 
 
 class Header(Model, frozen=True):

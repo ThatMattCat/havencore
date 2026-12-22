@@ -1384,6 +1384,56 @@ HA and kiosk limits, concurrent voice and GPU load, power loss, the
 playback, and delivery to approved recipients. No deployment, install,
 device access, household capture or real notification in this rehearsal.
 
+### Private RTSP shadow inputs
+
+CAM-14a, 2026-12-22 UTC. Verified the [0.24.0 binding](../../../services/camera/README.md#private-rtsp-inputs)
+with generated H.264 only. Built the wheel offline and installed it over
+the cached Python 3.11 camera runtime for the image checks. No fresh base
+image build, camera LAN access, physical timing check, installation on
+a device, deployment or alert.
+
+- **Isolation.** Rendered Compose with a blank environment file, with
+  and without the profile, then with streams alone and alongside HA,
+  mirror, setup and visit reads. Only the worker got the read-only stream
+  directory and internal stream network. No published port, external
+  network on the worker, device or SQL and broker network. The base
+  profile gained neither mount nor bridge.
+- **Packaged service.** [test-shadow.sh](../../../services/camera/test-shadow.sh)
+  with `HAVEN_CAMERA_TEST_RTSP=1` put the publisher and worker on a fresh
+  internal Docker bridge. SQL and Mosquitto used private sockets. An
+  isolated agent test process shared the worker network namespace.
+  [Dashboard and paired routes](../../../services/camera/tests/visits_smoke.py)
+  returned 128 × 64 main and 96 × 64 preview respectively. Previewing
+  the change kept revision 1 paused. Phone publication started CPU scans
+  at revision 2 and pause stopped them at 3. No test URL, credential
+  marker or file names appeared in the worker log.
+- **Reader behavior.** The [integration tests](../../../services/camera/tests/test_stream_source.py)
+  covered startup with only the preview, independent HA status, both
+  roles and calibration after a swap, stale and discontinuous probe
+  clocks, rejected bindings, masked preview and main recovery. Closing
+  each connection invalidated its old epoch. Both reconnected. Removing
+  both files did not prevent a local pause, clear of queued work and
+  buffered packets, continued burst intake or a paused restart. The
+  [stall test](../../../services/camera/tests/test_rtsp.py) used a silent
+  TCP peer. The first frame's actual age upstream remains unknown.
+- **Regression.** All 268 camera tests passed with disposable PostgreSQL
+  15, Mosquitto, pinned CPU and sound models and loopback RTSP. A separate
+  [rollback rehearsal](#isolated-release-rehearsal) with the compatible
+  0.23.0 legacy configuration preserved replay, mirrored bursts, HA,
+  sound, grants, masks, pause and restored history. Older workers cannot
+  parse an RTSP revision. The 127 focused agent tests passed, including
+  authorization, setup, health, visits, HA and the shadow alert block.
+- **Clients.** Dashboard build and 47 intercepted Chromium tests passed.
+  Probe and review captures showed no page overflow at 1366 and 320 px
+  or at 320 px with 200% root text. Android debug assembly, lint with
+  11 existing warnings and all 460 simulated tests passed. Rechecked
+  the 17 setup tests with renders. [Phone evidence](../../../../havencore-companion-app/docs/companion-roadmap.md#implementation-handoff)
+  uses mock HTTPS. Coverage stayed at 20 pages and 179 route references.
+
+Keep [production authority](readiness.md#delivery-boundary) withheld.
+These checks do not establish alignment across physical feeds, exclusive
+capture ownership or a complete visit from a generated person.
+
 ### Required scenarios
 
 | Replay | Evidence to assert |

@@ -143,7 +143,7 @@ def application(
                     asyncio.TimeoutError,
                 ):
                     raise HTTPException(
-                        422, "check the local stream files and pinned models"
+                        422, "check the approved streams and pinned models"
                     ) from None
 
         @app.get("/v1/setup")
@@ -277,6 +277,7 @@ async def serve():
         load(Inventory, CONFIG / "inventory.yaml"),
         Path("/media"),
         managed=(CONFIG / "setup").is_file(),
+        endpoints=Path("/run/camera-streams"),
     )
     app = application(
         shadow,

@@ -34,7 +34,7 @@
 	};
 	const roles = ['sub','main'];
 	const labels = {
-		enabled:'Shadow processing', profile:'Profile', inputs:'HA inputs', reverse_streams:'Swap local files',
+		enabled:'Shadow processing', profile:'Profile', inputs:'HA inputs', reverse_streams:'Swap stream roles',
 		listen:'Sound analysis', sounds:'Sound classes', max_bytes:'Disk allowance',
 		detect_fps:'Samples per second', pre_roll_s:'Pre-roll (s)', post_roll_s:'Post-roll (s)',
 		ring_mib:'Buffer (MiB)', min_score:'Minimum object score', spatial:'Spatial analysis'
@@ -75,6 +75,7 @@
 		active = new AbortController();
 		const {signal} = active;
 		busy = action;
+		if (action === 'test') delete tests[parts.role];
 		const write = action === 'publish' || action === 'pause';
 		const current = selected;
 		error = note = '';
@@ -103,6 +104,7 @@
 				catalog = result;
 				select(result.cameras.some(c => c.id === current) ? current : result.cameras[0]?.id);
 			} else if (action === 'test') {
+				if (result.role !== parts.role || ![result.width, result.height].every(n => Number.isInteger(n) && n > 0)) throw new Error();
 				tests[parts.role] = result.width + ' × ' + result.height;
 			} else if (action === 'preview') {
 				preview = result;
@@ -212,20 +214,25 @@
 					{:else}
 						<section>
 							<h3><Cctv size={19} /> Sources</h3>
-							<p>{row.adapter} · {row.masks} exclusions · {row.health?.status ?? 'Inactive'}</p>
-							{#if row.adapter === 'fixture'}
+							<p>{row.adapter} · {row.masks} {row.masks === 1 ? 'exclusion' : 'exclusions'} · {row.health?.status ?? 'Inactive'}</p>
+							{#if row.adapter === 'fixture' || row.adapter === 'rtsp'}
+								{@const rtsp = row.adapter === 'rtsp'}
 								{#if row.main}
-									<label class="check"><input type="checkbox" bind:checked={draft.reverse_streams} onchange={() => tests = {}} />Swap sub and main files</label>
+									<label class="check"><input type="checkbox" bind:checked={draft.reverse_streams} onchange={() => tests = {}} />Swap sub and main {rtsp ? 'streams' : 'files'}</label>
 									<p>Use two views of the same scene. Check alignment and blind spots separately.</p>
 								{/if}
+								<p>{rtsp ? 'A test briefly opens the selected RTSP stream, even while paused.' : 'Tests read the first local sample even when paused.'} Only dimensions are returned.</p>
 								<div class="actions">
 									{#each row.main ? roles : ['sub'] as role}
-										<button type="button" onclick={() => send('test', {role, draft})}>Test {role} file {tests[role] ?? ''}</button>
+										<button type="button" onclick={() => send('test', {role, draft})}>Test {role} {rtsp ? 'stream' : 'file'} {tests[role] ?? ''}</button>
 									{/each}
 								</div>
-								<p>Tests read the first local sample even when paused. Only dimensions are returned.</p>
 							{:else if row.adapter === 'legacy'}
 								<p>Passive burst copy. No continuous video or main stream.</p>
+							{/if}
+							{#if row.inputs.length}
+								<h4>Home Assistant inputs</h4>
+								<p>Main and sub report availability only. These labels never select the video source.</p>
 							{/if}
 							<div class="grid">
 								{#each row.inputs as input}
@@ -265,7 +272,7 @@
 								{/if}
 							</div>
 							{#if row.video}
-								<p>Empty fields inherit the profile or default. Set pre-roll to zero without a main file.</p>
+								<p>Empty fields inherit the profile or default. Set pre-roll to zero without a main stream.</p>
 								<div class="grid">
 									{#each [['detect_fps',1,row.max_fps],['pre_roll_s',0,row.main ? 60 : 0],['post_roll_s',0,60],['ring_mib',1,256],['min_score',0,1]] as [key,min,max]}
 										{@const score = key === 'min_score'}
@@ -323,6 +330,9 @@
 				<section class="review">
 					<h3 tabindex="-1" bind:this={reviewHeading}>Review {selected} · {name}</h3>
 					<p>Revision {catalog.revision} → {mode === 'restore' ? 'restore from ' + restore : 'proposed settings'}. {preview.keep_readers ? 'Readers keep running.' : preview.after.enabled ? 'This camera’s shadow worker will start a new session.' : 'This camera will be paused.'}</p>
+					{#if row.adapter === 'rtsp' && preview.after.enabled && !preview.keep_readers}
+						<p>Publishing opens the private RTSP preview. Positive pre-roll also opens the main stream for buffering in memory.</p>
+					{/if}
 					{#if preview.replay && mode === 'edit'}
 						<GeometryReview original={row.draft.geometry} proposed={draft.geometry} {preview} {replay} />
 					{/if}

@@ -140,7 +140,10 @@ async def test_explicit_targets_only_and_revoked_role(client, pool, supervisor):
     assert not supervisor
 
 
-async def test_scope_and_one_use_review(client, supervisor):
+@pytest.mark.parametrize("adapter", ["fixture", "rtsp"])
+async def test_scope_and_one_use_review(client, supervisor, monkeypatch, adapter):
+    monkeypatch.setitem(CAMERA, "adapter", adapter)
+    monkeypatch.setitem(CAMERA, "rtsp", {"sub": {"endpoint_ref": "hidden"}})
     uid, auth = await pair(client)
     other, second = await pair(client)
     for pairing in (uid, other):
@@ -171,7 +174,15 @@ async def test_scope_and_one_use_review(client, supervisor):
         assert response.status_code == status, response.text
         return response.json()
 
-    await post(dict(BASE, action="test", role="sub", draft=DRAFT))
+    assert result.json()["camera"]["adapter"] == adapter
+    probe = await post(dict(BASE, action="test", role="sub", draft=DRAFT))
+    assert probe == {
+        "schema_version": 1,
+        "camera": "entry",
+        "role": "sub",
+        "width": 24,
+        "height": 18,
+    }
     await post(dict(PREVIEW, expected=2), 409)
     await post(dict(PREVIEW, draft=DRAFT | {"profile": "hidden"}), 422)
 

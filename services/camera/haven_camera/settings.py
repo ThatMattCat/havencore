@@ -14,6 +14,7 @@ from pydantic import (
     Field,
     SecretStr,
     field_validator,
+    model_validator,
 )
 
 from .scenario import HA_CLASSES, OBJECTS, SOUNDS, HAClass, ObjectClass, SoundClass
@@ -116,12 +117,12 @@ class Profile(Model):
 
 
 class Source(Model):
-    adapter: Literal["fixture", "legacy", "ha", "microphone"]
+    adapter: Literal["fixture", "legacy", "ha", "microphone", "rtsp"]
     ref: Id
 
     @property
     def video(self) -> bool:
-        return self.adapter in ("fixture", "legacy")
+        return self.adapter in ("fixture", "legacy", "rtsp")
 
 
 class HAInput(Model):
@@ -146,6 +147,23 @@ def check_inputs(inputs, allowed):
             raise SettingsError("ha_inputs unbound or mismatched")
 
 
+class Timing(Model, frozen=True):
+    """Operator calibration of this role's delay relative to its decode clock."""
+
+    delay_ms: int = Field(ge=0, le=10000)
+    uncertainty_ms: int = Field(ge=0, le=10000)
+
+
+class StreamInput(Model):
+    endpoint_ref: Id = Field(repr=False)
+    timing: Timing | None = None
+
+
+class RTSPInputs(Model):
+    sub: StreamInput
+    main: StreamInput | None = None
+
+
 class Binding(Source):
     """Operator-owned inventory. A reference can only address camera secrets."""
 
@@ -155,6 +173,7 @@ class Binding(Source):
     ) = Field(None, repr=False)
     max_detect_fps: int = Field(30, ge=1, le=30)
     main_stream: bool = False
+    rtsp: RTSPInputs | None = Field(None, repr=False, exclude_if=lambda v: v is None)
     # Optional full logical inlet. Older installations use the seed settings.
     ha_inputs: list[HAInput] = Field(
         default_factory=list, max_length=32, exclude_if=lambda v: not v
@@ -168,6 +187,14 @@ class Binding(Source):
     # Preserve the inventory digest for existing installations without a mic.
     microphone: Id | None = Field(None, exclude_if=lambda value: value is None)
     masks: list[Region] = Field(default_factory=list, max_length=16)
+
+    @model_validator(mode="after")
+    def stream_roles(self):
+        if (self.adapter == "rtsp") != bool(self.rtsp):
+            raise ValueError("RTSP requires private stream bindings")
+        if self.rtsp and (self.secret_ref or bool(self.rtsp.main) != self.main_stream):
+            raise ValueError("expected matching RTSP capabilities")
+        return self
 
     @field_validator("ha_inputs")
     @classmethod
@@ -207,6 +234,15 @@ class Inventory(Model):
     @field_validator("sources")
     @classmethod
     def unique_sources(cls, sources):
+        endpoints = [
+            role.endpoint_ref
+            for source in sources
+            if source.rtsp
+            for role in (source.rtsp.sub, source.rtsp.main)
+            if role
+        ]
+        if len(set(endpoints)) != len(endpoints):
+            raise ValueError("duplicate stream reference")
         microphones = [s.microphone for s in sources if s.microphone]
         if len(set(microphones)) != len(microphones):
             raise ValueError("duplicate microphone")
@@ -481,9 +517,9 @@ def _camera(
     if binding.ha_inputs:
         check_inputs(camera.ha_inputs, binding.ha_inputs)
     if camera.reverse_streams and (
-        binding.adapter != "fixture" or not binding.main_stream
+        binding.adapter not in ("fixture", "rtsp") or not binding.main_stream
     ):
-        raise SettingsError(f"{path}.reverse_streams requires paired local files")
+        raise SettingsError(f"{path}.reverse_streams requires paired streams")
     if not binding.video:
         if (
             (

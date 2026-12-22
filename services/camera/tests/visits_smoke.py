@@ -12,6 +12,51 @@ from selene_agent.api import camera_setup, camera_visits, pairing
 from selene_agent.utils.device_registry import Device
 
 
+async def check_streams(client):
+    """Use both agent paths against the same isolated worker."""
+    dashboard = "/camera-setup"
+    setup = "/companion/pairing/camera-setup"
+    health = "/companion/pairing/visits/health"
+    query = {"camera": "demo_stream"}
+    base = dict(query, expected=1, schema_version=1)
+    client.headers = {
+        "X-HavenCore-Dashboard": "camera-setup",
+        "Origin": "https://agent",
+    }
+    catalog = await client.get(dashboard)
+    for private in ("low_feed", "high_feed", "stream_pair", "never_echo", "rtsp://"):
+        assert private not in catalog.text
+    (row,) = catalog.json()["cameras"]
+    assert row["adapter"] == "rtsp" and row["main"] and row["health"] is None
+    draft = row["draft"]
+    test = dict(base, action="test", draft=draft, role="main")
+    assert (await client.post(dashboard, json=test)).json()["width"] == 128
+    client.headers = {"Authorization": "Bearer fixture"}
+    assert (await client.get(setup, params=query)).json()["camera"]["draft"] == draft
+    probe = await client.post(setup, json=test | {"role": "sub"})
+    assert probe.json() == dict(
+        query, schema_version=1, role="sub", width=96, height=64
+    )
+    trial = dict(base, action="preview", name="trial", draft=draft)
+    approval = (await client.post(setup, json=trial)).json()
+    assert (await client.get(health, params=query)).json()["status"] == "paused"
+    trial.update(action="publish", review=approval["review"])
+    assert (await client.post(setup, json=trial)).json()["revision"] == 2
+    for _ in range(50):
+        status = (await client.get(health, params=query)).json()
+        if status["status"] == "running" and status["stream"]["scans"] > 0:
+            break
+        await asyncio.sleep(0.2)
+    else:
+        raise AssertionError("no RTSP scan")
+    pause = dict(base, expected=2, action="pause")
+    assert (await client.post(setup, json=pause)).json()["revision"] == 3
+    assert (await client.get(health, params=query)).json()["status"] == "paused"
+    print(
+        "Generated RTSP on isolated bridge, both setup paths, CPU scans and pause passed."
+    )
+
+
 async def main():
     camera_visits._ROOT = "http://127.0.0.1:6070/v1"
     app = FastAPI()
@@ -35,6 +80,11 @@ async def main():
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app), base_url="https://agent"
     ) as client:
+        if sys.argv[1:] == ["rtsp"]:
+            phone = replace(
+                phone, config_cameras=["demo_stream"], visit_cameras=["demo_stream"]
+            )
+            return await check_streams(client)
         if sys.argv[1:] == ["recovered"]:
             # Camera backups have no authority over current agent grants.
             client.headers = {"Authorization": "Bearer fixture"}
