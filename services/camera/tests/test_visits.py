@@ -1,0 +1,639 @@
+"""Synthetic visits on disposable PostgreSQL. Optional isolated broker via Unix socket."""
+
+import asyncio
+import json
+import os
+import tempfile
+import unittest
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
+from datetime import datetime, timedelta, timezone
+from importlib.util import find_spec
+from pathlib import Path
+from queue import Queue
+from threading import Barrier, Event
+from unittest.mock import Mock
+from uuid import uuid4
+
+import psycopg
+from test_settings_store import PostgresCase
+
+from haven_camera.domain import Signal
+from haven_camera.replay import FakeClock
+from haven_camera.settings_store import RevisionConflict
+from haven_camera.visit_feed import TOPIC, VisitFeed, mqtt_publisher
+from haven_camera.visits import VisitPolicy, VisitStore
+
+START = datetime(2030, 1, 1, tzinfo=timezone.utc)
+ENTRY = "demo_entry"
+DRIVE = "demo_drive"
+OPAQUE = "2030-01-01T00:00:00.000000+00:00"
+EXTRAS = all(find_spec(name) for name in ("lap", "numpy", "PIL"))
+if EXTRAS:
+    from test_faces import KNOWN, MISS, RIGHT, SEAM, Capture, Matcher, deadline
+
+    from haven_camera.detection import Scan, StaleFrame
+    from haven_camera.face_views import Calibration, Reply
+    from haven_camera.faces import FaceSelector
+    from haven_camera.panorama import scene
+    from haven_camera.tracking import Tracker
+    from haven_camera.tracking_replay import PRODUCER, box
+    from haven_camera.visit_tracks import TrackRecorder
+
+
+class VisitCase(PostgresCase):
+    def setUp(self):
+        super().setUp()
+        self.clock = FakeClock(START)
+        self.now = self.clock.now
+        self.draft.cameras[0].audio.enabled = True
+        self.publish(0)
+        self.writer = self.start()
+        self.feed = VisitFeed(self.db, clock=self.now)
+
+    def start(self, camera=ENTRY, **kwargs):
+        writer = VisitStore(self.db, camera, 1, clock=self.now, **kwargs)
+        writer.recover()
+        return writer
+
+    def at(self, ms):
+        self.clock.advance_to(ms)
+        return self.now()
+
+    def signal(
+        self, key, label="motion", *, observed=None, writer=None, epoch=1, source="edge"
+    ):
+        return (writer or self.writer).signal(
+            epoch,
+            Signal("ha", label, source_event_id=key),
+            observed or self.now(),
+            source=source,
+            producer="fixture/v1",
+        )
+
+
+class LifecycleTests(VisitCase):
+    def test_opaque_keys_reorder_and_class_scoped_fallback(self):
+        self.at(1200)
+        visit = self.signal(OPAQUE)
+        self.assertEqual(visit, self.signal(OPAQUE, observed=START))
+        self.signal("second", "person", observed=START)
+        self.signal(OPAQUE, "animal", source="second_edge")
+        self.signal(None)
+        self.at(1400)
+        self.signal(None)
+        self.signal(None, "vehicle")
+        self.at(1500)
+        self.signal(None)
+        result = self.feed.detail(visit)
+        self.assertEqual(result["started_at"], START)
+        self.assertEqual(result["last_at"], self.now())
+        self.assertEqual(result["revision"], 6)
+        self.assertEqual(
+            sorted(o["label"] for o in result["observations"]),
+            ["animal", "motion", "motion", "motion", "person", "vehicle"],
+        )
+        self.assertEqual(
+            sum(o["source_event_id"] == OPAQUE for o in result["observations"]), 2
+        )
+        other = self.signal(OPAQUE, writer=self.start(DRIVE))
+        self.assertNotEqual(visit, other)
+        self.assertEqual(len(self.feed.visits(ENTRY)["items"]), 1)
+
+    def test_sound_only_and_camera_opt_out(self):
+        sound = Signal("sound", "knock", 0.9)
+        visit = self.writer.signal(1, sound, START, source="mic", producer="fixture")
+        data = self.feed.detail(visit)
+        self.assertEqual(len(data["members"]), 1)
+        self.assertIsNone(data["members"][0]["track_id"])
+        (row,) = data["observations"]
+        self.assertEqual(
+            (row["kind"], row["label"], row["score"]), ("sound", "knock", 0.9)
+        )
+        self.assertIsNone(row["decision"])
+        for writer, signal in [
+            (self.start(DRIVE), sound),
+            (self.writer, Signal("sound", "bark", 0.8)),
+            (self.writer, Signal("sound", "knock", float("nan"))),
+            (self.writer, Signal("sound", "untrusted", 0.4)),
+        ]:
+            with self.assertRaises(ValueError):
+                writer.signal(1, signal, START, source="mic", producer="fixture")
+        self.assertFalse(self.feed.visits(DRIVE)["items"])
+
+    def test_settle_resume_expire_and_late_amendment(self):
+        visit = self.signal("a")
+        self.at(2000)
+        self.writer.tick()
+        self.writer.tick()
+        self.assertEqual(self.feed.detail(visit)["state"], "settling")
+        self.at(3000)
+        self.assertEqual(self.signal("b"), visit)
+        self.assertEqual(self.feed.detail(visit)["state"], "active")
+        self.at(11000)
+        self.writer.tick()
+        self.assertEqual(
+            self.signal("late", observed=START + timedelta(seconds=1)), visit
+        )
+        data = self.feed.detail(visit)
+        self.assertEqual(data["state"], "closed")
+        self.assertEqual(data["last_at"], START + timedelta(seconds=3))
+        self.assertEqual(data["observations"][1]["validity"], "late")
+        self.assertEqual(
+            [n["change"] for n in self.feed.changes()["items"]],
+            ["opened", "settling", "updated", "closed", "amended"],
+        )
+        detached = self.signal("elsewhere", observed=START + timedelta(seconds=4))
+        self.assertEqual(self.feed.detail(detached)["end_reason"], "late")
+        self.assertFalse(self.feed.publish_one(Mock()))
+        self.assertNotIn(self.signal("fresh"), (visit, detached))
+
+    def test_observation_limit_links_a_fresh_segment(self):
+        from haven_camera.visits import MAX_OBSERVATIONS
+
+        first = self.signal("original")
+        for i in range(1, MAX_OBSERVATIONS):
+            self.assertEqual(self.signal(str(i)), first)
+        self.at(100)
+        second = self.signal("continued")
+        self.assertNotEqual(first, second)
+        self.assertEqual(self.feed.detail(second)["previous_id"], first)
+        closed = self.feed.detail(first)
+        self.assertEqual(closed["end_reason"], "limit")
+        self.assertEqual(len(closed["observations"]), MAX_OBSERVATIONS)
+
+    def test_long_visit_continues_but_reset_does_not(self):
+        self.writer = self.start(policy=VisitPolicy(quiet_s=4, maximum_s=5))
+        first = self.signal("a")
+        self.at(3000)
+        self.signal("b")
+        self.at(5000)
+        self.writer.tick()
+        second = self.signal("c")
+        self.assertEqual(self.feed.detail(first)["end_reason"], "limit")
+        self.assertEqual(self.feed.detail(second)["previous_id"], first)
+        third = self.signal("d", epoch=2)
+        self.assertIsNone(self.feed.detail(third)["previous_id"])
+        self.assertEqual(self.feed.detail(second)["end_reason"], "reset")
+        self.signal("old", epoch=1)
+        self.assertEqual(self.feed.detail(third)["revision"], 1)
+
+    def test_competing_duplicate_triggers_and_restart_fence(self):
+        barrier = Barrier(4)
+
+        def send(_):
+            with psycopg.connect(self.dsn, autocommit=True) as db:
+                worker = VisitStore(db, ENTRY, 1, clock=self.now)
+                worker.run_id = self.writer.run_id
+                barrier.wait(timeout=5)
+                return self.signal(OPAQUE, writer=worker)
+
+        with ThreadPoolExecutor(4) as pool:
+            visits = set(pool.map(send, range(4)))
+        self.assertEqual(len(visits), 1)
+        visit = visits.pop()
+        self.assertEqual(self.feed.detail(visit)["revision"], 1)
+        self.store.initialize()
+        fresh = self.start()
+        self.assertEqual(self.signal(OPAQUE, writer=fresh), visit)
+        self.assertEqual(self.feed.detail(visit)["end_reason"], "restart")
+        with self.assertRaises(RevisionConflict):
+            self.signal("stale")
+        self.assertFalse(self.feed.publish_one(Mock()))
+        self.publish(1)
+        with self.assertRaises(RevisionConflict):
+            self.signal("a", writer=fresh)
+
+    def test_members_can_be_split_and_rejoined_without_rewriting_facts(self):
+        visit = self.signal("first")
+        self.at(500)
+        self.signal("second")
+        self.at(10000)
+        self.writer.tick()
+        data = self.feed.detail(visit)
+        key = data["observations"][1]["member_id"]
+        other = self.writer.move(key, source=visit, expected=3)
+        self.assertEqual(
+            self.feed.detail(other)["observations"], data["observations"][1:]
+        )
+        self.assertEqual(self.signal("second"), other)
+        with self.assertRaises(RevisionConflict):
+            self.writer.move(
+                key, source=other, expected=1, target=visit, target_revision=3
+            )
+        self.assertEqual(self.feed.detail(other)["revision"], 1)
+        self.writer.move(key, source=other, expected=1, target=visit, target_revision=4)
+        after = self.feed.detail(visit)
+        self.assertEqual(after["members"], data["members"])
+        self.assertEqual(after["observations"], data["observations"])
+        self.assertEqual(len(after["moves"]), 2)
+        self.assertEqual(self.feed.detail(other)["end_reason"], "merged")
+        self.assertFalse(self.feed.publish_one(Mock()))
+
+
+class FeedTests(VisitCase):
+    def test_outbox_failure_rolls_back_everything(self):
+        self.db.execute(
+            "ALTER TABLE camera_visit_outbox ADD CONSTRAINT simulated_error CHECK (revision>1)"
+        )
+        with self.assertRaises(psycopg.errors.CheckViolation):
+            self.signal("a")
+        for table in ("visits", "visit_members", "observations", "visit_outbox"):
+            self.assertEqual(
+                self.db.execute(f"SELECT count(*) FROM camera_{table}").fetchone(), (0,)
+            )
+        self.db.execute(
+            "ALTER TABLE camera_visit_outbox DROP CONSTRAINT simulated_error"
+        )
+        self.assertEqual(self.feed.detail(self.signal("a"))["revision"], 1)
+
+    def test_retry_same_id_validate_authority_and_skip_expired(self):
+        visit = self.signal(OPAQUE)
+        broker = Mock(return_value=False)
+        with self.assertRaises(OSError):
+            self.feed.publish_one(broker)
+        topic, payload = broker.call_args.args
+        self.assertEqual(topic, TOPIC)
+        self.assertEqual(broker.call_args.kwargs, {"qos": 1, "retain": False})
+        msg = json.loads(payload)
+        self.assertEqual(
+            set(msg),
+            {
+                "schema_version",
+                "event_id",
+                "visit_id",
+                "revision",
+                "change",
+                "camera",
+                "observed_at",
+            },
+        )
+        self.assertNotIn(OPAQUE, payload.decode())
+        retry = VisitFeed(self.db, clock=self.now)
+        self.assertFalse(retry.publish_one(broker))
+        self.at(5000)
+        broker.return_value = True
+        self.assertTrue(retry.publish_one(broker))
+        self.assertEqual(broker.call_args.args[1], payload)
+        self.assertFalse(retry.publish_one(broker))
+        self.assertEqual(retry.resolve(payload)["visit_id"], visit)
+        for patch in (
+            {"revision": 2},
+            {"camera": DRIVE},
+            {"extra": "x"},
+            {"schema_version": 2},
+            {"event_id": str(uuid4())},
+            {"visit_id": str(uuid4())},
+        ):
+            self.assertIsNone(retry.resolve(json.dumps({**msg, **patch}).encode()))
+        for bad in (b"", b"x" * 1025, b"null", b"{}"):
+            self.assertIsNone(retry.resolve(bad))
+        self.signal("new")
+        self.assertIsNone(retry.resolve(payload))
+        self.at(35000)
+        self.assertFalse(retry.publish_one(broker))
+
+    @unittest.skipUnless(
+        os.getenv("HAVEN_CAMERA_TEST_MQTT_SOCKET"),
+        "requires disposable Unix socket broker and mqtt extra",
+    )
+    def test_isolated_broker_round_trip(self):
+        import paho.mqtt.client as mqtt
+
+        received = Queue()
+        ready = Event()
+        client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2, transport="unix")
+        client.on_connect = lambda *_: client.subscribe(TOPIC, qos=1)
+        client.on_subscribe = lambda *_: ready.set()
+        client.on_message = lambda _client, _data, message: received.put(message)
+        client.connect(os.environ["HAVEN_CAMERA_TEST_MQTT_SOCKET"])
+        client.loop_start()
+        try:
+            self.assertTrue(ready.wait(3))
+            visit = self.signal(OPAQUE)
+            self.signal(OPAQUE)
+            publish = mqtt_publisher(client)
+            self.assertTrue(self.feed.publish_one(publish))
+            self.assertFalse(self.feed.publish_one(publish))
+            event = received.get(timeout=3)
+            self.assertEqual((event.topic, event.qos, event.retain), (TOPIC, 1, False))
+            self.assertEqual(self.feed.resolve(event.payload)["visit_id"], visit)
+        finally:
+            client.disconnect()
+            client.loop_stop()
+
+    def test_mqtt_receipt_and_settings_fence(self):
+        first = self.signal("a")
+        client = Mock()
+        info = client.publish.return_value
+        info.rc = 0
+        info.is_published.return_value = True
+        self.assertTrue(self.feed.publish_one(mqtt_publisher(client)))
+        info.wait_for_publish.assert_called_once_with(timeout=2)
+        payload = client.publish.call_args.args[1]
+        self.assertEqual(self.feed.resolve(payload)["visit_id"], first)
+        self.signal("b", writer=self.start(DRIVE))
+        self.publish(1)
+        self.assertIsNone(self.feed.resolve(payload))
+        self.assertIsNone(self.feed.detail(first)["notice"])
+        self.assertFalse(self.feed.publish_one(mqtt_publisher(client)))
+        self.assertEqual(client.publish.call_count, 1)
+
+    def test_no_lock_across_publish_or_duplicate_claim(self):
+        self.signal("a")
+
+        def publish(*args, **kwargs):
+            with psycopg.connect(self.dsn, autocommit=True) as db:
+                self.assertFalse(VisitFeed(db, clock=self.now).publish_one(Mock()))
+            self.signal("b")
+            return True
+
+        self.assertTrue(self.feed.publish_one(publish))
+        broker = Mock(return_value=True)
+        self.assertTrue(self.feed.publish_one(broker))
+        self.assertEqual(json.loads(broker.call_args.args[1])["revision"], 2)
+        self.assertFalse(self.feed.publish_one(broker))
+
+    def test_paging_catchup_includes_superseded_and_list_is_stable(self):
+        first = self.signal("1")
+        self.signal("2")
+        second = self.signal("3", epoch=2)
+        page = self.feed.changes(limit=2)
+        self.assertEqual([i["revision"] for i in page["items"]], [1, 2])
+        tail = self.feed.changes(after=page["next"])
+        self.assertEqual([i["visit_id"] for i in tail["items"]], [first, second])
+        self.assertIsNone(tail["next"])
+        latest = self.feed.visits(ENTRY, limit=1)
+        self.assertEqual(latest["items"][0]["visit_id"], second)
+        self.signal("4", epoch=3)
+        self.assertEqual(
+            self.feed.visits(ENTRY, after=latest["next"])["items"][0]["visit_id"], first
+        )
+        with self.assertRaises(ValueError):
+            self.feed.visits(DRIVE, after=latest["next"])
+
+    @unittest.skipUnless(
+        find_spec("fastapi") and find_spec("httpx"), "requires api,test"
+    )
+    def test_private_reads_only_with_injected_authority(self):
+        import httpx
+        from fastapi import Header, HTTPException
+
+        from haven_camera.api import create_app
+
+        def checked(authorization: str = Header("")):
+            if authorization != "fixture":
+                raise HTTPException(401)
+            return self.feed
+
+        visit = self.signal("a")
+
+        async def verify():
+            transport = httpx.ASGITransport(app=create_app(authorized_feed=checked))
+            async with httpx.AsyncClient(
+                transport=transport, base_url="http://test"
+            ) as client:
+                path = f"/v1/visits/{visit}"
+                for url in ("/v1/changes", "/v1/visits?camera=demo_entry", path):
+                    self.assertEqual((await client.get(url)).status_code, 401)
+                    result = await client.get(url, headers={"Authorization": "fixture"})
+                    self.assertEqual(result.status_code, 200)
+                    self.assertEqual(result.headers["cache-control"], "no-store")
+                    self.assertIn(str(visit), result.text)
+                client.headers["Authorization"] = "fixture"
+                self.assertEqual(
+                    (await client.get(f"/v1/visits/{uuid4()}")).status_code, 404
+                )
+                self.assertEqual(
+                    (await client.get("/v1/changes?limit=101")).status_code, 422
+                )
+                self.assertEqual(
+                    (await client.get(f"/v1/changes?after={uuid4()}")).status_code, 400
+                )
+                self.assertEqual((await client.post(path)).status_code, 405)
+
+        asyncio.run(verify())
+
+
+@unittest.skipUnless(EXTRAS, "requires detection extra")
+class TrackVisitTests(VisitCase):
+    def setUp(self):
+        super().setUp()
+        self.plane = Calibration(camera=ENTRY, sub=(960, 320), main=(1920, 640))
+        self.record = TrackRecorder(self.writer, self.plane)
+        self.tracker = Tracker(ENTRY)
+        self.capture = Capture()
+        self.capture.override["stream"] = (ENTRY, "main")
+        self.matcher = Matcher()
+        self.selector = FaceSelector(self.plane, self.capture, self.matcher)
+        self.sub, _ = scene(0, object())
+        self.sequence = 0
+
+    def scan(self, ms, *boxes, epoch=1, gap=False):
+        at = self.at(ms)
+        self.sequence += 1
+        sub = replace(
+            self.sub,
+            stream=(ENTRY, "sub"),
+            epoch=epoch,
+            sequence=self.sequence,
+            observed_at=at,
+            received_at=at,
+            observed_ms=ms,
+            uncertainty_ms=2,
+        )
+        if gap:
+            self.update = self.tracker.gap(sub)
+        else:
+            self.update = self.tracker.update(
+                Scan(sub.timestamp(), PRODUCER, "motion", 1, boxes)
+            )
+        self.selector.observe(self.update, sub)
+        return self.record.observe(self.update)
+
+    def decisions(self, *answers):
+        async def select():
+            self.matcher.match.side_effect = answers
+            return await self.selector.resolve(deadline=deadline())
+
+        return asyncio.run(select())
+
+    def save(self, decision):
+        return self.record.face(
+            decision, model_revision="demo-model", gallery_revision="gallery-v2"
+        )
+
+    def test_two_people_selected_timestamps_and_reversible_grouping(self):
+        self.assertIsNone(self.scan(0, SEAM, RIGHT))
+        visit = self.scan(200, SEAM, RIGHT)
+        self.assertEqual(self.record.observe(self.update), visit)
+        self.scan(400, SEAM, RIGHT)
+        self.scan(600, SEAM, RIGHT)
+        known, miss = self.decisions({**KNOWN, "index": 1}, MISS)
+        self.assertTrue(self.save(known))
+        self.assertFalse(self.save(known))
+        self.assertTrue(self.save(miss))
+        data = self.feed.detail(visit)
+        self.assertEqual(data["revision"], 3)
+        members = {r["member_id"]: r["track_id"] for r in data["members"]}
+        self.assertEqual(set(members.values()), {known.key[0], miss.key[0]})
+        rows = [r for r in data["observations"] if r["decision"]]
+        self.assertEqual(len(rows), 2)
+        for r, d in zip(rows, (known, miss), strict=True):
+            self.assertEqual((members[r["member_id"]], r["segment"]), d.key)
+            self.assertEqual(r["sequence"], d.sub.sequence)
+            self.assertEqual(r["observed_at"], d.sub.observed_at)
+            self.assertEqual(r["main_timing"]["observed_ms"], d.main.observed_ms)
+            self.assertEqual(r["main_timing"]["epoch"], 3)
+            self.assertEqual(r["decision"]["outcome"], d.result.outcome)
+            self.assertEqual(r["crop"], list(d.crop))
+            self.assertEqual(r["gallery_revision"], "gallery-v2")
+        self.assertEqual(rows[0]["sequence"], 3)
+        self.assertEqual(rows[1]["sequence"], 4)
+        self.at(9000)
+        self.writer.tick()
+        other = self.writer.move(rows[1]["member_id"], source=visit, expected=4)
+        self.assertNotIn(str(known.result.person_id), str(self.feed.detail(other)))
+        self.assertNotIn("unmatched", str(self.feed.detail(visit)))
+        self.writer.move(
+            rows[1]["member_id"],
+            source=other,
+            expected=1,
+            target=visit,
+            target_revision=5,
+        )
+        self.assertEqual(data["observations"], self.feed.detail(visit)["observations"])
+
+    def test_absent_bad_and_stale_faces_never_become_unknown(self):
+        self.scan(0, SEAM)
+        visit = self.scan(200, SEAM)
+        self.assertIsNone(self.feed.detail(visit)["observations"][0]["decision"])
+        (poor,) = self.decisions({"outcome": "no_face", "reason": "too_small"})
+        for fake in (
+            replace(poor, key=(poor.key[0], 99)),
+            replace(poor, sub=replace(poor.sub, observed_ms=20)),
+            replace(poor, main=replace(poor.main, observed_ms=400)),
+        ):
+            with self.assertRaises(StaleFrame):
+                self.save(fake)
+        with self.assertRaises(ValueError):
+            self.save(replace(poor, result=Reply(outcome="unmatched")))
+        self.save(poor)
+        self.scan(400, SEAM)
+        (known,) = self.decisions(KNOWN)
+        with self.assertRaises(ValueError):
+            self.save(replace(known, crop=None))
+        self.scan(600, gap=True)
+        self.scan(800, SEAM)
+        self.scan(1000, SEAM)
+        resumed = self.update.associations[0].identity_key
+        self.assertEqual(known.key[0], resumed[0])
+        self.assertNotEqual(known.key[1], resumed[1])
+        with self.assertRaises(StaleFrame):
+            self.save(known)
+        data = self.feed.detail(visit)
+        self.assertNotIn("unmatched", str(data))
+        self.assertNotIn(str(known.result.person_id), str(data))
+        self.assertEqual(data["observations"][0]["decision"]["reason"], "too_small")
+        self.assertIn("gap", [o["kind"] for o in data["observations"]])
+        self.assertIsNone(data["observations"][-1]["decision"])
+
+    @unittest.skipUnless(find_spec("av"), "requires video extra")
+    def test_media_links_require_exact_selected_crop_track_and_time(self):
+        from haven_camera.evidence import EvidenceStore
+        from haven_camera.settings import Media
+
+        self.draft.cameras[0].media = Media(save_stills=True)
+        self.inventory.sources[0].allow_stills = True
+        self.inventory.reserve_bytes = 8192
+        self.publish(1)
+        self.writer = VisitStore(self.db, ENTRY, 2, clock=self.now)
+        self.writer.recover()
+        self.record = TrackRecorder(self.writer, self.plane)
+        self.scan(0, SEAM)
+        visit = self.scan(200, SEAM)
+        (decision,) = self.decisions(MISS)
+        self.save(decision)
+        (row,) = self.feed.detail(visit)["observations"]
+        owner = row["decision_id"]
+        main = asyncio.run(self.capture.aligned(decision.sub, tolerance_ms=80))
+        with tempfile.TemporaryDirectory() as root:
+            files = EvidenceStore(
+                self.db, Path(root), self.inventory, 2, clock=self.now
+            )
+
+            def save(frame, track=decision.key[0], crop=decision.crop):
+                return files.save_still(
+                    frame,
+                    (owner,),
+                    current=self.capture.current,
+                    track_id=track,
+                    crop=crop,
+                )
+
+            good = save(main)
+            save(main, track=uuid4())
+            save(main, crop=(10, 10, 90, 90))
+            save(
+                replace(main, observed_at=main.observed_at + timedelta(milliseconds=1))
+            )
+            save(replace(main, epoch=main.epoch + 1))
+            (link,) = self.feed.detail(visit)["face_evidence"]
+            self.assertEqual(
+                (link["evidence_id"], link["decision_id"]), (good.id, owner)
+            )
+            self.assertEqual(
+                set(link), {"evidence_id", "decision_id", "kind", "expires_at"}
+            )
+            files.erase_owner(owner)
+            self.assertEqual(self.feed.detail(visit)["face_evidence"], [])
+
+    def test_delayed_decision_cannot_extend_an_expired_visit(self):
+        self.scan(0, SEAM)
+        visit = self.scan(200, SEAM)
+        (known,) = self.decisions(KNOWN)
+        self.at(10000)
+        with self.assertRaises(StaleFrame):
+            self.save(known)
+        self.writer.tick()
+        data = self.feed.detail(visit)
+        self.assertEqual(data["last_at"], known.sub.observed_at)
+        self.assertEqual(data["state"], "closed")
+        self.assertIsNone(data["observations"][0]["decision"])
+
+    def test_disappearance_timeout_exit_and_reset(self):
+        self.scan(0, SEAM, RIGHT)
+        visit = self.scan(200, SEAM, RIGHT)
+        row = self.tracker.exit(self.update.tracks[0].track_id)
+        self.record.end(row)
+        self.scan(400)
+        self.scan(2300)
+        self.assertEqual(
+            {m["end_reason"] for m in self.feed.detail(visit)["members"]},
+            {"exit", "timeout"},
+        )
+        self.assertIsNone(self.scan(2400, SEAM, epoch=2))
+        self.assertEqual(self.feed.detail(visit)["end_reason"], "reset")
+        self.assertNotEqual(self.scan(2600, SEAM, epoch=2), visit)
+
+    def test_restart_ends_tracks_no_stale_publication(self):
+        self.scan(0, SEAM)
+        visit = self.scan(200, SEAM)
+        (known,) = self.decisions(KNOWN)
+        self.writer.recover()
+        with self.assertRaises(StaleFrame):
+            self.save(known)
+        with self.assertRaises(StaleFrame):
+            self.scan(400, SEAM)
+        self.assertFalse(self.feed.publish_one(Mock()))
+        self.assertEqual(self.feed.detail(visit)["members"][0]["end_reason"], "restart")
+
+    def test_nonperson_compact_heartbeat_and_no_face_work(self):
+        for ms in range(0, 3200, 200):
+            visit = self.scan(ms, box(0.3, "vehicle"), box(0.7, "animal"))
+        data = self.feed.detail(visit)
+        self.assertEqual(len(data["members"]), 2)
+        self.assertEqual(data["revision"], 3)
+        self.assertEqual(len(data["observations"]), 6)
+        self.assertFalse(self.decisions())
+        self.assertFalse(self.matcher.match.called)

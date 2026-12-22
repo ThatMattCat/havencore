@@ -56,6 +56,12 @@ class Reply(Model, frozen=True):
     passes_review_floor: bool = False
 
     def validate_for(self, views: tuple[Head, ...]) -> None:
+        if self.index is not None and self.index >= len(views):
+            raise ValueError("unverified face region")
+        self.validate_selected(views[self.index] if self.index is not None else None)
+
+    def validate_selected(self, view: Head | None) -> None:
+        """Validate the selected region again when only geometry remains."""
         named = self.outcome == "identified"
         usable = self.outcome in ("identified", "unmatched")
         if (
@@ -70,8 +76,8 @@ class Reply(Model, frozen=True):
                 self.quality is None
                 or self.index is None
                 or self.box is None
-                or self.index >= len(views)
-                or not views[self.index].owns(self.box)
+                or view is None
+                or not view.owns(self.box)
             ):
                 raise ValueError("unverified face region")
         elif any(

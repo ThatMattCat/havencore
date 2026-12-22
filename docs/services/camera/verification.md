@@ -345,6 +345,34 @@ These checks establish neither actual recognition accuracy nor GPU
 capacity. Validate stream geometry, timing, per-camera quality limits and
 coexistence with other GPU work separately before enabling recognition.
 
+### Visit persistence and notices
+
+CAM-05e passed all 145 tests from camera wheel 0.10.0, including 21
+[visit tests](../../../services/camera/tests/test_visits.py). Each visit
+case used a fresh schema on disposable PostgreSQL 15. Paho 2.1.0 sent and
+received one synthetic QoS 1 notice through Mosquitto 2.1.2 on a private
+Unix socket with networking disabled.
+
+- Four simultaneous copies of an opaque trigger yielded one revision.
+  Reordered classes survived independently. A knock alone had no track
+  or face. The opt-out camera rejected sound.
+- A forced outbox constraint failure left no visit, member or observation.
+  A missing acknowledgement retried with the same event ID. Duplicate
+  claims, superseded revisions, expired notices and a settings change
+  were checked separately. Private reads exercised authorization,
+  cursor recovery, stable list ordering and unknown IDs in process.
+- A missed exit timed out. New epochs and supervisor restarts ended
+  old tracks. Duration and observation limits both produced linked
+  segments. Closed visits split and rejoined under revision checks.
+- Two tracks shared a visit while retaining distinct selected frames,
+  crops and decisions. A gap invalidated a pending match. A missing
+  decision and a too-small face produced no unmatched result. Only
+  the exact selected still appeared among five candidate media links.
+  Erasing the owner removed it.
+
+These tests used synthetic inputs. The agent, production broker, live
+cameras, device grants and notification delivery stayed outside the run.
+
 ### Required scenarios
 
 | Replay | Evidence to assert |

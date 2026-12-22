@@ -20,7 +20,7 @@ from .face_views import (
 )
 from .ingest import Supervisor
 from .tracking import IdentityKey, Update, check_order
-from .video import Picture, Timestamp, Video
+from .video import Timestamp, Video
 
 MAX_PEOPLE = 4
 TOLERANCE_MS = 80
@@ -54,7 +54,7 @@ class _View:
     head: Head = field(repr=False)
 
 
-def _aligned(sub: Video, main: Picture) -> bool:
+def aligned(sub: Timestamp, main: Timestamp) -> bool:
     a, b = sub.uncertainty_ms, main.uncertainty_ms
     return (
         main.stream == (sub.stream[0], "main")
@@ -228,7 +228,7 @@ class FaceSelector:
             except (ValueError, OSError, EOFError):
                 self.counts["decode_error"] += 1
                 continue
-            if main is None or not _aligned(sub, main):
+            if main is None or not aligned(sub, main):
                 self.counts["unaligned"] += 1
                 continue
             if (main.width, main.height) != self._plane.main or len(

@@ -1,0 +1,236 @@
+"""Private visit projections and a transactional, at-least-once revision feed."""
+
+from collections.abc import Callable
+from contextlib import contextmanager
+from datetime import datetime, timedelta, timezone
+from typing import Literal, Protocol
+from uuid import UUID, uuid4
+
+from psycopg import Connection
+from psycopg.pq import TransactionStatus
+from psycopg.rows import dict_row
+from pydantic import AwareDatetime, Field
+
+from .settings import Id, Model, Version
+
+TOPIC = "haven/camera/visit"
+Change = Literal[
+    "opened", "updated", "settling", "closed", "amended", "split", "merged"
+]
+
+
+class Notice(Model, frozen=True):
+    schema_version: Version
+    event_id: UUID
+    visit_id: UUID
+    revision: int = Field(gt=0)
+    change: Change
+    camera: Id
+    observed_at: AwareDatetime
+
+
+class Publisher(Protocol):
+    """Return true only after broker acknowledgment, under a bounded timeout."""
+
+    def __call__(
+        self, topic: str, payload: bytes, *, qos: int, retain: bool
+    ) -> bool: ...
+
+
+def mqtt_publisher(client) -> Publisher:
+    """Adapt a connected Paho client with its network loop running separately."""
+
+    def publish(topic: str, payload: bytes, *, qos: int, retain: bool) -> bool:
+        receipt = client.publish(topic, payload, qos=qos, retain=retain)
+        if receipt.rc != 0:
+            return False
+        receipt.wait_for_publish(timeout=2)
+        return receipt.is_published()
+
+    return publish
+
+
+def utcnow():
+    return datetime.now(timezone.utc)
+
+
+@contextmanager
+def transaction(db: Connection):
+    if not db.autocommit or db.info.transaction_status != TransactionStatus.IDLE:
+        raise RuntimeError("dedicated idle autocommit connection required")
+    with db.transaction(), db.cursor(row_factory=dict_row) as cur:
+        yield cur
+
+
+_NOTICE = """SELECT o.event_id, o.visit_id, o.revision, o.change, v.camera, o.observed_at
+             FROM camera_visit_outbox o JOIN camera_visits v ON v.id=o.visit_id"""
+
+
+class VisitFeed:
+    """One connection per worker or request. No listener or automatic dispatch."""
+
+    def __init__(self, db: Connection, *, clock: Callable[[], datetime] = utcnow):
+        self.db = db
+        self.clock = clock
+
+    def _page(self, after: UUID | None, limit: int, camera: str | None):
+        if type(limit) is not int or not 1 <= limit <= 100:
+            raise ValueError("invalid page size")
+        with transaction(self.db) as cur:
+            position = 0
+            if after is not None:
+                row = cur.execute(
+                    """SELECT o.position, o.revision, v.camera FROM camera_visit_outbox o
+                       JOIN camera_visits v ON v.id=o.visit_id WHERE o.event_id=%s""",
+                    (after,),
+                ).fetchone()
+                if not row or (
+                    camera is not None
+                    and (row["camera"] != camera or row["revision"] != 1)
+                ):
+                    raise ValueError("unknown cursor")
+                position = row["position"]
+            if camera is None:
+                rows = cur.execute(
+                    _NOTICE + " WHERE o.position > %s ORDER BY o.position LIMIT %s",
+                    (position, limit + 1),
+                ).fetchall()
+                for row in rows:
+                    row["schema_version"] = 1
+            else:
+                # First-event position is stable across amendments and clock skew.
+                rows = cur.execute(
+                    """SELECT o.event_id, v.id AS visit_id, v.revision, v.camera, v.state,
+                              v.started_at, v.last_at, v.end_reason
+                       FROM camera_visit_outbox o JOIN camera_visits v ON v.id=o.visit_id
+                       WHERE v.camera=%s AND o.revision=1 AND (%s=0 OR o.position < %s)
+                       AND v.end_reason IS DISTINCT FROM 'merged'
+                       ORDER BY o.position DESC LIMIT %s""",
+                    (camera, position, position, limit + 1),
+                ).fetchall()
+        cursor = rows[limit - 1]["event_id"] if len(rows) > limit else None
+        if camera is not None:
+            for row in rows:
+                del row["event_id"]
+        return {"schema_version": 1, "items": rows[:limit], "next": cursor}
+
+    def changes(self, after: UUID | None = None, limit: int = 50):
+        """All committed changes, including history-only and superseded revisions."""
+        return self._page(after, limit, None)
+
+    def visits(self, camera: str, after: UUID | None = None, limit: int = 50):
+        return self._page(after, limit, camera)
+
+    def detail(self, visit_id: UUID, *, notice: Notice | None = None):
+        with transaction(self.db) as cur:
+            visit = cur.execute(
+                """SELECT id AS visit_id, revision, camera, epoch, config_revision, state,
+                          started_at, last_at, end_reason, previous_id
+                   FROM camera_visits WHERE id=%s FOR SHARE""",
+                (visit_id,),
+            ).fetchone()
+            if not visit:
+                return None
+            current = cur.execute(
+                _NOTICE
+                + """ WHERE o.visit_id=%s AND o.revision=v.revision
+                      AND o.status IN ('pending','sent') AND o.expires_at>%s
+                      AND v.config_revision=(SELECT active FROM camera_settings_state)""",
+                (visit_id, self.clock()),
+            ).fetchone()
+            if current:
+                current["schema_version"] = 1
+            if notice is not None and (not current or Notice(**current) != notice):
+                return None
+            visit["notice"] = current
+            visit["schema_version"] = 1
+            visit["members"] = cur.execute(
+                """SELECT id AS member_id, track_id, state, end_reason
+                   FROM camera_visit_members WHERE visit_id=%s ORDER BY id""",
+                (visit_id,),
+            ).fetchall()
+            visit["observations"] = cur.execute(
+                """SELECT o.id, o.schema_version, o.member_id, o.camera, o.epoch,
+                          o.source, o.source_event_id, o.observed_at, o.received_at,
+                          o.kind, o.label, o.score, o.producer, o.validity, o.box,
+                          o.overlap, o.sequence, o.segment, o.timing,
+                          f.id AS decision_id, f.model_revision, f.gallery_revision,
+                          f.main_timing, f.crop, f.result AS decision
+                   FROM camera_observations o JOIN camera_visit_members m ON m.id=o.member_id
+                   LEFT JOIN camera_visit_faces f ON f.observation_id=o.id
+                   WHERE m.visit_id=%s ORDER BY o.observed_at,o.sequence,o.id""",
+                (visit_id,),
+            ).fetchall()
+            # A decision owns only its exact retained crop. Keep bytes, storage
+            # keys, owner lists and file digests outside the visit projection.
+            visit["face_evidence"] = cur.execute(
+                """SELECT e.id AS evidence_id, f.id AS decision_id, e.kind, e.expires_at
+                   FROM camera_visit_members m
+                   JOIN camera_observations o ON o.member_id=m.id
+                   JOIN camera_visit_faces f ON f.observation_id=o.id
+                   JOIN camera_evidence e ON e.owners @> ARRAY[f.id]
+                   WHERE m.visit_id=%s AND e.camera=o.camera AND e.revision=%s
+                     AND e.track_id=m.track_id AND e.crop=f.crop
+                     AND e.epoch=(f.main_timing->>'epoch')::bigint
+                     AND e.start_at=(f.main_timing->>'observed_at')::timestamptz
+                     AND e.kind<>'clip' AND e.state='ready' AND NOT e.blocked AND e.expires_at>%s
+                     AND NOT EXISTS (SELECT 1 FROM camera_evidence_erased d
+                         WHERE (d.scope='owner' AND d.id=f.id)
+                            OR (d.scope='evidence' AND d.id IN (e.id,e.parent_id)))
+                   ORDER BY e.start_at,e.id LIMIT 512""",
+                (visit_id, visit["config_revision"], self.clock()),
+            ).fetchall()
+            visit["moves"] = cur.execute(
+                """SELECT member_id, from_id, to_id, moved_at FROM camera_visit_moves
+                   WHERE from_id=%s OR to_id=%s ORDER BY position DESC LIMIT 100""",
+                (visit_id, visit_id),
+            ).fetchall()
+            return visit
+
+    def resolve(self, payload: bytes):
+        """Treat MQTT as an untrusted hint. Consumers also checkpoint event IDs."""
+        if not isinstance(payload, bytes) or len(payload) > 1024:
+            return None
+        try:
+            notice = Notice.model_validate_json(payload)
+        except ValueError:
+            return None
+        return self.detail(notice.visit_id, notice=notice)
+
+    def publish_one(self, publish: Publisher) -> bool:
+        """Claim briefly. Never hold the database lock during broker I/O."""
+        with transaction(self.db) as cur:
+            now = self.clock()
+            cur.execute(
+                """UPDATE camera_visit_outbox SET status='expired'
+                   WHERE status='pending' AND expires_at<=%s""",
+                (now,),
+            )
+            row = cur.execute(
+                _NOTICE
+                + """ WHERE o.status='pending' AND o.revision=v.revision
+                              AND v.config_revision=(SELECT active FROM camera_settings_state)
+                              AND (o.retry_at IS NULL OR o.retry_at<=%s)
+                              ORDER BY o.position LIMIT 1 FOR UPDATE OF o SKIP LOCKED""",
+                (now,),
+            ).fetchone()
+            if not row:
+                return False
+            notice = Notice(schema_version=1, **row)
+            claim = uuid4()
+            cur.execute(
+                """UPDATE camera_visit_outbox SET claim=%s, attempts=attempts+1, retry_at=%s
+                   WHERE event_id=%s""",
+                (claim, now + timedelta(seconds=5), notice.event_id),
+            )
+        payload = notice.model_dump_json().encode()
+        # A lost ACK or process death leaves the same event ID for the next attempt.
+        if publish(TOPIC, payload, qos=1, retain=False) is not True:
+            raise OSError("visit notice not acknowledged")
+        with transaction(self.db) as cur:
+            cur.execute(
+                """UPDATE camera_visit_outbox SET status='sent'
+                   WHERE event_id=%s AND claim=%s AND status='pending'""",
+                (notice.event_id, claim),
+            )
+        return True

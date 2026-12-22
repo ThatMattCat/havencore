@@ -614,6 +614,28 @@ them directly on port 6006. See
 [Face Recognition Service](services/face-recognition/README.md#admin--operator)
 for shapes.
 
+### Private camera visits
+
+The [camera service](../services/camera/README.md#visit-history-v1)
+has a separate read-only API for trusted service callers. The default
+app mounts no routes. Tests supply the authorization dependency to
+`create_app(authorized_feed=...)`. The gateway, dashboard and paired
+APIs expose none of these reads. Responses use `Cache-Control: no-store`.
+
+| Camera service GET | Version 1 result |
+|---|---|
+| `/v1/visits?camera={id}` | Visit IDs, revisions, state, source time range and end reason for one camera, newest creation first. Merged empty entries are omitted. |
+| `/v1/visits/{visit_id}` | Current revision and settings revision, previous segment, members, ordered observations, decisions with timing and crop, available face evidence IDs, latest 100 moves and nullable current notice. Unknown IDs return 404. |
+| `/v1/changes` | [Revision notices](services/camera/design.md#transport-and-recovery) in commit order across cameras, including history-only changes. |
+
+Both lists return `{schema_version, items, next}`. Supply `limit` (1–100,
+default 50) and pass the opaque `next` UUID as `after` with the same
+query. An unknown cursor returns 400. When caught up, checkpoint the
+last processed change's `event_id` to continue polling. Validate any MQTT
+hint against the detail response's current `notice` before use. A null
+notice or mismatch rules it out. Private history can include identity
+and sound metadata. Never forward this projection directly to clients.
+
 ### Cameras (zone mapping)
 
 `/api/cameras/*` manages the camera-to-zone map the autonomy engine reads

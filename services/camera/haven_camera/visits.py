@@ -1,0 +1,450 @@
+"""Single-camera activity. Only source observations advance a visit's clock."""
+
+from collections.abc import Callable
+from contextlib import contextmanager
+from datetime import datetime, timedelta
+from uuid import UUID, uuid4
+
+from psycopg import Connection
+from psycopg.types.json import Jsonb
+from pydantic import Field, TypeAdapter, model_validator
+
+from .domain import Signal
+from .scenario import HA_CLASSES, SOUNDS
+from .settings import Id, Model, Unit
+from .settings_store import RevisionConflict, SettingsStore
+from .visit_feed import Change, transaction, utcnow
+
+MAX_OBSERVATIONS = 512
+HISTORY = ("amended", "split", "merged")
+
+
+class VisitPolicy(Model, frozen=True):
+    settle_s: int = Field(2, ge=1, le=60)
+    quiet_s: int = Field(8, ge=2, le=300)
+    maximum_s: int = Field(300, ge=3, le=3600)
+    reorder_s: int = Field(2, ge=1, le=30)
+    fallback_ms: int = Field(250, ge=0, le=1000)
+    notice_s: int = Field(30, ge=1, le=300)
+
+    @model_validator(mode="after")
+    def ordered(self):
+        if (
+            not self.settle_s < self.quiet_s <= self.maximum_s
+            or self.reorder_s >= self.quiet_s
+        ):
+            raise ValueError("invalid visit intervals")
+        return self
+
+
+DEFAULT_POLICY = VisitPolicy()
+
+
+def identifier(value):
+    return TypeAdapter(Id).validate_python(value, strict=True)
+
+
+def revision_label(value: str):
+    if (
+        not isinstance(value, str)
+        or not 1 <= len(value) <= 128
+        or not value.isprintable()
+    ):
+        raise ValueError("invalid revision or event key")
+    return value
+
+
+class VisitStore:
+    """One synchronous worker per camera, outside the capture loop."""
+
+    def __init__(
+        self,
+        db: Connection,
+        camera: str,
+        revision: int,
+        *,
+        policy: VisitPolicy = DEFAULT_POLICY,
+        clock: Callable[[], datetime] = utcnow,
+        next_id: Callable[[], UUID] = uuid4,
+    ):
+        self.db, self.camera, self.revision = db, identifier(camera), revision
+        self.policy, self.clock, self.next_id = policy, clock, next_id
+        settings = SettingsStore(db).read(revision)
+        config = next(
+            (c for c in settings.cameras if c.id == camera and c.enabled), None
+        )
+        if not config:
+            raise ValueError("camera unavailable")
+        self.sounds = set(config.audio.classes) if config.audio.enabled else set()
+        self.run_id = None
+
+    @contextmanager
+    def _write(self, *, startup=False):
+        # Camera-local serialization. A settings publication fences all writers.
+        with transaction(self.db) as cur:
+            state = cur.execute(
+                "SELECT active FROM camera_settings_state WHERE singleton FOR SHARE"
+            ).fetchone()
+            if state["active"] != self.revision:
+                raise RevisionConflict("reload visit settings")
+            if not startup:
+                stream = cur.execute(
+                    "SELECT run_id FROM camera_visit_streams WHERE camera=%s FOR UPDATE",
+                    (self.camera,),
+                ).fetchone()
+                if not stream or stream["run_id"] != self.run_id:
+                    raise RevisionConflict("inactive visit writer")
+            yield cur
+
+    def recover(self):
+        """Call once on supervisor startup, before accepting any fresh observations."""
+        run_id = self.next_id()
+        with self._write(startup=True) as cur:
+            cur.execute(
+                """INSERT INTO camera_visit_streams (camera,run_id) VALUES (%s,%s)
+                   ON CONFLICT (camera) DO UPDATE SET run_id=excluded.run_id, epoch=0""",
+                (self.camera, run_id),
+            )
+            if visit := self._live(cur):
+                self._close(cur, visit, "restart")
+        self.run_id = run_id
+
+    def _live(self, cur):
+        return cur.execute(
+            "SELECT * FROM camera_visits WHERE camera=%s AND state<>'closed'",
+            (self.camera,),
+        ).fetchone()
+
+    def _emit(self, cur, visit, change: Change, *, history=False):
+        """Persist the projection and exactly one outgoing row in the same commit."""
+        visit["revision"] += 1
+        cur.execute(
+            """UPDATE camera_visits SET revision=%(revision)s, started_at=%(started_at)s,
+                      last_at=%(last_at)s, state=%(state)s, end_reason=%(end_reason)s
+               WHERE id=%(id)s""",
+            visit,
+        )
+        cur.execute(
+            """UPDATE camera_visit_outbox SET status='superseded'
+               WHERE visit_id=%s AND status='pending'""",
+            (visit["id"],),
+        )
+        expires = visit["last_at"] + timedelta(seconds=self.policy.notice_s)
+        status = "history" if history or change in HISTORY else "pending"
+        if status == "pending" and expires <= self.clock():
+            status = "expired"
+        cur.execute(
+            """WITH next AS (
+                   UPDATE camera_visit_cursor SET position=position+1 WHERE singleton
+                   RETURNING position
+               )
+               INSERT INTO camera_visit_outbox
+               (position,event_id,visit_id,revision,change,observed_at,expires_at,status)
+               VALUES ((SELECT position FROM next),%s,%s,%s,%s,%s,%s,%s)""",
+            (
+                self.next_id(),
+                visit["id"],
+                visit["revision"],
+                change,
+                visit["last_at"],
+                expires,
+                status,
+            ),
+        )
+        return visit["id"]
+
+    def _close(self, cur, visit, reason):
+        cur.execute(
+            """UPDATE camera_visit_members SET state='ended',end_reason=%s
+               WHERE visit_id=%s AND track_id IS NOT NULL AND state<>'ended'""",
+            (reason, visit["id"]),
+        )
+        visit.update(state="closed", end_reason=reason)
+        self._emit(cur, visit, "closed", history=reason in ("restart", "reset"))
+
+    def _advance(self, cur, now):
+        visit = self._live(cur)
+        if not visit:
+            return None
+        quiet = (now - visit["last_at"]).total_seconds()
+        age = (now - visit["started_at"]).total_seconds()
+        if quiet >= self.policy.quiet_s or age >= self.policy.maximum_s:
+            self._close(
+                cur, visit, "quiet" if quiet >= self.policy.quiet_s else "limit"
+            )
+            return None
+        if quiet >= self.policy.settle_s and visit["state"] == "active":
+            visit["state"] = "settling"
+            self._emit(cur, visit, "settling")
+        return visit
+
+    def tick(self):
+        with self._write() as cur:
+            self._advance(cur, self.clock())
+
+    def _epoch(self, cur, epoch):
+        old = cur.execute(
+            "SELECT epoch FROM camera_visit_streams WHERE camera=%s", (self.camera,)
+        ).fetchone()["epoch"]
+        if epoch > old:
+            if visit := self._live(cur):
+                self._close(cur, visit, "reset")
+            cur.execute(
+                "UPDATE camera_visit_streams SET epoch=%s WHERE camera=%s",
+                (epoch, self.camera),
+            )
+        return epoch >= old
+
+    def _new(self, cur, epoch, at, *, previous=None, reason=None):
+        return cur.execute(
+            """INSERT INTO camera_visits
+               (id,camera,run_id,epoch,config_revision,state,started_at,last_at,previous_id,end_reason)
+               VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) RETURNING *""",
+            (
+                self.next_id(),
+                self.camera,
+                self.run_id,
+                epoch,
+                self.revision,
+                "closed" if reason else "active",
+                at,
+                at,
+                previous,
+                reason,
+            ),
+        ).fetchone()
+
+    @staticmethod
+    def _size(cur, visit_id):
+        return cur.execute(
+            """SELECT count(*) AS n FROM camera_observations o JOIN camera_visit_members m
+               ON m.id=o.member_id WHERE m.visit_id=%s""",
+            (visit_id,),
+        ).fetchone()["n"]
+
+    def _admit(self, cur, epoch, at, count):
+        """Group recent activity locally. Late facts never reopen or extend a deadline."""
+        now = self.clock()
+        live = self._advance(cur, now)
+        late = now - at > timedelta(seconds=self.policy.reorder_s)
+        if late or not self._epoch(cur, epoch):
+            visit = cur.execute(
+                """SELECT * FROM camera_visits WHERE camera=%s AND run_id=%s AND epoch=%s
+                   AND started_at<=%s AND last_at>=%s AND end_reason IS DISTINCT FROM 'merged'
+                   ORDER BY started_at DESC LIMIT 2""",
+                (self.camera, self.run_id, epoch, at, at),
+            ).fetchall()
+            if (
+                len(visit) == 1
+                and self._size(cur, visit[0]["id"]) + count <= MAX_OBSERVATIONS
+            ):
+                return visit[0], "amended"
+            return self._new(cur, epoch, at, reason="late"), "amended"
+
+        if live and live["epoch"] != epoch:
+            live = None
+        return self._activity(cur, live, epoch, at, count)
+
+    def _activity(self, cur, visit, epoch, at, count):
+        if visit and (
+            self._size(cur, visit["id"]) + count > MAX_OBSERVATIONS
+            or visit["last_at"] - at > timedelta(seconds=self.policy.maximum_s)
+        ):
+            self._close(cur, visit, "limit")
+            visit = None
+        if not visit:
+            # A periodic tick may have closed the prior segment before this call.
+            previous = cur.execute(
+                """SELECT id,end_reason,last_at FROM camera_visits
+                   WHERE camera=%s AND run_id=%s AND epoch=%s AND end_reason<>'late'
+                   ORDER BY last_at DESC LIMIT 1""",
+                (self.camera, self.run_id, epoch),
+            ).fetchone()
+            parent = None
+            if (
+                previous
+                and previous["end_reason"] == "limit"
+                and (at - previous["last_at"] < timedelta(seconds=self.policy.quiet_s))
+            ):
+                parent = previous["id"]
+            return self._new(cur, epoch, at, previous=parent), "opened"
+
+        visit["started_at"] = min(at, visit["started_at"])
+        if at > visit["last_at"]:
+            visit.update(last_at=at, state="active")
+        return visit, "updated"
+
+    def _member(self, cur, visit):
+        key = self.next_id()
+        cur.execute(
+            "INSERT INTO camera_visit_members (id,visit_id) VALUES (%s,%s)",
+            (key, visit["id"]),
+        )
+        return key
+
+    def signal(
+        self,
+        epoch: int,
+        signal: Signal,
+        observed_at: datetime,
+        *,
+        source: str,
+        producer: str,
+        received_at: datetime | None = None,
+    ) -> UUID:
+        """One HA binding or opted-in sound classifier. No free-form payloads."""
+        if type(epoch) is not int or not 1 <= epoch < 2**63:
+            raise ValueError("invalid epoch")
+        identifier(source)
+        revision_label(producer)
+        if signal.kind == "sound":
+            if (
+                signal.label not in SOUNDS
+                or signal.label not in self.sounds
+                or signal.score is None
+            ):
+                raise ValueError("sound unavailable")
+        elif signal.kind != "ha" or signal.label not in HA_CLASSES:
+            raise ValueError("unsupported signal")
+        if signal.score is not None:
+            TypeAdapter(Unit).validate_python(signal.score, strict=True)
+        key = signal.source_event_id
+        if key is not None:
+            revision_label(key)
+        received_at = received_at or self.clock()
+        if (
+            received_at.tzinfo is None
+            or received_at > self.clock()
+            or observed_at.tzinfo is None
+            or observed_at > received_at
+        ):
+            raise ValueError("invalid arrival")
+        source = f"{signal.kind}/{source}"
+        with self._write() as cur:
+            # A stable upstream key survives restarts. Without one, compare
+            # source times within a small window, never collapse two classes.
+            window = timedelta(milliseconds=self.policy.fallback_ms)
+            match = cur.execute(
+                """SELECT m.visit_id FROM camera_observations o
+                   JOIN camera_visit_members m ON m.id=o.member_id
+                   WHERE o.camera=%s AND o.source=%s AND
+                     (o.source_event_id=%s OR
+                      (%s::text IS NULL AND o.source_event_id IS NULL AND o.epoch=%s
+                       AND o.label=%s AND o.observed_at BETWEEN %s AND %s))
+                   LIMIT 1""",
+                (
+                    self.camera,
+                    source,
+                    key,
+                    key,
+                    epoch,
+                    signal.label,
+                    observed_at - window,
+                    observed_at + window,
+                ),
+            ).fetchone()
+            if match:
+                return match["visit_id"]
+            visit, change = self._admit(cur, epoch, observed_at, 1)
+            member = self._member(cur, visit)
+            cur.execute(
+                """INSERT INTO camera_observations
+                   (id,member_id,camera,epoch,source,source_event_id,observed_at,received_at,
+                    kind,label,score,producer,validity)
+                   VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
+                (
+                    self.next_id(),
+                    member,
+                    self.camera,
+                    epoch,
+                    source,
+                    key,
+                    observed_at,
+                    received_at,
+                    signal.kind,
+                    signal.label,
+                    signal.score,
+                    Jsonb({"revision": producer}),
+                    "late" if change == "amended" else "current",
+                ),
+            )
+            return self._emit(cur, visit, change)
+
+    def move(
+        self,
+        member_id: UUID,
+        *,
+        source: UUID,
+        expected: int,
+        target: UUID | None = None,
+        target_revision: int | None = None,
+    ) -> UUID:
+        """Split into a new visit, or regroup into an existing closed visit."""
+        with self._write() as cur:
+
+            def closed(key, revision):
+                row = cur.execute(
+                    "SELECT * FROM camera_visits WHERE id=%s AND camera=%s",
+                    (key, self.camera),
+                ).fetchone()
+                if not row or row["state"] != "closed" or row["revision"] != revision:
+                    raise RevisionConflict("expected a current closed visit")
+                return row
+
+            old = closed(source, expected)
+            member = cur.execute(
+                "SELECT * FROM camera_visit_members WHERE id=%s AND visit_id=%s",
+                (member_id, source),
+            ).fetchone()
+            if not member or target == source:
+                raise ValueError("invalid visit member")
+            if target is None:
+                new = self._new(cur, old["epoch"], old["started_at"], reason="split")
+                cur.execute(
+                    "UPDATE camera_visits SET run_id=%s,config_revision=%s WHERE id=%s",
+                    (old["run_id"], old["config_revision"], new["id"]),
+                )
+            else:
+                new = closed(target, target_revision)
+                if any(
+                    old[k] != new[k] for k in ("run_id", "epoch", "config_revision")
+                ) or (
+                    member["track_id"]
+                    and cur.execute(
+                        "SELECT 1 FROM camera_visit_members WHERE visit_id=%s AND track_id=%s",
+                        (target, member["track_id"]),
+                    ).fetchone()
+                ):
+                    raise ValueError("incompatible visits")
+            cur.execute(
+                "UPDATE camera_visit_members SET visit_id=%s WHERE id=%s",
+                (new["id"], member_id),
+            )
+            cur.execute(
+                """INSERT INTO camera_visit_moves (member_id,from_id,to_id,moved_at)
+                   VALUES (%s,%s,%s,%s)""",
+                (member_id, source, new["id"], self.clock()),
+            )
+            for visit in (old, new):
+                times = cur.execute(
+                    """SELECT min(observed_at) AS first,max(observed_at) AS last,
+                              count(*) AS size, count(*) FILTER (WHERE kind<>'gap') AS facts
+                       FROM camera_observations o JOIN camera_visit_members m ON m.id=o.member_id
+                       WHERE m.visit_id=%s""",
+                    (visit["id"],),
+                ).fetchone()
+                if not times["size"] and target:
+                    visit["end_reason"] = "merged"
+                elif (
+                    not times["facts"]
+                    or times["size"] > MAX_OBSERVATIONS
+                    or times["last"] - times["first"]
+                    > timedelta(seconds=self.policy.maximum_s)
+                ):
+                    raise ValueError("invalid group size or interval")
+                else:
+                    visit.update(started_at=times["first"], last_at=times["last"])
+                    if visit["end_reason"] == "merged":
+                        visit["end_reason"] = "split"
+                self._emit(cur, visit, "merged" if target else "split")
+            return new["id"]

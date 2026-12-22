@@ -3,7 +3,7 @@
 The package supports local logic replay, versioned settings, supervised
 video ingest, masked frame recovery, opt-in event storage, CPU and
 [USB Coral detection](#usb-coral-worker), [tracking](#object-tracking),
-[face selection](#face-selection) and a private FastAPI shell.
+[face selection](#face-selection) and [private visit history](#visit-history-v1).
 The existing camera path stays in service.
 See the [design](../../docs/services/camera/design.md)
 and [verification plan](../../docs/services/camera/verification.md).
@@ -81,8 +81,8 @@ and combines two masks. The second inherits a 12 s post-roll.
 
 For a rehearsal, set `HAVEN_CAMERA_SETTINGS_DSN` privately to a disposable
 PostgreSQL 15 database with an empty schema. Run `init` there to install
-the [settings](haven_camera/settings.sql) and [evidence](haven_camera/evidence.sql)
-tables. It is safe to repeat.
+the [settings](haven_camera/settings.sql), [evidence](haven_camera/evidence.sql)
+and [visit](haven_camera/visits.sql) tables. It is safe to repeat.
 Read `status` before editing. The following sequence assumes a fresh
 database and a verified synthetic baseline.
 
@@ -662,6 +662,85 @@ python -m unittest discover -s services/camera/tests -p test_faces.py -v
 services/face-recognition/test.sh -k track_matcher
 ```
 
+## Visit history v1
+
+CAM-05e adds PostgreSQL history, private reads and an outbox. The package
+starts no listener, capture, scheduler or MQTT client. Use synthetic
+settings and a disposable database as in [Publish and restore](#publish-and-restore).
+Run synchronous database work outside the capture loop. Dedicate an idle
+psycopg connection with `autocommit=True` to each worker or request.
+
+1. Create one [VisitStore](haven_camera/visits.py) per enabled camera with
+   the published settings revision. Call `recover()` once per supervisor
+   start before accepting work. It fences the previous writer, ends
+   uncertain tracks and closes any open visit as history. On a settings
+   change stop the old workers and repeat with the new revision.
+2. Pass `signal(epoch, signal, observed_at, source=..., producer=...)`
+   a [Signal](haven_camera/domain.py), a stable binding ID and its revision.
+   Keep opaque source event IDs unchanged. They deduplicate within kind,
+   binding and camera across restarts. Without an ID the default window
+   is ±250 ms for the same class and epoch. Use aware timestamps and
+   supply `received_at` when queueing. A sound needs an enabled class
+   and a score. A knock can stand alone without a person or face.
+3. With the detection extra, bind a [TrackRecorder](haven_camera/visit_tracks.py)
+   to the recovered store and optional face calibration. Call `observe(update)`
+   for **every** tracker update in order and `end(track)` for explicit
+   exits and stop. A reliable match opens activity. Record transitions,
+   producer changes, gaps and roughly one sighting per second per track.
+   Drop the remaining boxes after the bounded face selection window.
+4. Forward selector changes to `face(decision, model_revision=..., gallery_revision=...)`.
+   Keep observations under their own member ID. A face belongs to a
+   track UUID and uninterrupted segment, with the exact substream sighting,
+   main timestamp and absolute crop. Read decisions in source order within
+   that key. Missing, uncertain and no-face outcomes stay distinct from
+   unmatched. No decision opens a review, trains a gallery or grants access.
+   For a separately permitted still, verify the selected main picture
+   again and pass its exact crop, track UUID and the returned detail row's
+   `decision_id` as owner to the [evidence store](#worker-contract-and-recovery).
+   Detail projects only available matching IDs. Recheck availability on read.
+5. Schedule `tick()` even when the camera is silent. Default `VisitPolicy`
+   settles at 2 s and closes at 8 s since last evidence. New evidence
+   resumes the same visit during settling. Epoch changes break continuity.
+   Split at 300 s or 512 observations and link continuing activity with
+   `previous_id`. Reorder signals within 2 s. Older signals amend an
+   unambiguous interval or get a separate closed entry. Expired tracker
+   samples are rejected.
+6. To separate a member of a closed visit call
+   `move(member_id, source=visit_id, expected=revision)`. To regroup it,
+   also supply `target` and `target_revision`. Both sides must belong to
+   the same camera run, epoch and settings revision. Each edit revises
+   both visits and records the move. The member keeps its observations
+   and decisions. An emptied source remains available by ID for history.
+
+### Revision transport
+
+Each write commits the visit revision and outgoing event together. A
+transactional counter orders changes across cameras. Use [VisitFeed](haven_camera/visit_feed.py)
+on a separate connection. `publish_one(publish)` claims one current event,
+commits, then sends the [notice](../../docs/services/camera/design.md#transport-and-recovery)
+on `haven/camera/visit` at QoS 1 without retention. For isolated tests
+use `mqtt_publisher(client)` with a connected Paho 2.1.0 client and a
+separate network loop. It waits up to two seconds for acknowledgement.
+A failure leaves a five-second claim. Retry with the same event ID until
+superseded or expired (default 30 s from last evidence). Restarts, resets,
+late amendments and grouping edits are history only.
+
+Use `resolve(payload)` to compare an incoming notice to the authoritative
+current revision, settings and expiry. Deduplicate by event ID at each
+consumer. Use the [private reads](../../docs/api-reference.md#private-camera-visits)
+for history and cursor recovery. Catch-up includes superseded revisions.
+Never treat catch-up as a queue of alerts. The default app has no routes.
+CAM-05f owns service credentials, opt-in startup and shadow wiring.
+
+Run the [visit tests](tests/test_visits.py) with `HAVEN_CAMERA_TEST_DSN`
+and the `api,test,detection,video` extras. For the optional broker test
+install the `mqtt` extra and point `HAVEN_CAMERA_TEST_MQTT_SOCKET` at a
+disposable Mosquitto Unix listener isolated from all household services.
+
+```sh
+python -m unittest discover -s tests -p test_visits.py -v
+```
+
 ## Scenario v1
 
 Use only synthetic data. Supply one UTF-8 JSON file up to 1 MiB. Duplicate
@@ -693,7 +772,7 @@ An empty frame or reset produces no observation.
 
 The harness groups observations by camera and epoch to exercise visit
 IDs and revisions. Epochs and revisions start at 1. Tracking has its own
-replay. Visit boundaries, persistence and notifications come later. The
+replay. The [persistent visit tests](#visit-history-v1) run separately. The
 `resources` section counts work and simulated elapsed time. Device and
 host benchmarks require separate trials.
 
@@ -712,8 +791,8 @@ vehicle and delayed motion at 500 ms. Compare `observed_at` with
   fixture adapter and comparison. For a new adapter, follow
   `FixtureAdapter`, declare its manifest and add [tests](tests/test_replay.py).
   Keep backend selection explicit in code.
-- [api.py](haven_camera/api.py) creates an app without routes, docs or
-  worker startup. Compose, authentication and health wiring belong to CAM-05f.
+- [api.py](haven_camera/api.py) mounts visit reads only with an injected
+  service authorization dependency. It starts no workers and exposes no docs.
   To include the in-process app test, install `.[api,test]` in an isolated
   environment and run `python -m unittest discover -s tests`.
 - [settings.py](haven_camera/settings.py) owns the schema, resolution
@@ -723,6 +802,7 @@ vehicle and delayed motion at 500 ms. Compare `observed_at` with
 
 | Package | Adapter interface | Scenario and report | Settings | Models and live contracts |
 |---|---|---|---|---|
+| 0.10.0 | Face matcher v1, tracker v1, region detector v1, USB worker `haven-ssd/1` | JSON v1, panorama v1, tracking fixture v1 | YAML v1 unchanged | Visit reads and MQTT notices v1, opt-in fixtures only |
 | 0.9.0 | Face matcher v1, tracker v1, region detector v1, USB worker `haven-ssd/1` | JSON v1, panorama v1, tracking fixture v1 | YAML v1 unchanged | Private masked crops and read-only face decisions |
 | 0.8.0 | Tracker v1, region detector v1, USB worker `haven-ssd/1` | JSON v1, panorama v1, tracking fixture v1 | YAML v1 unchanged | Local box association only |
 | 0.7.0 | Region detector v1, USB worker `haven-ssd/1` | JSON v1, panorama v1 | YAML v1, optional `coral_usb` | Compiled SSD MobileNet V1, ONNX fallback |

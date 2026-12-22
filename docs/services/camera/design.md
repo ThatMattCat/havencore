@@ -291,8 +291,12 @@ by cursor over the private API. On restart terminate uncertain tracks,
 recover unfinished jobs and reconcile pending deliveries without replaying
 stale alerts.
 
-Propose `haven/camera/visit` for lightweight revision notices. Register a
-camera domain in the [normalizer](../../../services/agent/selene_agent/autonomy/sensor_events.py).
+CAM-05e implements [local visit history](../../../services/camera/README.md#visit-history-v1)
+and [private reads](../../api-reference.md#private-camera-visits) with
+fixture settings. The outbox sends lightweight `haven/camera/visit`
+notices to an injected publisher. Cross-camera links, service startup and
+registration with the agent [normalizer](../../../services/agent/selene_agent/autonomy/sensor_events.py)
+remain separate work.
 An example notice with synthetic identifiers follows.
 
 ```json

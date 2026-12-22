@@ -67,7 +67,7 @@ class SettingsStore:
 
     def initialize(self) -> None:
         with self.db.transaction():
-            for name in ("settings.sql", "evidence.sql"):
+            for name in ("settings.sql", "evidence.sql", "visits.sql"):
                 self.db.execute(
                     files("haven_camera").joinpath(name).read_text(encoding="utf-8")
                 )

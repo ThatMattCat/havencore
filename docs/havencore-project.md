@@ -25,8 +25,9 @@ CAM-05a adds motion filtering and CPU object detection.
 CAM-05b adds a shared USB Coral worker with reduced-rate CPU fallback.
 CAM-05c tracks people and moving objects with separate face evidence keys.
 CAM-05d selects aligned views and reuses face decisions within reliable segments.
+CAM-05e persists camera-local visits and publishes private revision notices.
 Verified locally, awaiting rollout. Next in the [camera queue](#camera-work),
-CAM-05e persists visits and publishes revision notices.
+CAM-05f integrates the new service in shadow mode.
 HC-01 through HC-38 remain complete and deployed.
 For each `next` or `fresh next`, follow [Next steps](#next-steps)
 and the [handoff instructions](#working-across-checkouts).
@@ -1090,12 +1091,18 @@ household media, real notifications and deployment remain separate.
     covered late clear views, separate seam and visitor crops, stale
     work, segment breaks and GPU backpressure. Private matcher only.
     No deployment, live recognition, hardware or notifications.
-- [ ] **CAM-05e — Persist visits and publish revision notices.**
+- [x] **CAM-05e — Persist visits and publish revision notices.**
   Server. Add observations, links, visit state, outbox, private reads and
   recovery. Test duplicate triggers, sound-only visits and reversible grouping.
   - Keep [face decisions](../services/camera/README.md#face-selection)
     scoped to the full `identity_key` and selected timestamps. A missing
     decision or unusable face must never become an unmatched visitor.
+  - Verified in havencore, 2026-12-22. All 145 camera tests passed from
+    wheel 0.10.0 with disposable PostgreSQL and isolated Mosquitto.
+    [Visit checks](services/camera/verification.md#visit-persistence-and-notices)
+    covered competing triggers, sound alone, reversible membership, exact
+    face evidence, rollback, restart and notice retries. No deployment,
+    live access or real notification.
 - [ ] **CAM-05f — Integrate the new service in shadow mode.**
   Server. Add opt-in Compose wiring, private service authentication, health,
   a legacy adapter and one producer per camera. Rehearse isolated comparisons
@@ -1103,6 +1110,10 @@ household media, real notifications and deployment remain separate.
   - Check [fallback timing](services/camera/verification.md#usb-coral-results).
     Start with a 400 ms budget for synchronized tiled scans within the
     sample freshness limit. Expose the pool's active backend and reason.
+  - Bind [private reads](api-reference.md#private-camera-visits) through
+    `create_app(authorized_feed=...)`. Only the supervisor should
+    [recover writers and schedule ticks](../services/camera/README.md#visit-history-v1).
+    Keep shadow state and broker traffic isolated from legacy side effects.
 
 #### Understand events
 

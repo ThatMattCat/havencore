@@ -1,0 +1,314 @@
+"""Reduce ordered tracker updates to visit transitions and selected sightings."""
+
+from dataclasses import asdict
+from datetime import timedelta
+from uuid import UUID
+
+from psycopg.types.json import Jsonb
+
+from .detection import StaleFrame
+from .face_views import Calibration, Head, Reply
+from .faces import Decision, aligned
+from .tracking import HISTORY, IdentityKey, Sighting, Track, Update, check_order
+from .video import Timestamp
+from .visits import MAX_OBSERVATIONS, VisitStore, revision_label
+
+
+def timing(stamp: Timestamp):
+    return {
+        "epoch": stamp.epoch,
+        "sequence": stamp.sequence,
+        "observed_ms": stamp.observed_ms,
+        "observed_at": stamp.observed_at.isoformat(),
+        "received_at": stamp.received_at.isoformat(),
+        "uncertainty_ms": stamp.uncertainty_ms,
+    }
+
+
+class TrackRecorder:
+    """Bind one recorder to a recovered writer and a single tracker session."""
+
+    def __init__(self, store: VisitStore, calibration: Calibration | None = None):
+        if not store.run_id or (calibration and calibration.camera != store.camera):
+            raise ValueError("expected a recovered writer and matching camera")
+        self.store = store
+        self.calibration = calibration
+        self._run = store.run_id
+        self._coverage = None
+        self._last: Timestamp | None = None
+        self._visit: UUID | None = None
+        self._saved: dict[UUID, tuple[Sighting, int | None]] = {}
+        self._eligible: dict[IdentityKey, tuple[Sighting, ...]] = {}
+
+    def _sighting(self, cur, member, track_id, sighting, segment):
+        stamp, box = sighting.source, sighting.detection
+        event = f"{track_id}/{stamp.sequence}"
+        return cur.execute(
+            """INSERT INTO camera_observations
+               (id,member_id,camera,epoch,source,source_event_id,observed_at,received_at,
+                kind,label,score,producer,validity,box,overlap,sequence,segment,timing)
+               VALUES (%s,%s,%s,%s,'tracker',%s,%s,%s,'object',%s,%s,%s,'current',%s,%s,%s,%s,%s)
+               RETURNING id""",
+            (
+                self.store.next_id(),
+                member,
+                self.store.camera,
+                stamp.epoch,
+                event,
+                stamp.observed_at,
+                stamp.received_at,
+                box.label,
+                box.score,
+                Jsonb(asdict(sighting.producer)),
+                list(box.box),
+                sighting.overlap,
+                stamp.sequence,
+                segment,
+                Jsonb(timing(stamp)),
+            ),
+        ).fetchone()["id"]
+
+    @staticmethod
+    def _transition(cur, visit_id, track):
+        return cur.execute(
+            """UPDATE camera_visit_members SET state=%s, end_reason=%s
+               WHERE visit_id=%s AND track_id=%s AND state<>%s AND state<>'ended'""",
+            (track.state, track.end_reason, visit_id, track.track_id, track.state),
+        ).rowcount
+
+    def end(self, track: Track):
+        """Forward explicit tracker exits and the final stop drain."""
+        if track.state != "ended" or self._run != self.store.run_id:
+            raise StaleFrame
+        with self.store._write() as cur:
+            visit = self.store._live(cur)
+            if visit and self._transition(cur, visit["id"], track):
+                self.store._emit(cur, visit, "updated")
+        self._saved.pop(track.track_id, None)
+        self._eligible = {
+            k: v for k, v in self._eligible.items() if k[0] != track.track_id
+        }
+
+    def observe(self, update: Update) -> UUID | None:
+        """Submit every update in order, including quiet, missing and reset frames."""
+        store, stamp = self.store, update.source
+        if stamp.stream != (store.camera, "sub") or self._run != store.run_id:
+            raise StaleFrame
+        if stamp.epoch < 1:
+            raise StaleFrame
+        if stamp == self._last:
+            return self._visit
+        check_order(stamp, self._last)
+        matched = []
+        for a in update.associations:
+            if a.reason != "match" or not a.track:
+                continue
+            track = a.track
+            if (
+                track.state != "active"
+                or track.last.source != stamp
+                or track.last.detection != a.detection
+                or (
+                    a.identity_key
+                    and (
+                        track.segment is None
+                        or a.identity_key != (track.track_id, track.segment)
+                        or a.detection.label != "person"
+                    )
+                )
+            ):
+                raise StaleFrame
+            matched.append(a)
+        with store._write() as cur:
+            if not store._epoch(cur, stamp.epoch):
+                raise StaleFrame
+            now = store.clock()
+            if stamp.observed_at > now or now - stamp.observed_at > timedelta(
+                seconds=store.policy.reorder_s
+            ):
+                raise StaleFrame
+            visit = store._advance(cur, now)
+            saved = self._saved.copy() if visit and self._visit == visit["id"] else {}
+            # A heartbeat renews presence without archiving the full box stream.
+            keep = []
+            for a in matched:
+                row = saved.get(a.track.track_id)
+                segment = a.identity_key[1] if a.identity_key else None
+                if (
+                    not row
+                    or row[1] != segment
+                    or row[0].producer != a.track.last.producer
+                    or stamp.observed_ms - row[0].source.observed_ms >= 1000
+                ):
+                    keep.append(a)
+            change = "updated"
+            if keep:
+                visit, change = store._activity(
+                    cur, visit, stamp.epoch, stamp.observed_at, len(keep)
+                )
+                if change == "opened":
+                    saved = {}
+                    keep = matched
+            if visit:
+                self._record(cur, visit, update, saved, keep, change)
+
+        # Publish new in-memory state only after SQL commits. Never pool two
+        # segments or carry a pending decision into a continuation visit.
+        current = visit["id"] if visit else None
+        if current != self._visit:
+            self._eligible.clear()
+        if update.coverage != "quiet":
+            self._eligible = {
+                a.identity_key: (
+                    *self._eligible.get(a.identity_key, ())[1 - HISTORY :],
+                    a.track.last,
+                )
+                for a in matched
+                if a.identity_key and current
+            }
+        else:
+            live = {(t.track_id, t.segment) for t in update.tracks}
+            self._eligible = {k: v for k, v in self._eligible.items() if k in live}
+        self._last, self._coverage, self._visit, self._saved = (
+            stamp,
+            update.coverage,
+            current,
+            saved,
+        )
+        return current
+
+    def _record(self, cur, visit, update, saved, keep, change):
+        changed = False
+        for track in (*update.ended, *update.tracks):
+            interrupted = track.state != "active" or track.segment is None
+            if track.end_reason or (interrupted and track.track_id in saved):
+                changed |= bool(self._transition(cur, visit["id"], track))
+                saved.pop(track.track_id, None)
+        for a in keep:
+            track = a.track
+            member = cur.execute(
+                """INSERT INTO camera_visit_members AS m (id,visit_id,track_id,state)
+                   VALUES (%s,%s,%s,'active')
+                   ON CONFLICT (visit_id,track_id) DO UPDATE SET state='active'
+                   WHERE m.state<>'ended' RETURNING id""",
+                (self.store.next_id(), visit["id"], track.track_id),
+            ).fetchone()
+            if not member:
+                raise StaleFrame
+            segment = a.identity_key[1] if a.identity_key else None
+            self._sighting(cur, member["id"], track.track_id, track.last, segment)
+            saved[track.track_id] = (track.last, segment)
+        if (
+            update.coverage == "gap"
+            and self._coverage != "gap"
+            and self.store._size(cur, visit["id"]) < MAX_OBSERVATIONS
+        ):
+            stamp = update.source
+            cur.execute(
+                """INSERT INTO camera_observations
+                   (id,member_id,camera,epoch,source,observed_at,received_at,
+                    kind,label,producer,validity,sequence,timing)
+                   VALUES (%s,%s,%s,%s,'tracker',%s,%s,'gap','coverage',%s,'gap',%s,%s)""",
+                (
+                    self.store.next_id(),
+                    self.store._member(cur, visit),
+                    self.store.camera,
+                    stamp.epoch,
+                    stamp.observed_at,
+                    stamp.received_at,
+                    Jsonb({"revision": "tracker/v1"}),
+                    stamp.sequence,
+                    Jsonb(timing(stamp)),
+                ),
+            )
+            changed = True
+        if keep or changed:
+            self.store._emit(cur, visit, change)
+
+    def face(
+        self, decision: Decision, *, model_revision: str, gallery_revision: str
+    ) -> bool:
+        """Append a selector change to its exact source sighting. Refuse stale work."""
+        store = self.store
+        revision_label(model_revision)
+        revision_label(gallery_revision)
+        view = next(
+            (
+                s
+                for s in self._eligible.get(decision.key, ())
+                if s.source == decision.sub
+            ),
+            None,
+        )
+        if (
+            not view
+            or not self.calibration
+            or store.run_id != self._run
+            or not aligned(decision.sub, decision.main)
+        ):
+            raise StaleFrame
+        # Recheck the selector's crop-local and absolute coordinates together.
+        region, owner = self.calibration.region(view.detection)
+        x, y, u, v = region
+        reply = Reply.model_validate(decision.result.model_dump())
+        reply.validate_selected(Head(u - x, v - y, owner, b""))
+        crop = None
+        if reply.box:
+            a, b, c, d = reply.box
+            crop = (x + a, y + b, x + c, y + d)
+        if decision.crop != crop:
+            raise ValueError("mismatched face region")
+        track_id, segment = decision.key
+        with store._write() as cur:
+            visit = store._live(cur)
+            if (
+                not visit
+                or visit["id"] != self._visit
+                or store.clock() - decision.sub.observed_at
+                > timedelta(seconds=store.policy.reorder_s)
+            ):
+                raise StaleFrame
+            member = cur.execute(
+                """SELECT id FROM camera_visit_members WHERE visit_id=%s AND track_id=%s
+                   AND state='active'""",
+                (self._visit, track_id),
+            ).fetchone()
+            if not member:
+                raise StaleFrame
+            row = cur.execute(
+                """SELECT o.id,f.id AS decision_id FROM camera_observations o
+                   LEFT JOIN camera_visit_faces f ON f.observation_id=o.id
+                   WHERE o.member_id=%s AND o.sequence=%s AND o.segment=%s AND o.timing=%s""",
+                (
+                    member["id"],
+                    decision.sub.sequence,
+                    segment,
+                    Jsonb(timing(decision.sub)),
+                ),
+            ).fetchone()
+            if row and row["decision_id"]:
+                return False
+            if not row and store._size(cur, self._visit) >= MAX_OBSERVATIONS:
+                return False
+            key = (
+                row["id"]
+                if row
+                else self._sighting(cur, member["id"], track_id, view, segment)
+            )
+            cur.execute(
+                """INSERT INTO camera_visit_faces
+                   (id,observation_id,model_revision,gallery_revision,main_timing,crop,result)
+                   VALUES (%s,%s,%s,%s,%s,%s,%s)""",
+                (
+                    store.next_id(),
+                    key,
+                    model_revision,
+                    gallery_revision,
+                    Jsonb(timing(decision.main)),
+                    list(crop) if crop else None,
+                    Jsonb(reply.model_dump(mode="json", exclude_none=True)),
+                ),
+            )
+            visit["last_at"] = max(visit["last_at"], decision.sub.observed_at)
+            store._emit(cur, visit, "updated")
+            return True
