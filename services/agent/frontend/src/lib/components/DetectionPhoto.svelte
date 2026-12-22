@@ -48,13 +48,19 @@
 		display: grid;
 		place-items: center;
 		color: var(--muted);
-		font-size: 13px;
+		font-size: 0.8125rem;
 		text-align: center;
 		padding: 8px;
 	}
 	@media(max-width: 630px) {
 		.thumb { width: 28%; }
 		.large { width: min(100%, 260px); }
-		.missing { font-size: 11px; overflow-wrap: anywhere; padding: 4px; }
+		.missing {
+			width: min(100%, 10rem);
+			aspect-ratio: auto;
+			font-size: 0.6875rem;
+			overflow-wrap: anywhere;
+			padding: 4px;
+		}
 	}
 </style>

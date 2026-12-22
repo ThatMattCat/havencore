@@ -19,7 +19,7 @@ export async function request(path, signal, edit, mediaType) {
 export const words = value => value.replaceAll('_', ' ');
 export const label = value => value === 'coverage' ? 'Coverage gap' : words(value[0].toUpperCase() + value.slice(1));
 export const day = iso => new Date(iso).toLocaleDateString([], {dateStyle:'medium'});
-export const time = iso => new Date(iso).toLocaleTimeString([], {timeStyle:'medium'});
+export const time = iso => new Date(iso).toLocaleTimeString([], {timeStyle:'medium'}).replaceAll(' ', '\u00a0');
 export const span = ({started_at, last_at}) => {
 	const seconds = (Date.parse(last_at) - Date.parse(started_at)) / 1000;
 	if (!seconds) return 'Single instant';

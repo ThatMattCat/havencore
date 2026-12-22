@@ -1,6 +1,14 @@
 import type { FaceDetection, Person, ReviewAction, ReviewPreview, ReviewCommand, ReviewReceipt } from './api';
 import { needsReview } from './detections';
 
+export function clock(iso: string) {
+	return new Date(iso).toLocaleTimeString().replaceAll(' ', '\u00a0');
+}
+
+export function profileOption(person: Person) {
+	return {value: person.id, text: person.name + ' · ' + person.id.slice(0, 8)};
+}
+
 export function namedMatch(row: FaceDetection) {
 	return row.review_eligible === false && row.person_id && row.person_name?.trim() &&
 		row.review_state !== 'rejected' && (row.outcome === 'identified' ||

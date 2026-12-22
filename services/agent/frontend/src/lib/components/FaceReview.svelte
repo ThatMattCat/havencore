@@ -2,8 +2,9 @@
 	import { onMount, tick } from 'svelte';
 	import { X } from '$lib/icons';
 	import { listPeople, previewReview, submitReview } from '$lib/api';
-	import { matchesEvent, reviewCommand, verifiedReceipt } from '$lib/faceReview';
+	import { clock, profileOption, matchesEvent, reviewCommand, verifiedReceipt } from '$lib/faceReview';
 	import Modal from './Modal.svelte';
+	import WrappingSelect from './WrappingSelect.svelte';
 
 	let { event, onclose, onresult } = $props();
 	let preview = $state(null);
@@ -100,7 +101,7 @@
 			<h2 bind:this={title} tabindex="-1">{action ? labels[action] : 'Review face'}</h2>
 			<button class="close" aria-label="Close" onclick={close} disabled={saving}><X size={20}/></button>
 		</header>
-		<p>{event.camera} · {new Date(event.captured_at).toLocaleString()}</p>
+		<p>{event.camera} · {new Date(event.captured_at).toLocaleDateString()} · {clock(event.captured_at)}</p>
 		{#if error}
 			<p role="alert">{error}</p>
 		{:else if !preview}
@@ -150,15 +151,10 @@
 					{:else if !people}
 						<p role="status">Loading profiles…</p>
 					{:else}
-						<label>{preview.person_id ? 'Correct name' : 'Label this face'}
-							<select bind:value={selected}>
-								<option value="">Choose a profile…</option>
-								<option value="new">New profile</option>
-								{#each people.filter(p => p.id !== preview.person_id) as p (p.id)}
-									<option value={p.id}>{p.name} · {p.id.slice(0, 8)}</option>
-								{/each}
-							</select>
-						</label>
+						<WrappingSelect label={preview.person_id ? 'Correct name' : 'Label this face'} value={selected}
+							options={[{value:'', text:'Choose a profile…'}, {value:'new', text:'New profile'},
+								...people.filter(p => p.id !== preview.person_id).map(profileOption)]}
+							onchange={id => selected = id} />
 						{#if selected === 'new'}
 							<input aria-label="New person name" placeholder="New person name" maxlength="200" autocomplete="off" bind:value={name} />
 							{#if duplicate}<p role="alert">This name already has a profile. Choose it from the list.</p>{/if}
@@ -185,33 +181,34 @@
 
 <style>
 	.review {
-		display: flex; flex-direction: column; gap: 12px; width: min(440px, 93vw);
+		display: flex; flex-direction: column; gap: 12px; width: min(27.5rem, 93vw); max-width:100%;
 		background: var(--panel); border: 1px solid var(--strong-edge); border-radius: var(--radius);
-		padding: clamp(14px, 4vw, 22px); font-size: 15px; overflow-wrap: anywhere;
+		padding: clamp(14px, 4vw, 22px); font-size: 0.9375rem; overflow-wrap: anywhere;
 	}
 	header, .buttons, .subject { display: flex; align-items: center; gap: 12px; }
 	header { justify-content: space-between; margin: -6px -6px -10px 0; }
-	h2 { font-size: 21px; letter-spacing: -.025em; }
+	h2 { font-size: 1.3125rem; letter-spacing: -.025em; }
 	h2:focus { outline: none; }
 	p, small { color: var(--secondary); line-height: 1.45; }
-	header + p, .subject p { font-size: 13px; }
+	header + p, .subject p { font-size: 0.8125rem; }
 	.subject { padding: 12px; background: var(--surface); border-radius: 12px; }
-	.subject div { min-width: 0; }
-	.subject span { color: var(--accent); font-size: 13px; }
-	strong { display: block; font-size: 18px; }
+	.buttons, .subject { flex-wrap: wrap; }
+	.subject div { flex: 1 1 8rem; min-width: 0; }
+	.subject span { color: var(--accent); font-size: 0.8125rem; }
+	strong { display: block; font-size: 1.125rem; }
 	img { width: min(118px, 30vw); aspect-ratio: 1; object-fit: contain; border-radius: 8px; background: var(--canvas); }
-	label { display: grid; gap: 6px; font-weight: 600; }
-	select, input, button {
+	input, button {
 		width: 100%; min-height: 44px; background: var(--canvas); border: 1px solid var(--strong-edge);
 		padding: 8px 12px; border-radius: 9px; font-weight: 500;
 	}
 	button { background: var(--surface); font-weight: 600; }
-	button.close { background: transparent; border: 0; width: 44px; display: grid; place-items: center; }
+	button.close { flex:none; background: transparent; border: 0; width: 44px; display: grid; place-items: center; }
 	button:enabled:hover { background: var(--hover); }
 	button:disabled { opacity: .5; }
 	button.primary { background: var(--primary); border: none; color: white; }
 	button.primary:enabled:hover { background: #755fea; }
-	.buttons button:first-child { width: auto; flex: none; white-space: nowrap; }
+	.buttons button { flex: 1 1 max-content; }
+	.buttons button:first-child { flex-grow: 0; white-space: nowrap; }
 	.learning { border-top: 1px solid var(--strong-edge); padding-top: 12px; }
 	.warning, [role="alert"] { color: var(--amber); }
 </style>

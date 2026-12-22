@@ -72,8 +72,8 @@ main .btn.primary:enabled:hover { filter: brightness(1.1); }
 }
 
 /* Shared section tabs for the three face review views. */
-.sub-nav { display: flex; gap: 3px; background: var(--panel); border-radius: 12px; padding: 4px; border: 1px solid var(--edge); }
-.sub-nav a { border-radius: 9px; padding: 10px clamp(8px, 1vw, 15px); font-size: 13px; font-weight: 540; color: var(--secondary); }
+.sub-nav { display: flex; flex-wrap: wrap; max-width: 100%; gap: 5px; background: var(--panel); border-radius: 12px; padding: 4px; border: 1px solid var(--edge); }
+.sub-nav a { border-radius: 9px; padding: 10px clamp(8px, 1vw, 15px); font-size: .8125rem; text-align: center; flex: 1 0 auto; font-weight: 540; color: var(--secondary); }
 .sub-nav a:hover { color: var(--heading); }
 .sub-nav a.active { background: var(--selected); color: var(--accent); }
 .page .header:has(.back) { flex-direction: column; gap: 8px; margin-bottom: 22px; }

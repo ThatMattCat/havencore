@@ -1,5 +1,7 @@
 <script>
 	import { onMount } from 'svelte';
+	import { profileOption } from '$lib/faceReview';
+	import WrappingSelect from '$lib/components/WrappingSelect.svelte';
 	import { Clapperboard } from '$lib/icons';
 	import { request, time } from './visits';
 
@@ -74,18 +76,15 @@
 	<p>No review · No face decision available in this visit.</p>
 {/if}
 {#if stills.length}
-	<label>Still image
-		<select value={current?.kind === 'clip' ? '' : selected} onchange={e => {
-			const item = stills.find(i => i.evidence_id === e.currentTarget.value);
+	<WrappingSelect label="Still image" value={current?.kind === 'clip' ? '' : selected}
+		options={[{value:'', text:'Choose a view'}, ...stills.map(item => ({value:item.evidence_id, text:caption(item)}))]}
+		onchange={id => {
+			const item = stills.find(i => i.evidence_id === id);
 			if (item) show(item); else clear();
-		}}>
-			<option value="">Choose a view</option>
-			{#each stills as item}<option value={item.evidence_id}>{caption(item)}</option>{/each}
-		</select>
-	</label>
+		}} />
 {/if}
 {#each clips as item}
-	<button class="control" aria-pressed={selected === item.evidence_id} onclick={() => show(item)}>
+	<button class="control clip" aria-pressed={selected === item.evidence_id} onclick={() => show(item)}>
 		<Clapperboard size={16}/> Load silent clip · {caption(item)}
 	</button>
 {:else}
@@ -115,14 +114,10 @@
 				<button class="control apply" onclick={() => reviewFace(current, null)}>Confirm dismissal</button>
 				<button class="control" onclick={() => dismissing = false}>Cancel</button>
 			{:else}
-				<label>{face.person_id ? 'Correct name' : 'Identify person'}
-					<select bind:value={target}>
-						<option value="">Choose a profile</option>
-						{#each people.filter(p => p.id !== face.person_id) as profile}
-							<option value={profile.id}>{profile.name} · {profile.id.slice(0,8)}</option>
-						{/each}
-					</select>
-				</label>
+				<WrappingSelect label={face.person_id ? 'Correct name' : 'Identify person'} value={target}
+					options={[{value:'', text:'Choose a profile'}, ...people.filter(p => p.id !== face.person_id)
+						.map(profileOption)]}
+					onchange={id => target = id} />
 				{#if person}<p>Selected profile · {person.name} · {person.id.slice(0,8)}</p>{/if}
 				<p>Only this sighting changes. No reference photo is added.</p>
 				<button class="control apply" disabled={!person} onclick={() => reviewFace(current, person)}>Save label</button>
@@ -136,10 +131,13 @@
 
 <style>
 	.review { border-block:1px solid var(--edge); padding-block:1rem; margin-block:.75rem; overflow-wrap:anywhere; }
-	.review label { margin-top:.6rem; }
+	.review :global(label) { margin-top:.6rem; }
 	h3 { font-size:1.04rem; margin-bottom:.6rem; }
 	p, figcaption { color:var(--secondary); font-size:.9rem; line-height:1.5; margin:.45rem 0; }
 	button { max-width:100%; margin:.6rem .25rem 0 0; }
+	@container (max-width:17rem) {
+		button.control.clip { flex-direction:column; padding-inline:12px; }
+	}
 	button[aria-pressed=true] { color:var(--accent); }
 	video, img { display:block; max-height:20rem; width:100%; margin-top:.8rem; object-fit:contain; background:var(--canvas); border-radius:10px; }
 </style>

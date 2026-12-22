@@ -163,7 +163,7 @@
 </dialog>
 
 <style>
-	.detail { display:grid; grid-template-columns:minmax(0,1fr) minmax(0, .93fr); gap:var(--gap); padding:clamp(.9rem,2vw,1.65rem); }
+	.detail { display:grid; grid-template-columns:minmax(0,1fr) minmax(0, .93fr); gap:var(--gap); padding:clamp(14px,2vw,1.65rem); }
 	aside { grid-column:2; grid-row:1; min-width:0; padding-left:var(--gap); border-left:1px solid var(--edge); }
 	h3, strong, .actions { display:flex; align-items:center; gap:.4rem; flex-wrap:wrap; }
 	h3 { font-size:1.04rem; margin:1.25rem 0 .45rem; }
@@ -180,12 +180,12 @@
 	li:last-child { border-color:transparent; padding-bottom:0; }
 	li::before { content:''; position:absolute; left:-.38rem; top:.26rem; width:.64rem; height:.64rem; border-radius:50%; background:var(--accent); box-shadow:0 0 0 4px var(--panel); }
 	.gap::before { background:var(--amber); }
-	.overview { padding:clamp(.9rem,2vw,1.65rem); padding-bottom:0; }
+	.overview { padding:clamp(14px,2vw,1.65rem); padding-bottom:0; }
 	.warning, .gap strong { color:var(--amber); }
 	dialog { width:min(92%,28rem); padding:1.4rem; }
 	dialog p { margin:.9rem 0; }
 	.actions { justify-content:flex-end; }
-	@media(max-width:960px) {
+	@container (max-width:50rem) {
 		.detail { display:flex; flex-direction:column; }
 		aside { border:0; border-bottom:1px solid var(--edge); padding:0 0 .8rem; }
 	}

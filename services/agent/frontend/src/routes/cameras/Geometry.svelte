@@ -286,18 +286,22 @@
 	.map:disabled { cursor: default; }
 	svg { display: block; width: 100%; }
 	text { font-weight: 700; font-size: 26px; }
-	li { display: grid; grid-template-columns: 44px 1fr 1fr auto; align-items: end; gap: .5rem; }
+	.vertices { container-type: inline-size; }
+	li { display: grid; grid-template-columns: minmax(44px,auto) 1fr 1fr auto; align-items: end; gap: .5rem; }
 	li button, li input:not([type=checkbox]) { padding: .45rem; }
 	li label { font-size: .9rem; }
+	li input[type=number] { font-size: 1rem; font-variant-numeric: tabular-nums; }
+	li button { white-space: nowrap; }
 	summary { color: var(--accent); cursor: pointer; padding: .7rem 0; }
 	@container (min-width: 48rem) {
 		.workspace { grid-template-columns: 1.3fr 1fr; }
 		.drawing { position: sticky; top: .5rem; }
 	}
 	@container (max-width: 23rem) {
-		li { grid-template-columns: 1fr 1fr; }
-		li button:first-child { grid-column: 1; grid-row: 2; }
-		li button:last-child { grid-column: 2; grid-row: 2; }
-		li { padding-bottom: .8rem; border-bottom: 1px solid var(--edge); }
+		li {
+			grid-template-columns: repeat(auto-fit, minmax(min(100%, 7rem), 1fr));
+			padding-bottom: .8rem; border-bottom: 1px solid var(--edge);
+		}
+		li button { grid-column: 1/-1; }
 	}
 </style>

@@ -14,6 +14,8 @@ after(async () => { await browser?.close(); });
 // Serve the production build directly to the browser, with no dev proxy or live backend.
 const origin = 'https://haven.test';
 
+const cameraLayouts = [[1366, 100], [1366, 200], [320, 100], [320, 200]];
+
 // Opt-in evidence from the same intercepted states as the interaction tests.
 // Root text scaling deliberately leaves fixed pixel sizes unchanged.
 async function cameraRender(page, name, anchor) {
@@ -23,7 +25,7 @@ async function cameraRender(page, name, anchor) {
 	const root = page.locator('html');
 	const original = await root.evaluate(el => el.style.fontSize);
 	try {
-		for (const [width, scale] of [[1366, 100], [320, 100], [320, 200]]) {
+		for (const [width, scale] of cameraLayouts) {
 			await page.setViewportSize({width, height: 844});
 			await root.evaluate((el, size) => el.style.fontSize = size, scale + '%');
 			const font = await anchor.evaluate(async el => {
@@ -35,6 +37,7 @@ async function cameraRender(page, name, anchor) {
 			const key = `${name}-${width}-${scale}`;
 			console.log(key, 'anchor font', font, 'main overflow (px)', overflow);
 			await page.screenshot({path: join(folder, key + '.png')});
+			assert.ok(overflow <= 1, key + ' horizontal overflow');
 		}
 	} finally {
 		await root.evaluate((el, size) => el.style.fontSize = size, original);
@@ -423,6 +426,7 @@ test('review waits for the photo, previews the exact crop and labels without add
 	assert.equal(await crop.getAttribute('src'), 'data:image/jpeg;base64,' + state.crop);
 	assert.equal(await button(page,'Add reference photo').count(), 0);
 	await page.getByRole('combobox').selectOption(robin.person_id);
+	await cameraRender(page, 'profile', page.getByLabel('Label this face'));
 	await button(page,'Review label').press('Enter');
 	await cameraRender(page, 'label', button(page, 'Save label'));
 	assert.equal(state.writes.length, 0);
@@ -852,6 +856,7 @@ test('visit reviews require a displayed crop, bind the action and reject stale r
 	}
 	await show();
 	await page.getByLabel('Correct name').selectOption(profile);
+	await cameraRender(page, 'visit-profile', page.getByLabel('Correct name'));
 	await cameraRender(page, 'visit-review', button('Save label'));
 	await button('Save label').press('Enter');
 	await page.getByText(/Label saved/).waitFor();
@@ -1061,7 +1066,11 @@ test('a changed group closes the preview and never repeats a write', async t => 
 	await page.goto(origin+'/people/unknowns');
 	await button(page,'Related appearances').click();
 	await page.getByRole('checkbox').last().check();
-	await page.getByLabel('Existing profile').selectOption(robin.person_id);
+	const profile = page.getByRole('combobox', {name:'Existing profile'});
+	await profile.press('End');
+	await readableFocus(profile, 15);
+	await cameraRender(page, 'related', profile);
+	assert.equal(await profile.inputValue(), robin.person_id);
 	await button(page,'Label selected').click();
 	await button(page,'Confirm changes').click();
 	await page.getByText(/Could not verify the group/).waitFor();
@@ -1117,7 +1126,7 @@ test('setup tests private RTSP roles independently of HA availability',async t=>
 
 test('setup previews inheritance, stream roles, sound and quotas before a named revision',async t=>{
 	const {page,state}=await setupPage(t,320);
-	await cameraRender(page, 'setup', page.getByText('Camera setup', {exact:true}));
+	await cameraRender(page, 'setup', page.getByRole('navigation', {name:'Camera controls'}));
 	await page.locator('summary').filter({hasText:'Home Assistant discovery'}).press('Enter');
 	await page.getByText(/camera.sample_main/).waitFor();
 	await page.getByRole('button',{name:'Test sub file'}).press('Enter');
@@ -1201,7 +1210,7 @@ test('keyboard geometry edits, walk comparison, undo and camera isolation',async
 	const y=page.getByRole('spinbutton',{name:'Vertex 1 Y'});
 	await vertex.press('ArrowRight');
 	await vertex.press('Shift+ArrowUp');
-	await cameraRender(page, 'zones', vertex);
+	await cameraRender(page, 'zones', vertex.locator('..'));
 	assert.equal(await x.inputValue(),'0.26');
 	assert.equal(await y.inputValue(),'0.199');
 	await press('Undo edit');
@@ -1849,3 +1858,115 @@ test('a displayed visit offer expires without a review write', async t => {
 	assert.equal(await page.getByRole('button',{name:'Dismiss face'}).count(),0);
 	assert.equal(state.writes.length,0);
 });
+
+// A page can fit while one control clips text or folds a word in half.
+// Check the focused control and the actual text runs, including the
+// wrapping value over a native select and the space for a number spinner.
+async function readableFocus(control, minFont) {
+	const violations = await control.evaluate(async (el, minFont) => {
+		await document.fonts.ready;
+		const box = el.matches('select') ? el.parentElement : el;
+		const rect = box.getBoundingClientRect();
+		const style = getComputedStyle(box);
+		const issues = [];
+		if (document.activeElement !== el) issues.push('focus on ' + document.activeElement.tagName);
+		if (style.outlineStyle === 'none') issues.push('missing focus outline');
+		if (!box.contains(document.elementFromPoint(rect.x + rect.width/2, rect.y + rect.height/2))) issues.push('obscured');
+		if (box.scrollWidth > box.clientWidth + 1 || box.scrollHeight > box.clientHeight + 1) issues.push('overflow');
+		if (parseFloat(style.fontSize) < minFont || parseFloat(getComputedStyle(el).fontSize) < minFont)
+			issues.push('small type');
+		if (el.matches('input')) {
+			const ctx = document.createElement('canvas').getContext('2d');
+			ctx.font = style.fontWeight + ' ' + style.fontSize + ' ' + style.fontFamily;
+			const room = el.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight) - 18;
+			if (ctx.measureText(el.value).width > room) issues.push('clipped ' + el.value);
+		} else {
+			const text = el.matches('select') ? box.querySelector('span') : box;
+			if (el.matches('select') && text.innerText !== el.selectedOptions[0].text) issues.push('wrong selection');
+			const walker = document.createTreeWalker(text, NodeFilter.SHOW_TEXT);
+			const range = document.createRange();
+			for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+				for (const match of node.data.matchAll(/[^ \t\r\n]+/g)) {
+					range.setStart(node, match.index);
+					range.setEnd(node, match.index + match[0].length);
+					const lines = range.getClientRects();
+					if (lines.length !== 1 || lines[0].left < rect.left - 1 || lines[0].right > rect.right + 1)
+						issues.push('split or clipped ' + match[0]);
+				}
+			}
+		}
+		return issues;
+	}, minFont);
+	assert.deepEqual(violations, [], control.toString() + ' ' + violations.join(', '));
+}
+
+for (const [width, scale] of cameraLayouts) {
+	test(`camera controls reflow and keep keyboard focus at ${width}px / ${scale}%`, async t => {
+		const font = px => px * scale / 100;
+		const resize = page => page.locator('html').evaluate((el, size) => el.style.fontSize = size, scale + '%');
+		const {page:setup} = await setupPage(t, width);
+		await resize(setup);
+		const nav = setup.getByRole('navigation', {name:'Camera controls'});
+		await button(nav, 'Setup & profiles').press('Shift+Tab');
+		for (const name of ['Locations', 'Setup & profiles', 'Health', 'Calibration']) {
+			await readableFocus(button(nav, name), font(14));
+			await setup.keyboard.press('Tab');
+		}
+		await button(setup, 'New zone').press('Enter');
+		const vertex = button(setup, 'Vertex 1');
+		await vertex.press('ArrowRight');
+		await vertex.press('Shift+ArrowUp');
+		await readableFocus(vertex, font(15));
+		for (const [axis, value] of [['X','0.26'], ['Y','0.199']]) {
+			await setup.keyboard.press('Tab');
+			const field = setup.getByLabel('Vertex 1 ' + axis);
+			assert.equal(await field.inputValue(), value);
+			await readableFocus(field, font(16));
+		}
+		await setup.keyboard.press('Tab');
+		await readableFocus(button(setup, 'Delete vertex 1'), font(15));
+
+		const {page:visits, first} = await activity(t, width);
+		await resize(visits);
+		await first.press('Enter');
+		await visits.getByAltText(/Thumbnail/).waitFor();
+		await readableFocus(first, font(16));
+		assert.equal(await first.locator('time').evaluate(el => el.getClientRects().length), 1);
+		await visits.keyboard.press('Tab');
+		const picker = visits.getByLabel('Still image');
+		await readableFocus(picker, font(15));
+		await visits.keyboard.press('ArrowDown');
+		await visits.getByAltText(/Crop/).waitFor();
+		await readableFocus(picker, font(15));
+		await visits.keyboard.press('Tab');
+		await readableFocus(visits.getByRole('button', {name:/Load silent clip/}), font(15));
+
+		const {page} = await dashboard(t, width);
+		const state = await reviews(page);
+		const name = 'Avery Long Synthetic Family Name';
+		await page.route('**/face/people', route => route.fulfill({json:[{id:robin.person_id, name}]}));
+		await page.goto(origin + '/people/unknowns');
+		await resize(page);
+		const open = button(page, 'Review face');
+		await open.focus();
+		await readableFocus(open, font(13));
+		await page.keyboard.press('Enter');
+		const profile = page.getByRole('combobox', {name:'Label this face'});
+		await profile.press('End');
+		await readableFocus(profile, font(15));
+		await page.keyboard.press('Tab');
+		await readableFocus(button(page, 'Review label'), font(15));
+		await page.keyboard.press('Enter');
+		const dialog = page.getByRole('dialog');
+		await dialog.getByText(name, {exact:true}).waitFor();
+		assert.ok(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth));
+		for (const name of ['Close','Back','Save label']) {
+			await page.keyboard.press('Tab');
+			await readableFocus(button(dialog, name), font(15));
+		}
+		await page.keyboard.press('Escape');
+		await dialog.waitFor({state:'hidden'});
+		await readableFocus(open, font(13));
+		assert.deepEqual(state.writes, []);
+	});
+}

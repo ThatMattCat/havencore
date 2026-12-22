@@ -43,7 +43,7 @@
 	function formatTime(iso) {
 		if (!iso) return '';
 		const d = new Date(iso);
-		return `${d.toLocaleDateString()} ${d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })}`;
+		return `${d.toLocaleDateString()} ${d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }).replaceAll(' ', '\u00a0')}`;
 	}
 
 	function shortCamera(entity) {
@@ -179,6 +179,7 @@
 
 <style>
 	.page {
+		overflow-wrap:anywhere;
 		max-width: 1100px;
 		margin: 0 auto;
 	}
@@ -190,13 +191,13 @@
 		margin-bottom: 20px;
 	}
 	.page-title {
-		font-size: 27px;
+		font-size: 1.6875rem;
 		font-weight: 600;
 		color: var(--heading);
 	}
 	.page-subtitle {
 		color: var(--muted);
-		font-size: 13px;
+		font-size: 0.8125rem;
 		margin-top: 2px;
 	}
 	.filter-row {
@@ -213,7 +214,7 @@
 		color: var(--text);
 		padding: 8px 10px;
 		border-radius: 6px;
-		font-size: 13px;
+		font-size: 0.8125rem;
 	}
 	.filter-row input {
 		flex: 1;
@@ -228,7 +229,7 @@
 		border: 0;
 		padding: 8px 14px;
 		border-radius: 6px;
-		font-size: 13px;
+		font-size: 0.8125rem;
 		cursor: pointer;
 	}
 	.error-banner {
@@ -238,11 +239,11 @@
 		padding: 10px 14px;
 		border-radius: 8px;
 		margin-bottom: 16px;
-		font-size: 13px;
+		font-size: 0.8125rem;
 	}
 	.muted {
 		color: var(--muted);
-		font-size: 13px;
+		font-size: 0.8125rem;
 	}
 	.list {
 		margin-top: 12px;
@@ -252,6 +253,7 @@
 	}
 	.row {
 		display: flex;
+		flex-wrap: wrap;
 		gap: 14px;
 		background: var(--panel);
 		border: 1px solid var(--edge);
@@ -259,7 +261,7 @@
 		padding: 10px;
 	}
 	.body {
-		flex: 1;
+		flex: 1 1 11rem;
 		display: flex;
 		flex-direction: column;
 		justify-content: center;
@@ -269,7 +271,7 @@
 		display: flex; flex-wrap: wrap;
 		gap: 10px;
 		align-items: center;
-		font-size: 13px;
+		font-size: 0.8125rem;
 		color: var(--secondary);
 	}
 	.line.top {
@@ -281,19 +283,19 @@
 	}
 	.summary {
 		color: var(--secondary);
-		font-size: 14px;
+		font-size: 0.875rem;
 	}
 	.cam {
 		font-family: ui-monospace, SFMono-Regular, monospace;
-		font-size: 12px;
+		font-size: 0.75rem;
 		color: var(--accent);
 	}
 	.time {
 		color: var(--muted);
-		font-size: 12px;
+		font-size: 0.75rem;
 	}
 	.meta {
-		font-size: 11px;
+		font-size: 0.6875rem;
 		color: var(--muted);
 		gap: 14px;
 	}
@@ -305,7 +307,7 @@
 		font-variant-numeric: tabular-nums;
 	}
 	.state {
-		font-size: 11px;
+		font-size: 0.6875rem;
 		padding: 2px 8px;
 		border-radius: 10px;
 		font-weight: 500;

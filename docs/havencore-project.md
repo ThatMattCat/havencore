@@ -130,8 +130,15 @@ Keep **Camera visits** and **Face events** separate. Visit review
 requires a current offer. The visit API has no alert decision field.
 Only the personal phone can match a current inbox outcome by camera
 and visit. An example or missing item proves nothing about delivery.
-No new routes, grants, activation or deployment. Keep individual
-control reflow and focus checks in CAM-14i2.
+No new routes, grants, activation or deployment.
+
+CAM-14i2, 2026-12-22 UTC. Both editors support arrows for 0.01 and
+Shift+Arrow for 0.001. Keep [control and focus checks](services/camera/owner-review.md#large-text-and-keyboard-focus)
+alongside page width checks. At large text the crop label includes the
+subject and time. All five phone destinations keep their names. Only
+synthetic dashboard and Android renders were checked. Carry the
+[release rehearsal](services/camera/verification.md#release-and-recovery)
+forward without live access.
 
 ### Completed camera development
 

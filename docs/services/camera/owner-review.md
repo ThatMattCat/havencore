@@ -15,8 +15,9 @@ The [production audit](readiness.md#clients-and-controls) describes what
 the worker can actually supply. No deployment, installation, household
 input, device access or notification was involved.
 
-The [CAM-14i follow-up](#camera-controls-and-visit-decisions) supersedes
-the labels and behavior below. The original captures describe CAM-13b.
+The [CAM-14i follow-up](#camera-controls-and-visit-decisions) and
+[large text checks](#large-text-and-keyboard-focus) supersede the labels
+and behavior below. The original captures describe CAM-13b.
 
 ## What the owner sees
 
@@ -159,9 +160,8 @@ tests and documentation only.
    `zones` cuts off the end of 0.199 and splits Delete, `activity` splits
    the seconds in the time and `media` truncates the selected crop.
    The review controls stay at 13 px (Review face) and 15 px (Save label)
-   at both root sizes. CAM-14i2 should reflow individual controls, keep
-   the selected identity/time available in text and retest focus and
-   precision. All 45 web captures reported zero horizontal overflow
+   at both root sizes. See the [CAM-14i2 fixes](#large-text-and-keyboard-focus).
+   All 45 web captures reported zero horizontal overflow
    in `main`. A page width assertion misses these failures.
 5. **P2 · Reduce scrolling and explain degraded coverage.** Surface the
    key gap, last usable observation and fallback reason near the visit
@@ -199,10 +199,29 @@ The four [Android test classes](../../../../havencore-companion-app/docs/compani
 cover the same owner flows with synthetic HTTPS responses, including a
 later match, withdrawn access and an unavailable crop. The narrow health
 render shows CPU fallback and scan gaps above the counters. The visit
-sheet shows the interruption before the still or clip controls. The
-[remaining control checks](../../next-steps.md#next-steps)
-belong to CAM-14i2. No live inputs, rollout, installation, hardware trial
-or real notifications.
+sheet shows the interruption before the still or clip controls. No live
+inputs, rollout, installation, hardware trial or real notifications.
+
+## Large text and keyboard focus
+
+CAM-14i2 · 2026-12-22 UTC. Check these controls with the
+[synthetic renders](#repeat-the-review).
+
+| Task | What to check |
+|---|---|
+| Choose a destination | On the dashboard the four camera buttons wrap before labels collide. At 320 px they use two columns at default size and one at 200%. On Android, Tab visits **Cameras**, **Visits**, **Faces**, **Profiles** and **Review** in order. The selected tab stays distinct from keyboard focus. Enter on **Review** opens the face service queue. |
+| Position a vertex | Focus the selected point and use Right, then Shift+Up. Read the full Y value of 0.199. Dashboard Tab moves through X, Y and **Delete** in that order. The phone lists the points before the two fields. Its synthetic preview contains the precise coordinates. |
+| Check evidence | Read the local time including seconds. On the dashboard, Down changes **Still image** from the thumbnail to the crop. The closed selector wraps the media type, subject and time. The phone prints them under the selected media. |
+| Check a profile | Read the name and short ID before confirming. The native web picker still handles arrow keys. With doubled root text, **Review face** grows from 13 to 26 px and **Save label** from 15 to 30 px. Escape returns focus to **Review face** without a write. |
+
+The keyboard tests exposed a lost return path. Opening the dashboard review
+disabled the button before the dialog could record it. The dialog now
+keeps the background inert while the button remains available on close.
+The tests measure text inside controls, check focus and exercise a long
+profile name. Android checks tab bounds, text layout and visible coordinates.
+The clients keep separate fixtures and use the existing grants. All 56
+Chromium tests passed. The 96 captures showed no horizontal overflow
+in the dashboard's main content.
 
 ## Repeat the review
 
@@ -219,10 +238,11 @@ CAMERA_RENDER_DIR="$shots" npm test
 printf '%s\n' "$shots"
 ```
 
-Compare each `NAME-1366-100.png` with
-`NAME-320-100.png` and `NAME-320-200.png` at 844 px height. The last
-number sets root font size in percent. This isolates root text reflow.
-Check single controls at native size. Enter opened setup, discovery,
+Compare `NAME-WIDTH-SCALE.png` at 320 and 1366 CSS px wide by 844 px
+high, each with 100% and 200% root text. Check single controls at native
+size. Include `setup`, `zones`, `activity`, `media`, `visit-profile`,
+`inbox`, `profile`, `related` and `label`. The control assertions also run without
+`CAMERA_RENDER_DIR`. Enter opened setup, discovery,
 review, health and comparison. Right then Shift+Up
 moved the selected vertex to 0.26, 0.199. Undo restored Y to 0.2.
 From the expanded visit, Tab reached the still selector, Down switched
@@ -239,7 +259,7 @@ run the [phone tests](../../../../havencore-companion-app/docs/mobile-design.md#
 python3 scripts/check-mobile-coverage.py
 ```
 
-Debug assembly and lint passed with 11 existing warnings. All 128 tests
+Debug assembly and lint passed with 11 existing warnings. All 131 tests
 in those four classes passed. Coverage checked 20 pages and 181 distinct
 route references. Compare `narrow-*.png` (320 × 680 dp, dark, 150% text)
 and `wide-*.png` (800 × 1024 dp, light, default text) in
@@ -247,9 +267,11 @@ and `wide-*.png` (800 × 1024 dp, light, default text) in
 Android 35 Robolectric and mock HTTPS exercised the personal phone role
 at both widths. The tests scroll to selected controls and request keyboard
 focus. Enter opened health, returned to visits, opened detail, canceled
-pause and labeling, tested a file and expanded Away. Right moved the
-selected point from 0.20 to 0.21, Tab focused point two and the preview
-contained the edit. The phone tests use semantics for other actions.
+pause and labeling, tested a file and expanded Away. Right and Shift+Up
+moved the selected point to 0.21, 0.199. Tab focused point two. Compare
+`narrow-coordinate`, `narrow-selected` and `narrow-confirm` with their
+wide equivalents. Check `visits/extra-large-tabs.png` at 320 dp and 200%
+text for all five destinations. The phone tests use semantics for other actions.
 
 See the [full Android suite results](../../../../havencore-companion-app/docs/companion-roadmap.md#implementation-handoff)
 for intermittent failures. Recheck speaker selection, wall mode and

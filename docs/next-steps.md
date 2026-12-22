@@ -305,12 +305,19 @@ Keep new behavior off by default.
     [API](api-reference.md#camera-alert-pickup), setup, plan, audit,
     board and phone guides. Only the phone can match an inbox outcome
     to a visit. No activation, deployment, devices or real alerts.
-- [ ] **CAM-14i2 — Keep camera controls readable at large text.**
+- [x] **CAM-14i2 — Keep camera controls readable at large text.**
   Both. Start from the [current controls](services/camera/owner-review.md#camera-controls-and-visit-decisions)
   and repeat the [render checks](services/camera/owner-review.md#repeat-the-review).
   Fix tab overlap, vertex precision, times, crop labels and review text.
   Keep phone destinations identifiable. Test individual controls,
   keyboard focus and reflow in narrow and wide layouts.
+  - 2026-12-22 UTC. [Control checks](services/camera/owner-review.md#large-text-and-keyboard-focus)
+    passed with 56 Chromium tests and 96 renders at 320 and 1366 px.
+    All 131 camera tests and the full 479-test [Android suite](../../havencore-companion-app/docs/companion-roadmap.md#implementation-handoff)
+    passed after two Gradle disconnects. Builds, lint, coverage, links
+    and queue tests passed. Updated the [owner guide](companion-pairing.md#phone-camera-setup),
+    walkthrough, board, phone design and coverage. No API changes,
+    deployment, device, screen reader or real notification tests.
 
 ### CAM-15 · Release preparation
 

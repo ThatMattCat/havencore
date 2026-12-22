@@ -36,7 +36,10 @@
 	let bulkBusy = $state(false);
 	let statusTimer = null;
 	let queue = $derived(events.filter(d => needsReview(d) && !failed[d.id]));
-	let busy = $derived(loading || selected !== null || rescanPending || running || bulkBusy);
+	// The modal already makes the list inert. Disabling the opener here
+	// would lose focus before the dialog can remember where to return.
+	let reviewBusy = $derived(loading || rescanPending || running || bulkBusy);
+	let busy = $derived(reviewBusy || selected !== null);
 	let legacy = $derived(events.some(d => d.review_eligible == null));
 
 	function flashStatus(msg) {
@@ -76,7 +79,7 @@
 	function formatTime(iso) {
 		if (!iso) return '';
 		const d = new Date(iso);
-		return `${d.toLocaleDateString()} ${d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`;
+		return `${d.toLocaleDateString()} ${d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }).replaceAll(' ', '\u00a0')}`;
 	}
 
 	function shortCamera(entity) {
@@ -346,11 +349,11 @@
 						{#if !ready[d.id]}
 							<p class="muted">Loading photo…</p>
 						{:else}
-							<button class="primary review" disabled={busy}
+							<button class="primary review" disabled={reviewBusy}
 								onclick={() => { statusMessage = ''; related = false; selected = d; }}>Review face</button>
 							{#if d.group_revision}
 								{#if d.appearances > 1}<span class="muted">Best of {d.appearances} available photos</span>{/if}
-								<button class="action review" disabled={busy}
+								<button class="action review" disabled={reviewBusy}
 									onclick={() => { statusMessage = ''; related = true; selected = d; }}>Related appearances</button>
 							{/if}
 						{/if}
@@ -369,6 +372,7 @@
 
 <style>
 	.page {
+		overflow-wrap:anywhere;
 		max-width: 1100px;
 		margin: 0 auto;
 	}
@@ -380,13 +384,13 @@
 		margin-bottom: 20px;
 	}
 	.page-title {
-		font-size: 27px;
+		font-size: 1.6875rem;
 		font-weight: 600;
 		color: var(--heading);
 	}
 	.page-subtitle {
 		color: var(--muted);
-		font-size: 13px;
+		font-size: 0.8125rem;
 		margin-top: 2px;
 	}
 	.error-banner {
@@ -396,7 +400,7 @@
 		padding: 10px 14px;
 		border-radius: 8px;
 		margin-bottom: 16px;
-		font-size: 13px;
+		font-size: 0.8125rem;
 	}
 	.status-banner {
 		overflow-wrap: anywhere;
@@ -406,7 +410,7 @@
 		padding: 10px 14px;
 		border-radius: 8px;
 		margin-bottom: 12px;
-		font-size: 13px;
+		font-size: 0.8125rem;
 	}
 	.toolbar {
 		display: flex;
@@ -420,7 +424,7 @@
 		border:1px solid var(--strong-edge); padding:8px; border-radius:6px; }
 	details button, .scope input, .scope select { min-height:44px; }
 	details p { overflow-wrap:anywhere; }
-	details { font-size: 13px; }
+	details { font-size: 0.8125rem; }
 	summary {
 		cursor: pointer;
 		color: var(--secondary);
@@ -441,7 +445,7 @@
 		border: 0;
 		padding: 8px 14px;
 		border-radius: 6px;
-		font-size: 13px;
+		font-size: 0.8125rem;
 		font-weight: 500;
 		cursor: pointer;
 	}
@@ -468,12 +472,12 @@
 		border-radius: var(--radius);
 		border: 1px solid var(--strong-edge);
 		background: var(--panel);
-		font-size: 13px;
+		font-size: 0.8125rem;
 		margin-bottom: 18px;
 	}
 	.scan-info { flex: 1 1 400px; min-width: 0; }
 	.scan-head, .scan ul { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 16px; }
-	.scan-head strong { color: var(--heading); font-size: 15px; }
+	.scan-head strong { color: var(--heading); font-size: 0.9375rem; }
 	.scan-head span { color: var(--secondary); }
 	.scan ul { list-style: none; margin-top: 8px; color: var(--text); font-variant-numeric: tabular-nums; }
 	.matches { color: var(--accent); font-weight: 600; }
@@ -484,11 +488,11 @@
 	.scan p[role="alert"], .scan-info p.issue { color: var(--amber); }
 	.muted {
 		color: var(--muted);
-		font-size: 13px;
+		font-size: 0.8125rem;
 	}
 	.summary {
 		color: var(--secondary);
-		font-size: 14px;
+		font-size: 0.875rem;
 	}
 	.list {
 		margin-top: 12px;
@@ -498,6 +502,7 @@
 	}
 	.row {
 		display: flex;
+		flex-wrap: wrap;
 		gap: 16px;
 		background: var(--panel);
 		border: 1px solid var(--edge);
@@ -505,7 +510,7 @@
 		padding: 14px;
 	}
 	.body {
-		flex: 1;
+		flex: 1 1 auto;
 		display: flex;
 		flex-direction: column;
 		justify-content: center;
@@ -516,7 +521,7 @@
 		flex-wrap: wrap;
 		gap: 14px;
 		align-items: center;
-		font-size: 12px;
+		font-size: 0.75rem;
 		color: var(--muted);
 	}
 	.cam {
@@ -536,7 +541,7 @@
 		border: 0;
 		padding: 7px 14px;
 		border-radius: 6px;
-		font-size: 13px;
+		font-size: 0.8125rem;
 		font-weight: 500;
 		cursor: pointer;
 	}

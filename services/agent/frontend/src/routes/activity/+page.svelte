@@ -389,7 +389,7 @@
 </div>
 
 <style>
-	.activity { overflow-wrap:anywhere; }
+	.activity { overflow-wrap:anywhere; container-type:inline-size; }
 	header, .toolbar, .control, .icon, .row, .gap { display:flex; align-items:center; gap: .65rem; }
 	header, .toolbar { flex-wrap:wrap; }
 	header { justify-content:space-between; margin-bottom:var(--gap); }
@@ -420,17 +420,23 @@
 	.expanded .row > :global(svg) { transform:rotate(180deg); }
 	.icon { width:2.7rem; aspect-ratio:1; border-radius:50%; justify-content:center; color:var(--accent); background:var(--selected); }
 	.when { font-variant-numeric:tabular-nums; flex-basis:8rem; }
+	time { white-space:nowrap; }
 	.subject { flex:1; }
 	small { display:block; font-size:.83rem; font-weight:480; }
 	.gap { color:var(--amber); gap:.3rem; margin-top:.2rem; }
 	.state { color:var(--secondary); font-size:.82rem; font-weight:540; }
 	.live { color:var(--mint); }
 	.older { margin:1rem auto; }
-	@media(max-width:680px) {
+	@container (max-width:42rem) {
 		.row { display:grid; grid-template-columns: minmax(0,1fr) auto auto; padding:.9rem; gap:.55rem; }
 		.icon { display:none; }
 		.when { font-size:.9rem; }
 		.subject { grid-row:2; grid-column:1/-1; }
 		.toolbar button { flex:auto; }
+	}
+	@container (max-width:17rem) {
+		.row { grid-template-columns:minmax(0,1fr) auto; padding:14px; gap:10px; }
+		.subject { grid-row:3; }
+		.state { grid-row:2; grid-column:1/-1; }
 	}
 </style>

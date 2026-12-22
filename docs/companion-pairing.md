@@ -622,7 +622,9 @@ docker compose exec agent python -m selene_agent.devices camera-setup PAIRING_UU
 
 On an unlocked phone, open **More → Camera setup**. Select a camera,
 edit its [settings and shapes](../../havencore-companion-app/docs/mobile-design.md#camera-setup),
-name the revision and preview it. Review any exposed areas before
+name the revision and preview it. With a keyboard, focus the selected
+point and use arrows for 0.01 steps or Shift+Arrow for 0.001. Check X
+and Y before leaving the editor. Review any exposed areas before
 publishing. **Compare and restore** keeps the current geometry.
 The setup revision names the shadow worker and its configured source.
 Test the main or sub role to read an approved local file or
@@ -841,7 +843,9 @@ alert quiet hours.
 
 With [isolated visit review](../services/camera/README.md#review-generated-visits)
 enabled, open a closed visit and choose **Review face** in the evidence
-list or the dashboard still selector. On a personal phone grant both
+list or the dashboard still selector. Check the subject number and local
+time on the selected crop, then the profile name and short ID before
+confirming. On a personal phone grant both
 visit history for that camera and people review. Anyone who can reach the
 trusted dashboard can review. Only available full crops qualify. A poor
 view or an unmatched score alone gives no action. Check the sequence

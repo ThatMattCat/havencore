@@ -1,8 +1,9 @@
 <script>
 	import { onMount, tick } from 'svelte';
 	import { applyRelated, listPeople, relatedFaces } from '$lib/api';
-	import { matchesEvent, reviewCommand, uuid, verifiedReceipt } from '$lib/faceReview';
+	import { clock, matchesEvent, profileOption, reviewCommand, uuid, verifiedReceipt } from '$lib/faceReview';
 	import Modal from './Modal.svelte';
+	import WrappingSelect from './WrappingSelect.svelte';
 
 	let { event, onclose, onresult } = $props();
 	let preview = $state(null);
@@ -112,7 +113,7 @@
 					<img src={'data:image/jpeg;base64,' + item.crop_jpeg} alt="Face crop"
 						onload={({currentTarget: img}) => { if (img.naturalWidth && img.naturalHeight && Math.max(img.naturalWidth,img.naturalHeight) <= 512) ready[item.id] = true; }}
 						onerror={() => (error = 'Photo unavailable. Refresh the queue.')} />
-					<span>{item.camera}<br/>{new Date(item.captured_at).toLocaleString()} · {item.id.slice(0, 8)}</span>
+					<span>{item.camera}<br/>{new Date(item.captured_at).toLocaleDateString()} · {clock(item.captured_at)} · {item.id.slice(0, 8)}</span>
 				</label>
 			{/each}
 			{#if saved}
@@ -129,12 +130,10 @@
 				<button onclick={() => choose('')}>Back</button>
 			{:else}
 				<p role="status">{selected.length} selected · {preview.items.length - selected.length} excluded</p>
-				<select aria-label="Existing profile" bind:value={target}>
-					<option value="">Choose an existing profile…</option>
-					{#each people as p (p.id)}
-						<option value={p.id}>{p.name} · {p.id.slice(0,8)}</option>
-					{/each}
-				</select>
+				<WrappingSelect label="Existing profile" value={target}
+					options={[{value:'', text:'Choose an existing profile…'},
+						...people.map(profileOption)]}
+					onchange={id => target = id} />
 				<button disabled={!person || !selected.length || Object.keys(ready).length !== preview.items.length}
 					onclick={() => choose('label')}>Label selected</button>
 				<button disabled={!selected.length || Object.keys(ready).length !== preview.items.length}
@@ -145,17 +144,18 @@
 </Modal>
 
 <style>
-	section { display:grid; gap:12px; width:min(500px,93vw); padding:16px; background:var(--panel);
-		border:1px solid var(--strong-edge); border-radius:var(--radius); font-size:15px; overflow-wrap:anywhere; }
-	header,.item { display:flex; gap:12px; align-items:center; }
+	section { display:grid; gap:12px; width:min(31.25rem,93vw); max-width:100%; grid-template-columns:minmax(0,1fr); padding:16px; background:var(--panel);
+		border:1px solid var(--strong-edge); border-radius:var(--radius); font-size:0.9375rem; overflow-wrap:anywhere; }
+	header,.item { display:flex; flex-wrap:wrap; gap:12px; align-items:center; }
 	header { justify-content:space-between; }
-	h2 { font-size:20px; }
+	h2 { font-size:1.25rem; }
 	p,span { color:var(--secondary); line-height:1.5; }
-	.item { padding:10px; border-radius:10px; background:var(--surface); font-size:13px; min-width:0; }
+	.item { padding:10px; border-radius:10px; background:var(--surface); font-size:0.8125rem; min-width:0; }
+	.item span { flex:1 1 10rem; }
 	.item:has(input) { cursor:pointer; }
 	img { width:min(22vw,94px); aspect-ratio:1; object-fit:contain; background:var(--canvas); }
 	input { width:20px; height:20px; flex:none; }
-	select,button { min-width:0; min-height:44px; padding:8px; border:1px solid var(--strong-edge);
+	button { min-width:0; min-height:44px; padding:8px; border:1px solid var(--strong-edge);
 		border-radius:8px; background:var(--surface); color:var(--text); }
 	button:enabled:hover { background:var(--hover); }
 	button:disabled { opacity:.5; }

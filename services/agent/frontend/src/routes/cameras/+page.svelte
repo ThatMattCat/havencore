@@ -178,13 +178,14 @@
 </div>
 
 <style>
-	.sub-nav { flex-wrap: wrap; width: fit-content; max-width: 100%; margin-bottom: 18px; }
-	.sub-nav button { padding: .5rem clamp(.42rem, 1.5vw, .85rem); font-size: .875rem; border-radius: 10px; border: none; background: transparent; min-height: 44px; color: var(--secondary); font-weight: 600; }
+	.sub-nav { width: fit-content; margin-bottom: 18px; }
+	.sub-nav button { flex: 1 0 auto; padding: .5rem clamp(.42rem, 1.5vw, .85rem); font-size: .875rem; border-radius: 10px; border: none; background: transparent; min-height: 44px; color: var(--secondary); font-weight: 600; }
 	.sub-nav button[aria-pressed=true] { color: var(--accent); background: var(--selected); }
 	@media(max-width: 460px) {
-		.sub-nav { display:grid; grid-template-columns:1fr 1.4fr; width:100%; }
+		.sub-nav { display: grid; width: 100%; grid-template-columns: repeat(auto-fit, minmax(min(100%, 8.5rem), 1fr)); }
 	}
 	.page {
+		overflow-wrap: anywhere;
 		max-width: 1100px;
 		margin: 0 auto;
 	}
@@ -192,13 +193,13 @@
 		margin-bottom: 24px;
 	}
 	.page-title {
-		font-size: 27px;
+		font-size: 1.6875rem;
 		font-weight: 600;
 		color: var(--heading);
 	}
 	.page-subtitle {
 		color: var(--muted);
-		font-size: 13px;
+		font-size: 0.8125rem;
 		margin-top: 6px;
 		max-width: 720px;
 		line-height: 1.55;
@@ -210,11 +211,11 @@
 		padding: 10px 14px;
 		border-radius: 8px;
 		margin-bottom: 16px;
-		font-size: 13px;
+		font-size: 0.8125rem;
 	}
 	.muted {
 		color: var(--muted);
-		font-size: 14px;
+		font-size: 0.875rem;
 	}
 	.rows {
 		display: flex;
@@ -237,7 +238,7 @@
 	.cam-name {
 		font-family:
 			'JetBrains Mono', 'SF Mono', Menlo, Consolas, monospace;
-		font-size: 13px;
+		font-size: 0.8125rem;
 		color: var(--text);
 	}
 	.meta {
@@ -246,7 +247,7 @@
 		flex-wrap: wrap;
 	}
 	.chip {
-		font-size: 11px;
+		font-size: 0.6875rem;
 		padding: 2px 8px;
 		border-radius: 10px;
 		background: rgba(156, 163, 175, 0.15);
@@ -257,12 +258,12 @@
 		color: var(--amber);
 	}
 	.chip-soft {
-		font-size: 11px;
+		font-size: 0.6875rem;
 		color: var(--muted);
 	}
 	.row-controls {
 		display: grid;
-		grid-template-columns: 1.2fr 1.5fr auto;
+		grid-template-columns: minmax(0,1.2fr) minmax(0,1.5fr) auto;
 		gap: 8px;
 	}
 	.row-controls input {
@@ -271,7 +272,7 @@
 		color: var(--text);
 		padding: 8px 10px;
 		border-radius: 8px;
-		font-size: 13px;
+		font-size: 0.8125rem;
 	}
 	.row-controls input:focus {
 		outline: none;
@@ -283,7 +284,7 @@
 		border: 0;
 		padding: 0 16px;
 		border-radius: 8px;
-		font-size: 13px;
+		font-size: 0.8125rem;
 		font-weight: 500;
 		cursor: pointer;
 		min-width: 88px;
