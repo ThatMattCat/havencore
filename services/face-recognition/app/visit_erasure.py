@@ -11,20 +11,27 @@ _TOKEN = os.getenv("HAVEN_VISIT_ERASURE_TOKEN_FILE")
 _URL = "http://camera-shadow:6070/v1/erase-profile"
 
 
+def token():
+    if not _TOKEN:
+        raise ValueError("missing visit erasure credential")
+    value = Path(_TOKEN).read_text().strip()
+    if not re.fullmatch(r"[A-Za-z0-9_-]{43,128}", value):
+        raise ValueError("invalid visit erasure credential")
+    return value
+
+
 async def forget(person_id):
     if _TOKEN is None:
         return
     try:
-        token = Path(_TOKEN).read_text().strip()
-        if not re.fullmatch(r"[A-Za-z0-9_-]{43,128}", token):
-            raise ValueError
+        credential = token()
         async with (
             aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=12)) as client,
             client.post(
                 _URL,
                 json={"person_id": str(person_id)},
                 allow_redirects=False,
-                headers={"Authorization": "Bearer " + token},
+                headers={"Authorization": "Bearer " + credential},
             ) as response,
         ):
             if (

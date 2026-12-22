@@ -187,7 +187,7 @@ similarity. The `confidence` field represents cosine similarity.
 ### Visit erasure
 
 For [isolated visit review](../../../services/camera/README.md#review-generated-visits)
-only, set `HAVEN_VISIT_ERASURE_TOKEN_FILE` to the private file holding the
+or a [guarded pilot](#pilot-ownership), set `HAVEN_VISIT_ERASURE_TOKEN_FILE` to the private file holding the
 separate erasure token. Leave it unset in normal operation. With the
 setting present [profile deletion](../../../services/face-recognition/app/db.py)
 locks the profile and requires [camera confirmation](../../../services/face-recognition/app/visit_erasure.py)
@@ -197,6 +197,32 @@ returns 503. Retry deletion while keeping access restricted. The camera
 can already have completed its part, which is idempotent. Do not bypass
 this path with SQL or remove the setting while linked history survives.
 The matcher remains read-only. Review adds no gallery image or vector.
+
+### Pilot ownership
+
+For the [single-camera pilot](../../../services/camera/README.md#single-camera-pilot)
+only, configure `FACE_REC_PILOT` as three space-separated values, for example
+`entry camera.demo 0123456789abcdef0123456789abcdef`. These are the logical
+camera, exact HA entity and media catalog UUID in lowercase hex. Use an
+enabled face service with [visit erasure](#visit-erasure) and the shared
+private socket directory described below. Normal Compose leaves it off.
+
+The [guard](../../../services/face-recognition/app/camera_guard.py)
+holds a process lock before accepting MQTT or manual triggers. A matching
+pilot holds the capture lock through reader shutdown. The selected
+camera cannot run a legacy burst without a fresh permission from the
+explicit switchback service. A denied manual trigger returns 409.
+Denied MQTT triggers produce no mirror, lifecycle, detection or result.
+Retained messages and triggers queued before switchback cannot start a
+burst. A permitted burst holds the capture lock through result publication
+and rechecks permission before each frame, matching, persistence, learning
+and result. Unrelated valid camera entities keep their original paths.
+
+Keep the guard configured across restarts and switchback. Restart the
+pilot against a renewed face guard. Missing permissions stop capture.
+The guard covers the exact mapped entity. Resolve aliases, other brokers,
+old services and queued automation work in [preflight](../camera/preflight.md).
+Enrollment, explicit snapshots and live tiles have separate permissions.
 
 ### Private track matcher
 
@@ -223,6 +249,11 @@ camera worker, using the same numeric user. The listener requires mode
 types and modes before connecting. Keep this mount inaccessible to other
 services. Stop the listener before discarding a test directory. It
 refuses to replace an existing socket.
+
+In guard mode, configure only the mapped camera and entity. A pilot
+request adds the current UUID `run_id`. The listener checks it against
+the locked producer before processing and before returning a decision.
+Replay omits the field and uses a separate unguarded test listener.
 
 Each connection carries one newline-terminated JSON header up to 1,024
 bytes with `schema_version=1`, a fresh UUID `request_id`, the logical

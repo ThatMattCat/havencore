@@ -18,6 +18,7 @@ test = ["httpx==0.28.1"]
 
 [project.scripts]
 haven-camera-shadow = "haven_camera.service:main"
+haven-camera-pilot = "haven_camera.service:pilot_main"
 haven-camera-replay = "haven_camera.replay:main"
 haven-camera-settings = "haven_camera.settings_cli:main"
 haven-camera-benchmark = "haven_camera.benchmark:main"

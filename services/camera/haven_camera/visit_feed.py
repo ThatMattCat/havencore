@@ -74,6 +74,9 @@ _NOTICE = """SELECT o.event_id, o.visit_id, o.revision, o.change, v.camera, o.ob
 # pending notices valid while the same run remains active. A CLI publication
 # clears setup_base and an edited camera always loses its old run.
 _CURRENT = """o.position>(SELECT discarded_through FROM camera_visit_cursor)
+    AND (v.origin IS NULL OR EXISTS (
+        SELECT 1 FROM camera_visit_streams w WHERE w.camera=v.camera AND w.run_id=v.run_id
+    ))
     AND EXISTS (SELECT 1 FROM camera_settings_state s WHERE
     v.config_revision=s.active OR (v.config_revision>=s.setup_base AND EXISTS (
         SELECT 1 FROM camera_visit_streams w WHERE w.camera=v.camera AND w.run_id=v.run_id
@@ -308,13 +311,19 @@ class VisitFeed:
             # connection. A shared row lock would require write privileges.
             cur.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
             visit = cur.execute(
-                """SELECT id AS visit_id, revision, camera, epoch, config_revision, state,
+                """SELECT id AS visit_id, revision, camera, epoch, config_revision, state, run_id, origin,
                           started_at, last_at, end_reason, previous_id
                    FROM camera_visits WHERE id=%s""",
                 (visit_id,),
             ).fetchone()
             if not visit:
                 return None
+            origin = visit.pop("origin")
+            if origin:
+                for field in ("mode", "producer", "delivery_authorized"):
+                    visit[field] = origin[field]
+            else:
+                del visit["run_id"]
             current = cur.execute(
                 _NOTICE
                 + """ WHERE o.visit_id=%s AND o.revision=v.revision

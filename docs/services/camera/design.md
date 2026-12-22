@@ -130,7 +130,9 @@ response. A short-lived review binds one phone to the proposed change.
 The kiosk has no configuration grant.
 
 The [settings CLI](../../../services/camera/README.md#camera-settings-v1)
-implements v1 validation and publication for replay and passive shadow sources. Validate
+validates and publishes replay, shadow and
+[single-camera pilot](../../../services/camera/README.md#single-camera-pilot)
+settings. Validate
 this example with the [fixture inventory](../../../services/camera/fixtures/inventory.yaml).
 The [private video reader](../../../services/camera/README.md#reader-contract)
 runs separately. The CLI does not connect to a camera. The private
@@ -145,7 +147,7 @@ mounts the host-filtered device directory. The [image test](verification.md#cora
 simulates re-enumeration. See the [CPU](verification.md#cpu-detection-baseline) and
 [USB](verification.md#usb-coral-results) comparisons. The private
 [face selector](../../../services/camera/README.md#face-selection) requires
-explicit replay calibration and a separate private matcher. The agent can [simulate household rules](#replay-household-rules)
+explicit calibration and a separate private matcher. The agent can [simulate household rules](#replay-household-rules)
 offline. Live recognition and delivery remain separate.
 
 ```yaml
@@ -394,11 +396,11 @@ and owner-edited routines.
 
 CAM-14d connects [generated paired video](verification.md#private-face-replay)
 to the read-only [matcher socket](../face-recognition/README.md#private-track-matcher).
-Shadow never runs recognition or writes decisions. In replay the camera
+Shadow never runs recognition or writes decisions. In replay and the pilot the camera
 worker binds the published settings and inventory, recovers masked
 views outside the scan lock and reacquires the lock before validating
-and saving changes. The matcher sees only a logical camera, request ID
-and padded head regions. The recorder owns the mapping back to the visit,
+and saving changes. The matcher sees a logical camera, request ID
+and padded head regions. The pilot also sends the current run UUID. The recorder owns the mapping back to the visit,
 member, uninterrupted segment, observation, selected frame and crop.
 Keep the returned model and gallery revisions with that decision. A
 continuation visit needs fresh evidence even for the same physical track.
@@ -686,8 +688,8 @@ push fanout, speaker, Signal or HA notification tools.
 
 **Production authority (CAM-13d).** The agent requires both of the
 following [private responses](../../api-reference.md#private-camera-visits).
-Only the [isolated tests](verification.md#shadow-and-replay-isolation)
-currently supply the positive case.
+Only the [exclusive pilot](verification.md#single-camera-ownership)
+can issue the grant. The agent still requires independent policy pins.
 
 - Health must report `mode=production`, status `ok`, a positive revision
   and an explicit paused list excluding this camera. The observation
@@ -699,9 +701,11 @@ currently supply the positive case.
   `delivery_authorized=true`. Match the camera, writer and revision
   against health. Store this binding once per visit. Never infer it for
   an old row, derive it from current settings or update it on a later
-  notice. A future owner must rotate the writer run on pause, replacement,
-  restart and switchback. CAM-14f owns issuance. Keep it absent during
-  stream integration and shadow comparisons.
+  notice. CAM-14f pins the catalog and revision on startup, holds the
+  shared capture lock until the readers drain and rotates the writer
+  UUID on every start. Paused and legacy runs have no visit writer.
+  [Switchback](../../../services/camera/README.md#stop-or-switch-back)
+  retains review history and the erasure path.
 
 1. Poll the private `/changes` feed every two seconds, faster while
    paging through backlog. Checkpoint the last processed event even
@@ -1042,7 +1046,7 @@ old notices even if a claim had time left. The agent already restarts
 polling after a 400 and rechecks authority, freshness and current detail.
 
 CAM-14e connects [opt-in recording](../../../services/camera/README.md#record-replay-evidence)
-to finite replay. A committed member triggers clip selection independently
+to finite replay. CAM-14f reuses it under the pilot lock. A committed member triggers clip selection independently
 of recognition. The exact face decision can own a cropped still. Keep
 the original track and run through encoding, verify the owner again
 under the settings and volume locks, and release it on visit expiry.

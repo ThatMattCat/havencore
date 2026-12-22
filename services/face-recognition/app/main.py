@@ -11,6 +11,7 @@ import asyncio
 import logging
 from contextlib import asynccontextmanager
 
+import camera_guard
 import config
 import gallery
 import rescan
@@ -66,6 +67,13 @@ async def repair_reviews():
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
+    with camera_guard.serve(enabled=config.ENABLED):
+        async with services():
+            yield
+
+
+@asynccontextmanager
+async def services():
     if not config.ENABLED:
         logger.warning("FACE_REC_ENABLED=false — skipping startup")
         yield

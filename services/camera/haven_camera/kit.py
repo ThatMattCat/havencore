@@ -14,14 +14,14 @@ from .settings_cli import Parser
 
 def reference() -> dict:
     from .ha import Report
-    from .service import application, review_application
+    from .service import application, pilot_application, review_application
     from .setup import Request
     from .visit_feed import Notice
 
     # Register all optional routes without constructing a supervisor. Never
     # serve the app, run a handler, or consult operator configuration.
     app = application(
-        SimpleNamespace(dsn=None, root=None),
+        SimpleNamespace(dsn=None, root=None, pilot=None),
         "r" * 43,
         "m" * 43,
         "h" * 43,
@@ -36,11 +36,22 @@ def reference() -> dict:
         media_root=None,
         inventory=None,
     )
-    reviews.version = app.version = __version__
+    pilot = pilot_application(
+        SimpleNamespace(
+            dsn=None,
+            root=None,
+            inventory=None,
+            pilot=SimpleNamespace(erase_token="d" * 43),
+        ),
+        "r" * 43,
+        "v" * 43,
+    )
+    pilot.version = reviews.version = app.version = __version__
     return {
         "schema_version": 1,
         "private_api": app.openapi(),
         "review_api": reviews.openapi(),
+        "pilot_api": pilot.openapi(),
         # These bounded bodies are parsed directly from the request stream.
         "setup_request": Request.model_json_schema(),
         "ha_report": Report.model_json_schema(),

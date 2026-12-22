@@ -129,6 +129,9 @@ tests and documentation only.
    legacy processing. An owner must know that face capture and existing
    routines continue. A sample should report what was actually read.
    Avoid a global assurance about delivery from a camera setting.
+   The [isolated pilot](verification.md#single-camera-ownership) now
+   guards both legacy triggers. Its operator pause and switchback
+   remain outside dashboard and phone setup.
 2. **P1 · Explain the decision at the point of action.** CAM-14h and
    CAM-14i should put “Example only · History because quiet hours held
    Priority · No alert sent” beside the expanded result and save action

@@ -247,7 +247,11 @@ use history when presence is missing or conflicting. [Dashboard and phone editor
 compare saved and proposed rules with quiet hours and separate device
 consent. [Server delivery](companion-pairing.md#camera-alerts) defaults
 off and requires an exact policy revision plus [production authority](services/camera/design.md#deliver-camera-alerts)
-on the source visit and current writer. No shipped worker grants it.
+on the source visit and current writer. The opt-in [single-camera pilot](../services/camera/README.md#single-camera-pilot)
+can supply both after the face service fences MQTT and manual capture.
+[Generated tests](services/camera/verification.md#single-camera-ownership)
+covered switchback with the same corrections and erasure catalog.
+Production rollout and policy activation checks remain separate.
 
 | Activity | Home | Away | Sleeping |
 |---|---|---|---|

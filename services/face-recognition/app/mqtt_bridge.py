@@ -58,10 +58,12 @@ import random
 import re
 import uuid
 from datetime import datetime, timezone
+from time import monotonic_ns
 from typing import Any, Optional
 
 import paho.mqtt.client as mqtt
 
+import camera_guard
 import config
 import pipeline
 from camera_shadow import Mirror
@@ -206,13 +208,13 @@ class FaceMqttBridge:
             return
         try:
             self._loop.call_soon_threadsafe(
-                self._enqueue, (msg.topic, msg.payload)
+                self._enqueue, (msg.topic, msg.payload, monotonic_ns(), msg.retain)
             )
         except RuntimeError:
             # Loop closed during shutdown.
             pass
 
-    def _enqueue(self, item: tuple[str, bytes]) -> None:
+    def _enqueue(self, item: tuple[str, bytes, int, bool]) -> None:
         if self._queue is None:
             return
         try:
@@ -249,18 +251,17 @@ class FaceMqttBridge:
         assert self._queue is not None
         while not self._shutdown.is_set():
             try:
-                topic, raw = await self._queue.get()
+                item = await self._queue.get()
             except asyncio.CancelledError:
                 return
             try:
-                await self._dispatch(topic, raw)
-            except Exception as e:
-                # Never let a single message take down the consumer.
-                logger.exception("MQTT dispatch error on %s: %s", topic, e)
+                await self._dispatch(*item)
+            except Exception:  # noqa: BLE001 - isolate each trigger
+                logger.warning("MQTT dispatch unavailable")
 
     # --- dispatch -----------------------------------------------------
 
-    async def _dispatch(self, topic: str, raw: bytes) -> None:
+    async def _dispatch(self, topic: str, raw: bytes, arrived=None, retained=False) -> None:
         if not topic.startswith(TRIGGER_TOPIC_PREFIX):
             logger.debug("Ignoring non-trigger topic: %s", topic)
             return
@@ -269,6 +270,13 @@ class FaceMqttBridge:
             logger.warning("Trigger topic missing camera suffix: %s", topic)
             return
 
+        try:
+            async with camera_guard.trigger(camera, arrived, retained) as recheck:
+                await self._capture(camera, raw, recheck)
+        except camera_guard.Inactive:
+            return
+
+    async def _capture(self, camera, raw, recheck):
         payload: dict[str, Any] = {}
         try:
             # Keep numeric source IDs exact, including fractional timestamps.
@@ -306,8 +314,11 @@ class FaceMqttBridge:
                 captured_at=captured_at,
                 status_emitter=self._publish_status,
                 mirror=burst,
+                recheck=recheck,
             )
             outcome = result.outcome
+        except camera_guard.Inactive:
+            return
         except HASnapshotError as e:
             logger.warning("HA capture failed for %s: %s", camera, e)
             return
@@ -318,6 +329,8 @@ class FaceMqttBridge:
             if burst is not None:
                 burst.finish(outcome)
 
+        if recheck:
+            await recheck()
         await self._publish_result(result)
 
     # --- publishers ---------------------------------------------------

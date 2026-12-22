@@ -19,8 +19,9 @@ Never create a new branch for each item. Pushing needs a separate request.
 **Starting point.** HC-38 is deployed. CAM-01a through CAM-12d passed
 [isolated verification](services/camera/verification.md#isolated-release-rehearsal).
 The existing face service still owns capture and alerts follow existing
-routines. The camera service supports replay and shadow mode. Keep the
-agent's alert map empty outside isolated tests. The updated agent
+routines. The camera service supports replay, shadow and a separate
+[isolated pilot](services/camera/verification.md#single-camera-ownership).
+Keep the agent's alert map empty outside isolated tests. The updated agent
 [requires production authority](services/camera/readiness.md#delivery-boundary).
 The mirror compares bursts without identifying people. The USB Coral
 ran on generated images. Keep CPU fallback and Glimmer for selected
@@ -225,7 +226,7 @@ Keep new behavior off by default.
     design, audit, plan, pairing, board, [API](api-reference.md#visit-face-review)
     and [Android docs](../../havencore-companion-app/docs/companion-roadmap.md#implementation-handoff).
     Existing profiles only. Off by default. No hardware or rollout.
-- [ ] **CAM-14f — Enforce one producer per camera.**
+- [x] **CAM-14f — Enforce one producer per camera.**
   Server. Bind delivery to explicit pilot ownership and safe switchback.
   Gate the [matcher and evidence](services/camera/verification.md#private-evidence-and-playback)
   behind the same ownership check. Keep shadow free of face decisions.
@@ -234,8 +235,20 @@ Keep new behavior off by default.
   Verify one capture, [review and erasure](../services/camera/README.md#review-generated-visits)
   and delivery path with fake recipients.
   Preserve pauses, masks, deletions and grants.
+  - 2026-12-22 UTC. [Isolated ownership and switchback](services/camera/verification.md#single-camera-ownership)
+    passed with one generated visit, guarded triggers, correction, erasure
+    and fake phone and room delivery. Passed 316 camera, 253 face and
+    116 agent checks including two temporary delivery cases. Built the
+    wheel, source and API reference. Checked Compose, Ruff, links and
+    three queue tests. Existing face warnings remain. Updated the
+    [pilot](../services/camera/README.md#single-camera-pilot), [guard](services/face-recognition/README.md#pilot-ownership),
+    private API, upgrade, preflight, plan, design, audit, walkthrough
+    and board. One Linux host and exact mapping. Off by default.
+    No rollout, device access or real delivery.
 - [ ] **CAM-14g — Connect optional sound.**
   Server. Bind a consented private source to the local audio reader.
+  Extend the [video-only pilot](../services/camera/README.md#single-camera-pilot)
+  under the same [ownership checks](services/camera/verification.md#single-camera-ownership).
   Check timing uncertainty, recovery, a knock, a silent approach, shared
   sounds, conflicting clocks, opt-out and queued work. Retain no raw audio.
 - [ ] **CAM-14g2 — Connect selected scenes to visits.**

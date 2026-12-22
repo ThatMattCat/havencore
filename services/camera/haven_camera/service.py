@@ -1,4 +1,4 @@
-"""Private shadow entry point. A read-only API replica needs only reads()."""
+"""Separate private shadow and pilot entry points. A read-only API replica needs only reads()."""
 
 import asyncio
 import re
@@ -21,6 +21,7 @@ from .api import create_app
 from .evidence import EvidenceStore
 from .ha import Report
 from .legacy import MAX_RGB
+from .pilot import Approval, Pilot
 from .settings import Id, Inventory, Settings
 from .settings_io import SettingsError, load
 from .settings_store import RevisionConflict, SettingsStore
@@ -103,11 +104,25 @@ def reads(dsn, token, *, media_root=None, editable=None):
 def review_application(
     dsn, read_token, *, review_token, erase_token, media_root, inventory
 ):
-    """Explicit isolated replay host. Never enabled on a read replica or shadow."""
-    review, erase = credential(review_token), credential(erase_token)
+    """Explicit review host. Never enabled on a read replica or shadow."""
+    review = credential(review_token) if review_token is not None else None
+    erase = credential(erase_token)
     if len({credential(read_token), review, erase}) != 3:
         raise ValueError("separate credentials required")
     app = reads(dsn, read_token, media_root=media_root)
+
+    @app.post("/v1/erase-profile")
+    def forget(body: EraseProfile, request: Request):
+        authorize(request, erase)
+        with connect(dsn) as db:
+            revision = SettingsStore(db).status().active
+            EvidenceStore(db, media_root, inventory, revision).erase_profile(
+                body.person_id
+            )
+        return {"erased": body.person_id}
+
+    if review is None:
+        return app
 
     @app.get("/v1/visits/{visit_id}/reviews")
     def offers(visit_id: UUID, camera: Id, revision: int, request: Request):
@@ -130,22 +145,39 @@ def review_application(
         except RevisionConflict:
             raise HTTPException(409, "review changed") from None
 
-    @app.post("/v1/erase-profile")
-    def forget(body: EraseProfile, request: Request):
-        authorize(request, erase)
-        with connect(dsn) as db:
-            revision = SettingsStore(db).status().active
-            EvidenceStore(db, media_root, inventory, revision).erase_profile(
-                body.person_id
-            )
-        return {"erased": body.person_id}
-
     return app
 
 
 class EraseProfile(BaseModel):
     model_config = ConfigDict(extra="forbid")
     person_id: UUID
+
+
+def _health(app, supervisor, read_token):
+    read = credential(read_token)
+
+    @app.get("/v1/health")
+    async def health(request: Request, response: Response):
+        authorize(request, read)
+        result = await supervisor.checked_health()
+        if supervisor.stopping.is_set():
+            response.status_code = 503
+        return result
+
+
+def pilot_application(supervisor, read_token, review_token):
+    if not supervisor.pilot:
+        raise ValueError("pilot required")
+    app = review_application(
+        supervisor.dsn,
+        read_token,
+        review_token=review_token,
+        erase_token=supervisor.pilot.erase_token,
+        media_root=supervisor.root,
+        inventory=supervisor.inventory,
+    )
+    _health(app, supervisor, read_token)
+    return app
 
 
 def application(
@@ -157,6 +189,8 @@ def application(
     edit_token=None,
     setup_token=None,
 ):
+    if shadow.pilot:
+        raise ValueError("shadow required")
     read, mirror = credential(read_token), credential(mirror_token)
     ha = credential(ha_token) if ha_token is not None else None
     edit = credential(edit_token) if edit_token is not None else None
@@ -251,12 +285,7 @@ def application(
                 raise HTTPException(422, "incompatible visits") from None
             return {"schema_version": 1, "visit_id": destination}
 
-    @app.get("/v1/health")
-    async def health(request: Request, response: Response):
-        authorize(request, read)
-        if shadow.stopping.is_set():
-            response.status_code = 503
-        return shadow.health()
+    _health(app, shadow, read_token)
 
     @app.post("/v1/legacy/{ref}/{action}")
     async def legacy(request: Request, ref: str, action: str):
@@ -317,10 +346,17 @@ def application(
     return app
 
 
-async def serve():
+async def serve(*, pilot=False):
     import paho.mqtt.client as mqtt
     import uvicorn
 
+    approval = None
+    if pilot:
+        approval = Pilot(
+            load(Approval, CONFIG / "pilot.yaml"),
+            Path("/run/haven-face"),
+            (CONFIG / "erase").read_text().strip(),
+        )
     shadow = Shadow(
         DSN,
         load(Settings, CONFIG / "settings.yaml"),
@@ -328,20 +364,32 @@ async def serve():
         Path("/media"),
         managed=(CONFIG / "setup").is_file(),
         endpoints=Path("/run/camera-streams"),
+        pilot=approval,
     )
-    app = application(
-        shadow,
-        (CONFIG / "read").read_text().strip(),
-        (CONFIG / "mirror").read_text().strip(),
-        (CONFIG / "ha").read_text().strip()
-        if any(c.enabled and c.ha_inputs for c in shadow.settings.cameras)
-        or (shadow.managed and (CONFIG / "ha").is_file())
-        else None,
-        setup_token=(CONFIG / "setup").read_text().strip() if shadow.managed else None,
-        edit_token=(CONFIG / "edit").read_text().strip()
-        if (CONFIG / "edit").is_file()
-        else None,
-    )
+    if pilot:
+        app = pilot_application(
+            shadow,
+            (CONFIG / "read").read_text().strip(),
+            (CONFIG / "review").read_text().strip()
+            if (CONFIG / "review").is_file()
+            else None,
+        )
+    else:
+        app = application(
+            shadow,
+            (CONFIG / "read").read_text().strip(),
+            (CONFIG / "mirror").read_text().strip(),
+            (CONFIG / "ha").read_text().strip()
+            if any(c.enabled and c.ha_inputs for c in shadow.settings.cameras)
+            or (shadow.managed and (CONFIG / "ha").is_file())
+            else None,
+            setup_token=(CONFIG / "setup").read_text().strip()
+            if shadow.managed
+            else None,
+            edit_token=(CONFIG / "edit").read_text().strip()
+            if (CONFIG / "edit").is_file()
+            else None,
+        )
     server = uvicorn.Server(
         uvicorn.Config(
             app,
@@ -379,7 +427,11 @@ async def serve():
             loop.remove_signal_handler(sig)
 
 
-def main():
+def pilot_main():
+    return main(pilot=True)
+
+
+def main(*, pilot=False):
     try:
         if sys.argv[1:] == ["health"]:
             request = urllib.request.Request("http://127.0.0.1:6070/v1/health")
@@ -388,10 +440,10 @@ def main():
             )
             with urllib.request.urlopen(request, timeout=2) as response:
                 return int(response.status != 200)
-        return asyncio.run(serve())
+        return asyncio.run(serve(pilot=pilot))
     except Exception:  # noqa: BLE001 - protect service diagnostics
         print(
-            "camera shadow unavailable, check private configuration and dependencies",
+            "camera service unavailable, check private configuration and dependencies",
             file=sys.stderr,
         )
         return 1

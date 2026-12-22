@@ -120,7 +120,7 @@ class Source(Model):
 class Worksheet(Model):
     schema_version: Version
     synthetic: bool
-    worker: Literal["absent", "shadow", "replay"]
+    worker: Literal["absent", "shadow", "replay", "production"]
     sources: list[Source] = Field(min_length=1, max_length=64)
     companion_upload: bool
     policy_pins: dict[Id, Revision] | None = None
@@ -175,7 +175,7 @@ def _grants(source, issues):
         issues.append("missing.policy")
 
 
-def _owners(source, pin, issues):
+def _owners(source, pin, issues, *, pilot=False):
     # Multiple ingress paths can lead to the same processing instance.
     capture = set(source.mqtt.get("trigger", ()))
     if source.ha_events and not capture:
@@ -184,6 +184,10 @@ def _owners(source, pin, issues):
         for topic in ("snapshots", "cleanup_status"):
             if not source.mqtt.get(topic):
                 issues.append(f"missing.consumer.{topic}")
+    if pilot:
+        # A private label outside the worksheet ID alphabet. A second
+        # processor cannot disguise itself as the supervised reader.
+        capture.add("rtsp-pilot")
     capture.update(source.owners.get("manual", ()))
     capture.update(source.owners.get("other_capture", ()))
     if source.capture_expected != bool(capture):
@@ -297,7 +301,13 @@ def report(
         displays.update(*source.displays.values())
         _grants(source, problems)
         pin = pins.get(source.camera)
-        for effect, writers in _owners(source, pin, problems).items():
+        pilot = False
+        if sheet.worker == "production" and source.camera in effective:
+            active = effective[source.camera].camera.enabled
+            pilot = active and settings.owner == "pilot"
+            if active != source.capture_expected:
+                problems.append("source.production_mismatch")
+        for effect, writers in _owners(source, pin, problems, pilot=pilot).items():
             owners[source.physical][effect].update(writers)
         rows.append(
             {

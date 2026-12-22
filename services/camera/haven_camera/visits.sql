@@ -19,6 +19,8 @@ CREATE TABLE IF NOT EXISTS camera_visits (
     previous_id uuid REFERENCES camera_visits,
     CHECK ((state = 'closed') = (end_reason IS NOT NULL))
 );
+-- A NULL origin means no pilot grant was recorded at creation.
+ALTER TABLE camera_visits ADD COLUMN IF NOT EXISTS origin jsonb;
 CREATE UNIQUE INDEX IF NOT EXISTS camera_live_visit ON camera_visits (camera)
     WHERE state <> 'closed';
 CREATE INDEX IF NOT EXISTS camera_visit_history ON camera_visits (camera, started_at DESC);

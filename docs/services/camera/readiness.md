@@ -3,15 +3,16 @@
 CAM-13a · 2026-12-22 UTC · Server `153d435` (camera 0.23.0) · Android `7c3f608`
 
 **Keep the existing face service authoritative.** The new worker can
-write visits and serve them to clients in isolation. It cannot take over
-a camera today. No shipped entry point connects continuous RTSP capture,
-face decisions, retained evidence and owner review. Its database lock
-does not stop the existing producer.
+write visits and serve them to clients in isolation. Since CAM-14f a
+[separate pilot](../../../services/camera/README.md#single-camera-pilot)
+can guard one selected camera. This has only been exercised with
+generated streams, synthetic face results and fake recipients.
 
 **Leave `AUTONOMY_CAMERA_ALERTS` at its default `{}` outside isolated tests.**
 CAM-13d closes the [delivery gap](#delivery-boundary) found in CAM-13a.
 The updated agent requires explicit production authority on both the
-source visit and current writer. No shipped camera supplies it.
+source visit and current writer. The pilot requires an explicit grant.
+The normal shadow command cannot issue one.
 
 The [release rehearsal](verification.md#isolated-release-rehearsal)
 tested upgrade and rollback with generated input. Its 11 observations
@@ -60,6 +61,12 @@ inside Activity and Camera visits. The original face inbox stays separate.
 The optional face-service deletion hook targets a single private catalog.
 Shadow has no such routes. Production ownership and wiring remain open.
 
+**CAM-14f update.** Camera 0.31.0 connects one RTSP writer, matching,
+evidence, review and erasure to the [face guard](../face-recognition/README.md#pilot-ownership).
+The [isolated check](verification.md#single-camera-ownership) covers
+switchback and withheld delivery. Normal Compose still starts neither
+a pilot nor the guard. Test policy activation separately in CAM-14h.
+
 ## Current capture and review
 
 1. [Face startup](../../../services/face-recognition/app/main.py) loads
@@ -69,8 +76,7 @@ Shadow has no such routes. Production ownership and wiring remain open.
    topic. It preserves the source event key and uses a supplied UUID or
    generates one. [POST /api/trigger](../../../services/face-recognition/app/api/detections.py)
    calls the same pipeline directly, outside that queue, without the
-   mirror, MQTT status or result publisher. A pilot switch must account
-   for both paths.
+   mirror, MQTT status or result publisher. The optional guard checks both paths before capture.
 2. [process_event](../../../services/face-recognition/app/pipeline.py)
    requests an [HA JPEG burst](../../../services/face-recognition/app/ha_snapshot.py)
    via `camera_proxy`, selects one subject using camera geometry and
@@ -116,8 +122,8 @@ inputs through disconnect and switchback. `test_subjects`, `test_quality*`,
 review, migration, retention and recovery. [Agent tests](../../../services/agent/tests)
 cover sensor normalization, trigger matching, the watch handler, face
 tools, phone uploads, galleries and reviews. The manual trigger was
-traced in source. Tests call the pipeline directly. No test establishes
-exclusive ownership across the two services.
+traced in source. Tests call the pipeline directly. [CAM-14f](verification.md#single-camera-ownership)
+subsequently exercised both processes together.
 
 ## New worker path
 
@@ -253,9 +259,9 @@ isolates the gate without assuming a microphone can detect a person.
 
 The [regression checks](verification.md#shadow-and-replay-isolation)
 also report zero preview reads and zero deliveries at the digest hour
-for shadow, simulated replay and omitted mode. Only a loopback test
-double asserts production authority. CAM-14f still needs exclusive
-ownership and switchback before a production writer can issue it.
+for shadow, simulated replay and omitted mode. CAM-13d used a loopback double
+for production authority. The [pilot verification](verification.md#single-camera-ownership)
+now uses a guarded RTSP writer and retained origin fields.
 CAM-14h must verify policy activation against emitted facts.
 
 ## Clients and controls

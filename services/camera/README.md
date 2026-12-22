@@ -12,6 +12,8 @@ can now feed the same shadow scanner. The [production path audit](../../docs/ser
 distinguishes worker behavior from library tests. The existing face
 service still owns normal capture, recognition and review. Generated
 visits support a separate [opt-in owner review](#review-generated-visits).
+The [single-camera pilot](#single-camera-pilot) pairs an exclusive RTSP
+writer with a guard on both legacy trigger paths. It defaults off.
 The [private preflight](../../docs/services/camera/preflight.md) compares
 a local worksheet with settings and inventory. Run the synthetic example
 from the checkout or source archive. The checker stays outside the
@@ -42,7 +44,9 @@ is `haven-camera-replay fixtures/smoke.json`.
 ## Camera settings v1
 
 CAM-04b adds a local operator CLI. Settings v1 supports fixture replay
-and opt-in shadow analysis. Both require dry-run delivery. The CLI checks proposed capabilities
+and opt-in shadow analysis. Both require dry-run delivery. The separate
+[single-camera pilot](#single-camera-pilot) requires an explicit owner
+and a pinned production revision. The CLI checks proposed capabilities
 without opening a stream or executing a rule. The standalone replay
 command still takes its revision label from the scenario.
 
@@ -91,7 +95,7 @@ and combines two masks. The second inherits a 12 s post-roll.
   recognition. Automatic enrollment and audio storage remain unavailable.
   [Event media](#private-event-evidence) requires separate host and
   camera opt-ins.
-  No command starts capture, changes a device or sends a notification.
+  Settings commands never start capture, change a device or send a notification.
 
 ### Publish and restore
 
@@ -280,8 +284,9 @@ python -m unittest discover -s tests -p test_recovery.py -v
 
 CAM-04e adds a private [PostgreSQL catalog](haven_camera/evidence.sql)
 and [local store](haven_camera/evidence.py) for selected event media.
-**Recording defaults off.** Only [explicit private replay](#record-replay-evidence)
-connects the camera worker to storage. The supplied settings enable neither
+**Recording defaults off.** [Explicit private replay](#record-replay-evidence)
+and the [single-camera pilot](#single-camera-pilot) can connect the worker
+to storage. The supplied settings enable neither
 kind. Shadow settings reject both save options. The [private visit route](../../docs/api-reference.md#private-camera-visits)
 can serve eligible evidence in isolation. The legacy face
 service keeps its own snapshots, gallery and vectors.
@@ -528,10 +533,10 @@ The build needs the public artifacts or their build cache. The test runs
 offline without the USB overlay.
 
 ```sh
-docker build --target coral -t havencore-camera:0.30.0-coral services/camera
+docker build --target coral -t havencore-camera:0.31.0-coral services/camera
 HAVEN_CAMERA_TEST_MODEL=/absolute/path/to/ssd_mobilenet_v1_12.onnx \
 HAVEN_CAMERA_TEST_CORAL=/absolute/path/to/tflite-pair \
-  services/camera/test-shadow.sh havencore-camera:0.30.0-coral
+  services/camera/test-shadow.sh havencore-camera:0.31.0-coral
 ```
 
 The [image test](tests/coral_smoke.py) checks the model pair, the TFLite
@@ -772,7 +777,8 @@ keeps its supporting sighting even between heartbeats. See the
 
 The [selector](haven_camera/faces.py) and private
 [matcher v1](../face-recognition/app/track_matcher.py) can run together
-in [isolated replay](#private-face-replay). Live recognition stays disabled.
+in [isolated replay](#private-face-replay) and the opt-in
+[single-camera pilot](#single-camera-pilot).
 Neither component creates reviews, saves photos, trains the gallery or
 sends alerts. Shadow has no matcher and its recorder rejects face writes.
 
@@ -1017,7 +1023,7 @@ psycopg connection with `autocommit=True` to each worker or request.
    exits and stop. A reliable match opens activity. Record transitions,
    producer changes, gaps and roughly one sighting per second per track.
    Drop the remaining boxes after the bounded face selection window.
-4. In replay, forward selector changes to `face(decision, model_revision=..., gallery_revision=...)`
+4. In replay or the pilot, forward selector changes to `face(decision, model_revision=..., gallery_revision=...)`
    using the exact revisions from the matcher.
    Keep observations under their own member ID. A face belongs to a
    track UUID and uninterrupted segment, with the exact substream sighting,
@@ -1218,6 +1224,95 @@ existing read credential. The [agent](../../docs/services/camera/design.md#wildl
 groups camera-local encounters and checks clip grants for optional frames.
 No recording setting changes.
 
+## Single-camera pilot
+
+Camera 0.31.0 adds `haven-camera-pilot` for **one selected camera on one
+Linux host**. Use generated inputs in isolation. Keep normal capture on
+the face service and `AUTONOMY_CAMERA_ALERTS={}` outside the tests.
+No Compose profile starts the pilot. The existing shadow command refuses
+production settings. Read the [ownership checks](../../docs/services/camera/verification.md#single-camera-ownership)
+and [rollout boundary](../../docs/next-steps.md#owner-approved-rollout).
+
+### Prepare a disposable catalog
+
+1. Start with the [private RTSP inputs](#private-rtsp-inputs), generated
+   preview and main streams, CPU model and isolated PostgreSQL, MQTT and
+   media volumes. Use the same private service paths as shadow. Stop any
+   previous supervisor and drain the old face process and its queue.
+   Use one stable mapping between physical camera, logical ID, RTSP pair
+   and exact HA entity. Inventory any other alias or processor separately
+   in [preflight](../../docs/services/camera/preflight.md).
+2. Supply `/config/settings.yaml` and `/config/inventory.yaml`. Set
+   `mode: production`, `owner: pilot`, `delivery: dry_run` and select one
+   enabled RTSP camera. Leave HA inputs, sound and the setup mount off.
+   Use [settings import](#camera-settings-v1) with the expected revision
+   after `haven-camera-settings init`. The service cannot seed, edit or
+   restore production settings. Pin the published revision and the
+   catalog's lowercase hex UUID in `/config/pilot.yaml`. Obtain both with
+   `SELECT active, replace(media_volume::text, '-', '') FROM camera_settings_state`.
+   This example uses synthetic identifiers.
+
+   ```yaml
+   camera: entry
+   entity: camera.demo
+   catalog: "0123456789abcdef0123456789abcdef"
+   revision: 1
+   ```
+
+3. Share a dedicated local directory at `/run/haven-face` between only
+   the two services, same numeric user, mode 0700. Keep it across process
+   restarts. Set [the face guard](../../docs/services/face-recognition/README.md#pilot-ownership)
+   for the identical three identifiers. Give the camera separate random
+   `/config/read` and `/config/erase` credentials as in
+   [review](#review-generated-visits). Configure the face deletion hook
+   with that erasure credential and the same private camera origin.
+   The guard must be running before pilot startup.
+4. Use the pilot entry point instead of the image's shadow command.
+   It checks the pin, inventory digest, guard and erasure credential.
+   One PostgreSQL leader and local file locks exclude competing runs
+   and in-flight legacy bursts. A fresh writer UUID binds capture,
+   [private detail and health](../../docs/api-reference.md#private-camera-visits).
+   Guard loss, writer replacement or a different active revision stops
+   the worker. Never unlink lock files or run an unfenced copy of the
+   face service. A partial outage can stop all capture for this camera.
+
+**Independent options.** Start with history alone. Recognition requires
+the [private matcher](../../docs/services/face-recognition/README.md#private-track-matcher),
+calibrated sizes, timing and paired buffered streams. The selector uses
+both mask sets. [Recording](#record-replay-evidence) requires separate
+host permissions and camera save flags. The pilot uses `/media` and
+the recovered writer's exact run. Add a distinct `/config/review` and
+matching agent review credential only for owner review. Deletion remains
+available without review. For isolated fake recipients only, publishing
+`delivery: agent` permits the current writer to supply the agent's
+[production checks](../../docs/services/camera/design.md#deliver-camera-alerts).
+The agent still requires the exact policy pin, current grants and consent.
+The worker sends no user notifications.
+
+### Stop or switch back
+
+- Stop the supervisor for an immediate halt. A missing pilot never
+  authorizes legacy capture. For a persistent pause publish a new
+  revision with `enabled: false` and `delivery: dry_run`. Re-pin and
+  restart the same pilot service for history maintenance and deletion
+  with no reader. Disabling a camera blocks its retained media under
+  the existing privacy rules. A later resume cannot unblock those files.
+- For a planned switchback disable the agent pin and drain old automation
+  and delivery work. Stop the pilot and wait for the readers, matcher
+  requests and media writer to finish. Publish a fresh production
+  revision changing only `owner` to `legacy` and `delivery` to `dry_run`.
+  Keep the camera enabled, same ID, source, host inventory and media
+  permissions. The legacy HA path cannot honor masks. A pause, existing
+  mask or changed binding blocks the handoff. Leave capture off if the
+  old path cannot honor all current restrictions.
+- Update the pinned revision and start the same service and catalog.
+  No RTSP reader runs. A local permission socket now admits only fresh
+  legacy triggers. Check zero pilot writers in health, one new synthetic
+  burst and no queued delivery. Keep the guard, [review and erasure](#review-generated-visits),
+  grants, retention and [recovery checkpoint](#recover-a-history-backup).
+  Never roll the database back to switch producers. Re-entry requires
+  another explicit revision and a new run.
+
 ## Shadow service
 
 CAM-05f adds the off-by-default `camera-shadow` Compose profile. One
@@ -1233,8 +1328,7 @@ active session. Read replicas use `service.reads(dsn, token)` only.
 
 Keep the agent's `AUTONOMY_CAMERA_ALERTS` at `{}` outside isolated tests.
 The updated agent [blocks shadow and replay delivery](../../docs/services/camera/readiness.md#delivery-boundary)
-even with an armed policy. This package issues no production delivery
-authority. Older agents can still act on shadow visits independently
+even with an armed policy. Shadow issues no delivery authority. Older agents can still act on shadow visits independently
 of the worker's `delivery: dry_run`.
 
 ### Camera health
@@ -1272,7 +1366,7 @@ and the PostgreSQL and Mosquitto images from Compose cached locally, run
 
 ```sh
 HOST_IP_ADDRESS=127.0.0.1 docker compose --env-file /dev/null --profile kokoro --profile camera-shadow config --quiet
-docker build -t havencore-camera:0.30.0 services/camera
+docker build -t havencore-camera:0.31.0 services/camera
 HAVEN_CAMERA_TEST_MODEL=/absolute/path/to/ssd_mobilenet_v1_12.onnx services/camera/test-shadow.sh
 ```
 
@@ -1430,7 +1524,7 @@ sound and rollback checks, with their optional variables unset.
 ```sh
 HAVEN_CAMERA_TEST_MODEL=/absolute/path/to/ssd_mobilenet_v1_12.onnx \
 HAVEN_CAMERA_TEST_AGENT_IMAGE=agent:latest HAVEN_CAMERA_TEST_RTSP=1 \
-services/camera/test-shadow.sh havencore-camera:0.30.0
+services/camera/test-shadow.sh havencore-camera:0.31.0
 ```
 
 The script creates a disposable internal network and generated H.264
@@ -1918,6 +2012,7 @@ and [upgrade steps](EXTENDING.md#upgrade-or-revert).
 
 | Package | Adapter interface | Scenario and report | Settings | Models and live contracts |
 |---|---|---|---|---|
+| 0.31.0 | Exclusive pilot guard and optional matcher run UUID | Replay unchanged | Explicit production owner and catalog pin | Nullable visit origin and private writer health, pilot command only |
 | 0.30.0 | Optional closed visit review and erasure | Replay command unchanged | Run init for review history and erased profiles | New review API and optional paired fields. Keep compatible readers after review |
 | 0.29.0 | Async recovery sink and committed decision IDs | Optional replay evidence counters | Same opt-in media fields | Same private and paired visit reads |
 | 0.28.0 | Private matcher socket v1 | Paired MKV replay | Optional replay recognition dimensions and synthetic HA labels | Revisioned face decisions in replay only |

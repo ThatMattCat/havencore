@@ -40,7 +40,7 @@ class HASnapshotError(RuntimeError):
     """Raised when HA capture is unrecoverable (auth, missing entity, network)."""
 
 
-async def capture_burst(camera: str, n: int, interval_ms: int, *, mirror=None) -> list[np.ndarray]:
+async def capture_burst(camera: str, n: int, interval_ms: int, *, mirror=None, recheck=None) -> list[np.ndarray]:
     """Pull N frames from `camera_proxy/<camera>`, decode to BGR.
 
     Returns the decoded frames in capture order. Frames that fail to decode
@@ -65,6 +65,8 @@ async def capture_burst(camera: str, n: int, interval_ms: int, *, mirror=None) -
 
     async with aiohttp.ClientSession(timeout=timeout, headers=headers) as session:
         for i in range(n):
+            if recheck:
+                await recheck()
             try:
                 async with session.get(url) as resp:
                     if resp.status != 200:

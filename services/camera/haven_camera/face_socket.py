@@ -19,7 +19,8 @@ class _Response(MatchReply):
 class SocketMatcher:
     interface_version = 1
 
-    def __init__(self, directory: Path):
+    def __init__(self, directory: Path, *, pilot=None):
+        self.pilot = pilot
         self.path = directory / "matcher.sock"
 
     def healthy(self) -> bool:
@@ -48,6 +49,11 @@ class SocketMatcher:
                 {"width": v.width, "height": v.height, "owner": v.owner} for v in views
             ],
         }
+        if self.pilot:
+            if self.pilot.pin.camera != camera:
+                raise ValueError("wrong pilot camera")
+            await asyncio.to_thread(self.pilot.current)
+            header["run_id"] = str(self.pilot.run_id)
         reader, writer = await asyncio.open_unix_connection(self.path, limit=2048)
         try:
             writer.write(json.dumps(header).encode() + b"\n")

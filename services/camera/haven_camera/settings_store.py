@@ -39,6 +39,8 @@ def _widens_recording(now: Media, target: Media) -> bool:
 
 def _check_restore(current: Settings, target: Settings) -> None:
     """A rollback must not restart stopped inputs or weaken existing exclusions."""
+    if "production" in (current.mode, target.mode):
+        raise SettingsError("production requires explicit review and import")
     active = {c.id: c for c in current.cameras}
     if any(route not in current.routes for route in target.routes):
         raise SettingsError("routes restore requires explicit review and import")
@@ -166,6 +168,24 @@ class SettingsStore:
         if candidate != settings:
             raise SettingsError("draft contains unsaved changes to inherited settings")
         cameras = resolve(candidate, inventory)
+        if candidate.owner == "legacy" and candidate.cameras[0].enabled:
+            # A handoff is not an unpause or permission to remove exclusions.
+            before = self.read(state.active) if state.active else None
+            if (
+                not before
+                or before.mode != "production"
+                or not before.cameras[0].enabled
+                or before.cameras[0].id != candidate.cameras[0].id
+                or before.cameras[0].source != candidate.cameras[0].source
+                or before.cameras[0].masks
+                or self.db.execute(
+                    "SELECT media_inventory FROM camera_settings_state"
+                ).fetchone()
+                != (inventory.media_revision,)
+            ):
+                raise SettingsError(
+                    "switchback requires the same enabled, unmasked camera and inventory"
+                )
         for effective in cameras.values():
             if effective.camera.enabled:
                 effective.binding.secret(environment)

@@ -75,16 +75,19 @@ class EvidenceStore:
         *,
         clock: Callable[[], datetime] = _now,
         visit_run: UUID | None = None,
+        pilot=None,
     ):
         if not db.autocommit:
             raise ValueError("evidence needs an autocommit connection")
         self.db = db
         self.clock = clock
         self.visit_run = visit_run
+        self.pilot = pilot
         self._inventory = Inventory.model_validate(inventory.model_dump())
         self._revision = revision
         with self._active():
             settings = SettingsStore(db).read(revision)
+            self.production = settings.mode == "production"
             self._cameras = resolve(settings, self._inventory)
             (volume,) = db.execute(
                 "SELECT media_volume FROM camera_settings_state WHERE singleton"
@@ -97,9 +100,9 @@ class EvidenceStore:
                 self._root.mkdir(mode=0o700)
                 os.fsync(parent.fd)
 
-    def replay_config(self, camera, revision):
+    def recording_config(self, camera, revision):
         if self.visit_run is None or revision != self._revision:
-            raise RevisionConflict("inactive replay writer")
+            raise RevisionConflict("inactive recording writer")
         return self._cameras[camera]
 
     def reload(self, revision, configs):
@@ -129,6 +132,10 @@ class EvidenceStore:
         if not isinstance(picture, Picture) or picture.stream[1] != "main":
             raise ValueError("expected a recovered main picture")
         revision = self._revision
+        if self.production:
+            if not self.pilot:
+                raise Unavailable
+            self.pilot.check(picture.stream[0], revision, self.visit_run)
         policy = self._cameras.get(picture.stream[0])
         if (
             not policy
@@ -226,6 +233,8 @@ class EvidenceStore:
         ids = [asset.id for asset in assets]
 
         def check():
+            if self.production:
+                self.pilot.check(camera, revision, self.visit_run)
             if self.visit_run is not None:
                 if len(owners) != 1:
                     raise Unavailable

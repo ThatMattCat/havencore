@@ -471,8 +471,9 @@ class Route(Model):
 
 class Settings(Model):
     schema_version: Version
-    mode: Literal["replay", "shadow"]
-    delivery: Literal["dry_run"]
+    mode: Literal["replay", "shadow", "production"]
+    delivery: Literal["dry_run", "agent"]
+    owner: Literal["pilot", "legacy"] | None = None
     profiles: list[Profile] = Field(default_factory=list, max_length=32)
     cameras: list[Camera] = Field(min_length=1, max_length=32)
     rules: list[Rule] = Field(default_factory=list, max_length=128)
@@ -599,6 +600,12 @@ def _camera(
 
 def resolve(settings: Settings, inventory: Inventory) -> dict[str, EffectiveCamera]:
     """Enforce host restrictions after inheritance, before any secret lookup."""
+    production = settings.mode == "production"
+    if production:
+        if not settings.owner or len(settings.cameras) != 1:
+            raise SettingsError("production requires one camera and an explicit owner")
+    elif settings.owner or settings.delivery != "dry_run":
+        raise SettingsError("ownership and delivery require production")
     profiles = {name: Profile(id=name, base=name) for name in PROFILES}
     for i, profile in enumerate(settings.profiles):
         if profile.id in profiles:
@@ -622,13 +629,29 @@ def resolve(settings: Settings, inventory: Inventory) -> dict[str, EffectiveCame
         result[camera.id] = _camera(camera, binding, profiles[camera.profile], path)
         if settings.mode == "replay" and binding.adapter != "fixture":
             raise SettingsError(f"{path}.source replay requires fixtures")
+        if production:
+            if (
+                binding.adapter != "rtsp"
+                or camera.detector.preferred == "fixture"
+                or camera.audio.enabled
+                or camera.ha_inputs
+            ):
+                raise SettingsError(f"{path} production requires RTSP video only")
+            if settings.owner == "legacy" and result[camera.id].masks:
+                raise SettingsError(f"{path} legacy capture cannot apply masks")
+            if settings.delivery == "agent" and (
+                settings.owner != "pilot" or not camera.enabled
+            ):
+                raise SettingsError("delivery requires an enabled pilot")
         if camera.recognition.enabled:
             if (
-                settings.mode != "replay"
+                settings.mode == "shadow"
                 or not result[camera.id].capture.pre_roll_s
                 or "person" not in result[camera.id].objects
             ):
-                raise SettingsError(f"{path}.recognition requires paired replay video")
+                raise SettingsError(
+                    f"{path}.recognition requires paired replay video or paired production video"
+                )
             try:
                 camera.recognition.calibration(camera.id)
             except ValueError:

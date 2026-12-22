@@ -12,6 +12,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from uuid import UUID
 
+import camera_guard
 import config
 import gallery
 from db import db
@@ -44,6 +45,7 @@ class _Geometry(_Model):
 class _Request(_Model):
     schema_version: int = Field(ge=1, le=1)
     request_id: UUID
+    run_id: UUID | None = None
     camera: str = Field(pattern=r"^[a-z][a-z0-9_]{0,47}$")
     views: list[_Geometry] = Field(min_length=1, max_length=3)
 
@@ -93,6 +95,7 @@ class _Listener:
 
     async def request(self, reader):
         header = _Request.model_validate_json(await reader.readline())
+        camera_guard.check_match(header.camera, header.run_id)
         model = self.models[header.camera]
         heads = []
         for view in header.views:
@@ -101,9 +104,11 @@ class _Listener:
         if await reader.read(1):
             raise ValueError("extra data")
         revision = await gallery_revision()
+        camera_guard.check_match(header.camera, header.run_id)
         result = await self.matcher.match(header.camera, tuple(heads))
         if await gallery_revision() != revision:
             raise ValueError("gallery changed during match")
+        camera_guard.check_match(header.camera, header.run_id)
         if result.get("person_id"):
             result["person_id"] = str(result["person_id"])
         return (
@@ -164,6 +169,7 @@ async def serve(directory=Path("/run/haven-face")):
     profiles = json.loads(raw, object_pairs_hook=_profiles)
     if not isinstance(profiles, dict):
         raise TypeError("expected profile map")
+    camera_guard.check_profiles(profiles)
     listener = _Listener(profiles, await asyncio.to_thread(embedder.weights_revision))
     path = directory / "matcher.sock"
     # Pre-bind so a second worker cannot unlink a running listener.

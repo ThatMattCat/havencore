@@ -1778,6 +1778,67 @@ Review stays off by default. No automatic learning, shadow capture changes,
 live services, hardware trial, TalkBack, installation, deployment or real
 notifications. Production ownership and switchback remain open.
 
+### Single-camera ownership
+
+CAM-14f, 2026-12-22 UTC. Camera 0.31.0, synthetic inputs only. The
+[single-camera pilot](../../../services/camera/README.md#single-camera-pilot)
+and [face guard](../face-recognition/README.md#pilot-ownership) are
+separate opt-ins. Neither starts through the checked-in Compose files.
+
+- **Ownership.** [Pilot tests](../../../services/camera/tests/test_pilot.py)
+  used disposable PostgreSQL 15, a private directory and loopback RTSP.
+  A second supervisor, held legacy lock, missing guard, wrong entity,
+  wrong catalog and stale pin all failed before opening a stream.
+  Restart changed the writer UUID. The original visit kept its old
+  binding and lost its notice. History-only runs had no delivery grant.
+  An external publication fenced the writer and invalidated health.
+  Losing the face guard stopped the pilot. A disabled camera started
+  no reader and issued no legacy permission. Both host and camera masks
+  prevented switchback. A combined unpause and switchback failed.
+- **Queued work.** Pausing during a held matcher request left zero
+  decisions, evidence rows and files. The [face tests](../../../services/face-recognition/app/tests/test_camera_guard.py)
+  covered both triggers, competing bursts, stale and retained MQTT,
+  mismatched runs, permission loss during capture and withheld publication.
+  An unrelated HA entity still worked. The existing shadow and replay
+  isolation tests passed.
+- **Two processes.** Repeated the generated visit with the extracted
+  wheel and a network-isolated face process sharing the lock directory.
+  Used the real socket listener with a synthetic comparison and gallery
+  revision. The CPU SSD observed a drawn person at five frames/s. There
+  was one preview connection, one main connection and one visit. MQTT
+  and manual triggers started zero legacy bursts. The visit had a silent
+  clip, a full unmatched crop, a thumbnail and one review offer.
+  Read authority alone could not open review. A review credential
+  authorized a label. After switching to legacy, the same catalog
+  returned the correction, withheld pilot authority and erased the
+  label and files on the private erasure request. A trigger queued
+  during the pilot was discarded. A fresh trigger ran the stub legacy
+  pipeline once and published one simulated result.
+- **Delivery.** Passed the generated private changes, detail and two
+  health responses unchanged through the [agent alert fixture](../../../services/agent/tests/test_camera_alerts.py)
+  with its clock set to the health observation, an armed person rule,
+  fake phone consent, a test display and a loopback hint receiver.
+  Two dispatch attempts produced one content-free hint, one phone
+  inbox item and one public room item. After switchback both inboxes
+  were empty. Repeating with switchback after queuing but before
+  dispatch produced no hint or pickup. Existing grant, revocation,
+  digest, stale revision and restart cases passed. This did not test
+  the policy editor against emitted dwell facts. See [CAM-14h](../../next-steps.md#cam-14--production-integration).
+
+All 316 camera tests passed with pinned models, private MQTT and
+loopback RTSP. The face suite passed 253 tests with six existing
+Pydantic warnings. The agent passed 114 focused tests plus the two
+temporary delivery cases above. Built the source archive, wheel and
+API reference. Checked default, shadow, Coral and combined Compose
+configurations. Ruff passed on the camera changes and new face files.
+The touched legacy face files still have pre-existing diagnostics.
+No new face diagnostics. No client or paired protocol changes.
+
+The lock requires a shared local filesystem, one configured face
+process and correct physical mappings. It cannot fence an old binary,
+an unmapped alias or an independent subscriber. No live inventory,
+installation, rollout, household media, device trial or real delivery.
+
 ### Required scenarios
 
 | Replay | Evidence to assert |

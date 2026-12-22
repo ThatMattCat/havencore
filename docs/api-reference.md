@@ -706,12 +706,22 @@ person observation. Scope a decision to its member and uninterrupted
 have different meanings. The [matcher socket](services/face-recognition/README.md#private-track-matcher)
 adds no HTTP endpoint or paired fields. Shadow cannot write face decisions.
 
-The shipped supervisor reports `mode=shadow`. Neither this report nor
-private visit history authorizes delivery. The agent reserves a
-[production check](services/camera/design.md#deliver-camera-alerts)
-for matching explicit authority on the visit and its current writer.
-No shipped writer asserts it. These checks leave the [paired inbox
-formats](#camera-alert-pickup) unchanged.
+The default shadow supervisor reports `mode=shadow`. The separate
+[0.31.0 pilot](../services/camera/README.md#single-camera-pilot)
+uses the same private reads and adds erasure and optional review.
+It mounts no setup, grouping, HA or mirror routes. Only an active
+pilot can report a production RTSP writer. Private health adds
+`run_id` (UUIDv4) and `delivery_authorized` (boolean) to its camera.
+Check the top-level `mode`, `revision`, expiry, status and `paused` too.
+A lost writer returns 503. Paused and legacy runs have no pilot writer.
+
+Pilot visit detail adds the original `mode`, `producer`, `run_id`
+and `delivery_authorized` alongside `config_revision`. A history-only
+pilot records false. Older visits lack the binding. A restart can
+leave a true historical value with no valid notice or matching writer.
+The [agent checks both responses](services/camera/design.md#deliver-camera-alerts).
+These private fields leave the [paired inbox](#camera-alert-pickup)
+unchanged.
 
 Only the supervisor with a [distinct edit credential](../services/camera/README.md#dashboard-visit-edits)
 mounts `POST /v1/visits/{visit_id}/move`. Use the [dashboard edit body](#dashboard-activity)

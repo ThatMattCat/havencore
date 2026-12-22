@@ -56,6 +56,23 @@ class PreflightTests(unittest.TestCase):
         self.assertTrue(result["blocked"])
         return result["sources"][0]["issues"]
 
+    def test_pilot_counts_the_reader_even_if_legacy_is_still_listed(self):
+        self.sheet.worker = "production"
+        self.settings = load(Settings, FIXTURES / "shadow-rtsp.yaml")
+        self.inventory = load(Inventory, FIXTURES / "rtsp-inventory.yaml")
+        self.settings.mode, self.settings.owner = "production", "pilot"
+        self.source.camera = self.settings.cameras[0].id
+        self.source.worker_ref = self.inventory.sources[0].ref
+        self.source.ha_inputs.clear()
+        self.source.expected_worker_masks = 2
+        self.assertIn("source.production_mismatch", self.problems())
+        self.settings.cameras[0].enabled = True
+        self.assertIn("duplicate_owner.capture", self.problems())
+        self.source.owners["manual"].clear()
+        self.source.mqtt["trigger"].clear()
+        self.source.ha_events.clear()
+        self.assertFalse(self.report()["blocked"])
+
     def test_golden_report_and_alias_redaction(self):
         result = cli(SHEET, *WORKER)
         self.assertEqual(result.returncode, 1)

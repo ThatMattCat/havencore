@@ -66,7 +66,7 @@ blocked and recheck after any revision, consent or membership change.
   even when discovery used a naming fallback. Check the exact sensor and
   snapshot entity, field of view, resolution, zone label in `camera_zones`,
   device identity, main and preview roles and any source replacements.
-- For `shadow` or `replay`, supply the current effective settings document
+- For `shadow`, `replay` or `production`, supply the current effective settings document
   and matching host inventory, using consistent aliases. A startup seed
   can lag dashboard edits and a portable export removes bindings.
   Match `camera` and `worker_ref` to every inventory binding, including
@@ -116,6 +116,15 @@ capture should be active, independent of a shadow pause. Counts group
 writers by physical camera and effect. Multiple paths to one instance
 still need an event deduplication check. Multiple instances block even
 if a switchback is planned. This tool provides no runtime fence.
+
+For the [single-camera pilot](../../../services/camera/README.md#single-camera-pilot),
+`worker: production` checks the expected capture state against the
+published camera and counts the enabled pilot reader automatically.
+Keep independently active manual and MQTT processors in their own
+columns. A second active processor blocks the report. Check that the
+legacy guard covers all paths before treating a subscription as passive.
+Legacy ownership needs a listed processor and a paused camera needs
+zero active capture paths. Confirm the guard and lock state separately.
 
 ### Other readers, grants and alerts
 

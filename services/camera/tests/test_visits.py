@@ -231,6 +231,7 @@ class LifecycleTests(VisitCase):
         from haven_camera.service import application
 
         shadow = SimpleNamespace(
+            pilot=None,
             dsn=self.dsn,
             root=None,
             stopping=Event(),

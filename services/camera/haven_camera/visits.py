@@ -123,6 +123,7 @@ class VisitStore:
         revision: int,
         *,
         inventory: Inventory | None = None,
+        pilot=None,
         policy: VisitPolicy = DEFAULT_POLICY,
         clock: Callable[[], datetime] = utcnow,
         next_id: Callable[[], UUID] = uuid4,
@@ -137,11 +138,29 @@ class VisitStore:
             raise ValueError("camera unavailable")
         self._rtsp = config.source.adapter == "rtsp"
         self.mode = settings.mode
+        self.pilot = pilot
+        self.origin = None
+        if settings.mode == "production":
+            if not pilot or settings.owner != "pilot" or inventory is None:
+                raise RevisionConflict("exclusive pilot required")
+            pilot.check(camera, revision, pilot.run_id)
+            self.origin = {
+                "mode": settings.mode,
+                "producer": config.source.adapter,
+                "delivery_authorized": settings.delivery == "agent",
+            }
+        elif pilot:
+            raise RevisionConflict("unexpected pilot")
         self.face_config = None
         self.media_config = None
         self.spatial_config = None
         media = config.media.save_clips or config.media.save_stills
-        if config.spatial or config.recognition.enabled or (inventory and media):
+        if (
+            pilot
+            or config.spatial
+            or config.recognition.enabled
+            or (inventory and media)
+        ):
             # A draft alone omits the operator's masks. Bind the same host
             # policy that was checked at publication before evaluating geometry.
             if inventory is None:
@@ -179,6 +198,12 @@ class VisitStore:
             ).fetchone()
             if state["active"] != self.revision:
                 raise RevisionConflict("reload visit settings")
+            if self.pilot:
+                self.pilot.check(
+                    self.camera,
+                    self.revision,
+                    self.pilot.run_id if startup else self.run_id,
+                )
             if peer_visit is not None:
                 # Lock both camera writers in one order, including for edits
                 # going the other way. Readers do not take these locks.
@@ -201,6 +226,8 @@ class VisitStore:
                 if not stream or stream["run_id"] != self.run_id:
                     raise RevisionConflict("inactive visit writer")
             yield cur
+            if self.pilot:
+                self.pilot.check(self.camera, self.revision, self.run_id)
 
     def recover(self, *, session_id: UUID | None = None):
         """Call once on supervisor startup, before accepting any fresh observations."""
@@ -209,7 +236,11 @@ class VisitStore:
 
     def recover_locked(self, cur, session_id):
         """Start a writer under the settings row lock, also during a live swap."""
-        run_id = self.next_id()
+        if self.pilot:
+            if self.run_id:
+                raise RevisionConflict("pilot already recovered")
+            self.pilot.check(self.camera, self.revision, self.pilot.run_id)
+        run_id = self.pilot.run_id if self.pilot else self.next_id()
         cur.execute(
             """INSERT INTO camera_visit_streams (camera,run_id) VALUES (%s,%s)
                ON CONFLICT (camera) DO UPDATE SET run_id=excluded.run_id, epoch=0""",
@@ -220,6 +251,26 @@ class VisitStore:
         self.run_id = run_id
         # Only writers started together share a monotonic time base.
         self.session_id = session_id or run_id
+
+    @staticmethod
+    def retire(db, camera, revision):
+        """Close interrupted history even when a paused/legacy owner has no writer."""
+        with transaction(db) as cur:
+            if (
+                cur.execute(
+                    "SELECT active FROM camera_settings_state FOR SHARE"
+                ).fetchone()["active"]
+                != revision
+            ):
+                raise RevisionConflict("inactive revision")
+            cur.execute("DELETE FROM camera_visit_streams WHERE camera=%s", (camera,))
+            visit = cur.execute(
+                "SELECT * FROM camera_visits WHERE camera=%s AND state<>'closed' FOR UPDATE",
+                (camera,),
+            ).fetchone()
+            if visit:
+                VisitStore._end_members(cur, visit, "restart")
+                emit_revision(cur, visit, "closed", history=True)
 
     def _live(self, cur):
         return cur.execute(
@@ -238,13 +289,17 @@ class VisitStore:
             next_id=self.next_id,
         )
 
-    def _close(self, cur, visit, reason):
+    @staticmethod
+    def _end_members(cur, visit, reason):
         cur.execute(
             """UPDATE camera_visit_members SET state='ended',end_reason=%s
                WHERE visit_id=%s AND track_id IS NOT NULL AND state<>'ended'""",
             (reason, visit["id"]),
         )
         visit.update(state="closed", end_reason=reason)
+
+    def _close(self, cur, visit, reason):
+        self._end_members(cur, visit, reason)
         self._emit(cur, visit, "closed", history=reason in ("restart", "reset"))
 
     def _advance(self, cur, now):
@@ -334,8 +389,8 @@ class VisitStore:
     def _new(self, cur, epoch, at, *, previous=None, reason=None):
         return cur.execute(
             """INSERT INTO camera_visits
-               (id,camera,run_id,epoch,config_revision,state,started_at,last_at,previous_id,end_reason)
-               VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) RETURNING *""",
+               (id,camera,run_id,epoch,config_revision,state,started_at,last_at,previous_id,end_reason,origin)
+               VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) RETURNING *""",
             (
                 self.next_id(),
                 self.camera,
@@ -347,6 +402,7 @@ class VisitStore:
                 at,
                 previous,
                 reason,
+                Jsonb(self.origin) if self.origin else None,
             ),
         ).fetchone()
 
@@ -614,8 +670,13 @@ class VisitStore:
             if target is None:
                 new = self._new(cur, old["epoch"], old["started_at"], reason="split")
                 cur.execute(
-                    "UPDATE camera_visits SET run_id=%s,config_revision=%s WHERE id=%s",
-                    (old["run_id"], old["config_revision"], new["id"]),
+                    "UPDATE camera_visits SET run_id=%s,config_revision=%s,origin=%s WHERE id=%s",
+                    (
+                        old["run_id"],
+                        old["config_revision"],
+                        Jsonb(old["origin"]) if old["origin"] else None,
+                        new["id"],
+                    ),
                 )
             else:
                 new = closed(target, target_revision)

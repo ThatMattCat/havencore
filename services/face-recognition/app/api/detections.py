@@ -15,6 +15,7 @@ from typing import Annotated, Optional
 from fastapi import APIRouter, Body, Header, HTTPException, Path as PathParam, Query
 from fastapi.responses import Response
 
+import camera_guard
 import gallery
 import pipeline
 import review
@@ -46,7 +47,13 @@ async def trigger(
     event_id = uuid.uuid4()
     captured_at = datetime.now(timezone.utc)
     try:
-        return await pipeline.process_event(camera, event_id, captured_at)
+        async with camera_guard.trigger(camera) as recheck:
+            result = await pipeline.process_event(camera, event_id, captured_at, recheck=recheck)
+            if recheck:
+                await recheck()
+            return result
+    except camera_guard.Inactive:
+        raise HTTPException(409, "Camera capture unavailable") from None
     except HASnapshotError as e:
         # Auth / wrong entity / network — caller can fix and retry.
         logger.warning("HA capture failed for camera=%s: %s", camera, e)

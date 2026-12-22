@@ -1,4 +1,4 @@
-"""Bounded evidence requests from committed replay sightings. No live inputs."""
+"""Bounded evidence requests from committed replay or pilot sightings."""
 
 import asyncio
 from collections import Counter

@@ -7,7 +7,7 @@ dedicated GPU and exposes an HTTP API consumed by the agent's
 SvelteKit `/people/*` dashboard, and an MQTT bridge that turns Home
 Assistant person-sensor triggers into identified / unknown events.
 
-For isolated camera replay the service also has an optional
+For isolated replay and the [single-camera pilot](../camera/README.md#single-camera-pilot) the service also has an optional
 [read-only track matcher](../../docs/services/face-recognition/README.md#private-track-matcher).
 It uses a private Unix socket with no HTTP route. Compose leaves it off.
 
@@ -88,7 +88,7 @@ for downstream policy use; the service itself does not gate on it).
 
 | Method | Path | Purpose |
 |---|---|---|
-| `POST` | `/api/trigger?camera=...` | Run the full pipeline once on demand for an HA camera entity |
+| `POST` | `/api/trigger?camera=...` | Run the full pipeline once on demand for an HA camera entity. A guarded camera without current legacy permission returns 409. |
 | `GET` | `/api/detections` | List activity with `camera`, `since_seconds_ago`, `person_id`, `review_state`, `unknowns_only`, `visitors_only` and `limit`. See [eligibility and expiry](../../docs/services/face-recognition/README.md#detection-outcomes-and-review-eligibility). |
 | `POST` | `/api/detections/availability` | Internal batch check for paired history. Maps available detection IDs to review eligibility. |
 | `GET` | `/api/detections/{id}/snapshot` | Stream the captured JPEG |
@@ -308,6 +308,7 @@ container start).
 | `FACE_REC_MATCH_THRESHOLD` | `0.50` | Cosine similarity must exceed this between views and for each winning match |
 | `FACE_REC_MATCH_MARGIN` | `0.05` | Minimum similarity lead over a different person, in (0, 2]. Requires local calibration. |
 | `FACE_REC_IMPROVEMENT_THRESHOLD` | `0.65` | Match must clear this to additionally feed the gallery |
+| `FACE_REC_PILOT` | unset | [Exclusive trigger guard](../../docs/services/face-recognition/README.md#pilot-ownership) for one logical camera, exact HA entity and catalog. Requires the private directory and erasure hook. |
 | `FACE_REC_TRACK_PROFILES` | unset | Explicit camera ID to quality profile JSON map for [private face replay](../../docs/services/face-recognition/README.md#private-track-matcher). Requires a dedicated socket directory. |
 | `FACE_REC_QUALITY_PROFILES` | `{}` | Optional [day and IR settings by camera](../../docs/services/face-recognition/README.md#camera-quality-profiles). Automatic learning and review suggestions require explicit settings. |
 | `FACE_REC_QUALITY_FLOOR` | `0.40` | Faces below this quality are discarded outright |

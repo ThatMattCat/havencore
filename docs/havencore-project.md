@@ -94,6 +94,14 @@ to the same catalog as the capture owner. Preserve erasure and corrected
 reads on switchback. Isolated tests only. Shadow and Compose leave review
 off. No installation, deployment, hardware checks or real delivery.
 
+CAM-14f, 2026-12-22 UTC. The [one-camera pilot](services/camera/verification.md#single-camera-ownership)
+binds RTSP, matching and evidence to one guarded writer. Switchback
+retains review and erasure in the same catalog. Keep both legacy triggers
+guarded and leave agent pins empty. Use the [operator procedure](../services/camera/README.md#stop-or-switch-back)
+in isolation. The setup UI still controls shadow only. CAM-14g needs a
+separate sound opt-in under the same ownership checks. No rollout,
+device changes or real notifications.
+
 ### Completed camera development
 
 [HavenCore cameras](camera-plan.md) through CAM-12d, 2026-12-22.

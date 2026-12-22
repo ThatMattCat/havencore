@@ -233,7 +233,13 @@ class TrackRecorder:
     ) -> UUID | None:
         """Return the committed decision ID only for a new, exact sighting."""
         store = self.store
-        if store.mode != "replay":
+        if store.mode != "replay" and not (
+            store.pilot
+            and store.face_config
+            and decision.revisions
+            and self.calibration
+            == store.face_config.camera.recognition.calibration(store.camera)
+        ):
             raise StaleFrame
         if decision.revisions and (
             model_revision != decision.revisions.model

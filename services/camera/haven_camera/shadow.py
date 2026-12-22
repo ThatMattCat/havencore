@@ -1,4 +1,4 @@
-"""Exclusive shadow supervisor. Nothing in the API factory starts this loop."""
+"""Exclusive shadow or single-camera pilot supervisor. Nothing in the API factory starts this loop."""
 
 import asyncio
 from collections import Counter
@@ -14,12 +14,14 @@ from .coral import CoralPool, CoverageGap
 from .cpu import CpuDetector
 from .detection import Scanner, StaleFrame
 from .evidence import EvidenceStore
+from .face_socket import SocketMatcher
 from .faces import FaceSelector
 from .ha import HAInbox
 from .ingest import Supervisor, probe
 from .legacy import MAX_AGE_MS, LegacySource, millis
 from .media_volume import StoragePressure, locked_volume
 from .microphone import Microphone
+from .pilot import Pilot
 from .replay_evidence import ReplayEvidence
 from .settings import Inventory, Settings, resolve
 from .settings_io import SettingsError
@@ -52,6 +54,8 @@ def claim(db, settings, inventory, managed):
     store.initialize()
     revision = store.status().active
     if not revision:
+        if settings.mode != "shadow":
+            raise RevisionConflict("publish pilot settings first")
         return store.publish(0, "shadow", settings, inventory, {}).active, settings
     # A stale container restart must never undo a stop or a stronger mask.
     active = store.read(revision)
@@ -106,14 +110,17 @@ class CameraWorker:
         self.producer = config.binding.adapter
         self.faces = self._face_job = self._face_visit = None
         plane = None
+        private = (store.mode == "replay" and self.producer == "fixture") or (
+            store.pilot and self.producer == "rtsp"
+        )
         if matcher is not None:
             if (
-                store.mode != "replay"
-                or self.producer != "fixture"
+                not private
+                or (store.pilot and matcher.pilot is not store.pilot)
                 or config != store.face_config
                 or source is None
             ):
-                raise ValueError("face matching requires an opted-in replay writer")
+                raise ValueError("face matching requires an opted-in private writer")
             plane = config.camera.recognition.calibration(store.camera)
             self.faces = FaceSelector(plane, source, matcher)
         if source is not None:
@@ -133,15 +140,15 @@ class CameraWorker:
         self.recording = None
         self.evidence = evidence
         if evidence is not None and (
-            store.mode != "replay"
-            or self.producer != "fixture"
+            not private
+            or store.pilot is not evidence.pilot
             or source is None
             or not (config.camera.media.save_stills or config.camera.media.save_clips)
             or not store.run_id
             or store.run_id != evidence.visit_run
-            or config != evidence.replay_config(store.camera, store.revision)
+            or config != evidence.recording_config(store.camera, store.revision)
         ):
-            raise ValueError("evidence requires an opted-in replay writer")
+            raise ValueError("evidence requires an opted-in private writer")
 
     def retune(self, replacement):
         """Between frames, install fresh analysis under the new writer fence."""
@@ -265,7 +272,7 @@ class CameraWorker:
             if self.recording:
                 await self.recording.finish()
         self.ha.pending.clear()
-        if self.source is not None and not self.retired:
+        if self.source is not None and not self.retired and not self.store.pilot:
             for track in self.tracker.stop():
                 await asyncio.to_thread(self.recorder.end, track)
 
@@ -379,7 +386,9 @@ class Shadow:
         *,
         managed=False,
         endpoints: Path | None = None,
+        pilot: Pilot | None = None,
     ):
+        self.pilot = pilot
         self.managed = managed
         self.endpoints = endpoints
         self.seed = settings
@@ -399,6 +408,24 @@ class Shadow:
         self.broker = "offline"
         self.storage = "pending"
         self.sweeps = 0
+
+    async def checked_health(self):
+        result = self.health()
+        if self.pilot and self.cameras and not self.stopping.is_set():
+            try:
+                await asyncio.to_thread(self.pilot.current)
+            except (RevisionConflict, OSError, psycopg.Error):
+                self.stopping.set()
+            if self.stopping.is_set():
+                result["status"] = "stopped"
+            else:
+                key = self.pilot.pin.camera
+                writer = self.cameras[key].store
+                result["cameras"][key].update(
+                    run_id=writer.run_id,
+                    delivery_authorized=writer.origin["delivery_authorized"],
+                )
+        return result
 
     def health(self):
         now = utcnow()
@@ -421,7 +448,7 @@ class Shadow:
         )
         return {
             "schema_version": 1,
-            "mode": "shadow",
+            "mode": self.settings.mode,
             "revision": self.revision,
             "status": "stopped"
             if self.stopping.is_set()
@@ -459,6 +486,11 @@ class Shadow:
                 state = await asyncio.to_thread(SettingsStore(leader).status)
                 if state.active != self.revision:
                     raise RevisionConflict("shadow revision changed")
+                if self.pilot:
+                    if self.cameras:
+                        await asyncio.to_thread(self.pilot.current)
+                    else:
+                        self.pilot.check_guard()
                 if loop.time() >= sweep:
                     self.storage = await asyncio.to_thread(
                         maintain, self.evidence, self.root, self.inventory.reserve_bytes
@@ -560,7 +592,7 @@ class Shadow:
             and worker.config.camera.audio == config.camera.audio
         )
 
-    def _worker(self, config, streams, writer):
+    def _worker(self, config, streams, writer, evidence=None):
         if streams is None:
             source = self.cameras[writer.camera].source
         elif not config.binding.video:
@@ -576,6 +608,10 @@ class Shadow:
             writer,
             self.sound_groups,
             self.inlet(config.binding),
+            matcher=SocketMatcher(self.pilot.directory, pilot=self.pilot)
+            if self.pilot and writer.face_config
+            else None,
+            evidence=evidence,
         )
 
     async def _start(self, worker):
@@ -618,6 +654,8 @@ class Shadow:
 
     async def apply(self, draft, key, name, restore=None):
         """Called under changes. Quiesce writers at frame boundaries, leaving peer readers up."""
+        if self.pilot or draft.mode != "shadow":
+            raise RevisionConflict("pilot changes require offline approval")
         configs = resolve(draft, self.inventory)
         config = configs[key]
         streams = []
@@ -680,11 +718,16 @@ class Shadow:
     @asynccontextmanager
     async def supervise(self, models: Path, fixtures: Path, client):
         if (
-            self.settings.mode != "shadow"
+            self.settings.mode != ("production" if self.pilot else "shadow")
             or self.tasks
-            or (not self.managed and not any(c.enabled for c in self.settings.cameras))
+            or (self.pilot and self.managed)
+            or (
+                not self.pilot
+                and not self.managed
+                and not any(c.enabled for c in self.settings.cameras)
+            )
         ):
-            raise ValueError("expected unused shadow supervisor")
+            raise ValueError("expected unused supervisor with matching mode")
         self.models, self.fixtures = models, fixtures
         self.pool = None
         self.session_id = uuid4()
@@ -705,10 +748,19 @@ class Shadow:
                 for k, c in resolve(self.settings, self.inventory).items()
                 if c.camera.enabled
             }
+            if self.pilot and not await asyncio.to_thread(
+                self.pilot.claim, stack, leader, self.settings, self.stopping
+            ):
+                configs.clear()
+                await asyncio.to_thread(
+                    VisitStore.retire, leader, self.pilot.pin.camera, self.revision
+                )
             backends = {
                 c.camera.detector.preferred for c in configs.values() if c.binding.video
             }
-            if len(backends) > 1 or (not configs and not self.managed):
+            if len(backends) > 1 or (
+                not configs and not self.managed and not self.pilot
+            ):
                 raise ValueError("expected enabled shadow cameras sharing one pool")
             self.evidence = await asyncio.to_thread(
                 EvidenceStore,
@@ -735,9 +787,23 @@ class Shadow:
                     key,
                     self.revision,
                     inventory=self.inventory,
+                    pilot=self.pilot,
                 )
                 await asyncio.to_thread(writer.recover, session_id=self.session_id)
-                workers.append(self._worker(config, self.streams(config), writer))
+                evidence = None
+                if self.pilot and writer.media_config:
+                    evidence = await asyncio.to_thread(
+                        EvidenceStore,
+                        await database(),
+                        self.root,
+                        self.inventory,
+                        self.revision,
+                        visit_run=writer.run_id,
+                        pilot=self.pilot,
+                    )
+                workers.append(
+                    self._worker(config, self.streams(config), writer, evidence)
+                )
             operations = [
                 self._watch(leader),
                 self._publish(feed, client),
@@ -746,8 +812,16 @@ class Shadow:
             self.tasks = [asyncio.create_task(self._guard(op)) for op in operations]
             try:
                 for camera in workers:
+                    if self.pilot:
+                        await asyncio.to_thread(self.pilot.current)
                     await self._start(camera)
                 workers.clear()
+                if (
+                    self.pilot
+                    and self.settings.owner == "legacy"
+                    and self.settings.cameras[0].enabled
+                ):
+                    await self.pilot.switchback(stack)
                 yield self
             finally:
                 self.stopping.set()

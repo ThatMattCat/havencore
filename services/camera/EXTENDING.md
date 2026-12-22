@@ -124,6 +124,14 @@ missing observation require different fixes. See [scenario v1](README.md#scenari
 
 ## Upgrade or revert
 
+Camera 0.31.0 adds the separate [single-camera pilot](README.md#single-camera-pilot)
+and a `pilot_api` reference. Run `haven-camera-settings init` to add nullable
+visit origin metadata. Old visits remain ineligible. Keep the guard and
+matching camera version together, including during [switchback](README.md#stop-or-switch-back).
+A previous camera binary cannot read the new production settings. A
+previous face binary can ignore exclusive ownership. Never downgrade
+either against a pilot catalog or remove its erasure hook.
+
 Camera 0.30.0 adds [visit review](README.md#review-generated-visits).
 Run `haven-camera-settings init` to add the review table, effective
 decision view and erased profile fingerprints. The kit emits a separate
