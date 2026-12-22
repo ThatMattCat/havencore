@@ -5,14 +5,16 @@ import re
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import NamedTuple
+from typing import Literal, NamedTuple, get_args
 
 from .domain import Detection, Frame, Packet, Payload, Signal
 
 MAX_BYTES = 1_048_576
-OBJECTS = ("person", "animal", "vehicle", "package")
+ObjectClass = Literal["person", "animal", "vehicle", "package"]
+OBJECTS = get_args(ObjectClass)
 HA_CLASSES = ("motion", "person", "animal", "vehicle", "doorbell", "contact")
-SOUNDS = ("knock", "bark", "impact", "alarm", "loud_change")
+SoundClass = Literal["knock", "bark", "impact", "alarm", "loud_change"]
+SOUNDS = get_args(SoundClass)
 CLASSES = {"object": OBJECTS, "ha": HA_CLASSES, "sound": SOUNDS}
 
 

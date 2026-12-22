@@ -1,7 +1,7 @@
 # HavenCore camera service
 
-CAM-04a provides local logic replay and a private FastAPI shell. The
-existing camera path stays in service. See the [design](../../docs/services/camera/design.md)
+The package supports local logic replay, versioned settings and a private
+FastAPI shell. The existing camera path stays in service. See the [design](../../docs/services/camera/design.md)
 and [verification plan](../../docs/services/camera/verification.md).
 
 ## Offline smoke test
@@ -21,6 +21,99 @@ revision 3. Expect six observations across four synthetic visits, one
 reset and `comparison.passed` set to true. Exit codes are 0 for a match,
 1 for a comparison failure and 2 for invalid input. The installed command
 is `haven-camera-replay fixtures/smoke.json`.
+
+## Camera settings v1
+
+CAM-04b adds a local operator CLI. Settings v1 accepts fixture sources,
+replay mode and dry-run delivery only. The CLI checks proposed capabilities
+without opening a stream or executing a rule. The standalone replay
+command still takes its revision label from the scenario.
+
+From `services/camera`, install in a virtual environment and check the
+synthetic [draft](fixtures/settings.yaml) against the separate
+[host inventory](fixtures/inventory.yaml). Both commands work offline
+after installation, without a database or credentials.
+
+```sh
+python -m pip install '.[api,test]'
+haven-camera-settings schema
+haven-camera-settings validate fixtures/settings.yaml --inventory fixtures/inventory.yaml
+```
+
+`schema` generates JSON Schema for both inputs, including capture units,
+bounds, expected restart costs and preset overrides. `validate` reports
+effective capture and score settings in camera order. The first example
+inherits a 64 MiB ring from its profile, sets five samples/s explicitly
+and combines two masks. The second inherits a 12 s post-roll.
+
+- Use one UTF-8 YAML document per file, up to 256 KiB, 16,384 nodes,
+  24 levels and 128 characters per scalar. Use lowercase `true` and
+  `false`. Unknown fields, tags, aliases and duplicate keys fail validation.
+  IDs match `[a-z][a-z0-9_]{0,47}`.
+- Pick `entry`, `driveway` or `panoramic_yard` directly, or define a
+  shared profile with a unique ID and one of these bases. The schema
+  version fixes the built-in defaults. Camera overrides win over profile
+  settings. For object scores a zone can override the camera, then a
+  matching home, away or sleeping mode can override the zone.
+- Keep the inventory under operator control. Each camera and source
+  reference must match exactly one binding. Declare the main stream
+  for pre-roll, supported object and sound classes, and rate and memory
+  caps. Host and camera masks always combine. Polygons use 3–32 normalized
+  vertices with no repeated closing point, collinear turns or crossings.
+  Dry-run rules must target a zone and supported object on that camera.
+- The inventory alone accepts `secret_ref`, the name of an environment
+  variable matching `HAVEN_CAMERA_SOURCE_[A-Z0-9_]{1,48}`. Provision its
+  value outside the files and command line. Import and restore check
+  availability for enabled sources. Revisions store symbolic source IDs.
+  The inventory, secret references and values stay outside PostgreSQL.
+  No file accepts a raw endpoint, credential, recipient or grant.
+- Sound classes describe synthetic events only. Audio defaults off.
+  Recognition, automatic enrollment, clip and audio storage are unavailable.
+  No command starts capture, changes a device or sends a notification.
+
+### Publish and restore
+
+For a rehearsal, set `HAVEN_CAMERA_SETTINGS_DSN` privately to a disposable
+PostgreSQL 15 database with an empty schema. Run `init` there to install
+the [camera tables](haven_camera/settings.sql). It is safe to repeat.
+Read `status` before editing. The following sequence assumes a fresh
+database and a verified synthetic baseline.
+
+```sh
+haven-camera-settings init
+haven-camera-settings status
+haven-camera-settings import fixtures/settings.yaml --inventory fixtures/inventory.yaml --name baseline --expected-revision 0
+haven-camera-settings mark-good --expected-revision 1
+trial=$(mktemp)
+sed 's/detect_fps: 5/detect_fps: 8/' fixtures/settings.yaml > "$trial"
+haven-camera-settings import "$trial" --inventory fixtures/inventory.yaml --name trial --expected-revision 1
+haven-camera-settings export
+haven-camera-settings restore --inventory fixtures/inventory.yaml --expected-revision 2
+```
+
+Each publish locks one state row, checks the expected revision and
+commits an immutable document and active pointer together. `mark-good`
+explicitly checkpoints the verified active revision. Restore revalidates
+the checkpoint against current host limits and bindings, then publishes
+a new revision. In this example revision 3 restores 1 and retains 2.
+Restoring a removed or rebound camera, restarting a stopped input,
+widening audio consent or dropping an active mask requires a separately
+reviewed import. A failed transaction leaves both pointers intact.
+After a lost response, check `status` before any retry. Exit codes are
+0 for success, 2 for invalid input or missing prerequisites, 3 for a
+revision conflict and 4 for a database failure.
+
+`export` prints an anonymized YAML template of the active settings.
+It replaces local IDs, clears source references and polygon coordinates
+and switches off cameras and sound. Rebind each source, redraw each
+region and validate before importing. Keep the original local inventory
+and database private for recovery.
+
+Run `python -m unittest discover -s tests -v` with the extras above.
+To include concurrent publication, rollback, immutability and CLI tests,
+set `HAVEN_CAMERA_TEST_DSN` separately to a disposable PostgreSQL 15
+database. Each test creates and drops a unique schema. The tests never
+fall back to the operator DSN.
 
 ## Scenario v1
 
@@ -76,10 +169,15 @@ vehicle and delayed motion at 500 ms. Compare `observed_at` with
   worker startup. Compose, authentication and health wiring belong to CAM-05f.
   To include the in-process app test, install `.[api,test]` in an isolated
   environment and run `python -m unittest discover -s tests`.
+- [settings.py](haven_camera/settings.py) owns the schema, resolution
+  and export projection. [settings_io.py](haven_camera/settings_io.py)
+  bounds YAML input. [settings_store.py](haven_camera/settings_store.py)
+  handles publication for the [CLI](haven_camera/settings_cli.py).
 
-| Package | Adapter interface | Scenario and report | Models and live contracts |
-|---|---|---|---|
-| 0.1.0 | fixture v1 | JSON v1 | None |
+| Package | Adapter interface | Scenario and report | Settings | Models and live contracts |
+|---|---|---|---|---|
+| 0.2.0 | fixture v1 | JSON v1 | YAML v1 | None |
+| 0.1.0 | fixture v1 | JSON v1 | None | None |
 
 Replay uses only the standard library. The [package metadata](pyproject.toml)
 pins FastAPI 0.136.3 for the optional app and HTTPX 0.28.1 for its test.

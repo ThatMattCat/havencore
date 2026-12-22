@@ -1,0 +1,386 @@
+"""Camera settings v1. Offline validation never instantiates a source or a worker."""
+
+from collections.abc import Mapping
+from dataclasses import dataclass
+from itertools import combinations
+from math import isclose
+from typing import Annotated, Literal
+
+from pydantic import (
+    AfterValidator,
+    BaseModel,
+    ConfigDict,
+    Field,
+    SecretStr,
+    field_validator,
+)
+
+from .scenario import OBJECTS, SOUNDS, ObjectClass, SoundClass
+from .settings_io import SettingsError
+
+Id = Annotated[str, Field(pattern=r"^[a-z][a-z0-9_]{0,47}$")]
+Version = Annotated[int, Field(ge=1, le=1)]
+Unit = Annotated[float, Field(ge=0, le=1)]
+Point = Annotated[list[Unit], Field(min_length=2, max_length=2)]
+Mode = Literal["home", "away", "sleeping"]
+Preset = Literal["entry", "driveway", "panoramic_yard"]
+
+
+class Model(BaseModel):
+    model_config = ConfigDict(
+        strict=True, extra="forbid", allow_inf_nan=False, hide_input_in_errors=True
+    )
+
+
+def _turn(a: Point, b: Point, c: Point) -> float:
+    return (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
+
+
+def _intersects(a: Point, b: Point, c: Point, d: Point) -> bool:
+    for axis in (0, 1):
+        if max(a[axis], b[axis]) < min(c[axis], d[axis]) or max(c[axis], d[axis]) < min(
+            a[axis], b[axis]
+        ):
+            return False
+    return _turn(a, b, c) * _turn(a, b, d) <= 0 and _turn(c, d, a) * _turn(c, d, b) <= 0
+
+
+class Region(Model):
+    polygon: list[Point] = Field(min_length=3, max_length=32)
+
+    @field_validator("polygon")
+    @classmethod
+    def simple_polygon(cls, points):
+        size = len(points)
+        for i in range(size):
+            if isclose(
+                _turn(points[i - 2], points[i - 1], points[i]), 0, abs_tol=1e-10
+            ):
+                raise ValueError("duplicate or collinear vertices")
+        for i, j in combinations(range(size), 2):
+            if j - i not in (1, size - 1) and _intersects(
+                points[i - 1], points[i], points[j - 1], points[j]
+            ):
+                raise ValueError("self-intersection")
+        return points
+
+
+class Capture(Model):
+    detect_fps: int = Field(5, ge=1, le=30, description="Samples/s, hot")
+    pre_roll_s: int = Field(20, ge=0, le=60, description="Seconds, reader restart")
+    post_roll_s: int = Field(8, ge=0, le=60, description="Seconds, hot")
+    ring_mib: int = Field(32, ge=1, le=256, description="MiB, reader restart")
+
+
+# Presets and implicit defaults are part of v1. Preserve these when adding a reader.
+PROFILES = {
+    "entry": Capture(pre_roll_s=10),
+    "driveway": Capture(post_roll_s=12),
+    "panoramic_yard": Capture(ring_mib=64),
+}
+
+
+class Profile(Model):
+    """A reusable override of one built-in preset in the same revision."""
+
+    id: Id
+    base: Preset
+    capture: Capture = Field(default_factory=Capture)
+    min_score: Unit | None = None
+
+
+class Source(Model):
+    adapter: Literal["fixture"]
+    ref: Id
+
+
+class Binding(Source):
+    """Operator-owned inventory. A reference can only address camera secrets."""
+
+    camera: Id
+    secret_ref: (
+        Annotated[str, Field(pattern=r"^HAVEN_CAMERA_SOURCE_[A-Z0-9_]{1,48}$")] | None
+    ) = Field(None, repr=False)
+    max_detect_fps: int = Field(30, ge=1, le=30)
+    main_stream: bool = False
+    objects: list[ObjectClass] = Field(
+        default_factory=lambda: list(OBJECTS), max_length=len(OBJECTS)
+    )
+    sounds: list[SoundClass] = Field(default_factory=list, max_length=len(SOUNDS))
+    masks: list[Region] = Field(default_factory=list, max_length=16)
+
+    @field_validator("objects", "sounds")
+    @classmethod
+    def unique_classes(cls, values):
+        if len(set(values)) != len(values):
+            raise ValueError("duplicate class")
+        return values
+
+    def secret(self, environment: Mapping[str, str]) -> SecretStr | None:
+        if self.secret_ref is None:
+            return None
+        value = environment.get(self.secret_ref)
+        if not value or not value.strip():
+            raise SettingsError("source.secret_ref is unavailable")
+        return SecretStr(value)
+
+
+class Inventory(Model):
+    schema_version: Version
+    max_total_fps: int = Field(60, ge=1, le=240)
+    max_total_ring_mib: int = Field(256, ge=1, le=1024)
+    sources: list[Binding] = Field(min_length=1, max_length=32)
+
+    @field_validator("sources")
+    @classmethod
+    def unique_sources(cls, sources):
+        if len({s.ref for s in sources}) != len(sources) or len(
+            {s.camera for s in sources}
+        ) != len(sources):
+            raise ValueError("duplicate binding")
+        return sources
+
+
+class Audio(Model):
+    enabled: bool = False
+    classes: list[SoundClass] = Field(default_factory=list, max_length=len(SOUNDS))
+
+
+def _disabled(value: bool) -> bool:
+    if value:
+        raise ValueError("unavailable in replay")
+    return value
+
+
+Disabled = Annotated[
+    bool, AfterValidator(_disabled), Field(json_schema_extra={"const": False})
+]
+
+
+class Media(Model):
+    save_clips: Disabled = False
+    save_audio: Disabled = False
+
+
+class Recognition(Model):
+    enabled: Disabled = False
+    automatic_enrollment: Disabled = False
+
+
+class Detector(Model):
+    preferred: Literal["fixture"] = "fixture"
+
+
+class Zone(Region):
+    id: Id
+    min_score: Unit | None = None
+
+
+class ModeOverride(Model):
+    mode: Mode
+    min_score: Unit
+
+
+class Camera(Model):
+    id: Id
+    profile: Id
+    source: Source
+    enabled: bool = True
+    capture: Capture = Field(default_factory=Capture)
+    detector: Detector = Field(default_factory=Detector)
+    audio: Audio = Field(default_factory=Audio)
+    media: Media = Field(default_factory=Media)
+    recognition: Recognition = Field(default_factory=Recognition)
+    min_score: Unit = Field(0.5, description="Object score fraction, hot")
+    modes: list[ModeOverride] = Field(default_factory=list, max_length=3)
+    zones: list[Zone] = Field(default_factory=list, max_length=16)
+    masks: list[Region] = Field(default_factory=list, max_length=16)
+
+
+class Condition(Model):
+    label: ObjectClass = Field(alias="class")
+    dwell_s: int = Field(ge=1, le=3600)
+    modes: list[Mode] = Field(min_length=1, max_length=3)
+
+
+class Action(Model):
+    kind: Literal["ignore", "history", "digest", "notify"]
+    priority: Literal["normal", "high"] = "normal"
+
+
+class Rule(Model):
+    id: Id
+    camera: Id
+    zone: Id
+    when: Condition
+    action: Action
+
+
+class Settings(Model):
+    schema_version: Version
+    mode: Literal["replay"]
+    delivery: Literal["dry_run"]
+    profiles: list[Profile] = Field(default_factory=list, max_length=32)
+    cameras: list[Camera] = Field(min_length=1, max_length=32)
+    rules: list[Rule] = Field(default_factory=list, max_length=128)
+
+
+@dataclass(frozen=True)
+class EffectiveCamera:
+    camera: Camera
+    binding: Binding
+    capture: Capture
+    origins: dict[str, str]
+    masks: tuple[Region, ...]
+    min_score: float
+    score_origin: str
+
+    def score_threshold(self, zone: Zone | None, mode: Mode) -> tuple[float, str]:
+        for override in self.camera.modes:
+            if override.mode == mode:
+                return override.min_score, "mode"
+        if zone is not None and zone.min_score is not None:
+            return zone.min_score, "zone"
+        return self.min_score, self.score_origin
+
+
+def _camera(
+    camera: Camera, binding: Binding, preset: Profile, path: str
+) -> EffectiveCamera:
+    profile = PROFILES[preset.base].model_dump(exclude_unset=True)
+    profile.update(preset.capture.model_dump(exclude_unset=True))
+    score, origin = camera.min_score, "default"
+    if "min_score" in camera.model_fields_set:
+        origin = "camera"
+    elif preset.min_score is not None:
+        score, origin = preset.min_score, "profile"
+    explicit = camera.capture.model_dump(exclude_unset=True)
+    capture = Capture(**(profile | explicit))
+    origins = {
+        key: "camera" if key in explicit else "profile" if key in profile else "default"
+        for key in Capture.model_fields
+    }
+    if capture.detect_fps > binding.max_detect_fps:
+        raise SettingsError(f"{path}.capture.detect_fps exceeds source capability")
+    if capture.pre_roll_s and not binding.main_stream:
+        raise SettingsError(f"{path}.capture.pre_roll_s requires main stream")
+    classes = camera.audio.classes
+    if (
+        (camera.audio.enabled and not classes)
+        or len(set(classes)) != len(classes)
+        or not set(classes) <= set(binding.sounds)
+    ):
+        raise SettingsError(f"{path}.audio.classes missing, duplicate or unavailable")
+    if len({z.id for z in camera.zones}) != len(camera.zones):
+        raise SettingsError(f"{path}.zones duplicate id")
+    if len({m.mode for m in camera.modes}) != len(camera.modes):
+        raise SettingsError(f"{path}.modes duplicate mode")
+    return EffectiveCamera(
+        camera,
+        binding,
+        capture,
+        origins,
+        (*binding.masks, *camera.masks),
+        score,
+        origin,
+    )
+
+
+def resolve(settings: Settings, inventory: Inventory) -> dict[str, EffectiveCamera]:
+    """Enforce host restrictions after inheritance, before any secret lookup."""
+    profiles = {name: Profile(id=name, base=name) for name in PROFILES}
+    for i, profile in enumerate(settings.profiles):
+        if profile.id in profiles:
+            raise SettingsError(f"profiles.{i}.id duplicate or reserved profile")
+        profiles[profile.id] = profile
+    sources = {s.ref: s for s in inventory.sources}
+    result = {}
+    for i, camera in enumerate(settings.cameras):
+        path = f"cameras.{i}"
+        if camera.id in result:
+            raise SettingsError(f"{path}.id duplicate camera")
+        binding = sources.get(camera.source.ref)
+        if (
+            not binding
+            or binding.camera != camera.id
+            or binding.adapter != camera.source.adapter
+        ):
+            raise SettingsError(f"{path}.source unbound or mismatched")
+        if camera.profile not in profiles:
+            raise SettingsError(f"{path}.profile unknown profile")
+        result[camera.id] = _camera(camera, binding, profiles[camera.profile], path)
+    if sum(c.capture.detect_fps for c in result.values()) > inventory.max_total_fps:
+        raise SettingsError("capture.detect_fps exceeds host budget")
+    if (
+        sum(c.capture.ring_mib for c in result.values() if c.capture.pre_roll_s)
+        > inventory.max_total_ring_mib
+    ):
+        raise SettingsError("capture.ring_mib exceeds host budget")
+    seen = set()
+    for i, rule in enumerate(settings.rules):
+        path = f"rules.{i}"
+        if rule.id in seen:
+            raise SettingsError(f"{path}.id duplicate rule")
+        seen.add(rule.id)
+        target = result.get(rule.camera)
+        if not target or rule.zone not in {z.id for z in target.camera.zones}:
+            raise SettingsError(f"{path}.zone unknown camera or zone")
+        if rule.when.label not in target.binding.objects:
+            raise SettingsError(f"{path}.when.class unavailable")
+        if len(set(rule.when.modes)) != len(rule.when.modes):
+            raise SettingsError(f"{path}.when.modes duplicate mode")
+    return result
+
+
+def redacted_template(settings: Settings) -> dict:
+    """Portable tuning only. Force a new local binding and redraw every region."""
+    aliases = {name: name for name in PROFILES}
+    profiles = []
+    for i, profile in enumerate(settings.profiles, 1):
+        aliases[profile.id] = f"profile_{i}"
+        item = profile.model_dump(
+            include={"base", "capture", "min_score"}, exclude_unset=True
+        )
+        profiles.append({"id": aliases[profile.id], **item})
+    cameras = []
+    names = {}
+    zones = {}
+    for i, camera in enumerate(settings.cameras, 1):
+        name = names[camera.id] = f"camera_{i}"
+        item = camera.model_dump(
+            include={"capture", "min_score", "modes", "detector"},
+            exclude_unset=True,
+        )
+        item.update(
+            id=name,
+            profile=aliases[camera.profile],
+            source={"adapter": camera.source.adapter, "ref": None},
+            enabled=False,
+            audio={"enabled": False, "classes": camera.audio.classes},
+            masks=[{"polygon": None} for _ in camera.masks],
+            zones=[],
+        )
+        for j, zone in enumerate(camera.zones, 1):
+            alias = zones[camera.id, zone.id] = f"zone_{j}"
+            item["zones"].append(
+                {"id": alias, "polygon": None, "min_score": zone.min_score}
+            )
+        cameras.append(item)
+    rules = [
+        {
+            "id": f"rule_{i}",
+            "camera": names[rule.camera],
+            "zone": zones[rule.camera, rule.zone],
+            "when": rule.when.model_dump(by_alias=True),
+            "action": rule.action.model_dump(),
+        }
+        for i, rule in enumerate(settings.rules, 1)
+    ]
+    return {
+        "schema_version": 1,
+        "mode": "replay",
+        "delivery": "dry_run",
+        "profiles": profiles,
+        "cameras": cameras,
+        "rules": rules,
+    }

@@ -16,9 +16,10 @@ CAM-03a adds complete, resumable rescans with a dashboard preview.
 CAM-03b binds recognition to one subject and preserves the face region.
 CAM-03c and CAM-03d separate labels and corrections from adding a
 reference on the dashboard and paired phones. CAM-04a adds the private
-service skeleton and deterministic offline replay. Verified locally,
-awaiting rollout. Next in the [camera queue](#camera-work), CAM-04b
-versions camera profiles and settings.
+service skeleton and deterministic offline replay. CAM-04b adds
+versioned profiles, local capability checks and settings recovery.
+Verified locally, awaiting rollout. Next in the [camera queue](#camera-work),
+CAM-04c ingests concurrent local video streams.
 HC-01 through HC-38 remain complete and deployed.
 For each `next` or `fresh next`, follow [Next steps](#next-steps)
 and the [handoff instructions](#working-across-checkouts).
@@ -1002,9 +1003,16 @@ household media, real notifications and deployment remain separate.
     Source and installed CLI reports were byte-identical for three synthetic
     cameras, six observations and one reset. Visits use fixture grouping.
     No deployment, device access or notifications.
-- [ ] **CAM-04b — Version camera profiles and settings.**
+- [x] **CAM-04b — Version camera profiles and settings.**
   Server. Implement validated configuration, secret references, capabilities,
   CLI import, redacted export, revision conflict tests and known-good restore.
+  - Server, 2026-12-22. [Settings v1](../services/camera/README.md#camera-settings-v1)
+    uses fixture-only YAML and a separate local inventory. All 26 camera
+    tests passed, including seven in disposable PostgreSQL 15 schemas.
+    One of four concurrent edits won. The installed CLI restored revision
+    1 as 3. Failed activation left state intact. Restore refused to drop
+    a new mask or restart a stopped input.
+    No deployment, live capture, device changes or notifications.
 - [ ] **CAM-04c — Ingest concurrent local video streams.**
   Server. Supervise independent readers, bound queues and reconnect safely.
   Test three generated streams with stalls, format changes and stale frames.

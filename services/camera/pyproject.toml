@@ -4,9 +4,10 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "haven-camera"
-version = "0.1.0"
+version = "0.2.0"
 requires-python = ">=3.10"
 description = "Private HavenCore camera service and offline replay"
+dependencies = ["pydantic==2.13.4", "PyYAML==6.0.3", "psycopg[binary]==3.3.3"]
 
 [project.optional-dependencies]
 api = ["fastapi==0.136.3"]
@@ -14,6 +15,10 @@ test = ["httpx==0.28.1"]
 
 [project.scripts]
 haven-camera-replay = "haven_camera.replay:main"
+haven-camera-settings = "haven_camera.settings_cli:main"
 
 [tool.setuptools.packages.find]
 include = ["haven_camera*"]
+
+[tool.setuptools.package-data]
+haven_camera = ["settings.sql"]

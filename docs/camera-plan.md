@@ -1,9 +1,10 @@
 # HavenCore cameras
 
 **In progress.** The [camera package](../services/camera/README.md)
-supports offline replay. The plan is to run the local service on the
-same server as the rest of the stack, with the existing USB Coral connected
-directly to that host. HavenCore will own the whole path from video and
+supports offline replay and versioned fixture settings. The plan is to
+run the local service on the same server as the rest of the stack, with
+the existing USB Coral connected directly to that host. HavenCore will
+own the whole path from video and
 sound to the activity someone sees on their phone. There is no Frigate
 dependency, second camera server or VM passthrough in this design.
 

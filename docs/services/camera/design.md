@@ -108,8 +108,11 @@ defaults, profile, camera, zone and active mode in that order. Show the
 effective value, its source, units, bounds and restart cost. Masks combine
 and restrictive permissions win. A rule cannot enable a disabled sensor.
 
-This synthetic configuration illustrates the intended owner experience.
-It is a design example for replay, with no connection to a real camera.
+The [settings CLI](../../../services/camera/README.md#camera-settings-v1)
+implements v1 validation and publication for synthetic sources. Validate
+this example with the [fixture inventory](../../../services/camera/fixtures/inventory.yaml).
+Live readers, CPU and Coral detection, recognition and rule evaluation
+remain separate steps. The CLI does not connect to a camera.
 
 ```yaml
 schema_version: 1
@@ -120,8 +123,8 @@ cameras:
     profile: panoramic_yard
     source: {adapter: fixture, ref: two_arrivals}
     capture: {detect_fps: 5, pre_roll_s: 20, post_roll_s: 8}
-    detector: {preferred: coral_usb, fallback: cpu}
-    recognition: {enabled: true, automatic_enrollment: false}
+    detector: {preferred: fixture}
+    recognition: {enabled: false, automatic_enrollment: false}
     audio: {enabled: false, classes: [knock, impact]}
     media: {save_clips: false, save_audio: false}
     zones:

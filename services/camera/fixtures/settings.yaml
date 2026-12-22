@@ -1,0 +1,30 @@
+schema_version: 1
+mode: replay
+delivery: dry_run
+profiles:
+  - id: wide_view
+    base: panoramic_yard
+    min_score: 0.55
+cameras:
+  - id: demo_entry
+    profile: wide_view
+    source: {adapter: fixture, ref: two_arrivals}
+    capture: {detect_fps: 5, pre_roll_s: 20}
+    audio: {enabled: false, classes: [knock, impact]}
+    masks:
+      - polygon: [[0.8, 0], [1, 0], [1, 0.2]]
+    zones:
+      - id: path
+        min_score: 0.6
+        polygon: [[0.42, 0.38], [0.56, 0.38], [0.80, 1.0], [0.25, 1.0]]
+    modes:
+      - {mode: away, min_score: 0.7}
+  - id: demo_drive
+    profile: driveway
+    source: {adapter: fixture, ref: vehicle}
+rules:
+  - id: path_dwell
+    camera: demo_entry
+    zone: path
+    when: {class: person, dwell_s: 30, modes: [away, sleeping]}
+    action: {kind: notify, priority: high}
