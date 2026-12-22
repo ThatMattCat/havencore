@@ -1,0 +1,12 @@
+schema_version: 1
+mode: shadow
+delivery: dry_run
+cameras:
+  - id: demo_entry
+    profile: entry
+    source: {adapter: microphone, ref: entry_sensor}
+    capture: {pre_roll_s: 0}
+    audio:
+      enabled: true
+      microphone: entry_mic
+      classes: [knock, alarm]

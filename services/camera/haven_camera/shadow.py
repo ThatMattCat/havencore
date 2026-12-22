@@ -16,6 +16,7 @@ from .ha import HAInbox
 from .ingest import Supervisor
 from .legacy import MAX_AGE_MS, LegacySource, millis
 from .media_volume import StoragePressure, locked_volume
+from .microphone import Microphone
 from .settings import Inventory, Settings, resolve
 from .settings_store import RevisionConflict, SettingsStore
 from .tracking import Tracker
@@ -74,6 +75,7 @@ class CameraWorker:
             self.tracker = Tracker(store.camera)
             self.recorder = TrackRecorder(store)
         self.ha = HAInbox(config.camera.ha_inputs)
+        self.microphone = Microphone(config.camera.audio)
         self.counts = Counter()
         self.status = "waiting" if source is not None else "sensor_only"
         self.last_sample = self.last_scan = None
@@ -119,6 +121,9 @@ class CameraWorker:
         ended = self.source is None
         while not stopping.is_set():
             await self.ha.drain(self.store)
+            if stopping.is_set():
+                break
+            await self.microphone.drain(self.store)
             if loop.time() >= tick:
                 await asyncio.to_thread(self.store.tick)
                 tick = loop.time() + TICK_S
@@ -165,6 +170,7 @@ class CameraWorker:
             "counts": dict(self.counts),
             "comparison": dict(self.source.counts) if legacy else {},
             "ha": self.ha.health(now),
+            "audio": self.microphone.health(),
         }
 
 
@@ -193,6 +199,11 @@ class Shadow:
             or self.broker != "connected"
             or self.storage != "ok"
             or any(c["status"] == "stalled" for c in cameras.values())
+            or any(
+                c["audio"]["status"] == "unavailable"
+                or c["audio"]["flag"] in ("silence", "clipping")
+                for c in cameras.values()
+            )
             or any(
                 item["status"] != "available"
                 for c in cameras.values()
@@ -244,6 +255,12 @@ class Shadow:
                 sweep = loop.time() + SWEEP_S
             await asyncio.sleep(TICK_S)
 
+    async def _stop_microphones(self):
+        # Do not wait for HTTP shutdown, video readers or visit ticks to drain.
+        await self.stopping.wait()
+        for camera in self.cameras.values():
+            camera.microphone.stop()
+
     async def _publish(self, feed, client):
         publish = mqtt_publisher(client)
         while not self.stopping.is_set():
@@ -267,7 +284,7 @@ class Shadow:
             for k, v in resolve(self.settings, self.inventory).items()
             if v.camera.enabled
         }
-        video = {k: c for k, c in configs.items() if c.binding.adapter != "ha"}
+        video = {k: c for k, c in configs.items() if c.binding.video}
         backends = {c.camera.detector.preferred for c in video.values()}
         if (
             self.settings.mode != "shadow"
@@ -329,7 +346,7 @@ class Shadow:
                     VisitStore, await database(), key, self.revision
                 )
                 await asyncio.to_thread(writer.recover)
-                if config.binding.adapter == "ha":
+                if not config.binding.video:
                     source = None
                 elif config.binding.adapter == "legacy":
                     source = LegacySource(key, config.capture.detect_fps)
@@ -342,7 +359,21 @@ class Shadow:
                 if isinstance(camera.source, Supervisor):
                     await stack.enter_async_context(camera.source)
 
-            operations = [self._watch(leader, evidence), self._publish(feed, client)]
+            operations = [
+                self._watch(leader, evidence),
+                self._publish(feed, client),
+                self._stop_microphones(),
+            ]
+            for camera in self.cameras.values():
+                if camera.microphone.audio.enabled:
+                    origin = (
+                        camera.source.buffers[camera.store.camera, "sub"].start_ms
+                        if isinstance(camera.source, Supervisor)
+                        else millis()
+                    )
+                    operations.append(
+                        camera.microphone.run(models, fixtures, camera, origin)
+                    )
             operations.extend(c.run(self.stopping) for c in self.cameras.values())
             self.tasks = [asyncio.create_task(self._guard(op)) for op in operations]
             try:

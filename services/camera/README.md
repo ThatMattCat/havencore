@@ -3,7 +3,7 @@
 The package supports local logic replay, versioned settings, supervised
 video ingest, masked frame recovery, opt-in event storage, CPU and
 [USB Coral detection](#usb-coral-worker), [tracking](#object-tracking),
-[face selection](#face-selection) and [private visit history](#visit-history-v1).
+[face selection](#face-selection), [local sound](#local-sound) and [private visit history](#visit-history-v1).
 The [shadow service](#shadow-service) can compare these results with a
 legacy burst. The existing camera path stays in service.
 See the [design](../../docs/services/camera/design.md)
@@ -72,7 +72,7 @@ and combines two masks. The second inherits a 12 s post-roll.
   availability for enabled sources. Revisions store symbolic source IDs.
   The inventory, secret references and values stay outside PostgreSQL.
   No file accepts a raw endpoint, credential, recipient or grant.
-- Sound classes describe synthetic events only. Audio defaults off.
+- Audio defaults off. [Microphone analysis](#local-sound) needs its own binding.
   Recognition, automatic enrollment and audio storage are unavailable.
   [Event media](#private-event-evidence) requires separate host and
   camera opt-ins.
@@ -764,7 +764,7 @@ and the PostgreSQL and Mosquitto images from Compose cached locally, run
 
 ```sh
 docker compose --profile kokoro --profile camera-shadow config --quiet
-docker build -t havencore-camera:0.12.0 services/camera
+docker build -t havencore-camera:0.13.0 services/camera
 HAVEN_CAMERA_TEST_MODEL=/absolute/path/to/ssd_mobilenet_v1_12.onnx services/camera/test-shadow.sh
 ```
 
@@ -808,7 +808,8 @@ do not expire visit history.
   explicitly mapped burst can supply samples. For `ha`, use the
   [sensor-only configuration](#home-assistant-inputs). Apply masks from both files
   before motion and detection. The service rejects source credentials,
-  recording, sound, recognition and automatic enrollment. It never executes
+  recording, recognition and automatic enrollment. For optional sound,
+  bind a [separate local input](#local-sound). The service never executes
   rules, opens reviews, saves pictures or sends alerts.
 - First startup publishes revision 1 in an empty shadow database. Later
   starts require the mounted settings and inventory to match the active
@@ -866,7 +867,7 @@ automations unchanged. No input requests a picture or runs a rule.
    removed inputs. Portable exports omit the list.
 2. For sensors alone, set `adapter: ha` in both the source and inventory,
    specify `pre_roll_s: 0`, leave `main_stream` false and omit `detector`.
-   Bind at least one sensor. An all-HA run loads no model and reports
+   Bind at least one sensor. A run with only HA inputs loads no model and reports
    `sensor_only`. Cameras using the legacy or fixture adapter also record
    fresh signals while waiting for video or after frames stop. Their video
    setup still requires the pinned model at startup.
@@ -918,6 +919,77 @@ with a locally cached agent image, run the isolated image check above with
 `HAVEN_CAMERA_TEST_AGENT_IMAGE=agent:latest` alongside `HAVEN_CAMERA_TEST_MODEL`.
 The agent uses a synthetic HA server on disposable loopback.
 
+## Local sound
+
+CAM-06b adds opt-in microphone analysis to shadow mode. It can run alone
+or alongside video and HA. Camera video readers continue to discard audio.
+HA capabilities, legacy bursts, voice sessions and kiosk playback confer
+no microphone access. There is no audio upload, recording or transcription.
+
+### Configure a synthetic trial
+
+1. Compare [shadow-sound.yaml](fixtures/shadow-sound.yaml) with
+   [sound-inventory.yaml](fixtures/sound-inventory.yaml). Each microphone
+   has a unique logical ID in one inventory binding. Select a subset of
+   its `sounds` in that camera's `audio.classes`, match `audio.microphone`
+   and set `audio.enabled: true`. The camera must also be enabled. Use
+   `adapter: microphone` with zero pre-roll and no detector for sound
+   alone. With another source keep its adapter and add the same audio
+   fields. Neither a video model nor HA is needed for sound alone.
+2. Provide [yamnet.onnx](https://huggingface.co/zeropointnine/yamnet-onnx/tree/ac2ca3bd45d12ec1f19f1144205ea529b4e9dedf)
+   in the private `models/` directory. The [CPU adapter](haven_camera/sound.py)
+   verifies SHA-256 `1510041dce24a2e9e84ec546807ac408ae496da6d1ed41bc3ccba649623f8e19`
+   before loading the same bytes into ONNX Runtime. Even level-only mode
+   uses the model to flag interference. Nothing downloads at runtime.
+3. Supply a generated Matroska input at `fixtures/<microphone>.audio.mkv`
+   with one continuous mono or stereo track at 8–96 kHz. The
+   [reader](haven_camera/audio_reader.py) accepts a synthetic file or
+   a local named pipe. Start the stream with the reader. Use a pipe for
+   ephemeral input. The service never starts a device or an upstream
+   producer. A file plays once. Recreate the reader after an interrupted
+   stream, a timing gap, a missing model or a changed settings revision.
+4. Use the [revision workflow](#publish-and-restore). Stop analysis before
+   changing inputs. Switch off `audio.enabled` to keep other sources active
+   on restart. Restore cannot rebind an active microphone, revive it,
+   add a class or broaden selected hours. Exports omit the microphone ID
+   and clear consent. A revision change fences database writes at commit.
+   On detecting it the supervisor clears queued results and terminates
+   the worker, including native work or a blocked pipe read.
+
+To reproduce the [isolated trial](../../docs/services/camera/verification.md#local-sound),
+set `HAVEN_CAMERA_TEST_YAMNET` to the absolute model path alongside
+`HAVEN_CAMERA_TEST_MODEL` for [test-shadow.sh](test-shadow.sh). The image
+[generates](tests/synthetic_sound.py) a stereo tone and binds it separately
+from the burst. Add `HAVEN_CAMERA_TEST_AGENT_IMAGE=agent:latest` to include
+synthetic HA. For the wheel tests install the video, detection, api and
+test extras and use the disposable PostgreSQL setup above.
+
+### Interpreting results
+
+The worker resamples to 16 kHz mono and runs one CPU thread per microphone.
+It analyzes 975 ms every 480 ms, erases consumed samples and keeps only
+the overlap for the next window. The first usable window establishes an
+ambient floor. Silent or clipped windows and model scores of at least 0.2
+for wind, rain or echo suppress both triggers. Echo is a possible acoustic
+artifact. Its source is unknown.
+
+- The [class map](https://github.com/tensorflow/models/blob/master/research/audioset/yamnet/yamnet_class_map.csv)
+  supplies `knock`, `bark`, `impact`, `alarm`, `horn` and `glass_break`.
+  Glass requires both glass and shatter scores. An impact is a thud,
+  thunk, bang or crash. These experimental labels cannot replace alarms.
+- Defaults require `min_score: 0.5` and a rise of `rise_db: 6` over
+  ambient across at least `duration_ms: 20` of 5 ms bins. Set
+  `persistence` for consecutive qualifying windows (default one).
+  Each type has its own latch and `cooldown_s` (default five).
+  A drop of more than 3 dB below threshold or a score below 70% of
+  threshold releases the latch.
+- Select `loud_change` independently for unclassified level changes.
+  It defaults to `loud_db: 18` above ambient. Its score is the relative
+  rise divided by 60 dB, capped at one. This measures neither calibrated
+  sound pressure nor class probability. A simultaneous selected class
+  takes precedence. Optionally limit level observations with
+  `loud_hours_utc: [22, 23, 0, 1]`. By default all hours qualify.
+
 ## Scenario v1
 
 Use only synthetic data. Supply one UTF-8 JSON file up to 1 MiB. Duplicate
@@ -939,7 +1011,7 @@ keys, unknown fields and external source references are rejected.
 |---|---|
 | `frame` | `detections` holds 0–128 objects with `label`, `score` and normalized `box` edges in left, top, right, bottom order. Labels are person, animal, vehicle and package. |
 | `ha` | `label` is motion, person, animal, vehicle, doorbell or contact. The opaque string `source_event_id` stays in memory and is omitted from reports. |
-| `sound` | A synthetic `score` and `label` for knock, bark, impact, alarm or loud_change. No audio is read. |
+| `sound` | A synthetic `score` and `label` for any [supported sound](#interpreting-results). No audio is read. |
 | `reset` | Only `kind` and `at_ms`. Increment this camera's epoch. Reject subsequent frames observed before the reset. |
 
 Scores and box edges range from 0 to 1. Boxes must have positive area.
@@ -979,6 +1051,7 @@ vehicle and delayed motion at 500 ms. Compare `observed_at` with
 
 | Package | Adapter interface | Scenario and report | Settings | Models and live contracts |
 |---|---|---|---|---|
+| 0.13.0 | CPU YAMNet and relative level triggers v1 | Adds horn and glass_break | YAML v1 adds explicit microphone binding and tuning | Private audio health and sound observations, unchanged notices |
 | 0.12.0 | Agent HA observer and private inlet v1 | Replay unchanged | YAML v1 adds logical HA inputs and sensor-only source | Separate HA report credential, input health and optional observation state |
 | 0.11.0 | Passive legacy adapter v1 and shared scanner pool | JSON v1, panorama v1, tracking fixture v1 | YAML v1 adds shadow and legacy | Authenticated private health and reads, isolated notices, unchanged legacy MQTT |
 | 0.10.0 | Face matcher v1, tracker v1, region detector v1, USB worker `haven-ssd/1` | JSON v1, panorama v1, tracking fixture v1 | YAML v1 unchanged | Visit reads and MQTT notices v1, opt-in fixtures only |

@@ -440,6 +440,36 @@ No deployment, live HA, physical devices, household capture or real
 notifications. Check actual registry permissions, clock skew, event
 types and contact polarity separately before any authorized trial.
 
+### Local sound
+
+CAM-06b, 2026-12-22. All 173 camera tests passed from the 0.13.0 wheel
+with disposable PostgreSQL, Mosquitto, loopback video and both CPU
+models. The [isolated image check](../../../services/camera/README.md#local-sound)
+added a [generated stereo tone](../../../services/camera/tests/synthetic_sound.py)
+to the synthetic HA and burst trial. Four windows produced one alarm
+observation alongside six HA and four video observations. MQTT payloads
+validated as revision notices. With both optional inputs absent the
+image processed zero audio windows and recorded four video observations.
+The Compose profile and private mounts retained their isolation.
+
+- [Analysis tests](../../../services/camera/tests/test_sound.py) used
+  the pinned YAMNet graph for synthetic decaying impulses and a pulsed
+  tone. Injected class scores tested every mapping, unselected labels,
+  ambiguous glass, wind, rain and echo. Generated PCM tested silence,
+  clipping, duration, relative rise, persistence, hysteresis, cooldown
+  and erasure of partial buffers on failure and stop.
+- [Microphone tests](../../../services/camera/tests/test_microphone.py)
+  recorded an alarm with no video or HA. Selecting only level changes
+  yielded one `loud_change` instead. The media directory remained empty
+  of files. Opt-out opened no reader. A revision change stopped a blocked
+  named pipe reader before supervisor exit. A separate generated stream
+  through a named pipe also produced one alarm.
+
+These tests do not establish field accuracy or identify playback as
+the source of an echo. Check drift, latency, interference and per-class
+false alarms separately on authorized hardware. No deployment, household
+capture, device changes or real notifications.
+
 ### Required scenarios
 
 | Replay | Evidence to assert |

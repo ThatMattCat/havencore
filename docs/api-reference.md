@@ -697,6 +697,21 @@ three quiet seconds. After ten seconds without a report all mapped
 inputs show `disconnected`. Any unavailable input degrades health.
 The `ha` producer runs without video and reports `sensor_only`.
 
+[Local sound](../services/camera/README.md#local-sound) adds per-camera
+`audio` health with `status` (off, starting, running, ended, unavailable
+or stopped), the latest nullable `flag` (warming, clear, silence, clipping,
+wind, rain or echo), `windows`, `pending` and `dropped`. Unavailability,
+silence and clipping degrade supervisor health. The `microphone` producer
+also runs without video. The top-level backend describes video only.
+
+Private observations with `kind: sound` identify `source` as
+`sound/<microphone>`. For `producer.revision` of `yamnet/v1`, `score`
+is the selected class score. For `level/v1`, the label is `loud_change`
+and the score is a normalized rise over ambient. The observation time
+estimates the window midpoint. The receiver supplies `received_at`.
+There is no sound payload in revision notices, media, dashboard or
+paired responses. Existing playback grants confer no analysis rights.
+
 ### Cameras (zone mapping)
 
 `/api/cameras/*` manages the camera-to-zone map the autonomy engine reads

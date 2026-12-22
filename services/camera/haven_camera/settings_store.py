@@ -52,7 +52,14 @@ def _check_restore(current: Settings, target: Settings) -> None:
                 camera.audio.enabled
                 and (
                     not now.audio.enabled
+                    or now.audio.microphone != camera.audio.microphone
                     or not set(camera.audio.classes) <= set(now.audio.classes)
+                    or (
+                        "loud_change" in camera.audio.classes
+                        and now.audio.loud_hours_utc
+                        and not set(camera.audio.loud_hours_utc or range(24))
+                        <= set(now.audio.loud_hours_utc)
+                    )
                 )
             )
             or any(mask not in camera.masks for mask in now.masks)

@@ -415,6 +415,20 @@ counts, diagnostics or an explicit rule. Vehicle and animal events do
 not require a face request. Allow enriched camera-native crossing or
 linger facts if discovered. Keep the software geometry available regardless.
 
+CAM-06b adds [local sound](../../../services/camera/README.md#local-sound)
+in shadow mode. An isolated reader per opted-in microphone handles
+decoding, overlap, level gates and CPU inference. The supervisor accepts
+only a fixed [window report](../../../services/camera/haven_camera/microphone.py).
+It queues up to 16 selected onsets for the camera's existing writer and
+expires events after two seconds. It uses epoch one for sensor-only
+cameras and the current camera epoch otherwise. For paired fixtures
+the microphone and substream use the same monotonic playback origin.
+The estimated observation time is the 975 ms window midpoint, with
+up to 487.5 ms of placement uncertainty plus unknown upstream delay.
+Echo suppression uses a model score. No playback session data crosses
+into this service. Cross-camera and sound-to-track associations remain
+separate work.
+
 Use one opted-in microphone input per camera. If a stream carries audio
 by default, drop it before analysis or storage unless authorized. Bind
 analysis to that source, separately from kiosk playback and voice sessions.

@@ -14,7 +14,9 @@ ObjectClass = Literal["person", "animal", "vehicle", "package"]
 OBJECTS = get_args(ObjectClass)
 HAClass = Literal["motion", "person", "animal", "vehicle", "doorbell", "contact"]
 HA_CLASSES = get_args(HAClass)
-SoundClass = Literal["knock", "bark", "impact", "alarm", "loud_change"]
+SoundClass = Literal[
+    "knock", "bark", "impact", "alarm", "horn", "glass_break", "loud_change"
+]
 SOUNDS = get_args(SoundClass)
 CLASSES = {"object": OBJECTS, "ha": HA_CLASSES, "sound": SOUNDS}
 

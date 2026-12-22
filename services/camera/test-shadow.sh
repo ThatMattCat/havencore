@@ -2,7 +2,7 @@
 # Exercise the built image without joining Compose or using any household input.
 set -euo pipefail
 cd "$(dirname "$0")"
-image=${1:-havencore-camera:0.12.0}
+image=${1:-havencore-camera:0.13.0}
 model=${HAVEN_CAMERA_TEST_MODEL:?set the absolute path to the pinned ONNX model}
 test -f "$model"
 work=$(mktemp -d)
@@ -15,6 +15,7 @@ cleanup_shadow_test() {
     if [[ -n ${mqtt_socket:-} ]]; then docker volume rm "$mqtt_socket" >/dev/null; fi
     if [[ -n ${db_socket:-} ]]; then docker volume rm "$db_socket" >/dev/null; fi
     rm -f "$work/config/"{settings.yaml,inventory.yaml,read,mirror,ha}
+    rm -f "$work/entry_mic.audio.mkv"
     rmdir "$work/config" "$work"
 }
 trap cleanup_shadow_test EXIT
@@ -27,6 +28,17 @@ if [[ -n ${HAVEN_CAMERA_TEST_AGENT_IMAGE:-} ]]; then
 fi
 cp "fixtures/$draft.yaml" "$work/config/settings.yaml"
 cp fixtures/shadow-inventory.yaml "$work/config/inventory.yaml"
+audio=()
+if [[ -n ${HAVEN_CAMERA_TEST_YAMNET:-} ]]; then
+    test -f "$HAVEN_CAMERA_TEST_YAMNET"
+    printf '    audio: {enabled: true, microphone: entry_mic, classes: [alarm]}\n' >> "$work/config/settings.yaml"
+    printf '    microphone: entry_mic\n    sounds: [alarm]\n' >> "$work/config/inventory.yaml"
+    docker run --pull never --rm -i --network none --read-only --entrypoint python "$image" - \
+        < tests/synthetic_sound.py > "$work/entry_mic.audio.mkv"
+    chmod 444 "$work/entry_mic.audio.mkv"
+    audio=(-v "$HAVEN_CAMERA_TEST_YAMNET:/models/yamnet.onnx:ro"
+           -v "$work/entry_mic.audio.mkv:/fixtures/entry_mic.audio.mkv:ro")
+fi
 for name in "${tokens[@]}"; do
     python3 -c 'import secrets; print(secrets.token_urlsafe(32))' > "$work/config/$name"
 done
@@ -55,6 +67,7 @@ done
 camera=$(docker run "${isolated[@]}" --read-only --cap-drop ALL --security-opt no-new-privileges \
     --tmpfs /tmp:mode=1777,size=64m -v /media \
     -v "$work/config:/config:ro" -v "$model:/models/ssd_mobilenet_v1_12.onnx:ro" \
+    "${audio[@]}" \
     -v "$mqtt_socket:/run/shadow-mqtt:ro" -v "$db_socket:/run/shadow-db:ro" "$image")
 for attempt in {1..10}; do
     if docker exec "$camera" haven-camera-shadow health 2>/dev/null; then break; fi

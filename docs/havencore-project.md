@@ -28,8 +28,9 @@ CAM-05d selects aligned views and reuses face decisions within reliable segments
 CAM-05e persists camera-local visits and publishes private revision notices.
 CAM-05f adds opt-in shadow comparisons from copies of legacy bursts.
 CAM-06a adds explicitly mapped Home Assistant observations with or without video.
+CAM-06b adds opt-in local sound classification and relative level changes.
 Verified locally, awaiting rollout. Next in the [camera queue](#camera-work),
-CAM-06b detects selected sounds locally.
+CAM-06c correlates sound and video.
 HC-01 through HC-38 remain complete and deployed.
 For each `next` or `fresh next`, follow [Next steps](#next-steps)
 and the [handoff instructions](#working-across-checkouts).
@@ -1140,16 +1141,26 @@ household media, real notifications and deployment remain separate.
     Verified [explicit inputs](../services/camera/README.md#home-assistant-inputs),
     opaque keys, duplicate suppression, renames, disconnects and HA alone
     without a model. No deployment, live HA, device changes or real notifications.
-- [ ] **CAM-06b — Detect selected sounds locally.**
+- [x] **CAM-06b — Detect selected sounds locally.**
   Server. Add microphone opt-in, CPU classifier and level triggers. Test
   unsupported classes, weather, echo, silence and immediate buffer clearing.
   - Keep microphone consent independent of HA and kiosk playback. The
     [supervisor](../services/camera/README.md#shadow-service) owns all visit
     writers and ticks, including sensors without a video reader. Keep raw
     samples out of observations, notices and storage.
+  - Server, 2026-12-22. Passed 173 camera tests. The
+    [isolated trial](services/camera/verification.md#local-sound) recorded
+    one generated alarm alongside six HA and four video observations.
+    Verified CPU inference, independent level triggers, interference gates,
+    opt-out, buffer clearing and a blocked reader stop. Field accuracy
+    remains unverified. No deployment, live capture or real notifications.
 - [ ] **CAM-06c — Correlate sound and video.**
   Server. Test multiple microphones, a knock off screen, an impact near a
   vehicle, uncertain timing and sound-only history without retaining speech.
+  - [Local sound](../services/camera/README.md#local-sound) reports the
+    midpoint of a 975 ms window with 480 ms hops. Allow for placement
+    uncertainty and unknown upstream delay. Keep the supervisor's existing
+    camera writers, preserve source observations and avoid inferring a cause.
 - [ ] **CAM-07a — Evaluate spatial rules.**
   Server. Add polygon entry, exit, line direction, dwell and stopping.
   Check jitter, masked areas, missing intervals and calibrated coordinates.

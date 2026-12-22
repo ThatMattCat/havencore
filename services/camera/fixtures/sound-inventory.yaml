@@ -1,0 +1,7 @@
+schema_version: 1
+sources:
+  - camera: demo_entry
+    adapter: microphone
+    ref: entry_sensor
+    microphone: entry_mic
+    sounds: [knock, bark, impact, alarm, horn, glass_break, loud_change]

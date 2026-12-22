@@ -91,8 +91,12 @@ class Profile(Model):
 
 
 class Source(Model):
-    adapter: Literal["fixture", "legacy", "ha"]
+    adapter: Literal["fixture", "legacy", "ha", "microphone"]
     ref: Id
+
+    @property
+    def video(self) -> bool:
+        return self.adapter in ("fixture", "legacy")
 
 
 class Binding(Source):
@@ -110,6 +114,8 @@ class Binding(Source):
         default_factory=lambda: list(OBJECTS), max_length=len(OBJECTS)
     )
     sounds: list[SoundClass] = Field(default_factory=list, max_length=len(SOUNDS))
+    # Preserve the inventory digest for existing installations without a mic.
+    microphone: Id | None = Field(None, exclude_if=lambda value: value is None)
     masks: list[Region] = Field(default_factory=list, max_length=16)
 
     @field_validator("objects", "sounds")
@@ -145,6 +151,9 @@ class Inventory(Model):
     @field_validator("sources")
     @classmethod
     def unique_sources(cls, sources):
+        microphones = [s.microphone for s in sources if s.microphone]
+        if len(set(microphones)) != len(microphones):
+            raise ValueError("duplicate microphone")
         if len({s.ref for s in sources}) != len(sources) or len(
             {s.camera for s in sources}
         ) != len(sources):
@@ -154,7 +163,17 @@ class Inventory(Model):
 
 class Audio(Model):
     enabled: bool = False
+    microphone: Id | None = None
     classes: list[SoundClass] = Field(default_factory=list, max_length=len(SOUNDS))
+    min_score: float = Field(0.5, gt=0, le=1)
+    rise_db: int = Field(6, ge=3, le=60, description="Minimum rise over ambient RMS")
+    loud_db: int = Field(18, ge=3, le=60, description="Independent loud_change rise")
+    duration_ms: int = Field(20, ge=5, le=975, multiple_of=5)
+    persistence: int = Field(1, ge=1, le=8, description="Consecutive windows")
+    cooldown_s: int = Field(5, ge=1, le=3600, description="Per sound type")
+    loud_hours_utc: list[Annotated[int, Field(ge=0, le=23)]] | None = Field(
+        None, min_length=1, max_length=24, description="Optional loud_change hours"
+    )
 
 
 def _disabled(value: bool) -> bool:
@@ -291,7 +310,7 @@ class EffectiveCamera:
 
     @property
     def objects(self) -> tuple[str, ...]:
-        if self.binding.adapter == "ha":
+        if not self.binding.video:
             return ()
         available = (
             OBJECTS if self.camera.detector.preferred == "fixture" else SSD_CLASSES
@@ -329,9 +348,13 @@ def _camera(
         key: "camera" if key in explicit else "profile" if key in profile else "default"
         for key in Capture.model_fields
     }
-    if binding.adapter == "ha":
+    if not binding.video:
         if (
-            not any(i.label in HA_CLASSES for i in camera.ha_inputs)
+            (
+                binding.adapter == "ha"
+                and not any(i.label in HA_CLASSES for i in camera.ha_inputs)
+            )
+            or (binding.adapter == "microphone" and not binding.microphone)
             or capture.pre_roll_s
             or binding.main_stream
             or camera.detector != Detector()
@@ -399,14 +422,21 @@ def resolve(settings: Settings, inventory: Inventory) -> dict[str, EffectiveCame
             raise SettingsError(f"{path}.ha_inputs requires shadow mode")
         if settings.mode == "shadow" and (
             camera.audio.enabled
-            or camera.media.save_stills
+            and (
+                not camera.audio.microphone
+                or camera.audio.microphone != binding.microphone
+            )
+        ):
+            raise SettingsError(f"{path}.audio.microphone unbound or mismatched")
+        if settings.mode == "shadow" and (
+            camera.media.save_stills
             or camera.media.save_clips
             or binding.secret_ref
-            or (binding.adapter != "ha" and camera.detector.preferred == "fixture")
+            or (binding.video and camera.detector.preferred == "fixture")
             or (binding.adapter == "legacy" and result[camera.id].capture.pre_roll_s)
         ):
             raise SettingsError(f"{path} unsupported shadow capability")
-    video = [c for c in result.values() if c.binding.adapter != "ha"]
+    video = [c for c in result.values() if c.binding.video]
     if sum(c.capture.detect_fps for c in video) > inventory.max_total_fps:
         raise SettingsError("capture.detect_fps exceeds host budget")
     if (

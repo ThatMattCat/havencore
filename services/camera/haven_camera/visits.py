@@ -84,6 +84,7 @@ class VisitStore:
         if not config:
             raise ValueError("camera unavailable")
         self.sounds = set(config.audio.classes) if config.audio.enabled else set()
+        self.microphone = config.audio.microphone
         self.run_id = None
 
     @contextmanager
@@ -310,6 +311,7 @@ class VisitStore:
                 signal.label not in SOUNDS
                 or signal.label not in self.sounds
                 or signal.score is None
+                or (self.microphone is not None and source != self.microphone)
             ):
                 raise ValueError("sound unavailable")
         elif signal.kind != "ha" or signal.label not in HA_CLASSES:

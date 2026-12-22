@@ -12,7 +12,7 @@ import paho.mqtt.client as mqtt
 from haven_camera.legacy import millis
 from haven_camera.panorama import scene
 from haven_camera.service import SOCKET
-from haven_camera.visit_feed import TOPIC
+from haven_camera.visit_feed import TOPIC, Notice
 
 
 def request(path, data=None, **headers):
@@ -57,6 +57,8 @@ request(base + "finish", b"", **{"X-Burst": ticket, "X-Outcome": "no_face"})
 message = received.get(timeout=3)
 assert message.topic == TOPIC and not message.retain and message.qos == 1
 assert not any(m.topic != TOPIC for m in received.queue)
+for notice in [message, *received.queue]:
+    Notice.model_validate_json(notice.payload)
 (visit,) = request("visits?camera=demo_entry")["items"]
 assert json.loads(message.payload)["visit_id"] == visit["visit_id"]
 detail = request("visits/" + visit["visit_id"])
@@ -76,6 +78,16 @@ if Path("/config/ha").is_file():
     assert any(o["kind"] == "object" for o in detail["observations"])
     print("One visit contains all six HA classes and tracked video.")
 health = request("health")
+audio = health["cameras"]["demo_entry"]["audio"]
+sounds = [o for o in detail["observations"] if o["kind"] == "sound"]
+if Path("/models/yamnet.onnx").is_file():
+    (alarm,) = sounds
+    assert alarm["label"] == "alarm" and alarm["score"] > 0.5
+    assert alarm["source"] == "sound/entry_mic" and alarm["box"] is None
+    assert audio["windows"] == 4 and audio["status"] == "ended"
+    print("One alarm observation from four overlapping windows.")
+else:
+    assert not sounds and audio["status"] == "off"
 assert health["status"] == "ok" and health["backend"] == "cpu"
 assert health["cameras"]["demo_entry"]["comparison"].get("no_face/person") == 1
 print(health["cameras"]["demo_entry"], len(detail["observations"]), "observations")
