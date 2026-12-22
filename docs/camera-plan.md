@@ -1,9 +1,12 @@
 # HavenCore cameras
 
-**CAM-01 through CAM-12 complete.** The [production readiness queue](next-steps.md)
-starts with an audit of the working connections. The [isolated release rehearsal](services/camera/verification.md#isolated-release-rehearsal)
-verified migration and rollback on synthetic data. Live shadow comparison,
-hardware trials and rollout are separate decisions.
+**CAM-01 through CAM-12 complete.** The [production audit](services/camera/readiness.md)
+traces what works today and the [remaining connections](next-steps.md).
+The [isolated release rehearsal](services/camera/verification.md#isolated-release-rehearsal)
+verified migration and rollback on synthetic data. The existing face
+service still owns capture and review. Keep agent alerts disabled for
+shadow data. Live comparison, hardware trials and rollout are separate
+decisions.
 
 The [camera package](../services/camera/README.md)
 supports offline replay, versioned fixture settings and concurrent

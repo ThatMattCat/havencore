@@ -11,11 +11,13 @@ keeps history, decisions and device results. Skip its completed lists.
 **Starting point.** HC-38 is deployed. CAM-01a through CAM-12d passed
 [isolated verification](services/camera/verification.md#isolated-release-rehearsal).
 The existing face service still owns capture and alerts follow existing
-routines. The new single-host service supports replay and shadow mode
-with dry-run delivery. The mirror compares bursts without identifying
-people. The USB Coral ran on generated images. Keep CPU fallback and
-Glimmer for selected scenes. The goal is fewer needless reviews without
-missing visitors or guessing names from poor views.
+routines. The camera service supports replay and shadow mode. Keep the
+agent's alert map empty outside isolated tests. An armed agent can
+[accept shadow events](services/camera/readiness.md#delivery-boundary).
+The mirror compares bursts without identifying people. The USB Coral
+ran on generated images. Keep CPU fallback and Glimmer for selected
+scenes. The goal is fewer needless reviews without missing visitors or
+guessing names from poor views.
 
 **For each item**
 
@@ -56,65 +58,99 @@ the user to `haven-next` in the terminal. Never start two chats for one item.
 
 ### CAM-13 · Production readiness
 
-Start with the [release rehearsal](services/camera/verification.md#isolated-release-rehearsal)
-and [camera package](../services/camera/README.md).
+Start with the [audit](services/camera/readiness.md).
 
-- [ ] **CAM-13a — Audit the production path.**
+- [x] **CAM-13a — Audit the production path.**
   Server and Android. Trace capture through tracking, recognition, visits,
   evidence, rules and clients. Document each real entry point, stub,
   missing connection and test in a readiness report. Link it here and
   adjust the remaining queue from evidence.
+  - 2026-12-22 UTC. [Report and checks](services/camera/readiness.md)
+    cover 252 camera, 245 face, 406 agent, 46 dashboard and 144 Android
+    tests. Reproduced shadow delivery with fake recipients and a dwell
+    preview mismatch. Updated the queue, [plan](camera-plan.md), [board](havencore-project.md),
+    [package](../services/camera/README.md), [design](services/camera/design.md),
+    [owner guide](companion-pairing.md#camera-alerts), [verification](services/camera/verification.md#isolated-release-rehearsal)
+    and [Android roadmap](../../havencore-companion-app/docs/companion-roadmap.md#implementation-handoff).
+    Synthetic checks only. No runtime, API, deployment or device changes.
 - [ ] **CAM-13b — Review the owner experience.**
   Both. Walk through setup, zones, activity, review, health and rule
   simulation in narrow and wide synthetic renders. Check keyboard and
   large text. Compare with the [owner goals](camera-plan.md#everyday-use).
-  Record prioritized fixes and reproducible checks.
+  Check whether shadow limits, legacy reviews and simulated outcomes are
+  clear. Record prioritized fixes and reproducible checks.
 - [ ] **CAM-13c — Prepare a private preflight inventory.**
   Server. Map configured sources, HA events, MQTT consumers, owner rules,
-  grants, masks and backup dependencies. Build a redacted checklist or
-  report using fixtures. Flag missing data, duplicate owners and restore
-  gaps. Leave actual inventory to the owner-approved preflight.
+  grants, masks and backup dependencies. Include manual triggers, other
+  snapshot users, HLS, policy pins and deletion records. Build a redacted
+  fixture report. Flag missing data, duplicate owners and restore gaps.
+  Leave actual inventory to the owner-approved preflight.
+- [ ] **CAM-13d — Block delivery from shadow and replay.**
+  Server. Reproduce the [five producer cases](services/camera/readiness.md#delivery-boundary).
+  Require explicit production authority tied to the source visit. Fail
+  closed on old or absent mode, pause, replacement and restart. With
+  armed test policies verify zero hints, phone or display items and
+  previews, including queued digests. Keep positive tests isolated.
 
 ### CAM-14 · Production integration
 
-Use the [design](services/camera/design.md) and [scorecard](services/camera/verification.md#scorecard).
-Keep new behavior off by default.
+See the [audit](services/camera/readiness.md). Keep new behavior off by default.
 
 - [ ] **CAM-14a — Connect a stream source to the supervisor.**
-  Server. Bind main and preview streams by private reference. Test local
-  generated RTSP, reconnects, timing, stale inputs, masks, credential
-  redaction and per-camera stop. Preserve replay and the legacy mirror.
+  Both. Bind private main and preview references and timing to the existing
+  reader. Separate stream access from HA status. Update setup probes and
+  clients. Check isolated networking, generated RTSP, reconnects, stale
+  inputs, masks, redaction and local stop. Preserve replay and the mirror.
 - [ ] **CAM-14b — Package the Coral runtime and CPU fallback.**
-  Server. Pin runtime and model versions. Add optional scoped USB access
-  for the worker. Check the rendered container setup, simulated loss,
+  Server. Package the pinned interpreter, delegate and model checks.
+  Add optional scoped USB access. Check the image, simulated loss,
   re-enumeration and fair reduced-rate CPU recovery without a device.
 - [ ] **CAM-14c — Follow a person through a visit.**
-  Server. Wire buffered video, detection, tracking, zones and HA events to
-  the visit writer. Verify a stalled peer, arrival, crossing, departure
-  and duplicate triggers with generated streams and isolated history.
+  Server. Exercise the existing scanner, tracker, spatial facts and HA
+  writer together on generated streams. Verify buffered timing, arrival,
+  crossing, departure and duplicate triggers in isolated history. Distinguish
+  missing scans from a stalled reader and keep its peer running.
+- [ ] **CAM-14c2 — Bound stored visit history.**
+  Server. Media sweeps leave metadata and the outbox untouched. Add safe
+  limits and recovery for visits, links, edits and change cursors. Test a
+  long synthetic run, expired cursors and restore without resurrecting
+  erased facts, losing deletion records or replaying stale alerts.
 - [ ] **CAM-14d — Resolve a face from the best view.**
-  Server. Connect selected masked crops to the face service and review
-  rules. Test a distant person, a turned resident, a later clear view and
-  two people crossing. No unusable face in review, identity transfer or
-  automatic learning. Preserve passive shadow behavior.
+  Server. Connect calibrated masked crops to the read-only matcher over
+  a private boundary. Record decisions on the exact segment with model
+  and gallery revisions. Test distance, turns, late clarity, two people
+  crossing and stale results. No learning, identity transfer or shadow writes
+  of face decisions.
 - [ ] **CAM-14e — Connect private evidence and visit playback.**
-  Both. Exercise masked stills and silent clips from opt-in retention
-  through dashboard and paired reads. Check expiry, deletion, revocation,
-  quotas and gaps with generated media. Keep recording off by default.
+  Both. Connect masked recovery to opt-in still and silent clip writes.
+  Bind exact decision and member IDs. Use the existing dashboard and
+  paired reads. Test gaps, quotas, expiry, deletion, mask changes and
+  revocation with generated media. Keep recording off by default.
+- [ ] **CAM-14e2 — Connect visit decisions to owner review.**
+  Both. Reuse review authority and correction flows. Require available
+  evidence and at most one useful unmatched review per track. Test poor
+  views, later identification, wrong names, dismissal, revocation and
+  deletion across linked history, derivatives and restore. No auto-learning.
 - [ ] **CAM-14f — Enforce one producer per camera.**
   Server. Implement explicit pilot ownership and safe switchback.
-  Test a competing worker, restart, stale revision and queued work.
+  Fence MQTT and manual triggers as well as the supervisor. Test a
+  competing worker, restart, stale revision and queued work.
   Verify a single capture, review and delivery path with fake recipients.
   Preserve pauses, masks, deletions and grants.
-- [ ] **CAM-14g — Connect optional sound and local scene analysis.**
-  Server. Route consented sound events and selected scenes through visit
-  updates. Test a knock, a silent approach, conflicting clocks, disabled
-  audio, a busy model and timeouts. Retain no raw audio. Bound GPU work.
+- [ ] **CAM-14g — Connect optional sound.**
+  Server. Bind a consented private source to the local audio reader.
+  Check timing uncertainty, recovery, a knock, a silent approach, shared
+  sounds, conflicting clocks, opt-out and queued work. Retain no raw audio.
+- [ ] **CAM-14g2 — Connect selected scenes to visits.**
+  Server. Schedule the existing bounded Glimmer queue on opted-in evidence.
+  Recheck grants and revisions, expire derivatives and preserve factual
+  results when busy, timed out or missing clips. Test movement and parcel
+  analysis with synthetic baselines. Never infer identity from a scene.
 - [ ] **CAM-14h — Connect policies to delivery.**
-  Both. Trace an authorized visit through rule simulation, activation,
-  quiet hours and deduplicated delivery. Use fake recipients and simulated
-  clients. Verify private phone pickup, public display limits, revocation
-  and no sends from replay or shadow.
+  Both. Resolve the [preview mismatch](services/camera/readiness.md#what-a-preview-proves).
+  Test zones, dwell, mode and identity against generated facts. Verify
+  activation, quiet hours, deduplication, fake phone pickup, public display
+  limits, revocation, switchback and zero sends from replay or shadow.
 - [ ] **CAM-14i — Close the priority usability gaps.**
   Both. Resolve the CAM-13b findings for the pilot. Split substantial
   fixes into individual queue items. Verify rendered setup, visit detail,

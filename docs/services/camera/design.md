@@ -3,8 +3,9 @@
 [Owner plan](../../camera-plan.md) · [Coding queue](../../next-steps.md) · [Verification](verification.md)
 
 **Proposed contracts.** The paths, messages and settings below describe
-the intended implementation. The [API reference](../../api-reference.md)
-remains the authority for shipped behavior.
+the intended implementation. See the [production path audit](readiness.md)
+for current connections and the [API reference](../../api-reference.md)
+for shipped behavior.
 
 [Extension points](#extension-points) · [Settings](#configuration-and-maintenance) ·
 [Capture](#capture-and-timing) · [Events](#event-model) ·
@@ -630,7 +631,9 @@ approves generic public text.
 
 CAM-10c keeps the simulator and policy editors in dry-run mode.
 [Activation](../../companion-pairing.md#camera-alerts) is an independent
-operator choice for an exact policy revision. The [autonomy worker](../../../services/agent/selene_agent/autonomy/camera_feed.py)
+operator choice for an exact policy revision. Keep this disabled on
+shadow data. The [delivery audit](readiness.md#delivery-boundary) found
+that an armed agent ignores supervisor mode. The [autonomy worker](../../../services/agent/selene_agent/autonomy/camera_feed.py)
 starts only with a valid nonempty map of up to 64 camera IDs to positive
 revisions. It never changes agenda items or invokes the LLM, general
 push fanout, speaker, Signal or HA notification tools.

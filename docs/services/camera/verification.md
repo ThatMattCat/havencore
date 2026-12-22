@@ -1340,7 +1340,11 @@ tree listed a person, knock and coverage gap in order. Reviewed Android
 light and dark layouts including 320 dp with 150% text. Simulated lock,
 rotation and background checks do not establish physical device behavior.
 
-**Remaining gates.** Keep the legacy producer authoritative. Before any
+**Remaining gates.** Keep the legacy producer authoritative. The
+[production audit](readiness.md) traces the missing worker connections
+and reproduces two cases to add to the next rehearsal. Check that an
+armed test policy cannot deliver shadow events and that a previewed
+dwell threshold has corresponding facts from the worker. Before any
 pilot, inventory actual subscriptions and owner rules, verify current
 backup and deletion records, and rehearse the pinned artifacts. Obtain
 separate authorization for the [staged rollout](#release-and-recovery).

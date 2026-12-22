@@ -6,8 +6,10 @@ video ingest, masked frame recovery, opt-in event storage, CPU and
 [face selection](#face-selection), [spatial rules](#spatial-rules),
 [local sound](#local-sound), [private visit history](#visit-history-v1)
 and [cross-camera links](#cross-camera-links).
-The [shadow service](#shadow-service) can compare these results with a
-legacy burst. The existing camera path stays in service.
+The [shadow service](#shadow-service) compares object tracks with coarse
+legacy burst outcomes. The [production path audit](../../docs/services/camera/readiness.md)
+distinguishes worker behavior from library tests. The existing face
+service still owns capture, recognition and review.
 See the [design](../../docs/services/camera/design.md)
 and [verification plan](../../docs/services/camera/verification.md).
 The [extension and upgrade guide](EXTENDING.md) covers the offline
@@ -268,8 +270,10 @@ python -m unittest discover -s tests -p test_recovery.py -v
 CAM-04e adds a private [PostgreSQL catalog](haven_camera/evidence.sql)
 and [local store](haven_camera/evidence.py) for selected event media.
 **Recording defaults off.** The supplied fixtures, replay, settings CLI
-and reader never start a recorder. There is no HTTP media route. The
-legacy face service keeps its own snapshots, gallery and vectors.
+and reader never start a recorder. Shadow settings reject both save
+options. The [private visit route](../../docs/api-reference.md#private-camera-visits)
+can serve eligible evidence written by isolated tests. The legacy face
+service keeps its own snapshots, gallery and vectors.
 
 ### Fixture settings and limits
 
@@ -882,6 +886,10 @@ as gaps. The supervisor ticks silent cameras every half second and sweeps
 storage and checks free space every minute. A lost database session or
 changed revision stops the run. A second supervisor cannot take over an
 active session. Read replicas use `service.reads(dsn, token)` only.
+
+Keep the agent's `AUTONOMY_CAMERA_ALERTS` at `{}` outside isolated tests.
+The worker's `delivery: dry_run` does not protect against a separately
+armed agent polling its change feed. See the [delivery check](../../docs/services/camera/readiness.md#delivery-boundary).
 
 ### Camera health
 

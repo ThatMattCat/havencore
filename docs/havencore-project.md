@@ -8,9 +8,17 @@ transcripts, private server details and credentials stay out of Git.
 
 ## Current project
 
-**[Camera production readiness](next-steps.md).** The new queue starts
-with an audit of the end-to-end path. Follow its [workflow](next-steps.md#workflow)
-for `next` and `fresh next` in either repository. Keep live rollout separate.
+**[Camera production readiness](next-steps.md).** Follow the
+[workflow](next-steps.md#workflow) for `next` and `fresh next` in either
+repository. Keep live rollout separate.
+
+CAM-13a, 2026-12-22 UTC. The [server and Android audit](services/camera/readiness.md)
+confirmed shadow visit writing and client reads. Keep legacy capture and
+review authoritative. The worker lacks production stream, matcher and
+media connections. An armed test policy accepted shadow events. Keep
+agent camera alerts off outside isolated tests. The queue adds delivery
+isolation before integration and checks previewed rules against emitted
+facts. Synthetic verification only. No deployment or device changes.
 
 ### Completed camera development
 

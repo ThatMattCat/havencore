@@ -1,0 +1,307 @@
+# Camera production readiness
+
+CAM-13a · 2026-12-22 UTC · Server `153d435` (camera 0.23.0) · Android `7c3f608`
+
+**Keep the existing face service authoritative.** The new worker can
+write visits and serve them to clients in isolation. It cannot take over
+a camera today. No shipped entry point connects continuous RTSP capture,
+face decisions, retained evidence and owner review. Its database lock
+does not stop the existing producer.
+
+**Leave `AUTONOMY_CAMERA_ALERTS` at its default `{}` outside isolated tests.**
+The camera's `dry_run` setting does not disable an
+independently armed agent. A [synthetic test](#delivery-boundary) reached
+both paired inboxes and a fake phone endpoint. CAM-13d must close this
+gap before connecting production sources.
+
+The [release rehearsal](verification.md#isolated-release-rehearsal)
+tested upgrade and rollback with generated input. Its 11 observations
+included a sound, with zero face decisions, clips or outbound alerts.
+That is consistent with the code below. This audit covers the checked-out
+entry points and tests. It makes no claim about installed versions, active
+subscriptions, settings or devices. See the [queue](../../next-steps.md)
+for the work, the [camera package](../../../services/camera/README.md)
+for setup and the [design](design.md) for the intended system.
+
+## Current capture and review
+
+1. [Face startup](../../../services/face-recognition/app/main.py) loads
+   InsightFace, SQL and the gallery when enabled. With face MQTT enabled,
+   [FaceMqttBridge](../../../services/face-recognition/app/mqtt_bridge.py)
+   serially consumes `haven/face/trigger/+`. The camera comes from the
+   topic. It preserves the source event key and uses a supplied UUID or
+   generates one. [POST /api/trigger](../../../services/face-recognition/app/api/detections.py)
+   calls the same pipeline directly, outside that queue, without the
+   mirror, MQTT status or result publisher. A pilot switch must account
+   for both paths.
+2. [process_event](../../../services/face-recognition/app/pipeline.py)
+   requests an [HA JPEG burst](../../../services/face-recognition/app/ha_snapshot.py)
+   via `camera_proxy`, selects one subject using camera geometry and
+   quality gates, matches its views and rechecks gallery hits against
+   SQL. It can store a snapshot, detection and subject evidence and
+   contribute a qualifying reference through `curation.py`. No frames
+   means no result notice. With frames but no usable subject it can
+   still save a scene. SQL distinguishes uncertainty from a usable miss.
+   The MQTT result topics are `haven/face/{identified,unknown,no_face}`.
+   `haven/face/status` is lifecycle only. A topic alone cannot establish
+   review eligibility.
+3. [Legacy routines](../../../services/agent/selene_agent/autonomy/seeds/camera_events.py)
+   include three face topics. When enabled, `mqtt_listener.py` normalizes
+   and matches events, then dispatches through the autonomy engine.
+   `sensor_events.py` uses the legacy camera zone map. `watch_llm.py` can
+   gather a scene description and send a notification with a snapshot.
+   Actual agenda edits and other subscribers require inventory. These
+   routines operate independently of visit policies.
+4. [Face APIs](../../../services/face-recognition/app/api) own detections,
+   available photos, grouped review, corrections, gallery capture, rescan
+   and deletion. The dashboard uses `/api/face` and People. Paired phones
+   use [visitors](../../../services/agent/selene_agent/api/visitors.py),
+   `face_review.py`, `face_gallery.py` and Android `VisitorApi` for Camera
+   activity and Needs review. A review needs usable evidence and review
+   authority. `face_who_is_at` and `face_recent_visitors` query detections.
+   None reads new visit decisions as review cases.
+
+**Other camera users.** Explicit enrollment and guided capture can
+request their own HA images. `HACamSnapper` in the MQTT and vision tools
+uses an HA script and `home/cameras/snapshots`. A paired current snapshot
+uses its own exact HA grant. A phone's one-shot device action uploads to
+`/api/companion/upload` and can use `/api/identify`. These flows and the
+[kiosk stream](#clients-and-controls) do not feed the visit writer.
+Inventory them separately before changing any producer or source.
+
+**Evidence.** In [face tests](../../../services/face-recognition/app/tests),
+`test_camera_shadow` counts capture, learning and publication with fake
+inputs through disconnect and switchback. `test_subjects`, `test_quality*`,
+`test_tiling`, `test_curation`, `test_detection_*`, `test_review*`,
+`test_rescan` and `test_person_delete_cleanup` exercise subject selection,
+review, migration, retention and recovery. [Agent tests](../../../services/agent/tests)
+cover sensor normalization, trigger matching, the watch handler, face
+tools, phone uploads, galleries and reviews. The manual trigger was
+traced in source. Tests call the pipeline directly. No test establishes
+exclusive ownership across the two services.
+
+## New worker path
+
+The [Compose profile](../../../compose.yaml) `camera-shadow` is off by
+default. It adds an internal network, private PostgreSQL and Mosquitto
+sockets and a media volume. No host port, camera LAN route or USB mount
+is supplied. The [image](../../../services/camera/Dockerfile) runs
+`haven-camera-shadow`. [service.serve](../../../services/camera/haven_camera/service.py)
+starts one [Shadow.supervise](../../../services/camera/haven_camera/shadow.py)
+and its private API. `claim` holds a database advisory lock and checks
+settings. The supervisor recovers a writer for each enabled camera and
+starts `CameraWorker.run`. That loop drains HA and sound, ticks the
+writer even in silence and feeds each preview to `process`. A failed
+worker or lost revision can stop the supervisor. `service.reads` and
+`api.create_app` never start capture. The [private routes](../../api-reference.md#private-camera-visits)
+use separate credentials for reads, mirror, HA, setup and grouping edits.
+
+The [other scripts](../../../services/camera/pyproject.toml) validate or
+publish settings, replay declared detections or benchmark generated inputs.
+`tracking_replay` exercises association separately. The smoke scenario's
+visits are in memory. The sample parcel detector is a fixture adapter.
+Neither the CPU nor Coral SSD detects a package class.
+
+### Inputs and processing
+
+Test names below refer to [camera tests](../../../services/camera/tests)
+unless another suite is named.
+
+| Stage | Reachable behavior | Limit and test evidence |
+|---|---|---|
+| Settings | [Settings and resolve](../../../services/camera/haven_camera/settings.py) accept replay or shadow, dry-run rules and four source adapters. The supervisor requires shadow. | Shadow rejects secret references, stills and clips. Recognition and automatic enrollment are disabled by schema. `test_settings`, `test_settings_store`, `test_setup`, `test_replay`, `test_kit`. |
+| Continuous video | `Shadow.streams` calls [fixture_streams](../../../services/camera/haven_camera/video.py) for local sub and optional main MKVs. [Supervisor](../../../services/camera/haven_camera/ingest.py) runs decoder children, keeps the latest masked preview and buffers compressed main packets with positive pre-roll. | Low-level `Stream` accepts private RTSP and timing calibration. No inventory adapter resolves endpoints or timing into the service. The ring can contain unmasked packets. `test_ingest`, `test_rtsp` (loopback), `test_ring`, `test_recovery`. |
+| Burst mirror | `compose.camera-mirror.yaml` connects [Mirror](../../../services/face-recognition/app/camera_shadow.py) to `/v1/legacy/{ref}/{action}`. `LegacySource` accepts begin, frame and finish by ticket. A burst starts an epoch. The scanner applies masks. | Pixels can cross the private link unmasked. Only categorical legacy outcomes and rejection counts support comparison. No main stream, reliable exposure clock, identity or fallback capture. `test_shadow`, face `test_camera_shadow`. |
+| HA | `compose.camera-ha.yaml` opts [camera_bridge](../../../services/agent/selene_agent/services/camera_bridge.py) into registry and state observation. `/v1/ha/{camera}` validates a logical report. `HAInbox.drain` writes edges through `VisitStore.signal`, including sensor-only cameras. | Main and sub availability does not transport video. No capture command. Agent `test_camera_ha`, `test_ha`, `ha_smoke.py` cover binding, freshness, duplicates and reconnect. |
+| Sound | `Microphone.run` starts `audio_reader` for a separately consented local Matroska file or pipe. YAMNet and level changes reach `VisitStore.signal`. `SoundGroups` and `sound_context` compare uncertain windows. | No microphone producer supplied. Video drops audio. A shared group cannot establish cause. Only common-clock fixtures support a nearby sighting today. `test_microphone`, `test_sound`, `test_sound_context`. |
+| Detection | `CameraWorker.process` runs [Scanner](../../../services/camera/haven_camera/detection.py) with motion, periodic scans, optional tiles and one shared [CoralPool](../../../services/camera/haven_camera/coral.py). Busy, late or failed inference can yield tracker gaps. | CPU ONNX uses a mounted model. [Worker pins](../../../services/camera/haven_camera/edgetpu.py) exist, but the image lacks `/opt/coral/bin/python` and its delegate. Expect reduced-rate CPU fallback if USB is selected. `test_detection`, `test_adapter_contract`, `test_coral`, `test_shadow`. |
+| Tracks and zones | [Tracker](../../../services/camera/haven_camera/tracking.py) associates boxes per camera. [TrackRecorder.observe](../../../services/camera/haven_camera/visit_tracks.py) stores confirmed sightings, segment changes, heartbeats, gaps during visits and spatial facts when configured. | A silent reader stall is distinct from a failed scan. Verify coverage and restart across stalled real-time inputs. `test_tracking`, `test_spatial`, `test_routes`, `test_visits`. |
+
+### Visits and evidence
+
+- [VisitStore](../../../services/camera/haven_camera/visits.py) serializes
+  changes by camera and active revision. Signals deduplicate by source
+  key or a short fallback window. Ticks settle and close visits. Late
+  amendments, restarts, continuations and split or merge preserve source
+  facts. `routes.py` derives corroborated links at read time, without
+  transferring identity. `set_link` is a library edit with no HTTP caller.
+  [VisitFeed](../../../services/camera/haven_camera/visit_feed.py) exposes
+  the transactional outbox on `/v1/changes` and publishes short-lived
+  `haven/camera/visit` notices to the isolated broker at QoS 1 without
+  retention. Consumers must tolerate duplicates. The agent polls
+  HTTP. It does not subscribe to that broker. `test_visits` covers
+  competing triggers, restart, expiry, failed publish and a broker round trip.
+- **Recognition stops at the interface.** [FaceSelector](../../../services/camera/haven_camera/faces.py)
+  can observe updates, recover aligned masked heads and resolve one
+  track segment through [TrackMatcher](../../../services/face-recognition/app/track_matcher.py).
+  `test_faces` uses a matcher double. Face `test_track_matcher` uses the
+  shared crop contract and synthetic inference. `test_visits` supplies
+  decisions directly to `TrackRecorder.face`. The worker constructs
+  `TrackRecorder(store)` without calibration. It never starts the selector
+  or calls `face`. There is no private matcher transport, deployed profile
+  mapping or model and gallery revision handoff. The legacy identify
+  endpoint lacks this contract. A review-floor flag creates no case.
+- **Evidence stops before writing.** The supervisor opens
+  [EvidenceStore](../../../services/camera/haven_camera/evidence.py),
+  reconciles, sweeps and reloads it. No worker schedules main recovery,
+  `save_still` or `save_clip`. Tests call these directly. A retained face
+  requires the decision ID, exact crop, frame and track. A silent clip
+  requires the member ID and a sighting inside its interval.
+  [visit_media](../../../services/camera/haven_camera/visit_media.py) and
+  [the private route](../../../services/camera/haven_camera/api.py) already
+  recheck ownership, revision, expiry and deletion around reads.
+  `test_evidence` and `test_visits` cover masks, pressure, interrupted
+  writes, erasure and byte access. Media sweeps do not bound visit or
+  outbox history. There is no production erasure link from person deletion
+  or correction to visit decisions, derivatives and pending reviews.
+
+## Rules and delivery
+
+### What a preview proves
+
+Camera YAML and agent policy have separate owners. Camera settings feed
+[SpatialRules](../../../services/camera/haven_camera/spatial.py) its zone,
+line and dwell thresholds. `EffectiveCamera.score_threshold` describes
+mode overrides, but the worker uses the camera minimum and spatial zone
+checks without an agent household mode. The camera executes no actions.
+
+The [agent editor](../../../services/agent/selene_agent/api/camera_rules.py)
+compares synthetic cases through `camera_policy.compare` and
+`camera_rules.simulate`. A reviewed save changes the registry's policy
+revision and targets. It does not publish thresholds to the camera.
+`camera_replay` is a separate fixture CLI. See `test_camera_rules`,
+`test_camera_policies` and `test_spatial`.
+
+**Reproduced mismatch.** Use `GeometryTests.setUp()` and
+`route([0.61] * 22)` from [test_spatial](../../../services/camera/tests/test_spatial.py)
+at the default 200 ms step. Compare a home-mode person rule in `path`
+with a three-second dwell and notify action. At noon UTC with fresh home
+presence, [the preview](../../../services/agent/selene_agent/autonomy/camera_policy.py)
+constructs a three-second fact and returns notify. Replacing that fact
+with each actual tracker fact gave history throughout. The worker emitted
+dwell at one and two seconds only. Changing `draft.rules[0].when.dwell_s`
+from one to three produced a three-second fact at 3,200 ms and the same
+agent evaluation returned notify. This checked the two functions with
+synthetic observations, without sending anything. CAM-14h needs to check
+fact availability and preview agreement before activation.
+
+### Delivery boundary
+
+1. With autonomy enabled, [engine.start](../../../services/agent/selene_agent/autonomy/engine.py)
+   launches the HTTP consumer only for a valid nonempty policy revision
+   map. The visits override supplies its private read credential.
+   [camera_feed](../../../services/agent/selene_agent/autonomy/camera_feed.py)
+   checkpoints `/changes`, coalesces fresh notices and resolves a matching
+   current visit. `Health.available` checks time and producer. Its model
+   ignores the supervisor's `mode`. It checks neither ownership nor a
+   production authorization for the originating visit.
+2. [camera_delivery](../../../services/agent/selene_agent/autonomy/camera_delivery.py)
+   evaluates new facts, applies quiet hours, deduplicates subjects,
+   queues digests and checks health and budgets before submission.
+   [camera_alerts](../../../services/agent/selene_agent/utils/camera_alerts.py)
+   joins current policy, grant, consent or assignment for inbox access.
+   A phone may receive a content-free hint. Displays poll. Pickup of
+   submitted alerts does not consult the original producer mode.
+3. **Reproduced with fake recipients.** In a disposable copy of
+   [test_camera_alerts](../../../services/agent/tests/test_camera_alerts.py),
+   add `"mode": "shadow"` to the fake health response. In a fresh `fake`
+   fixture for each producer, keep the exact revision pin, consent,
+   room selection and test clock. Set `fake.producer`, then run the
+   following inside the async test.
+
+   ```python
+   change(fake, object_row(fake.now))
+   await poll()
+   await dispatch()
+   counts = (len(fake.hints), len(await items(client, fake)),
+             len(await items(client, fake, public=True)))
+   ```
+
+   | Producer reported by fake health | Loopback hints | Phone items | Room items |
+   |---|---:|---:|---:|
+   | `fixture`, `ha`, `microphone` (each) | 1 | 1 | 1 |
+   | `legacy`, unrecognized `rtsp` (each) | 0 | 0 | 0 |
+
+   The same synthetic object was used in all five cases to isolate the
+   gate. This did not simulate a microphone detecting a person. The
+   ordinary fixture omits mode. Standalone replay has no feed. No live
+   endpoint or alert was used. CAM-13d should turn these observations
+   into negative tests, including absent mode, restart, stale notices,
+   pending digests and a change of producer after submission.
+
+## Clients and controls
+
+The [agent](../../../services/agent/selene_agent/selene_agent.py) owns
+the public projections. The [paired router](../../../services/agent/selene_agent/api/pairing.py)
+below uses `/api/companion/pairing`. The trusted dashboard has no login.
+Its visit, setup and rule calls use dashboard headers and origin checks
+without a paired bearer. Phone and display identities remain distinct.
+Neither a chat label nor a push UUID grants access.
+
+[Dashboard permissions](../../../services/agent/selene_agent/api/permissions.py)
+apply [role dependencies](../../../services/agent/selene_agent/utils/permission_roles.py)
+and exact selections through `device_registry.py`. Clip and sound access
+require visit access. A setup grant is independent. Android
+[Visitors](../../../../havencore-companion-app/app/src/main/kotlin/ai/havencore/companion/ui/today/Visitors.kt)
+checks the paired origin and routes to separate sessions. See the
+[wire contract](../../../../havencore-companion-app/docs/wire-protocol.md#paired-visit-history-cam-08a).
+
+| Surface | Implemented path and remaining limit | Focused tests |
+|---|---|---|
+| Setup | [Cameras](../../../services/agent/frontend/src/routes/cameras) calls `/api/camera-setup`. `compose.camera-setup.yaml` supplies separate write authority for `/v1/setup`. The phone's `CameraSetupApi` needs the exact configuration grant. Both support geometry, synthetic walk, publish, restore and pause. Test and swap controls are fixture-only. Pausing shadow cannot stop legacy. | Camera `test_setup`, agent `test_camera_setup`, `test_phone_setup`, Android `CameraSetupTest` |
+| Discovery and calibration | `/api/cameras` assigns legacy zone labels. Setup discovers HA devices and logical bindings. `/api/camera-calibration` uses ephemeral simulated devices. It cannot calibrate a physical camera or write HA settings. | `test_camera_ha`, `test_camera_calibration`, dashboard simulator tests |
+| Activity | `compose.camera-visits.yaml` connects [camera_visits](../../../services/agent/selene_agent/api/camera_visits.py) to the private catalog, activity, health, recap, detail and evidence routes. [Activity](../../../services/agent/frontend/src/routes/activity) uses `/api/camera-visits`. Only the dashboard can split or merge, with `compose.camera-visit-edits.yaml`. | `test_camera_visits`, `test_camera_health`, `test_visit_recap`, dashboard filters, playback, edits and expiry |
+| Personal phone | `VisitApi` and `VisitSession` read `/visits` on a selected camera. People access gates faces. The agent rechecks grants and evidence after transfer. `VisitClip` plays authorized bytes. Recognition health counts come from the mirror. Visit detail is separate from legacy review. | `VisitHistoryTest`, `VisitorsTest`, `test_visitors`, `test_face_review`, `test_face_gallery` |
+| Policy and phone alerts | `/api/camera-rules` selects targets. Paired `/camera-rules` separates editor and phone consent. `PushReceiver` handles `camera_hint`, `CameraInbox` reconciles `/camera-alerts`, and `CameraAlertActivity` rechecks the exact delivery, lock and grants. | `test_camera_policies`, `test_camera_alerts`, `CameraRulesTest`, `VisitHistoryTest` |
+| Shared display | `RoomAlerts` polls `/display/{assignment}/camera-alerts` with local opt-in. A separately approved tap fetches a current public HA JPEG. [Live tiles](../../../services/agent/selene_agent/api/display_streams.py) use `/display/streams`, HA HLS and `CameraStream` with individual consent. Neither grants private history, visit media or review. | `test_display_alerts`, `test_display_streams`, `AlertPolicyTest`, `RoomAlertsTest`, `CameraStreamTest`, `CameraTileTest` |
+
+**Optional analysis.** [Recap](../../../services/agent/selene_agent/api/visit_recap.py)
+can decode an authorized animal clip on demand. The paired
+[history question](../../../services/agent/selene_agent/api/visit_history.py)
+route `/visits/ask` reads scoped facts through a phone-only tool. No
+Android question UI or general chat registration exists. These reads use
+parts of [camera_scenes](../../../services/agent/selene_agent/autonomy/camera_scenes.py).
+No production caller starts its bounded Glimmer `SceneQueue`, runs
+`camera_movement.summarize` or `camera_parcels.track`, or attaches such
+results to visit revisions. Their tests supply clips, model responses,
+profiles or baselines. See `test_visit_history`, `test_camera_scenes`,
+`test_camera_movement` and `test_camera_parcels`. Keep optional analysis
+separate from the existing single-snapshot legacy routine.
+
+## Verification and handoff
+
+All results below are local to this audit. The [prior rehearsal](verification.md#isolated-release-rehearsal)
+also covers `shadow_smoke.py`, `ha_smoke.py`, `visits_smoke.py`,
+`rollback_smoke.py` and virtual queue pressure. Those scripts and the
+full Android suite were not rerun here.
+
+- **Camera** · 252 passed from the checkout using the [test extras](../../../services/camera/README.md#concurrent-video-ingest),
+  disposable PostgreSQL 15, a private Mosquitto socket, generated loopback
+  RTSP, pinned CPU and YAMNet models and simulated Coral faults.
+  Use `python -B -m unittest discover -s tests -v` in `services/camera`
+  with the isolated `HAVEN_CAMERA_TEST_{DSN,MQTT_SOCKET,MODEL,YAMNET}`
+  settings and `HAVEN_CAMERA_TEST_LOOPBACK=1`.
+- **Face and agent** · [Face runner](../../../services/face-recognition/test.sh)
+  passed 245 with four Pydantic deprecation warnings. The agent passed
+  406 existing tests plus the five temporary producer probes in offline
+  containers with fresh SQL and loopback doubles. Pytest selection under
+  `services/agent/tests` was `test_camera_*`, `test_visit*`, `test_face_*`,
+  `test_display_{alerts,streams}`, `test_phone_setup`, `test_device_registry`,
+  `test_permissions`, `test_pairing`, `test_pairing_access_log`,
+  `test_sensor_events`, `test_watch_llm_handler`, `test_trigger_match`,
+  `test_companion_face_chain` and `test_mqtt_tool`. No live integration test.
+- **Clients** · Dashboard `npm run build` and all 46 [intercepted Chromium tests](../../../services/agent/frontend/tests/dashboard.test.js)
+  passed. [Android checks](../../../../havencore-companion-app/docs/companion-roadmap.md#implementation-handoff)
+  passed debug assembly, lint with 11 existing warnings, 144 tests across
+  the eight classes above and the coverage check for 20 pages and 179
+  route references. [Client source](../../../../havencore-companion-app/app/src/main/kotlin/ai/havencore/companion)
+  and [tests](../../../../havencore-companion-app/app/src/test/kotlin/ai/havencore/companion)
+  use a sibling checkout.
+
+Before a pilot, require a generated stream through the packaged worker
+and clients, a single owner across switchback, bounded metadata and
+erasure across restore, and independently authorized review and delivery.
+The [scorecard](verification.md#scorecard) still needs real-world accuracy,
+USB recovery, load, physical playback and accessibility checks under the
+[separate rollout decisions](../../next-steps.md#owner-approved-rollout).
+No deployment, installation, household access or hardware trial occurred.

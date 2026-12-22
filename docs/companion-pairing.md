@@ -667,6 +667,12 @@ CAM-10c and CAM-10d use separate [paired inboxes](api-reference.md#camera-alert-
 for phones and shared displays. Delivery is off by default. Saving or
 accepting [camera rules](#camera-rules) alone never starts it.
 
+**Leave `AUTONOMY_CAMERA_ALERTS` at `{}` on any agent connected to
+shadow data.** The camera's dry-run setting does not block the agent's
+independent delivery path. The [isolated check](services/camera/readiness.md#delivery-boundary)
+reached simulated phone and room inboxes. A [rule preview](services/camera/readiness.md#what-a-preview-proves)
+also assumes the camera supplies the selected facts.
+
 For an isolated rehearsal use [private visit reads](../services/camera/README.md#agent-visit-reads),
 synthetic cameras and fake recipients. Keep legacy mirror inputs on the
 existing alert path. The operator can independently enable an exact
