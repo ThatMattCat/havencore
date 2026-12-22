@@ -568,8 +568,8 @@ it's also the only surface the SvelteKit `/people` UI calls.
 | `GET`  | `/api/face/detections` | Full activity by default. Supports `camera`, `person_id`, `since_seconds_ago`, `review_state`, `unknowns_only` for reviews, `visitors_only` for sightings and `limit` (1–200). |
 | `GET`  | `/api/face/detections/{id}/snapshot` | Stream a detection snapshot JPEG |
 | `POST` | `/api/face/detections/{id}/confirm` | Body `{person_id}` or `{name}` (exactly one) — re-embeds + persists + marks `confirmed` |
-| `POST` | `/api/face/detections/{id}/reject` | Marks `rejected` so it stops appearing in the unknowns queue |
-| `POST` | `/api/face/detections/bulk-delete` | Body `{scope: "rejected"\|"all_unknowns"}` — mass-deletes unknown rows + snapshot files; returns `{rows_deleted, files_unlinked, scope}` |
+| `POST` | `/api/face/detections/{id}/reject` | Marks `rejected` so it leaves Needs review and remains in Activity |
+| `POST` | `/api/face/detections/bulk-delete` | Body `{scope: "rejected"\|"all_unknowns"}` — deletes unlinked activity and photos [across all cameras](services/face-recognition/README.md#managing-the-review-queue), including events outside the queue. Returns `{rows_deleted, files_unlinked, scope}` |
 | `POST` | `/api/face/admin/rescan-unknowns` | Starts a rescan of reviewable faces. The job stops at the first batch without a match. Poll `/api/face/admin/jobs/{id}` for progress. |
 | `GET`  | `/api/face/admin/jobs/{id}` | Poll a face-recognition admin job (rescan or rebuild). Status, phase, totals, errors |
 | `GET`  | `/api/face/cameras` | Discovery (HA person-sensor → camera entity mapping) |

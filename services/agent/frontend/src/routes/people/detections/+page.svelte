@@ -1,7 +1,8 @@
 <script>
 	import { onMount } from 'svelte';
-	import { listDetections, detectionSnapshotUrl } from '$lib/api';
-	import ImageLightbox from '$lib/components/ImageLightbox.svelte';
+	import { listDetections } from '$lib/api';
+	import { activityStatus, activityTitle, needsReview, noFace } from '$lib/detections';
+	import DetectionPhoto from '$lib/components/DetectionPhoto.svelte';
 
 	let detections = $state([]);
 	let loading = $state(true);
@@ -9,21 +10,27 @@
 	let limit = $state(50);
 	let cameraFilter = $state('');
 	let stateFilter = $state(''); // '' | 'auto' | 'confirmed' | 'rejected' | 'pending'
-	let lightboxSrc = $state(null);
+	let failed = $state({});
+	const reviewable = (d) => needsReview(d) && !failed[d.id];
+	let count = $derived(detections.filter(reviewable).length);
+	let revision = 0;
 
 	async function refresh() {
+		const current = ++revision;
 		loading = true;
 		error = '';
+		failed = {};
 		try {
-			detections = await listDetections({
+			const rows = await listDetections({
 				limit,
 				camera: cameraFilter || undefined,
 				review_state: stateFilter || undefined,
 			});
+			if (current === revision) detections = rows;
 		} catch (e) {
-			error = e.message ?? String(e);
+			if (current === revision) error = e.message ?? String(e);
 		}
-		loading = false;
+		if (current === revision) loading = false;
 	}
 
 	function formatTime(iso) {
@@ -47,41 +54,38 @@
 		return parts.join(' ');
 	}
 
-	function stateClass(s) {
-		return `state state-${s}`;
-	}
-
 	onMount(refresh);
 </script>
 
 <div class="page">
 	<header class="page-header">
 		<div>
-			<h1 class="page-title">Detections</h1>
-			<p class="page-subtitle">Recent face-recognition events across all cameras</p>
+			<h1 class="page-title">Camera activity</h1>
+			<p class="page-subtitle">Recent events, including activity without a usable face.</p>
 		</div>
 		<nav class="sub-nav" aria-label="People">
 			<a href="/people">Known</a>
-			<a href="/people/detections" class="active" aria-current="page">Detections</a>
-			<a href="/people/unknowns">Unknowns</a>
+			<a href="/people/detections" class="active" aria-current="page">Activity</a>
+			<a href="/people/unknowns">Needs review</a>
 		</nav>
 	</header>
 
 	<div class="filter-row">
 		<input
 			type="text"
-			placeholder="Filter by camera entity (e.g. camera.front_duo_3_fluent)"
+			placeholder="Filter by camera entity"
+			aria-label="Camera entity"
 			bind:value={cameraFilter}
 			onchange={refresh}
 		/>
-		<select bind:value={stateFilter} onchange={refresh}>
+		<select aria-label="Review state" bind:value={stateFilter} onchange={refresh}>
 			<option value="">All states</option>
-			<option value="auto">Auto (no review)</option>
+			<option value="auto">Automatic</option>
 			<option value="confirmed">Confirmed</option>
-			<option value="rejected">Rejected</option>
+			<option value="rejected">Ignored</option>
 			<option value="pending">Pending</option>
 		</select>
-		<select bind:value={limit} onchange={refresh}>
+		<select aria-label="Row limit" bind:value={limit} onchange={refresh}>
 			<option value={20}>20 rows</option>
 			<option value={50}>50 rows</option>
 			<option value={100}>100 rows</option>
@@ -92,62 +96,58 @@
 
 	{#if error}
 		<div class="error-banner">{error}</div>
-	{/if}
-
-	{#if loading}
+	{:else if loading}
 		<p class="muted">Loading...</p>
 	{:else if detections.length === 0}
-		<p class="muted">No detections match these filters.</p>
+		<p class="muted">No activity matches these filters.</p>
 	{:else}
+		<p class="summary" role="status">Events shown · {detections.length} &nbsp; Needs review · {count}</p>
+		{#if detections.some(d => d.review_eligible == null)}
+			<p class="muted">Some events lack review information and appear only in Activity.</p>
+		{/if}
 		<div class="list">
 			{#each detections as d (d.id)}
+				{@const review = reviewable(d)}
 				<article class="row">
-					<button
-						type="button"
-						class="thumb"
-						onclick={() => (lightboxSrc = detectionSnapshotUrl(d.id))}
-						title="Click to view full snapshot"
-					>
-						<img src={detectionSnapshotUrl(d.id)} alt="snapshot" loading="lazy" />
-					</button>
+					<DetectionPhoto event={d} onmissing={() => (failed[d.id] = true)} />
 					<div class="body">
 						<div class="line top">
 							{#if d.person_id}
-								<a href={`/people/${d.person_id}`} class="name">{d.person_name}</a>
+								<a href={`/people/${d.person_id}`} class="name">{activityTitle(d)}</a>
 							{:else}
-								<span class="name unknown">unknown</span>
+								<span class="name">{activityTitle(d)}</span>
 							{/if}
-							<span class={stateClass(d.review_state)}>{d.review_state}</span>
+							<span class="state" class:review class:confirmed={d.review_state === 'confirmed'}>
+								{activityStatus(d, review)}
+							</span>
 						</div>
 						<div class="line">
 							<span class="cam">{shortCamera(d.camera)}</span>
 							<span class="muted">·</span>
 							<span class="time">{formatTime(d.captured_at)}</span>
 						</div>
-						<div class="line meta">
-							{#if d.confidence != null}
-								<span>conf {d.confidence.toFixed(2)}</span>
-							{/if}
-							{#if d.quality_score != null}
-								<span>quality {d.quality_score.toFixed(2)}</span>
-							{/if}
-							{#if formatDemographic(d)}
-								<span class="demo" title="InsightFace estimate — display only">{formatDemographic(d)}</span>
-							{/if}
-							{#if d.embedding_contributed}
-								<span class="contrib">embedding contributed</span>
-							{/if}
-						</div>
+						{#if !noFace(d)}
+							<div class="line meta">
+								{#if d.confidence != null}
+									<span>Match score {d.confidence.toFixed(2)}</span>
+								{/if}
+								{#if d.quality_score != null}
+									<span>Quality {d.quality_score.toFixed(2)}</span>
+								{/if}
+								{#if formatDemographic(d)}
+									<span class="demo" title="InsightFace estimate — display only">{formatDemographic(d)}</span>
+								{/if}
+								{#if d.embedding_contributed}
+									<span class="contrib">Reference added</span>
+								{/if}
+							</div>
+						{/if}
 					</div>
 				</article>
 			{/each}
 		</div>
 	{/if}
 </div>
-
-{#if lightboxSrc}
-	<ImageLightbox src={lightboxSrc} alt="full snapshot" onclose={() => (lightboxSrc = null)} />
-{/if}
 
 <style>
 	.page {
@@ -214,6 +214,7 @@
 		font-size: 13px;
 	}
 	.list {
+		margin-top: 12px;
 		display: flex;
 		flex-direction: column;
 		gap: 8px;
@@ -225,23 +226,6 @@
 		border: 1px solid var(--edge);
 		border-radius: 10px;
 		padding: 10px;
-	}
-	.thumb {
-		flex-shrink: 0;
-		width: 120px;
-		aspect-ratio: 4 / 3;
-		background: var(--canvas);
-		border-radius: 6px;
-		overflow: hidden;
-		padding: 0;
-		border: 0;
-		cursor: zoom-in;
-	}
-	.thumb img {
-		width: 100%;
-		height: 100%;
-		object-fit: cover;
-		display: block;
 	}
 	.body {
 		flex: 1;
@@ -264,9 +248,9 @@
 		font-weight: 600;
 		color: var(--text);
 	}
-	.name.unknown {
-		color: var(--amber);
-		font-style: italic;
+	.summary {
+		color: var(--secondary);
+		font-size: 14px;
 	}
 	.cam {
 		font-family: ui-monospace, SFMono-Regular, monospace;
@@ -294,27 +278,21 @@
 		padding: 2px 8px;
 		border-radius: 10px;
 		font-weight: 500;
-		text-transform: lowercase;
+		background: var(--edge);
 	}
-	.state-auto {
-		background: rgba(99, 102, 241, 0.15);
-		color: var(--accent);
-	}
-	.state-confirmed {
+	.confirmed {
 		background: rgba(34, 197, 94, 0.15);
 		color: var(--mint);
 	}
-	.state-rejected {
-		background: rgba(239, 68, 68, 0.15);
-		color: var(--danger);
-	}
-	.state-pending {
+	.review {
 		background: rgba(251, 191, 36, 0.15);
 		color: var(--amber);
 	}
 	.body { min-width: 0; overflow-wrap: anywhere; }
 	@media(max-width: 630px) {
-		.row { flex-direction: column; }
-		.thumb { width: min(100%, 260px); }
+		.row { gap: 10px; }
+		.line, .line.top { gap: 5px; }
+		.filter-row input, .filter-row select, .filter-row button { min-height: 44px; }
+		.filter-row input { flex-basis: 100%; }
 	}
 </style>

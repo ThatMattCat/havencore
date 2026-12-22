@@ -538,7 +538,9 @@ History includes activity with no usable face. Each event adds the capture
 The [face service](services/face-recognition/README.md#detection-outcomes-and-review-eligibility)
 checks the photo and expiry. `unknowns=true` selects only eligible events
 before the page limit. The page's `can_review` reflects the phone grant.
-Review requires both flags. An unavailable photo returns 410. If the agent
+Identify and Ignore require that grant, an eligible unmatched event and
+a successfully loaded photo. Older responses without eligibility support
+browsing in Activity only. An unavailable photo returns 410. If the agent
 cannot check availability, ordinary history remains readable with the
 event flags off. Requests that need that check for the queue or a write
 return 503.

@@ -1,11 +1,11 @@
 <script>
 	import Modal from './Modal.svelte';
 	import { X } from '$lib/icons';
-	let { src, alt = '', onclose } = $props();
+	let { src, alt = '', onclose, onerror } = $props();
 </script>
 
 <Modal label={alt || 'Image preview'} {onclose}>
-	<img {src} {alt}/>
+	<img {src} {alt} {onerror}/>
 	<button type="button" aria-label="Close" onclick={onclose}><X size={20}/></button>
 </Modal>
 

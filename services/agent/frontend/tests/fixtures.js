@@ -85,7 +85,9 @@ export const fixtures = {
 };
 
 fixtures['/face/detections'] = [{
-	id: 'sample', camera: 'camera.porch', captured_at: ago(8), confidence: .91, review_state: 'pending'
+	id: 'sample', camera: 'camera.porch', captured_at: ago(8), confidence: null, review_state: 'pending',
+	outcome: 'unknown', quality_reason: 'passed_quality_floor', quality_score: .84,
+	snapshot_available: true, review_eligible: true
 }];
 fixtures['/comfy/health'] = {
 	status: 'healthy', enhance: true,

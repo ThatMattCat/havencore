@@ -1,0 +1,58 @@
+<script>
+	import { detectionSnapshotUrl } from '$lib/api';
+	import ImageLightbox from './ImageLightbox.svelte';
+
+	let { event, large = false, onready, onmissing } = $props();
+	let src = $derived(detectionSnapshotUrl(event.id));
+	let ready = $state(false);
+	let missing = $state(false);
+	let open = $state(false);
+
+	function unavailable() {
+		missing = true;
+		open = false;
+		onmissing();
+	}
+</script>
+
+{#if event.snapshot_available === false || missing}
+	<span class="thumb missing" class:large>Photo unavailable</span>
+{:else}
+	<button type="button" class="thumb" class:large disabled={!ready}
+		onclick={() => (open = true)} aria-label="Enlarge photo from {event.camera}">
+		<img {src} alt="" loading="lazy" onerror={unavailable}
+			onload={() => { ready = true; onready?.(); }} />
+	</button>
+{/if}
+
+{#if open}
+	<ImageLightbox {src} alt="Full snapshot" onclose={() => (open = false)} onerror={unavailable} />
+{/if}
+
+<style>
+	.thumb {
+		flex-shrink: 0;
+		align-self: center;
+		width: 120px;
+		aspect-ratio: 4 / 3;
+		background: var(--canvas);
+		border-radius: 6px;
+		overflow: hidden;
+	}
+	.large { width: 180px; }
+	button:enabled { cursor: zoom-in; }
+	img { width: 100%; height: 100%; object-fit: cover; display: block; }
+	.missing {
+		display: grid;
+		place-items: center;
+		color: var(--muted);
+		font-size: 13px;
+		text-align: center;
+		padding: 8px;
+	}
+	@media(max-width: 630px) {
+		.thumb { width: 28%; }
+		.large { width: min(100%, 260px); }
+		.missing { font-size: 11px; overflow-wrap: anywhere; padding: 4px; }
+	}
+</style>

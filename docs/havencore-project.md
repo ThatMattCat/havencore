@@ -9,10 +9,10 @@ transcripts, private server details and credentials stay out of Git.
 ## Current project
 
 **In progress — [HavenCore cameras](camera-plan.md).**
-CAM-01a and CAM-01b separate activity from review in the server APIs
-and visitor tools. Next in the [camera queue](#camera-work), CAM-01c
-brings that distinction to the dashboard and phone. HC-01 through HC-38
-remain complete and deployed.
+CAM-01a through CAM-01c separate activity from review in the server APIs,
+visitor tools, dashboard and phone. Verified locally, awaiting rollout.
+Next in the [camera queue](#camera-work), CAM-02a measures individual
+face quality factors. HC-01 through HC-38 remain complete and deployed.
 For each `next` or `fresh next`, follow [Next steps](#next-steps)
 and the [handoff instructions](#working-across-checkouts).
 
@@ -46,7 +46,7 @@ is checked out alongside this repository.
 ### Dashboard coverage
 
 The [Android inventory](../../havencore-companion-app/docs/mobile-coverage.md)
-covers 19 dashboard pages and 113 action groups as of 2026-12-21.
+covers 19 dashboard pages and 113 action groups as of 2026-12-22.
 The phone comparison includes 73 native, 14 partial and 20 open groups.
 Six dashboard-only groups cover Permissions. The Enhance preview adds one
 native action since HC-17. The original milestone counts below are historical.
@@ -898,9 +898,17 @@ household media, real notifications and deployment remain separate.
     A synthetic agent and face service check verified photos, review receipts,
     visitor counts and grant denial together. No deployment, installation,
     hardware trial or real notification.
-- [ ] **CAM-01c — Show activity separately from review.**
+- [x] **CAM-01c — Show activity separately from review.**
   Both. Update dashboard and phone labels, counts and available actions.
   Verify old and new responses, unavailable photos and a mixed timeline.
+  - Dashboard and Android, 2026-12-22. [Activity and Needs review](services/face-recognition/README.md#managing-the-review-queue)
+    count events on the current page. Older responses remain readable.
+    Identify and Ignore require explicit eligibility, a loaded photo and
+    the [phone grant](companion-pairing.md#private-images-and-review) on Android.
+    Both synthetic timelines kept nine events and one review. Passed the
+    dashboard build, 18 Chromium tests, mobile coverage, Android debug build,
+    offline lint (13 warnings) and [367 simulated tests on rerun](../../havencore-companion-app/docs/companion-roadmap.md#implementation-handoff).
+    No deployment, installation, hardware trial or real notification.
 - [ ] **CAM-02a — Measure individual quality factors.**
   Server. Return source dimensions, landmarks, pose, blur, exposure and
   detector reasons. Add synthetic edge cases and redacted comparison output.

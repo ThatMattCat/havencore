@@ -272,3 +272,172 @@ test('People limits last seen to the newest named sighting', async t => {
 	assert.equal(params.get('visitors_only'), 'true');
 	assert.equal(params.get('limit'), '1');
 });
+
+const [face] = fixtures['/face/detections'];
+const closed = {...face, review_eligible: false};
+const mixed = [
+	{...closed, id: 'empty', outcome: 'no_face', quality_reason: 'not_detected', quality_score: 0},
+	face,
+	{...closed, id: 'confirmed', person_id: 'sample', person_name: 'Robin', review_state: 'confirmed'},
+	{...closed, id: 'low', outcome: 'no_face', quality_reason: 'below_quality_floor', quality_score: 0},
+	{...closed, id: 'gone', outcome: 'identified'},
+	{...closed, id: 'ambiguous', outcome: 'uncertain'},
+	{...closed, id: 'ignored', review_state: 'rejected'},
+	{...closed, id: 'expired', snapshot_available: false},
+	{...closed, id: 'ineligible'}
+];
+
+test('activity retains mixed outcomes and only counts reviews on this page', async t => {
+	const {page} = await dashboard(t);
+	const photos = [];
+	page.on('request', req => {
+		if (req.url().endsWith('/snapshot')) photos.push(req.url());
+	});
+	await page.route('**/face/detections?*', route => route.fulfill({json: mixed}));
+	await page.goto(origin + '/people/detections');
+	await page.getByText(/Events shown · 9\s+Needs review · 1/).waitFor();
+	const rows = page.locator('article');
+	assert.deepEqual(await rows.locator('.name').allTextContents(), [
+		'No face detected', 'Unmatched face', 'Robin', 'Face quality too low', 'Profile unavailable',
+		'Uncertain identity', 'Unmatched face', 'Unmatched face', 'Unmatched face'
+	]);
+	assert.deepEqual((await rows.locator('.state').allTextContents()).map(s => s.trim()), [
+		'Activity only', 'Needs review', 'Confirmed', 'Activity only', 'Activity only',
+		'Activity only', 'Ignored', 'Activity only', 'Activity only'
+	]);
+	assert.equal(await rows.getByRole('link', {name:'Robin'}).getAttribute('href'), '/people/sample');
+	await rows.getByText('Photo unavailable').scrollIntoViewIfNeeded();
+	assert.ok(!photos.some(url => url.includes('/expired/')));
+	assert.equal(await rows.getByRole('button', {name:'Ignore'}).count(), 0);
+});
+
+test('review requires an eligible face and a loaded photo, then refreshes after confirmation', async t => {
+	const {page} = await dashboard(t, 390);
+	const requests = [];
+	let confirmed = false;
+	await page.route('**/face/detections?*', route => {
+		requests.push(new URL(route.request().url()).search);
+		return route.fulfill({json: confirmed ? [] : mixed});
+	});
+	let release;
+	const loading = new Promise(resolve => { release = resolve; });
+	await page.route('**/face/detections/sample/snapshot', async route => {
+		await loading;
+		return route.fulfill({path: 'build/mark.svg'});
+	});
+	await page.route('**/face/detections/sample/confirm', route => {
+		requests.push(route.request().postDataJSON());
+		confirmed = true;
+		return route.fulfill({json: {detection_id:'sample', person_id:'sample', person_name:'Robin',
+			embedding_contributed:false}});
+	});
+	await page.goto(origin + '/people/unknowns', {waitUntil:'domcontentloaded'});
+	await page.getByText('Loading photo…').waitFor();
+	assert.equal(await page.getByRole('button', {name:'Ignore', exact:true}).count(), 0);
+	release();
+	await page.getByText('Faces shown · 1').waitFor();
+	await page.getByRole('combobox', {name:'Existing person'}).selectOption('sample');
+	assert.equal(await page.locator('article').count(), 1);
+	await page.getByRole('button', {name:'Confirm identity'}).click();
+	await page.getByText('No faces to review.').waitFor();
+	await page.getByText(/No reference photo was added/).waitFor();
+	assert.deepEqual(requests, ['?unknowns_only=true&limit=100', {person_id:'sample'}, '?unknowns_only=true&limit=100']);
+});
+
+test('old responses still show activity and do not turn missing labels into reviews', async t => {
+	const {page} = await dashboard(t);
+	const old = {camera:'camera.porch', captured_at:face.captured_at, review_state:'auto', confidence:null};
+	await page.route('**/face/detections?*', route => route.fulfill({json:[
+		{...old, id:'legacy', quality_score:0},
+		{...old, id:'unlinked', quality_score:.84},
+		{...old, id:'known', person_name:'Robin', person_id:'sample', review_state:'confirmed'}
+	]}));
+	await page.goto(origin + '/people/detections');
+	await page.getByText(/Events shown · 3\s+Needs review · 0/).waitFor();
+	assert.deepEqual(await page.locator('article .name').allTextContents(),
+		['No usable face', 'Uncertain identity', 'Robin']);
+	await page.locator('article button.thumb').first().click();
+	await page.keyboard.press('Escape');
+	await page.locator('main nav').getByText('Needs review').click();
+	await page.getByText('Faces shown · 0').waitFor();
+	await page.getByText(/lack review information/).waitFor();
+	assert.equal(await page.locator('article').count(), 0);
+	assert.ok(await page.getByRole('button', {name:'Rescan faces'}).isDisabled());
+});
+
+test('lost photos and stale reviews close the form and never replay the write', async t => {
+	const {page} = await dashboard(t);
+	let missing = true;
+	let writes = 0;
+	await page.route('**/face/detections/sample/snapshot', route => missing
+		? route.fulfill({status:410}) : route.fulfill({path:'build/mark.svg'}));
+	await page.route('**/face/detections/sample/reject', route => {
+		writes++;
+		return route.fulfill({status:410, json:{detail:'expired'}});
+	});
+	await page.goto(origin + '/people/detections');
+	await page.getByText('Photo unavailable').waitFor();
+	await page.getByText(/Needs review · 0/).waitFor();
+	await page.locator('main nav').getByText('Needs review').click();
+	await page.getByText(/Photo unavailable/).waitFor();
+	await page.getByText('Faces shown · 0').waitFor();
+	assert.equal(await page.locator('article').count(), 0);
+	missing = false;
+	await page.getByRole('button', {name:'Refresh'}).click();
+	await page.getByRole('button', {name:'Ignore', exact:true}).click();
+	await page.getByText(/event or photo changed/).waitFor();
+	assert.equal(await page.locator('article').count(), 0);
+	await page.getByRole('button', {name:'Refresh'}).click();
+	await page.getByRole('button', {name:'Ignore', exact:true}).waitFor();
+	assert.equal(writes, 1);
+});
+
+test('cleanup explains the wider scope even when no faces need review', async t => {
+	const {page} = await dashboard(t, 320);
+	await page.route('**/face/detections?*', route => route.fulfill({json:[]}));
+	await page.goto(origin + '/people/unknowns');
+	await page.getByText('No faces to review.').waitFor();
+	const remove = page.getByRole('button', {name:'Delete all unlinked activity'});
+	assert.ok(!await remove.isVisible());
+	await page.getByText('Clean up activity').click();
+	await page.getByText(/unreviewed faces and events without a face/).waitFor();
+	const prompts = [];
+	page.on('dialog', async dialog => {
+		prompts.push(dialog.message());
+		await dialog.accept(dialog.type() === 'prompt' ? 'wrong' : undefined);
+	});
+	await remove.click();
+	await page.getByText(/confirmation text did not match/).waitFor();
+	assert.match(prompts[0], /events outside this queue/);
+	assert.match(prompts[1], /DELETE/);
+});
+
+test('new profile and ignore target only the selected open review', async t => {
+	const {page} = await dashboard(t);
+	const writes = [];
+	const remaining = [face, {...face, id:'second'}];
+	await page.route('**/face/detections?*', route => route.fulfill({json:remaining}));
+	await page.route('**/face/detections/sample/confirm', route => {
+		writes.push(route.request().postDataJSON());
+		remaining.shift();
+		return route.fulfill({json:{detection_id:'sample', person_id:'created', person_name:'River',
+			embedding_contributed:true}});
+	});
+	await page.route('**/face/detections/second/reject', route => {
+		writes.push(route.request().method());
+		remaining.shift();
+		return route.fulfill({json:{...closed, id:'second', review_state:'rejected'}});
+	});
+	await page.goto(origin + '/people/unknowns');
+	await page.getByText('Faces shown · 2').waitFor();
+	const first = page.locator('article').first();
+	await first.getByRole('button', {name:'New person'}).click();
+	await first.getByRole('textbox').fill('  River  ');
+	await first.getByRole('button', {name:'Confirm identity'}).click();
+	await page.getByText('Faces shown · 1').waitFor();
+	await page.getByText('Confirmed as River. A reference photo was added.').waitFor();
+	await page.getByRole('button', {name:'Ignore', exact:true}).click();
+	await page.getByText('No faces to review.').waitFor();
+	await page.getByText('Ignored. The event stays in Activity.').waitFor();
+	assert.deepEqual(writes, [{name:'River'}, 'POST']);
+});

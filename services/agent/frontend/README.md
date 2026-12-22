@@ -9,6 +9,7 @@
 - Pick a recent conversation to review that save in History. On phones, tap **Conversations** to return to the list. **Resume** continues the live session or its latest save, which can be newer than the entry you opened.
 - Expand **Turn details** to inspect reply timings. After a disconnect, **Retry now** reconnects without resending the question. Check History before repeating a request that might have triggered an action.
 - Open a device type from Home overview, then search by name, entity ID or state. **Active only** uses the same states as the Home Assistant summary. Use **Refresh** for a new snapshot.
+- Open **People → Activity** to see camera events and how many on this page need review. **Needs review** lists eligible faces independently of the Activity filters. [Cleanup](../../../docs/services/face-recognition/README.md#managing-the-review-queue) can delete events outside the review list.
 - Choose **7d** or **14d** on the activity chart. Hover, tap or focus a point to read the count for that day. The greeting follows your browser clock. The chart uses the server's calendar day.
 
 Keep the dashboard on a trusted network. Anyone who can reach it can administer [Permissions](../../../docs/companion-pairing.md#dashboard-permissions). The saved browser name labels chat sessions and carries no grants. Under **System → Model provider**, review the destination before choosing **Switch provider**. A change affects everyone's chat and autonomy runs. Anthropic receives the prompts and context outside your home network and may charge for usage.

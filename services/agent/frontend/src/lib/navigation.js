@@ -31,6 +31,6 @@ export const destinations = [
 	{ href: '/playgrounds/tts', label: 'Text to speech', icon: AudioLines, keywords: 'voices tts' },
 	{ href: '/playgrounds/stt', label: 'Speech to text', icon: Mic, keywords: 'transcribe stt' },
 	{ href: '/playgrounds/vision', label: 'Vision', icon: ScanEye, keywords: 'images' },
-	{ href: '/people/detections', label: 'Detections', icon: ScanFace, keywords: 'faces activity' },
-	{ href: '/people/unknowns', label: 'Unknowns', icon: UserRoundSearch, keywords: 'faces' }
+	{ href: '/people/detections', label: 'Camera activity', icon: ScanFace, keywords: 'faces detections' },
+	{ href: '/people/unknowns', label: 'Needs review', icon: UserRoundSearch, keywords: 'faces unknowns' }
 ];

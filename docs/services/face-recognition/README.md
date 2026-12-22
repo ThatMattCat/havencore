@@ -210,7 +210,7 @@ All paths below are served on port 6006 directly. The agent at port 6002 mirrors
 | `POST` | `/api/detections/availability` | Internal lookup. Send 1–200 detection UUIDs as a JSON array. Returns a map from available IDs to review eligibility. Unavailable IDs are absent. |
 | `GET` | `/api/detections/{id}/snapshot` | Streams the snapshot JPEG |
 | `POST` | `/api/detections/{id}/confirm` | Supply exactly one of `{person_id}` or `{name}` (get or create). Returns `embedding_contributed=false` if re-detection finds no usable face and the label alone was saved. |
-| `POST` | `/api/detections/{id}/reject` | Marks `review_state='rejected'` so it stops appearing in the unknowns queue |
+| `POST` | `/api/detections/{id}/reject` | Marks `review_state='rejected'` so it leaves Needs review and remains in Activity |
 | `POST` | `/api/detections/bulk-delete` | Body `{scope: "rejected"\|"all_unknowns"}`. Mass-deletes unknown (`person_id IS NULL`) detection rows + their snapshot files. `rejected` narrows to `review_state='rejected'`; `all_unknowns` is the heavy hammer. Mirrors the retention sweeper's list → unlink → batch-delete pattern; file unlinks are best-effort. Returns `{rows_deleted, files_unlinked, scope}` |
 
 ### Cameras
@@ -225,7 +225,7 @@ All paths below are served on port 6006 directly. The agent at port 6002 mirrors
 |---|---|---|
 | `POST` | `/api/admin/retention/sweep` | Triggers a single retention sweep right now and returns the result (rows examined, files unlinked, rows deleted) |
 | `POST` | `/api/admin/rebuild-embeddings` | Returns `{job_id, status: "running"}`; full re-embed of every `face_images` row from disk in the background. Refreshes Qdrant points in place + updates `face_images.quality_score` with the freshly-computed value. Cleans orphan Qdrant points (payload references no DB row). One job at a time per process — concurrent POST returns 409 with the in-flight `job_id` |
-| `POST` | `/api/admin/rescan-unknowns` | Starts one job to recheck eligible reviews against Qdrant. Matches above `MATCH_THRESHOLD` become confirmed. Gallery contributions also require `IMPROVEMENT_QUALITY_FLOOR` and `IMPROVEMENT_THRESHOLD`. A concurrent job returns 409. See the [batch limit](#unknowns-queue-is-bloated). |
+| `POST` | `/api/admin/rescan-unknowns` | Starts one job to recheck eligible reviews against Qdrant. Matches above `MATCH_THRESHOLD` become confirmed. Gallery contributions also require `IMPROVEMENT_QUALITY_FLOOR` and `IMPROVEMENT_THRESHOLD`. A concurrent job returns 409. See the [batch limit](#managing-the-review-queue). |
 | `GET` | `/api/admin/jobs/{job_id}` | Polls a job. Job-type-specific phases — rebuild: `loading → embedding → cleaning_orphans → done`; rescan: `scanning → done`. Per-row failures accumulate in `errors[]` without aborting the run. Totals shape varies by job type: rebuild reports `{images, re_embedded, missing_files, no_face, embed_failed, orphan_points_removed}`; rescan reports `{examined, matched, no_match, contributed, skipped_missing_snapshot, errors}` |
 | `GET` | `/api/admin/jobs?limit=20` | Most-recent jobs first |
 
@@ -331,17 +331,29 @@ Check the improvement gates. On outdoor wide-angle cameras, `quality_score`
 often falls below `FACE_REC_IMPROVEMENT_QUALITY_FLOOR` (default 0.65).
 See [CAM-02b](../../havencore-project.md#camera-work) for planned per-camera settings.
 
-### Unknowns queue is bloated
+### Managing the review queue
 
-The review queue excludes events without usable faces. After enrollment,
-**Rescan against current index** on `/people/unknowns` calls
+Under **People → Activity** (`/people/detections`), the counts cover the
+events shown after filtering and the subset eligible for review. No-face
+events, uncertain identities, unavailable profiles and ignored events
+remain in history. **Needs review** (`/people/unknowns`) requests up to
+100 eligible faces independently of the Activity filters. Both clients
+require explicit eligibility and a loaded photo to identify or ignore
+a face. Older responses without these flags still support browsing.
+
+After enrollment, **Rescan faces** on `/people/unknowns` calls
 `POST /api/admin/rescan-unknowns` on the face service. It can update
 matches and add gallery references. It stops when a batch produces no
 matches, so older events beyond the newest 200 can remain unexamined.
 See [CAM-03a](../../havencore-project.md#camera-work) for the planned
 rescan fix.
 
-For raw cleanup, the same page has "Clear rejected" (deletes `review_state='rejected'` rows and their snapshot files) and "Delete ALL unknowns" (deletes every `person_id IS NULL` row, with a typed-`DELETE` confirmation). Both call `POST /api/detections/bulk-delete` with the appropriate scope.
+**Clean up activity** applies across all cameras and includes events outside
+this queue. **Clear ignored** removes rejected events without a linked profile
+and their photos. **Delete all unlinked activity** removes every event with
+`person_id IS NULL` and its photo, including no-face activity and unreviewed
+faces. It requires typing `DELETE`. Both controls use the existing
+`POST /api/detections/bulk-delete` scopes.
 
 ### Postgres + Qdrant drift suspected
 

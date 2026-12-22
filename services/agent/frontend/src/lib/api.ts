@@ -598,6 +598,11 @@ export interface FaceDetection {
 	confidence: number | null;
 	quality_score: number | null;
 	snapshot_path: string;
+	// Optional for responses from pre-CAM-01b servers.
+	outcome?: 'identified' | 'unknown' | 'no_face' | 'uncertain';
+	quality_reason?: string;
+	snapshot_available?: boolean;
+	review_eligible?: boolean;
 	review_state: 'auto' | 'confirmed' | 'rejected' | 'pending';
 	embedding_contributed: boolean;
 	// InsightFace genderage outputs — informational, not used in matching.

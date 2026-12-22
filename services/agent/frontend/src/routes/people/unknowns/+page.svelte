@@ -5,14 +5,14 @@
 		listPeople,
 		confirmDetection,
 		rejectDetection,
-		detectionSnapshotUrl,
 		startRescanUnknowns,
 		getFaceJob,
 		bulkDeleteDetections,
 	} from '$lib/api';
-	import ImageLightbox from '$lib/components/ImageLightbox.svelte';
+	import { needsReview } from '$lib/detections';
+	import DetectionPhoto from '$lib/components/DetectionPhoto.svelte';
 
-	let unknowns = $state([]);
+	let events = $state([]);
 	let people = $state([]);
 	let loading = $state(true);
 	let error = $state('');
@@ -21,13 +21,16 @@
 	// Keyed by detection id. Reset whenever the queue refreshes.
 	let rowState = $state({});
 	let busyId = $state(null);
-	let lightboxSrc = $state(null);
+	let failed = $state({});
 
 	let rescanJob = $state(null); // FaceJob | null
 	let rescanPolling = $state(false);
 	let rescanTimer = null;
 	let bulkBusy = $state(false);
 	let statusTimer = null;
+	let queue = $derived(events.filter(d => needsReview(d) && !failed[d.id]));
+	let busy = $derived(loading || busyId !== null || rescanPolling || bulkBusy);
+	let legacy = $derived(events.some(d => d.review_eligible == null));
 
 	function flashStatus(msg) {
 		statusMessage = msg;
@@ -37,16 +40,18 @@
 
 	async function refresh() {
 		loading = true;
+		events = [];
+		failed = {};
 		error = '';
 		try {
 			const [u, p] = await Promise.all([
 				listDetections({ unknowns_only: true, limit: 100 }),
 				listPeople(),
 			]);
-			unknowns = u;
+			events = u;
 			people = p;
 			rowState = Object.fromEntries(
-				u.map((d) => [d.id, { mode: 'existing', personId: '', name: '' }]),
+				queue.map((d) => [d.id, { ready: false, mode: 'existing', personId: '', name: '' }]),
 			);
 		} catch (e) {
 			error = e.message ?? String(e);
@@ -54,43 +59,35 @@
 		loading = false;
 	}
 
-	async function confirmTo(id) {
-		const s = rowState[id];
-		if (!s) return;
-		if (s.mode === 'existing' && !s.personId) {
-			error = 'Pick a person from the dropdown.';
-			return;
-		}
-		if (s.mode === 'new' && !s.name.trim()) {
-			error = 'Type a new person name.';
-			return;
-		}
-		busyId = id;
+	async function review(d, action) {
+		const s = rowState[d.id];
+		if (busy || !s?.ready || !queue.includes(d)) return;
+		const ignore = action === 'reject';
+		const existing = s.mode === 'existing';
+		if (!ignore && !(existing ? s.personId : s.name.trim())) return;
+		busyId = d.id;
 		error = '';
 		try {
-			const body =
-				s.mode === 'existing' ? { person_id: s.personId } : { name: s.name.trim() };
-			const r = await confirmDetection(id, body);
-			if (!r.embedding_contributed) {
-				error = `Confirmed as ${r.person_name}, but no face cleared the quality floor on the snapshot — embedding not added.`;
+			if (ignore) {
+				await rejectDetection(d.id);
+				flashStatus('Ignored. The event stays in Activity.');
+			} else {
+				const body = existing ? { person_id: s.personId } : { name: s.name.trim() };
+				const r = await confirmDetection(d.id, body);
+				flashStatus(r.embedding_contributed
+					? `Confirmed as ${r.person_name}. A reference photo was added.`
+					: `Confirmed as ${r.person_name}. No reference photo was added.`);
 			}
 			await refresh();
 		} catch (e) {
-			error = e.message ?? String(e);
+			// A lost reply may follow a successful write. Do not offer the stale form again.
+			events = [];
+			error = /^(409|410):/.test(e.message)
+				? 'The event or photo changed. Refresh to check the queue.'
+				: 'Could not verify the review. Refresh and check Activity before trying again.';
+		} finally {
+			busyId = null;
 		}
-		busyId = null;
-	}
-
-	async function ignore(id) {
-		busyId = id;
-		error = '';
-		try {
-			await rejectDetection(id);
-			await refresh();
-		} catch (e) {
-			error = e.message ?? String(e);
-		}
-		busyId = null;
 	}
 
 	function formatTime(iso) {
@@ -172,14 +169,14 @@
 	}
 
 	async function clearRejected() {
-		if (!confirm('Permanently delete all rejected unknowns? Files and rows are removed.')) {
+		if (!confirm('Permanently delete all ignored events without a linked profile and their photos across all cameras?')) {
 			return;
 		}
 		bulkBusy = true;
 		error = '';
 		try {
 			const r = await bulkDeleteDetections('rejected');
-			flashStatus(`Deleted ${r.rows_deleted} rejected rows (${r.files_unlinked} files).`);
+			flashStatus(`Deleted ${r.rows_deleted} ignored events (${r.files_unlinked} files).`);
 			await refresh();
 		} catch (e) {
 			error = e.message ?? String(e);
@@ -189,10 +186,10 @@
 
 	async function deleteAllUnknowns() {
 		const proceed = confirm(
-			"This deletes ALL unknown detections — including ones you haven't reviewed. Continue?",
+			'Permanently delete ALL events without a linked profile and their photos across all cameras? This includes unreviewed faces, no-face activity and events outside this queue.',
 		);
 		if (!proceed) return;
-		const typed = prompt('Type DELETE (uppercase) to confirm:');
+		const typed = prompt('Type DELETE in uppercase to confirm.');
 		if (typed !== 'DELETE') {
 			flashStatus('Aborted — confirmation text did not match.');
 			return;
@@ -201,7 +198,7 @@
 		error = '';
 		try {
 			const r = await bulkDeleteDetections('all_unknowns');
-			flashStatus(`Deleted ${r.rows_deleted} unknown rows (${r.files_unlinked} files).`);
+			flashStatus(`Deleted ${r.rows_deleted} unlinked events (${r.files_unlinked} files).`);
 			await refresh();
 		} catch (e) {
 			error = e.message ?? String(e);
@@ -219,41 +216,37 @@
 <div class="page">
 	<header class="page-header">
 		<div>
-			<h1 class="page-title">Unknowns</h1>
-			<p class="page-subtitle">Detections that didn't match a known person — assign or ignore.</p>
+			<h1 class="page-title">Needs review</h1>
+			<p class="page-subtitle">Identify an unmatched face or ignore the event. Confirming may add a reference photo.</p>
 		</div>
 		<nav class="sub-nav" aria-label="People">
 			<a href="/people">Known</a>
-			<a href="/people/detections">Detections</a>
-			<a href="/people/unknowns" class="active" aria-current="page">Unknowns</a>
+			<a href="/people/detections">Activity</a>
+			<a href="/people/unknowns" class="active" aria-current="page">Needs review</a>
 		</nav>
 	</header>
 
 	<div class="toolbar">
+		<button class="action" onclick={refresh} disabled={busy}>Refresh</button>
 		<button
 			class="action"
 			onclick={startRescan}
-			disabled={rescanPolling || bulkBusy}
-			title="Re-run face matching on every unknown using the current embedding index"
+			disabled={busy || !queue.length || legacy}
+			title="Recheck eligible faces against the current gallery"
 		>
-			{rescanPolling ? 'Rescanning...' : 'Rescan against current index'}
+			{rescanPolling ? 'Rescanning...' : 'Rescan faces'}
 		</button>
-		<button
-			class="action"
-			onclick={clearRejected}
-			disabled={rescanPolling || bulkBusy}
-			title="Delete every detection marked rejected"
-		>
-			Clear rejected
-		</button>
-		<button
-			class="action danger"
-			onclick={deleteAllUnknowns}
-			disabled={rescanPolling || bulkBusy}
-			title="Delete EVERY unknown detection, reviewed or not"
-		>
-			Delete ALL unknowns
-		</button>
+		<details>
+			<summary>Clean up activity</summary>
+			<p class="muted">
+				Cleanup permanently removes events and photos across all cameras.
+				Unlinked activity includes ignored events, unreviewed faces and events without a face.
+			</p>
+			<button class="action" onclick={clearRejected} disabled={busy}>Clear ignored</button>
+			<button class="action danger" onclick={deleteAllUnknowns} disabled={busy}>
+				Delete all unlinked activity
+			</button>
+		</details>
 	</div>
 
 	{#if rescanPolling && rescanJob}
@@ -274,21 +267,21 @@
 
 	{#if loading}
 		<p class="muted">Loading review queue...</p>
-	{:else if unknowns.length === 0}
-		<p class="muted">Nothing to review. All recent detections are either matched or rejected.</p>
-	{:else}
+	{:else if !error || events.length}
+		<p class="summary" role="status">Faces shown · {queue.length}</p>
+		{#if legacy}
+			<p class="muted">Some events lack review information and appear only in Activity.</p>
+		{/if}
+		{#if Object.keys(failed).length}
+			<p class="muted">Photo unavailable. Refresh to check again.</p>
+		{:else if !queue.length && !legacy}
+			<p class="muted">No faces to review.</p>
+		{/if}
 		<div class="list">
-			{#each unknowns as d (d.id)}
-				{@const s = rowState[d.id] ?? { mode: 'existing', personId: '', name: '' }}
+			{#each queue as d (d.id)}
+				{@const s = rowState[d.id]}
 				<article class="row">
-					<button
-						type="button"
-						class="thumb"
-						onclick={() => (lightboxSrc = detectionSnapshotUrl(d.id))}
-						title="Click to view full snapshot"
-					>
-						<img src={detectionSnapshotUrl(d.id)} alt="snapshot" loading="lazy" />
-					</button>
+					<DetectionPhoto event={d} large onready={() => (s.ready = true)} onmissing={() => (failed[d.id] = true)} />
 					<div class="body">
 						<div class="meta-line">
 							<span class="cam">{shortCamera(d.camera)}</span>
@@ -304,64 +297,62 @@
 							{/if}
 						</div>
 
-						<div class="actions">
-							<div class="mode-tabs">
-								<button
-									class:active={s.mode === 'existing'}
-									onclick={() => (rowState[d.id] = { ...s, mode: 'existing' })}
-								>
-									Assign to existing
-								</button>
-								<button
-									class:active={s.mode === 'new'}
-									onclick={() => (rowState[d.id] = { ...s, mode: 'new' })}
-								>
-									New person
-								</button>
-							</div>
+						{#if !s.ready}
+							<p class="muted">Loading photo…</p>
+						{:else}
+							<fieldset class="actions" disabled={busy} aria-label="Review face">
+								<div class="mode-tabs">
+									<button
+										class:active={s.mode === 'existing'}
+										onclick={() => (s.mode = 'existing')}
+									>
+										Existing person
+									</button>
+									<button
+										class:active={s.mode === 'new'}
+										onclick={() => (s.mode = 'new')}
+									>
+										New person
+									</button>
+								</div>
 
-							{#if s.mode === 'existing'}
-								<select
-									bind:value={s.personId}
-									onchange={(e) => (rowState[d.id] = { ...s, personId: e.target.value })}
-									disabled={busyId === d.id}
-								>
-									<option value="">Pick someone...</option>
-									{#each people as p (p.id)}
-										<option value={p.id}>{p.name}</option>
-									{/each}
-								</select>
-							{:else}
-								<input
-									type="text"
-									placeholder="New person name"
-									bind:value={s.name}
-									oninput={(e) => (rowState[d.id] = { ...s, name: e.target.value })}
-									disabled={busyId === d.id}
-								/>
-							{/if}
+								{#if s.mode === 'existing'}
+									<select
+										bind:value={s.personId}
+										aria-label="Existing person"
+									>
+										<option value="">Pick someone...</option>
+										{#each people as p (p.id)}
+											<option value={p.id}>{p.name}</option>
+										{/each}
+									</select>
+								{:else}
+									<input
+										type="text"
+										placeholder="New person name"
+										bind:value={s.name}
+										aria-label="New person name"
+									/>
+								{/if}
 
-							<button
-								class="primary"
-								onclick={() => confirmTo(d.id)}
-								disabled={busyId === d.id}
-							>
-								{busyId === d.id ? 'Saving...' : 'This is them'}
-							</button>
-							<button class="ghost" onclick={() => ignore(d.id)} disabled={busyId === d.id}>
-								Ignore
-							</button>
-						</div>
+								<button
+									class="primary"
+									onclick={() => review(d, 'confirm')}
+									disabled={s.mode === 'existing' ? !s.personId : !s.name.trim()}
+								>
+									{busyId === d.id ? 'Saving...' : 'Confirm identity'}
+								</button>
+								<button class="ghost" onclick={() => review(d, 'reject')}>
+									Ignore
+								</button>
+							</fieldset>
+						{/if}
 					</div>
 				</article>
 			{/each}
 		</div>
 	{/if}
 </div>
-
-{#if lightboxSrc}
-	<ImageLightbox src={lightboxSrc} alt="full snapshot" onclose={() => (lightboxSrc = null)} />
-{/if}
 
 <style>
 	.page {
@@ -409,6 +400,21 @@
 		flex-wrap: wrap;
 		margin-bottom: 14px;
 	}
+	details { font-size: 13px; }
+	summary {
+		cursor: pointer;
+		color: var(--secondary);
+		padding: 8px;
+	}
+	details[open] {
+		width: 100%;
+		padding: 0 10px 10px;
+		background: var(--panel);
+		border: 1px solid var(--edge);
+		border-radius: 10px;
+	}
+	details[open] summary { padding-left: 0; }
+	details .action { margin-top: 8px; }
 	.toolbar .action {
 		background: var(--edge);
 		color: var(--text);
@@ -437,7 +443,12 @@
 		color: var(--muted);
 		font-size: 13px;
 	}
+	.summary {
+		color: var(--secondary);
+		font-size: 14px;
+	}
 	.list {
+		margin-top: 12px;
 		display: flex;
 		flex-direction: column;
 		gap: 12px;
@@ -450,31 +461,16 @@
 		border-radius: var(--radius);
 		padding: 14px;
 	}
-	.thumb {
-		flex-shrink: 0;
-		width: 180px;
-		aspect-ratio: 4 / 3;
-		background: var(--canvas);
-		border-radius: 6px;
-		overflow: hidden;
-		padding: 0;
-		border: 0;
-		cursor: zoom-in;
-	}
-	.thumb img {
-		width: 100%;
-		height: 100%;
-		object-fit: cover;
-		display: block;
-	}
 	.body {
 		flex: 1;
 		display: flex;
 		flex-direction: column;
+		justify-content: center;
 		gap: 12px;
 	}
 	.meta-line {
 		display: flex;
+		flex-wrap: wrap;
 		gap: 14px;
 		align-items: center;
 		font-size: 12px;
@@ -491,6 +487,8 @@
 		color: var(--muted);
 	}
 	.actions {
+		border: none;
+		min-width: 0;
 		display: flex;
 		gap: 8px;
 		align-items: center;
@@ -526,6 +524,7 @@
 		border-radius: 6px;
 		font-size: 13px;
 		min-width: min(100%, 200px);
+		max-width: 100%;
 	}
 	button.primary {
 		background: var(--primary);
@@ -560,6 +559,7 @@
 	.body { min-width: 0; overflow-wrap: anywhere; }
 	@media(max-width: 630px) {
 		.row { flex-direction: column; }
-		.thumb { width: min(100%, 260px); }
+		.toolbar .action, summary, .actions button, .actions input, .actions select { min-height: 44px; }
+		summary { padding-block: 13px; }
 	}
 </style>
