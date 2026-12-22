@@ -581,6 +581,12 @@ it's also the only surface the SvelteKit `/people` UI calls.
 | `GET`  | `/api/face/cameras` | Discovery (HA person-sensor → camera entity mapping) |
 | `GET`  | `/api/face/health` | Upstream `/health` (model providers, db, qdrant, mqtt, retention) |
 
+The dashboard and phone use v2 for interactive review. Each write needs
+a fresh preview, the expected revision and its own request UUID. The
+clients verify the action, identity and reference change in the receipt.
+Only `add_reference` adds a gallery photo. The legacy confirm route may
+train immediately and must never substitute for a v2 label.
+
 Dashboard detection writes, v2 previews and maintenance jobs require
 trusted LAN access. The proxy rejects
 cross-site browser requests and Authorization headers. No paired grant

@@ -533,7 +533,7 @@ use the corresponding service at `FACE_REC_API_BASE`.
 | `GET people/{id}/images/{image_id}` | One JPEG after checking the photo belongs to that profile |
 | `GET detections` | Newest first. Optional camera, state, limit from 1 to 200 and unknowns=true. Includes camera choices and can_review |
 | `GET detections/{id}/snapshot` | Saved photo for this detection only |
-| `POST detections/{id}/review` | Send action reject alone or confirm with exactly one person_id or new name. Verify id, review_state and person_id. Check embedding_contributed separately |
+| `POST detections/{id}/review` | Legacy only. Send action reject alone or confirm with exactly one person_id or new name. Verify id, review_state and person_id. Check embedding_contributed separately |
 | `GET`, `POST detections/{id}/review/v2` | [Review the selected crop, label, correct, dismiss, explicitly add a reference or undo](services/face-recognition/README.md#versioned-detection-review). Both methods require `people_review`. |
 
 History includes activity with no usable face. Each event adds the capture
@@ -542,9 +542,14 @@ The [face service](services/face-recognition/README.md#detection-outcomes-and-re
 checks the photo, any recorded digest and expiry. A mixed burst or
 ambiguous match stays in Activity as `uncertain`. The `unknowns=true` filter
 selects only eligible events before the page limit. The page's `can_review` reflects the phone grant.
-Identify and Ignore require that grant, an eligible unmatched event and
-a successfully loaded photo. Older responses without eligibility support
-browsing in Activity only. An unavailable photo returns 410. If the agent
+On a review phone, **Review face** opens a fresh v2 preview for an
+eligible unmatched event or a named match in Activity. Check the selected
+crop and profile before confirming. Saving a label never adds a reference.
+To learn from a named event, reopen it and confirm **Add reference photo**
+when offered. A correction or dismissal can withdraw a linked reference.
+**Undo last review** shows the prior identity and status and can remain
+available without the photo. Read-only phones and older responses without
+eligibility support browsing only. An unavailable photo returns 410. If the agent
 cannot check availability, ordinary history remains readable with the
 event flags off. Requests that need that check for the queue or a write
 return 503.

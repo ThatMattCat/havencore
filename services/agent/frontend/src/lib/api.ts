@@ -627,8 +627,8 @@ export function detectionSnapshotUrl(detectionId: string): string {
 	return `/api/face/detections/${detectionId}/snapshot`;
 }
 
-export function listPeople(): Promise<Person[]> {
-	return fetchJSON('/api/face/people');
+export function listPeople(signal?: AbortSignal): Promise<Person[]> {
+	return fetchJSON('/api/face/people', {signal});
 }
 
 export function getPerson(personId: string): Promise<PersonDetail> {
@@ -722,28 +722,52 @@ export function listDetections(q: DetectionsQuery = {}): Promise<FaceDetection[]
 	return fetchJSON(`/api/face/detections${qs ? `?${qs}` : ''}`);
 }
 
-export interface ConfirmResult {
-	detection_id: string;
-	person_id: string;
-	person_name: string;
+export type ReviewAction = 'label' | 'correct' | 'dismiss' | 'add_reference' | 'undo';
+type Identity = Pick<FaceDetection, 'person_id' | 'person_name' | 'review_state'>;
+
+export interface ReviewPreview extends Identity {
+	id: string;
+	revision: number;
 	embedding_contributed: boolean;
-	quality_score: number | null;
-	faces_detected: number;
+	actions: ReviewAction[];
+	evidence_id: string | null;
+	crop_jpeg: string | null;
+	undo: (Identity & {request_id: string; action: Exclude<ReviewAction, 'undo'>}) | null;
 }
 
-export function confirmDetection(
-	detectionId: string,
-	body: { person_id?: string; name?: string },
-): Promise<ConfirmResult> {
-	return fetchJSON(`/api/face/detections/${detectionId}/confirm`, {
-		method: 'POST',
-		headers: { 'Content-Type': 'application/json' },
-		body: JSON.stringify(body),
+export interface ReviewCommand {
+	action: ReviewAction;
+	request_id: string;
+	expected_revision: number;
+	evidence_id?: string;
+	person_id?: string;
+	name?: string;
+	undo_request_id?: string;
+}
+
+export interface ReviewReceipt extends Identity {
+	id: string;
+	request_id: string;
+	action: ReviewAction;
+	revision: number;
+	embedding_contributed: boolean;
+	reference_id: string | null;
+	removed: number;
+	undo_request_id: string | null;
+}
+
+export function previewReview(id: string, signal: AbortSignal): Promise<ReviewPreview> {
+	return fetchJSON(`/api/face/detections/${encodeURIComponent(id)}/review/v2`, {
+		cache: 'no-store', redirect: 'error', signal
 	});
 }
 
-export function rejectDetection(detectionId: string): Promise<FaceDetection> {
-	return fetchJSON(`/api/face/detections/${detectionId}/reject`, { method: 'POST' });
+export function submitReview(id: string, command: ReviewCommand): Promise<ReviewReceipt> {
+	return fetchJSON(`/api/face/detections/${encodeURIComponent(id)}/review/v2`, {
+		method: 'POST', redirect: 'error', signal: AbortSignal.timeout(25000),
+		headers: { 'Content-Type': 'application/json' },
+		body: JSON.stringify(command),
+	});
 }
 
 export function listFaceCameras(): Promise<FaceCamera[]> {

@@ -14,8 +14,10 @@ visitor tools, dashboard and phone. CAM-02a and CAM-02b add quality
 measurements, offline replay and opt-in checks by camera and lighting.
 CAM-03a adds complete, resumable rescans with a dashboard preview.
 CAM-03b binds recognition to one subject and preserves the face region.
-Verified locally, awaiting rollout. Next in the [camera queue](#camera-work),
-CAM-03c separates corrections from adding references.
+CAM-03c and CAM-03d separate labels and corrections from adding a
+reference on the dashboard and paired phones. Verified locally, awaiting
+rollout. Next in the [camera queue](#camera-work), CAM-04a starts the
+private camera service and deterministic replay.
 HC-01 through HC-38 remain complete and deployed.
 For each `next` or `fresh next`, follow [Next steps](#next-steps)
 and the [handoff instructions](#working-across-checkouts).
@@ -50,11 +52,11 @@ is checked out alongside this repository.
 ### Dashboard coverage
 
 The [Android inventory](../../havencore-companion-app/docs/mobile-coverage.md)
-covers 19 dashboard pages and 113 action groups as of 2026-12-22.
-The phone comparison includes 73 native, 14 partial and 20 open groups.
-Six dashboard-only groups cover Permissions. The Enhance preview adds one
-native action since HC-17. The original milestone counts below are historical.
-The coverage script checked 134 method and path references against the agent.
+covers 19 dashboard pages and 116 action groups as of 2026-12-22.
+The phone comparison includes 76 native, 14 partial and 20 open groups.
+Six dashboard-only groups cover Permissions. CAM-03d adds correction,
+reference addition and undo. The original milestone counts below are historical.
+The coverage script checked 135 method and path references against the agent.
 Device trials remain separate.
 
 **[Web UI deployed](#deployment-and-hardware-evidence), 2026-12-21 UTC.**
@@ -975,9 +977,19 @@ household media, real notifications and deployment remain separate.
     references passed. A synthetic cross-service run verified seven writes
     and seven replays with disposable PostgreSQL and in-memory Qdrant.
     No deployment, installation, hardware or real notifications.
-- [ ] **CAM-03d — Expose safe corrections on web and phone.**
+- [x] **CAM-03d — Expose safe corrections on web and phone.**
   Both. Preview the exact subject. Separate labeling and authorized learning.
   Test legacy confirmation, wrong matches, concurrent edits and lost replies.
+  - Verified locally, 2026-12-22. Dashboard and [companion](../../havencore-companion-app/docs/companion-roadmap.md#implementation-handoff)
+    (`1973a69`) preview the selected crop, confirm a reference separately
+    and verify v2 receipts. Activity supports correction and undo. Refresh
+    after conflicts or lost replies. Neither client retries or falls back
+    to legacy confirmation. The existing phone grant is `people_review`.
+  - Production web build, 25 Chromium tests, 49 isolated face tests,
+    29 agent tests and 135 coverage references passed. Android debug build,
+    lint (11 warnings, zero errors) and 375 tests passed on rerun after an
+    interruption. Reviewed synthetic Chromium and Robolectric renders.
+    No deployment, install, hardware checks or real notifications.
 
 #### Build the local camera service
 

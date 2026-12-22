@@ -2,6 +2,8 @@
 	import { onMount } from 'svelte';
 	import { listDetections } from '$lib/api';
 	import { activityStatus, activityTitle, needsReview, noFace } from '$lib/detections';
+	import { namedMatch } from '$lib/faceReview';
+	import FaceReview from '$lib/components/FaceReview.svelte';
 	import DetectionPhoto from '$lib/components/DetectionPhoto.svelte';
 
 	let detections = $state([]);
@@ -10,6 +12,9 @@
 	let limit = $state(50);
 	let cameraFilter = $state('');
 	let stateFilter = $state(''); // '' | 'auto' | 'confirmed' | 'rejected' | 'pending'
+	let selected = $state(null);
+	let message = $state('');
+	let ready = $state({});
 	let failed = $state({});
 	const reviewable = (d) => needsReview(d) && !failed[d.id];
 	let count = $derived(detections.filter(reviewable).length);
@@ -20,6 +25,8 @@
 		loading = true;
 		error = '';
 		failed = {};
+		ready = {};
+		message = '';
 		try {
 			const rows = await listDetections({
 				limit,
@@ -52,6 +59,17 @@
 		if (d.sex) parts.push(d.sex);
 		if (d.age != null) parts.push(`~${d.age}`);
 		return parts.join(' ');
+	}
+
+	function reviewed(result, issue) {
+		selected = null;
+		if (issue) {
+			detections = [];
+			error = issue;
+		} else {
+			refresh();
+			message = result;
+		}
 	}
 
 	onMount(refresh);
@@ -94,8 +112,9 @@
 		<button onclick={refresh} disabled={loading}>{loading ? 'Refreshing...' : 'Refresh'}</button>
 	</div>
 
+	{#if message}<p role="status" class="result">{message}</p>{/if}
 	{#if error}
-		<div class="error-banner">{error}</div>
+		<div class="error-banner" role="alert">{error}</div>
 	{:else if loading}
 		<p class="muted">Loading...</p>
 	{:else if detections.length === 0}
@@ -109,7 +128,7 @@
 			{#each detections as d (d.id)}
 				{@const review = reviewable(d)}
 				<article class="row">
-					<DetectionPhoto event={d} onmissing={() => (failed[d.id] = true)} />
+					<DetectionPhoto event={d} onready={() => (ready[d.id] = true)} onmissing={() => (failed[d.id] = true)} />
 					<div class="body">
 						<div class="line top">
 							{#if d.person_id}
@@ -142,12 +161,21 @@
 								{/if}
 							</div>
 						{/if}
+						{#if (review && ready[d.id]) || namedMatch(d) || (d.review_eligible === false && d.review_state === 'rejected')}
+							<button class="inspect" onclick={() => (selected = d)}>
+								{d.review_state === 'rejected' || d.snapshot_available === false ? 'Check for undo' : 'Review face'}
+							</button>
+						{/if}
 					</div>
 				</article>
 			{/each}
 		</div>
 	{/if}
 </div>
+
+{#if selected}
+	<FaceReview event={selected} onclose={() => (selected = null)} onresult={reviewed} />
+{/if}
 
 <style>
 	.page {
@@ -191,7 +219,10 @@
 		flex: 1;
 		min-width: min(100%, 240px);
 	}
-	.filter-row button {
+	.result { color: var(--mint); margin-bottom: 12px; overflow-wrap: anywhere; }
+	.inspect { min-height: 44px; align-self: flex-start; margin-top: 4px; }
+	.inspect:hover { background: var(--strong-edge); }
+	.inspect, .filter-row button {
 		background: var(--edge);
 		color: var(--text);
 		border: 0;

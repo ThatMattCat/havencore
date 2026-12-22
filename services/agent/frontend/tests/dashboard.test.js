@@ -311,37 +311,187 @@ test('activity retains mixed outcomes and only counts reviews on this page', asy
 	assert.equal(await rows.getByRole('button', {name:'Ignore'}).count(), 0);
 });
 
-test('review requires an eligible face and a loaded photo, then refreshes after confirmation', async t => {
-	const {page} = await dashboard(t, 390);
-	const requests = [];
-	let confirmed = false;
-	await page.route('**/face/detections?*', route => {
-		requests.push(new URL(route.request().url()).search);
-		return route.fulfill({json: confirmed ? [] : mixed});
+const robin = {person_id: '29f0ccca-829b-4fc4-9b35-be0f7f5627c9', person_name: 'Robin'};
+const river = {person_id: '555598c0-5bd1-449b-85b2-e81ca214dd18', person_name: 'River'};
+const empty = {person_id:null, person_name:null};
+const priorId = 'da08132e-c45d-4d7c-9f2b-23c99ab46430';
+const evidence = 'a1'.repeat(32);
+const button = (page, name) => page.getByRole('button', {name, exact:true});
+
+// The full scene is an SVG. Only the preview returns this synthetic JPEG.
+async function reviews(page, rows = [face]) {
+	const crop = await page.evaluate(() => {
+		const canvas = document.createElement('canvas');
+		canvas.width = canvas.height = 128;
+		const ctx = canvas.getContext('2d');
+		ctx.fillStyle = '#c9dce4';
+		ctx.fillRect(0, 0, 128, 128);
+		ctx.fillStyle = '#3a4d63';
+		ctx.beginPath();
+		ctx.arc(64, 64, 57, 0, 2*Math.PI);
+		ctx.fill();
+		return canvas.toDataURL('image/jpeg').split(',')[1];
 	});
+	const options = {
+		rows, writes:[], lists:[], preview:{}, receipt:{}, status:200, previewStatus:200,
+		result: {...robin, review_state:'confirmed'}, crop
+	};
+	await page.route('**/face/people', route => route.fulfill({json:[{id:robin.person_id, name:robin.person_name}]}));
+	await page.route('**/face/detections?*', route => {
+		options.lists.push(new URL(route.request().url()).search);
+		return route.fulfill({json:options.rows});
+	});
+	await page.route('**/face/detections/*/review/v2', async route => {
+		const req = route.request();
+		assert.equal(req.headers().authorization, undefined);
+		const id = new URL(req.url()).pathname.split('/').at(-3);
+		if (req.method() === 'GET') return route.fulfill({status:options.previewStatus, json:{
+			id, revision:7, review_state:'pending', ...empty, actions:['label','dismiss'], undo:null,
+			crop_jpeg:crop, evidence_id:evidence, embedding_contributed:false, ...options.preview
+		}});
+		const command = req.postDataJSON();
+		options.writes.push({id,...command});
+		if (options.status === 200 || !options.status) options.rows = options.rows.filter(r => r.id !== id);
+		if (!options.status) return route.abort();
+		return route.fulfill({status:options.status, json:{
+			id, revision:8, action:command.action, request_id:command.request_id, ...options.result,
+			embedding_contributed:false, reference_id:null, removed:0, undo_request_id:null, ...options.receipt
+		}});
+	});
+	return options;
+}
+
+function checkWrite(write, body, id = 'sample') {
+	const {request_id,...actual} = write;
+	assert.match(request_id, /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/);
+	const extra = body.action === 'undo' ? {} : {evidence_id:evidence};
+	assert.deepEqual(actual, {id,expected_revision:7,...extra,...body});
+}
+
+test('review waits for the photo, previews the exact crop and labels without adding a reference', async t => {
+	const {page} = await dashboard(t, 390);
+	const state = await reviews(page, mixed);
 	let release;
 	const loading = new Promise(resolve => { release = resolve; });
 	await page.route('**/face/detections/sample/snapshot', async route => {
 		await loading;
 		return route.fulfill({path: 'build/mark.svg'});
 	});
-	await page.route('**/face/detections/sample/confirm', route => {
-		requests.push(route.request().postDataJSON());
-		confirmed = true;
-		return route.fulfill({json: {detection_id:'sample', person_id:'sample', person_name:'Robin',
-			embedding_contributed:false}});
-	});
 	await page.goto(origin + '/people/unknowns', {waitUntil:'domcontentloaded'});
 	await page.getByText('Loading photo…').waitFor();
-	assert.equal(await page.getByRole('button', {name:'Ignore', exact:true}).count(), 0);
+	assert.equal(await button(page, 'Review face').count(), 0);
 	release();
 	await page.getByText('Faces shown · 1').waitFor();
-	await page.getByRole('combobox', {name:'Existing person'}).selectOption('sample');
-	assert.equal(await page.locator('article').count(), 1);
-	await page.getByRole('button', {name:'Confirm identity'}).click();
+	await button(page, 'Review face').press('Enter');
+	const crop = page.getByAltText('Selected face for this review');
+	await crop.waitFor();
+	assert.equal(await crop.getAttribute('src'), 'data:image/jpeg;base64,' + state.crop);
+	assert.equal(await button(page,'Add reference photo').count(), 0);
+	await page.getByRole('combobox').selectOption(robin.person_id);
+	await button(page,'Review label').click();
+	assert.equal(state.writes.length, 0);
+	await button(page,'Save label').click();
 	await page.getByText('No faces to review.').waitFor();
 	await page.getByText(/No reference photo was added/).waitFor();
-	assert.deepEqual(requests, ['?unknowns_only=true&limit=100', {person_id:'sample'}, '?unknowns_only=true&limit=100']);
+	assert.deepEqual(state.lists, Array(2).fill('?unknowns_only=true&limit=100'));
+	checkWrite(state.writes[0], {action:'label',person_id:robin.person_id});
+});
+
+test('wrong automatic match withdraws the old reference and verifies the replacement', async t => {
+	const {page} = await dashboard(t, 320);
+	const match = {...river, review_state:'auto', embedding_contributed:true};
+	const state = await reviews(page, [{...closed, outcome:'identified', ...match}]);
+	state.preview = {...match, actions:['correct','dismiss']};
+	await page.goto(origin + '/people/detections');
+	await button(page,'Review face').click();
+	await page.getByRole('combobox', {name:'Correct name'}).selectOption(robin.person_id);
+	assert.equal(await button(page,'Add reference photo').count(), 0);
+	await button(page,'Review label').click();
+	await page.getByText(/removes the reference/).waitFor();
+	assert.ok(await page.locator('dialog[open]').evaluate(d => d.scrollWidth <= d.clientWidth));
+	assert.equal(await button(page,'Back').evaluate(el => {
+		const range = document.createRange();
+		range.selectNodeContents(el);
+		return range.getClientRects().length;
+	}), 1);
+	await button(page,'Back').click();
+	assert.equal(state.writes.length, 0);
+	await button(page,'Review label').click();
+	state.receipt = {removed:2};
+	await button(page,'Correct name').click();
+	await page.getByText(/References removed · 2/).waitFor();
+	checkWrite(state.writes[0], {action:'correct',person_id:robin.person_id});
+});
+
+test('learning requires separate confirmation and the current profile, with a verified reference ID', async t => {
+	const {page} = await dashboard(t);
+	const match = {...robin, review_state:'confirmed', embedding_contributed:false};
+	const state = await reviews(page, [{...closed,...match}]);
+	state.preview = {...match, actions:['correct','dismiss','add_reference']};
+	state.receipt = {embedding_contributed:true, reference_id:priorId};
+	await page.goto(origin + '/people/detections');
+	await button(page,'Review face').click();
+	await button(page,'Add reference photo').click();
+	await page.getByText(/in future photos/).waitFor();
+	assert.equal(state.writes.length, 0);
+	await button(page,'Add reference photo').click();
+	await page.getByText('Reference photo added for Robin.').waitFor();
+	assert.equal(state.writes.length, 1);
+	checkWrite(state.writes[0], {action:'add_reference',person_id:robin.person_id});
+});
+
+test('undo can restore a dismissed name after photo expiry without retraining', async t => {
+	const {page} = await dashboard(t);
+	const state = await reviews(page, [{...closed, review_state:'rejected', snapshot_available:false}]);
+	state.preview = {review_state:'rejected', actions:['undo'], evidence_id:null, crop_jpeg:null,
+		undo:{request_id:priorId, action:'dismiss', ...robin, review_state:'confirmed'}};
+	state.receipt = {undo_request_id:priorId};
+	await page.goto(origin + '/people/detections');
+	await button(page,'Check for undo').click();
+	await button(page,'Undo last review').click();
+	await page.getByText(/Undo the last dismissal/).waitFor();
+	await page.getByText('Robin').waitFor();
+	await button(page,'Confirm undo').click();
+	await page.getByText(/Review undone/).waitFor();
+	checkWrite(state.writes[0], {action:'undo',undo_request_id:priorId});
+});
+
+test('old servers, swapped subjects and corrupt crops never fall back to legacy confirmation', async t => {
+	const {page} = await dashboard(t);
+	const state = await reviews(page);
+	await page.goto(origin + '/people/unknowns');
+	for (const preview of [null, {id:'wrong'}, {crop_jpeg:'/9j/2Q=='}, {actions:['add_reference']}]) {
+		state.preview = preview;
+		state.previewStatus = preview ? 200 : 404;
+		await button(page,'Review face').click();
+		await page.getByText(/No verified review/).waitFor();
+		assert.equal(await button(page,'Review label').count(), 0);
+		await page.keyboard.press('Escape');
+		await page.locator('dialog[open]').waitFor({state:'detached'});
+	}
+	assert.equal(state.writes.length, 0);
+});
+
+test('a competing edit, mismatched receipt or lost reply requires a fresh read without resubmission', async t => {
+	const {page} = await dashboard(t);
+	const state = await reviews(page);
+	await page.goto(origin + '/people/unknowns');
+	for (const status of [409, 200, 0]) {
+		state.status = status;
+		state.receipt = {embedding_contributed:true, reference_id:priorId};
+		state.rows = [face];
+		await button(page,'Refresh').click();
+		await button(page,'Review face').click();
+		await page.getByRole('combobox').selectOption(robin.person_id);
+		await button(page,'Review label').click();
+		await button(page,'Save label').click();
+		await page.getByText(status === 409 ? /event or photo changed/ : /Could not verify/).waitFor();
+		assert.equal(await page.locator('article,dialog[open]').count(), 0);
+	}
+	await button(page,'Refresh').click();
+	await page.getByText('No faces to review.').waitFor();
+	assert.equal(state.writes.length, 3);
+	assert.equal(new Set(state.writes.map(w => w.request_id)).size, 3);
 });
 
 test('old responses still show activity and do not turn missing labels into reviews', async t => {
@@ -368,13 +518,10 @@ test('old responses still show activity and do not turn missing labels into revi
 test('lost photos and stale reviews close the form and never replay the write', async t => {
 	const {page} = await dashboard(t);
 	let missing = true;
-	let writes = 0;
+	const state = await reviews(page);
+	state.status = 410;
 	await page.route('**/face/detections/sample/snapshot', route => missing
 		? route.fulfill({status:410}) : route.fulfill({path:'build/mark.svg'}));
-	await page.route('**/face/detections/sample/reject', route => {
-		writes++;
-		return route.fulfill({status:410, json:{detail:'expired'}});
-	});
 	await page.goto(origin + '/people/detections');
 	await page.getByText('Photo unavailable').waitFor();
 	await page.getByText(/Needs review · 0/).waitFor();
@@ -384,12 +531,14 @@ test('lost photos and stale reviews close the form and never replay the write', 
 	assert.equal(await page.locator('article').count(), 0);
 	missing = false;
 	await page.getByRole('button', {name:'Refresh'}).click();
-	await page.getByRole('button', {name:'Ignore', exact:true}).click();
+	await button(page,'Review face').click();
+	await button(page,'Ignore event').click();
+	await button(page,'Ignore event').click();
 	await page.getByText(/event or photo changed/).waitFor();
 	assert.equal(await page.locator('article').count(), 0);
 	await page.getByRole('button', {name:'Refresh'}).click();
-	await page.getByRole('button', {name:'Ignore', exact:true}).waitFor();
-	assert.equal(writes, 1);
+	await button(page,'Review face').waitFor();
+	assert.equal(state.writes.length, 1);
 });
 
 test('cleanup explains the wider scope even when no faces need review', async t => {
@@ -414,32 +563,24 @@ test('cleanup explains the wider scope even when no faces need review', async t 
 
 test('new profile and ignore target only the selected open review', async t => {
 	const {page} = await dashboard(t);
-	const writes = [];
-	const remaining = [face, {...face, id:'second'}];
-	await page.route('**/face/detections?*', route => route.fulfill({json:remaining}));
-	await page.route('**/face/detections/sample/confirm', route => {
-		writes.push(route.request().postDataJSON());
-		remaining.shift();
-		return route.fulfill({json:{detection_id:'sample', person_id:'created', person_name:'River',
-			embedding_contributed:true}});
-	});
-	await page.route('**/face/detections/second/reject', route => {
-		writes.push(route.request().method());
-		remaining.shift();
-		return route.fulfill({json:{...closed, id:'second', review_state:'rejected'}});
-	});
+	const state = await reviews(page, [face, {...face, id:'second'}]);
+	state.result = {...river, review_state:'confirmed'};
 	await page.goto(origin + '/people/unknowns');
-	await page.getByText('Faces shown · 2').waitFor();
-	const first = page.locator('article').first();
-	await first.getByRole('button', {name:'New person'}).click();
-	await first.getByRole('textbox').fill('  River  ');
-	await first.getByRole('button', {name:'Confirm identity'}).click();
+	await button(page,'Review face').first().click();
+	await page.getByRole('combobox').selectOption('new');
+	await page.getByRole('textbox').fill('  River  ');
+	await button(page,'Review label').click();
+	await button(page,'Save label').click();
 	await page.getByText('Faces shown · 1').waitFor();
-	await page.getByText('Confirmed as River. A reference photo was added.').waitFor();
-	await page.getByRole('button', {name:'Ignore', exact:true}).click();
+	await page.getByText('Label saved for River. No reference photo was added.').waitFor();
+	state.result = {...empty, review_state:'rejected'};
+	await button(page,'Review face').click();
+	await button(page,'Ignore event').click();
+	await button(page,'Ignore event').click();
 	await page.getByText('No faces to review.').waitFor();
 	await page.getByText('Ignored. The event stays in Activity.').waitFor();
-	assert.deepEqual(writes, [{name:'River'}, 'POST']);
+	checkWrite(state.writes[0], {action:'label',name:'River'});
+	checkWrite(state.writes[1], {action:'dismiss'}, 'second');
 });
 
 test('rescan previews first, restores a cancelled run and only applies on confirmation', async t => {
@@ -473,7 +614,7 @@ test('rescan previews first, restores a cancelled run and only applies on confir
 	await button('Rescan faces').click();
 	await panel.getByText('200 of 205 checked').waitFor();
 	assert.equal(await panel.getByRole('progressbar').getAttribute('value'), '200');
-	assert.ok(await button('Ignore').isDisabled());
+	assert.ok(await button('Review face').isDisabled());
 	await button('Cancel rescan').click();
 	await button('Resume preview').waitFor();
 	await page.reload();

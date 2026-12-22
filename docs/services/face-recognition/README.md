@@ -214,7 +214,7 @@ model change.
 
 ### Versioned detection review
 
-CAM-03c adds a server contract for the CAM-03d clients. Keep the private
+The dashboard and phone use the CAM-03c contract. Keep the private
 face service and the unauthenticated dashboard on trusted networks. Use
 `/api/face/detections/{id}/review/v2` on the dashboard and the separate
 [paired route](../../companion-pairing.md#private-images-and-review) on a
@@ -542,9 +542,19 @@ Under **People → Activity** (`/people/detections`), the counts cover the
 events shown after filtering and the subset eligible for review. No-face
 events, uncertain identities, unavailable profiles and ignored events
 remain in history. **Needs review** (`/people/unknowns`) requests up to
-100 eligible faces independently of the Activity filters. Both clients
-require explicit eligibility and a loaded photo to identify or ignore
-a face. Older responses without these flags still support browsing.
+100 eligible faces independently of the Activity filters. Older responses
+without eligibility flags still support browsing.
+
+Choose **Review face** to see the [selected crop](#versioned-detection-review)
+before labeling or ignoring an unmatched face. In Activity, review a
+named event to correct a wrong match or remove its name. These changes
+can withdraw an existing reference and affect related matches. Learning
+requires a separate **Add reference photo** confirmation on a named
+event. The option appears only when the service allows it. Use **Undo
+last review** to inspect and restore the prior state. For ignored events
+or unavailable photos, **Check for undo** asks whether that is possible.
+After a conflict or missing reply, refresh Activity before acting again.
+Neither client automatically repeats a write.
 
 **Rescan faces** starts a preview of open reviews across all cameras,
 including rows outside the visible page. It leaves detections, gallery
