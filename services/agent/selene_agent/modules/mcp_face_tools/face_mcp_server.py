@@ -37,6 +37,19 @@ URL_DOWNLOAD_MAX_BYTES = int(os.getenv("FACE_REC_URL_DOWNLOAD_MAX_BYTES", str(10
 ACCESS_LEVELS = ("unknown", "resident", "guest", "blocked")
 
 
+def _is_visitor(row: dict) -> bool:
+    # Older services ignore visitors_only. Keep named legacy results, but
+    # never infer a stranger from an absent label or a null similarity.
+    if row.get("review_state") == "rejected":
+        return False
+    if row.get("person_name"):
+        return row.get("outcome") in (None, "identified") or (
+            row["outcome"] == "unknown" and row.get("review_state") == "confirmed"
+        )
+    return (row.get("outcome") == "unknown" and not row.get("person_id")
+            and row.get("review_eligible") is True and row.get("snapshot_available") is True)
+
+
 def _fuzzy_pick(query: str, choices: List[str], cutoff: float = 0.3) -> List[str]:
     """Resolve `query` against `choices`. Returns the list of candidates
     surfaced by the first stage that matches anything.
@@ -187,11 +200,11 @@ class FaceMCPServer:
         camera = resolved["camera"]
         rows = self._get(
             "/api/detections",
-            params={"camera": camera, "since_seconds_ago": 60, "limit": 1},
+            params={"camera": camera, "since_seconds_ago": 60, "visitors_only": True, "limit": 1},
         )
-        if not rows:
-            return {"camera": camera, "found": False, "message": "no detection in last 60 seconds"}
-        d = rows[0]
+        d = next((row for row in rows if _is_visitor(row)), None)
+        if d is None:
+            return {"camera": camera, "found": False, "message": "no usable face in last 60 seconds"}
         return {
             "camera": camera,
             "found": True,
@@ -207,6 +220,7 @@ class FaceMCPServer:
             return {"error": "hours must be positive"}
         params: Dict[str, Any] = {
             "since_seconds_ago": int(hours * 3600),
+            "visitors_only": True,
             "limit": 50,
         }
         camera_arg = args.get("camera")
@@ -215,7 +229,7 @@ class FaceMCPServer:
             if "error" in resolved:
                 return resolved
             params["camera"] = resolved["camera"]
-        rows = self._get("/api/detections", params=params)
+        rows = [r for r in self._get("/api/detections", params=params) if _is_visitor(r)]
         return {
             "hours": hours,
             "camera": params.get("camera"),

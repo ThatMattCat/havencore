@@ -262,3 +262,13 @@ test('preview dialog traps focus, closes with Escape and restores focus', async 
 	await page.locator('dialog[open]').waitFor({state:'detached'});
 	assert.ok(await thumb.evaluate(el => el === document.activeElement));
 });
+
+test('People limits last seen to the newest named sighting', async t => {
+	const {page} = await dashboard(t);
+	const request = page.waitForRequest(req => new URL(req.url()).pathname === '/api/face/detections');
+	await page.goto(origin + '/people');
+	const params = new URL((await request).url()).searchParams;
+	assert.equal(params.get('person_id'), 'sample');
+	assert.equal(params.get('visitors_only'), 'true');
+	assert.equal(params.get('limit'), '1');
+});

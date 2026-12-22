@@ -527,21 +527,30 @@ use the corresponding service at `FACE_REC_API_BASE`.
 |---|---|
 | `GET cameras` | Granted cameras, reported availability, optional sensor and zone |
 | `GET cameras/{entity}/snapshot` | One JPEG from the selected HA camera proxy |
-| `GET people` and `GET people/{id}` | Directory with last detection and photo count, then notes and gallery metadata |
+| `GET people` and `GET people/{id}` | Directory with last named sighting and photo count, then notes and gallery metadata |
 | `GET people/{id}/images/{image_id}` | One JPEG after checking the photo belongs to that profile |
 | `GET detections` | Newest first. Optional camera, state, limit from 1 to 200 and unknowns=true. Includes camera choices and can_review |
 | `GET detections/{id}/snapshot` | Saved photo for this detection only |
 | `POST detections/{id}/review` | Send action reject alone or confirm with exactly one person_id or new name. Verify id, review_state and person_id. Check embedding_contributed separately |
 
+History includes activity with no usable face. Each event adds the capture
+`outcome`, `quality_reason`, `snapshot_available` and `review_eligible`.
+The [face service](services/face-recognition/README.md#detection-outcomes-and-review-eligibility)
+checks the photo and expiry. `unknowns=true` selects only eligible events
+before the page limit. The page's `can_review` reflects the phone grant.
+Review requires both flags. An unavailable photo returns 410. If the agent
+cannot check availability, ordinary history remains readable with the
+event flags off. Requests that need that check for the queue or a write
+return 503.
+
 JPEGs are limited to 8 MiB. The agent checks grants again before returning
 image bytes. A lost response can leave a review applied. Refresh history
 before considering another action. A two-minute claim serializes paired
 attempts for an unknown detection. A 409 means another review, a stale
-event or a name conflict. The face service can create a profile before
-an enrollment failure. Check it before creating another one. Dashboard
-edits and administrative rescans run separately from phone claims. Avoid
-simultaneous review there. Revocation cannot recall a dispatched action
-or a photo already received.
+event, unavailable evidence or a name conflict. Dashboard edits and
+administrative rescans run separately from phone claims. The face service
+checks the open review again before accepting a label or rejection.
+Revocation cannot recall a dispatched action or a photo already received.
 
 ## Operations access (HC-17)
 

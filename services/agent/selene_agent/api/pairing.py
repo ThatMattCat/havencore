@@ -332,7 +332,7 @@ async def camera_snapshot(entity: str, device: Paired):
 
 
 async def people_reader(device: Paired) -> Device:
-    if device.people_access not in ("read", "review"):
+    if device.display or device.people_access not in ("read", "review"):
         raise HTTPException(403, "Household history access required", headers=_no_store)
     return device
 

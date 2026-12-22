@@ -9,9 +9,10 @@ transcripts, private server details and credentials stay out of Git.
 ## Current project
 
 **In progress — [HavenCore cameras](camera-plan.md).**
-CAM-01a records which detections qualify for review. Next in the
-[camera queue](#camera-work), CAM-01b applies that decision to history,
-tools and review actions. HC-01 through HC-38 remain complete and deployed.
+CAM-01a and CAM-01b separate activity from review in the server APIs
+and visitor tools. Next in the [camera queue](#camera-work), CAM-01c
+brings that distinction to the dashboard and phone. HC-01 through HC-38
+remain complete and deployed.
 For each `next` or `fresh next`, follow [Next steps](#next-steps)
 and the [handoff instructions](#working-across-checkouts).
 
@@ -883,10 +884,20 @@ household media, real notifications and deployment remain separate.
     and synthetic triggers. All 840 isolated agent tests passed on rerun
     (live memory review excluded). CAM-01b must also check photo availability
     and expiry. No deployment, installation, hardware trial or real notification.
-- [ ] **CAM-01b — Apply eligibility to history, tools and review writes.**
+- [x] **CAM-01b — Apply eligibility to history, tools and review writes.**
   Server. Filter before limits in face and paired SQL. Recheck eligibility
   on review. Preserve old reads, receipts and MQTT distinctions. Verify
   visitor tools, last seen, pagination, expired evidence and grant denial.
+  - Server, 2026-12-22. [History and review](services/face-recognition/README.md#detection-outcomes-and-review-eligibility)
+    retain activity, skip unavailable evidence when filling review pages
+    and recheck writes. Visitor tools and last seen exclude dismissed
+    or unreliable sightings. CAM-01c can use the [new event fields](../../havencore-companion-app/docs/wire-protocol.md#paired-cameras-and-people)
+    alongside the phone grant. Migrate the face service first at rollout.
+    Passed 53 face tests, 846 isolated agent tests on rerun (live memory
+    review excluded), dashboard build, 12 Chromium tests and mobile coverage.
+    A synthetic agent and face service check verified photos, review receipts,
+    visitor counts and grant denial together. No deployment, installation,
+    hardware trial or real notification.
 - [ ] **CAM-01c — Show activity separately from review.**
   Both. Update dashboard and phone labels, counts and available actions.
   Verify old and new responses, unavailable photos and a mixed timeline.

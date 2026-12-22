@@ -24,11 +24,17 @@ to guess the exact entity_id.
 
 | Tool | Purpose |
 |------|---------|
-| `face_who_is_at(camera)` | Most recent detection on `camera` in the last 60 s. On a hit returns `{camera, found: true, name, person_id, confidence, captured_at}` (`name="unknown"` if a face was seen but didn't match); when there's no detection in the window it returns `{camera, found: false, message}`. |
-| `face_recent_visitors(hours=24, camera=None)` | List of detections newest-first; up to 50 entries. Optional camera filter. |
+| `face_who_is_at(camera)` | Most recent qualifying face on `camera` in the last 60 seconds. Returns `{camera, found: true, name, person_id, confidence, captured_at}` or `{camera, found: false, message}`. |
+| `face_recent_visitors(hours=24, camera=None)` | Up to 50 qualifying sightings, newest first. Optional camera filter. |
 | `face_list_known_people()` | Every enrolled person with `image_count` + `access_level`. Use before enrolling to avoid duplicates. |
 | `face_enroll_person(name, source)` | Add a face image to the gallery. `source` is either `"camera:<entity_id>"` (live snapshot) or an `http(s)://` URL. New people are created on the fly when `name` doesn't fuzzy-match an existing one. |
 | `face_set_access_level(name, level)` | `level ∈ {unknown, resident, guest, blocked}`. Persisted on `people.access_level`. The field is reserved for later automation policies — there is no enforcer today. |
+
+Both visitor tools request [`visitors_only=true`](../../face-recognition/README.md#detection-outcomes-and-review-eligibility)
+before applying their limits. They report a linked identification or
+confirmation by name. Only an unmatched face with an open review and
+available evidence can return `name="unknown"`. Older servers can still
+supply names. Unnamed legacy responses without eligibility are omitted.
 
 ## Fuzzy resolution
 

@@ -10,17 +10,15 @@ import asyncio
 import logging
 import uuid
 from datetime import datetime, timezone
-from pathlib import Path
 from typing import Optional
 
-import asyncpg
 import cv2
-from fastapi import APIRouter, HTTPException, Path as PathParam, Query
+from fastapi import APIRouter, Body, HTTPException, Path as PathParam, Query
 from fastapi.responses import FileResponse
 
-import config
 import pipeline
-from api.people import _persist_enrollment, _resolve_face_image_path
+import snapshots
+from api.people import _persist_enrollment
 from db import db
 from ha_snapshot import HASnapshotError
 from models import (
@@ -67,9 +65,10 @@ async def list_detections(
     ),
     unknowns_only: bool = Query(
         False,
-        description="Shorthand: person_id IS NULL AND review_state != 'rejected'",
+        description="Only open reviews with available evidence",
     ),
     limit: int = Query(20, ge=1, le=200),
+    visitors_only: bool = False,
 ) -> list[DetectionOut]:
     if review_state is not None and review_state not in REVIEW_STATES:
         raise HTTPException(
@@ -83,30 +82,32 @@ async def list_detections(
         limit=limit,
         review_state=review_state,
         unknowns_only=unknowns_only,
+        visitors_only=visitors_only,
     )
     return [DetectionOut(**r) for r in rows]
 
 
-@router.get("/detections/{detection_id}/snapshot")
-async def stream_detection_snapshot(
-    detection_id: uuid.UUID = PathParam(...),
-):
-    """Stream a detection's snapshot JPEG.
+@router.post("/detections/availability")
+async def availability(ids: list[uuid.UUID] = Body(..., min_length=1, max_length=200)) -> dict[uuid.UUID, bool]:
+    """Private batch lookup for the agent. Only available IDs are returned."""
+    return await db.available_detections(ids)
 
-    `face_detections.snapshot_path` is stored relative to SNAPSHOT_DIR
-    (step 4) but tolerates absolute paths in case future rows are written
-    that way. Identity URL — the on-disk path stays internal.
-    """
+
+async def _with_photo(detection_id: uuid.UUID, *, review: bool) -> dict:
     detection = await db.get_detection(detection_id)
     if detection is None:
         raise HTTPException(status_code=404, detail="detection not found")
-    abs_path = _resolve_snapshot_path(detection["snapshot_path"])
-    if not abs_path.exists():
-        logger.warning(
-            "detection %s row exists but snapshot missing: %s", detection_id, abs_path,
-        )
-        raise HTTPException(status_code=410, detail="snapshot file missing on disk")
-    return FileResponse(abs_path, media_type="image/jpeg")
+    if not detection["snapshot_available"]:
+        raise HTTPException(status_code=410, detail="snapshot unavailable")
+    if review and not detection["review_eligible"]:
+        raise HTTPException(status_code=409, detail="detection is not open for review")
+    return detection
+
+
+@router.get("/detections/{detection_id}/snapshot")
+async def stream_detection_snapshot(detection_id: uuid.UUID = PathParam(...)):
+    detection = await _with_photo(detection_id, review=False)
+    return FileResponse(snapshots.resolve(detection["snapshot_path"]), media_type="image/jpeg")
 
 
 @router.post(
@@ -117,63 +118,16 @@ async def confirm_detection(
     payload: ConfirmDetectionRequest,
     detection_id: uuid.UUID = PathParam(...),
 ) -> ConfirmDetectionResult:
-    """Confirm an unknown detection: re-embed from disk, attach to a person.
-
-    Body must specify exactly one of `person_id` or `name`. With `name`,
-    a new person is created (or an existing one with that name is reused).
-    The snapshot JPEG is read from disk, run back through detect+embed,
-    and the highest-quality face is persisted to that person's gallery
-    via `_persist_enrollment` (file → Qdrant → DB). The detection row is
-    then updated: person_id set, review_state='confirmed',
-    embedding_contributed=true on success.
-
-    No new column is added to face_detections — re-embedding from the saved
-    snapshot keeps the schema unchanged at the cost of ~100ms per confirm.
-    """
+    """Confirm a reviewable face, contributing a reference if re-detection succeeds."""
     if (payload.person_id is None) == (payload.name is None):
         raise HTTPException(
             status_code=400,
             detail="exactly one of person_id or name is required",
         )
 
-    detection = await db.get_detection(detection_id)
-    if detection is None:
-        raise HTTPException(status_code=404, detail="detection not found")
-
-    # Resolve target person — by id, or get-or-create by name.
-    if payload.person_id is not None:
-        person = await db.get_person(payload.person_id)
-        if person is None:
-            raise HTTPException(status_code=404, detail="person not found")
-        target_id: uuid.UUID = payload.person_id
-        target_name: str = person["name"]
-    else:
-        try:
-            row = await db.create_person(
-                name=payload.name, access_level="unknown", notes=None,
-            )
-            target_id = row["id"]
-            target_name = row["name"]
-        except asyncpg.UniqueViolationError:
-            # Match by exact name; the caller asked us to use that label.
-            existing = await _find_person_by_name(payload.name)
-            if existing is None:
-                raise HTTPException(
-                    status_code=500,
-                    detail="name conflict but person could not be resolved",
-                )
-            target_id = existing["id"]
-            target_name = existing["name"]
-
-    # Re-embed from the saved snapshot. Re-running detect+embed (rather than
-    # re-using the pipeline's mean-of-top-K embedding) keeps the schema
-    # change-free and tolerates the case where the original event scored a
-    # face but didn't store it as a face_image.
-    abs_snapshot = _resolve_snapshot_path(detection["snapshot_path"])
-    if not abs_snapshot.exists():
-        raise HTTPException(status_code=410, detail="snapshot file missing on disk")
-
-    img = cv2.imread(str(abs_snapshot))
+    detection = await _with_photo(detection_id, review=True)
+    path = detection["snapshot_path"]
+    img = await asyncio.to_thread(cv2.imread, str(snapshots.resolve(path)))
     if img is None:
         raise HTTPException(
             status_code=422, detail="snapshot could not be decoded for re-embedding",
@@ -189,37 +143,36 @@ async def confirm_detection(
         best.face, best.quality, best.faces_detected,
     )
 
-    embedding_contributed = False
-    if best_face is not None:
-        await _persist_enrollment(
-            person_id=target_id,
-            frame=img,
-            embedding=best_face.normed_embedding,
-            quality_score=best_quality,
-            is_primary=False,
-            source="detection_confirmed",
+    # Inference can take long enough for the photo or review to disappear.
+    # Claim before enrollment. Roll back any new profile on a stale claim.
+    if not await asyncio.to_thread(snapshots.available, detection):
+        raise HTTPException(status_code=410, detail="snapshot unavailable")
+    async with db.pool.acquire() as conn, conn.transaction():
+        person = await db.review_person(conn, payload.person_id, payload.name)
+        if person is None:
+            raise HTTPException(status_code=404, detail="person not found")
+        updated = await db.confirm_detection(
+            detection_id=detection_id, person_id=person["id"],
+            embedding_contributed=best_face is not None, snapshot_path=path, conn=conn,
         )
-        embedding_contributed = True
-    else:
-        logger.warning(
-            "detection %s: re-embed found no face above QUALITY_FLOOR; "
-            "marking confirmed but skipping embedding contribution",
-            detection_id,
-        )
-
-    updated = await db.confirm_detection(
-        detection_id=detection_id,
-        person_id=target_id,
-        embedding_contributed=embedding_contributed,
-    )
-    if updated is None:
-        raise HTTPException(status_code=404, detail="detection not found")
+        if updated is None:
+            raise HTTPException(status_code=409, detail="detection is no longer reviewable")
+        if best_face is not None:
+            await _persist_enrollment(
+                person_id=person["id"],
+                frame=img,
+                embedding=best_face.normed_embedding,
+                quality_score=best_quality,
+                is_primary=False,
+                source="detection_confirmed",
+                conn=conn,
+            )
 
     return ConfirmDetectionResult(
         detection_id=detection_id,
-        person_id=target_id,
-        person_name=target_name,
-        embedding_contributed=embedding_contributed,
+        person_id=person["id"],
+        person_name=person["name"],
+        embedding_contributed=best_face is not None,
         quality_score=best_quality if best_face is not None else None,
         faces_detected=faces_detected,
     )
@@ -243,7 +196,7 @@ async def bulk_delete_unknowns(payload: BulkDeleteUnknownsRequest) -> BulkDelete
     ids: list[uuid.UUID] = []
     for row in rows:
         ids.append(row["id"])
-        abs_path = _resolve_snapshot_path(row["snapshot_path"])
+        abs_path = snapshots.resolve(row["snapshot_path"])
         try:
             if abs_path.exists():
                 abs_path.unlink()
@@ -275,30 +228,7 @@ async def reject_detection(
     Doesn't touch person_id or the snapshot file — retention sweeps still
     age it out per RETENTION_UNKNOWN_DAYS.
     """
-    row = await db.reject_detection(detection_id)
-    if row is None:
-        raise HTTPException(status_code=404, detail="detection not found")
-    enriched = await db.get_detection(detection_id)
-    return DetectionOut(**(enriched or row))
-
-
-def _resolve_snapshot_path(snapshot_path: str) -> Path:
-    """Detection snapshots are stored relative to SNAPSHOT_DIR (step 4),
-    but tolerate absolute paths to stay forward-compatible.
-    """
-    p = Path(snapshot_path)
-    if p.is_absolute():
-        return p
-    return Path(config.SNAPSHOT_DIR) / p
-
-
-async def _find_person_by_name(name: str) -> Optional[dict]:
-    """Tiny helper for the confirm-by-name race path. Avoids adding a public
-    DB method just for this one fallback.
-    """
-    assert db.pool is not None
-    async with db.pool.acquire() as conn:
-        row = await conn.fetchrow(
-            "SELECT id, name FROM people WHERE name = $1", name,
-        )
-    return dict(row) if row else None
+    detection = await _with_photo(detection_id, review=True)
+    if not await db.reject_detection(detection_id, snapshot_path=detection["snapshot_path"]):
+        raise HTTPException(status_code=409, detail="detection is no longer reviewable")
+    return DetectionOut(**dict(detection, review_state="rejected", review_eligible=False))

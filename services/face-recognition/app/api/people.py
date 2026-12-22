@@ -67,6 +67,7 @@ async def _persist_enrollment(
     quality_score: float,
     is_primary: bool,
     source: str,
+    conn: Optional[asyncpg.Connection] = None,
 ) -> dict:
     """Shared write path for both upload and camera enrollment.
 
@@ -111,6 +112,7 @@ async def _persist_enrollment(
             source=source,
             quality_score=quality_score,
             is_primary=is_primary,
+            conn=conn,
         )
     except Exception as e:
         img_path.unlink(missing_ok=True)

@@ -11,7 +11,7 @@ dependency, second camera server or VM passthrough in this design.
 | [Implementation queue](havencore-project.md#camera-work) | Ordered steps, ownership and progress. Use `next` for one step. |
 | [Service design](services/camera/design.md) | Components, contracts, extension points, configuration and upgrades |
 | [Verification and rollout](services/camera/verification.md) | Test scenes, hardware budget, Coral trial, quality measures and recovery |
-| [Current face service](services/face-recognition/README.md) and [camera routines](services/agent/autonomy/cameras.md) | Behavior before the changes |
+| [Current face service](services/face-recognition/README.md) and [camera routines](services/agent/autonomy/cameras.md) | Existing recognition path |
 
 [Visit examples](#what-a-visit-should-feel-like) · [Phases](#delivery-sequence) ·
 [Owner controls](#what-the-owner-can-change) · [Alert examples](#rules-worth-shipping)
@@ -44,13 +44,14 @@ must still work with a hidden face, missing audio or an unavailable model.
 ## Why start with review
 
 The [pipeline](../services/face-recognition/app/pipeline.py) distinguishes
-an unmatched face from a burst with no usable face. The
+an unmatched face from a burst with no usable face. An unnamed row can
+also result from deleting a profile. Before CAM-01, the
 [history query](../services/face-recognition/app/db.py), the
 [paired query](../services/agent/selene_agent/api/visitors.py) and
 [Selene's visitor tools](../services/agent/selene_agent/modules/mcp_face_tools/face_mcp_server.py)
-lose some of that distinction. An unnamed row can even be the result of
-deleting a profile. The first change can remove unhelpful work from the
-inbox without deleting a single observation or waiting for new hardware.
+lost some of that distinction. The [review filter](services/face-recognition/README.md#detection-outcomes-and-review-eligibility)
+now keeps activity in history while limiting the inbox to usable,
+unmatched faces with available evidence.
 
 Other findings determine the order of work.
 

@@ -83,7 +83,8 @@ for downstream policy use; the service itself does not gate on it).
 | Method | Path | Purpose |
 |---|---|---|
 | `POST` | `/api/trigger?camera=...` | Run the full pipeline once on demand for an HA camera entity |
-| `GET` | `/api/detections` | List detections; filters: `camera`, `since_seconds_ago`, `person_id`, `review_state`, `unknowns_only`, `limit` |
+| `GET` | `/api/detections` | List activity with `camera`, `since_seconds_ago`, `person_id`, `review_state`, `unknowns_only`, `visitors_only` and `limit`. See [eligibility and expiry](../../docs/services/face-recognition/README.md#detection-outcomes-and-review-eligibility). |
+| `POST` | `/api/detections/availability` | Internal batch check for paired history. Maps available detection IDs to review eligibility. |
 | `GET` | `/api/detections/{id}/snapshot` | Stream the captured JPEG |
 | `POST` | `/api/detections/{id}/confirm` | Confirm an unknown detection — re-embeds from disk and attaches to a person (`person_id` or `name`) |
 | `POST` | `/api/detections/{id}/reject` | Mark an unknown detection rejected so it stops showing up in the queue |
@@ -109,7 +110,7 @@ Postgres table when registered, otherwise falling back to the Reolink
 |---|---|---|
 | `POST` | `/api/admin/retention/sweep` | Run one retention pass right now |
 | `POST` | `/api/admin/rebuild-embeddings` | Re-embed every `face_images` row from disk; reconciles drift between Postgres and Qdrant. Returns a `job_id` |
-| `POST` | `/api/admin/rescan-unknowns` | Re-match every unknown detection against the current Qdrant index; matches above `FACE_REC_MATCH_THRESHOLD` flip to `confirmed` |
+| `POST` | `/api/admin/rescan-unknowns` | Recheck open reviews against Qdrant. Matches above `FACE_REC_MATCH_THRESHOLD` become confirmed. Stops at a batch with no matches. |
 | `GET` | `/api/admin/jobs/{job_id}` | Poll a long-running admin job |
 | `GET` | `/api/admin/jobs?limit=20` | Most-recent jobs first |
 
@@ -127,8 +128,8 @@ proxies five tools to the LLM, all over HTTP at `FACE_REC_API_BASE`
 
 | Tool | Endpoint(s) used |
 |---|---|
-| `face_who_is_at` | `GET /api/cameras` (fuzzy resolve), `GET /api/detections?camera=…&since_seconds_ago=60&limit=1` |
-| `face_recent_visitors` | `GET /api/detections?since_seconds_ago=…&limit=50` |
+| `face_who_is_at` | `GET /api/cameras` (fuzzy resolve), `GET /api/detections?camera=…&since_seconds_ago=60&visitors_only=true&limit=1` |
+| `face_recent_visitors` | `GET /api/detections?since_seconds_ago=…&visitors_only=true&limit=50` |
 | `face_list_known_people` | `GET /api/people` |
 | `face_enroll_person` | `POST /api/people` (get-or-create), then either `POST /api/people/{id}/enroll-from-camera` (`source: camera:<entity>`) or `POST /api/people/{id}/images` (http(s) URL) |
 | `face_set_access_level` | `GET /api/people` (fuzzy resolve), `PATCH /api/people/{id}` |

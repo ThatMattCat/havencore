@@ -565,15 +565,22 @@ it's also the only surface the SvelteKit `/people` UI calls.
 | `DELETE`| `/api/face/people/{id}/images/{img_id}` | Delete a non-primary image |
 | `POST` | `/api/face/people/{id}/images/{img_id}/set-primary` | Atomic primary swap |
 | `GET`  | `/api/face/face_images/{id}/bytes` | Stream a face_image JPEG |
-| `GET`  | `/api/face/detections` | Filters: `camera`, `person_id`, `since_seconds_ago`, `review_state`, `unknowns_only`, `limit` |
+| `GET`  | `/api/face/detections` | Full activity by default. Supports `camera`, `person_id`, `since_seconds_ago`, `review_state`, `unknowns_only` for reviews, `visitors_only` for sightings and `limit` (1–200). |
 | `GET`  | `/api/face/detections/{id}/snapshot` | Stream a detection snapshot JPEG |
 | `POST` | `/api/face/detections/{id}/confirm` | Body `{person_id}` or `{name}` (exactly one) — re-embeds + persists + marks `confirmed` |
 | `POST` | `/api/face/detections/{id}/reject` | Marks `rejected` so it stops appearing in the unknowns queue |
 | `POST` | `/api/face/detections/bulk-delete` | Body `{scope: "rejected"\|"all_unknowns"}` — mass-deletes unknown rows + snapshot files; returns `{rows_deleted, files_unlinked, scope}` |
-| `POST` | `/api/face/admin/rescan-unknowns` | Kicks the rescan-unknowns admin job (re-match every unknown against the current index, contribute high-quality matches to the gallery). Returns `{job_id, status: "running"}` immediately; poll `/api/face/admin/jobs/{id}` |
+| `POST` | `/api/face/admin/rescan-unknowns` | Starts a rescan of reviewable faces. The job stops at the first batch without a match. Poll `/api/face/admin/jobs/{id}` for progress. |
 | `GET`  | `/api/face/admin/jobs/{id}` | Poll a face-recognition admin job (rescan or rebuild). Status, phase, totals, errors |
 | `GET`  | `/api/face/cameras` | Discovery (HA person-sensor → camera entity mapping) |
 | `GET`  | `/api/face/health` | Upstream `/health` (model providers, db, qdrant, mqtt, retention) |
+
+Both dashboard and paired detection history include [capture outcomes](services/face-recognition/README.md#detection-outcomes-and-review-eligibility),
+`quality_reason`, `snapshot_available` and `review_eligible`. The current
+person and review state can change after capture. The dashboard returns
+409 for closed reviews and 410 for unavailable photos. Paired reviews
+require a separate [phone grant](companion-pairing.md#private-images-and-review)
+and report stale evidence as 409. Existing receipt fields are unchanged.
 
 Other operator endpoints — `POST /api/admin/retention/sweep`, `POST
 /api/admin/rebuild-embeddings`, `GET /api/admin/jobs?limit=` — are

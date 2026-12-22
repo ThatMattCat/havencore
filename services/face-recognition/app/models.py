@@ -78,6 +78,10 @@ class DetectionOut(BaseModel):
     snapshot_path: str
     review_state: str
     embedding_contributed: bool
+    outcome: str
+    quality_reason: str
+    snapshot_available: bool
+    review_eligible: bool
     # InsightFace genderage outputs — informational only.
     age: Optional[int] = None
     sex: Optional[str] = None

@@ -11,6 +11,7 @@ from selene_agent.autonomy import db
 from selene_agent.devices import run
 from selene_agent.utils.device_registry import device_registry
 from tests.test_device_registry import pool  # noqa: F401
+from tests.test_displays import display
 from tests.test_rooms import client, pair, ME  # noqa: F401
 
 BASE = "/api/companion/pairing"
@@ -43,14 +44,20 @@ async def house(pool, monkeypatch):
         CREATE TABLE face_detections (id UUID PRIMARY KEY, camera TEXT, person_id UUID,
             review_state TEXT DEFAULT 'auto', embedding_contributed BOOL DEFAULT false,
             captured_at TIMESTAMPTZ DEFAULT now(), confidence REAL, age SMALLINT,
-            sex CHAR(1), quality_score REAL, snapshot_path TEXT DEFAULT 'private');
+            sex CHAR(1), quality_score REAL, snapshot_path TEXT DEFAULT 'private',
+            outcome TEXT DEFAULT 'unknown', quality_reason TEXT DEFAULT 'passed_quality_floor',
+            review_eligible BOOL GENERATED ALWAYS AS (
+                outcome='unknown' AND person_id IS NULL AND review_state IN ('auto','pending')
+                AND NOT embedding_contributed) STORED);
     """)
     await pool.execute("INSERT INTO people VALUES ($1,'Taylor','Notes')", person)
     await pool.execute("INSERT INTO face_images VALUES ($1,$2,'private',true,'upload',0.9)", image, person)
     await pool.execute("INSERT INTO face_detections VALUES ($1,'camera.hall',$2), ($3,'camera.porch',NULL)",
                        known, person, event)
+    await pool.execute("UPDATE face_detections SET outcome='identified' WHERE id=$1", known)
     fake = Namespace(person=str(person), event=str(event), known=str(known), image=str(image),
                      review=f"{EVENTS}/{event}/review", calls=[], writes=[], fail=False,
+                     unavailable=set(), checks=[], on_check=None, offline=False, conflict=False,
                      state="idle", mime="image/jpeg", data=JPEG, slow=None, contribute=False)
     async def handler(request):
         path = request.path
@@ -66,9 +73,20 @@ async def house(pool, monkeypatch):
             return web.json_response([state, dict(entity_id="camera.private")])
         if path == "/api/states/" + PORCH:
             return web.json_response(state)
+        if path == "/api/detections/availability":
+            ids = await request.json()
+            assert 1 <= len(ids) <= 200
+            fake.checks.append(ids)
+            if fake.offline:
+                return web.Response(status=503, text="private")
+            if fake.on_check:
+                await fake.on_check()
+            return web.json_response({key: True for key in ids if key not in fake.unavailable})
         if request.method == "POST":
             assert path.startswith(f"/api/detections/{event}/")
             fake.writes.append(path)
+            if fake.conflict:
+                return web.Response(status=410, text="private")
             if path.endswith("/reject"):
                 await pool.execute("UPDATE face_detections SET review_state='rejected' WHERE id=$1", event)
                 return web.json_response({"id": str(event)})
@@ -114,7 +132,9 @@ async def house(pool, monkeypatch):
 
 async def test_grants_are_separate(client, house):
     uid, phone = await pair(client)
-    _, wall = await pair(client)
+    tablet, wall = await display(client)
+    assert await people(tablet, "review") == 1
+    assert (await client.post(house.review, headers=wall, json={"action": "reject"})).status_code == 403
     assert await cameras(uid, "camera.*") == 1
     assert await cameras(uid, "camera.porch/other") == 1
     assert await cameras(uid, PORCH, "camera.missing") == 0
@@ -264,3 +284,103 @@ async def test_revocation_during_gallery_fetch(client, house):
     house.slow = lambda: people(uid, "off")
     response = await client.get(f"{PEOPLE}/{house.person}/images/{house.image}", headers=phone)
     assert response.status_code == 403 and JPEG not in response.content
+
+
+async def test_review_queue_filters_before_limit_and_refills_past_missing_photos(client, house, pool):
+    uid, phone = await pair(client)
+    await people(uid, "review")
+    client.headers.update(phone)
+    # More than one batch at exactly the same time, all with missing evidence.
+    missing = await pool.fetch("""
+        INSERT INTO face_detections (id, camera, captured_at)
+        SELECT gen_random_uuid(), 'camera.porch', now() FROM generate_series(1, 40)
+        RETURNING id
+    """)
+    house.unavailable = {str(row["id"]) for row in missing}
+    activity = await pool.fetch("""
+        INSERT INTO face_detections (id, camera, outcome, quality_reason, captured_at)
+        SELECT gen_random_uuid(), 'camera.porch', kind, 'unrecorded', now() + interval '1 minute'
+        FROM unnest(ARRAY['no_face','uncertain','identified']) kind RETURNING id
+    """)
+    await pool.execute("UPDATE face_detections SET captured_at=now()-interval '1 hour' WHERE id=$1", house.event)
+    queue = EVENTS + "?camera=camera.porch&state=auto&unknowns=true&limit=1"
+    event, = (await client.get(queue)).json()["events"]
+    assert event["id"] == house.event and event["review_eligible"] and event["snapshot_available"]
+    assert event["confidence"] is None and event["outcome"] == "unknown"
+    checked = [key for batch in house.checks for key in batch]
+    assert len(house.checks) > 1 and len(checked) == len(set(checked)) == 41
+    assert set(checked) == house.unavailable | {house.event}
+    history = (await client.get(EVENTS)).json()["events"]
+    assert len(history) == 45
+    assert {r["outcome"] for r in history[:3]} == {"no_face", "uncertain", "identified"}
+    assert all(not r["review_eligible"] for r in history if r["id"] != house.event)
+    assert all(not r["snapshot_available"] for r in history if r["id"] in house.unavailable)
+    assert all("snapshot_path" not in r and "source_event_id" not in r for r in history)
+    for key in [str(r["id"]) for r in activity] + [house.known, next(iter(house.unavailable))]:
+        for action in ({"action": "reject"}, {"action": "confirm", "name": "Sam"}):
+            assert (await client.post(f"{EVENTS}/{key}/review", json=action)).status_code == 409
+    assert not house.writes
+    assert not await pool.fetchval("SELECT count(*) FROM companion_detection_claims")
+
+
+async def test_last_seen_requires_a_named_sighting_in_directory_and_profile(client, house, pool):
+    uid, phone = await pair(client)
+    await people(uid, "read")
+    client.headers.update(phone)
+    await pool.execute("""
+        INSERT INTO face_detections (id, camera, person_id, outcome, review_state, captured_at)
+        VALUES (gen_random_uuid(), 'camera.hall', $1, 'unknown', 'confirmed', '2030-01-01'),
+               (gen_random_uuid(), 'camera.hall', $1, 'identified', 'rejected', '2030-01-02'),
+               (gen_random_uuid(), 'camera.hall', $1, 'uncertain', 'auto', '2030-01-03'),
+               (gen_random_uuid(), 'camera.hall', $1, 'no_face', 'auto', '2030-01-04')
+    """, house.person)
+    directory = (await client.get(PEOPLE)).json()["people"][0]
+    detail = (await client.get(f"{PEOPLE}/{house.person}")).json()
+    assert detail["last_seen"] == directory["last_seen"]
+    assert detail["last_seen"].startswith("2030-01-01")
+    page = (await client.get(EVENTS + "?unknowns=true")).json()
+    assert not page["can_review"] and page["events"][0]["review_eligible"]
+    house.checks.clear()
+    assert (await client.post(house.review, json={"action": "reject"})).status_code == 403
+    assert not house.checks and not house.writes
+
+
+async def test_availability_outage_preserves_history_and_blocks_review(client, house, pool):
+    uid, phone = await pair(client)
+    await people(uid, "review")
+    client.headers.update(phone)
+    house.offline = True
+    history = await client.get(EVENTS)
+    assert len(history.json()["events"]) == 2 and "private" not in history.text
+    assert not any(row["review_eligible"] for row in history.json()["events"])
+    assert (await client.get(EVENTS + "?unknowns=true")).status_code == 503
+    assert (await client.post(house.review, json={"action": "reject"})).status_code == 503
+    assert not house.writes and not await pool.fetchval("SELECT count(*) FROM companion_detection_claims")
+
+
+async def test_grant_and_eligibility_rechecked_after_photo_lookup(client, house, pool):
+    uid, phone = await pair(client)
+    await people(uid, "review")
+    client.headers.update(phone)
+    house.on_check = lambda: people(uid, "off")
+    assert (await client.get(EVENTS)).status_code == 403
+    await people(uid, "review")
+    house.on_check = lambda: people(uid, "read")
+    body = {"action": "confirm", "name": "Robin"}
+    assert (await client.post(house.review, json=body)).status_code == 403
+    await people(uid, "review")
+    house.on_check = lambda: pool.execute(
+        "UPDATE face_detections SET outcome='uncertain' WHERE id=$1", house.event,
+    )
+    assert (await client.post(house.review, json=body)).status_code == 409
+    assert not house.writes and not await pool.fetchval("SELECT count(*) FROM companion_detection_claims")
+
+
+async def test_expiry_after_claim_reports_stale_without_retry(client, house):
+    uid, phone = await pair(client)
+    await people(uid, "review")
+    house.conflict = True
+    for _ in range(2):
+        response = await client.post(house.review, headers=phone, json={"action": "reject"})
+        assert response.status_code == 409 and "private" not in response.text
+    assert len(house.writes) == 1

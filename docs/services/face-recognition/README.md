@@ -80,10 +80,10 @@ The full env reference lives in [`docs/configuration.md` → Face recognition](.
 
 ### Detection outcomes and review eligibility
 
-[CAM-01a](../../havencore-project.md#camera-work) adds internal fields to
-`face_detections`. The HTTP and MQTT payloads and the existing queue filters
-are unchanged. New rows preserve the capture outcome through later reviews
-and profile deletion.
+[CAM-01a and CAM-01b](../../havencore-project.md#camera-work) preserve
+the capture outcome through reviews and profile deletion. HTTP history
+adds `outcome`, `quality_reason`, `snapshot_available` and `review_eligible`.
+The original trigger ID stays internal. MQTT topics and payloads are unchanged.
 
 | Stored `outcome` | Evidence at capture |
 |---|---|
@@ -107,9 +107,32 @@ writers that omit the new fields default to uncertain.
 
 PostgreSQL computes `review_eligible` for usable, unmatched faces with
 valid scores, a snapshot path, no gallery contribution and an open
-review state (`auto` or `pending`). The face service still needs to check
-that the photo is available and unexpired when used. Retention and bulk
-deletion keep their existing person and review-state rules.
+review state (`auto` or `pending`). The HTTP flag also requires a readable
+JPEG header and end marker within the applicable retention window.
+Expiry applies even before a sweep. A nonpositive retention period disables
+expiry for that bucket. A snapshot request returns 410 for unavailable
+evidence while its row exists. Retention and bulk deletion keep their
+existing person and review-state rules.
+
+The default history includes all activity. `unknowns_only=true` selects
+open reviews. `visitors_only=true` adds named sightings to that set when
+used alone. A named sighting requires a linked identification or confirmed
+unmatched face and excludes rejections. Its time remains valid after the
+photo expires while the row exists. Both filters apply before the result
+limit, skipping missing files to fill the page. Camera, time, person and
+state filters still intersect. The [visitor tools](../agent/tools/face.md)
+and dashboard last seen use the visitor filter.
+
+Confirm and reject check the photo and the open review again. Confirmation
+fully decodes the image, repeats recognition, then conditionally updates the
+row before writing a gallery reference. A concurrent review or expiry can
+invalidate that update. Any new profile rolls back with the database
+transaction. File and vector writes can still require reconciliation.
+Rescan also skips stale claims. Review does not republish MQTT events.
+
+For a future rollout, migrate the face service first. The agent needs
+the migrated columns and uses the private batch lookup below for
+[paired history](../../companion-pairing.md#private-images-and-review).
 
 ## Pipeline (per trigger event)
 
@@ -183,9 +206,10 @@ All paths below are served on port 6006 directly. The agent at port 6002 mirrors
 | Method | Path | Notes |
 |---|---|---|
 | `POST` | `/api/trigger?camera=<entity_id>` | Manually fire the pipeline for a camera (operator/debug) |
-| `GET` | `/api/detections` | Filters: `camera`, `person_id`, `since_seconds_ago`, `review_state`, `unknowns_only=true` shorthand (`person_id IS NULL AND review_state != 'rejected'`), `limit` (≤ 200, default 20) |
+| `GET` | `/api/detections` | Supports `camera`, `person_id`, `since_seconds_ago`, `review_state`, `unknowns_only`, `visitors_only`, `limit` (1–200, default 20) |
+| `POST` | `/api/detections/availability` | Internal lookup. Send 1–200 detection UUIDs as a JSON array. Returns a map from available IDs to review eligibility. Unavailable IDs are absent. |
 | `GET` | `/api/detections/{id}/snapshot` | Streams the snapshot JPEG |
-| `POST` | `/api/detections/{id}/confirm` | Body must specify exactly one of `{person_id}` or `{name}` (new person get-or-create). Re-runs detect+embed on the saved snapshot, persists to that person's gallery, marks the row `review_state='confirmed', embedding_contributed=true` |
+| `POST` | `/api/detections/{id}/confirm` | Supply exactly one of `{person_id}` or `{name}` (get or create). Returns `embedding_contributed=false` if re-detection finds no usable face and the label alone was saved. |
 | `POST` | `/api/detections/{id}/reject` | Marks `review_state='rejected'` so it stops appearing in the unknowns queue |
 | `POST` | `/api/detections/bulk-delete` | Body `{scope: "rejected"\|"all_unknowns"}`. Mass-deletes unknown (`person_id IS NULL`) detection rows + their snapshot files. `rejected` narrows to `review_state='rejected'`; `all_unknowns` is the heavy hammer. Mirrors the retention sweeper's list → unlink → batch-delete pattern; file unlinks are best-effort. Returns `{rows_deleted, files_unlinked, scope}` |
 
@@ -201,7 +225,7 @@ All paths below are served on port 6006 directly. The agent at port 6002 mirrors
 |---|---|---|
 | `POST` | `/api/admin/retention/sweep` | Triggers a single retention sweep right now and returns the result (rows examined, files unlinked, rows deleted) |
 | `POST` | `/api/admin/rebuild-embeddings` | Returns `{job_id, status: "running"}`; full re-embed of every `face_images` row from disk in the background. Refreshes Qdrant points in place + updates `face_images.quality_score` with the freshly-computed value. Cleans orphan Qdrant points (payload references no DB row). One job at a time per process — concurrent POST returns 409 with the in-flight `job_id` |
-| `POST` | `/api/admin/rescan-unknowns` | Returns `{job_id, status: "running"}`; walks every unknown (`person_id IS NULL AND review_state != 'rejected'`) detection, re-embeds the saved snapshot, queries Qdrant. Matches above `MATCH_THRESHOLD` flip to `review_state='confirmed'`. High-quality matches that also clear the live pipeline's `IMPROVEMENT_QUALITY_FLOOR` + `IMPROVEMENT_THRESHOLD` additionally feed the gallery (FIFO-bounded by `MAX_EMBEDDINGS_PER_PERSON`). Single-flight; concurrent POST returns 409 |
+| `POST` | `/api/admin/rescan-unknowns` | Starts one job to recheck eligible reviews against Qdrant. Matches above `MATCH_THRESHOLD` become confirmed. Gallery contributions also require `IMPROVEMENT_QUALITY_FLOOR` and `IMPROVEMENT_THRESHOLD`. A concurrent job returns 409. See the [batch limit](#unknowns-queue-is-bloated). |
 | `GET` | `/api/admin/jobs/{job_id}` | Polls a job. Job-type-specific phases — rebuild: `loading → embedding → cleaning_orphans → done`; rescan: `scanning → done`. Per-row failures accumulate in `errors[]` without aborting the run. Totals shape varies by job type: rebuild reports `{images, re_embedded, missing_files, no_face, embed_failed, orphan_points_removed}`; rescan reports `{examined, matched, no_match, contributed, skipped_missing_snapshot, errors}` |
 | `GET` | `/api/admin/jobs?limit=20` | Most-recent jobs first |
 
@@ -309,13 +333,13 @@ See [CAM-02b](../../havencore-project.md#camera-work) for planned per-camera set
 
 ### Unknowns queue is bloated
 
-The current queue includes events with no usable face. After enrollment,
+The review queue excludes events without usable faces. After enrollment,
 **Rescan against current index** on `/people/unknowns` calls
 `POST /api/admin/rescan-unknowns` on the face service. It can update
 matches and add gallery references. It stops when a batch produces no
 matches, so older events beyond the newest 200 can remain unexamined.
-See [CAM-01 and CAM-03](../../havencore-project.md#camera-work) for the
-planned queue and rescan fixes.
+See [CAM-03a](../../havencore-project.md#camera-work) for the planned
+rescan fix.
 
 For raw cleanup, the same page has "Clear rejected" (deletes `review_state='rejected'` rows and their snapshot files) and "Delete ALL unknowns" (deletes every `person_id IS NULL` row, with a typed-`DELETE` confirmation). Both call `POST /api/detections/bulk-delete` with the appropriate scope.
 

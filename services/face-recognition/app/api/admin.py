@@ -21,6 +21,7 @@ from fastapi import APIRouter, HTTPException
 import config
 import pipeline
 import retention
+import snapshots
 from db import db
 from face_qdrant import vector_store
 
@@ -291,9 +292,8 @@ async def _run_rescan(job_id: str) -> None:
 
     Pagination strategy: we re-query `unknowns_only=True` each iteration.
     Matched rows drop out of that filter (review_state flips to 'confirmed'),
-    so the queue naturally drains. If a full batch of `RESCAN_BATCH` rows
-    yields zero matches we've made one full pass with nothing more to do,
-    so we exit.
+    so the queue drains until a batch yields no matches. Older rows can
+    remain unexamined after that batch (CAM-03a).
     """
     job = _jobs[job_id]
     async with _rescan_lock:
@@ -381,11 +381,18 @@ async def _run_rescan(job_id: str) -> None:
                         continue
 
                     confidence = float(hits[0].score)
-                    await db.confirm_detection(
+                    if not await asyncio.to_thread(snapshots.available, row):
+                        job["totals"]["skipped_missing_snapshot"] += 1
+                        continue
+                    updated = await db.confirm_detection(
                         detection_id=detection_id,
                         person_id=pid,
                         embedding_contributed=False,
+                        snapshot_path=row["snapshot_path"],
                     )
+                    if not updated:
+                        # A concurrent review or expiry wins over this scan.
+                        continue
                     job["totals"]["matched"] += 1
                     progress = True
 
@@ -412,13 +419,8 @@ async def _run_rescan(job_id: str) -> None:
                         })
 
                     if contributed:
+                        # insert_face_image_for_detection already sets the flag.
                         job["totals"]["contributed"] += 1
-                        # Flip the row's flag so the UI shows the contribution.
-                        await db.confirm_detection(
-                            detection_id=detection_id,
-                            person_id=pid,
-                            embedding_contributed=True,
-                        )
 
                 if not progress:
                     # Full batch examined, nothing matched — done.

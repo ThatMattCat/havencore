@@ -111,23 +111,29 @@ async def _rows(query, *args):
         fail(503)
 
 
+# Matches the named branch of the face service's visitors_only filter.
+# A successful review of an unmatched face keeps its original outcome.
+_SIGHTING = """person_id IS NOT NULL AND review_state <> 'rejected' AND
+                (outcome='identified' OR (outcome='unknown' AND review_state='confirmed'))"""
+
+
 async def directory():
     return {"people": await _rows(
-        """SELECT p.id, p.name, p.access_level, p.created_at,
+        f"""SELECT p.id, p.name, p.access_level, p.created_at,
                   coalesce(i.image_count, 0) AS image_count, d.last_seen
            FROM people p
            LEFT JOIN (SELECT person_id, count(*) AS image_count FROM face_images
                       GROUP BY person_id) i ON i.person_id=p.id
            LEFT JOIN (SELECT person_id, max(captured_at) AS last_seen FROM face_detections
-                      WHERE person_id IS NOT NULL GROUP BY person_id) d ON d.person_id=p.id
+                      WHERE {_SIGHTING} GROUP BY person_id) d ON d.person_id=p.id
            ORDER BY lower(p.name), p.id"""
     )}
 
 
 async def profile(person_id):
     rows = await _rows(
-        """SELECT p.id, p.name, p.access_level, p.created_at, p.notes,
-                  (SELECT max(captured_at) FROM face_detections WHERE person_id=p.id) AS last_seen
+        f"""SELECT p.id, p.name, p.access_level, p.created_at, p.notes,
+                  (SELECT max(captured_at) FROM face_detections WHERE person_id=p.id AND {_SIGHTING}) AS last_seen
            FROM people p WHERE p.id=$1""", person_id,
     )
     if not rows:
@@ -153,19 +159,66 @@ class Filters(BaseModel):
     unknowns: bool = False
 
 
+async def _availability(ids, *, required):
+    """Only the face service can verify the photo and its retention window."""
+    url = f"{face.FACE_REC_API_BASE}/api/detections/availability"
+    try:
+        async with aiohttp.ClientSession(timeout=face.CONFIRM_TIMEOUT) as client:
+            async with client.post(url, json=ids, allow_redirects=False) as response:
+                if response.status == 200:
+                    data = await response.json()
+                    if isinstance(data, dict) and all(
+                        key in ids and isinstance(value, bool) for key, value in data.items()
+                    ):
+                        return data
+    except (aiohttp.ClientError, TimeoutError, ValueError):
+        pass
+    # Preserve ordinary metadata reads if photos are offline. Never pass
+    # an outage off as an empty review queue or authorize a write on it.
+    if required:
+        fail(503)
+    return {}
+
+
 async def timeline(device, filters):
-    events = await _rows(
-        """SELECT d.id, d.camera, d.person_id, p.name AS person_name, d.captured_at,
-                  d.review_state, d.confidence, d.quality_score, d.age, d.sex
-           FROM face_detections d LEFT JOIN people p ON d.person_id=p.id
-           WHERE ($1::text IS NULL OR d.camera=$1) AND ($2::text IS NULL OR d.review_state=$2)
-             AND (NOT $3::bool OR (d.person_id IS NULL AND d.review_state IN ('pending','auto')))
-           ORDER BY d.captured_at DESC, d.id LIMIT $4""",
-        filters.camera, filters.state, filters.unknowns, filters.limit,
-    )
+    events = []
+    before = before_id = None
+    # Filter stored eligibility before LIMIT. If files have expired or gone
+    # missing, continue after the last candidate, including timestamp ties.
+    size = max(32, filters.limit) if filters.unknowns else filters.limit
+    while len(events) < filters.limit:
+        batch = await _rows(
+            """SELECT d.id, d.camera, d.person_id, p.name AS person_name, d.captured_at,
+                      d.review_state, d.confidence, d.quality_score, d.age, d.sex,
+                      d.outcome, d.quality_reason, d.review_eligible
+               FROM face_detections d LEFT JOIN people p ON d.person_id=p.id
+               WHERE ($1::text IS NULL OR d.camera=$1) AND ($2::text IS NULL OR d.review_state=$2)
+                 AND (NOT $3::bool OR (d.review_eligible AND d.captured_at IS NOT NULL))
+                 AND ($4::timestamptz IS NULL OR (d.captured_at, d.id) < ($4, $5::uuid))
+               ORDER BY d.captured_at DESC, d.id DESC LIMIT $6""",
+            filters.camera, filters.state, filters.unknowns, before, before_id, size,
+        )
+        if not batch:
+            break
+        photos = await _availability([str(row["id"]) for row in batch], required=filters.unknowns)
+        for row in batch:
+            key = str(row["id"])
+            row["snapshot_available"] = key in photos
+            row["review_eligible"] = row["review_eligible"] and photos.get(key, False)
+            if not filters.unknowns or row["review_eligible"]:
+                events.append(row)
+        if len(batch) < size:
+            break
+        before, before_id = batch[-1]["captured_at"], batch[-1]["id"]
     sources = await _rows("SELECT DISTINCT camera FROM face_detections ORDER BY camera")
-    return {"events": events, "cameras": [s["camera"] for s in sources],
-            "can_review": device.people_access == "review"}
+    access = await conversation_db.pool.fetchval(
+        """SELECT people_access FROM paired_devices
+           WHERE pairing_id=$1 AND NOT display AND revoked_at IS NULL""", device.pairing_id,
+    )
+    if access not in ("read", "review"):
+        fail(403)
+    return {"events": events[:filters.limit], "cameras": [s["camera"] for s in sources],
+            "can_review": access == "review"}
 
 
 async def history_image(device, event):
@@ -186,21 +239,25 @@ class Review(BaseModel):
 
 
 async def review_unknown(device, event, review):
-    if device.people_access != "review":
+    if device.display or device.people_access != "review":
         fail(403)
+    if not await _rows("SELECT id FROM face_detections WHERE id=$1 AND review_eligible", event):
+        fail(409)
+    if not (await _availability([str(event)], required=True)).get(str(event)):
+        fail(409)
     # Claim before dispatch. Keep the claim through a lost response so a
     # second phone cannot repeat enrollment while inference is still running.
     async with conversation_db.pool.acquire() as conn, conn.transaction():
         if not await conn.fetchval(
             """SELECT people_access='review' FROM paired_devices
-               WHERE pairing_id=$1 AND revoked_at IS NULL FOR SHARE""", device.pairing_id,
+               WHERE pairing_id=$1 AND NOT display AND revoked_at IS NULL FOR SHARE""", device.pairing_id,
         ):
             fail(403)
         await conn.execute("DELETE FROM companion_detection_claims WHERE expires_at <= now()")
         if not await conn.fetchval(
             """INSERT INTO companion_detection_claims
                SELECT id, now() + interval '2 minutes' FROM face_detections
-               WHERE id=$1 AND person_id IS NULL AND review_state IN ('auto','pending')
+               WHERE id=$1 AND review_eligible
                ON CONFLICT DO NOTHING RETURNING detection_id""", event,
         ):
             fail(409)
@@ -214,6 +271,8 @@ async def review_unknown(device, event, review):
     try:
         async with aiohttp.ClientSession(timeout=face.CONFIRM_TIMEOUT) as client:
             async with client.post(url, json=body or None, allow_redirects=False) as response:
+                if response.status in (404, 409, 410, 422):
+                    fail(409)
                 if response.status != 200:
                     fail()
                 receipt = await response.json()

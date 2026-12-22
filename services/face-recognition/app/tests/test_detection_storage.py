@@ -1,15 +1,13 @@
 """Run with services/face-recognition/test.sh against disposable PostgreSQL."""
 
-import os
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 from uuid import UUID, uuid4
 
-import asyncpg
+import cv2
 import numpy as np
 import pytest
-import pytest_asyncio
 from fastapi import HTTPException
 
 import config
@@ -22,23 +20,6 @@ from models import DetectionOut
 
 pytestmark = pytest.mark.asyncio
 INIT_SQL = (Path(__file__).parent / "../../../postgres/init.sql").resolve()
-
-
-@pytest_asyncio.fixture
-async def pool(monkeypatch):
-    dsn = os.getenv("FACE_TEST_DSN")
-    if not dsn:
-        pytest.skip("Use face-recognition/test.sh to start disposable PostgreSQL")
-    schema = f"test_face_{uuid4().hex}"
-    async with asyncpg.create_pool(
-        dsn, min_size=1, max_size=2, server_settings={"search_path": schema},
-    ) as pool:
-        await pool.execute(f"CREATE SCHEMA {schema}")
-        try:
-            monkeypatch.setattr(db, "pool", pool)
-            yield pool
-        finally:
-            await pool.execute(f"DROP SCHEMA {schema} CASCADE")
 
 
 async def _schema(pool):
@@ -71,7 +52,7 @@ async def _legacy_schema(pool, has_estimates):
 
 
 @pytest.mark.parametrize("has_estimates", [True, False])
-async def test_upgrade_preserves_history_and_cleanup_scopes(pool, has_estimates):
+async def test_upgrade_preserves_history_and_cleanup_scopes(pool, has_estimates, tmp_path, monkeypatch):
     fresh = await _legacy_schema(pool, has_estimates)
     known = (await db.create_person("Example", "guest", None))["id"]
     removed = (await db.create_person("Removed", "guest", None))["id"]
@@ -124,6 +105,20 @@ async def test_upgrade_preserves_history_and_cleanup_scopes(pool, has_estimates)
     await db.migrate()
     assert await pool.fetch("SELECT * FROM face_detections ORDER BY camera") == rows
 
+    # Replay upgraded records with a photo for each nonblank path. Only the
+    # two legacy empty-gallery cases can be reviewed, and only before expiry.
+    monkeypatch.setattr(config, "SNAPSHOT_DIR", str(tmp_path))
+    for row in rows:
+        if row["snapshot_path"].strip():
+            assert cv2.imwrite(str(tmp_path / row["snapshot_path"]), np.zeros((8, 8, 3), dtype=np.uint8))
+    monkeypatch.setattr(config, "RETENTION_UNKNOWN_DAYS", 30)
+    assert not await db.list_detections(None, None, None, 20, unknowns_only=True)
+    monkeypatch.setattr(config, "RETENTION_UNKNOWN_DAYS", 50)
+    queue = await db.list_detections(None, None, None, 20, unknowns_only=True)
+    assert {r["camera"] for r in queue} == {"empty", "pending"}
+    sightings = await db.list_detections(None, None, known, 20, visitors_only=True)
+    assert {r["camera"] for r in sightings} == {"confirmed", "labeled"}
+
     # Eligibility must never narrow or expand either deletion bucket.
     unlinked = {r["id"] for r in before if r["person_id"] is None}
     linked = {r["id"] for r in before} - unlinked
@@ -161,8 +156,8 @@ async def test_fresh_schema_and_review_transitions(pool):
     confirm = await add("unknown")
     assert not match["review_eligible"]
     assert reject["review_eligible"] and confirm["review_eligible"]
-    await db.reject_detection(reject["id"])
-    await db.confirm_detection(confirm["id"], person, embedding_contributed=False)
+    await db.reject_detection(reject["id"], snapshot_path="sample.jpg")
+    await db.confirm_detection(confirm["id"], person, embedding_contributed=False, snapshot_path="sample.jpg")
     await db.delete_person(person)
     await db.migrate()
     assert not await pool.fetchval("SELECT count(*) FROM face_detections WHERE review_eligible")
@@ -252,11 +247,12 @@ async def test_trigger_storage_and_wire_contract(
     if hit == "matched":
         keys.update({"person_id", "person_name", "confidence"})
     assert payload.keys() == keys
-    # The existing HTTP history projection must not leak internal metadata.
+    # History exposes the decision but not the original trigger ID.
     event, = await detections.list_detections(None, None, None, None, False, 20)
     assert isinstance(event, DetectionOut) and event.id == row["id"]
-    private = {"outcome", "quality_reason", "review_eligible", "source_event_id"}
-    assert private.isdisjoint(event.model_dump())
+    assert "source_event_id" not in event.model_dump()
+    assert (event.outcome, event.quality_reason, event.review_eligible) == (outcome, reason, eligible)
+    assert event.snapshot_available
 
     # A stored path cannot guarantee that a snapshot still exists.
     (tmp_path / row["snapshot_path"]).unlink()

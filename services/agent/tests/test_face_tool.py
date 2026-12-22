@@ -144,3 +144,36 @@ async def test_mcp_call_tool_rejects_invalid_level_via_enum():
             "name": "Matt",
             "level": "supreme_overlord",
         })
+
+
+def test_visitor_tools_request_filtered_pages_and_handle_old_servers():
+    server = _make_server()
+    camera = {"camera_entity": "camera.porch", "sensor_entity": "binary_sensor.porch"}
+    rows = [
+        {"outcome": "no_face", "quality_score": 0},
+        {"outcome": "uncertain", "person_name": "Stale"},
+        {"outcome": "identified", "person_id": None},
+        {"outcome": "identified", "person_name": "Dismissed", "review_state": "rejected"},
+        {"quality_score": .8, "confidence": .2},  # Legacy row without a label
+        {"outcome": "unknown", "review_eligible": False, "snapshot_available": False},
+    ]
+    with patch.object(server, "_get", side_effect=[[camera], rows]) as get:
+        assert not server._who_is_at({"camera": "porch"})["found"]
+        assert get.call_args.kwargs["params"] == {
+            "camera": "camera.porch", "since_seconds_ago": 60, "limit": 1, "visitors_only": True,
+        }
+
+    clear = {"outcome": "unknown", "review_eligible": True, "snapshot_available": True,
+             "confidence": None, "camera": "camera.porch"}
+    with patch.object(server, "_get", side_effect=[[camera], [clear]]):
+        result = server._who_is_at({"camera": "porch"})
+        assert result["found"] and result["name"] == "unknown" and result["confidence"] is None
+    rows.extend([clear, {"outcome": "unknown", "review_state": "confirmed", "person_name": "Ari"},
+                 {"outcome": "identified", "person_name": "Pat"}, {"person_name": "Legacy"}])
+    with patch.object(server, "_get", return_value=rows) as get:
+        recent = server._recent_visitors({"hours": 2})
+        assert get.call_args.kwargs["params"] == {
+            "since_seconds_ago": 7200, "limit": 50, "visitors_only": True,
+        }
+        assert recent["count"] == 4
+        assert [r["name"] for r in recent["visitors"]] == ["unknown", "Ari", "Pat", "Legacy"]

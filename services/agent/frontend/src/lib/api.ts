@@ -700,6 +700,7 @@ export interface DetectionsQuery {
 	since_seconds_ago?: number;
 	review_state?: 'auto' | 'confirmed' | 'rejected' | 'pending';
 	unknowns_only?: boolean;
+	visitors_only?: boolean;
 	limit?: number;
 }
 
@@ -710,6 +711,7 @@ export function listDetections(q: DetectionsQuery = {}): Promise<FaceDetection[]
 	if (q.since_seconds_ago != null) params.set('since_seconds_ago', String(q.since_seconds_ago));
 	if (q.review_state) params.set('review_state', q.review_state);
 	if (q.unknowns_only) params.set('unknowns_only', 'true');
+	if (q.visitors_only) params.set('visitors_only', 'true');
 	if (q.limit != null) params.set('limit', String(q.limit));
 	const qs = params.toString();
 	return fetchJSON(`/api/face/detections${qs ? `?${qs}` : ''}`);

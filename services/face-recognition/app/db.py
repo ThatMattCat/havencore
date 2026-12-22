@@ -9,11 +9,15 @@ must stay in sync.
 import asyncio
 import logging
 import os
+from contextlib import nullcontext
 from datetime import datetime
 from typing import Any, Optional
 from uuid import UUID
 
 import asyncpg
+
+import config
+import snapshots
 
 
 logger = logging.getLogger("face-recognition.db")
@@ -159,6 +163,18 @@ WHERE NOT EXISTS (SELECT 1 FROM cameras);
 """
 
 
+# Both history and single-row review checks use the same projection.
+_DETECTION_SELECT = """
+    SELECT d.id, d.event_id, d.camera, d.captured_at,
+           d.person_id, p.name AS person_name,
+           d.confidence, d.quality_score, d.snapshot_path,
+           d.review_state, d.embedding_contributed,
+           d.age, d.sex, d.outcome, d.quality_reason, d.review_eligible
+    FROM face_detections d
+    LEFT JOIN people p ON d.person_id = p.id
+"""
+
+
 class Database:
     def __init__(self) -> None:
         self.pool: Optional[asyncpg.Pool] = None
@@ -215,14 +231,9 @@ class Database:
         await self._rename_camera_zones_to_clear()
 
     async def _normalize_face_image_paths(self) -> None:
-        """Strip the SNAPSHOT_DIR prefix from face_images.path entries.
-
-        Read SNAPSHOT_DIR from the env directly (same default as config.py)
-        rather than importing config — db.py shouldn't pull config in just
-        to discover the mount point.
-        """
+        """Strip the SNAPSHOT_DIR prefix from face_images.path entries."""
         assert self.pool is not None
-        snapshot_dir = os.getenv("FACE_REC_SNAPSHOT_DIR", "/data/snapshots").rstrip("/")
+        snapshot_dir = config.SNAPSHOT_DIR.rstrip("/")
         prefix = f"{snapshot_dir}/"
         async with self.pool.acquire() as conn:
             updated = await conn.execute(
@@ -362,10 +373,11 @@ class Database:
         source: str,
         quality_score: Optional[float],
         is_primary: bool,
+        conn: Optional[asyncpg.Connection] = None,
     ) -> dict[str, Any]:
         """Insert one face_images row, optionally swapping primary in the same tx."""
         assert self.pool is not None
-        async with self.pool.acquire() as conn:
+        async with (self.pool.acquire() if conn is None else nullcontext(conn)) as conn:
             async with conn.transaction():
                 if is_primary:
                     await conn.execute(
@@ -582,84 +594,95 @@ class Database:
         limit: int,
         review_state: Optional[str] = None,
         unknowns_only: bool = False,
+        visitors_only: bool = False,
     ) -> list[dict[str, Any]]:
-        """Filtered detection history, newest first.
+        """Filter stored evidence in SQL, then fill the page past absent files.
 
-        `since_seconds_ago` is converted to an absolute timestamp here rather
-        than passed through SQL so the query plan stays parameterized cleanly.
-        LEFT JOIN people surfaces person_name (NULL for unknown rows).
-        `unknowns_only=True` is shorthand for "person_id IS NULL AND
-        review_state != 'rejected'" — the queue the /people/unknowns UI
-        watches.
+        Unfiltered history retains dismissed activity and orphaned labels.
+        Named sightings survive photo expiry. An unnamed visitor must still
+        be reviewable. A confirmation does not rewrite the capture outcome.
         """
         assert self.pool is not None
-        async with self.pool.acquire() as conn:
-            rows = await conn.fetch(
-                """
-                SELECT d.id, d.event_id, d.camera, d.captured_at,
-                       d.person_id, p.name AS person_name,
-                       d.confidence, d.quality_score, d.snapshot_path,
-                       d.review_state, d.embedding_contributed,
-                       d.age, d.sex
-                FROM face_detections d
-                LEFT JOIN people p ON d.person_id = p.id
+        async with self.pool.acquire() as conn, conn.transaction():
+            cursor = await conn.cursor(
+                _DETECTION_SELECT + """
                 WHERE ($1::text IS NULL OR d.camera = $1)
                   AND ($2::int IS NULL OR d.captured_at >= now() - make_interval(secs => $2))
                   AND ($3::uuid IS NULL OR d.person_id = $3)
                   AND ($4::text IS NULL OR d.review_state = $4)
-                  AND (NOT $5::bool OR (d.person_id IS NULL AND d.review_state != 'rejected'))
-                ORDER BY d.captured_at DESC
-                LIMIT $6
+                  AND (NOT $5::bool OR d.review_eligible)
+                  AND (NOT $6::bool OR d.review_eligible OR (
+                      p.id IS NOT NULL AND d.review_state <> 'rejected'
+                      AND (d.outcome = 'identified' OR
+                           (d.outcome = 'unknown' AND d.review_state = 'confirmed'))
+                  ))
+                  AND (NOT ($5 OR $6) OR d.person_id IS NOT NULL OR $7::int <= 0
+                       OR d.captured_at >= now() - make_interval(days => $7))
+                ORDER BY d.captured_at DESC, d.id DESC
                 """,
-                camera, since_seconds_ago, person_id, review_state, unknowns_only, limit,
+                camera, since_seconds_ago, person_id, review_state,
+                unknowns_only, visitors_only, config.RETENTION_UNKNOWN_DAYS,
             )
-        return [dict(r) for r in rows]
+            results = []
+            size = limit
+            while len(results) < limit:
+                batch = await cursor.fetch(size)
+                if not batch:
+                    break
+                for row in await snapshots.with_availability(batch):
+                    needs_photo = unknowns_only or (visitors_only and row["person_id"] is None)
+                    if not needs_photo or row["review_eligible"]:
+                        results.append(row)
+                if len(batch) < size:
+                    break
+                # Avoid one query per missing file on a limit=1 lookup.
+                size = max(size, 32)
+            return results[:limit]
+
+    async def available_detections(self, ids: list[UUID]) -> dict[UUID, bool]:
+        """Available IDs and their review flags for the paired SQL reader."""
+        assert self.pool is not None
+        rows = await self.pool.fetch(
+            """SELECT id, captured_at, person_id, snapshot_path, review_eligible
+               FROM face_detections WHERE id = ANY($1::uuid[])""", ids,
+        )
+        return {row["id"]: row["review_eligible"]
+                for row in await snapshots.with_availability(rows) if row["snapshot_available"]}
 
     async def get_detection(self, detection_id: UUID) -> Optional[dict[str, Any]]:
         assert self.pool is not None
-        async with self.pool.acquire() as conn:
-            row = await conn.fetchrow(
-                """
-                SELECT d.id, d.event_id, d.camera, d.captured_at,
-                       d.person_id, p.name AS person_name,
-                       d.confidence, d.quality_score, d.snapshot_path,
-                       d.review_state, d.embedding_contributed,
-                       d.age, d.sex
-                FROM face_detections d
-                LEFT JOIN people p ON d.person_id = p.id
-                WHERE d.id = $1
-                """,
-                detection_id,
-            )
-        return dict(row) if row else None
+        rows = await self.pool.fetch(_DETECTION_SELECT + " WHERE d.id = $1", detection_id)
+        return (await snapshots.with_availability(rows))[0] if rows else None
+
+    async def review_person(self, conn, person_id: Optional[UUID], name: Optional[str]):
+        """Resolve the target inside the review transaction, including new names."""
+        if person_id is not None:
+            return await conn.fetchrow("SELECT id, name FROM people WHERE id=$1", person_id)
+        await conn.execute("INSERT INTO people (name) VALUES ($1) ON CONFLICT (name) DO NOTHING", name)
+        return await conn.fetchrow("SELECT id, name FROM people WHERE name=$1", name)
 
     async def confirm_detection(
         self,
         detection_id: UUID,
         person_id: UUID,
         embedding_contributed: bool,
+        *,
+        snapshot_path: str,
+        conn: Optional[asyncpg.Connection] = None,
     ) -> Optional[dict[str, Any]]:
-        """Mark a detection confirmed and attach a person.
-
-        Used by /api/detections/{id}/confirm after the snapshot has been
-        re-embedded and (optionally) added to the person's gallery via
-        _persist_enrollment.
-        """
+        """Claim the still-open row before adding any gallery reference."""
         assert self.pool is not None
-        async with self.pool.acquire() as conn:
-            row = await conn.fetchrow(
-                """
-                UPDATE face_detections
-                SET person_id = $2,
-                    review_state = 'confirmed',
-                    embedding_contributed = embedding_contributed OR $3
-                WHERE id = $1
-                RETURNING id, event_id, camera, captured_at, person_id,
-                          confidence, quality_score, snapshot_path,
-                          review_state, embedding_contributed, age, sex
-                """,
-                detection_id, person_id, embedding_contributed,
-            )
+        row = await (conn or self.pool).fetchrow(
+            """
+            UPDATE face_detections
+            SET person_id = $2, review_state = 'confirmed', embedding_contributed = $3
+            WHERE id = $1 AND review_eligible AND snapshot_path = $4
+              AND ($5::int <= 0 OR captured_at >= statement_timestamp() - make_interval(days => $5))
+            RETURNING id
+            """,
+            detection_id, person_id, embedding_contributed, snapshot_path,
+            config.RETENTION_UNKNOWN_DAYS,
+        )
         return dict(row) if row else None
 
     async def list_all_face_images(self) -> list[dict[str, Any]]:
@@ -761,23 +784,17 @@ class Database:
         except (ValueError, IndexError):
             return 0
 
-    async def reject_detection(
-        self, detection_id: UUID
-    ) -> Optional[dict[str, Any]]:
+    async def reject_detection(self, detection_id: UUID, *, snapshot_path: str) -> bool:
         assert self.pool is not None
-        async with self.pool.acquire() as conn:
-            row = await conn.fetchrow(
-                """
-                UPDATE face_detections
-                SET review_state = 'rejected'
-                WHERE id = $1
-                RETURNING id, event_id, camera, captured_at, person_id,
-                          confidence, quality_score, snapshot_path,
-                          review_state, embedding_contributed, age, sex
-                """,
-                detection_id,
-            )
-        return dict(row) if row else None
+        return await self.pool.fetchval(
+            """
+            UPDATE face_detections SET review_state = 'rejected'
+            WHERE id = $1 AND review_eligible AND snapshot_path = $2
+              AND ($3::int <= 0 OR captured_at >= statement_timestamp() - make_interval(days => $3))
+            RETURNING true
+            """,
+            detection_id, snapshot_path, config.RETENTION_UNKNOWN_DAYS,
+        ) is True
 
     # --- cameras ------------------------------------------------------
 

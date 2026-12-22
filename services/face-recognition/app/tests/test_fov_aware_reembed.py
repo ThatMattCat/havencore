@@ -25,7 +25,9 @@ width, and the async endpoints are driven with `asyncio.run`.
 import asyncio
 import time
 import uuid
+from datetime import datetime, timezone
 from types import SimpleNamespace
+from unittest.mock import MagicMock
 
 import cv2
 import numpy as np
@@ -122,16 +124,21 @@ def _confirm_fixture(monkeypatch, tmp_path, rel):
     detection_id = uuid.uuid4()
 
     async def _get_detection(_id):
-        return {"id": detection_id, "snapshot_path": rel, "camera": PANO_CAMERA}
+        return {"id": detection_id, "snapshot_path": rel, "camera": PANO_CAMERA,
+                "review_eligible": True, "snapshot_available": True, "person_id": None,
+                "captured_at": datetime.now(timezone.utc)}
 
-    async def _get_person(_id):
+    async def _review_person(conn, _id, name):
         return {"id": person_id, "name": "Ada"}
 
     async def _confirm(**kwargs):
         return {"id": detection_id}
 
     monkeypatch.setattr(detections.db, "get_detection", _get_detection)
-    monkeypatch.setattr(detections.db, "get_person", _get_person)
+    pool = MagicMock()
+    pool.acquire.return_value.__aenter__.return_value = MagicMock()
+    monkeypatch.setattr(detections.db, "pool", pool)
+    monkeypatch.setattr(detections.db, "review_person", _review_person)
     monkeypatch.setattr(detections.db, "confirm_detection", _confirm)
 
     enrolled: list[dict] = []
@@ -337,7 +344,8 @@ def test_rescan_tiles_panoramic_snapshots(monkeypatch, tmp_path):
 
     detection_id = uuid.uuid4()
     person_id = uuid.uuid4()
-    batches = [[{"id": detection_id, "snapshot_path": rel, "camera": PANO_CAMERA}], []]
+    batches = [[{"id": detection_id, "snapshot_path": rel, "camera": PANO_CAMERA,
+                 "person_id": None, "captured_at": datetime.now(timezone.utc)}], []]
 
     async def _list_detections(**kwargs):
         return batches.pop(0) if batches else []

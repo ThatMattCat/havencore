@@ -35,7 +35,7 @@
 
 			const seenEntries = await Promise.all(
 				people.map(async (p) => {
-					const rows = await listDetections({ person_id: p.id, limit: 1 });
+					const rows = await listDetections({ person_id: p.id, visitors_only: true, limit: 1 });
 					return [p.id, rows[0]?.captured_at ?? null];
 				}),
 			);
