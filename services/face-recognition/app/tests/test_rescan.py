@@ -40,8 +40,8 @@ async def scan(pool, tmp_path, monkeypatch):
     monkeypatch.setattr(bridge, "_publish", publish)
     monkeypatch.setattr(pipeline, "contribute_embedding_for_detection", learn)
     monkeypatch.setattr(pipeline.vector_store, "query", query)
-    face = SimpleNamespace(normed_embedding=np.array([1., 0.]))
-    monkeypatch.setattr(pipeline, "select_best_face", lambda *_: pipeline.BestFace(face, .9, 0, 1, 1))
+    face = SimpleNamespace(bbox=[4, 4, 44, 44], normed_embedding=np.array([1., 0.]))
+    monkeypatch.setattr(pipeline, "select_best_face", lambda *_, **kw: pipeline.BestFace(face, .9, 0, 1, 1))
     app = FastAPI()
     app.include_router(admin.router)
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://face.test") as client:

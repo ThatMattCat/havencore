@@ -560,8 +560,8 @@ it's also the only surface the SvelteKit `/people` UI calls.
 | `GET`  | `/api/face/people/{id}` | Detail with the image gallery |
 | `PATCH`| `/api/face/people/{id}` | Partial update of `access_level` and/or `notes` |
 | `DELETE`| `/api/face/people/{id}` | Cascade delete (rows + files + Qdrant points) |
-| `POST` | `/api/face/people/{id}/images` | Multipart upload — picks the highest-`det_score` face, persists |
-| `POST` | `/api/face/people/{id}/enroll-from-camera` | Burst-capture from HA, picks the highest-quality face — `{camera, is_primary?}` |
+| `POST` | `/api/face/people/{id}/images` | Multipart upload. Requires one clear face or returns 422. |
+| `POST` | `/api/face/people/{id}/enroll-from-camera` | HA burst with `{camera, is_primary?}`. Requires one consistent subject or returns 422. |
 | `DELETE`| `/api/face/people/{id}/images/{img_id}` | Delete a non-primary image |
 | `POST` | `/api/face/people/{id}/images/{img_id}/set-primary` | Atomic primary swap |
 | `GET`  | `/api/face/face_images/{id}/bytes` | Stream a face_image JPEG |
@@ -588,7 +588,9 @@ After an uncertain reply, read status before considering another write.
 Both dashboard and paired detection history include [capture outcomes](services/face-recognition/README.md#detection-outcomes-and-review-eligibility),
 `quality_reason`, `snapshot_available` and `review_eligible`. The current
 person and review state can change after capture. The dashboard returns
-409 for closed reviews and 410 for unavailable photos. Paired reviews
+409 for closed reviews or an unverifiable subject and 410 for unavailable
+photos, including a changed JPEG. [Ambiguous recognition](services/face-recognition/README.md#matching-one-subject)
+stays in Activity with outcome `uncertain`. Paired reviews
 require a separate [phone grant](companion-pairing.md#private-images-and-review)
 and report stale evidence as 409. Existing receipt fields are unchanged.
 With [camera quality profiles](services/face-recognition/README.md#camera-quality-profiles),

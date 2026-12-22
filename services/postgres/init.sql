@@ -58,7 +58,8 @@ CREATE TABLE IF NOT EXISTS face_images (
     is_primary BOOLEAN DEFAULT false,
     source TEXT NOT NULL,
     quality_score REAL,
-    created_at TIMESTAMPTZ DEFAULT now()
+    created_at TIMESTAMPTZ DEFAULT now(),
+    subject JSONB
 );
 CREATE INDEX IF NOT EXISTS idx_face_images_person ON face_images(person_id);
 
@@ -87,8 +88,12 @@ CREATE TABLE IF NOT EXISTS face_detections (
         AND quality_score IS NOT NULL AND quality_score > 0 AND quality_score <= 1
         AND (confidence IS NULL OR confidence BETWEEN -1 AND 1)
         AND btrim(snapshot_path) <> ''
-    ) STORED NOT NULL
+    ) STORED NOT NULL,
+    subject JSONB
 );
+ALTER TABLE face_images ADD COLUMN IF NOT EXISTS detection_id UUID
+    REFERENCES face_detections(id) ON DELETE SET NULL;
+CREATE INDEX IF NOT EXISTS idx_face_images_detection ON face_images(detection_id);
 CREATE INDEX IF NOT EXISTS idx_face_detections_captured ON face_detections(captured_at DESC);
 CREATE INDEX IF NOT EXISTS idx_face_detections_unknown
     ON face_detections(review_state) WHERE person_id IS NULL;

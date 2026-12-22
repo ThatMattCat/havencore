@@ -375,9 +375,10 @@ FACE_REC_TRIGGER_MODE=ha_person_detected     # ha_person_detected | polling | bo
 FACE_REC_POLL_CAMERAS=                       # CSV; only used when mode includes polling
 FACE_REC_POLL_INTERVAL_SEC=10
 
-# Cosine similarity floor for the top-1 Qdrant hit to count as identified.
-# 0.50 is the empirical default for ArcFace R100 on buffalo_l.
+# Cosine similarity must exceed this for each view and across usable views.
 FACE_REC_MATCH_THRESHOLD=0.50
+# Minimum lead over the next distinct person. Calibrate before rollout.
+FACE_REC_MATCH_MARGIN=0.05
 
 # Continuous improvement gates — applied on top of MATCH_THRESHOLD only
 # when an event was identified. The improvement threshold is intentionally

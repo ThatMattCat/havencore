@@ -27,7 +27,7 @@ def sample(width=120, height=120):
         bbox=np.array([30, 20, 30 + width, 20 + height], dtype=np.float32),
         kps=(points * [width, height] + [30, 20]).astype(np.float32),
         pose=np.zeros(3, dtype=np.float32),
-        det_score=.95,
+        det_score=.95, normed_embedding=np.array([1., 0.]),
     )
     return frame, face
 

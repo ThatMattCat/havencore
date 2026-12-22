@@ -139,9 +139,9 @@ class PipelineResult(BaseModel):
 
     `outcome` enumerates every terminal state so the caller can branch on a
     string instead of inferring from null fields:
-      identified  — top-1 cosine similarity > MATCH_THRESHOLD
-      unknown     — face(s) found, top-1 below threshold
-      no_face     — frames captured, but nothing passed the quality checks
+      identified  — separated match with agreement across usable views
+      unknown     — usable subject without a resolved match
+      no_face     — no usable subject or ambiguous evidence
       no_frames   — burst returned zero decoded frames
     """
 

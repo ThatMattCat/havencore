@@ -102,8 +102,8 @@ async def test_mixed_history_queue_and_visitor_limits(client, pool, monkeypatch)
 @pytest.mark.parametrize("contribute", [False, True])
 async def test_confirm_preserves_capture_and_receipt_and_cannot_repeat(client, pool, monkeypatch, contribute):
     key = await add(pool)
-    face = SimpleNamespace(normed_embedding=np.array([1., 0.])) if contribute else None
-    monkeypatch.setattr(pipeline, "select_best_face", lambda *_: pipeline.BestFace(face, .8, 0, 1, 1))
+    face = SimpleNamespace(bbox=[4, 4, 44, 44], normed_embedding=np.array([1., 0.])) if contribute else None
+    monkeypatch.setattr(pipeline, "select_best_face", lambda *_, **kw: pipeline.BestFace(face, .8, 0, 1, 1))
     upsert = Mock()
     monkeypatch.setattr(people.vector_store, "upsert_point", upsert)
     request = f"{BASE}/{key}/confirm"
@@ -141,7 +141,7 @@ async def test_change_during_confirm_cannot_create_profile_or_reference(
     persist = AsyncMock()
     monkeypatch.setattr(detections, "_persist_enrollment", persist)
     monkeypatch.setattr(pipeline, "resolve_fov_type", during_inference)
-    monkeypatch.setattr(pipeline, "select_best_face", lambda *_: pipeline.BestFace(object(), .8, 0, 1, 1))
+    monkeypatch.setattr(pipeline, "select_best_face", lambda *_, **kw: pipeline.BestFace(SimpleNamespace(bbox=[4, 4, 44, 44]), .8, 0, 1, 1))
     response = await client.post(f"{BASE}/{key}/confirm", json={"name": "Stale"})
     assert response.status_code == (410 if change == "unlink" else 409)
     assert not await pool.fetchval("SELECT count(*) FROM people")
@@ -161,10 +161,10 @@ async def test_rescan_skips_closed_evidence_and_loses_to_concurrent_review(clien
         assert (await client.post(f"{BASE}/{key}/reject")).status_code == 200
         return "standard"
 
-    face = SimpleNamespace(normed_embedding=np.array([1., 0.]))
+    face = SimpleNamespace(bbox=[4, 4, 44, 44], normed_embedding=np.array([1., 0.]))
     hit = SimpleNamespace(score=.95, payload={"person_id": str(person)})
     contribute = AsyncMock()
-    monkeypatch.setattr(pipeline, "select_best_face", lambda *_: pipeline.BestFace(face, .8, 0, 1, 1))
+    monkeypatch.setattr(pipeline, "select_best_face", lambda *_, **kw: pipeline.BestFace(face, .8, 0, 1, 1))
     monkeypatch.setattr(admin.vector_store, "query", lambda *_: [hit])
     monkeypatch.setattr(pipeline, "resolve_fov_type", reject_before_match)
     monkeypatch.setattr(pipeline, "contribute_embedding_for_detection", contribute)

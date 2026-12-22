@@ -27,7 +27,7 @@ Reolink ─► HA person binary_sensor flips
 │  • subscribes to trigger topic               │
 │  • bursts N frames via HA camera_proxy REST  │
 │  • detect (RetinaFace) → quality-score       │
-│    → top-K → embed (ArcFace) → mean-norm     │
+│    → compare individual ArcFace views        │
 │  • Qdrant knn against `faces` collection     │
 │  • persists detection + snapshot             │
 │  • publishes result to MQTT                  │
@@ -90,7 +90,7 @@ The original trigger ID stays internal. MQTT topics and payloads are unchanged.
 | `no_face` | The detector found no face (`not_detected`), or all candidates failed a quality check. See [camera quality profiles](#camera-quality-profiles). |
 | `unknown` | A face passed the quality floor but had no match. An empty gallery leaves confidence null. |
 | `identified` | A match resolved to an existing person. |
-| `uncertain` | A strong match had no resolvable profile. The legacy trigger result remains `unknown`. |
+| `uncertain` | Ambiguous subjects, conflicting views or an inconclusive search use the `no_face` trigger result. A strong match with a missing profile keeps the legacy `unknown` result. |
 
 A successful quality check records `passed_quality_floor`. An unlinked face
 below the separate review floor records `below_review_floor` and stays
@@ -111,7 +111,8 @@ writers that omit the new fields default to uncertain.
 PostgreSQL computes `review_eligible` for usable, unmatched faces with
 valid scores, a snapshot path, no gallery contribution and an open
 review state (`auto` or `pending`). The HTTP flag also requires a readable
-JPEG header and end marker within the applicable retention window.
+JPEG within the applicable retention window. When a subject was recorded,
+the saved camera and JPEG digest must also agree.
 Expiry applies even before a sweep. A nonpositive retention period disables
 expiry for that bucket. A snapshot request returns 410 for unavailable
 evidence while its row exists. Retention and bulk deletion keep their
@@ -142,16 +143,74 @@ the migrated columns and uses the private batch lookup below for
 1. Use a supplied UUID or mint an `event_id`. Publish `capturing` to `haven/face/status`.
 2. Burst-capture `FACE_REC_BURST_FRAMES` frames via HA `camera_proxy` REST (default 6 frames at 500 ms).
 3. Run InsightFace detection and embedding on each frame. Score each face using area, sharpness, pose alignment and brightness.
-4. Apply `FACE_REC_QUALITY_FLOOR` and any [camera quality profile](#camera-quality-profiles) before keeping the three highest scoring faces across the burst.
-5. Average their L2-normalized embeddings and normalize the result again.
-6. Qdrant knn (k=3); top hit > `FACE_REC_MATCH_THRESHOLD` → identified, otherwise unknown.
-7. Persist a `face_detections` row + best-frame JPEG to `{SNAPSHOT_DIR}/{yyyy/mm/dd}/{event_id}.jpg`.
-8. For an identification, check automatic learning permission and quality, `FACE_REC_IMPROVEMENT_QUALITY_FLOOR` and `FACE_REC_IMPROVEMENT_THRESHOLD` before adding a gallery image. At the `FACE_REC_MAX_EMBEDDINGS_PER_PERSON` cap the oldest non-primary image is evicted first.
-9. Publish to `haven/face/identified` or `haven/face/unknown`; status → `idle` (in `try/finally` so it always emits).
+4. Check for multiple subjects and apply `FACE_REC_QUALITY_FLOOR` and any [camera quality profile](#camera-quality-profiles). A later clear view can pass after earlier weak ones.
+5. [Match each distinct usable view](#matching-one-subject) separately. Pick the best quality frame for the snapshot.
+6. Persist one `face_detections` row and a full JPEG at `{SNAPSHOT_DIR}/{yyyy/mm/dd}/{event_id}.jpg`. A repeated ID gets a unique filename suffix to preserve the first photo.
+7. For an identification, check automatic learning permission, quality, `FACE_REC_IMPROVEMENT_QUALITY_FLOOR` and `FACE_REC_IMPROVEMENT_THRESHOLD` before adding a gallery image. At the `FACE_REC_MAX_EMBEDDINGS_PER_PERSON` cap the oldest non-primary image is evicted first.
+8. Publish the result and return to `idle`. The manual HTTP trigger skips publication.
 
-If no face passed step 4 (frames were captured but nothing identifiable came back — hidden face, bad angle, wildlife), the pipeline still saves the *middle* frame as a snapshot, inserts a `face_detections` row with `person_id=NULL`, `confidence=NULL`, `quality_score=0.0`, `age=NULL`, `sex=NULL`, and publishes to `haven/face/no_face`. This gives downstream subscribers (the autonomy engine and the vision scene-description gather) a chance to evaluate the snapshot for context — see [autonomy/cameras.md](../agent/autonomy/cameras.md).
+If no usable subject remains, the middle frame provides context for
+[scene analysis](../agent/autonomy/cameras.md). Its row has no name,
+similarity or demographic estimates and records zero quality. When
+subject selection succeeded but the gallery search was inconclusive,
+the best view and any valid similarity remain available in Activity.
 
-InsightFace inference runs in a worker thread (`asyncio.to_thread`) so a burst doesn't peg the FastAPI event loop while the MQTT bridge is consuming triggers.
+### Matching one subject
+
+Until tracking ships, a second face in any frame makes the burst
+ambiguous, even if only one passes quality. A panoramic seam can produce
+two detections of one face. Merge only a unique cross-tile pair with
+intersection over union above 0.5 and agreeing embeddings. Keep the
+higher detector score. Each pair of usable views in the burst must
+also have cosine similarity above `FACE_REC_MATCH_THRESHOLD` (default
+0.50). A mixed burst records `ambiguous_subject`.
+
+Search Qdrant separately for each distinct embedding. Exact search starts
+with eight neighbors and doubles until another person appears or the
+gallery is exhausted. If 1,024 hits still cannot establish the runner-up
+or exhaust the gallery, abstain. Each person gets the highest similarity
+among their references. An empty gallery yields an unmatched face. A
+single identity must exceed the match threshold. With several identities,
+the winner must also lead the next person by at least
+`FACE_REC_MATCH_MARGIN` (default 0.05). A close contest records
+`ambiguous_identity`. These defaults need separate calibration before
+rollout.
+
+All views must agree. A mix of names or a match and a miss records
+`conflicting_views`. Ambiguity stays in Activity, uses the existing
+`no_face` topic and never trains or enters Needs review. When all views
+identify the same person, the weakest winning similarity controls
+automatic learning. When all miss, history keeps the highest available
+similarity. The `confidence` field represents cosine similarity.
+
+### Saved subject and gallery rebuild
+
+New single-subject detections and gallery references store a private
+`subject` record in PostgreSQL. It includes the camera when known,
+field of view (FOV), zero-based burst index when available, frame dimensions,
+full-frame pixel box with exclusive right and bottom edges, and SHA-256
+of the saved JPEG. Derived references reuse those bytes and link to
+the detection until it expires. Each reference retains its own region
+and digest. No additional crop file is needed.
+
+Confirmation, rescans and rebuilds verify the JPEG, repeat the recorded
+tiling and reassess the camera quality profile. Require one detection
+intersecting the saved box and at least 0.70 intersection over union
+to tolerate small detector shifts. A better face elsewhere cannot replace
+it. A changed photo is unavailable. A missing or ambiguous subject blocks
+confirmation before creating a profile. A verified face can still be
+labeled without learning if quality falls short. Phone identification
+uses the same single-subject matching rules and stores nothing.
+
+Migration leaves existing evidence untouched. Legacy detection photos
+use the current camera FOV with the standard fallback and require exactly
+one detection. A successful match or confirmation with a usable face
+records the verified region. Rebuilds can similarly pin an unambiguous
+legacy upload. Other old gallery sources lack reliable framing, including
+`agent_enroll` which could be a URL or camera. Rebuild reports
+`missing_provenance` for these and leaves existing points untouched.
+Inspect skipped entries before relying on a rebuilt gallery after a
+model change.
 
 ## MQTT contract
 
@@ -160,7 +219,7 @@ InsightFace inference runs in a worker thread (`asyncio.to_thread`) so a burst d
 | `haven/face/trigger/{camera}` | HA → face-rec | `{source, event_id, captured_at}`. The topic suffix supplies the camera. The bridge keeps the original ID as `source_event_id` text, including HA timestamps. Snapshot paths and result topics use the supplied UUID or a fresh UUID. |
 | `haven/face/identified` | face-rec → world | `{event_id, detection_id, camera, person_id, person_name, confidence, quality_score, snapshot_path, captured_at}` |
 | `haven/face/unknown` | face-rec → world | `{event_id, detection_id, camera, snapshot_path, quality_score, captured_at}` |
-| `haven/face/no_face` | face-rec → world | `{event_id, detection_id, camera, snapshot_path, frames_processed, captured_at}` — person sensor tripped + frames captured, but no face passed the quality checks. Middle frame is saved so a vision-LLM gather step can still inspect it. |
+| `haven/face/no_face` | face-rec → world | `{event_id, detection_id, camera, snapshot_path, frames_processed, captured_at}` — activity without a usable subject or with ambiguous recognition. The scene is available for analysis. |
 | `haven/face/status` | face-rec → world | `{camera, mode: "idle"\|"capturing"\|"matching", since}` (single global topic; not retained) |
 
 `detection_id` on the result topics is the UUID of the inserted `face_detections` row. Downstream consumers (e.g. the agent's autonomy `sensor_events` normalizer) use it to synthesize the snapshot URL `{AGENT_INTERNAL_BASE_URL}/api/face/detections/{detection_id}/snapshot` for notification attachments.
@@ -187,8 +246,8 @@ All paths below are served on port 6006 directly. The agent at port 6002 mirrors
 
 | Method | Path | Notes |
 |---|---|---|
-| `POST` | `/api/people/{id}/images` | Multipart upload — picks the highest-`det_score` face, persists file → Qdrant → DB; supports `is_primary` toggle |
-| `POST` | `/api/people/{id}/enroll-from-camera` | Burst-capture from HA, picks the highest-quality face. Body `{camera, is_primary?}`. Does NOT create a detection row or publish MQTT |
+| `POST` | `/api/people/{id}/images` | Multipart upload with optional `is_primary`. Requires one clear face or returns 422. |
+| `POST` | `/api/people/{id}/enroll-from-camera` | Requires a single consistent subject across the HA burst or returns 422. Body `{camera, is_primary?}`. Does NOT create a detection row or publish MQTT |
 | `DELETE` | `/api/people/{id}/images/{img_id}` | Deletes file + Qdrant point + DB row. Refuses to delete `is_primary` rows — set another primary first |
 | `POST` | `/api/people/{id}/images/{img_id}/set-primary` | Atomic primary swap |
 
@@ -212,7 +271,7 @@ All paths below are served on port 6006 directly. The agent at port 6002 mirrors
 | `GET` | `/api/detections` | Supports `camera`, `person_id`, `since_seconds_ago`, `review_state`, `unknowns_only`, `visitors_only`, `limit` (1–200, default 20) |
 | `POST` | `/api/detections/availability` | Internal lookup. Send 1–200 detection UUIDs as a JSON array. Returns a map from available IDs to review eligibility. Unavailable IDs are absent. |
 | `GET` | `/api/detections/{id}/snapshot` | Streams the snapshot JPEG |
-| `POST` | `/api/detections/{id}/confirm` | Supply exactly one of `{person_id}` or `{name}` (get or create). Returns `embedding_contributed=false` if the label was saved but the photo failed re-detection or the learning floor. |
+| `POST` | `/api/detections/{id}/confirm` | Supply exactly one of `{person_id}` or `{name}` (get or create). A lost or ambiguous subject returns 409. Check `embedding_contributed` separately from label success. |
 | `POST` | `/api/detections/{id}/reject` | Marks `review_state='rejected'` so it leaves Needs review and remains in Activity |
 | `POST` | `/api/detections/bulk-delete` | Body `{scope: "rejected"\|"all_unknowns"}`. Mass-deletes unknown (`person_id IS NULL`) detection rows + their snapshot files. `rejected` narrows to `review_state='rejected'`; `all_unknowns` is the heavy hammer. Mirrors the retention sweeper's list → unlink → batch-delete pattern; file unlinks are best-effort. Returns `{rows_deleted, files_unlinked, scope}` |
 
@@ -227,7 +286,7 @@ All paths below are served on port 6006 directly. The agent at port 6002 mirrors
 | Method | Path | Notes |
 |---|---|---|
 | `POST` | `/api/admin/retention/sweep` | Triggers a single retention sweep right now and returns the result (rows examined, files unlinked, rows deleted) |
-| `POST` | `/api/admin/rebuild-embeddings` | Returns `{job_id, status: "running"}`; full re-embed of every `face_images` row from disk in the background. Refreshes Qdrant points in place + updates `face_images.quality_score` with the freshly-computed value. Cleans orphan Qdrant points (payload references no DB row). One job at a time per process — concurrent POST returns 409 with the in-flight `job_id` |
+| `POST` | `/api/admin/rebuild-embeddings` | Returns `{job_id, status: "running"}`; [verified references](#saved-subject-and-gallery-rebuild) refresh their Qdrant points and quality scores. Skipped rows appear in `errors`. Cleans orphan points. A concurrent job returns 409. |
 | `POST` | `/api/admin/rescan-unknowns/preview` | Preview all eligible reviews without changing detections or gallery references. |
 | `GET` | `/api/admin/rescan-unknowns` | Read the latest rescan as `{job}`. The value is null before the first scan. |
 | `POST` | `/api/admin/jobs/{job_id}/cancel` | Request cancellation. Poll for the final checkpoint. |
@@ -252,7 +311,7 @@ person sensor and to a `fov_type`:
 | `fov_type` | Behavior |
 |---|---|
 | `standard` | Single-pass detection. The full frame goes to InsightFace at `FACE_REC_DET_SIZE` (default 1280) |
-| `panoramic_dual_lens` | Frame is split into two horizontally overlapping halves (10% overlap on each side of the seam). Detection runs per tile; bboxes are translated back to full-frame coordinates and overlap-deduped by IoU > 0.5 |
+| `panoramic_dual_lens` | Frame is split into two horizontally overlapping halves (5% beyond the midpoint on each side). Detection runs per tile; bboxes are translated back to full-frame coordinates and [checked for duplicates](#matching-one-subject) |
 
 Tiling exists because Reolink dual-lens cameras stitch two ~90° views into
 one ~180° image. A 7680×2160 panorama hitting a 1280-wide detector is a 6×
@@ -381,11 +440,8 @@ If all views fail, history records the first failed check of the
 highest-scoring rejected view. The middle frame remains the activity
 snapshot. Later usable views within the burst can still win.
 
-Rescan and confirmation use the saved camera ID and reassess lighting
-on the stored JPEG. Gallery rebuilds lack source camera IDs. They retain
-the previous selection behavior, as do uploads and the independent
-phone identify route. Distinguishing multiple subjects in a burst and
-recording the exact source crop remain [CAM-03b](../../havencore-project.md#camera-work).
+[Saved subjects](#saved-subject-and-gallery-rebuild) retain the camera ID
+and FOV. Reassessment uses lighting measured on the stored JPEG.
 
 ## Troubleshooting
 
@@ -435,8 +491,9 @@ It reads up to 200 positions after `cursor` through `high_water`, regardless
 of matches or missing files. Later inserts wait for the next scan. The
 claim checks the original row version, current eligibility and retention.
 Every label and its checkpoint commit together. Preview stores a digest of
-the profile ID and JPEG for comparison. Completed previews retain only
-proposals. A completed write clears its work list.
+the proposed person, JPEG digest, re-detected box and framing. Run a
+new preview after upgrading from CAM-03a. Earlier proposals will conflict.
+Completed previews retain only proposals. A completed write clears its work list.
 
 Poll `GET /api/admin/jobs/{job_id}` for `running`, `cancelled`, `error` or
 `done`. The `cancelling` phase means a stop is pending. Use `totals.processed`
@@ -448,8 +505,8 @@ are `no_match`, `skipped_missing_snapshot`, `conflicts`, `errors` and
 appear in `errors[]` without photo paths or raw exception text.
 
 Existing callers of `POST /api/admin/rescan-unknowns` still confirm
-matches above `MATCH_THRESHOLD` directly. They can also contribute
-references after confirmation under the camera, original and remeasured
+matches that pass the same identity and separation checks directly. They
+can also contribute references under the camera, original and remeasured
 quality, improvement and gallery limits. A contribution failure can
 accompany a saved match. Resume never replays that side effect.
 The updated route accepts `?dry_run=true` or JSON `{"dry_run": true}`.

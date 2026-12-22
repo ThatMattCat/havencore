@@ -15,7 +15,6 @@ import uuid as _uuid
 from pathlib import Path
 from typing import Any, Dict, List
 
-import cv2
 from fastapi import APIRouter, HTTPException
 
 import config
@@ -250,18 +249,24 @@ async def _run_rebuild(job_id: str) -> None:
                     })
                     continue
 
+                # Only explicit legacy uploads have known standard framing.
+                # Even agent_enroll could be a URL or a tiled camera.
+                if row["subject"] is None and source != "upload":
+                    job["totals"]["embed_failed"] += 1
+                    job["errors"].append({
+                        "face_image_id": str(fi_id), "reason": "missing_provenance",
+                    })
+                    continue
                 try:
-                    img = cv2.imread(str(abs_path))
-                    if img is None:
-                        raise ValueError("cv2.imread returned None")
-                    # Legacy gallery rows have no source camera.
-                    best = await asyncio.to_thread(pipeline.select_best_face, [img], None)
-                except Exception as e:
+                    photo = await asyncio.to_thread(abs_path.read_bytes)
+                    best, evidence = await pipeline.select_saved_face(row, photo, for_learning=True)
+                    if await asyncio.to_thread(abs_path.read_bytes) != photo:
+                        raise ValueError("reference changed")
+                except Exception:
                     job["totals"]["embed_failed"] += 1
                     job["errors"].append({
                         "face_image_id": str(fi_id),
-                        "reason": "decode_or_inference_failed",
-                        "detail": str(e)[:200],
+                        "reason": "evidence_or_inference_failed",
                     })
                     continue
 
@@ -269,7 +274,7 @@ async def _run_rebuild(job_id: str) -> None:
                     job["totals"]["no_face"] += 1
                     job["errors"].append({
                         "face_image_id": str(fi_id),
-                        "reason": "no_face_above_quality_floor",
+                        "reason": best.rejection,
                     })
                     continue
 
@@ -284,7 +289,7 @@ async def _run_rebuild(job_id: str) -> None:
                             "source": source,
                         },
                     )
-                    await db.update_face_image_quality(fi_id, best.quality)
+                    await db.record_rebuild(fi_id, best.quality, evidence.subject.model_dump_json())
                     job["totals"]["re_embedded"] += 1
                 except Exception as e:
                     job["totals"]["embed_failed"] += 1

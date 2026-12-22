@@ -536,8 +536,9 @@ use the corresponding service at `FACE_REC_API_BASE`.
 History includes activity with no usable face. Each event adds the capture
 `outcome`, `quality_reason`, `snapshot_available` and `review_eligible`.
 The [face service](services/face-recognition/README.md#detection-outcomes-and-review-eligibility)
-checks the photo and expiry. `unknowns=true` selects only eligible events
-before the page limit. The page's `can_review` reflects the phone grant.
+checks the photo, any recorded digest and expiry. A mixed burst or
+ambiguous match stays in Activity as `uncertain`. The `unknowns=true` filter
+selects only eligible events before the page limit. The page's `can_review` reflects the phone grant.
 Identify and Ignore require that grant, an eligible unmatched event and
 a successfully loaded photo. Older responses without eligibility support
 browsing in Activity only. An unavailable photo returns 410. If the agent
@@ -549,7 +550,7 @@ JPEGs are limited to 8 MiB. The agent checks grants again before returning
 image bytes. A lost response can leave a review applied. Refresh history
 before considering another action. A two-minute claim serializes paired
 attempts for an unknown detection. A 409 means another review, a stale
-event, unavailable evidence or a name conflict. Dashboard edits and
+event, changed or ambiguous evidence or a name conflict. Dashboard edits and
 administrative rescans run separately from phone claims. The face service
 checks the open review again before accepting a label or rejection.
 A [dashboard rescan](services/face-recognition/README.md#managing-the-review-queue)

@@ -1,23 +1,13 @@
-"""Per-event detection pipeline.
+"""Single-subject recognition for HTTP, MQTT and saved evidence.
 
-  burst capture → detect+embed each frame → quality-score each face
-  → apply camera gates and QUALITY_FLOOR → keep top-K by quality across all
-  frames → mean of L2-normalized embeddings (re-normalized) → Qdrant knn
-  → identified vs unknown decision → persist (snapshot + face_detections row)
-  → continuous improvement (opt-in on profiled cameras) when identified.
-
-Decoupled from FastAPI and MQTT so the same `process_event` is used by both
-the manual /api/trigger endpoint (step 4) and the MQTT bridge (step 5).
-
-v1 limitation (carried over from the design doc): if multiple distinct
-people appear in a single event, mean-embedding the top-K faces produces a
-nonsense identity. Disambiguating is explicitly v2 — see
-"Out of scope for v1" in the plan.
+Until tracking is available, a mixed burst can only produce activity.
+Never blend embeddings or use quality to choose between people.
 """
 
 import asyncio
 import logging
 import uuid
+from collections import Counter
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -35,11 +25,13 @@ import numpy as np
 
 import config
 import ha_snapshot
+import matching
+from evidence import Evidence, Subject, encode
 from db import db
 from embedder import embedder
 from face_qdrant import vector_store
 from models import PipelineResult
-from quality import measure_face, score_face
+from quality import measure_face, score_face, source_box
 from quality_gates import QualityLimits, rejection_reason
 
 
@@ -48,12 +40,14 @@ logger = logging.getLogger("face-recognition.pipeline")
 
 SNAPSHOT_DIR = Path(config.SNAPSHOT_DIR)
 AUTO_IMPROVE_DIR = SNAPSHOT_DIR / "auto"
-TOP_K_FACES = 3
+# Allow small detector shifts after JPEG encoding, but require a unique
+# detection covering the saved region. Never search for a better face outside.
+_SAVED_MIN_IOU = .70
 
 # Panoramic-tiling params. Each tile extends 5% past the midpoint, so the
 # seam zone [0.45W, 0.55W] (10% of the frame width) appears in BOTH tiles.
 # Faces straddling the stitch line get caught in at least one tile fully;
-# duplicates in the overlap dedupe by IoU > 0.5 (higher det_score wins).
+# Consistent cross-tile duplicates keep the higher detector score.
 # Tuned for Reolink dual-lens stitched panoramas; tuneable if a future
 # camera has a different geometry.
 _PANO_TILE_OVERLAP = 0.05
@@ -69,21 +63,7 @@ class _Candidate:
     limits: QualityLimits | None
 
 
-def _select_top_k(candidates: list[_Candidate], k: int) -> list[_Candidate]:
-    return sorted(candidates, key=lambda c: c.quality, reverse=True)[:k]
-
-
-def _mean_normalized_embedding(candidates: list[_Candidate]) -> np.ndarray:
-    stacked = np.stack([c.face.normed_embedding for c in candidates], axis=0)
-    mean = np.mean(stacked, axis=0)
-    norm = float(np.linalg.norm(mean))
-    if norm <= 1e-8:
-        # Degenerate (vectors canceled) — fall back to the single best face's embedding.
-        return candidates[0].face.normed_embedding
-    return mean / norm
-
-
-def _save_snapshot(frame: np.ndarray, captured_at: datetime, event_id: uuid.UUID) -> str:
+def _save_snapshot(photo: bytes, captured_at: datetime, event_id: uuid.UUID) -> str:
     """Write the best frame to disk; return path RELATIVE to SNAPSHOT_DIR.
 
     Date components are taken from the UTC representation of `captured_at`
@@ -99,14 +79,18 @@ def _save_snapshot(frame: np.ndarray, captured_at: datetime, event_id: uuid.UUID
     abs_dir = SNAPSHOT_DIR / rel_dir
     abs_dir.mkdir(parents=True, exist_ok=True)
     rel_path = rel_dir / f"{event_id}.jpg"
-    abs_path = SNAPSHOT_DIR / rel_path
-    if not cv2.imwrite(str(abs_path), frame, [cv2.IMWRITE_JPEG_QUALITY, 95]):
-        raise RuntimeError(f"failed to write snapshot to {abs_path}")
+    # A repeated trigger UUID must never overwrite an earlier decision.
+    try:
+        with (SNAPSHOT_DIR / rel_path).open("xb") as target:
+            target.write(photo)
+    except FileExistsError:
+        rel_path = rel_dir / f"{event_id}-{uuid.uuid4()}.jpg"
+        (SNAPSHOT_DIR / rel_path).write_bytes(photo)
     return str(rel_path)
 
 
 def _save_auto_improvement_image(
-    frame: np.ndarray, person_id: uuid.UUID, face_image_id: uuid.UUID
+    photo: bytes, person_id: uuid.UUID, face_image_id: uuid.UUID
 ) -> Path:
     """Save the source frame as an auto-improvement face_image.
 
@@ -118,8 +102,7 @@ def _save_auto_improvement_image(
     person_dir = AUTO_IMPROVE_DIR / str(person_id)
     person_dir.mkdir(parents=True, exist_ok=True)
     abs_path = person_dir / f"{face_image_id}.jpg"
-    if not cv2.imwrite(str(abs_path), frame, [cv2.IMWRITE_JPEG_QUALITY, 95]):
-        raise RuntimeError(f"failed to write auto-improvement image to {abs_path}")
+    abs_path.write_bytes(photo)
     return abs_path.relative_to(SNAPSHOT_DIR)
 
 
@@ -128,7 +111,7 @@ async def contribute_embedding_for_detection(
     person_id: uuid.UUID,
     detection_id: uuid.UUID,
     face,
-    frame: np.ndarray,
+    evidence: Evidence,
     quality: float,
     confidence: float,
     limits: QualityLimits | None,
@@ -177,7 +160,7 @@ async def contribute_embedding_for_detection(
     face_image_id = uuid.uuid4()
     qdrant_point_id = uuid.uuid4()
 
-    rel_path = _save_auto_improvement_image(frame, person_id, face_image_id)
+    rel_path = _save_auto_improvement_image(evidence.photo, person_id, face_image_id)
     abs_path = SNAPSHOT_DIR / rel_path
 
     try:
@@ -204,6 +187,7 @@ async def contribute_embedding_for_detection(
             source="detection_auto",
             quality_score=quality,
             detection_id=detection_id,
+            subject=evidence.subject.model_dump_json(),
         )
     except Exception as e:
         abs_path.unlink(missing_ok=True)
@@ -278,18 +262,22 @@ def _detect_panoramic(frame: np.ndarray) -> list:
     for f in right_faces:
         _translate_face(f, right_x1)
 
-    combined = left_faces + right_faces
-    if len(combined) <= 1:
-        return combined
-
-    # Higher det_score wins on overlap conflicts. Iteration order (sorted
-    # desc) means the first instance kept is always the best.
-    keep: list = []
-    for f in sorted(combined, key=lambda x: float(x.det_score), reverse=True):
-        if any(_iou(f.bbox, k.bbox) > _PANO_DEDUP_IOU for k in keep):
+    # Only a one-to-one cross-tile duplicate may disappear. Same-tile
+    # overlaps, competing partners or conflicting vectors are ambiguous.
+    pairs = [(i, j) for i, left in enumerate(left_faces)
+             for j, right in enumerate(right_faces)
+             if _iou(left.bbox, right.bbox) > _PANO_DEDUP_IOU]
+    left_count = Counter(i for i, _ in pairs)
+    right_count = Counter(j for _, j in pairs)
+    used = set()
+    for i, j in pairs:
+        if left_count[i] != 1 or right_count[j] != 1:
             continue
-        keep.append(f)
-    return keep
+        left, right = left_faces[i], right_faces[j]
+        if matching.consistent(left, right):
+            left_faces[i] = max((left, right), key=lambda f: float(f.det_score))
+            used.add(j)
+    return left_faces + [f for j, f in enumerate(right_faces) if j not in used]
 
 
 FOV_STANDARD = "standard"
@@ -297,20 +285,7 @@ FOV_PANORAMIC = "panoramic_dual_lens"
 
 
 async def resolve_fov_type(camera: Optional[str]) -> str:
-    """Resolve a camera entity_id to its `cameras.fov_type`.
-
-    Every re-embed path (confirm, rescan, enroll-from-camera) has to make the
-    same tile-or-not decision the live pipeline made, and they all only have
-    the camera entity_id to go on.
-
-    Falls back to `'standard'` whenever the camera can't be resolved —
-    unregistered entity, a detection whose camera row was deleted, a NULL
-    camera, or a transient DB failure. That mirrors `process_event`'s own
-    fallback, so a re-embed reproduces the detection mode that produced the
-    row in the first place instead of silently switching strategies. DB
-    errors are swallowed rather than raised: a failed camera lookup must not
-    turn an operator's confirm into a 500.
-    """
+    """Look up FOV for camera enrollment and legacy snapshots only."""
     if not camera:
         return FOV_STANDARD
     try:
@@ -345,6 +320,12 @@ class BestFace:
     faces_detected: int
     faces_kept: int
     limits: QualityLimits | None = None
+    rejection: str | None = None
+    other_views: tuple = ()
+
+    @property
+    def views(self):
+        return (self.face, *self.other_views) if self.face is not None else ()
 
     def can_learn_from_snapshot(self, capture_quality: float | None) -> bool:
         # A JPEG round trip can move the score across a threshold. Require
@@ -367,12 +348,12 @@ class _Burst:
 
 def _detect_and_score_sync(
     frames: list[np.ndarray], fov_type: Optional[str], camera: Optional[str] = None,
-    *, for_learning: bool = False,
+    *, subject: Subject | None = None,
 ) -> _Burst:
     """Measure original pixels after panoramic translation, before ranking.
 
     When the entire burst fails, explain the highest-scoring rejected view.
-    Never stop on the first rejection. Conditions can change within a burst.
+    Continue past quality failures. Subject ambiguity stops the burst.
     """
     profile = config.QUALITY_PROFILES.get(camera)
     candidates = []
@@ -382,6 +363,16 @@ def _detect_and_score_sync(
     for idx, frame in enumerate(frames):
         faces = detect_faces_for_fov(frame, fov_type)
         detected += len(faces)
+        if subject is not None:
+            # Check before discarding low-quality faces. An adjacent
+            # high-quality face cannot stand in for a lost subject.
+            overlaps = [(_iou(source_box(f.bbox, subject.width, subject.height), subject.box), f)
+                        for f in faces]
+            faces = [f for overlap, f in overlaps if overlap > 0]
+            if not any(overlap >= _SAVED_MIN_IOU for overlap, _ in overlaps):
+                return _Burst([], detected, "subject_changed")
+        if len(faces) > 1:
+            return _Burst([], detected, "ambiguous_subject")
         limits = profile.for_frame(frame) if profile and faces else None
         for face in faces:
             if limits is None:
@@ -391,9 +382,9 @@ def _detect_and_score_sync(
                 q = measure_face(frame, face)
                 score = q.score
                 reason = rejection_reason(frame, face, q, limits, config.QUALITY_FLOOR)
-                if not reason and for_learning and not limits.allows_learning(score):
-                    reason = "below_learning_floor"
                 logger.info("camera quality score=%.3f result=%s", score, reason or "accepted")
+            if reason is None and not matching.valid_embedding(face):
+                reason = "invalid_embedding"
             if reason is None:
                 candidates.append(_Candidate(idx, face, score, limits))
             elif score > highest_rejected:
@@ -403,16 +394,55 @@ def _detect_and_score_sync(
 
 def select_best_face(
     frames: list[np.ndarray], fov_type: Optional[str], camera: Optional[str] = None,
-    *, for_learning: bool = False,
+    *, for_learning: bool = False, subject: Subject | None = None,
 ) -> BestFace:
-    """Use the same camera checks for re-detection and camera enrollment."""
-    burst = _detect_and_score_sync(frames, fov_type, camera, for_learning=for_learning)
+    """Check the entire burst for disagreement before ranking usable views."""
+    burst = _detect_and_score_sync(frames, fov_type, camera, subject=subject)
     if not burst.candidates:
-        return BestFace(None, -1.0, -1, burst.detected, 0)
-    best = max(burst.candidates, key=lambda c: c.quality)
+        return BestFace(None, -1., -1, burst.detected, 0, rejection=burst.rejection)
+    ranked = sorted(burst.candidates, key=lambda c: c.quality, reverse=True)
+    # A weaker view can still expose a subject switch, even when the
+    # learning floor excludes that view from the gallery.
+    views = []
+    for candidate in ranked:
+        if not all(matching.consistent(candidate.face, view) for view in views):
+            return BestFace(None, -1., -1, burst.detected, 0, rejection="ambiguous_subject")
+        if not any(np.array_equal(candidate.face.normed_embedding, v.normed_embedding) for v in views):
+            views.append(candidate.face)
+    if for_learning:
+        ranked = [c for c in ranked if c.limits is None or c.limits.allows_learning(c.quality)]
+        if not ranked:
+            return BestFace(None, -1., -1, burst.detected, 0, rejection="below_learning_floor")
+    best = ranked[0]
     return BestFace(
-        best.face, best.quality, best.frame_idx, burst.detected, len(burst.candidates), best.limits,
+        best.face, best.quality, best.frame_idx, burst.detected, len(ranked), best.limits,
+        other_views=tuple(views[1:]) if not for_learning else (),
     )
+
+
+async def select_saved_face(row, photo: bytes, *, for_learning=False) -> tuple[BestFace, Evidence | None]:
+    """Reproduce the saved tiling and locate just the original subject.
+
+    Legacy snapshots lack a region. Accept a single detection only and
+    pin its region if a new reference or rescan proposal is created.
+    """
+    subject = Subject.verify(row, photo)
+    camera = subject.camera if subject else row.get("camera")
+    fov = subject.fov if subject else await resolve_fov_type(camera)
+    frame = await asyncio.to_thread(cv2.imdecode, np.frombuffer(photo, np.uint8), cv2.IMREAD_COLOR)
+    if frame is None:
+        raise ValueError("undecodable photo")
+    if subject and frame.shape[:2] != (subject.height, subject.width):
+        raise ValueError("subject dimensions changed")
+    best = await asyncio.to_thread(
+        select_best_face, [frame], fov, camera, subject=subject, for_learning=for_learning,
+    )
+    if best.face is None:
+        return best, None
+    evidence = Evidence.capture(
+        frame, best.face, camera, fov, subject.frame_index if subject else None, photo=photo,
+    )
+    return best, evidence
 
 
 async def process_event(
@@ -468,12 +498,12 @@ async def process_event(
         await _emit("matching")
         # insightface inference is CPU-blocking from asyncio's perspective;
         # offload so the FastAPI event loop stays responsive.
-        burst = await asyncio.to_thread(_detect_and_score_sync, frames, fov_type, camera)
+        best = await asyncio.to_thread(select_best_face, frames, fov_type, camera)
 
-        if not burst.candidates:
+        if best.face is None:
             logger.info(
-                "event %s: %d frames, no face cleared quality floor",
-                event_id, len(frames),
+                "event %s: %d frames, no usable subject (%s)",
+                event_id, len(frames), best.rejection,
             )
             # Save the middle frame so downstream consumers (autonomy
             # watch_llm + future vision-AI gather) can attach an image to
@@ -481,12 +511,12 @@ async def process_event(
             # The DB row gets person_id=NULL/confidence=NULL/quality=0.0 so
             # the existing /detections endpoint can serve the snapshot.
             mid_frame = frames[len(frames) // 2]
-            no_face_snapshot = _save_snapshot(mid_frame, captured_at, event_id)
+            no_face_snapshot = _save_snapshot(encode(mid_frame), captured_at, event_id)
             no_face_detection = await db.insert_face_detection(
                 event_id=event_id,
                 source_event_id=source_event_id,
-                outcome="no_face",
-                quality_reason=burst.rejection,
+                outcome="uncertain" if best.rejection == "ambiguous_subject" else "no_face",
+                quality_reason=best.rejection,
                 camera=camera,
                 captured_at=captured_at,
                 person_id=None,
@@ -505,49 +535,16 @@ async def process_event(
                 snapshot_path=no_face_snapshot,
             )
 
-        top = _select_top_k(burst.candidates, TOP_K_FACES)
-        best = top[0]
-        best_frame = frames[best.frame_idx]
         best_quality = best.quality
-        mean_emb = _mean_normalized_embedding(top)
+        evidence = Evidence.capture(frames[best.frame_idx], best.face, camera, fov_type, best.frame_idx)
+        match = await asyncio.to_thread(matching.match_views, best.views)
+        confidence = match.score
+        person_id = match.person
+        person_name = await db.get_person_name(person_id) if person_id else None
+        if person_name is None:
+            person_id = None
 
-        # Qdrant cosine score == cosine similarity for unit vectors.
-        # Plan threshold "cosine distance < MATCH_THRESHOLD" is equivalent at the
-        # 0.5 boundary; we treat MATCH_THRESHOLD as a similarity floor to keep
-        # the comparison direction obvious.
-        hits = vector_store.query(mean_emb, limit=3)
-        person_id: Optional[uuid.UUID] = None
-        person_name: Optional[str] = None
-        confidence: Optional[float] = None
-
-        if hits:
-            top_hit = hits[0]
-            confidence = float(top_hit.score)
-            if confidence > config.MATCH_THRESHOLD:
-                payload = top_hit.payload or {}
-                raw_pid = payload.get("person_id")
-                if raw_pid:
-                    try:
-                        person_id = uuid.UUID(raw_pid)
-                    except (ValueError, TypeError, AttributeError):
-                        logger.warning(
-                            "Qdrant payload has invalid person_id=%r on point %s",
-                            raw_pid, top_hit.id,
-                        )
-                        person_id = None
-                if person_id is not None:
-                    person_name = await db.get_person_name(person_id)
-                    if person_name is None:
-                        # Qdrant has the point but Postgres lost the person —
-                        # treat as unknown rather than returning a stale id.
-                        logger.warning(
-                            "Qdrant point %s references unknown person_id %s; "
-                            "treating event as unknown",
-                            top_hit.id, person_id,
-                        )
-                        person_id = None
-
-        snapshot_rel_path = _save_snapshot(best_frame, captured_at, event_id)
+        snapshot_rel_path = _save_snapshot(evidence.photo, captured_at, event_id)
 
         # genderage submodel ships in buffalo_l and runs on every face by
         # default — these come back as estimates, not ground truth, and exist
@@ -560,16 +557,13 @@ async def process_event(
             best_age = int(best_age)
 
         outcome = "identified" if person_id is not None else "unknown"
-        # Keep the legacy result on HTTP and MQTT. A strong hit without a
-        # resolvable profile is unsafe to treat as a new face for review.
-        unresolved = (
-            person_id is None and confidence is not None
-            and confidence > config.MATCH_THRESHOLD
-        )
-        # An otherwise usable match query may still lack a clear review photo.
-        # The shared SQL eligibility predicate only accepts passed_quality_floor.
-        reason = "passed_quality_floor"
-        if person_id is None and best.limits and not best.limits.allows_review(best_quality):
+        # An ambiguous search is activity only. Use the existing no_face
+        # topic for scene consumers without announcing a new stranger.
+        unresolved = match.reason is not None or (match.person is not None and person_id is None)
+        reason = match.reason or "passed_quality_floor"
+        if match.reason:
+            outcome = "no_face"
+        elif person_id is None and best.limits and not best.limits.allows_review(best_quality):
             reason = "below_review_floor"
         detection = await db.insert_face_detection(
             event_id=event_id,
@@ -582,6 +576,7 @@ async def process_event(
             confidence=confidence,
             quality_score=best_quality,
             snapshot_path=snapshot_rel_path,
+            subject=evidence.subject.model_dump_json(),
             age=best_age,
             sex=best_sex,
         )
@@ -593,7 +588,7 @@ async def process_event(
                 person_id=person_id,
                 detection_id=detection_id,
                 face=best.face,
-                frame=best_frame,
+                evidence=evidence,
                 quality=best_quality,
                 limits=best.limits,
                 confidence=confidence,
@@ -603,7 +598,7 @@ async def process_event(
             "event %s on %s: outcome=%s person=%s conf=%s quality=%.2f frames=%d kept=%d contributed=%s",
             event_id, camera, outcome, person_name,
             f"{confidence:.3f}" if confidence is not None else None,
-            best_quality, len(frames), len(top), embedding_contributed,
+            best_quality, len(frames), len(best.views), embedding_contributed,
         )
 
         return PipelineResult(
@@ -618,7 +613,7 @@ async def process_event(
             quality_score=best_quality,
             snapshot_path=snapshot_rel_path,
             frames_processed=len(frames),
-            faces_kept=len(top),
+            faces_kept=len(best.views),
             embedding_contributed=embedding_contributed,
         )
     finally:

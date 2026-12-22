@@ -13,8 +13,9 @@ CAM-01a through CAM-01c separate activity from review in the server APIs,
 visitor tools, dashboard and phone. CAM-02a and CAM-02b add quality
 measurements, offline replay and opt-in checks by camera and lighting.
 CAM-03a adds complete, resumable rescans with a dashboard preview.
+CAM-03b binds recognition to one subject and preserves the face region.
 Verified locally, awaiting rollout. Next in the [camera queue](#camera-work),
-CAM-03b separates subjects during matching.
+CAM-03c separates corrections from adding references.
 HC-01 through HC-38 remain complete and deployed.
 For each `next` or `fresh next`, follow [Next steps](#next-steps)
 and the [handoff instructions](#working-across-checkouts).
@@ -948,9 +949,18 @@ household media, real notifications and deployment remain separate.
     tests and 134 coverage references passed. Companion docs only (`10ca758`).
     CAM-03b should use the same subject selection in `rescan.match` and
     live capture. No deployment, installation, hardware or real alerts.
-- [ ] **CAM-03b — Match one subject at a time.**
+- [x] **CAM-03b — Match one subject at a time.**
   Server. Prevent mixed embeddings, retain exact crop provenance, compare
   distinct identities and test ambiguity, seam duplicates and gallery rebuild.
+  - Server, 2026-12-22. [Single-subject matching](services/face-recognition/README.md#matching-one-subject)
+    checks distinct people and agreement across views. Mixed bursts stay
+    in Activity. [Saved evidence](services/face-recognition/README.md#saved-subject-and-gallery-rebuild)
+    binds the box, camera, tiling and JPEG digest. All 181 isolated face
+    tests and 134 coverage references passed, including seam duplicates,
+    a runner-up behind 18 references, stale photos and panoramic rebuild.
+    CAM-03c can use the private subject record and gallery detection link.
+    Calibrate separation and inspect skipped legacy references before
+    rollout. No deployment, installation, hardware or real notifications.
 - [ ] **CAM-03c — Separate correction from adding a reference.**
   Server. Version review actions, serialize dashboard, phone and job
   writes, verify receipts and handle undo, stale photos and partial failures.

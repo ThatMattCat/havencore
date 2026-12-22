@@ -4,19 +4,16 @@ import asyncio
 import hashlib
 import json
 import logging
-import math
 import time
 from dataclasses import dataclass
 from uuid import UUID, uuid4
 
-import cv2
-import numpy as np
-
 import config
+import matching
 import pipeline
 import snapshots
 from db import db
-from face_qdrant import vector_store
+from evidence import Evidence
 
 
 logger = logging.getLogger("face-recognition.rescan")
@@ -81,7 +78,7 @@ async def prepare(*, dry_run=False, preview=None):
 async def page(job):
     # Preserve positions for deleted, changed or newly ineligible rows.
     return await db.pool.fetch("""
-        SELECT i.*, d.id, d.camera, d.snapshot_path, d.captured_at, d.person_id, d.quality_score
+        SELECT i.*, d.id, d.camera, d.snapshot_path, d.captured_at, d.person_id, d.quality_score, d.subject
         FROM face_rescan_items i LEFT JOIN face_detections d
           ON d.id = i.detection_id AND d.xmin::text = i.detection_version AND d.review_eligible
         WHERE i.position > $1 AND i.position <= $2
@@ -95,68 +92,45 @@ class Result:
     person: UUID | None = None
     digest: bytes | None = None
     best: pipeline.BestFace | None = None
-    frame: np.ndarray | None = None
+    evidence: Evidence | None = None
     confidence: float = 0.
-
-
-def _read_photo(row):
-    if not snapshots.available(row):
-        return None
-    try:
-        return snapshots.resolve(row["snapshot_path"]).read_bytes()
-    except OSError:
-        return None
 
 
 async def match(row) -> Result:
     if row["id"] is None:
         return Result("conflicts")
     try:
-        photo = await asyncio.to_thread(_read_photo, row)
+        photo = await asyncio.to_thread(snapshots.read, row)
         if not photo:
             return Result("skipped_missing_snapshot")
-        frame = await asyncio.to_thread(cv2.imdecode, np.frombuffer(photo, np.uint8), cv2.IMREAD_COLOR)
-        if frame is None:
-            return Result("decode_or_inference_failed")
-        camera = row["camera"]
-        fov = await pipeline.resolve_fov_type(camera)
-        best = await asyncio.to_thread(pipeline.select_best_face, [frame], fov, camera)
+        best, evidence = await pipeline.select_saved_face(row, photo)
     except Exception:
         return Result("decode_or_inference_failed")
     if best.face is None:
         return Result("no_match")
     try:
-        hits = await asyncio.to_thread(vector_store.query, best.face.normed_embedding, 3)
+        result = await asyncio.to_thread(matching.match_views, best.views)
     except Exception:
         return Result("qdrant_query_failed")
-    if not hits:
+    if result.reason and result.reason != "ambiguous_identity":
+        return Result(result.reason)
+    if result.person is None:
         return Result("no_match")
-    try:
-        score = float(hits[0].score)
-    except (AttributeError, TypeError, ValueError):
-        return Result("invalid_score")
-    if not math.isfinite(score) or not -1 <= score <= 1:
-        return Result("invalid_score")
-    if score <= config.MATCH_THRESHOLD:
-        return Result("no_match")
-    try:
-        person = UUID(str((hits[0].payload or {}).get("person_id")))
-    except (AttributeError, ValueError):
-        return Result("invalid_person_id_in_payload")
-    # Bind a proposal to the exact bytes and person without retaining a
-    # second identity link after a profile is erased.
+    # Bind even a legacy preview to the exact re-detected box, FOV and
+    # photo digest. Never apply a pre-upgrade proposal to a different face.
+    person = result.person
     digest = hashlib.sha256(person.bytes)
-    digest.update(photo)
+    digest.update(evidence.subject.model_dump_json().encode())
     proposal = digest.digest()
     if row["proposal_digest"] is not None and proposal != row["proposal_digest"]:
         return Result("conflicts")
     # Retention or replacement can race slow inference even at the same path.
-    current = await asyncio.to_thread(_read_photo, row)
+    current = await asyncio.to_thread(snapshots.read, row)
     if not current:
         return Result("skipped_missing_snapshot")
     if current != photo:
         return Result("conflicts")
-    return Result("matched", person, proposal, best, frame, score)
+    return Result("matched", person, proposal, best, evidence, result.score)
 
 
 async def _claim(conn, row, result, dry_run):
@@ -176,6 +150,7 @@ async def _claim(conn, row, result, dry_run):
     return await db.confirm_detection(
         detection_id=row["id"], person_id=result.person, embedding_contributed=False,
         snapshot_path=row["snapshot_path"], expected_version=row["detection_version"], conn=conn,
+        subject=result.evidence.subject.model_dump_json(),
     )
 
 
@@ -215,7 +190,7 @@ async def checkpoint(job, row, result):
         try:
             if await pipeline.contribute_embedding_for_detection(
                 person_id=result.person, detection_id=row["id"], face=result.best.face,
-                frame=result.frame, limits=result.best.limits, quality=result.best.quality,
+                evidence=result.evidence, limits=result.best.limits, quality=result.best.quality,
                 confidence=result.confidence,
             ):
                 totals["contributed"] += 1

@@ -20,6 +20,7 @@ from qdrant_client.models import (
     MatchValue,
     PointIdsList,
     PointStruct,
+    SearchParams,
     VectorParams,
 )
 
@@ -83,6 +84,7 @@ class FaceVectorStore:
         response = self.client.query_points(
             collection_name=self.collection_name,
             query=list(vector),
+            search_params=SearchParams(exact=True),
             limit=limit,
             with_payload=True,
         )

@@ -6,14 +6,16 @@ The dashboard and any other consumer references face_image rows by id, so
 the URL doesn't need to know which person they belong to.
 """
 
+import asyncio
 import logging
 import uuid
 
 from fastapi import APIRouter, HTTPException, Path as PathParam
-from fastapi.responses import FileResponse
+from fastapi.responses import Response
 
 from api.people import _resolve_face_image_path
 from db import db
+from evidence import Subject
 
 
 logger = logging.getLogger("face-recognition.api.face_images")
@@ -35,7 +37,10 @@ async def stream_face_image_bytes(
     if img is None:
         raise HTTPException(status_code=404, detail="face image not found")
     abs_path = _resolve_face_image_path(img["path"])
-    if not abs_path.exists():
-        logger.warning("face_image %s row exists but file missing: %s", face_image_id, abs_path)
-        raise HTTPException(status_code=410, detail="face image file missing on disk")
-    return FileResponse(abs_path, media_type="image/jpeg")
+    try:
+        photo = await asyncio.to_thread(abs_path.read_bytes)
+        Subject.verify(img, photo)
+    except (OSError, ValueError):
+        logger.warning("face_image %s is unavailable", face_image_id)
+        raise HTTPException(status_code=410, detail="face image unavailable")
+    return Response(photo, media_type="image/jpeg")

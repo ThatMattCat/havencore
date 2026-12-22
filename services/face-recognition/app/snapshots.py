@@ -7,6 +7,7 @@ from pathlib import Path
 import cv2
 
 import config
+from evidence import Subject
 
 
 def resolve(snapshot_path: str) -> Path:
@@ -14,28 +15,31 @@ def resolve(snapshot_path: str) -> Path:
     return Path(config.SNAPSHOT_DIR) / snapshot_path
 
 
-def available(row) -> bool:
+def read(row) -> bytes | None:
     days = (config.RETENTION_KNOWN_DAYS if row["person_id"] is not None
             else config.RETENTION_UNKNOWN_DAYS)
     if row["captured_at"] is None or (
         days > 0 and row["captured_at"] < datetime.now(timezone.utc) - timedelta(days=days)
     ):
-        return False
-    # Check the JPEG header and end marker without decoding entire panoramas
-    # for a history page. Confirmation still needs a successful full decode.
+        return None
     try:
         path = resolve(row["snapshot_path"])
         if not path.is_file():
-            return False
-        with path.open("rb") as photo:
-            if photo.read(2) != b"\xff\xd8":
-                return False
-            photo.seek(-2, 2)
-            if photo.read() != b"\xff\xd9":
-                return False
-        return cv2.imcount(str(path)) == 1
-    except (OSError, cv2.error):
-        return False
+            return None
+        photo = path.read_bytes()
+        if not (photo.startswith(b"\xff\xd8") and photo.endswith(b"\xff\xd9")):
+            return None
+        # New photos have a digest of a JPEG we encoded. For old files
+        # check the header as before, without decoding the panorama.
+        if Subject.verify(row, photo) is None and cv2.imcount(str(path)) != 1:
+            return None
+        return photo
+    except (OSError, ValueError, cv2.error):
+        return None
+
+
+def available(row) -> bool:
+    return read(row) is not None
 
 
 async def with_availability(rows) -> list[dict]:

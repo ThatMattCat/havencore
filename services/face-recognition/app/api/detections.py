@@ -12,9 +12,8 @@ import uuid
 from datetime import datetime, timezone
 from typing import Optional
 
-import cv2
 from fastapi import APIRouter, Body, HTTPException, Path as PathParam, Query
-from fastapi.responses import FileResponse
+from fastapi.responses import Response
 
 import pipeline
 import snapshots
@@ -107,7 +106,14 @@ async def _with_photo(detection_id: uuid.UUID, *, review: bool) -> dict:
 @router.get("/detections/{detection_id}/snapshot")
 async def stream_detection_snapshot(detection_id: uuid.UUID = PathParam(...)):
     detection = await _with_photo(detection_id, review=False)
-    return FileResponse(snapshots.resolve(detection["snapshot_path"]), media_type="image/jpeg")
+    return Response(await _read_photo(detection), media_type="image/jpeg")
+
+
+async def _read_photo(detection):
+    photo = await asyncio.to_thread(snapshots.read, detection)
+    if photo is None:
+        raise HTTPException(status_code=410, detail="snapshot unavailable")
+    return photo
 
 
 @router.post(
@@ -127,26 +133,19 @@ async def confirm_detection(
 
     detection = await _with_photo(detection_id, review=True)
     path = detection["snapshot_path"]
-    img = await asyncio.to_thread(cv2.imread, str(snapshots.resolve(path)))
-    if img is None:
-        raise HTTPException(
-            status_code=422, detail="snapshot could not be decoded for re-embedding",
-        )
-
-    # FOV-aware re-detection. The saved snapshot is the full frame, so a
-    # panoramic camera's snapshot has to be tiled here exactly as the live
-    # pipeline tiled it — a single full-frame pass downscales a 7680x2160
-    # panorama ~6x at DET_SIZE and loses the face entirely (issue #55).
-    fov_type = await pipeline.resolve_fov_type(detection.get("camera"))
-    best = await asyncio.to_thread(
-        pipeline.select_best_face, [img], fov_type, detection.get("camera"),
-    )
+    photo = await _read_photo(detection)
+    try:
+        best, evidence = await pipeline.select_saved_face(detection, photo)
+    except ValueError:
+        raise HTTPException(status_code=422, detail="snapshot could not be verified")
+    if best.rejection in {"subject_changed", "ambiguous_subject", "not_detected"}:
+        raise HTTPException(status_code=409, detail="cannot verify a single subject")
     contribute = best.can_learn_from_snapshot(detection.get("quality_score"))
 
     # Inference can take long enough for the photo or review to disappear.
     # Claim before enrollment. Roll back any new profile on a stale claim.
-    if not await asyncio.to_thread(snapshots.available, detection):
-        raise HTTPException(status_code=410, detail="snapshot unavailable")
+    if await _read_photo(detection) != photo:
+        raise HTTPException(status_code=409, detail="snapshot changed")
     async with db.pool.acquire() as conn, conn.transaction():
         person = await db.review_person(conn, payload.person_id, payload.name)
         if person is None:
@@ -154,13 +153,16 @@ async def confirm_detection(
         updated = await db.confirm_detection(
             detection_id=detection_id, person_id=person["id"],
             embedding_contributed=contribute, snapshot_path=path, conn=conn,
+            expected_version=detection.get("detection_version"),
+            subject=evidence.subject.model_dump_json() if evidence else None,
         )
         if updated is None:
             raise HTTPException(status_code=409, detail="detection is no longer reviewable")
         if contribute:
             await _persist_enrollment(
                 person_id=person["id"],
-                frame=img,
+                detection_id=detection_id,
+                evidence=evidence,
                 embedding=best.face.normed_embedding,
                 quality_score=best.quality,
                 is_primary=False,

@@ -121,6 +121,13 @@ ALTER TABLE face_detections ADD COLUMN IF NOT EXISTS review_eligible BOOLEAN
     AND (confidence IS NULL OR confidence BETWEEN -1 AND 1)
     AND btrim(snapshot_path) <> ''
   ) STORED NOT NULL;
+-- NULL for legacy rows and activity with no single subject. Never infer a
+-- crop from mutable camera settings during migration.
+ALTER TABLE face_detections ADD COLUMN IF NOT EXISTS subject JSONB;
+ALTER TABLE face_images ADD COLUMN IF NOT EXISTS subject JSONB;
+ALTER TABLE face_images ADD COLUMN IF NOT EXISTS detection_id UUID
+  REFERENCES face_detections(id) ON DELETE SET NULL;
+CREATE INDEX IF NOT EXISTS idx_face_images_detection ON face_images(detection_id);
 CREATE INDEX IF NOT EXISTS idx_face_detections_captured ON face_detections(captured_at DESC);
 CREATE INDEX IF NOT EXISTS idx_face_detections_unknown
   ON face_detections(review_state) WHERE person_id IS NULL;
@@ -183,7 +190,8 @@ _DETECTION_SELECT = """
            d.person_id, p.name AS person_name,
            d.confidence, d.quality_score, d.snapshot_path,
            d.review_state, d.embedding_contributed,
-           d.age, d.sex, d.outcome, d.quality_reason, d.review_eligible
+           d.age, d.sex, d.outcome, d.quality_reason, d.review_eligible, d.subject,
+           d.xmin::text AS detection_version
     FROM face_detections d
     LEFT JOIN people p ON d.person_id = p.id
 """
@@ -387,6 +395,8 @@ class Database:
         source: str,
         quality_score: Optional[float],
         is_primary: bool,
+        subject: str,
+        detection_id: Optional[UUID] = None,
         conn: Optional[asyncpg.Connection] = None,
     ) -> dict[str, Any]:
         """Insert one face_images row, optionally swapping primary in the same tx."""
@@ -402,12 +412,12 @@ class Database:
                     """
                     INSERT INTO face_images
                         (id, person_id, path, qdrant_point_id, source,
-                         quality_score, is_primary)
-                    VALUES ($1, $2, $3, $4, $5, $6, $7)
+                         quality_score, is_primary, subject, detection_id)
+                    VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
                     RETURNING id, path, is_primary, source, quality_score, created_at
                     """,
                     face_image_id, person_id, path, qdrant_point_id, source,
-                    quality_score, is_primary,
+                    quality_score, is_primary, subject, detection_id,
                 )
         return dict(row)
 
@@ -469,7 +479,7 @@ class Database:
             row = await conn.fetchrow(
                 """
                 SELECT id, person_id, path, qdrant_point_id, is_primary,
-                       source, quality_score, created_at
+                       source, quality_score, created_at, subject
                 FROM face_images
                 WHERE id = $1
                 """,
@@ -579,6 +589,7 @@ class Database:
         outcome: str,
         quality_reason: str,
         source_event_id: Optional[str],
+        subject: Optional[str] = None,
     ) -> dict[str, Any]:
         assert self.pool is not None
         async with self.pool.acquire() as conn:
@@ -587,8 +598,8 @@ class Database:
                 INSERT INTO face_detections
                     (event_id, camera, captured_at, person_id, confidence,
                      quality_score, snapshot_path, age, sex,
-                     outcome, quality_reason, source_event_id)
-                VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+                     outcome, quality_reason, source_event_id, subject)
+                VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
                 RETURNING id, event_id, camera, captured_at, person_id,
                           confidence, quality_score, snapshot_path,
                           review_state, embedding_contributed, age, sex,
@@ -596,7 +607,7 @@ class Database:
                 """,
                 event_id, camera, captured_at, person_id, confidence,
                 quality_score, snapshot_path, age, sex,
-                outcome, quality_reason, source_event_id,
+                outcome, quality_reason, source_event_id, subject,
             )
         return dict(row)
 
@@ -657,7 +668,7 @@ class Database:
         """Available IDs and their review flags for the paired SQL reader."""
         assert self.pool is not None
         rows = await self.pool.fetch(
-            """SELECT id, captured_at, person_id, snapshot_path, review_eligible
+            """SELECT id, captured_at, person_id, snapshot_path, review_eligible, subject, camera
                FROM face_detections WHERE id = ANY($1::uuid[])""", ids,
         )
         return {row["id"]: row["review_eligible"]
@@ -684,20 +695,22 @@ class Database:
         snapshot_path: str,
         conn: Optional[asyncpg.Connection] = None,
         expected_version: Optional[str] = None,
+        subject: Optional[str] = None,
     ) -> Optional[dict[str, Any]]:
         """Claim the still-open row before adding any gallery reference."""
         assert self.pool is not None
         row = await (conn or self.pool).fetchrow(
             """
             UPDATE face_detections
-            SET person_id = $2, review_state = 'confirmed', embedding_contributed = $3
+            SET person_id = $2, review_state = 'confirmed', embedding_contributed = $3,
+                subject = COALESCE(subject, $7::jsonb)
             WHERE id = $1 AND review_eligible AND snapshot_path = $4
               AND ($6::text IS NULL OR xmin::text = $6)
               AND ($5::int <= 0 OR captured_at >= statement_timestamp() - make_interval(days => $5))
             RETURNING id
             """,
             detection_id, person_id, embedding_contributed, snapshot_path,
-            config.RETENTION_UNKNOWN_DAYS, expected_version,
+            config.RETENTION_UNKNOWN_DAYS, expected_version, subject,
         )
         return dict(row) if row else None
 
@@ -712,21 +725,22 @@ class Database:
             rows = await conn.fetch(
                 """
                 SELECT id, person_id, path, qdrant_point_id, source,
-                       quality_score, is_primary
+                       quality_score, is_primary, subject
                 FROM face_images
                 ORDER BY created_at ASC
                 """
             )
         return [dict(r) for r in rows]
 
-    async def update_face_image_quality(
-        self, face_image_id: UUID, quality_score: float,
+    async def record_rebuild(
+        self, face_image_id: UUID, quality_score: float, subject: str,
     ) -> None:
         assert self.pool is not None
         async with self.pool.acquire() as conn:
             await conn.execute(
-                "UPDATE face_images SET quality_score = $2 WHERE id = $1",
-                face_image_id, quality_score,
+                """UPDATE face_images SET quality_score = $2,
+                       subject = COALESCE(subject, $3::jsonb) WHERE id = $1""",
+                face_image_id, quality_score, subject,
             )
 
     async def list_aged_detections(
@@ -897,6 +911,7 @@ class Database:
         source: str,
         quality_score: float,
         detection_id: UUID,
+        subject: str,
     ) -> dict[str, Any]:
         """Insert auto-improvement face_images row + flag the detection.
 
@@ -907,16 +922,9 @@ class Database:
         assert self.pool is not None
         async with self.pool.acquire() as conn:
             async with conn.transaction():
-                row = await conn.fetchrow(
-                    """
-                    INSERT INTO face_images
-                        (id, person_id, path, qdrant_point_id, source,
-                         quality_score, is_primary)
-                    VALUES ($1, $2, $3, $4, $5, $6, false)
-                    RETURNING id, path, is_primary, source, quality_score, created_at
-                    """,
-                    face_image_id, person_id, path, qdrant_point_id,
-                    source, quality_score,
+                row = await self.insert_face_image(
+                    face_image_id, person_id, path, qdrant_point_id, source, quality_score,
+                    is_primary=False, subject=subject, detection_id=detection_id, conn=conn,
                 )
                 await conn.execute(
                     "UPDATE face_detections SET embedding_contributed = true WHERE id = $1",

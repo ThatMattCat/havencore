@@ -131,6 +131,14 @@ def _landmarks(
     return count, valid, distance, symmetry
 
 
+def source_box(bbox, width: int, height: int, reasons: list[str] | None = None):
+    """Use the same half-open pixel bounds for scoring, storage and re-detection."""
+    x1, y1, x2, y2 = (int(round(v)) for v in bbox[:4])
+    if reasons is not None and (x1 < 0 or y1 < 0 or x2 > width or y2 > height):
+        reasons.append("clipped_crop")
+    return max(0, x1), max(0, y1), min(width, x2), min(height, y2)
+
+
 def measure_face(frame: np.ndarray, face) -> FaceQuality:
     """Measure one detection in the original BGR frame, after tile translation.
 
@@ -161,10 +169,7 @@ def measure_face(frame: np.ndarray, face) -> FaceQuality:
         return FaceQuality(
             w, h, detector_confidence=confidence, reasons=(*reasons, "invalid_bbox"),
         )
-    x1, y1, x2, y2 = (int(round(v)) for v in bbox[:4])
-    if x1 < 0 or y1 < 0 or x2 > w or y2 > h:
-        reasons.append("clipped_crop")
-    x1, y1, x2, y2 = max(0, x1), max(0, y1), min(w, x2), min(h, y2)
+    x1, y1, x2, y2 = source_box(bbox, w, h, reasons)
     if x2 <= x1 or y2 <= y1:
         return FaceQuality(
             w, h, detector_confidence=confidence, reasons=(*reasons, "empty_crop"),

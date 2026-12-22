@@ -384,7 +384,7 @@ def test_enroll_from_camera_tiles_panoramic_burst(monkeypatch, tmp_path):
     assert result.quality_score == pytest.approx(0.8)
     # Enrolled from frame index 1 — the frame the face was actually found in.
     assert len(enrolled) == 1
-    assert enrolled[0]["frame"] is frames[1]
+    assert enrolled[0]["evidence"].subject.frame_index == 1
 
 
 def test_enroll_from_camera_standard_stays_single_pass(monkeypatch, tmp_path):

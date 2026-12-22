@@ -60,6 +60,7 @@ def _make_face(bbox, kps=None, det_score=0.9):
         bbox=np.array(bbox, dtype=np.float32),
         kps=None if kps is None else np.array(kps, dtype=np.float32),
         det_score=float(det_score),
+        normed_embedding=np.array([1., 0.]),
     )
 
 

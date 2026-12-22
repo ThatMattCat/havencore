@@ -48,6 +48,9 @@ GPU_DEVICE_LABEL = os.getenv("FACE_REC_GPU_DEVICE", "3")  # informational only; 
 
 # --- Pipeline thresholds (used in step 4+, defined here so they're discoverable) ---
 MATCH_THRESHOLD = _float(os.getenv("FACE_REC_MATCH_THRESHOLD"), 0.50)
+MATCH_MARGIN = float(os.getenv("FACE_REC_MATCH_MARGIN", "0.05"))
+if not 0 < MATCH_MARGIN <= 2:
+    raise ValueError("FACE_REC_MATCH_MARGIN must be in (0, 2]")
 IMPROVEMENT_THRESHOLD = _float(os.getenv("FACE_REC_IMPROVEMENT_THRESHOLD"), 0.65)
 QUALITY_FLOOR = _float(os.getenv("FACE_REC_QUALITY_FLOOR"), 0.40)
 IMPROVEMENT_QUALITY_FLOOR = _float(os.getenv("FACE_REC_IMPROVEMENT_QUALITY_FLOOR"), 0.65)

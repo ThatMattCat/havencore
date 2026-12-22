@@ -44,7 +44,8 @@ async def _legacy_schema(pool, has_estimates):
     await pool.execute("""
         ALTER TABLE face_detections DROP COLUMN review_eligible,
             DROP COLUMN outcome, DROP COLUMN quality_reason,
-            DROP COLUMN source_event_id
+            DROP COLUMN source_event_id, DROP COLUMN subject;
+        ALTER TABLE face_images DROP COLUMN subject, DROP COLUMN detection_id
     """)
     if not has_estimates:
         await pool.execute("ALTER TABLE face_detections DROP COLUMN age, DROP COLUMN sex")
@@ -56,6 +57,10 @@ async def test_upgrade_preserves_history_and_cleanup_scopes(pool, has_estimates,
     fresh = await _legacy_schema(pool, has_estimates)
     known = (await db.create_person("Example", "guest", None))["id"]
     removed = (await db.create_person("Removed", "guest", None))["id"]
+    legacy_image = await pool.fetchrow("""
+        INSERT INTO face_images (person_id, path, qdrant_point_id, source)
+        VALUES ($1, 'reference.jpg', gen_random_uuid(), 'agent_enroll') RETURNING *
+    """, known)
     # camera, quality, similarity, person, state, contribution, expected outcome
     cases = [
         ("none", 0, None, None, "auto", False, "no_face"),
@@ -104,6 +109,8 @@ async def test_upgrade_preserves_history_and_cleanup_scopes(pool, has_estimates,
     }
     await db.migrate()
     assert await pool.fetch("SELECT * FROM face_detections ORDER BY camera") == rows
+    image = await pool.fetchrow("SELECT * FROM face_images")
+    assert dict(image) == dict(legacy_image, subject=None, detection_id=None)
 
     # Replay upgraded records with a photo for each nonblank path. Only the
     # two legacy empty-gallery cases can be reviewed, and only before expiry.
@@ -211,7 +218,7 @@ async def test_trigger_storage_and_wire_contract(
     monkeypatch.setattr(config, "IMPROVEMENT_THRESHOLD", .9)
     image = np.zeros((48, 48, 3), dtype=np.uint8)
     monkeypatch.setattr(pipeline.ha_snapshot, "capture_burst", AsyncMock(return_value=[image]))
-    face = SimpleNamespace(normed_embedding=np.array([1., 0.]))
+    face = SimpleNamespace(bbox=[4, 4, 44, 44], normed_embedding=np.array([1., 0.]))
     monkeypatch.setattr(pipeline.embedder, "detect_and_embed", lambda f: [] if quality is None else [face])
     monkeypatch.setattr(pipeline, "score_face", lambda f, candidate: quality)
     person_id = (await db.create_person("Synthetic", "guest", None))["id"]
@@ -250,7 +257,7 @@ async def test_trigger_storage_and_wire_contract(
     # History exposes the decision but not the original trigger ID.
     event, = await detections.list_detections(None, None, None, None, False, 20)
     assert isinstance(event, DetectionOut) and event.id == row["id"]
-    assert "source_event_id" not in event.model_dump()
+    assert {"source_event_id", "subject", "detection_version"}.isdisjoint(event.model_dump())
     assert (event.outcome, event.quality_reason, event.review_eligible) == (outcome, reason, eligible)
     assert event.snapshot_available
 

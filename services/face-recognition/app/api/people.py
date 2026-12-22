@@ -22,7 +22,7 @@ import config
 import ha_snapshot
 import pipeline
 from db import db
-from embedder import embedder
+from evidence import Evidence
 from face_qdrant import vector_store
 from models import (
     CameraEnrollmentResult,
@@ -49,11 +49,12 @@ ENROLLMENT_DIR = Path(config.SNAPSHOT_DIR) / "enrollments"
 async def _persist_enrollment(
     *,
     person_id: uuid.UUID,
-    frame: np.ndarray,
+    evidence: Evidence,
     embedding: np.ndarray,
     quality_score: float,
     is_primary: bool,
     source: str,
+    detection_id: uuid.UUID | None = None,
     conn: Optional[asyncpg.Connection] = None,
 ) -> dict:
     """Shared write path for both upload and camera enrollment.
@@ -67,8 +68,7 @@ async def _persist_enrollment(
     person_dir = ENROLLMENT_DIR / str(person_id)
     person_dir.mkdir(parents=True, exist_ok=True)
     img_path = person_dir / f"{face_image_id}.jpg"
-    if not cv2.imwrite(str(img_path), frame, [cv2.IMWRITE_JPEG_QUALITY, 95]):
-        raise HTTPException(status_code=500, detail="failed to write enrollment image to disk")
+    img_path.write_bytes(evidence.photo)
 
     # Store relative-under-SNAPSHOT_DIR so the row survives container/mount
     # moves. _resolve_face_image_path tolerates both forms during the
@@ -99,6 +99,8 @@ async def _persist_enrollment(
             source=source,
             quality_score=quality_score,
             is_primary=is_primary,
+            subject=evidence.subject.model_dump_json(),
+            detection_id=detection_id,
             conn=conn,
         )
     except Exception as e:
@@ -181,21 +183,17 @@ async def enroll_image(
     if img is None:
         raise HTTPException(status_code=400, detail="could not decode image")
 
-    faces = embedder.detect_and_embed(img)
-    if not faces:
-        raise HTTPException(status_code=422, detail="no face detected in image")
-
-    # Single uploaded image: detector confidence is the best signal we have.
-    # Multi-frame burst enrollment uses the real quality.score_face() instead.
-    faces_sorted = sorted(faces, key=lambda f: float(f.det_score), reverse=True)
-    best = faces_sorted[0]
-    quality_score = float(best.det_score)
+    best = await asyncio.to_thread(
+        pipeline.select_best_face, [img], pipeline.FOV_STANDARD, for_learning=True,
+    )
+    if best.face is None:
+        raise HTTPException(status_code=422, detail="provide a clear image of just one face")
 
     persisted = await _persist_enrollment(
         person_id=person_id,
-        frame=img,
-        embedding=best.normed_embedding,
-        quality_score=quality_score,
+        evidence=Evidence.capture(img, best.face, None, pipeline.FOV_STANDARD, 0),
+        embedding=best.face.normed_embedding,
+        quality_score=best.quality,
         is_primary=is_primary,
         source=source,
     )
@@ -203,8 +201,8 @@ async def enroll_image(
     return EnrollmentResult(
         id=persisted["row"]["id"],
         qdrant_point_id=persisted["qdrant_point_id"],
-        quality_score=quality_score,
-        faces_detected=len(faces),
+        quality_score=best.quality,
+        faces_detected=best.faces_detected,
     )
 
 
@@ -253,12 +251,14 @@ async def enroll_from_camera(
     if best.face is None:
         raise HTTPException(
             status_code=422,
-            detail=f"no face met enrollment quality requirements across {len(frames)} frames",
+            detail="camera enrollment requires one clear, consistent subject",
         )
 
     persisted = await _persist_enrollment(
         person_id=person_id,
-        frame=frames[best.frame_idx],
+        evidence=Evidence.capture(
+            frames[best.frame_idx], best.face, payload.camera, fov_type, best.frame_idx,
+        ),
         embedding=best.face.normed_embedding,
         quality_score=best.quality,
         is_primary=payload.is_primary,

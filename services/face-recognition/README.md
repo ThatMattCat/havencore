@@ -49,7 +49,7 @@ a warning at startup but still answers `ready: true`.
 ### Identify (one-shot)
 
 `POST /api/identify` (multipart `file`) — runs detect+embed on a single image
-and returns the nearest gallery match above `FACE_REC_MATCH_THRESHOLD`. Does
+and returns a name only for a [single clear subject and separated match](../../docs/services/face-recognition/README.md#matching-one-subject). Does
 not write a `face_detections` row, store the snapshot, or publish MQTT — it
 is the agent's companion-camera side-channel asking "who is this?" once.
 
@@ -70,8 +70,8 @@ Returns 200 in all face-not-recognized cases:
 | `GET` | `/api/people/{id}` | Person detail + face_image rows |
 | `PATCH` | `/api/people/{id}` | Update `access_level` and/or `notes` |
 | `DELETE` | `/api/people/{id}` | Delete person, unlink JPEGs, drop Qdrant points (detection rows survive with `person_id` NULL'd) |
-| `POST` | `/api/people/{id}/images` | Multipart upload — adds one face image to the gallery |
-| `POST` | `/api/people/{id}/enroll-from-camera` | Burst-capture from an HA camera, pick the best face, enroll it |
+| `POST` | `/api/people/{id}/images` | Multipart upload. Requires one clear face or returns 422. |
+| `POST` | `/api/people/{id}/enroll-from-camera` | Enroll the best view of a single subject from an HA burst. Mixed bursts return 422. |
 | `DELETE` | `/api/people/{id}/images/{image_id}` | Remove one face image (refuses to delete `is_primary`) |
 | `POST` | `/api/people/{id}/images/{image_id}/set-primary` | Atomically swap the primary marker |
 
@@ -109,7 +109,7 @@ Postgres table when registered, otherwise falling back to the Reolink
 | Method | Path | Purpose |
 |---|---|---|
 | `POST` | `/api/admin/retention/sweep` | Run one retention pass right now |
-| `POST` | `/api/admin/rebuild-embeddings` | Re-embed every `face_images` row from disk; reconciles drift between Postgres and Qdrant. Returns a `job_id` |
+| `POST` | `/api/admin/rebuild-embeddings` | Re-embed [verified subjects](../../docs/services/face-recognition/README.md#saved-subject-and-gallery-rebuild) and check orphan points. Inspect errors for legacy references without provenance. |
 | `POST` | `/api/admin/rescan-unknowns/preview` | Preview all eligible reviews without changing detections or gallery references. |
 | `GET` | `/api/admin/rescan-unknowns` | Read the latest rescan as `{job}`. The value is null before the first scan. |
 | `POST` | `/api/admin/jobs/{job_id}/cancel` | Request cancellation. Poll for the final checkpoint. |
@@ -168,7 +168,7 @@ and publishes one of:
 |---|---|
 | `haven/face/identified` | A face matched a known person above threshold |
 | `haven/face/unknown` | A face was found but no gallery match |
-| `haven/face/no_face` | Frames captured but no face passed the quality checks |
+| `haven/face/no_face` | No usable face or ambiguous subject or match |
 | `haven/face/status` | Lifecycle ticks: `capturing` → `matching` → `idle` |
 
 (The `no_frames` outcome — capture failed before InsightFace ran — is
@@ -296,7 +296,8 @@ container start).
 
 | Var | Default | Notes |
 |---|---|---|
-| `FACE_REC_MATCH_THRESHOLD` | `0.50` | Cosine-sim cutoff for "this is a known person" |
+| `FACE_REC_MATCH_THRESHOLD` | `0.50` | Cosine similarity must exceed this between views and for each winning match |
+| `FACE_REC_MATCH_MARGIN` | `0.05` | Minimum similarity lead over a different person, in (0, 2]. Requires local calibration. |
 | `FACE_REC_IMPROVEMENT_THRESHOLD` | `0.65` | Match must clear this to additionally feed the gallery |
 | `FACE_REC_QUALITY_PROFILES` | `{}` | Optional [day and IR settings by camera](../../docs/services/face-recognition/README.md#camera-quality-profiles). Profiled cameras default to automatic learning off. |
 | `FACE_REC_QUALITY_FLOOR` | `0.40` | Faces below this quality are discarded outright |

@@ -22,6 +22,7 @@ import pytest
 import config
 import pipeline
 from api import people
+from evidence import Evidence
 
 
 # ---- helpers -------------------------------------------------------------
@@ -185,7 +186,10 @@ def test_evicted_auto_improvement_file_is_unlinked(monkeypatch, tmp_path):
             person_id=person_id,
             detection_id=uuid.uuid4(),
             face=SimpleNamespace(normed_embedding=np.zeros(512, dtype=np.float32)),
-            frame=np.zeros((8, 8, 3), dtype=np.uint8),
+            evidence=Evidence.capture(
+                np.zeros((8, 8, 3), np.uint8), SimpleNamespace(bbox=[1, 1, 7, 7]),
+                "camera.demo", "standard", 0,
+            ),
             limits=None,
             quality=0.9,
             confidence=0.9,

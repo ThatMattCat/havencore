@@ -132,7 +132,7 @@ conversation_histories (
 **Purpose**: Identity for Home Assistant cameras — knows *who* a camera is seeing
 - InsightFace `buffalo_l` (RetinaFace + ArcFace, 512-d) on a dedicated GPU
 - Subscribes to `haven/face/trigger/{camera}` (HA fires it on person-detected)
-- Bursts frames via HA `camera_proxy`, picks top-K faces by quality, embeds, kNN against the Qdrant `faces` collection
+- Bursts frames via HA `camera_proxy`, checks for one consistent subject and [compares distinct views and identities](services/face-recognition/README.md#matching-one-subject) in the Qdrant `faces` collection
 - Persists detections + snapshots to Postgres / disk; publishes results to MQTT
 - Log-only: detections are recorded and published; access-control enforcement is out of scope
 

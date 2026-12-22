@@ -64,8 +64,9 @@ Other findings determine the order of work.
   across cameras. Capture dominated processing time in a small timing
   sample. Prioritize timely frames and independent cameras.
 - The three best faces in a burst can belong to different people.
-  Confirming or rescanning later can select a different face from the
-  saved panorama. Keep each decision attached to one subject.
+  [CAM-03b](services/face-recognition/README.md#matching-one-subject)
+  declines mixed bursts and binds each new single-subject decision to
+  its original face region and image digest. Tracking remains ahead.
 - [Rescan](services/face-recognition/README.md#managing-the-review-queue)
   used to stop at the first 200 unchanged rows. CAM-03a checkpoints the
   entire review set and rechecks previewed matches before applying them.
