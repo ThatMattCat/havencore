@@ -315,8 +315,19 @@ class Media(Model):
 
 
 class Recognition(Model):
-    enabled: Disabled = False
+    enabled: bool = False
     automatic_enrollment: Disabled = False
+    sub: list[int] | None = Field(None, min_length=2, max_length=2)
+    main: list[int] | None = Field(None, min_length=2, max_length=2)
+
+    def calibration(self, camera: str):
+        from .face_views import Calibration
+
+        if not self.enabled:
+            return None
+        if not self.sub or not self.main:
+            raise ValueError("missing calibrated dimensions")
+        return Calibration(camera=camera, sub=tuple(self.sub), main=tuple(self.main))
 
 
 SSD_CLASSES = ("person", "animal", "vehicle")
@@ -611,8 +622,21 @@ def resolve(settings: Settings, inventory: Inventory) -> dict[str, EffectiveCame
         result[camera.id] = _camera(camera, binding, profiles[camera.profile], path)
         if settings.mode == "replay" and binding.adapter != "fixture":
             raise SettingsError(f"{path}.source replay requires fixtures")
-        if settings.mode == "replay" and camera.ha_inputs:
-            raise SettingsError(f"{path}.ha_inputs requires shadow mode")
+        if camera.recognition.enabled:
+            if (
+                settings.mode != "replay"
+                or not result[camera.id].capture.pre_roll_s
+                or "person" not in result[camera.id].objects
+            ):
+                raise SettingsError(f"{path}.recognition requires paired replay video")
+            try:
+                camera.recognition.calibration(camera.id)
+            except ValueError:
+                raise SettingsError(
+                    f"{path}.recognition requires calibrated sizes"
+                ) from None
+        # Fixture routes can refer to synthetic HA labels. Only the shadow
+        # supervisor exposes an inlet for actual reports.
         if settings.mode == "shadow" and (
             camera.audio.enabled
             and (

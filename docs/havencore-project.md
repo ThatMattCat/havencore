@@ -71,6 +71,13 @@ must release the exact member or decision owner and preserve erasures
 across backup restore. Private cursor expiry uses the existing 400
 response. Paired contracts are unchanged. No rollout or device checks.
 
+CAM-14d, 2026-12-22 UTC. [Private face replay](services/camera/verification.md#private-face-replay)
+uses a same-user Unix socket for masked views. Keep the exact decision
+ID, member, segment, main timestamp and crop together for CAM-14e.
+The matcher supplies model and gallery revisions. Shadow cannot save
+face decisions. Keep physical recognition, review, learning and delivery
+off in this path. No paired contract change, deployment or hardware trial.
+
 ### Completed camera development
 
 [HavenCore cameras](camera-plan.md) through CAM-12d, 2026-12-22.

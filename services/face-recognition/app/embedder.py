@@ -4,14 +4,14 @@ Loads RetinaFace (detection) + ArcFace R100 (512-d embedding) on the configured
 GPU at startup. Subsequent calls reuse the cached FaceAnalysis app.
 """
 
+import hashlib
 import logging
 import time
 from dataclasses import dataclass
 
+import config
 import numpy as np
 from insightface.app import FaceAnalysis
-
-import config
 
 logger = logging.getLogger("face-recognition.embedder")
 
@@ -85,6 +85,19 @@ class Embedder:
     @property
     def ready(self) -> bool:
         return self._app is not None
+
+    def weights_revision(self) -> str:
+        """Fingerprint the mounted ONNX models once at private matcher startup."""
+        if not self.ready or not {"detection", "recognition"} <= self._app.models.keys():
+            raise RuntimeError("missing face models")
+        digest = hashlib.sha256()
+        for task, model in sorted(self._app.models.items()):
+            weight = hashlib.sha256()
+            with open(model.model_file, "rb") as stream:
+                for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+                    weight.update(chunk)
+            digest.update(task.encode() + b"\0" + weight.digest())
+        return digest.hexdigest()
 
     def detect_and_embed(self, bgr_image: np.ndarray):
         """Run detection + embedding on a single BGR image.

@@ -131,6 +131,8 @@ Other findings determine the order of work.
   declines mixed bursts and binds each new single-subject decision to
   its original face region and image digest. CAM-05d reuses the quality
   and agreement checks for each track through a private, read-only matcher.
+  CAM-14d connects it to [isolated paired video replay](services/camera/verification.md#private-face-replay).
+  Shadow still records no face decisions.
 - [Rescan](services/face-recognition/README.md#managing-the-review-queue)
   used to stop at the first 200 unchanged rows. CAM-03a checkpoints the
   entire review set and rechecks previewed matches before applying them.

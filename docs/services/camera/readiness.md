@@ -44,6 +44,13 @@ Preview resets now end interrupted visits even in silence. Private history
 distinguishes reader resets from missed scans. This leaves physical
 calibration, face matching, evidence and production authority open.
 
+**CAM-14d update.** Camera 0.28.0 connects the selector and matcher
+through a [private socket](../face-recognition/README.md#private-track-matcher)
+for [generated replay](verification.md#private-face-replay). The worker
+saves decisions with both revisions. Shadow rejects recognition and
+face writes. Live ownership, physical calibration, retained evidence
+and review are still open.
+
 ## Current capture and review
 
 1. [Face startup](../../../services/face-recognition/app/main.py) loads
@@ -154,20 +161,19 @@ unless another suite is named.
   retention. Consumers must tolerate duplicates. The agent polls
   HTTP. It does not subscribe to that broker. `test_visits` covers
   competing triggers, restart, expiry, failed publish and a broker round trip.
-- **Recognition stops at the interface.** [FaceSelector](../../../services/camera/haven_camera/faces.py)
-  can observe updates, recover aligned masked heads and resolve one
-  track segment through [TrackMatcher](../../../services/face-recognition/app/track_matcher.py).
-  `test_faces` uses a matcher double. Face `test_track_matcher` uses the
-  shared crop contract and synthetic inference. `test_visits` supplies
-  decisions directly to `TrackRecorder.face`. The worker constructs
-  `TrackRecorder(store)` without calibration. It never starts the selector
-  or calls `face`. There is no private matcher transport, deployed profile
-  mapping or model and gallery revision handoff. The legacy identify
-  endpoint lacks this contract. A review-floor flag creates no case.
+- **Recognition is available in isolated replay.** The audited 0.23.0
+  version stopped at library calls. The [replay command](../../../services/camera/haven_camera/face_replay.py)
+  now supplies the published calibration, combined masks and
+  [socket client](../../../services/camera/haven_camera/face_socket.py)
+  to the camera worker. [FaceSelector](../../../services/camera/haven_camera/faces.py)
+  and [TrackMatcher](../../../services/face-recognition/app/track_matcher.py)
+  operate on a single uninterrupted segment per request. The recorder
+  checks the selected sighting and revisions. Shadow receives no socket.
+  A review-floor flag creates no case.
 - **Evidence stops before writing.** The supervisor opens
   [EvidenceStore](../../../services/camera/haven_camera/evidence.py),
-  reconciles, sweeps and reloads it. No worker schedules main recovery,
-  `save_still` or `save_clip`. Tests call these directly. A retained face
+  reconciles, sweeps and reloads it. Face replay recovers main frames in
+  memory. No worker schedules `save_still` or `save_clip`. Tests call these directly. A retained face
   requires the decision ID, exact crop, frame and track. A silent clip
   requires the member ID and a sighting inside its interval.
   [visit_media](../../../services/camera/haven_camera/visit_media.py) and
@@ -216,7 +222,7 @@ fact availability and preview agreement before activation.
 responses before recording an alert decision. A policy pin enables polling.
 It grants no production authority. The [delivery design](design.md#deliver-camera-alerts)
 describes the visit, writer and engine checks. The current shadow worker
-issues no grant. Standalone replay has no feed.
+issues no grant. Face replay writes isolated history and starts no publisher or HTTP feed.
 
 We reproduced CAM-13a on server `51548a8` before changing the agent.
 In a disposable copy of [test_camera_alerts](../../../services/agent/tests/test_camera_alerts.py),

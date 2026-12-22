@@ -144,8 +144,8 @@ one CPU scan per 400 ms of source time within an epoch. Only the
 mounts the host-filtered device directory. The [image test](verification.md#coral-image-and-fallback)
 simulates re-enumeration. See the [CPU](verification.md#cpu-detection-baseline) and
 [USB](verification.md#usb-coral-results) comparisons. The private
-[face selector](../../../services/camera/README.md#face-selection) runs
-separately from settings v1. The agent can [simulate household rules](#replay-household-rules)
+[face selector](../../../services/camera/README.md#face-selection) requires
+explicit replay calibration and a separate private matcher. The agent can [simulate household rules](#replay-household-rules)
 offline. Live recognition and delivery remain separate.
 
 ```yaml
@@ -391,6 +391,19 @@ gallery writes or alerts for a given camera and event. Respect disabled
 and owner-edited routines.
 
 ## Face recognition and corrections
+
+CAM-14d connects [generated paired video](verification.md#private-face-replay)
+to the read-only [matcher socket](../face-recognition/README.md#private-track-matcher).
+Shadow never runs recognition or writes decisions. In replay the camera
+worker binds the published settings and inventory, recovers masked
+views outside the scan lock and reacquires the lock before validating
+and saving changes. The matcher sees only a logical camera, request ID
+and padded head regions. The recorder owns the mapping back to the visit,
+member, uninterrupted segment, observation, selected frame and crop.
+Keep the returned model and gallery revisions with that decision. A
+continuation visit needs fresh evidence even for the same physical track.
+Synthetic HA input labels can support route tests in replay. The HA
+report inlet is confined to shadow.
 
 ### First migration
 

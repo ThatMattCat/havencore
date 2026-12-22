@@ -188,20 +188,57 @@ similarity. The `confidence` field represents cosine similarity.
 
 CAM-05d adds [TrackMatcher](../../../services/face-recognition/app/track_matcher.py)
 for the [camera selector](../../../services/camera/README.md#face-selection).
-This is a read-only library adapter with no route or startup hook. Bind
-stable camera IDs explicitly to configured day and IR quality profiles.
-Share one instance across cameras. A busy native call rejects new work
-immediately, including after cancellation until the worker actually exits.
+CAM-14d connects it to [private face replay](../../../services/camera/README.md#private-face-replay).
+The face-service lifespan starts the [socket listener](../../../services/face-recognition/app/track_socket.py)
+only when the face service is enabled and `FACE_REC_TRACK_PROFILES`
+is supplied. Leave this variable unset in normal operation. There is no
+HTTP route, Compose mount or shadow caller.
+
+For isolated tests, use disposable PostgreSQL and a synthetic gallery,
+with MQTT disabled. Map each stable camera ID to an existing
+[day and IR profile](#camera-quality-profiles) in the face process.
+For example, `{"demo_entry":"camera.demo"}` requires the corresponding
+`camera.demo` quality settings. Use one to 32 unique bindings.
+A missing profile, duplicate key, unavailable model file or unsafe
+directory prevents startup. The detector, recognition and other loaded
+ONNX files must remain immutable through startup and use.
+
+Share only the dedicated `/run/haven-face` directory with the isolated
+camera worker, using the same numeric user. The listener requires mode
+0700 and creates `matcher.sock` at 0600. The client checks both owners,
+types and modes before connecting. Keep this mount inaccessible to other
+services. Stop the listener before discarding a test directory. It
+refuses to replace an existing socket.
+
+Each connection carries one newline-terminated JSON header up to 1,024
+bytes with `schema_version=1`, a fresh UUID `request_id`, the logical
+`camera` and ordered `views`. Each view declares `width`, `height` and
+a half-open `owner` rectangle. Concatenate exactly three RGB bytes per
+pixel in row order, up to 2,097,152 pixels per view, then half-close
+the request. One request at a time has up to a second. Overload or a
+failed request leaves a gap in recognition. The native worker keeps
+its slot after cancellation until inference exits.
 
 Each call receives one to three masked RGB crops for the same continuous
 person segment. The camera service has already joined the panorama. Run
 single-region detection on each crop and check ownership before quality
 ranking. Apply the same view agreement, margin and gallery checks as the
 HA path. Recheck matched references and the person in PostgreSQL. Return
-only the outcome, reason or selected region and scores, review quality
-flag and optional person ID. No embedding leaves the face service. No
-snapshot, detection row, reference, review or MQTT message is created.
-The companion upload path remains separate.
+the schema version and request UUID, a `result` with the outcome, reason
+or selected region and scores, review quality flag and optional person
+ID, and a `revisions` object. No embedding leaves the face service.
+The matcher creates no snapshot, detection row, reference, review or MQTT
+message. The companion upload path remains separate.
+
+Both revision strings are lowercase SHA-256 digests. `model` covers
+the loaded weight files, pack, detector size, matching thresholds,
+quality floor and bound profile. `gallery` covers the ordered SQL image,
+person and vector point IDs with their PostgreSQL row versions. Read it
+under the gallery lock before and after inference and discard a changed
+result. Rebuilds that update the same image invalidate earlier work.
+The digest tracks SQL references. Auditing vector contents is separate.
+Restoring SQL may change row versions. Treat different gallery revisions
+as distinct when comparing visits.
 
 ### Gallery coverage and suggestions
 

@@ -86,7 +86,8 @@ and combines two masks. The second inherits a 12 s post-roll.
   Shadow mode rejects `secret_ref`. Use the separate [RTSP inventory](#private-rtsp-inputs)
   and private file mount for supervised video.
 - Audio defaults off. [Microphone analysis](#local-sound) needs its own binding.
-  Recognition, automatic enrollment and audio storage are unavailable.
+  [Face replay](#private-face-replay) requires separate opt-in. Shadow rejects
+  recognition. Automatic enrollment and audio storage remain unavailable.
   [Event media](#private-event-evidence) requires separate host and
   camera opt-ins.
   No command starts capture, changes a device or sends a notification.
@@ -118,7 +119,8 @@ explicitly checkpoints the verified active revision. Restore revalidates
 the checkpoint against current host limits and bindings, then publishes
 a new revision. In this example revision 3 restores 1 and retains 2.
 Restoring a removed or rebound camera, restarting a stopped input,
-bringing back a removed or changed route, widening audio consent
+bringing back a removed or changed route, enabling or changing face
+calibration, widening audio consent
 or dropping an active mask requires a separately
 reviewed import. A failed transaction leaves both pointers intact.
 After a lost response, check `status` before any retry. Exit codes are
@@ -524,10 +526,10 @@ The build needs the public artifacts or their build cache. The test runs
 offline without the USB overlay.
 
 ```sh
-docker build --target coral -t havencore-camera:0.27.0-coral services/camera
+docker build --target coral -t havencore-camera:0.28.0-coral services/camera
 HAVEN_CAMERA_TEST_MODEL=/absolute/path/to/ssd_mobilenet_v1_12.onnx \
 HAVEN_CAMERA_TEST_CORAL=/absolute/path/to/tflite-pair \
-  services/camera/test-shadow.sh havencore-camera:0.27.0-coral
+  services/camera/test-shadow.sh havencore-camera:0.28.0-coral
 ```
 
 The [image test](tests/coral_smoke.py) checks the model pair, the TFLite
@@ -766,11 +768,11 @@ keeps its supporting sighting even between heartbeats. See the
 
 ## Face selection
 
-CAM-05d adds a [selector](haven_camera/faces.py) and a private
-[matcher v1](../face-recognition/app/track_matcher.py). These are library
-interfaces for synthetic tests. Live recognition stays disabled. Neither
-component creates reviews, saves photos, trains the gallery or sends events.
-There is no new network endpoint.
+The [selector](haven_camera/faces.py) and private
+[matcher v1](../face-recognition/app/track_matcher.py) can run together
+in [isolated replay](#private-face-replay). Live recognition stays disabled.
+Neither component creates reviews, saves photos, trains the gallery or
+sends alerts. Shadow has no matcher and its recorder rejects face writes.
 
 1. Bind one `FaceSelector(calibration, capture, matcher)` to each tracker
    session. [Calibration](haven_camera/face_views.py) records the camera ID
@@ -817,8 +819,59 @@ and `video` extras installed and the face test images cached.
 
 ```sh
 python -m unittest discover -s services/camera/tests -p test_faces.py -v
-services/face-recognition/test.sh -k track_matcher
+services/face-recognition/test.sh -k 'track_matcher or track_socket'
 ```
+
+### Private face replay
+
+Camera 0.28.0 can run one pair of **generated** local videos through
+the [worker](haven_camera/shadow.py) and record decisions in disposable
+visit history. This is a separate [command](haven_camera/face_replay.py).
+It starts no HTTP listener, HA bridge, broker publisher or review queue.
+Use the camera `video` and `detection` extras. Supply the pinned SSD file.
+Keep the settings database, matcher, model files and gallery isolated
+from household services. Compose supplies no socket or profile mapping.
+
+1. Start with [replay settings](fixtures/settings.yaml) in a new
+   [disposable database](#publish-and-restore). For `demo_entry`, add
+   these fields under the camera and use the [fixture inventory](fixtures/inventory.yaml).
+   Change the dimensions to the exact upright common view of your generated
+   pair. Set `recognition.enabled` only after checking both image planes.
+   The worker requires buffered main video, person detection, the active
+   revision and the same inventory, including host masks.
+
+   ```yaml
+   detector: {preferred: cpu, motion: false}
+   recognition: {enabled: true, sub: [540, 320], main: [2160, 1280]}
+   ```
+
+2. Use the [private matcher](../../docs/services/face-recognition/README.md#private-track-matcher)
+   with an explicit quality profile for this camera. Both processes need
+   the same numeric user and a dedicated private socket directory. Supply
+   `two_arrivals.sub.mkv` and `two_arrivals.main.mkv` with a shared
+   presentation clock. Keep the replay shorter than five minutes.
+3. With `HAVEN_CAMERA_SETTINGS_DSN` set to that database, run from
+   `services/camera` after `haven-camera-settings init`. The example
+   assumes an unpublished database. The first command publishes the
+   edited copy of the settings.
+
+   ```sh
+   haven-camera-settings import "$trial" --inventory fixtures/inventory.yaml --name trial --expected-revision 0
+   python -m haven_camera.face_replay demo_entry --inventory fixtures/inventory.yaml \
+     --fixtures "$generated" --model "$HAVEN_CAMERA_TEST_MODEL" --socket-dir "$private"
+   ```
+
+4. Check the `capture` and `faces` counts. A completed replay can have
+   zero decisions. Unavailable, busy, timed-out and stale requests leave
+   the sightings intact. Identical no-face results are suppressed while
+   better views can still arrive. The worker waits 220 ms for nearby
+   samples, then allows 750 ms for recovery and matching. It rechecks
+   the visit, segment and frames under the writer lock before saving.
+   A new visit clears unresolved and final results even when the track
+   continues. Read the [private visit detail](../../docs/api-reference.md#private-camera-visits)
+   in the isolated database. No image bytes are saved by this command.
+   [Verification](../../docs/services/camera/verification.md#private-face-replay)
+   separates the generated, simulated and untested portions.
 
 ## Visit history v1
 
@@ -846,7 +899,8 @@ psycopg connection with `autocommit=True` to each worker or request.
    exits and stop. A reliable match opens activity. Record transitions,
    producer changes, gaps and roughly one sighting per second per track.
    Drop the remaining boxes after the bounded face selection window.
-4. Forward selector changes to `face(decision, model_revision=..., gallery_revision=...)`.
+4. In replay, forward selector changes to `face(decision, model_revision=..., gallery_revision=...)`
+   using the exact revisions from the matcher.
    Keep observations under their own member ID. A face belongs to a
    track UUID and uninterrupted segment, with the exact substream sighting,
    main timestamp and absolute crop. Read decisions in source order within
@@ -1098,7 +1152,7 @@ and the PostgreSQL and Mosquitto images from Compose cached locally, run
 
 ```sh
 HOST_IP_ADDRESS=127.0.0.1 docker compose --env-file /dev/null --profile kokoro --profile camera-shadow config --quiet
-docker build -t havencore-camera:0.27.0 services/camera
+docker build -t havencore-camera:0.28.0 services/camera
 HAVEN_CAMERA_TEST_MODEL=/absolute/path/to/ssd_mobilenet_v1_12.onnx services/camera/test-shadow.sh
 ```
 
@@ -1256,7 +1310,7 @@ sound and rollback checks, with their optional variables unset.
 ```sh
 HAVEN_CAMERA_TEST_MODEL=/absolute/path/to/ssd_mobilenet_v1_12.onnx \
 HAVEN_CAMERA_TEST_AGENT_IMAGE=agent:latest HAVEN_CAMERA_TEST_RTSP=1 \
-services/camera/test-shadow.sh havencore-camera:0.27.0
+services/camera/test-shadow.sh havencore-camera:0.28.0
 ```
 
 The script creates a disposable internal network and generated H.264
@@ -1744,6 +1798,7 @@ and [upgrade steps](EXTENDING.md#upgrade-or-revert).
 
 | Package | Adapter interface | Scenario and report | Settings | Models and live contracts |
 |---|---|---|---|---|
+| 0.28.0 | Private matcher socket v1 | Paired MKV replay | Optional replay recognition dimensions and synthetic HA labels | Revisioned face decisions in replay only |
 | 0.27.0 | Unchanged capture | Unchanged scenario v1 | Optional inventory `visit_history` | Bounded private history and recovery, same visit and notice formats |
 | 0.26.0 | Preview epoch on RTSP writer ticks | Unchanged scenario v1 | YAML v1 unchanged | Private reader and tracker gaps, same visit and notice v1 formats |
 | 0.25.0 | Optional Coral image, exact worker pins and scoped USB | Unchanged scenario v1 | YAML v1 unchanged | ONNX required for shadow video, same models and health fields |

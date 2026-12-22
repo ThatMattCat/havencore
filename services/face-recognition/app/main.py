@@ -11,11 +11,10 @@ import asyncio
 import logging
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI
-
 import config
 import gallery
 import rescan
+import track_socket
 from api import admin as admin_api
 from api import cameras as cameras_api
 from api import detections as detections_api
@@ -25,6 +24,7 @@ from api import people as people_api
 from db import db
 from embedder import embedder
 from face_qdrant import vector_store
+from fastapi import FastAPI
 from mqtt_bridge import bridge as mqtt_bridge
 from retention import sweeper
 
@@ -88,9 +88,10 @@ async def lifespan(_: FastAPI):
 
     await sweeper.start()
 
-    logger.info("Service ready on port %d", config.PORT)
     try:
-        yield
+        async with track_socket.serve():
+            logger.info("Service ready on port %d", config.PORT)
+            yield
     finally:
         logger.info("Shutting down face-recognition service")
         await admin_api.stop_rescan()

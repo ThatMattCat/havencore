@@ -330,6 +330,20 @@ class SelectorTests(unittest.IsolatedAsyncioTestCase):
         (current,) = await self.resolve()
         self.assertEqual(current.key[1], 4)
 
+    async def test_continuation_discards_inflight_views_even_with_the_same_key(self):
+        task, release = await self.blocked()
+        self.selector.reset()
+        update = self.step(SEAM)
+        release.set()
+        self.assertFalse(await task)
+        self.assertFalse(self.selector.decisions)
+        self.matcher.match.side_effect = None
+        self.matcher.match.return_value = MISS
+        (current,) = await self.resolve()
+        self.assertEqual(current.key, update.associations[0].identity_key)
+        self.assertEqual(current.key[1], 1)
+        self.assertIsNone(current.result.person_id)
+
     async def test_stop_during_gpu_work_cancels_and_discards_pending_frames(self):
         task, _ = await self.blocked()
         self.step(SEAM)

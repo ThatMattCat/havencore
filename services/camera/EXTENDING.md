@@ -124,6 +124,14 @@ missing observation require different fixes. See [scenario v1](README.md#scenari
 
 ## Upgrade or revert
 
+Camera 0.28.0 adds [private face replay](README.md#private-face-replay).
+The matcher socket is optional. Keep it out of shadow. No SQL or client
+migration is required. For rollback stop the replay, unset
+`FACE_REC_TRACK_PROFILES` on the isolated face service and publish
+compatible settings with recognition omitted. Remove synthetic
+`ha_inputs` and dependent routes from replay before using older readers.
+Keep masks and visit erasures in force.
+
 Camera 0.27.0 adds [optional visit limits](README.md#bound-visit-history).
 Run the repeatable `init` before starting readers on an older catalog.
 Existing inventories keep their digest until you add `visit_history`.

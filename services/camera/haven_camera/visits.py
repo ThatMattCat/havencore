@@ -88,19 +88,25 @@ class VisitStore:
         if not config:
             raise ValueError("camera unavailable")
         self._rtsp = config.source.adapter == "rtsp"
+        self.mode = settings.mode
+        self.face_config = None
         self.spatial_config = None
-        if config.spatial:
+        if config.spatial or config.recognition.enabled:
             # A draft alone omits the operator's masks. Bind the same host
             # policy that was checked at publication before evaluating geometry.
             if inventory is None:
-                raise ValueError("spatial rules require the published inventory")
+                raise ValueError("analysis requires the published inventory")
             host = inventory.model_copy(deep=True)
             row = db.execute(
                 "SELECT active, media_inventory FROM camera_settings_state WHERE singleton"
             ).fetchone()
             if row != (revision, host.media_revision):
-                raise RevisionConflict("reload spatial settings")
-            self.spatial_config = resolve(settings, host)[camera]
+                raise RevisionConflict("reload camera settings")
+            resolved = resolve(settings, host)[camera]
+            if config.spatial:
+                self.spatial_config = resolved
+            if config.recognition.enabled:
+                self.face_config = resolved
         self.rules = [r for r in settings.rules if r.camera == camera]
         self.routes = [
             r

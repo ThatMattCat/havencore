@@ -184,14 +184,22 @@ Keep new behavior off by default.
     [private API](api-reference.md#private-camera-visits), upgrade guide,
     design, preflight, audit, plan and board. Off by default. Keep a
     current erasure checkpoint separately. No rollout or live alerts.
-- [ ] **CAM-14d — Resolve a face from the best view.**
+- [x] **CAM-14d — Resolve a face from the best view.**
   Server. Connect calibrated masked crops to the read-only matcher over
   a private boundary. Record decisions on the exact segment with model
   and gallery revisions. Test distance, turns, late clarity, two people
   crossing and stale results. No learning, identity transfer or shadow writes
   of face decisions.
+  - 2026-12-22 UTC. [Generated replay and checks](services/camera/verification.md#private-face-replay)
+    passed 296 camera cases across two runs, 249 face tests, Compose,
+    private reference comparison, links and three queue tests. Ruff
+    found one existing broad catch in face startup. Updated [replay](../services/camera/README.md#private-face-replay),
+    [matcher](services/face-recognition/README.md#private-track-matcher),
+    service guides, API, design, audit, plan and board. Synthetic face
+    inference and vector hits only. No shadow recognition or rollout.
 - [ ] **CAM-14e — Connect private evidence and visit playback.**
   Both. Connect masked recovery to opt-in still and silent clip writes.
+  Start with [private face replay](../services/camera/README.md#private-face-replay).
   Bind exact decision and member IDs and honor [visit expiry](../services/camera/README.md#bound-visit-history).
   Use the existing dashboard and paired reads. Test gaps, quotas, expiry,
   deletion, mask changes and revocation with generated media. Keep
@@ -204,6 +212,8 @@ Keep new behavior off by default.
   No auto-learning.
 - [ ] **CAM-14f — Enforce one producer per camera.**
   Server. Bind delivery to explicit pilot ownership and safe switchback.
+  Gate the [matcher and evidence](services/camera/verification.md#private-face-replay)
+  behind the same ownership check. Keep shadow free of face decisions.
   Fence MQTT and manual triggers as well as the supervisor. Test a
   competing worker, restart, stale revision and queued work.
   Verify a single capture, review and delivery path with fake recipients.

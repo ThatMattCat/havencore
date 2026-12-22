@@ -2,7 +2,7 @@
 
 from dataclasses import dataclass, field
 from math import ceil, floor
-from typing import Literal, Protocol
+from typing import Annotated, Literal, Protocol
 from uuid import UUID
 
 from pydantic import Field, model_validator
@@ -40,7 +40,9 @@ class Matcher(Protocol):
     interface_version: int
 
     def healthy(self) -> bool: ...
-    async def match(self, camera: str, views: tuple[Head, ...]) -> dict: ...
+    async def match(
+        self, camera: str, views: tuple[Head, ...]
+    ) -> "dict | MatchReply": ...
 
 
 class Reply(Model, frozen=True):
@@ -84,6 +86,19 @@ class Reply(Model, frozen=True):
             v is not None for v in (self.index, self.box, self.quality, self.similarity)
         ):
             raise ValueError("unexpected face evidence")
+
+
+Digest = Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
+
+
+class Revisions(Model, frozen=True):
+    model: Digest
+    gallery: Digest
+
+
+class MatchReply(Model, frozen=True):
+    revisions: Revisions
+    result: Reply
 
 
 class Calibration(Model, frozen=True):

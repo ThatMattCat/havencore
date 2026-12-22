@@ -3,6 +3,8 @@
 import asyncio
 import math
 from collections import Counter, deque
+from collections.abc import Awaitable, Callable
+from contextlib import nullcontext
 from dataclasses import dataclass, field
 from uuid import UUID
 
@@ -14,7 +16,9 @@ from .face_views import (
     Calibration,
     Head,
     Matcher,
+    MatchReply,
     Reply,
+    Revisions,
     extract,
     intersects,
 )
@@ -34,6 +38,7 @@ class Decision:
     sub: Timestamp
     main: Timestamp
     crop: Crop | None
+    revisions: Revisions | None = None
 
     @property
     def final(self) -> bool:
@@ -79,6 +84,7 @@ class FaceSelector:
         self._pending: deque[_Sample] = deque(maxlen=MAX_VIEWS)
         self._live: dict[IdentityKey, Decision | None] = {}
         self._job: asyncio.Task | None = None
+        self._generation = 0
         self._stopped = False
         self.counts: Counter[str] = Counter()
 
@@ -86,11 +92,20 @@ class FaceSelector:
     def decisions(self) -> dict[IdentityKey, Decision]:
         return {k: d for k, d in self._live.items() if d is not None}
 
+    @property
+    def pending(self) -> bool:
+        return bool(self._pending)
+
+    def reset(self) -> None:
+        """A continuation visit can keep the same physical track and segment."""
+        self._generation += 1
+        self._live.clear()
+        self._pending.clear()
+
     def stop(self) -> None:
         self._stopped = True
         self._last = None
-        self._live.clear()
-        self._pending.clear()
+        self.reset()
         if self._job is not None:
             self._job.cancel()
 
@@ -174,7 +189,13 @@ class FaceSelector:
                 self.counts["superseded"] += 1
             self._pending.append(_Sample(sub, ready))
 
-    async def resolve(self, *, deadline: float) -> tuple[Decision, ...]:
+    async def resolve(
+        self,
+        *,
+        deadline: float,
+        cycle: asyncio.Lock | None = None,
+        save: Callable[[Decision], Awaitable[bool]] | None = None,
+    ) -> tuple[Decision, ...]:
         """Drain once under a shared event-loop deadline. Return only changes."""
         if self._stopped or not self._pending:
             return ()
@@ -189,27 +210,42 @@ class FaceSelector:
         samples = tuple(reversed(self._pending))
         self._pending.clear()
         results = []
-        self._job = asyncio.create_task(self._batch(samples, results, deadline))
+        generation = self._generation
+        self._job = asyncio.create_task(
+            self._batch(samples, results, deadline, generation)
+        )
         try:
-            await asyncio.wait_for(self._job, remaining)
-        except asyncio.TimeoutError:
-            self.counts["timeout"] += 1
+            try:
+                await asyncio.wait_for(self._job, remaining)
+            except asyncio.TimeoutError:
+                self.counts["timeout"] += 1
+                return ()
+            # Scanning and SQL share this lock. Never hold it over decode or
+            # matching. Recheck all contributors after waiting for the writer.
+            async with cycle if cycle is not None else nullcontext():
+                changed = []
+                for key, views, reply, revisions in results:
+                    if asyncio.get_running_loop().time() >= deadline:
+                        self.counts["timeout"] += 1
+                        break
+                    if generation != self._generation or not all(
+                        self._current(key, v) for v in views
+                    ):
+                        self.counts["stale"] += 1
+                        continue
+                    decision = self._decide(key, views, reply, revisions)
+                    if not decision:
+                        continue
+                    if save and not await save(decision):
+                        self.counts["stale"] += 1
+                        continue
+                    self._live[key] = decision
+                    self.counts[decision.result.outcome] += 1
+                    changed.append(decision)
+                self._prune()
+                return tuple(changed)
         finally:
             self._job = None
-        changed = []
-        for key, views, reply in results:
-            # Commit together, after the last await. Any contributing frame
-            # (even a runner-up) might have expired during a neighbor's call.
-            if not all(self._current(key, v) for v in views):
-                self.counts["stale"] += 1
-                continue
-            decision = self._decide(key, views, reply)
-            if decision:
-                self._live[key] = decision
-                self.counts[decision.result.outcome] += 1
-                changed.append(decision)
-        self._prune()
-        return tuple(changed)
 
     async def _collect(self, samples: tuple[_Sample, ...]):
         # Rotate admission across batches. Each main frame is decoded once
@@ -250,12 +286,14 @@ class FaceSelector:
 
         return batches
 
-    async def _batch(self, samples, results, deadline):
+    async def _batch(self, samples, results, deadline, generation):
         if not self._matcher.healthy():
             self.counts["unavailable"] += 1
             return
         batches = await self._collect(samples)
         for key, group in batches.items():
+            if generation != self._generation:
+                return
             if asyncio.get_running_loop().time() >= deadline:
                 raise asyncio.TimeoutError
             fresh = [v for v in group if self._current(key, v)]
@@ -265,7 +303,10 @@ class FaceSelector:
             heads = tuple(v.head for v in fresh)
             try:
                 data = await self._matcher.match(self._plane.camera, heads)
-                reply = Reply.model_validate(data)
+                if isinstance(data, MatchReply):
+                    reply, revisions = data.result, data.revisions
+                else:
+                    reply, revisions = Reply.model_validate(data), None
                 reply.validate_for(heads)
             except asyncio.TimeoutError:
                 raise
@@ -277,12 +318,23 @@ class FaceSelector:
                 continue
             if asyncio.get_running_loop().time() >= deadline:
                 raise asyncio.TimeoutError
-            results.append((key, fresh, reply))
+            results.append((key, fresh, reply, revisions))
 
     def _decide(
-        self, key: IdentityKey, fresh: list[_View], reply: Reply
+        self,
+        key: IdentityKey,
+        fresh: list[_View],
+        reply: Reply,
+        revisions: Revisions | None,
     ) -> Decision | None:
         previous = self._live[key]
+        if (
+            previous
+            and reply.outcome == "no_face"
+            and previous.result == reply
+            and previous.revisions == revisions
+        ):
+            return None
         if previous and previous.result.outcome == "unmatched":
             if reply.outcome == "no_face" or (
                 reply.outcome == "unmatched"
@@ -297,7 +349,7 @@ class FaceSelector:
             a, b, _, _ = view.region
             x, y, u, v = reply.box
             crop = a + x, b + y, a + u, b + v
-        return Decision(key, reply, view.sub.timestamp(), view.main, crop)
+        return Decision(key, reply, view.sub.timestamp(), view.main, crop, revisions)
 
     def _current(self, key, view):
         return (

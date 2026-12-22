@@ -14,6 +14,7 @@ from .coral import CoralPool, CoverageGap
 from .cpu import CpuDetector
 from .detection import Scanner, StaleFrame
 from .evidence import EvidenceStore
+from .faces import FaceSelector
 from .ha import HAInbox
 from .ingest import Supervisor, probe
 from .legacy import MAX_AGE_MS, LegacySource, millis
@@ -83,7 +84,9 @@ def maintain(evidence, root, reserve, *, startup=False):
 class CameraWorker:
     """One serialized scanner, tracker and SQL writer. Ticks continue in silence."""
 
-    def __init__(self, config, source, pool, store, sound_groups, inlet):
+    def __init__(
+        self, config, source, pool, store, sound_groups, inlet, *, matcher=None
+    ):
         self.config = config
         self.cycle = asyncio.Lock()
         self.retired = False
@@ -91,11 +94,27 @@ class CameraWorker:
         self.source, self.store = source, store
         self.ref = config.binding.ref
         self.producer = config.binding.adapter
+        self.faces = self._face_job = self._face_visit = None
+        plane = None
+        if matcher is not None:
+            if (
+                store.mode != "replay"
+                or self.producer != "fixture"
+                or config != store.face_config
+                or source is None
+            ):
+                raise ValueError("face matching requires an opted-in replay writer")
+            plane = config.camera.recognition.calibration(store.camera)
+            self.faces = FaceSelector(plane, source, matcher)
         if source is not None:
             self.scanner = Scanner(config, pool)
             self.tracker = Tracker(store.camera)
-            self.recorder = TrackRecorder(store)
-        self.ha = HAInbox(config.camera.ha_inputs, inlet)
+            self.recorder = TrackRecorder(store, plane)
+        self.ha = (
+            HAInbox(config.camera.ha_inputs, inlet)
+            if store.mode == "shadow"
+            else HAInbox([])
+        )
         self.microphone = Microphone(config.camera.audio, sound_groups)
         self.counts = Counter()
         self.status = "waiting" if source is not None else "sensor_only"
@@ -157,13 +176,63 @@ class CameraWorker:
                 self.counts["scan_ms"] += millis() - start
         self.counts[update.coverage] += 1
         try:
-            await asyncio.to_thread(self.recorder.observe, update)
+            visit = await asyncio.to_thread(self.recorder.observe, update)
         except StaleFrame:
             self.counts["expired"] += 1
+            if self.faces:
+                self.faces.reset()
+        else:
+            if self.faces:
+                if visit != self._face_visit:
+                    self.faces.reset()
+                    self._face_visit = visit
+                self.faces.observe(update, frame)
+                if self._face_job and self._face_job.done():
+                    self._face_job.result()
+                    self._face_job = None
+                if self.faces.pending and self._face_job is None:
+                    self._face_job = asyncio.create_task(self._resolve_faces())
         if isinstance(self.source, LegacySource):
             self.source.complete(update)
 
+    async def _save_face(self, decision):
+        revisions = decision.revisions
+        if not revisions or self.retired:
+            return False
+        try:
+            return await asyncio.to_thread(
+                self.recorder.face,
+                decision,
+                model_revision=revisions.model,
+                gallery_revision=revisions.gallery,
+            )
+        except StaleFrame:
+            return False
+
+    async def _resolve_faces(self):
+        while self.faces.pending:
+            # Allow another preview and the corresponding main packets to arrive.
+            await asyncio.sleep(0.22)
+            await self.faces.resolve(
+                deadline=asyncio.get_running_loop().time() + 0.75,
+                cycle=self.cycle,
+                save=self._save_face,
+            )
+
     async def run(self, stopping):
+        try:
+            await self._scan_loop(stopping)
+        finally:
+            if self.faces:
+                self.faces.stop()
+                if self._face_job:
+                    await asyncio.gather(self._face_job, return_exceptions=True)
+        self.ha.pending.clear()
+        if self.source is not None and not self.retired:
+            for track in self.tracker.stop():
+                await asyncio.to_thread(self.recorder.end, track)
+
+    async def _scan_loop(self, stopping):
         loop = asyncio.get_running_loop()
         tick = loop.time() + TICK_S
         ended = self.source is None
@@ -189,6 +258,11 @@ class CameraWorker:
             if frame is None:
                 ended = True
                 self.status = "ended"
+                if self.faces:
+                    # Finite replay. Flush the last views before ending the tracks.
+                    if self._face_job:
+                        await self._face_job
+                    break
                 continue
             try:
                 async with self.cycle:
@@ -200,10 +274,6 @@ class CameraWorker:
                     raise
                 break
             del frame
-        self.ha.pending.clear()
-        if self.source is not None and not self.retired:
-            for track in self.tracker.stop():
-                await asyncio.to_thread(self.recorder.end, track)
 
     def stream_metrics(self):
         if self.source is None:

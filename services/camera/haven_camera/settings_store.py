@@ -51,6 +51,7 @@ def _check_restore(current: Settings, target: Settings) -> None:
             or (camera.enabled and not now.enabled)
             or any(item not in now.ha_inputs for item in camera.ha_inputs)
             or (camera.spatial and not now.spatial)
+            or (camera.recognition.enabled and camera.recognition != now.recognition)
             or _widens_recording(now.media, camera.media)
             or (
                 camera.audio.enabled

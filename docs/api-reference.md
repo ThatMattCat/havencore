@@ -698,6 +698,14 @@ Its observation time is when the writer detected the reset. Both
 `sequence` and `timing` are null. Both gap sources use the existing
 `coverage` label. Neither is a sighting or renews the visit clock.
 
+Camera 0.28.0 [private face replay](../services/camera/README.md#private-face-replay)
+can populate the existing `decision_id`, `decision`, `model_revision`,
+`gallery_revision`, `main_timing` and nullable `crop` on the exact
+person observation. Scope a decision to its member and uninterrupted
+`segment`. A missing decision, `no_face`, `uncertain` and `unmatched`
+have different meanings. The [matcher socket](services/face-recognition/README.md#private-track-matcher)
+adds no HTTP endpoint or paired fields. Shadow cannot write face decisions.
+
 The shipped supervisor reports `mode=shadow`. Neither this report nor
 private visit history authorizes delivery. The agent reserves a
 [production check](services/camera/design.md#deliver-camera-alerts)

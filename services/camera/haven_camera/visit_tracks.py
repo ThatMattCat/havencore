@@ -225,6 +225,13 @@ class TrackRecorder:
     ) -> bool:
         """Append a selector change to its exact source sighting. Refuse stale work."""
         store = self.store
+        if store.mode != "replay":
+            raise StaleFrame
+        if decision.revisions and (
+            model_revision != decision.revisions.model
+            or gallery_revision != decision.revisions.gallery
+        ):
+            raise ValueError("mismatched matcher revisions")
         revision_label(model_revision)
         revision_label(gallery_revision)
         view = next(

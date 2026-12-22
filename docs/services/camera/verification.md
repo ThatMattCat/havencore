@@ -1584,6 +1584,76 @@ production database size, sustained throughput or backup freshness.
 Keep the latest checkpoint independently recoverable. No live services,
 household inputs, hardware trials, deployments or real notifications.
 
+### Private face replay
+
+CAM-14d, 2026-12-22 UTC. Camera 0.28.0 adds an [opt-in command](../../../services/camera/README.md#private-face-replay)
+and the face service adds a [private Unix socket](../face-recognition/README.md#private-track-matcher).
+Use only generated media and isolated databases. The shadow supervisor
+does not mount the socket and cannot record face decisions.
+
+- **Separate processes.** A disposable face process ran the socket
+  listener and read-only matcher. The camera command read 27 generated
+  H.264 frames at five per second, 540 × 320 for detection and 2160 × 1280
+  for recovery. A drawn person stayed in place. A 120 px checkerboard
+  appeared in the main head region after two seconds. The pinned ONNX
+  detector supplied the person boxes. A template detector supplied
+  synthetic landmarks and an embedding. The vector lookup returned a
+  fixture hit backed by a real disposable SQL reference. The worker
+  recorded one no-face result followed by one identification. The
+  reference count remained one and there were zero face detection rows.
+- **Quality and revisions.** [Socket tests](../../../services/face-recognition/app/tests/test_track_socket.py)
+  used the camera client, generated arrays, injected face geometry and
+  fake vector hits. A 20 px face and a 55 degree turn failed before
+  gallery lookup. In a later three-view batch only the middle view
+  qualified. The matcher rechecked the winning person and point in SQL.
+  Changing model bytes and updating an existing reference changed the
+  respective digests. Removing a reference during the request discarded
+  the reply. Malformed geometry, unbound cameras and unsafe permissions
+  did not grant access.
+- **Ownership and stale work.** [Camera tests](../../../services/camera/tests/test_face_replay.py)
+  used a scripted socket peer and disposable PostgreSQL. Paired H.264
+  fixtures verified masked pixels and aligned clocks with the CPU
+  detector. Injected scans verified that preview 5, main 55 and absolute
+  crop (910, 112, 1010, 212) stayed together. Two people crossed and
+  reversed screen order. Four overlapping regions were withheld and
+  only one member acquired a person ID. A delayed identification after
+  a missed scan could not label the resumed segment. The new segment
+  recorded its own unmatched result. A mismatched request ID or missing
+  revision failed validation. The [selector tests](../../../services/camera/tests/test_faces.py)
+  also cover a visit change without a track or segment change.
+- **Isolation.** Publishing recognition in shadow, attaching a matcher
+  to a shadow writer and trying to save a face directly all failed.
+  [Route tests](../../../services/camera/tests/test_routes.py) now use
+  replay for synthetic decisions alongside injected HA labels. Replay
+  opens no HA inlet. Restoring an earlier opt-in requires explicit review.
+  The four inventory digests and generated private reference with 12
+  paths matched 0.27.0 after excluding the package version.
+
+Repeat the camera cases with the [generated visit prerequisites](../../../services/camera/README.md#generated-rtsp-visit)
+and the face tests with the cached test images. From the repository root
+with the camera wheel and extras installed, run
+
+```sh
+python -m unittest discover -s services/camera/tests -p 'test_face*.py' -v
+services/face-recognition/test.sh -k 'track_matcher or track_socket'
+```
+
+The 0.28.0 wheel passed 295 tests with disposable PostgreSQL 15, a
+private Mosquitto socket, loopback RTSP and pinned CPU and sound models.
+One video benchmark initially skipped for lack of the sibling agent
+source. Supplying it and rerunning all seven kit tests passed, covering
+all 296 cases. The face suite passed 249 tests with six Pydantic
+deprecation warnings from importing camera settings in the older face
+test image. The lifespan check opened and removed the socket without
+adding a public route. Compose rendered the default, shadow, Coral and
+combined overlays without enabling the matcher.
+
+The tests cover data flow and decisions with synthetic inference.
+Physical stream calibration, InsightFace accuracy, live vector search,
+GPU load and gallery revision cost at household scale remain unverified.
+No deployment, device trial, household input, learning, saved visitor
+media or real notification.
+
 ### Required scenarios
 
 | Replay | Evidence to assert |

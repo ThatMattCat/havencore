@@ -180,6 +180,8 @@ class RouteTests(PostgresCase):
         return self.feed.detail(visit)["links"]
 
     def journey(self, **kwargs):
+        # Only synthetic replay may combine face decisions with injected HA edges.
+        self.draft.mode = "replay"
         self.start()
         a = self.cross(DRIVE, 0, person=PERSON)
         b = self.cross(ENTRY, 1500, **kwargs)
@@ -373,6 +375,7 @@ class RouteTests(PostgresCase):
         self.assertFalse(self.links(b))
 
     def test_independent_face_decisions(self):
+        self.draft.mode = "replay"
         self.route.arrival_input = None
         self.start()
         a = self.cross(DRIVE, 0, person=PERSON)
@@ -432,7 +435,10 @@ class RouteTests(PostgresCase):
         self.draft.cameras[0].source.adapter = "legacy"
         self.draft.cameras[0].capture = Capture(pre_roll_s=0)
         self.inventory.sources[1].adapter = "legacy"
-        a, b = self.journey()
+        self.start()
+        a = self.cross(DRIVE, 0)
+        b = self.cross(ENTRY, 1500)
+        self.assertEqual(self.signal(), b)
         self.assertFalse(self.links(a))
         self.assertFalse(self.links(b))
 
