@@ -23,6 +23,10 @@ subscriptions, settings or devices. See the [queue](../../next-steps.md)
 for the work, the [camera package](../../../services/camera/README.md)
 for setup and the [design](design.md) for the intended system.
 
+The [owner walkthrough](owner-review.md) compares the dashboard and
+phone against these limits. In particular, the setup message about
+delivery cannot guarantee what an independently configured agent does.
+
 ## Current capture and review
 
 1. [Face startup](../../../services/face-recognition/app/main.py) loads

@@ -178,6 +178,10 @@ Each is a decision point. A checked coding step does not enable a trial.
 
 ### Everyday use
 
+These are owner goals. The [CAM-13b walkthrough](services/camera/owner-review.md)
+shows the current screens, gaps and [priority fixes](services/camera/owner-review.md#priority-fixes).
+Face events still supply **Needs review** independently of visit history.
+
 - **Activity** groups visits, showing duration, cameras, route, people,
   vehicles, animals, sounds and a best still. Expand a visit for the
   sequence, clip, alternative crops, missing intervals, correction history

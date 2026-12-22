@@ -624,7 +624,12 @@ On an unlocked phone, open **More → Camera setup**. Select a camera,
 edit its [settings and shapes](../../havencore-companion-app/docs/mobile-design.md#camera-setup),
 name the revision and preview it. Review any exposed areas before
 publishing. **Compare and restore** keeps the current geometry.
-**Pause this camera** needs a separate confirmation. If the result is
+**Test main stream** and **Test sub stream** currently sample approved
+local files. Dimensions alone do not establish live coverage.
+**Pause this camera** needs a separate confirmation on the phone. It
+stops the shadow worker. The physical camera, existing face service,
+its routines and kiosk streams can continue. Keep [agent alerts](#camera-alerts)
+disabled for shadow sources regardless of the setup screen. If the result is
 uncertain, refresh and inspect the active revision before taking further
 action. Revoking a grant cannot cancel a write already dispatched.
 The [paired API](api-reference.md#paired-camera-setup) never returns
@@ -639,6 +644,9 @@ then **Rules and recipients**. Each camera starts with history only,
 UTC and no recipients. Set the time zone, sleep schedule and quiet hours.
 Add rules and choose the one to test. **Compare dry run** shows how the
 same sample fares under both revisions. Expand a case to see why.
+Read the summary for the effective result. If quiet hours hold Priority,
+the example stays in History. The example assumes that the camera
+supplies the required facts, including any dwell time. It sends nothing.
 Confirm to save this camera’s policy separately from capture settings.
 
 | Selection | What it permits |
@@ -781,7 +789,10 @@ For the dashboard, use **Activity** to filter and expand camera visits.
 [Split and merge](../services/camera/README.md#dashboard-visit-edits)
 require a separate opt-in. This lets anyone with dashboard access change
 visit grouping. Phone and display permissions cannot enable these edits.
-**People → Activity** still shows individual face service events.
+**People → Activity** and the phone’s **Camera activity** show individual
+face service events. That service supplies **Needs review**. Seeing
+“Unmatched face” in a visit does not open a review. The visit end reason
+“quiet” describes a lull in activity, independent of alert quiet hours.
 
 In **Permissions**, select the exact personal phone. Use individual
 permissions or edit its role under **Camera activity**, then set the

@@ -81,12 +81,24 @@ Start with the [audit](services/camera/readiness.md).
     [owner guide](companion-pairing.md#camera-alerts), [verification](services/camera/verification.md#isolated-release-rehearsal)
     and [Android roadmap](../../havencore-companion-app/docs/companion-roadmap.md#implementation-handoff).
     Synthetic checks only. No runtime, API, deployment or device changes.
-- [ ] **CAM-13b — Review the owner experience.**
+- [x] **CAM-13b — Review the owner experience.**
   Both. Walk through setup, zones, activity, review, health and rule
   simulation in narrow and wide synthetic renders. Check keyboard and
   large text. Compare with the [owner goals](camera-plan.md#everyday-use).
   Check whether shadow limits, legacy reviews and simulated outcomes are
   clear. Record prioritized fixes and reproducible checks.
+  - 2026-12-22 UTC. [Walkthrough and checks](services/camera/owner-review.md)
+    cover 45 dashboard captures, 46 Chromium tests, 111 focused Android
+    tests, debug assembly, lint (11 warnings) and mobile coverage.
+    Linked the [plan](camera-plan.md), [audit](services/camera/readiness.md),
+    [verification](services/camera/verification.md) and [board](havencore-project.md).
+    Clarified [setup](../services/camera/README.md#dashboard-camera-setup),
+    [owner](companion-pairing.md#phone-camera-setup) and [phone guidance](../../havencore-companion-app/docs/mobile-design.md#camera-setup).
+    The last [full Android run](../../havencore-companion-app/docs/companion-roadmap.md#implementation-handoff)
+    passed 457/459 including the updated camera retry check. Visit
+    revocation and wall mode passed separately. Recheck in CAM-15a.
+    Synthetic only. Physical accessibility and rollout remain open.
+    No UI or API changes.
 - [ ] **CAM-13c — Prepare a private preflight inventory.**
   Server. Map configured sources, HA events, MQTT consumers, owner rules,
   grants, masks and backup dependencies. Include manual triggers, other
@@ -160,10 +172,15 @@ See the [audit](services/camera/readiness.md). Keep new behavior off by default.
   activation, quiet hours, deduplication, fake phone pickup, public display
   limits, revocation, switchback and zero sends from replay or shadow.
 - [ ] **CAM-14i — Close the priority usability gaps.**
-  Both. Resolve the CAM-13b findings for the pilot. Split substantial
-  fixes into individual queue items. Verify rendered setup, visit detail,
-  review explanations and rule previews on desktop and phone. Check
-  empty, offline and denied states with synthetic data.
+  Both. Apply the [owner review](services/camera/owner-review.md#priority-fixes).
+  Show source, pause scope, coverage gaps, review eligibility and
+  simulated versus recorded outcomes. Verify setup, visits, health,
+  review and rule previews including empty, offline and denied states.
+- [ ] **CAM-14i2 — Keep camera controls readable at large text.**
+  Both. Reproduce the [render checks](services/camera/owner-review.md#repeat-the-review).
+  Fix tab overlap, vertex precision, times, crop labels and review text.
+  Keep phone destinations identifiable. Test individual controls,
+  keyboard focus and reflow in narrow and wide layouts.
 
 ### CAM-15 · Release preparation
 
@@ -171,10 +188,10 @@ Follow [release and recovery](services/camera/verification.md#release-and-recove
 Use disposable environments only.
 
 - [ ] **CAM-15a — Rehearse the pinned release.**
-  Both. Build the actual candidate artifacts. Test migration, restore,
-  old clients and rollback with synthetic data. Check the server upgrade
-  leaves new processing off. Recheck the Android timeout and record
-  memory, test coverage and outstanding risks.
+  Both. Build candidates. Test migration, restore, old clients and
+  rollback. Verify new processing stays off. Recheck [Android tests](../../havencore-companion-app/docs/companion-roadmap.md#implementation-handoff)
+  for speaker timeout, wall mode and visit revocation. Record memory,
+  coverage and risks.
 - [ ] **CAM-15b — Prepare the operator handoff.**
   Both. Document the approved-scope checklist, backup and restore checks,
   startup order, stop controls and rollback. Verify commands in isolation.

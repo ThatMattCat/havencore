@@ -1,6 +1,6 @@
 # Camera verification and rollout
 
-[Owner plan](../../camera-plan.md) · [Service design](design.md) · [Queue](../../next-steps.md) · [Past evidence](../../havencore-project.md#camera-work)
+[Owner plan](../../camera-plan.md) · [Service design](design.md) · [Owner walkthrough](owner-review.md#repeat-the-review) · [Queue](../../next-steps.md) · [Past evidence](../../havencore-project.md#camera-work)
 
 These are proposed experiments and release criteria. The
 [offline smoke test](../../../services/camera/README.md#offline-smoke-test)

@@ -1,0 +1,206 @@
+# Camera owner walkthrough
+
+CAM-13b · 2026-12-22 UTC · Dashboard at server `5c2faef` · Companion `3d3b299`
+
+**An owner can follow a visit, inspect a gap and try a rule. It is harder
+to tell which process is running, whether an unmatched visit face needs
+review or whether an alert could leave the server.** Keep
+the existing face service responsible for capture and review. Leave
+`AUTONOMY_CAMERA_ALERTS` at `{}` outside isolated tests.
+
+This is a walkthrough of the checked-out interfaces using independent test
+responses. The two clients use different fixtures. A name, a visit clip
+or an alert outcome on screen demonstrates how the client presents it.
+The [production audit](readiness.md#clients-and-controls) describes what
+the worker can actually supply. No deployment, installation, household
+input, device access or notification was involved.
+
+## What the owner sees
+
+The checks follow the goals for [setup](../../camera-plan.md#camera-setup),
+[everyday use](../../camera-plan.md#everyday-use) and
+[accessibility](../../camera-plan.md#accessible-by-default). The names in
+backticks identify [repeatable captures](#repeat-the-review).
+
+### Check a source
+
+Dashboard **Cameras → Setup & profiles** (`setup`, `sources`) separates
+discovery, approved inputs and the first local file sample. The pause
+explanation names the services that continue. Phone **More → Camera setup**
+(`start`, `inputs`, `pause`) separates settings, revision and confirmation.
+Both protect the physical camera settings.
+
+The dashboard promises “Recording and delivery stay off” and also offers
+Pause in Rules, away from the setup explanation. Android shows “Active” and
+“Test main stream” with 640 × 480 for a fixture. Its pause sheet names a
+shadow worker without saying that existing face capture continues. Neither a
+successful sample nor HA availability establishes continuous coverage or
+alignment.
+
+### Exclude part of the view
+
+In setup, open **Zones, exclusions and lines**. Both show a normalized grid,
+fixed masks, editable points and undo. The dashboard shows the walk direction
+and keyboard increments (`zones`, `walk`). Android labels its synthetic walk
+and says it uses no footage (`zone`, `nudge`, `walk`).
+
+This is a schematic. There is no check against the physical scene. At large
+text the diagram and coordinates separate. Android explains tapping and
+coordinates but leaves arrow nudging undisclosed. On the web the precise Y
+value is clipped.
+
+### Reconstruct a visit
+
+Dashboard **Activity** (`activity`, `sequence`, `media`) shows duration,
+filters, a possible route, grouped events, crop selection and user-controlled
+silent playback. Phone **More → Camera visits** (`feed`, `detail`,
+`sequence`) offers evidence on demand. Both distinguish a late event and a
+coverage gap of unknown length in text.
+
+The phone puts media and routes before the sequence. The 320 dp first sheet
+shows no explanation of the gap yet. Neither client explains alert delivery
+in ordinary visit detail. “Closed · quiet” describes how the visit ended.
+It says nothing about quiet hours. The dashboard has grouping history and
+optional split/merge. Rule filtering and the full correction history remain
+goals.
+
+### Decide whether to review
+
+**People → Activity** on the dashboard (`detections`) and **Camera activity**
+on the phone (`mixed`) show nine face events with one eligible review. Poor views
+remain activity. **Needs review** (`inbox`) opens the exact selected crop.
+Both confirmations (`label`, `crop`) explicitly separate labeling from adding
+a reference. Canceling on the phone sent no write.
+
+“Activity” also names the independent dashboard visit page. Phone **Visits**
+and **Activity** are adjacent, with icons alone at large text. “Unmatched
+face” appears in both visit detail and the review list. Only the existing
+face service supplies the queue today. The phone list gives time and camera
+before inspection, with no crop until requested. A visit score alone cannot
+establish review eligibility.
+
+### Diagnose coverage
+
+Open **Cameras → Health** or **Camera visits → Camera health** (`health`,
+`stalled`, `status`, `health-narrow`). Both distinguish missing readings
+from zero, timestamp reports, identify mirrored face counts and explain
+a stall. Both show CPU fallback and reduced rate.
+
+“Receiving frames” can coexist with three scan gaps, a disconnected Coral and
+a sensor offline in the dashboard fixture. On a narrow phone fallback is
+below the first screen. There is no comparison with this camera’s baseline,
+masked example or reversible recommendation.
+
+### Test an alert
+
+**Setup & profiles → Rules and recipients** or **More → Camera rules**.
+Select Priority, enable quiet hours, compare and expand Away (`policy`,
+`rules`, `recipients`, `comparison`, `explanation`). Both summaries show
+History with Priority held by quiet hours. The dashboard shows the selected
+phone waiting for opt-in. Android says comparisons send nothing and
+activation is separate.
+
+Expanded detail emphasizes “Priority”. On a small screen the effective
+result, dry-run warning and save action can be screens apart. A preview
+assumes matching input facts. It cannot establish a supported dwell
+threshold, activation or delivery.
+
+## Priority fixes
+
+Use these checks in the [queue](../../next-steps.md). CAM-13b changes
+tests and documentation only.
+
+1. **P0 · State what stops and what can still send.** CAM-13d must first
+   block [shadow delivery](readiness.md#delivery-boundary). CAM-14a and
+   CAM-14i should identify file, mirror, HA status and stream sources,
+   show the active processor beside its revision and scope every Pause
+   control. Check setup, Rules and the pause receipt with independent
+   legacy processing. An owner must know that face capture and existing
+   routines continue. A sample should report what was actually read.
+   Avoid a global assurance about delivery from a camera setting.
+2. **P1 · Explain the decision at the point of action.** CAM-14h and
+   CAM-14i should put “Example only · History because quiet hours held
+   Priority · No alert sent” beside the expanded result and save action
+   for this case. Distinguish saving a policy, phone consent and server
+   activation. Replay the [missing dwell fact](readiness.md#what-a-preview-proves).
+   Flag unsupported conditions before activation. In visit detail, show
+   a recorded decision or say it is unavailable. Never infer delivery
+   from a preview, visit end reason or empty inbox.
+3. **P1 · Identify the source of review.** CAM-14e2 and CAM-14i should
+   distinguish visit history from face events in navigation and detail.
+   State whether a review is available and why. Try a poor view, a
+   usable unmatched face, a later match, expired media and a revoked
+   grant. Require at most one authorized review, retain separate
+   reference consent and give the owner a way back to the same visit.
+4. **P1 · Keep labels and precision readable.** At 320 CSS px and 200%
+   root text, `setup` shows “Locations” running under its neighbor,
+   `zones` cuts off the end of 0.199 and splits Delete, `activity` splits
+   the seconds in the time and `media` truncates the selected crop.
+   The review controls stay at 13 px (Review face) and 15 px (Save label)
+   at both root sizes. CAM-14i2 should reflow individual controls, keep
+   the selected identity/time available in text and retest focus and
+   precision. All 45 web captures reported zero horizontal overflow
+   in `main`. A page width assertion misses these failures.
+5. **P2 · Reduce scrolling and explain degraded coverage.** Surface the
+   key gap, last usable observation and fallback reason near the visit
+   or health heading. Keep counters available below. Compare running,
+   stalled, stale and missing reports without implying a healthy camera
+   from one fresh frame. Retain visible navigation cues at large text.
+   Baselines, masked examples and physical alignment remain future work.
+
+## Repeat the review
+
+From the server checkout, with the frontend dependencies and Playwright
+Chromium installed, run the [intercepted dashboard tests](../../../services/agent/frontend/tests/dashboard.test.js).
+They serve the build inside the browser, including synthetic API,
+WebSocket and media responses. No development proxy is needed.
+
+```bash
+cd services/agent/frontend
+npm run build
+shots=$(mktemp -d)
+CAMERA_RENDER_DIR="$shots" npm test
+printf '%s\n' "$shots"
+```
+
+Build and 46 tests passed. Compare each `NAME-1366-100.png` with
+`NAME-320-100.png` and `NAME-320-200.png` at 844 px height. The last
+number sets root font size in percent. This isolates root text reflow.
+Check single controls at native size. Enter opened setup, discovery,
+review, health and comparison. Right then Shift+Up
+moved the selected vertex to 0.26, 0.199. Undo restored Y to 0.2.
+From the expanded visit, Tab reached the still selector, Down switched
+to the crop and Tab then Enter loaded a paused, muted clip. Tab from
+the comparison heading reached Away and Enter exposed its explanation.
+
+In the sibling Android checkout with JDK 17, SDK 35 and cached dependencies,
+run the [phone tests](../../../../havencore-companion-app/docs/mobile-design.md#reproduce-the-camera-and-people-review).
+
+```bash
+./gradlew --offline :app:assembleDebug :app:lintDebug :app:testDebugUnitTest \
+  --tests '*CameraSetupTest' --tests '*VisitHistoryTest' \
+  --tests '*VisitorsTest' --tests '*CameraRulesTest'
+python3 scripts/check-mobile-coverage.py
+```
+
+Debug assembly and lint passed with 11 existing warnings. All 111 tests
+in those four classes passed. Coverage checked 20 pages and 179 distinct
+route references. Compare `narrow-*.png` (320 × 680 dp, dark, 150% text)
+and `wide-*.png` (800 × 1024 dp, light, default text) in
+`app/build/reports/{camera-setup,visits,hc16,camera-rules}/`.
+Android 35 Robolectric and mock HTTPS exercised the personal phone role
+at both widths. The tests scroll to selected controls and request keyboard
+focus. Enter opened health, returned to visits, opened detail, canceled
+pause and labeling, tested a file and expanded Away. Right moved the
+selected point from 0.20 to 0.21, Tab focused point two and the preview
+contained the edit. The phone tests use semantics for other actions.
+
+The [full Android suite](../../../../havencore-companion-app/docs/companion-roadmap.md#implementation-handoff)
+had intermittent failures. The last run passed 457 of 459. The visit
+revocation timeout and wall mode assertion passed on separate reruns.
+Recheck them in CAM-15a.
+
+This sampled keyboard paths and visual states. Full keyboard traversal,
+browser zoom, screen readers, TalkBack, dynamic system insets, a real
+soft keyboard, physical reach, device playback and performance
+remain unverified. There was no owner trial or accessibility certification.

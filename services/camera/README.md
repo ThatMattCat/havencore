@@ -1032,6 +1032,11 @@ The agent also supports [phone configuration](../../docs/companion-pairing.md#ph
 with a separate grant per camera. The private setup credential stays
 on the server. Kiosks cannot use these controls.
 
+Keep [agent alerts](../../docs/companion-pairing.md#camera-alerts)
+disabled for shadow sources. The [setup screen](../../docs/services/camera/owner-review.md)
+cannot establish whether an independent agent or existing routine is
+armed. Pausing here affects only the selected shadow worker.
+
 1. Start with the [operator configuration](#operator-configuration).
    Use a fresh camera ID for a replacement. Review the new masks and
    bindings and revoke superseded grants before commissioning it. The

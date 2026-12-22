@@ -24,6 +24,13 @@ agent camera alerts off outside isolated tests. The queue adds delivery
 isolation before integration and checks previewed rules against emitted
 facts. Synthetic verification only. No deployment or device changes.
 
+CAM-13b, 2026-12-22 UTC. The [owner walkthrough](services/camera/owner-review.md)
+records synthetic dashboard and Android renders and keyboard checks.
+Keep the delivery block in CAM-13d. Check source and pause scope,
+legacy review eligibility and simulated versus recorded outcomes as
+their connections land. CAM-14i and CAM-14i2 cover pilot wording and
+large text separately. No runtime change or physical trial.
+
 ### Completed camera development
 
 [HavenCore cameras](camera-plan.md) through CAM-12d, 2026-12-22.

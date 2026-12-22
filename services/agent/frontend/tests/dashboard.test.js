@@ -4,6 +4,7 @@ import { chromium } from 'playwright';
 import { fixtures } from './fixtures.js';
 import { simulation } from './setup.js';
 import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { entry, other, peer, summary, recap } from './visits.js';
 
 let browser;
@@ -12,6 +13,35 @@ after(async () => { await browser?.close(); });
 
 // Serve the production build directly to the browser, with no dev proxy or live backend.
 const origin = 'https://haven.test';
+
+// Opt-in evidence from the same intercepted states as the interaction tests.
+// Root text scaling deliberately leaves fixed pixel sizes unchanged.
+async function cameraRender(page, name, anchor) {
+	const folder = process.env.CAMERA_RENDER_DIR;
+	if (!folder) return;
+	const viewport = page.viewportSize();
+	const root = page.locator('html');
+	const original = await root.evaluate(el => el.style.fontSize);
+	try {
+		for (const [width, scale] of [[1366, 100], [320, 100], [320, 200]]) {
+			await page.setViewportSize({width, height: 844});
+			await root.evaluate((el, size) => el.style.fontSize = size, scale + '%');
+			const font = await anchor.evaluate(async el => {
+				await document.fonts.ready;
+				el.scrollIntoView({block: 'center', inline: 'nearest'});
+				return getComputedStyle(el).fontSize;
+			});
+			const overflow = await page.locator('main').evaluate(el => el.scrollWidth - el.clientWidth);
+			const key = `${name}-${width}-${scale}`;
+			console.log(key, 'anchor font', font, 'main overflow (px)', overflow);
+			await page.screenshot({path: join(folder, key + '.png')});
+		}
+	} finally {
+		await root.evaluate((el, size) => el.style.fontSize = size, original);
+		await page.setViewportSize(viewport);
+	}
+}
+
 async function dashboard(t, width = 1366) {
 	const page = await browser.newPage({viewport: {width, height: 844}, reducedMotion: 'reduce'});
 	page.setDefaultTimeout(4000);
@@ -299,6 +329,7 @@ test('activity retains mixed outcomes and only counts reviews on this page', asy
 	await page.route('**/face/detections?*', route => route.fulfill({json: mixed}));
 	await page.goto(origin + '/people/detections');
 	await page.getByText(/Events shown · 9\s+Needs review · 1/).waitFor();
+	await cameraRender(page, 'detections', page.getByText(/Events shown · 9/));
 	const rows = page.locator('article');
 	assert.deepEqual(await rows.locator('.name').allTextContents(), [
 		'No face detected', 'Unmatched face', 'Robin', 'Face quality too low', 'Profile unavailable',
@@ -385,13 +416,15 @@ test('review waits for the photo, previews the exact crop and labels without add
 	assert.equal(await button(page, 'Review face').count(), 0);
 	release();
 	await page.getByText('Faces shown · 1').waitFor();
+	await cameraRender(page, 'inbox', button(page, 'Review face'));
 	await button(page, 'Review face').press('Enter');
 	const crop = page.getByAltText('Selected face for this review');
 	await crop.waitFor();
 	assert.equal(await crop.getAttribute('src'), 'data:image/jpeg;base64,' + state.crop);
 	assert.equal(await button(page,'Add reference photo').count(), 0);
 	await page.getByRole('combobox').selectOption(robin.person_id);
-	await button(page,'Review label').click();
+	await button(page,'Review label').press('Enter');
+	await cameraRender(page, 'label', button(page, 'Save label'));
 	assert.equal(state.writes.length, 0);
 	await button(page,'Save label').click();
 	await page.getByText('No faces to review.').waitFor();
@@ -802,6 +835,7 @@ test('visit filters use browser time, preserve the cursor and recheck both ends 
 
 test('keyboard sequence, silent clip, alternative crop, expiry, background clearing and narrow layouts', async t => {
 	const {page, first, state} = await activity(t);
+	await cameraRender(page, 'activity', first);
 	await first.focus();
 	await page.keyboard.press('Enter');
 	const list = page.getByRole('region',{name:'Visit sequence'}).getByRole('listitem');
@@ -816,6 +850,8 @@ test('keyboard sequence, silent clip, alternative crop, expiry, background clear
 	assert.equal(await page.getByLabel('Still image').evaluate(el=>el===document.activeElement), true);
 	await page.keyboard.press('ArrowDown');
 	await page.getByAltText(/Crop/).waitFor();
+	await cameraRender(page, 'media', page.getByLabel('Still image'));
+	await cameraRender(page, 'sequence', list.nth(2));
 	await page.keyboard.press('Tab');
 	await page.keyboard.press('Enter');
 	const video = page.locator('video');
@@ -983,10 +1019,12 @@ async function setupPage(t, width=1366) {
 
 test('setup previews inheritance, stream roles, sound and quotas before a named revision',async t=>{
 	const {page,state}=await setupPage(t,320);
+	await cameraRender(page, 'setup', page.getByText('Camera setup', {exact:true}));
 	await page.locator('summary').filter({hasText:'Home Assistant discovery'}).press('Enter');
 	await page.getByText(/camera.sample_main/).waitFor();
 	await page.getByRole('button',{name:'Test sub file'}).press('Enter');
 	await page.getByText(/640 × 360/).waitFor();
+	await cameraRender(page, 'sources', page.getByText(/640 × 360/));
 	await page.getByLabel(/^small ·/).selectOption('main');
 	await page.getByLabel(/^Starting profile/).selectOption('driveway');
 	await page.getByLabel(/^Samples per second/).clear();
@@ -1064,6 +1102,7 @@ test('keyboard geometry edits, walk comparison, undo and camera isolation',async
 	const y=page.getByRole('spinbutton',{name:'Vertex 1 Y'});
 	await vertex.press('ArrowRight');
 	await vertex.press('Shift+ArrowUp');
+	await cameraRender(page, 'zones', vertex);
 	assert.equal(await x.inputValue(),'0.26');
 	assert.equal(await y.inputValue(),'0.199');
 	await press('Undo edit');
@@ -1093,6 +1132,7 @@ test('keyboard geometry edits, walk comparison, undo and camera isolation',async
 	await page.getByLabel('Reverse walk').press('Space');
 	await press('Preview changes');
 	await page.getByText('Walk replay').waitFor();
+	await cameraRender(page, 'walk', page.getByText('Walk replay'));
 	await page.getByText(/discard queued work/).waitFor();
 	assert.equal(await page.getByText(/positive to negative/).count(),2);
 	const body=state.writes.at(-1);
@@ -1348,6 +1388,7 @@ test('rule review binds explicit recipients and clears stale drafts on conflict 
 	const button = name => page.getByRole('button',{name,exact:true}).press('Enter');
 	await button('Rules and recipients');
 	await button('Add rule');
+	await cameraRender(page, 'policy', page.getByText(/Dry run only/));
 	await page.getByRole('combobox',{name:'Outcome'}).selectOption({label:'Priority'});
 	await page.getByRole('combobox',{name:'Movement'}).selectOption({label:'Dwell'});
 	await page.getByLabel('Quiet hours',{exact:true}).check();
@@ -1359,7 +1400,13 @@ test('rule review binds explicit recipients and clears stale drafts on conflict 
 	assert.equal(last.settings.rules[0].when.dwell_s,30);
 	assert.equal(last.settings.rules[0].action.priority,'high');
 	assert.equal(last.settings.quiet_hours.end,'07:00');
-	await page.getByText(/Away · History/).click();
+	const away = page.getByText(/Away · History/);
+	await page.keyboard.press('Tab');
+	assert.ok(await away.evaluate(el => el === document.activeElement));
+	await page.keyboard.press('Enter');
+	await page.getByText(/Proposed · person_1 · Priority/).waitFor();
+	await cameraRender(page, 'rules', away);
+	await cameraRender(page, 'recipients', page.getByText('Selected access'));
 	for (const width of [320,390,768,1366]) {
 		await page.setViewportSize({width,height:844});
 		assert.ok(await page.locator('.rules').evaluate(el=>el.scrollWidth-el.clientWidth < 2),'overflow at '+width);
@@ -1453,6 +1500,7 @@ test('camera health isolates readings, distinguishes missing metrics and expires
 	await button('Health').press('Enter');
 	await page.getByText(/CPU fallback · Reduced rate/).waitFor();
 	await page.getByText('Blurred image').waitFor();
+	await cameraRender(page, 'health', page.getByText(/CPU fallback · Reduced rate/));
 	assert.equal(await page.locator('dl div').filter({hasText:'Repeated frames'}).locator('dd').innerText(), '0');
 	for (const width of [1366,768,390,320]) {
 		await page.setViewportSize({width,height:850});
@@ -1460,6 +1508,7 @@ test('camera health isolates readings, distinguishes missing metrics and expires
 	}
 	await page.getByRole('combobox',{name:'Camera'}).selectOption(long);
 	await page.getByText('Stream stalled',{exact:true}).waitFor();
+	await cameraRender(page, 'stalled', page.getByText('Stream stalled',{exact:true}));
 	await page.getByText('Recognition metrics unavailable.').waitFor();
 	await page.getByText('Input and service metrics unavailable.').waitFor();
 	assert.equal(await page.locator('p').filter({hasText:long}).innerText(), long);
