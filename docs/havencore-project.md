@@ -31,6 +31,11 @@ legacy review eligibility and simulated versus recorded outcomes as
 their connections land. CAM-14i and CAM-14i2 cover pilot wording and
 large text separately. No runtime change or physical trial.
 
+CAM-13c, 2026-12-22 UTC. Use the [private worksheet](services/camera/preflight.md)
+for the CAM-15 operator handoff. The [example report](../services/camera/fixtures/preflight-report.json)
+shows simulated gaps. Only the owner-approved preflight can establish
+actual coverage, ownership, current deletions and restore results.
+
 ### Completed camera development
 
 [HavenCore cameras](camera-plan.md) through CAM-12d, 2026-12-22.

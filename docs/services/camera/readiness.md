@@ -71,7 +71,9 @@ uses an HA script and `home/cameras/snapshots`. A paired current snapshot
 uses its own exact HA grant. A phone's one-shot device action uploads to
 `/api/companion/upload` and can use `/api/identify`. These flows and the
 [kiosk stream](#clients-and-controls) do not feed the visit writer.
-Inventory them separately before changing any producer or source.
+Use the [private preflight worksheet](preflight.md) to inventory them
+separately before changing any producer or source. The checked-in
+report covers synthetic data only.
 
 **Evidence.** In [face tests](../../../services/face-recognition/app/tests),
 `test_camera_shadow` counts capture, learning and publication with fake

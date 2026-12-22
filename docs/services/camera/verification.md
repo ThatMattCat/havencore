@@ -1413,12 +1413,14 @@ Changing the production model is a separate decision.
 
 ## Release and recovery
 
-1. **Preflight.** Inventory legacy subscriptions and enabled rules.
+1. **Preflight.** With owner approval, complete the [private inventory](preflight.md)
+   including manual paths, subscribers, owner rules, grants and masks.
    Back up configuration, gallery files, PostgreSQL and corresponding
-   vector state. Test restore in isolation. Pin the previous images and
-   schema readers. Add fields first, keep old projections and exercise
-   old phone and dashboard behavior. Ship server support before clients
-   that depend on it.
+   vector state. Check [recovery evidence](preflight.md#recovery-evidence)
+   including newer deletions and revocations. Test restore in isolation.
+   Pin the previous images and schema readers. Add fields first, keep
+   old projections and exercise old phone and dashboard behavior. Ship
+   server support before clients that depend on it.
 2. **Replay.** Pass functional, upgrade, privacy, accessibility and failure
    scenarios. Use the [development checks](../../development.md#companion-development)
    and [dashboard browser suite](../../../services/agent/frontend/README.md#build-and-check)

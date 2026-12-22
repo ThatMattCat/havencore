@@ -364,7 +364,8 @@ authenticated change cursor directly. An example notice with synthetic identifie
 Look up the authoritative revision privately before acting. Reject
 malformed, stale or unknown notices. Use a separate versioned health feed
 with per-camera timestamps, expiry and offline status. Keep health out
-of triage. Inventory existing subscribers to `haven/face/trigger/+`,
+of triage. Use the [private preflight](preflight.md#triggers-subscribers-and-owners)
+to inventory existing subscribers to `haven/face/trigger/+`,
 `identified`, `unknown`, `no_face` and `status` under `haven/face/`.
 Preserve the [legacy contract](../face-recognition/README.md#mqtt-contract)
 through an adapter during migration. Only one path may cause capture,

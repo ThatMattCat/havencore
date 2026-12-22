@@ -5,3 +5,4 @@ include fixtures/ha-bindings.json fixtures/routes.yaml
 include fixtures/shadow.yaml fixtures/shadow-inventory.yaml fixtures/shadow-ha.yaml
 include fixtures/shadow-sound.yaml fixtures/sound-inventory.yaml
 include tests/test_*.py tests/synthetic_sound.py
+include preflight.py fixtures/preflight.yaml fixtures/preflight-report.json

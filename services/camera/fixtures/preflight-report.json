@@ -1,0 +1,140 @@
+{
+  "blocked": true,
+  "companion_upload": true,
+  "issues": [
+    "restore_gap.backups.vectors",
+    "restore_gap.recovery.evidence_erasures",
+    "restore_gap.recovery.isolated_restore"
+  ],
+  "restore": {
+    "backups": {
+      "agent_sql": "matched",
+      "broker": "matched",
+      "camera_sql": "matched",
+      "configuration": "matched",
+      "face_sql": "matched",
+      "gallery": "matched",
+      "ha": "matched",
+      "images": "matched",
+      "media": "matched",
+      "readers": "matched",
+      "snapshots": "matched",
+      "vectors": "different_set"
+    },
+    "checks": {
+      "cleanup_rechecks": true,
+      "delivery_fenced": true,
+      "evidence_erasures": false,
+      "face_deletions": true,
+      "isolated_restore": false,
+      "pauses_masks": true,
+      "revocations": true
+    }
+  },
+  "schema_version": 1,
+  "scope": "offline worksheet only",
+  "sources": [
+    {
+      "displays": {
+        "alert_camera": 1,
+        "alerts": 1,
+        "hls_opt_in": 1,
+        "public_preview": 1,
+        "room_target": 1,
+        "stream": 1
+      },
+      "ha_events": {
+        "person": 1
+      },
+      "issues": [
+        "policy.pinned",
+        "missing.mqtt.status",
+        "duplicate_owner.capture",
+        "duplicate_owner.alerts"
+      ],
+      "mqtt": {
+        "cleanup_status": 2,
+        "identified": 1,
+        "no_face": 0,
+        "other": 0,
+        "snapshots": 2,
+        "status": null,
+        "trigger": 1,
+        "trigger_observers": 1,
+        "unknown": 2,
+        "visit": 0
+      },
+      "owners": {
+        "learning": 0,
+        "manual": 2,
+        "other_alerts": 0,
+        "other_capture": 0,
+        "review": 1
+      },
+      "phones": {
+        "camera_configure": 0,
+        "camera_read": 1,
+        "clip_read": 0,
+        "editor": 0,
+        "opted_in": 1,
+        "people_enroll": 0,
+        "people_read": 1,
+        "people_review": 0,
+        "sound_read": 0,
+        "target": 1,
+        "visit_read": 1
+      },
+      "physical_owners": {
+        "alerts": 2,
+        "capture": 2,
+        "learning": 0,
+        "review": 1
+      },
+      "pinned": true,
+      "policy_actions": {
+        "digest": 1,
+        "history": 1
+      },
+      "routines": {
+        "disabled": 1,
+        "enabled": 2,
+        "origins": {
+          "edited": 1,
+          "owner": 1,
+          "seed": 1
+        }
+      },
+      "row": 1,
+      "snapshots": [
+        "enrollment",
+        "guided",
+        "mqtt_tool",
+        "phone",
+        "room",
+        "vision_tool",
+        "watch"
+      ],
+      "worker": {
+        "adapter": "legacy",
+        "audio": false,
+        "camera_masks": 0,
+        "enabled": true,
+        "ha_inputs": {
+          "animal": 1,
+          "contact": 1,
+          "doorbell": 1,
+          "main": 1,
+          "motion": 1,
+          "person": 1,
+          "sub": 1,
+          "vehicle": 1
+        },
+        "host_masks": 1
+      },
+      "worker_rules": 0
+    }
+  ],
+  "synthetic": true,
+  "unreviewed_bindings": [],
+  "worker": "shadow"
+}

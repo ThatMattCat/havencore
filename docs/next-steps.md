@@ -99,12 +99,20 @@ Start with the [audit](services/camera/readiness.md).
     revocation and wall mode passed separately. Recheck in CAM-15a.
     Synthetic only. Physical accessibility and rollout remain open.
     No UI or API changes.
-- [ ] **CAM-13c — Prepare a private preflight inventory.**
+- [x] **CAM-13c — Prepare a private preflight inventory.**
   Server. Map configured sources, HA events, MQTT consumers, owner rules,
   grants, masks and backup dependencies. Include manual triggers, other
   snapshot users, HLS, policy pins and deletion records. Build a redacted
   fixture report. Flag missing data, duplicate owners and restore gaps.
   Leave actual inventory to the owner-approved preflight.
+  - 2026-12-22 UTC. [Offline checker and guide](services/camera/preflight.md)
+    verified in 263 isolated camera tests including 11 preflight cases.
+    The source archive reproduced the [redacted fixture](../services/camera/fixtures/preflight-report.json).
+    Ruff, queue tests and links passed. Updated the [package](../services/camera/README.md),
+    [audit](services/camera/readiness.md), [design](services/camera/design.md),
+    [release checks](services/camera/verification.md#release-and-recovery)
+    and [board](havencore-project.md). Synthetic only. Actual coverage,
+    ownership and restore remain unverified. No deployment or alerts.
 - [ ] **CAM-13d — Block delivery from shadow and replay.**
   Server. Reproduce the [five producer cases](services/camera/readiness.md#delivery-boundary).
   Require explicit production authority tied to the source visit. Fail
@@ -193,8 +201,9 @@ Use disposable environments only.
   for speaker timeout, wall mode and visit revocation. Record memory,
   coverage and risks.
 - [ ] **CAM-15b — Prepare the operator handoff.**
-  Both. Document the approved-scope checklist, backup and restore checks,
-  startup order, stop controls and rollback. Verify commands in isolation.
+  Both. Document the approved-scope [checklist](services/camera/preflight.md),
+  backup and restore checks, startup order, stop controls and rollback.
+  Verify commands in isolation.
   Link the runbook and remaining gates from the board. End the coding
   run with a readiness summary and the first owner decision.
 
@@ -208,7 +217,7 @@ events or unstable resource use.
 
 | Stage | Scope after explicit authorization |
 |---|---|
-| CAM-15 release | Inventory actual sources, rules and subscribers. Verify backups, deletions and restore. Deploy server and dashboard first with new processing off. |
+| CAM-15 release | Complete the [private inventory](services/camera/preflight.md) of actual sources, rules and subscribers. Verify backups, deletions and restore. Deploy server and dashboard first with new processing off. |
 | CAM-16 comparison | Shadow one chosen camera with isolated metadata. Keep legacy authoritative. No new learning, retained media, settings writes or alerts. Check HA and kiosk continuity. |
 | CAM-17 calibration | Compare day and infrared, distance and pose, useful reviews per 100 visits, missed visitors and wrong names. Test USB recovery and competing voice workloads. Review settings changes separately. |
 | CAM-18 pilot | Switch one chosen camera to history first. Verify one producer, emergency stop and switchback. Keep other cameras unchanged. |

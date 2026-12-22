@@ -1,0 +1,88 @@
+# Synthetic only. Deliberately incomplete and unsafe. See the preflight guide.
+schema_version: 1
+synthetic: true
+worker: shadow
+companion_upload: true
+sources:
+  - camera: demo_entry
+    physical: example_unit
+    worker_ref: entry_burst
+    capture_expected: true
+    ha_events: [person]
+    ha_inputs:
+      - {id: primary, label: main}
+      - {id: secondary, label: sub}
+      - {id: walk, label: person}
+      - {id: pet, label: animal}
+      - {id: drive, label: vehicle}
+      - {id: general, label: motion}
+      - {id: gate, label: contact}
+      - {id: bell, label: doorbell}
+    mqtt:
+      trigger: [burst_service]
+      trigger_observers: [audit_reader]
+      identified: [routine_engine]
+      unknown: [routine_engine, audit_reader]
+      no_face: []
+      # status unreviewed
+      snapshots: [tool_client, vision_client]
+      cleanup_status: [tool_client, vision_client]
+      visit: []
+      other: []
+    owners:
+      manual: [burst_service, competing_service]
+      other_capture: []
+      review: [burst_service]
+      learning: []
+      other_alerts: []
+    routines:
+      - {origin: seed, topic: identified, consumer: routine_engine, enabled: true, alerts: true}
+      - {origin: edited, topic: no_face, consumer: routine_engine, enabled: false, alerts: true}
+      - {origin: owner, topic: unknown, consumer: routine_engine, enabled: true, alerts: true}
+    policy: {revision: 42, actions: [history, digest]}
+    snapshots: [enrollment, guided, mqtt_tool, vision_tool, watch, phone, room]
+    phones:
+      camera_read: [demo_phone]
+      visit_read: [demo_phone]
+      clip_read: []
+      sound_read: []
+      people_read: [demo_phone]
+      people_review: []
+      people_enroll: []
+      camera_configure: []
+      editor: []
+      target: [demo_phone]
+      opted_in: [demo_phone]
+    displays:
+      alerts: [demo_display]
+      alert_camera: [demo_display]
+      room_target: [demo_display]
+      public_preview: [demo_display]
+      stream: [demo_display]
+      hls_opt_in: [demo_display]
+    paths_mask_checked: true
+    expected_worker_masks: 1
+
+policy_pins: {demo_entry: 42}
+backup_set: sample_cut
+backups:
+  configuration: sample_cut
+  ha: sample_cut
+  broker: sample_cut
+  agent_sql: sample_cut
+  face_sql: sample_cut
+  gallery: sample_cut
+  snapshots: sample_cut
+  vectors: older_cut
+  camera_sql: sample_cut
+  media: sample_cut
+  images: sample_cut
+  readers: sample_cut
+recovery:
+  face_deletions: true
+  cleanup_rechecks: true
+  evidence_erasures: false
+  revocations: true
+  pauses_masks: true
+  delivery_fenced: true
+  isolated_restore: false

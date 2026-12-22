@@ -10,6 +10,10 @@ The [shadow service](#shadow-service) compares object tracks with coarse
 legacy burst outcomes. The [production path audit](../../docs/services/camera/readiness.md)
 distinguishes worker behavior from library tests. The existing face
 service still owns capture, recognition and review.
+The [private preflight](../../docs/services/camera/preflight.md) compares
+a local worksheet with settings and inventory. Run the synthetic example
+from the checkout or source archive. The checker stays outside the
+service image and wheel. Actual inventory needs separate owner approval.
 See the [design](../../docs/services/camera/design.md)
 and [verification plan](../../docs/services/camera/verification.md).
 The [extension and upgrade guide](EXTENDING.md) covers the offline
