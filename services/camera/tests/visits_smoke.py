@@ -41,6 +41,15 @@ async def main():
             access = (await client.get(path + "/access")).json()
             assert access["visit_cameras"] == ["demo_entry"]
             query = {"camera": "demo_entry"}
+            health = (await client.get(path + "/health", params=query)).json()
+            assert health["backend"] == "cpu" and health["stream"]["scans"] > 0
+            if "Authorization" in headers:
+                assert not {"recognition", "audio", "storage", "broker"}.intersection(
+                    health
+                )
+            else:
+                assert health["recognition"]["rejections"] == {"lighting": 1}
+                assert health["storage"] == "ok"
             recap = (await client.get(path + "/recap", params=query)).json()
             assert recap["visits"] == 1 and recap["by_label"]["animal"] == 1
             assert recap["encounters"] and not recap["partial"]
@@ -94,7 +103,9 @@ async def main():
                 question="Show people in the path zone in the last 10 minutes",
             ),
         )
-        assert answer.status_code == 200 and "no-store" in answer.headers["cache-control"]
+        assert (
+            answer.status_code == 200 and "no-store" in answer.headers["cache-control"]
+        )
         (source,) = answer.json()["sources"]
         assert source["visit_id"] == item["visit_id"]
         assert source["zone_event"] in ("dwell", "stop")
@@ -170,6 +181,10 @@ async def main():
         assert (await client.get(setup)).json()["cameras"][0]["health"] is None
 
         client.headers = {"Authorization": "Bearer fixture"}
+        paused = (
+            await client.get("/companion/pairing/visits/health", params=query)
+        ).json()
+        assert paused["status"] == "paused" and "stream" not in paused
         setup = "/companion/pairing/camera-setup"
         catalog = (await client.get(setup, params=query)).json()
         assert catalog["history"] == [2, 1] and catalog["revision"] == 3

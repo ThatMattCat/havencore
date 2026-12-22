@@ -25,6 +25,7 @@ EXTRAS = all(
 if EXTRAS:
     import httpx
 
+    from haven_camera.coral import CoverageGap
     from haven_camera.cpu import CpuDetector
     from haven_camera.service import application, reads
     from haven_camera.shadow import Shadow
@@ -217,6 +218,11 @@ class ShadowTests(PostgresCase):
                     if i == 0:
                         await asyncio.sleep(0.24)
                 headers["x-outcome"] = "unknown"
+                headers["x-rejection"] = "private"
+                self.assertEqual(
+                    (await api.post(INPUT + "finish", headers=headers)).status_code, 400
+                )
+                headers["x-rejection"] = "below_review"
                 self.assertEqual(
                     (await api.post(INPUT + "finish", headers=headers)).status_code, 204
                 )
@@ -233,6 +239,17 @@ class ShadowTests(PostgresCase):
                 self.assertEqual(health["broker"], "offline")
                 self.assertGreaterEqual(health["sweeps"], 1)
                 self.assertNotIn(ticket, str(health))
+                self.assertNotIn("private", str(health))
+                row = health["cameras"]["demo_entry"]
+                self.assertEqual(row["recognition"]["unknown"], 1)
+                self.assertEqual(row["recognition"]["rejections"], {"below_review": 1})
+                stream = row["stream"]
+                self.assertEqual(stream["samples"], 2)
+                self.assertEqual(stream["scans"], 2)
+                self.assertEqual(stream["repeated"], 1)
+                self.assertEqual(stream["pending"], 0)
+                self.assertGreaterEqual(stream["lag_ms"], 0)
+                self.assertGreaterEqual(stream["mean_scan_ms"], 0)
                 calls = shadow.pool._cpu.calls
                 self.assertEqual(len(calls), 4)
                 self.assertTrue(all(0 < seconds <= 0.4 for seconds, _ in calls))
@@ -275,6 +292,37 @@ class ShadowTests(PostgresCase):
                 ("closed", "restart"),
             )
 
+    def test_pressure_and_missing_scans_are_camera_local(self):
+        asyncio.run(self.pressure())
+
+    async def pressure(self):
+        async with self.start() as shadow:
+            worker = shadow.cameras["demo_entry"]
+            source = worker.source
+            ticket = source.begin()
+            with patch.object(
+                worker.scanner,
+                "scan",
+                side_effect=[asyncio.TimeoutError(), CoverageGap("rate_limited")],
+            ):
+                now = millis()
+                self.assertTrue(source.offer(ticket, now, 96, 32, RGB))
+                self.assertEqual(worker.stream_metrics()["pending"], 1)
+                await until(lambda: worker.counts["gap"] == 1)
+                await asyncio.sleep(0.23)
+                self.assertTrue(source.offer(ticket, millis(), 96, 32, RGB))
+                self.assertTrue(source.finish(ticket, "no_frames"))
+                await until(lambda: source.counts["no_frames/gap"] == 1)
+            row = shadow.health()["cameras"]["demo_entry"]
+            self.assertEqual(row["recognition"]["no_frames"], 1)
+            self.assertEqual(row["recognition"]["rejections"], {})
+            self.assertIsNone(row["last_scan"])
+            self.assertIsNone(row["stream"]["mean_scan_ms"])
+            self.assertEqual(row["stream"]["scans"], 0)
+            self.assertEqual(row["stream"]["timeouts"], 1)
+            self.assertEqual(row["stream"]["rate_limited"], 1)
+            self.assertEqual(row["stream"]["gaps"], 2)
+
     def test_fallback_three_tiled_sources_tick_sweep_and_revision_stop(self):
         for i in (1, 2):
             other = self.draft.cameras[0].model_copy(deep=True)
@@ -309,6 +357,9 @@ class ShadowTests(PostgresCase):
                 (health["backend"], health["reason"]), ("cpu", "worker_unavailable")
             )
             self.assertEqual(health["storage"], "low_space")
+            for row in health["cameras"].values():
+                self.assertEqual(row["stream"]["preferred"], "coral_usb")
+                self.assertEqual(row["stream"]["samples"], 2)
             self.assertEqual(shadow.pool.counts["cpu_frames"], 6)
             self.assertEqual(len(shadow.pool._cpu.calls), 12)
             await until(

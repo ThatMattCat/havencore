@@ -743,6 +743,15 @@ remains available if the phone cannot play the recording. Leaving the
 app closes the private view. The phone checks grants during use and
 discards the page when access changes. Use **Refresh** to check again.
 
+Choose **Camera health** for the selected camera on the phone or
+**Cameras → Health** on the trusted dashboard. The [report](api-reference.md#camera-health)
+shows gaps, repeated frames, processing delays and detector fallback.
+Refresh to check the latest status. The phone needs visit history for
+that service ID. People access adds counts and rejection reasons from
+copied recognition bursts. Sound access adds microphone diagnostics.
+The dashboard also shows storage and message delivery service status.
+This read starts no recording or analysis and gives no setup access.
+
 Choose **Wildlife and activity recap** in **Camera visits** on a personal
 phone or in **Activity** on the dashboard. Browse the last 24 hours for
 one camera or choose **Earlier activity**. Open the source visits to check

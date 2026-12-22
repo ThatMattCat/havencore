@@ -33,6 +33,9 @@ with tentative animal types and optional frames from retained clips.
 The [private history tool](api-reference.md#private-camera-history-questions)
 answers short English questions for a verified phone through a separate
 server API. It can cite visits and recorded gaps without opening chat.
+[Camera health](api-reference.md#camera-health) shows per-camera coverage,
+processing pressure, fallback and available recognition outcomes on both
+clients. Calibration and physical trials remain separate.
 The [setup editor](../services/camera/README.md#dashboard-camera-setup)
 can configure and pause individual shadow cameras using preapproved inputs.
 Owners can [draw or enter vertices](../services/camera/README.md#edit-zones-exclusions-and-lines)

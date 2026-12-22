@@ -16,6 +16,7 @@ from fastapi import HTTPException
 import config
 import pipeline
 from api import admin, detections, people
+from camera_shadow import Burst
 from db import db
 from evidence import Evidence
 from models import ConfirmDetectionRequest, EnrollFromCameraRequest
@@ -176,8 +177,8 @@ def capture(monkeypatch, *views):
     monkeypatch.setattr(pipeline.embedder, "detect_and_embed", lambda _: [next(detector, faces[-1])])
 
 
-async def trigger(camera=CAMERA):
-    return await pipeline.process_event(camera, uuid4(), datetime.now(timezone.utc))
+async def trigger(camera=CAMERA, mirror=None):
+    return await pipeline.process_event(camera, uuid4(), datetime.now(timezone.utc), mirror=mirror)
 
 
 async def approved_hit(person, score=.90):
@@ -195,7 +196,9 @@ async def approved_hit(person, score=.90):
 @pytest.mark.asyncio
 async def test_rejected_burst_stays_activity_only_and_rollback_keeps_history(gallery, monkeypatch):
     capture(monkeypatch, sample(20, 20))
-    result = await trigger()
+    mirror = Burst()
+    result = await trigger(mirror=mirror)
+    assert mirror.rejection == "too_small"
     assert result.outcome == "no_face" and result.faces_kept == 0
     gallery.query.assert_not_called()
     gallery.upsert.assert_not_called()
@@ -233,7 +236,9 @@ async def test_review_floor_only_controls_review(gallery, monkeypatch):
     monkeypatch.setattr(config, "QUALITY_PROFILES", profiles(
         review_floor=.9, learning_floor=.7, automatic_learning=True,
     ))
-    result = await trigger()
+    mirror = Burst()
+    result = await trigger(mirror=mirror)
+    assert mirror.rejection == "below_review"
     row = await db.get_detection(result.detection_id)
     assert result.outcome == "unknown" and row["quality_reason"] == "below_review_floor"
     assert not row["review_eligible"]

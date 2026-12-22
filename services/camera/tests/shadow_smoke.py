@@ -53,7 +53,11 @@ for i in range(1, 14):
         },
     )
     time.sleep(0.22)
-request(base + "finish", b"", **{"X-Burst": ticket, "X-Outcome": "no_face"})
+request(
+    base + "finish",
+    b"",
+    **{"X-Burst": ticket, "X-Outcome": "no_face", "X-Rejection": "lighting"},
+)
 message = received.get(timeout=3)
 assert message.topic == TOPIC and not message.retain and message.qos == 1
 assert not any(m.topic != TOPIC for m in received.queue)

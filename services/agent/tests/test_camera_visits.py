@@ -165,6 +165,8 @@ async def source(monkeypatch, tmp_path, client):
         if request.path == "/recap" and hasattr(s, "feed"):
             s.query = dict(request.query)
             return web.json_response(s.feed)
+        if request.path == "/health":
+            return web.json_response(s.health)
         if request.path == "/cameras":
             return web.json_response(
                 {"schema_version": 1, "cameras": ["entry", "drive"], "edit_cameras": ["entry"]}

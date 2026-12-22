@@ -14,8 +14,8 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.routing import APIRoute
 
+from selene_agent.api import camera_health, visit_recap
 from selene_agent.api import visit_models as wire
-from selene_agent.api import visit_recap
 from selene_agent.utils.device_registry import Device
 from selene_agent.utils.origins import is_same_host_origin
 
@@ -338,6 +338,14 @@ def routes(prefix, authorize, filters=wire.Filters):
                 row.revision = row.state = row.end_reason = None
         await reader.check()
         return wire.Page(schema_version=1, items=page.items, next=page.next)
+
+    @router.get("/health", response_model_exclude_none=True)
+    async def health(
+        request: Request, target: Annotated[wire.Target, Query()], reader: Current
+    ) -> camera_health.Report:
+        if not reader.dashboard and "x-havencore-dashboard" in request.headers:
+            deny(403)
+        return await camera_health.read(reader, target.camera)
 
     @router.get("/recap")
     async def recap(window: Annotated[visit_recap.Window, Query()], reader: Current) -> visit_recap.Recap:

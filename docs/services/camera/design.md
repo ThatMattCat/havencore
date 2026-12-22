@@ -937,6 +937,17 @@ Version new contracts and test old clients. Update the [API reference](../../api
 and [coverage inventory](../../../../havencore-companion-app/docs/mobile-coverage.md)
 as changes ship. Check route, role and tool schema fixtures together.
 
+### Camera health
+
+CAM-12a reads the existing supervisor health feed through the
+[visit API](../../api-reference.md#camera-health). Each client requests
+one camera on demand. The agent uses the visit grant for stream
+diagnostics, people access for aggregate mirror results and sound
+access for audio health. The phone receives only the selected worker's
+metrics and applicable detector state. The dashboard can also inspect
+shared storage and broker status. No health reading produces a visit,
+alert, camera request or settings change.
+
 ### Retention
 
 CAM-04e implements the [media policies and recovery procedure](../../../services/camera/README.md#private-event-evidence)

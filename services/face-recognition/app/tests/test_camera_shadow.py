@@ -70,8 +70,10 @@ async def test_one_real_burst_per_trigger_with_shadow_disconnect_and_switch_back
 
     async def process(camera, event_id, mirror, **kwargs):
         await ha_snapshot.capture_burst(camera, 1, 0, mirror=mirror)
+        if mirror:
+            mirror.rejected("low_sharpness")
         learning(event_id)
-        return SimpleNamespace(outcome="identified", person_name="private")
+        return SimpleNamespace(outcome="no_face", person_name="private")
 
     bridge = mqtt_bridge.FaceMqttBridge()
     monkeypatch.setattr(pipeline, "process_event", process)
@@ -89,7 +91,8 @@ async def test_one_real_burst_per_trigger_with_shadow_disconnect_and_switch_back
         assert client.get.call_count == learning.call_count == delivery.await_count == i
     assert [action for action, _ in calls] == ["begin", "frame", "finish", "begin"]
     assert len(calls[1][1]["data"]) == 960 * 480 * 3
-    assert calls[2][1]["headers"]["X-Outcome"] == "identified"
+    assert calls[2][1]["headers"]["X-Outcome"] == "no_face"
+    assert calls[2][1]["headers"]["X-Rejection"] == "blur"
     assert "private" not in str(calls)
     assert mirror.skipped == 1
 
@@ -114,3 +117,12 @@ async def test_blocked_mirror_skips_duplicate_and_stop_clears_pending(monkeypatc
     burst.offer(object())
     await mirror.stop()
     assert burst.closed and burst.pending is None
+
+
+async def test_only_categorical_rejections_leave_pipeline():
+    burst = camera_shadow.Burst()
+    assert burst.rejection == "none"
+    for reason, category in (("small_crop", "too_small"), ("conflicting_views", "ambiguous"),
+                             ("below_review_floor", "below_review"), ("private", "other")):
+        burst.rejected(reason)
+        assert burst.rejection == category

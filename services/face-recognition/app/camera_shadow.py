@@ -10,6 +10,29 @@ from uuid import UUID
 import aiohttp
 import cv2
 
+# Only these categories can leave the face pipeline with a copied burst.
+# Unknown detector diagnostics, names and scores stay private.
+_REJECTIONS = {
+    "not_detected": "not_detected",
+    "ambiguous_subject": "ambiguous",
+    "ambiguous_identity": "ambiguous",
+    "conflicting_views": "ambiguous",
+    "small_crop": "too_small",
+    "small_eye_distance": "too_small",
+    "clipped_crop": "partial",
+    "large_pose_angle": "pose",
+    "asymmetric_pose": "pose",
+    "underexposed": "lighting",
+    "overexposed": "lighting",
+    "clipped_shadows": "lighting",
+    "clipped_highlights": "lighting",
+    "low_sharpness": "blur",
+    "low_feature_contrast": "low_contrast",
+    "below_quality_floor": "low_quality",
+    "low_detector_confidence": "low_quality",
+    "below_review_floor": "below_review",
+}
+
 
 def _sample(frame):
     height, width = frame.shape[:2]
@@ -104,7 +127,11 @@ class Mirror:
                 async with session.post(
                     root + "finish",
                     allow_redirects=False,
-                    headers={"X-Burst": ticket, "X-Outcome": burst.outcome},
+                    headers={
+                        "X-Burst": ticket,
+                        "X-Outcome": burst.outcome,
+                        "X-Rejection": burst.rejection,
+                    },
                 ) as response:
                     if response.status != 204:
                         self.skipped += 1
@@ -120,6 +147,10 @@ class Burst:
         self.ready = asyncio.Event()
         self.pending = self.outcome = None
         self.closed = False
+        self.rejection = "none"
+
+    def rejected(self, reason):
+        self.rejection = _REJECTIONS.get(reason, "other")
 
     def offer(self, frame):
         if not self.closed:

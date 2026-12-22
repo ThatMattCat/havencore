@@ -50,8 +50,9 @@ CAM-11b summarizes arrivals, departures and unusual movement within one authoriz
 CAM-11c tracks possible deliveries and removals in synthetic doorstep visits.
 CAM-11d groups wildlife sightings in a browsable activity recap on the dashboard and phone.
 CAM-11e answers private camera history questions through a paired phone API.
-Verified locally, awaiting rollout. Next in the [camera queue](#camera-work),
 CAM-12a surfaces camera health and performance on the dashboard and phone.
+Verified locally, awaiting rollout. Next in the [camera queue](#camera-work),
+CAM-12b previews calibration and reversible settings with fake Home Assistant devices.
 HC-01 through HC-38 remain complete and deployed.
 For each `next` or `fresh next`, follow [Next steps](#next-steps)
 and the [handoff instructions](#working-across-checkouts).
@@ -87,12 +88,12 @@ is checked out alongside this repository.
 ### Dashboard coverage
 
 The [Android inventory](../../havencore-companion-app/docs/mobile-coverage.md)
-covers 20 dashboard pages and 130 action groups as of 2026-12-22.
-The phone comparison includes 86 native, 15 partial and 20 open groups.
+covers 20 dashboard pages and 131 action groups as of 2026-12-22.
+The phone comparison includes 87 native, 15 partial and 20 open groups.
 Nine dashboard-only groups cover Permissions, visit grouping, camera
 recipient selection and HA discovery. Phones filter visits by camera. Other search filters remain on the dashboard.
 The original milestone counts below are historical.
-The coverage script checked 175 method and path references against the agent.
+The coverage script checked 178 method and path references against the agent.
 Eight Android extras include opening private camera alerts and digests.
 Device trials remain separate.
 
@@ -1413,9 +1414,16 @@ household media, real notifications and deployment remain separate.
 
 #### Maintain and release
 
-- [ ] **CAM-12a — Surface camera health and performance.**
+- [x] **CAM-12a — Surface camera health and performance.**
   Both. Show per-camera status, stream quality, recognition and rejection
   reasons, resource pressure and fallback. Test stale and missing metrics.
+  - Verified in havencore and havencore-companion-app, 2026-12-22.
+    [Camera health](api-reference.md#camera-health) uses visit access with
+    separate people and sound checks. [Synthetic checks](services/camera/verification.md#camera-health)
+    passed 242 camera, 244 face, 1,087 agent, 45 dashboard and 449 Android
+    tests plus isolated replay, builds, Android lint and mobile coverage.
+    CAM-12b can use these readings for simulated advice with fake HA.
+    No deployment, household capture, device changes or real notifications.
 - [ ] **CAM-12b — Preview calibration and reversible HA setting changes.**
   Server. Simulate sensitivity and delay advice, capability bounds,
   owner-reviewed write, readback, conflicts and restore using fake HA.

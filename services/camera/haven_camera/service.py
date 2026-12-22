@@ -225,7 +225,9 @@ def application(
             if not source.accepts(ticket):
                 raise HTTPException(409, "inactive burst")
             if action == "finish":
-                if not source.finish(ticket, headers["x-outcome"]):
+                if not source.finish(
+                    ticket, headers["x-outcome"], headers.get("x-rejection")
+                ):
                     raise ValueError
             elif action == "frame":
                 width, height = int(headers["x-width"]), int(headers["x-height"])

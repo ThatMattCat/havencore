@@ -458,6 +458,8 @@ async def process_event(
                 quality_score=0.0,
                 snapshot_path=no_face_snapshot,
             )
+            if mirror is not None:
+                mirror.rejected(best.rejection)
             return PipelineResult(
                 outcome="no_face",
                 event_id=event_id,
@@ -521,6 +523,8 @@ async def process_event(
             )
             detection_id: uuid.UUID = detection["id"]
 
+        if mirror is not None and (unresolved or reason == "below_review_floor"):
+            mirror.rejected(reason)
         embedding_contributed = False
         if person_id is not None and confidence is not None:
             embedding_contributed = await contribute_embedding_for_detection(

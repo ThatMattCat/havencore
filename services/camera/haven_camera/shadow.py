@@ -10,7 +10,7 @@ from uuid import uuid4
 import psycopg
 from psycopg.rows import dict_row
 
-from .coral import CoralPool
+from .coral import CoralPool, CoverageGap
 from .cpu import CpuDetector
 from .detection import Scanner, StaleFrame
 from .evidence import EvidenceStore
@@ -99,7 +99,8 @@ class CameraWorker:
         self.microphone = Microphone(config.camera.audio, sound_groups)
         self.counts = Counter()
         self.status = "waiting" if source is not None else "sensor_only"
-        self.last_sample = self.last_scan = None
+        self.started_at = utcnow()
+        self.last_sample = self.last_scan = self.lag_ms = None
 
     def retune(self, replacement):
         """Between frames, install fresh analysis under the new writer fence."""
@@ -129,22 +130,29 @@ class CameraWorker:
         return self.source.buffers[self.store.camera, "sub"].epoch
 
     async def process(self, frame):
+        self.status = "running"
         self.last_sample = frame.received_at
         start = millis()
-        remaining = MAX_AGE_MS - (
-            start - min(frame.observed_ms, frame.sample.header.arrival_ms)
-        )
+        self.lag_ms = start - min(frame.observed_ms, frame.sample.header.arrival_ms)
+        remaining = MAX_AGE_MS - self.lag_ms
         deadline = asyncio.get_running_loop().time() + min(SCAN_MS, remaining) / 1000
         try:
             scan = await self.scanner.scan(
                 frame, current=self.source.current, deadline=deadline
             )
-        except (StaleFrame, asyncio.TimeoutError, RuntimeError, ValueError):
+        except (StaleFrame, asyncio.TimeoutError, RuntimeError, ValueError) as error:
+            if isinstance(error, asyncio.TimeoutError):
+                self.counts["timeouts"] += 1
+            elif isinstance(error, CoverageGap) and str(error) == "rate_limited":
+                self.counts["rate_limited"] += 1
             update = self.tracker.gap(frame.timestamp())
         else:
             update = self.tracker.update(scan)
+            if scan.repeated:
+                self.counts["repeated"] += 1
             if scan.calls:
                 self.last_scan = utcnow()
+                self.counts["scans"] += 1
                 self.counts["tiles"] += scan.calls
                 self.counts["scan_ms"] += millis() - start
         self.counts[update.coverage] += 1
@@ -181,7 +189,6 @@ class CameraWorker:
                 ended = True
                 self.status = "ended"
                 continue
-            self.status = "running"
             try:
                 async with self.cycle:
                     if self.retired:
@@ -197,6 +204,30 @@ class CameraWorker:
             for track in self.tracker.stop():
                 await asyncio.to_thread(self.recorder.end, track)
 
+    def stream_metrics(self):
+        if self.source is None:
+            return None
+        if isinstance(self.source, LegacySource):
+            pending, reader = self.source.pending, self.source.counts
+        else:
+            buffer = self.source.buffers[self.store.camera, "sub"]
+            pending, reader = len(buffer.pending), buffer.counts
+        c = self.counts
+        return {
+            "target_fps": self.config.capture.detect_fps,
+            "preferred": self.config.camera.detector.preferred,
+            "lag_ms": self.lag_ms,
+            "samples": sum(c[k] for k in ("empty", "observed", "quiet", "gap")),
+            "repeated": c["repeated"],
+            "scans": c["scans"],
+            "mean_scan_ms": round(c["scan_ms"] / c["scans"]) if c["scans"] else None,
+            "gaps": c["gap"],
+            "timeouts": c["timeouts"],
+            "rate_limited": c["rate_limited"],
+            "pending": pending,
+            "overwritten": reader["overwritten"],
+        }
+
     def health(self, now):
         legacy = isinstance(self.source, LegacySource)
         status = self.status
@@ -210,6 +241,9 @@ class CameraWorker:
             status = "stalled"
         return {
             "producer": self.producer,
+            "started_at": self.started_at,
+            "stream": self.stream_metrics(),
+            "recognition": self.source.recognition() if legacy else None,
             "status": status,
             "last_sample": self.last_sample,
             "last_scan": self.last_scan,
@@ -282,6 +316,7 @@ class Shadow:
             "expires_at": now + timedelta(seconds=5),
             "backend": self.pool.active if self.pool else "sensor_only",
             "reason": self.pool.reason if self.pool else "no_video_configured",
+            "paused": [c.id for c in self.settings.cameras if not c.enabled],
             "pool_counts": dict(self.pool.counts) if self.pool else {},
             "broker": self.broker,
             "storage": self.storage,

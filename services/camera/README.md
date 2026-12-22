@@ -881,6 +881,34 @@ storage and checks free space every minute. A lost database session or
 changed revision stops the run. A second supervisor cannot take over an
 active session. Read replicas use `service.reads(dsn, token)` only.
 
+### Camera health
+
+Camera 0.22.0 extends the private supervisor report used by
+[agent visit reads](#agent-visit-reads). On the dashboard open
+**Cameras → Health** or use **Camera visits → Camera health** on a
+personal phone. Select a service camera and refresh for a new
+[five-second report](../../docs/api-reference.md#camera-health).
+A fresh report can describe a stalled stream. A gap leaves activity
+unknown. An idle legacy mirror waits for the next independent burst.
+
+- The worker counts processed substream samples, including quiet
+  frames and gaps. It compares process-local fingerprints of successive
+  successfully processed masked RGB samples of the same size and epoch.
+  Repeats can reflect a still scene. Fingerprints stay inside the scanner
+  and clear on stop. Input lag uses the older of mapped observation and
+  arrival at scan start. HA proxy timing cannot measure camera exposure.
+- A scan counts once across all tiles. The mean includes preprocessing
+  and queue time for completed detector scans only. Check scan gaps,
+  timeouts, rate limits, pending and overwritten frames alongside the
+  mean. Counts reset on worker replacement. Retuning can replace the
+  scanner and reset HA input counters while preserving the reader.
+  CPU fallback after a Coral fault limits each camera to one scan per
+  400 ms. A configured CPU detector has no such fallback limit.
+- Recognition counts come from the optional [legacy mirror](#passive-legacy-comparison-and-rollback).
+  Only completed comparisons contribute. A skipped copy supplies no
+  result. The shadow worker never runs another recognition pass for
+  health. With no mirror the metric is unavailable.
+
 ### Isolated image check
 
 From the repository root with the [pinned CPU model](#reproduce-the-benchmark)
@@ -888,7 +916,7 @@ and the PostgreSQL and Mosquitto images from Compose cached locally, run
 
 ```sh
 docker compose --profile kokoro --profile camera-shadow config --quiet
-docker build -t havencore-camera:0.21.0 services/camera
+docker build -t havencore-camera:0.22.0 services/camera
 HAVEN_CAMERA_TEST_MODEL=/absolute/path/to/ssd_mobilenet_v1_12.onnx services/camera/test-shadow.sh
 ```
 
@@ -1126,7 +1154,8 @@ No new topic reaches the agent. No manual HTTP trigger or enrollment is copied.
 
 The adapter offers the latest decoded frame to a background task without
 waiting for the observer. It sends bounded RGB over private HTTP and a final
-outcome code. No name, snapshot path, person or event identifier crosses.
+outcome code with an optional coarse rejection reason. No name, score,
+snapshot path, person or event identifier crosses.
 This link can carry unmasked pixels in memory. Use it only inside the trusted
 single host where this is allowed. Source time is HA proxy receipt on that host,
 with unknown exposure uncertainty. Each burst starts a new epoch. A busy
@@ -1378,6 +1407,7 @@ vehicle and delayed motion at 500 ms. Compare `observed_at` with
 
 | Package | Adapter interface | Scenario and report | Settings | Models and live contracts |
 |---|---|---|---|---|
+| 0.22.0 | Masked sample repeats and worker counters | Replay unchanged | No change | Additive health fields and optional rejection category, unchanged notices |
 | 0.21.0 | Scoped recap observations and candidate clips | Scenario replay unchanged | No change | Optional animal type on tracked sightings, unchanged notices |
 | 0.20.0 | Setup geometry and walk preview | Scenario replay unchanged | YAML v1 adds optional exclusion IDs | Camera-local edits, revision checks on evidence in progress |
 | 0.19.0 | Optional setup credential and per-camera worker changes | Replay unchanged | Optional logical inlet and local role reversal | Preview, named revisions, restore and pause |

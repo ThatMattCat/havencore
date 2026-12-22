@@ -115,6 +115,21 @@ class CameraScans(unittest.IsolatedAsyncioTestCase):
         result = await scan(Scanner(profile, Recorded(rows)), self.frame(0))
         self.assertEqual(result.detections, (rows[-1],))
 
+    async def test_repeats_only_compare_adjacent_masked_samples_in_one_epoch(self):
+        mask = Region(polygon=[[0, 0], [0.25, 0], [0.25, 1], [0, 1]])
+        scanner = Scanner(replace(camera(), masks=(mask,)), Recorded())
+        first = self.frame(0)
+        self.assertFalse((await scan(scanner, first)).repeated)
+        frame = self.frame(1)
+        sample = replace(frame.sample, data=b"abc" + frame.sample.data[3:])
+        self.assertTrue((await scan(scanner, replace(frame, sample=sample))).repeated)
+        self.assertFalse((await scan(scanner, self.frame(2, 1))).repeated)
+        self.assertFalse(
+            (await scan(scanner, replace(self.frame(3, 1), epoch=2))).repeated
+        )
+        scanner.stop()
+        self.assertIsNone(scanner._fingerprint)
+
     async def test_masks_before_motion_and_inference(self):
         profile = camera(layout="tiles")
         left = Region(polygon=[[0, 0], [0.25, 0], [0.25, 1], [0, 1]])

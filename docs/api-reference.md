@@ -669,7 +669,7 @@ project [authorized activity](#authorized-camera-visits).
 
 | Camera service GET | Version 1 result |
 |---|---|
-| `/v1/health` | Supervisor only. Status, revision, observed and expiry times, active backend and reason, pool counters, storage and broker state, per-camera producer, timestamps, counts and comparison totals. |
+| `/v1/health` | Supervisor only. Status, revision, observed and expiry times, active backend and reason, pool counters, storage and broker state, paused camera IDs, per-camera producer, timestamps, counts, comparison totals and [health metrics](#camera-health). |
 | `/v1/visits?camera={id}` | Visit IDs, revisions, state, source time range and end reason for one camera, newest creation first. Merged empty entries are omitted. |
 | `/v1/visits/{visit_id}` | Current revision and settings revision, previous segment, members, ordered observations with spatial facts, sound context, direct links, decisions with timing and crop, available face evidence IDs, latest 100 moves and nullable current notice. Unknown IDs return 404. |
 | `/v1/cameras` | Configured and historical camera service IDs in `cameras`. Version 0.18.0 adds `edit_cameras` for active writers with editing enabled. No source bindings. |
@@ -709,7 +709,11 @@ invalid sample 400. A frame is packed RGB24 with `Content-Length`,
 `X-Width`, `X-Height` (up to 960 × 540) and `X-Sample-Ms` (host monotonic
 milliseconds at proxy receipt). Finish takes an empty body and `X-Outcome`
 of `identified`, `unknown`, `no_face`, `no_frames` or `failed`.
-Both return 204 on acceptance. No response requests capture or delivery.
+Camera 0.22.0 accepts an optional `X-Rejection` on finish. Use `none`
+or a [rejection category](#camera-health). Count a reported reason only
+on a completed `unknown` or `no_face` comparison. Earlier senders can
+omit the header. Other values return 400.
+Frame and finish return 204 on acceptance. No response requests capture or delivery.
 
 The agent's [HA observer](../services/camera/README.md#home-assistant-inputs)
 uses a third, write-only service credential for `POST /v1/ha/{camera}`.
@@ -847,6 +851,7 @@ visits and available evidence when this integration is enabled.
 |---|---|
 | `/access` | `schema_version`, `visit_cameras`, `clip_cameras`, `sound_cameras` (exact service ID arrays) and `people` (boolean). Phone grants can be read while the camera service is offline. |
 | `?camera={id}` | `{schema_version, items, next}`. Newest creation first. Use `limit` 1–100 (default 50) and opaque `next` UUID as `after` for the same camera. Null ends the list. Restart paging on access changes. |
+| `/health?camera={id}` | [Camera health](#camera-health) for one service ID. Requires visit access. People and sound grants control their own metric groups. |
 | `/recap?camera={id}` | [Activity totals and wildlife gallery](#wildlife-and-activity-recap). Optionally supply an offset timestamp as `until`. |
 | `/{visit_id}/wildlife/{observation_id}?camera={id}` | One masked frame at the animal sighting. Requires current history and clip access. |
 | `/{visit_id}?camera={id}` | Summary plus `schema_version`, ordered `observations`, `links` and `evidence`. Empty arrays are valid. Null detail fields are omitted. |
@@ -878,6 +883,48 @@ in-flight grant change returns 403. Missing, hidden or stale records
 return 404. A stale cursor returns 400, malformed parameters 422 and
 service failures 502 or 503. Always clear stale content. Never fall back
 to the dashboard after a paired denial.
+
+### Camera health
+
+CAM-12a uses the [two visit prefixes](#authorized-camera-visits) and
+their existing read credentials. `GET /health?camera={id}` returns a
+version 1 JSON snapshot for one exact camera. The agent [projects the
+supervisor response](../services/agent/selene_agent/api/camera_health.py)
+and checks phone grants again after the read. Dashboard headers cannot
+be combined with a phone bearer. A service without the supervisor can
+return an unavailable response. Handle the error without reusing prior
+readings.
+
+- `schema_version`, `camera` and `status` are required. `observed_at` and
+  `expires_at` bound freshness to at most five seconds, exclusive at the
+  end. Future or expired reports give `stale`. Missing timestamps or
+  missing worker data give `missing`. Neither carries metrics. `paused`
+  and `stopped` are also status only. Discard a report already expired
+  on arrival. Mark a report that ages on screen as historical.
+- A worker can be `waiting`, `running`, `idle` between legacy bursts,
+  `stalled`, `ended` or `sensor_only`. After three seconds without a
+  sample, running becomes idle for legacy or stalled for continuous
+  video. Check `started_at`, `last_sample` and `last_scan` separately.
+  All stamps include a UTC offset. Missing fields are unavailable.
+  Only a reported zero means zero.
+- Video has `backend` and optional `reason` plus `stream` with
+  `preferred`, `target_fps`, latest input `lag_ms`, `samples`, `repeated`,
+  `scans`, `mean_scan_ms`, `gaps`, `timeouts`, `rate_limited`, `pending`
+  and `overwritten`. CPU with preferred `coral_usb` means reduced-rate
+  fallback. `cpu_selected` indicates planned CPU use. A sensor-only
+  backend on a video source means unavailable detection.
+- `sensor_inputs`, `sensor_offline` and `sensor_dropped` omit HA
+  identifiers. Only sound access for this camera adds `audio` with
+  `status`, optional `flag` and `dropped`. Only the dashboard gets
+  shared `storage` and `broker` status. No pool totals or peer metrics.
+- People access adds `recognition` if the legacy mirror reports it.
+  Totals use the five finish outcomes above. `unknown` covers unmatched
+  usable faces. `no_face` includes ambiguous results. `no_frames` and
+  `failed` represent missing observations. The sparse `rejections` map
+  counts `not_detected`, `ambiguous`, `too_small`, `partial`, `pose`,
+  `lighting`, `blur`, `low_contrast`, `low_quality`, `below_review`
+  and `other`. Reasons may be absent on older copies. Counts measure
+  completed comparisons and cannot establish recognition accuracy.
 
 ### Wildlife and activity recap
 

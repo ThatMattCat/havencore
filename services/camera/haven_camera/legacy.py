@@ -11,6 +11,19 @@ from .visit_feed import utcnow
 
 MAX_RGB = 960 * 540 * 3
 MAX_AGE_MS = 1000
+REJECTIONS = (
+    "not_detected",
+    "ambiguous",
+    "too_small",
+    "partial",
+    "pose",
+    "lighting",
+    "blur",
+    "low_contrast",
+    "low_quality",
+    "below_review",
+    "other",
+)
 OUTCOMES = ("identified", "unknown", "no_face", "no_frames", "failed")
 
 
@@ -25,6 +38,7 @@ class LegacySource:
     def __init__(self, camera: str, fps: int):
         self.camera, self.fps = camera, fps
         self.counts = Counter()
+        self.rejections = Counter()
         self._session = object()
         self._epoch = 0
         self._ticket = None
@@ -115,9 +129,28 @@ class LegacySource:
         self._ready.set()
         return True
 
-    def finish(self, ticket, outcome):
+    @property
+    def pending(self):
+        return int(self._pending is not None)
+
+    def recognition(self):
+        return {
+            **{
+                outcome: sum(
+                    self.counts[f"{outcome}/{kind}"]
+                    for kind in ("person", "other", "gap")
+                )
+                for outcome in OUTCOMES
+            },
+            "rejections": dict(self.rejections),
+        }
+
+    def finish(self, ticket, outcome, rejection=None):
         if not self.accepts(ticket) or outcome not in OUTCOMES:
             return False
+        if rejection not in (None, "none") and rejection not in REJECTIONS:
+            return False
+        self._rejection = rejection
         self._outcome = outcome
         self._compare()
         return True
@@ -128,6 +161,11 @@ class LegacySource:
                 "person" if self._person else "other" if self._observed else "gap"
             )
             self.counts[f"{self._outcome}/{coverage}"] += 1
+            if (
+                self._outcome in ("unknown", "no_face")
+                and self._rejection in REJECTIONS
+            ):
+                self.rejections[self._rejection] += 1
             self._ticket = self._outcome = None
 
     def current(self, frame):

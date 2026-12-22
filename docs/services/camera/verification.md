@@ -1127,6 +1127,39 @@ discovery. Live memory review stayed excluded.
   Android changes were documentation only. No deployment, household
   capture, hardware changes or real notifications.
 
+### Camera health
+
+CAM-12a, 2026-12-22. Checked the [health report](../../api-reference.md#camera-health)
+with generated streams, fake Home Assistant inputs and a simulated phone.
+Recognition totals cover completed mirrored bursts only. Measuring accuracy,
+latency and resource use in a household still requires a separate trial.
+
+- All 242 camera tests passed against the 0.22.0 wheel with disposable
+  PostgreSQL 15 and Mosquitto, CPU ONNX, YAMNet and simulated Coral.
+  Checked repeated masked samples across stream restarts, detector delays,
+  pending and dropped work, rate limits, timeouts and fallback. The
+  [isolated replay](../../../services/camera/tests/visits_smoke.py) ran current
+  camera source over a cached test image. Both clients read the selected
+  camera, ungranted metrics stayed hidden and pausing cleared readings.
+  The Compose profile resolves to 0.22.0 without published camera ports.
+- All 244 face tests passed with four existing Pydantic warnings. Quality
+  gates and the optional mirror header carried categorical rejection
+  reasons without names or scores. Ruff passed on the camera, agent and
+  mirror changes. The face pipeline and quality gate tests retained 22
+  existing findings.
+- All 1,087 agent tests passed with the live memory review suite excluded
+  and two Qdrant discovery warnings. [Health tests](../../../services/agent/tests/test_camera_health.py)
+  covered missing and expired reports, invalid timestamps, stalled streams,
+  idle mirrors, display denial, mixed credentials and revocation during a read.
+- The dashboard production build and 45 tests passed. Checked keyboard use,
+  reduced motion, camera switching, expiry, unavailable versus zero values
+  and recovery in Chromium from 320 to 1366 pixels. The compiled Android
+  client decoded full, restricted and expired agent responses. Debug build,
+  lint, 449 Android tests and the 20-page coverage check passed. See the
+  [phone handoff](../../../../havencore-companion-app/docs/companion-roadmap.md#implementation-handoff)
+  for simulated layouts and remaining device checks. No deployment,
+  installation, household capture, device changes or real notifications.
+
 ### Required scenarios
 
 | Replay | Evidence to assert |

@@ -1417,3 +1417,68 @@ test('wildlife recap keeps the source visits, requests frames on demand and clea
 	assert.equal(await page.getByText('Possible cat').count(), 0);
 	assert.deepEqual(state.writes, []);
 });
+
+test('camera health isolates readings, distinguishes missing metrics and expires in view', async t => {
+	const {page} = await dashboard(t);
+	const long = 'very_long_synthetic_camera_name_by_the_back_gate';
+	const cameras = ['entry', long, 'drive'];
+	const reads = [];
+	let mode = 'running';
+	await page.route(origin + '/api/camera-visits/**', route => {
+		const request = route.request();
+		const {pathname,searchParams} = new URL(request.url());
+		assert.equal(request.headers()['x-havencore-dashboard'], 'camera-visits');
+		assert.ok(!request.headers().authorization);
+		assert.equal(request.method(), 'GET');
+		if (pathname.endsWith('/access')) return route.fulfill({json:{schema_version:1,visit_cameras:cameras}});
+		assert.equal(pathname, '/api/camera-visits/health');
+		const camera = searchParams.get('camera');
+		reads.push(camera);
+		if (mode === 'offline') return route.fulfill({status:503,json:{}});
+		const at = Date.now() - (mode === 'stale' ? 6000 : 50);
+		const data = {schema_version:1, camera, observed_at:new Date(at).toISOString(),
+			expires_at:new Date(at + (mode === 'short' ? 1100 : 5000)).toISOString()};
+		if (camera === 'entry') Object.assign(data, {status:'running', last_sample:data.observed_at,
+			last_scan:data.observed_at, started_at:new Date(at - 3600000).toISOString(),
+			backend:'cpu',reason:'worker_lost',storage:'low_space',broker:'connected',
+			sensor_inputs:3,sensor_offline:1,sensor_dropped:0,audio:{status:'off',dropped:0},
+			stream:{preferred:'coral_usb',samples:156,repeated:0,scans:70,mean_scan_ms:42,
+				lag_ms:24,gaps:3,pending:1,overwritten:2,timeouts:1,rate_limited:2,target_fps:5},
+			recognition:{identified:4,unknown:2,no_face:3,no_frames:1,failed:0,rejections:{blur:2,too_small:1}}});
+		else data.status = camera === long ? 'stalled' : 'paused';
+		return route.fulfill({json:data});
+	});
+	await page.goto(origin + '/cameras');
+	const button = name => page.getByRole('button',{name,exact:true});
+	await button('Health').press('Enter');
+	await page.getByText(/CPU fallback · Reduced rate/).waitFor();
+	await page.getByText('Blurred image').waitFor();
+	assert.equal(await page.locator('dl div').filter({hasText:'Repeated frames'}).locator('dd').innerText(), '0');
+	for (const width of [1366,768,390,320]) {
+		await page.setViewportSize({width,height:850});
+		assert.equal(await page.evaluate(() => document.querySelector('main').scrollWidth <= document.querySelector('main').clientWidth), true);
+	}
+	await page.getByRole('combobox',{name:'Camera'}).selectOption(long);
+	await page.getByText('Stream stalled',{exact:true}).waitFor();
+	await page.getByText('Recognition metrics unavailable.').waitFor();
+	await page.getByText('Input and service metrics unavailable.').waitFor();
+	assert.equal(await page.locator('p').filter({hasText:long}).innerText(), long);
+	assert.equal(await page.getByText('Blurred image').count(),0);
+	await page.getByRole('combobox',{name:'Camera'}).selectOption('drive');
+	await page.getByText('Camera paused',{exact:true}).waitFor();
+	assert.equal(await page.getByText('Stream quality').count(),0);
+	mode = 'stale';
+	await page.getByRole('combobox',{name:'Camera'}).selectOption('entry');
+	await page.getByText('Report expired',{exact:true}).waitFor();
+	assert.equal(await page.getByText('Blurred image').count(),0);
+	mode = 'offline';
+	await button('Refresh health').press('Enter');
+	await page.getByText(/Camera health unavailable/).waitFor();
+	mode = 'short';
+	await button('Refresh health').press('Enter');
+	await page.getByText(/Last report · Receiving frames/).waitFor();
+	await page.evaluate(() => window.dispatchEvent(new Event('pagehide')));
+	await page.getByText(/Health hidden/).waitFor();
+	assert.equal(await page.getByText('Blurred image').count(),0);
+	assert.deepEqual(reads,['entry',long,'drive','entry','entry','entry']);
+});
