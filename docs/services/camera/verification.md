@@ -638,6 +638,35 @@ for reproduction steps.
   secure windows, TalkBack and interruption on hardware remain unverified.
   No deployment, installation, household capture or real notifications.
 
+### Grouped face review
+
+CAM-08d, 2026-12-22. The [review inbox](../face-recognition/README.md#grouped-reviews)
+uses face-service snapshots. These checks used generated JPEGs, simulated
+embeddings and disposable PostgreSQL. They measure review behavior.
+Recognition accuracy and live track ingestion require separate trials.
+
+- All 230 face tests passed, including schema migration and
+  [grouped review](../../../services/face-recognition/app/tests/test_review_groups.py).
+  Three available views and one missing photo in a single segment yielded
+  one entry with the best available crop. A new segment and another camera
+  stayed distinct. An identified track left the second person visible.
+  No-face and ambiguous rows stayed out. One existing Pydantic warning.
+- Verified all-or-nothing changes, fresh evidence checks on excluded rows,
+  concurrent decisions, exact receipt replay, undo without training and
+  revocation during inference. A changed cleanup scope or new event
+  blocked deletion. Shared photos survived and a failed unlink retried.
+- All 868 agent tests passed with synthetic settings, excluding live
+  memory review. Two offline Qdrant version warnings. Checked dashboard
+  isolation, read versus review, displays, reauthorization, receipt
+  validation and count-only phone cleanup.
+- Dashboard build and 32 browser tests passed. The offline fixture also
+  exercised selection, undo and cleanup preview at 320 and 1366 pixels.
+  Android debug assembly, lint (11 warnings, zero errors), all 399
+  simulated tests and 150 route references passed. The [phone tests](../../../../havencore-companion-app/app/src/test/kotlin/ai/havencore/companion/VisitorsTest.kt)
+  cover opt-in selection, stale replies, permission loss after pause
+  and changing cleanup scope. Hardware accessibility, field accuracy
+  and review burden per 100 visits remain unmeasured.
+
 ### Required scenarios
 
 | Replay | Evidence to assert |

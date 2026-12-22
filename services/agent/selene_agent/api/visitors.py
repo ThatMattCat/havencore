@@ -12,7 +12,7 @@ import asyncpg
 from fastapi import HTTPException, Response
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from selene_agent.api import cameras, face, face_review, rooms
+from selene_agent.api import cameras, face, face_review, review_groups, rooms
 from selene_agent.utils import config
 from selene_agent.utils.conversation_db import conversation_db
 from selene_agent.utils.device_registry import CAMERA_ENTITY, Device
@@ -157,6 +157,7 @@ class Filters(BaseModel):
     state: Literal["auto", "confirmed", "rejected", "pending"] | None = None
     limit: int = Field(50, ge=1, le=200)
     unknowns: bool = False
+    grouped: bool = False
 
 
 async def _availability(ids, *, required):
@@ -181,6 +182,10 @@ async def _availability(ids, *, required):
 
 
 async def timeline(device, filters):
+    if filters.grouped:
+        if not filters.unknowns or filters.camera or filters.state or filters.limit > 100:
+            fail(422)
+        return await review_groups.inbox(face.FACE_REC_API_BASE, filters.limit, device)
     events = []
     before = before_id = None
     # Filter stored eligibility before LIMIT. If files have expired or gone

@@ -90,13 +90,16 @@ async def verified(row):
     return best, evidence, digest.hexdigest(), actions
 
 
-def _crop(evidence):
+def _crop(evidence, size=512):
     frame = cv2.imdecode(np.frombuffer(evidence.photo, np.uint8), cv2.IMREAD_COLOR)
+    if frame is None or frame.shape[:2] != (evidence.subject.height, evidence.subject.width):
+        conflict()
     left, top, right, bottom = evidence.subject.box
     crop = frame[top:bottom, left:right]
-    if max(crop.shape[:2]) > 512:
-        scale = 512 / max(crop.shape[:2])
-        crop = cv2.resize(crop, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA)
+    if max(crop.shape[:2]) > size:
+        scale = size / max(crop.shape[:2])
+        width, height = (max(1, round(value * scale)) for value in crop.shape[:2][::-1])
+        crop = cv2.resize(crop, (width, height), interpolation=cv2.INTER_AREA)
     return base64.b64encode(encode(crop)).decode("ascii")
 
 

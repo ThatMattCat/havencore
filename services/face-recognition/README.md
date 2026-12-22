@@ -89,7 +89,9 @@ for downstream policy use; the service itself does not gate on it).
 | `GET`, `POST` | `/api/detections/{id}/review/v2` | [Preview and submit a versioned review](../../docs/services/face-recognition/README.md#versioned-detection-review). Label, correct, dismiss, add a reference or undo. |
 | `POST` | `/api/detections/{id}/confirm` | Legacy confirmation with `person_id` or `name` may add a reference. Check `embedding_contributed`. |
 | `POST` | `/api/detections/{id}/reject` | Mark an unknown detection rejected so it stops showing up in the queue |
-| `POST` | `/api/detections/bulk-delete` | Mass-delete unknowns by scope |
+| `GET` | `/api/detections/groups/v1` | [Grouped open reviews](../../docs/services/face-recognition/README.md#grouped-reviews) with up to 100 best views |
+| `GET`, `POST` | `/api/detections/{id}/related/v1` | Preview suggestions, review selected appearances or undo |
+| `POST` | `/api/detections/cleanup/v1`, `/api/detections/cleanup/v1/apply` | Preview ignored or all unlinked events. Only the dashboard can confirm deletion. |
 
 ### Face images
 

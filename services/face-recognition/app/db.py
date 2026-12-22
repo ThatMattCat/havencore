@@ -135,6 +135,8 @@ CREATE INDEX IF NOT EXISTS idx_face_detections_unknown
 -- Review revisions also cover older writers, rescans and FK actions.
 ALTER TABLE face_detections ADD COLUMN IF NOT EXISTS revision BIGINT NOT NULL DEFAULT 0;
 ALTER TABLE face_detections ADD COLUMN IF NOT EXISTS matched_images UUID[];
+-- Optional trusted track UUID and uninterrupted segment. Never an MQTT event ID.
+ALTER TABLE face_detections ADD COLUMN IF NOT EXISTS review_track TEXT;
 CREATE INDEX IF NOT EXISTS idx_face_matches ON face_detections USING gin(matched_images);
 CREATE OR REPLACE FUNCTION bump_face_revision() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
@@ -665,7 +667,14 @@ class Database:
         source_event_id: Optional[str],
         subject: Optional[str] = None,
         matched_images=(),
+        identity_key: tuple[UUID, int] | None = None,
     ) -> dict[str, Any]:
+        track = None
+        if identity_key is not None:
+            key, segment = identity_key
+            if not subject or not isinstance(key, UUID) or type(segment) is not int or segment < 0:
+                raise ValueError("Expected a verified subject and track segment")
+            track = f"{key}:{segment}"
         assert self.pool is not None
         async with self.pool.acquire() as conn:
             row = await conn.fetchrow(
@@ -673,8 +682,8 @@ class Database:
                 INSERT INTO face_detections
                     (event_id, camera, captured_at, person_id, confidence,
                      quality_score, snapshot_path, age, sex,
-                     outcome, quality_reason, source_event_id, subject, matched_images)
-                VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
+                     outcome, quality_reason, source_event_id, subject, matched_images, review_track)
+                VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
                 RETURNING id, event_id, camera, captured_at, person_id,
                           confidence, quality_score, snapshot_path,
                           review_state, embedding_contributed, age, sex,
@@ -682,7 +691,7 @@ class Database:
                 """,
                 event_id, camera, captured_at, person_id, confidence,
                 quality_score, snapshot_path, age, sex,
-                outcome, quality_reason, source_event_id, subject, matched_images or None,
+                outcome, quality_reason, source_event_id, subject, matched_images or None, track,
             )
         return dict(row)
 

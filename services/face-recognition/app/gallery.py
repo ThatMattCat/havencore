@@ -69,20 +69,24 @@ async def cleanup(ids=None, *, since=None):
     return unlinked
 
 
+async def queue_removal(conn, rows):
+    return await conn.fetch("""
+        WITH removed AS (
+            DELETE FROM face_detections d
+            USING unnest($1::uuid[], $2::bigint[]) AS old(id, revision)
+            WHERE d.id=old.id AND d.revision=old.revision
+            RETURNING snapshot_path
+        )
+        INSERT INTO face_cleanup (path) SELECT snapshot_path FROM removed RETURNING id
+    """, [r["id"] for r in rows], [r["revision"] for r in rows])
+
+
 async def remove_detections(rows):
     """A reviewed or relabeled row must not inherit an earlier purge decision."""
     if not rows:
         return 0, 0
     async with lock:
-        deleted = await db.pool.fetch("""
-            WITH removed AS (
-                DELETE FROM face_detections d
-                USING unnest($1::uuid[], $2::bigint[]) AS old(id, revision)
-                WHERE d.id=old.id AND d.revision=old.revision
-                RETURNING snapshot_path
-            )
-            INSERT INTO face_cleanup (path) SELECT snapshot_path FROM removed RETURNING id
-        """, [r["id"] for r in rows], [r["revision"] for r in rows])
+        deleted = await queue_removal(db.pool, rows)
         return len(deleted), await cleanup([item["id"] for item in deleted])
 
 

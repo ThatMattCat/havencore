@@ -19,10 +19,10 @@ from typing import Any, Dict, Optional
 from uuid import UUID
 
 import aiohttp
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import JSONResponse, Response, StreamingResponse
 
-from selene_agent.api import face_review
+from selene_agent.api import face_review, review_groups
 from selene_agent.utils import logger as custom_logger
 from selene_agent.utils.origins import is_same_host_origin
 
@@ -207,7 +207,13 @@ async def stream_face_image(face_image_id: str):
 # ---------- Detections ----------
 
 @router.get("/detections")
-async def list_detections(request: Request):
+async def list_detections(request: Request, grouped: bool = False, limit: int = Query(100, ge=1, le=200)):
+    if grouped:
+        _dashboard_job(request)
+        if (request.query_params.get("unknowns_only") != "true" or limit > 100
+                or set(request.query_params) - {"grouped", "unknowns_only", "limit"}):
+            raise HTTPException(422, "Expected an open review query")
+        return await review_groups.inbox(FACE_REC_API_BASE, limit)
     # Forward query string verbatim — keeps unknowns_only / review_state /
     # since_seconds_ago filters in sync without enumerating them here.
     return await _forward_json(
@@ -218,7 +224,9 @@ async def list_detections(request: Request):
 
 @router.get("/detections/{detection_id}/snapshot")
 async def stream_detection_snapshot(detection_id: str):
-    return await _stream_bytes(f"/api/detections/{detection_id}/snapshot")
+    response = await _stream_bytes(f"/api/detections/{detection_id}/snapshot")
+    response.headers["Cache-Control"] = "private, no-store"
+    return response
 
 
 def _dashboard_job(request: Request):
@@ -264,11 +272,24 @@ async def reject_detection(detection_id: UUID):
     return await _legacy_review(detection_id, "reject")
 
 
-@router.post("/detections/bulk-delete", dependencies=_ADMIN)
-async def bulk_delete_detections(body: Dict[str, Any]):
-    return await _forward_json(
-        "POST", "/api/detections/bulk-delete", json_body=body,
-    )
+@router.get("/detections/{event}/related/v1", dependencies=_ADMIN)
+async def related_appearances(event: UUID, group_revision: str = Query(pattern="^[a-f0-9]{64}$")):
+    return await review_groups.related(FACE_REC_API_BASE, event, group_revision=group_revision)
+
+
+@router.post("/detections/{event}/related/v1", dependencies=_ADMIN)
+async def review_appearances(event: UUID, body: review_groups.Batch):
+    return await review_groups.related(FACE_REC_API_BASE, event, body=body)
+
+
+@router.post("/detections/cleanup/v1", dependencies=_ADMIN)
+async def preview_cleanup(body: review_groups.Scope):
+    return await review_groups.cleanup(FACE_REC_API_BASE, body)
+
+
+@router.post("/detections/cleanup/v1/apply", dependencies=_ADMIN)
+async def delete_previewed(body: review_groups.Delete):
+    return await review_groups.cleanup(FACE_REC_API_BASE, body)
 
 
 # ---------- Admin (rescan / job polling) ----------

@@ -109,21 +109,6 @@ class ConfirmDetectionResult(BaseModel):
     faces_detected: int
 
 
-class BulkDeleteUnknownsRequest(BaseModel):
-    """Bulk-delete scope for the /api/detections/bulk-delete endpoint.
-
-    `rejected` — only rows where `review_state='rejected' AND person_id IS NULL`.
-    `all_unknowns` — every row with `person_id IS NULL`, regardless of state.
-    """
-    scope: Literal["rejected", "all_unknowns"]
-
-
-class BulkDeleteResult(BaseModel):
-    rows_deleted: int
-    files_unlinked: int
-    scope: str
-
-
 class FaceImageDeleteResult(BaseModel):
     id: UUID
     deleted: bool = True

@@ -589,6 +589,10 @@ export interface PersonDetail extends Person {
 }
 
 export interface FaceDetection {
+	group_revision?: string;
+	appearances?: number;
+	revision?: number;
+	thumb_jpeg?: string | null;
 	id: string;
 	event_id: string;
 	camera: string;
@@ -700,6 +704,7 @@ export function deleteFaceImage(
 }
 
 export interface DetectionsQuery {
+	grouped?: boolean;
 	camera?: string;
 	person_id?: string;
 	since_seconds_ago?: number;
@@ -715,6 +720,7 @@ export function listDetections(q: DetectionsQuery = {}): Promise<FaceDetection[]
 	if (q.person_id) params.set('person_id', q.person_id);
 	if (q.since_seconds_ago != null) params.set('since_seconds_ago', String(q.since_seconds_ago));
 	if (q.review_state) params.set('review_state', q.review_state);
+	if (q.grouped) params.set('grouped', 'true');
 	if (q.unknowns_only) params.set('unknowns_only', 'true');
 	if (q.visitors_only) params.set('visitors_only', 'true');
 	if (q.limit != null) params.set('limit', String(q.limit));
@@ -808,14 +814,35 @@ export function getFaceJob(jobId: string): Promise<FaceJob> {
 	return fetchJSON(`/api/face/admin/jobs/${jobId}`, { cache: 'no-store' });
 }
 
-export function bulkDeleteDetections(
-	scope: 'rejected' | 'all_unknowns',
-): Promise<{ rows_deleted: number; files_unlinked: number; scope: string }> {
-	return fetchJSON('/api/face/detections/bulk-delete', {
-		method: 'POST',
-		headers: { 'Content-Type': 'application/json' },
-		body: JSON.stringify({ scope }),
+export type Appearance = Pick<FaceDetection, 'id' | 'camera' | 'captured_at' | 'review_state'> & {
+	revision: number; evidence_id: string; crop_jpeg: string;
+};
+
+export function relatedFaces(event: FaceDetection, signal: AbortSignal): Promise<{token:string; items: Appearance[]}> {
+	return fetchJSON(`/api/face/detections/${encodeURIComponent(event.id)}/related/v1?group_revision=${encodeURIComponent(event.group_revision!)}`,
+		{cache: 'no-store', redirect: 'error', signal});
+}
+
+function reviewPost<T>(path: string, body: unknown): Promise<T> {
+	return fetchJSON('/api/face/detections/' + path, {
+		method: 'POST', redirect: 'error', signal: AbortSignal.timeout(25000),
+		headers: {'Content-Type':'application/json'}, body: JSON.stringify(body)
 	});
+}
+
+export function applyRelated(id: string, token: string, items: {id:string; command:ReviewCommand}[]): Promise<ReviewReceipt[]> {
+	return reviewPost(encodeURIComponent(id) + '/related/v1', {token, items});
+}
+
+type Scope = {scope: 'rejected' | 'all_unknowns'; camera: string | null};
+export function previewCleanup(scope: Scope): Promise<Scope & {
+	events:number; ignored:number; no_face:number; snapshots:number; token?:string
+}> {
+	return reviewPost('cleanup/v1', scope);
+}
+
+export function deletePreview(scope: Scope, token: string): Promise<Scope & {rows_deleted:number; files_unlinked:number}> {
+	return reviewPost('cleanup/v1/apply', {...scope, token});
 }
 
 // --- Camera ↔ zone mapping ---

@@ -153,3 +153,65 @@ async def test_dashboard_legacy_confirmation_requires_recorded_result(reviews, p
         assert (await http.post(path, json=target)).json() == receipt
         await pool.execute("UPDATE face_detections SET embedding_contributed=true")
         assert (await http.post(path, json=target)).status_code == 502
+
+
+async def test_groups_access_and_stale_reply(client, reviews, pool, monkeypatch):
+    from selene_agent.api import review_groups
+    uid, phone = await pair(client)
+    _, wall = await display(client)
+    path = reviews.phone.replace("review/v2", "related/v1")
+    query = path + "?group_revision=" + "b"*64
+    cleanup = EVENTS + "/cleanup/v1"
+    await people(uid, "read")
+    for headers in (phone, wall):
+        assert (await client.get(query, headers=headers)).status_code == 403
+        assert (await client.post(cleanup, headers=headers, json=dict(scope="rejected"))).status_code == 403
+    assert (await client.post(cleanup+"/apply", headers=phone, json={})).status_code in (404,405)
+    await pool.execute("ALTER TABLE face_detections ADD COLUMN camera TEXT DEFAULT 'camera.demo'")
+    event = path.split("/")[-3]
+    row = dict(id=event, camera="camera.demo", captured_at="2026-12-22T00:00:00Z",
+               revision=0, review_state="auto")
+    token = str(uuid4())
+    crop = base64.b64encode(JPEG).decode()
+    page = EVENTS + "?unknowns=true&grouped=true"
+    async def fake(base, route, **kwargs):
+        if route == "groups/v1":
+            return [dict(row, group_revision="b"*64, quality_score=.8, confidence=None, appearances=3,
+                         thumb_jpeg=crop, quality_reason="passed_quality_floor", outcome="unknown",
+                         snapshot_available=True, review_eligible=True)]
+        if route == "cleanup/v1":
+            return dict(scope="rejected", events=0, ignored=0, no_face=0, snapshots=0)
+        if reviews.on_read:
+            await reviews.on_read()
+        if kwargs.get("body"):
+            return [reviews.receipt | reviews.change]
+        return dict(token=token, items=[dict(row,crop_jpeg=crop,evidence_id="a"*64) | reviews.change])
+    monkeypatch.setattr(review_groups, "_request", fake)
+    assert not (await client.get(page, headers=phone)).json()["can_review"]
+    assert (await client.get(page, headers=wall)).status_code == 403
+    await people(uid, "review")
+    assert (await client.get(page, headers=phone)).json()["events"][0]["appearances"] == 3
+    assert (await client.get(query, headers=phone)).json()["token"] == token
+    reviews.change = dict(snapshot_path="private")
+    assert (await client.get(query, headers=phone)).status_code == 502
+    reviews.change = {}
+    reviews.on_read = lambda: people(uid, "read")
+    assert (await client.get(query, headers=phone)).status_code == 403
+    await people(uid, "review")
+    reviews.on_read = None
+    preview = await client.post(cleanup, headers=phone, json=dict(scope="rejected"))
+    assert preview.status_code == 200 and "token" not in preview.json()
+    reviews.receipt = (await client.post(reviews.phone, json=reviews.command, headers=phone)).json()
+    batch = dict(token=token, items=[dict(id=event, command=reviews.command)])
+    reply = await client.post(path, json=batch, headers=phone)
+    assert reply.json() == [reviews.receipt] and "no-store" in reply.headers["cache-control"]
+    reviews.change = dict(embedding_contributed=True)
+    assert (await client.post(path, json=batch, headers=phone)).status_code == 502
+    reviews.change = {}
+    reviews.on_read = lambda: people(uid, "read")
+    assert (await client.post(path, json=batch, headers=phone)).status_code == 403
+    app = FastAPI()
+    app.include_router(face.router, prefix="/api")
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="https://agent") as http:
+        for route in ("cleanup/v1", "cleanup/v1/apply", event+"/related/v1"):
+            assert (await http.post("/api/face/detections/"+route, headers=phone, json={})).status_code == 403

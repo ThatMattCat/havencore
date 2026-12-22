@@ -4,7 +4,7 @@ from uuid import UUID
 
 from selene_agent.api import (
     automation_decisions, automations, autonomy, companion_memory, display_alerts, display_streams, displays,
-    camera_visits, face, face_review, operations, room_audio, rooms, speakers, visitors,
+    camera_visits, face, face_review, review_groups, operations, room_audio, rooms, speakers, visitors,
 )
 from selene_agent.utils import reminders
 
@@ -382,6 +382,21 @@ async def detection_snapshot(event: UUID, device: PeopleReader):
 @router.post("/detections/{event}/review")
 async def review_detection(event: UUID, device: PeopleReader, review: visitors.Review):
     return await visitors.review_unknown(device, event, review)
+
+
+@router.get("/detections/{event}/related/v1")
+async def related_appearances(event: UUID, device: PeopleReader, group_revision: str = Query(pattern="^[a-f0-9]{64}$")):
+    return await review_groups.related(face.FACE_REC_API_BASE, event, group_revision=group_revision, device=device)
+
+
+@router.post("/detections/{event}/related/v1")
+async def review_appearances(event: UUID, device: PeopleReader, body: review_groups.Batch):
+    return await review_groups.related(face.FACE_REC_API_BASE, event, body=body, device=device)
+
+
+@router.post("/detections/cleanup/v1")
+async def preview_cleanup(body: review_groups.Scope, device: PeopleReader):
+    return await review_groups.cleanup(face.FACE_REC_API_BASE, body, device=device)
 
 
 @router.get("/detections/{event}/review/v2")

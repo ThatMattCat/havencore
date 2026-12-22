@@ -18,13 +18,12 @@ from fastapi.responses import Response
 import gallery
 import pipeline
 import review
+import review_groups
 import snapshots
 from api.people import _persist_enrollment
 from db import db
 from ha_snapshot import HASnapshotError
 from models import (
-    BulkDeleteResult,
-    BulkDeleteUnknownsRequest,
     ConfirmDetectionRequest,
     ConfirmDetectionResult,
     DetectionOut,
@@ -209,16 +208,37 @@ async def confirm_detection(
     )
 
 
-@router.post("/detections/bulk-delete", response_model=BulkDeleteResult)
-async def bulk_delete_unknowns(payload: BulkDeleteUnknownsRequest) -> BulkDeleteResult:
-    """Delete only unchanged rows and queue cleanup in the same transaction."""
-    rows = await db.list_unknown_detection_paths(only_rejected=payload.scope == "rejected")
-    rows_deleted, files_unlinked = await gallery.remove_detections(rows)
-    return BulkDeleteResult(
-        rows_deleted=rows_deleted,
-        files_unlinked=files_unlinked,
-        scope=payload.scope,
-    )
+@router.get("/detections/groups/v1")
+async def grouped_reviews(response: Response, limit: int = Query(100, ge=1, le=100)):
+    response.headers["Cache-Control"] = "private, no-store"
+    return await review_groups.inbox(limit)
+
+
+@router.get("/detections/{event}/related/v1")
+async def related(event: uuid.UUID, response: Response, group_revision: str = Query(pattern="^[a-f0-9]{64}$"),
+                  phone: Phone = None):
+    response.headers["Cache-Control"] = "private, no-store"
+    return await review_groups.related(event, group_revision, phone)
+
+
+@router.post("/detections/{event}/related/v1")
+async def apply_related(event: uuid.UUID, body: review_groups.Batch, response: Response, phone: Phone = None):
+    response.headers["Cache-Control"] = "private, no-store"
+    return await review_groups.apply(event, body, phone)
+
+
+@router.post("/detections/cleanup/v1")
+async def preview_cleanup(body: review_groups.Scope, response: Response, phone: Phone = None):
+    response.headers["Cache-Control"] = "private, no-store"
+    return await review_groups.cleanup_preview(body, phone)
+
+
+@router.post("/detections/cleanup/v1/apply")
+async def apply_cleanup(body: review_groups.Delete, response: Response, phone: Phone = None):
+    if phone:
+        raise HTTPException(403, "Dashboard only")
+    response.headers["Cache-Control"] = "private, no-store"
+    return await review_groups.purge(body)
 
 
 @router.post("/detections/{detection_id}/reject", response_model=DetectionOut)

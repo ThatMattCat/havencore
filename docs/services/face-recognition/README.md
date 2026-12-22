@@ -375,7 +375,9 @@ All paths below are served on port 6006 directly. The agent at port 6002 mirrors
 | `GET`, `POST` | `/api/detections/{id}/review/v2` | [Preview, label, correct, dismiss, add reference or undo](#versioned-detection-review). |
 | `POST` | `/api/detections/{id}/confirm` | Supply exactly one of `{person_id}` or `{name}` (get or create). A lost or ambiguous subject returns 409. Check `embedding_contributed` separately from label success. |
 | `POST` | `/api/detections/{id}/reject` | Marks `review_state='rejected'` so it leaves Needs review and remains in Activity |
-| `POST` | `/api/detections/bulk-delete` | Body `{scope: "rejected"\|"all_unknowns"}`. Mass-deletes unknown (`person_id IS NULL`) detection rows + their snapshot files. `rejected` narrows to `review_state='rejected'`; `all_unknowns` is the heavy hammer. Skips changed rows and queues unshared files for removal. Returns `{rows_deleted, files_unlinked, scope}` |
+| `GET` | `/api/detections/groups/v1` | [Grouped open reviews](#grouped-reviews) with up to 100 best views |
+| `GET`, `POST` | `/api/detections/{id}/related/v1` | Preview suggestions, review selected appearances or undo |
+| `POST` | `/api/detections/cleanup/v1`, `/api/detections/cleanup/v1/apply` | Preview ignored or all unlinked events. Only the dashboard can confirm deletion. |
 
 ### Cameras
 
@@ -567,7 +569,7 @@ Under **People → Activity** (`/people/detections`), the counts cover the
 events shown after filtering and the subset eligible for review. No-face
 events, uncertain identities, unavailable profiles and ignored events
 remain in history. **Needs review** (`/people/unknowns`) requests up to
-100 eligible faces independently of the Activity filters. Older responses
+100 [unresolved subjects](#grouped-reviews) independently of the Activity filters. Older responses
 without eligibility flags still support browsing.
 
 Choose **Review face** to see the [selected crop](#versioned-detection-review)
@@ -625,12 +627,60 @@ The updated route accepts `?dry_run=true` or JSON `{"dry_run": true}`.
 Use the separate preview path when versions may differ. Older services
 can ignore unknown options and perform a write.
 
-**Clean up activity** applies across all cameras and includes events outside
-this queue. **Clear ignored** removes rejected events without a linked profile
-and their photos. **Delete all unlinked activity** removes every event with
-`person_id IS NULL` and its photo, including no-face activity and unreviewed
-faces. It requires typing `DELETE`. Both controls use the existing
-`POST /api/detections/bulk-delete` scopes.
+**Clean up activity** opens a separate [scope preview](#grouped-reviews).
+Review the counts before confirming. Permanent deletion removes review
+history, including the ability to undo those decisions.
+
+### Grouped reviews
+
+CAM-08d changes Needs review on the dashboard and personal phones. The
+original activity list, single-event v2 review, legacy readers and rescan
+still work per detection. No visit evidence enters the household gallery.
+
+- `GET /api/detections/groups/v1?limit=100` groups eligible face-service
+  snapshots by camera and trusted tracker key. A producer can supply
+  `identity_key=(track_uuid, segment)` to `insert_face_detection` only
+  with saved subject evidence. A named recognition resolves that segment.
+  The existing burst writer has no track key. It combines only duplicate
+  JPEGs with the same verified face box on the same camera. Pre-region
+  photos stay separate and require fresh verification in Review face.
+  MQTT IDs, time, proximity and visit membership cannot establish identity.
+  Shadow capture and the read-only track matcher still create no reviews.
+- Rank groups by newest observation, then pick the highest quality
+  available photo, breaking ties by capture time and ID. Each row adds
+  `revision`, opaque `group_revision`, available `appearances` and a
+  nullable base64 `thumb_jpeg` up to 128 pixels per side. The thumbnail
+  opens the saved scene. A single review affects only that detection.
+- `GET /api/detections/{id}/related/v1?group_revision=…` compares up to
+  16 open photos on that camera, prioritizing the segment and then nearby
+  times. Require the [single subject](#matching-one-subject) check and
+  direct agreement with the anchor above the configured match threshold.
+  Return a random `token` and up to eight `items`, anchor first, with
+  `id`, `camera`, `captured_at`, `revision`, `review_state`, `evidence_id`
+  and base64 `crop_jpeg` up to 256 pixels per side. These are suggestions.
+  No vector, crop or name is kept in the ticket.
+- POST to the same path with `{token, items:[{id, command}]}`. Send
+  [v2 commands](#versioned-detection-review) with distinct request IDs for
+  the selected subset only. Use one existing profile for every `label`
+  or use `dismiss` throughout. No enrollment, new names or references.
+  Recheck photos, even excluded suggestions, group membership, revisions
+  and any phone grant. All selected rows commit together. Verify the
+  ordered v2 receipt array. Undo uses the same ticket, new request IDs,
+  saved revisions and each `undo_request_id`. After expiry or a lost
+  response inspect Activity for individual undo. Never retry automatically.
+- `POST /api/detections/cleanup/v1` takes `scope` of `rejected` or
+  `all_unknowns` plus optional exact `camera` (omit for all). Count
+  unlinked `events`, including those outside the queue, `ignored`,
+  `no_face` and distinct `snapshots` paths. Only nonempty dashboard
+  previews return a token. Confirm with the same scope and token at
+  `POST /api/detections/cleanup/v1/apply`. The dashboard requires typing
+  `DELETE` for all unlinked events. Changed IDs or revisions invalidate
+  the preview. Check `rows_deleted` and `files_unlinked`. Shared files
+  remain and failed unlinks retry. The old unpreviewed bulk-delete
+  endpoint has been retired. Update the face service before the agent.
+- Each preview lasts at most 120 seconds in the face process. Each
+  cache holds up to 128 previews. Restart, eviction or a conflict requires
+  fresh review. No new notification or gallery learning occurs.
 
 ### Postgres + Qdrant drift suspected
 

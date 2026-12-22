@@ -394,7 +394,7 @@ test('review waits for the photo, previews the exact crop and labels without add
 	await button(page,'Save label').click();
 	await page.getByText('No faces to review.').waitFor();
 	await page.getByText(/No reference photo was added/).waitFor();
-	assert.deepEqual(state.lists, Array(2).fill('?unknowns_only=true&limit=100'));
+	assert.deepEqual(state.lists, Array(2).fill('?grouped=true&unknowns_only=true&limit=100'));
 	checkWrite(state.writes[0], {action:'label',person_id:robin.person_id});
 });
 
@@ -547,10 +547,18 @@ test('cleanup explains the wider scope even when no faces need review', async t 
 	await page.route('**/face/detections?*', route => route.fulfill({json:[]}));
 	await page.goto(origin + '/people/unknowns');
 	await page.getByText('No faces to review.').waitFor();
-	const remove = page.getByRole('button', {name:'Delete all unlinked activity'});
+	const remove = button(page, 'Delete previewed events');
 	assert.ok(!await remove.isVisible());
+	await page.route('**/face/detections/cleanup/v1', route => {
+		assert.deepEqual(route.request().postDataJSON(), {scope:'all_unknowns',camera:'camera.demo'});
+		return route.fulfill({json:{scope:'all_unknowns',camera:'camera.demo', events:5, ignored:2, no_face:3, snapshots:4, token:priorId}});
+	});
 	await page.getByText('Clean up activity').click();
 	await page.getByText(/unreviewed faces and events without a face/).waitFor();
+	await page.getByRole('combobox', {name:'Events'}).selectOption('all_unknowns');
+	await page.getByPlaceholder('All cameras').fill('camera.demo');
+	await button(page, 'Preview cleanup').click();
+	await page.getByText(/5 events · 2 ignored · 3 without a face/).waitFor();
 	const prompts = [];
 	page.on('dialog', async dialog => {
 		prompts.push(dialog.message());
@@ -560,6 +568,8 @@ test('cleanup explains the wider scope even when no faces need review', async t 
 	await page.getByText(/confirmation text did not match/).waitFor();
 	assert.match(prompts[0], /events outside this queue/);
 	assert.match(prompts[1], /DELETE/);
+	await page.getByPlaceholder('All cameras').clear();
+	assert.ok(!await remove.isVisible());
 });
 
 test('new profile and ignore target only the selected open review', async t => {
@@ -851,4 +861,68 @@ test('lost visit reply requires a refresh, with no repeat submission', async t =
 	await page.getByRole('button',{name:'Refresh'}).click();
 	await first.waitFor();
 	assert.equal(state.writes.length,1);
+});
+
+test('best crop and opt-in appearances, exclusions, saved receipts and undo', async t => {
+	const {page} = await dashboard(t,320);
+	const row = {...face,id:priorId,revision:7,group_revision:evidence,appearances:3};
+	const state = await reviews(page,[row]);
+	row.thumb_jpeg = state.crop;
+	const items = [priorId,robin.person_id,river.person_id].map(id => ({id,camera:row.camera,
+		captured_at:row.captured_at,review_state:row.review_state,revision:7,evidence_id:evidence,crop_jpeg:state.crop}));
+	const writes = [];
+	await page.route('**/face/detections/*/related/v1*', route => {
+		const req = route.request();
+		if (req.method() === 'GET') return route.fulfill({json:{token:priorId,items}});
+		const body = req.postDataJSON();
+		writes.push(body);
+		return route.fulfill({json:body.items.map(({id,command:c})=>({
+			id,request_id:c.request_id,revision:c.expected_revision+1,action:c.action,
+			review_state:c.action === 'undo' ? row.review_state : 'rejected',...empty,
+			embedding_contributed:false,reference_id:null,removed:0,undo_request_id:c.undo_request_id ?? null
+		}))});
+	});
+	await page.goto(origin+'/people/unknowns');
+	await page.getByText('Best of 3 available photos').waitFor();
+	await button(page,'Related appearances').click();
+	const boxes = page.getByRole('checkbox');
+	await boxes.nth(1).check();
+	await boxes.first().uncheck();
+	await boxes.nth(2).check();
+	await page.getByText('2 selected · 1 excluded').waitFor();
+	await button(page,'Ignore selected').click();
+	assert.equal(writes.length,0);
+	await button(page,'Confirm changes').click();
+	await button(page,'Undo selected reviews').click();
+	await button(page,'Confirm undo').click();
+	await page.getByText('Selected appearances restored.').waitFor();
+	assert.equal(writes.length,2);
+	for (const body of writes) assert.deepEqual(body.items.map(i=>i.id),[robin.person_id, river.person_id]);
+	assert.deepEqual(writes[1].items.map(i=>i.command.undo_request_id),writes[0].items.map(i=>i.command.request_id));
+});
+
+test('a changed group closes the preview and never repeats a write', async t => {
+	const {page} = await dashboard(t);
+	const row = {...face,id:priorId,revision:7,group_revision:evidence,appearances:2};
+	const state = await reviews(page,[row]);
+	row.thumb_jpeg = state.crop;
+	let writes = 0;
+	await page.route('**/face/detections/*/related/v1*', route => {
+		if (route.request().method() === 'GET') return route.fulfill({json:{token:priorId,
+			items:[priorId,robin.person_id].map(id => ({id,camera:row.camera,captured_at:row.captured_at,
+				review_state:row.review_state,revision:7,evidence_id:evidence,crop_jpeg:state.crop}))}});
+		writes++;
+		return route.fulfill({status:409,json:{}});
+	});
+	await page.goto(origin+'/people/unknowns');
+	await button(page,'Related appearances').click();
+	await page.getByRole('checkbox').last().check();
+	await page.getByLabel('Existing profile').selectOption(robin.person_id);
+	await button(page,'Label selected').click();
+	await button(page,'Confirm changes').click();
+	await page.getByText(/Could not verify the group/).waitFor();
+	assert.equal(await page.getByRole('dialog').count(),0);
+	await button(page,'Refresh').click();
+	await button(page,'Related appearances').waitFor();
+	assert.equal(writes,1);
 });

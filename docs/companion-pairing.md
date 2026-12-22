@@ -532,6 +532,9 @@ use the corresponding service at `FACE_REC_API_BASE`.
 | `GET people` and `GET people/{id}` | Directory with last named sighting and photo count, then notes and gallery metadata |
 | `GET people/{id}/images/{image_id}` | One JPEG after checking the photo belongs to that profile |
 | `GET detections` | Newest first. Optional camera, state, limit from 1 to 200 and unknowns=true. Includes camera choices and can_review |
+| `GET detections?unknowns=true&grouped=true&limit=100` | Best available view per unresolved subject with photo counts and optional small crops. Requires people read. |
+| `GET`, `POST detections/{id}/related/v1` | [Compare and review selected appearances](services/face-recognition/README.md#grouped-reviews) or undo with people review. |
+| `POST detections/cleanup/v1` | Preview counts with people review. Permanent deletion and rescans remain on the trusted dashboard. |
 | `GET detections/{id}/snapshot` | Saved photo for this detection only |
 | `POST detections/{id}/review` | Legacy only. Send action reject alone or confirm with exactly one person_id or new name. Verify id, review_state and person_id. Check embedding_contributed separately |
 | `GET`, `POST detections/{id}/review/v2` | [Review the selected crop, label, correct, dismiss, explicitly add a reference or undo](services/face-recognition/README.md#versioned-detection-review). Both methods require `people_review`. |
@@ -563,6 +566,15 @@ checks the phone grant at write time and serializes
 changes with dashboard edits and rescans. V2 requires the preview revision
 and a unique request ID. Only an identical request from the same caller can
 recover a current receipt. No v2 action falls back to legacy confirmation.
+In **Needs review**, open the saved scene and choose **Related appearances**
+to compare nearby events. Only the first photo starts selected. Check the
+others individually and exclude any incorrect suggestions, including
+the first. Confirm one existing name or ignore the selection. Undo the
+selection promptly or reopen individual events from Activity. Suggestions
+expire in two minutes. They add no recognition photos. **Preview cleanup**
+counts ignored or all unlinked events for one camera or the whole home,
+including events outside Needs review. The phone receives no deletion token.
+
 A [dashboard rescan](services/face-recognition/README.md#managing-the-review-queue)
 skips newer review decisions. Phones cannot start, control or apply rescans.
 Revocation cannot recall a dispatched action or a photo already received.

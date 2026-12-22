@@ -570,7 +570,9 @@ it's also the only surface the SvelteKit `/people` UI calls.
 | `GET`, `POST` | `/api/face/detections/{id}/review/v2` | [Selected crop, actions and receipts](services/face-recognition/README.md#versioned-detection-review). Label and correction never enroll a face. |
 | `POST` | `/api/face/detections/{id}/confirm` | Legacy confirmation may enroll a reference. Body `{person_id}` or `{name}` (exactly one). Check `embedding_contributed` separately from the saved label. |
 | `POST` | `/api/face/detections/{id}/reject` | Marks `rejected` so it leaves Needs review and remains in Activity |
-| `POST` | `/api/face/detections/bulk-delete` | Body `{scope: "rejected"\|"all_unknowns"}` — deletes unlinked activity and photos [across all cameras](services/face-recognition/README.md#managing-the-review-queue), including events outside the queue. Returns `{rows_deleted, files_unlinked, scope}` |
+| `GET` | `/api/face/detections?grouped=true&unknowns_only=true&limit=100` | [Best available face per unresolved subject](services/face-recognition/README.md#grouped-reviews), independently of Activity filters. |
+| `GET`, `POST` | `/api/face/detections/{id}/related/v1` | Short-lived suggestion preview, selected labels or dismissals and undo. |
+| `POST` | `/api/face/detections/cleanup/v1`, `/api/face/detections/cleanup/v1/apply` | Preview by scope and optional exact camera. Only the dashboard can apply the unchanged preview. Replaces unpreviewed bulk deletion. |
 | `POST` | `/api/face/admin/rescan-unknowns/preview` | Start a dry run across all cameras. Returns `job_id`, `status` and `dry_run`. |
 | `GET` | `/api/face/admin/rescan-unknowns` | Recover the latest rescan as `{job}` or `{job: null}`. |
 | `GET` | `/api/face/admin/jobs/{id}` | Poll a rescan or rebuild. [Rescan progress](services/face-recognition/README.md#managing-the-review-queue) includes the fixed total, cursor, high-water mark, result counts and error samples. |
@@ -935,6 +937,8 @@ Keep credentials, playback paths and payloads out of logs.
 | `GET /visits/access`, `GET /visits`, `GET /visits/{visit_id}`, `GET /visits/{visit_id}/evidence/{evidence_id}` | [Scoped history and evidence](#authorized-camera-visits) for personal phones |
 | `GET /cameras`, `GET /cameras/{entity}/snapshot` | [Owner-selected cameras](companion-pairing.md#camera-and-people-access-hc-16) |
 | `GET /people`, `GET /people/{person_id}`, `GET /people/{person_id}/images/{image_id}`, `GET /detections`, `GET /detections/{event}/snapshot`, `POST /detections/{event}/review` | [Household profiles and detections with separate review permission](companion-pairing.md#private-images-and-review) |
+| `GET /detections?unknowns=true&grouped=true&limit=100` | [Grouped history](companion-pairing.md#private-images-and-review) uses household people read. No camera or state filters in this mode. |
+| `GET /detections/{event}/related/v1`, `POST /detections/{event}/related/v1`, `POST /detections/cleanup/v1` | [Suggestions, selected reviews, undo and cleanup counts](services/face-recognition/README.md#grouped-reviews) require `people_review`. No paired deletion. |
 | `GET /detections/{event}/review/v2`, `POST /detections/{event}/review/v2` | [Versioned review](services/face-recognition/README.md#versioned-detection-review) requires `people_review` on a personal phone. |
 | `GET /operations/provider`, `GET /operations/metrics` | [Read-only provider and household metrics](companion-pairing.md#operations-access-hc-17) |
 | `POST /display/dashboard` | [Revision-checked publication and initial assignment](companion-pairing.md#dashboard-publication-hc-28) |

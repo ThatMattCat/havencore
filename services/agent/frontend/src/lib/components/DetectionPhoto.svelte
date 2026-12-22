@@ -20,7 +20,8 @@
 {:else}
 	<button type="button" class="thumb" class:large disabled={!ready}
 		onclick={() => (open = true)} aria-label="Enlarge photo from {event.camera}">
-		<img {src} alt="" loading="lazy" onerror={unavailable}
+		<img src={event.thumb_jpeg ? 'data:image/jpeg;base64,' + event.thumb_jpeg : src}
+			class:crop={!!event.thumb_jpeg} alt={event.thumb_jpeg ? 'Best face crop' : ''} loading="lazy" onerror={unavailable}
 			onload={() => { ready = true; onready?.(); }} />
 	</button>
 {/if}
@@ -42,6 +43,7 @@
 	.large { width: 180px; }
 	button:enabled { cursor: zoom-in; }
 	img { width: 100%; height: 100%; object-fit: cover; display: block; }
+	img.crop { object-fit: contain; }
 	.missing {
 		display: grid;
 		place-items: center;

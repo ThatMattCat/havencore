@@ -35,8 +35,9 @@ CAM-07b links corroborated crossings across configured camera routes.
 CAM-08a adds separate dashboard and paired visit reads with per-camera grants.
 CAM-08b adds the Activity timeline and optional dashboard grouping edits.
 CAM-08c brings visit history and private evidence to personal phones.
+CAM-08d groups Needs review and adds optional batch review and cleanup previews.
 Verified locally, awaiting rollout. Next in the [camera queue](#camera-work),
-CAM-08d groups Needs review by unresolved subject.
+CAM-08e adds camera setup and profile management.
 HC-01 through HC-38 remain complete and deployed.
 For each `next` or `fresh next`, follow [Next steps](#next-steps)
 and the [handoff instructions](#working-across-checkouts).
@@ -72,12 +73,12 @@ is checked out alongside this repository.
 ### Dashboard coverage
 
 The [Android inventory](../../havencore-companion-app/docs/mobile-coverage.md)
-covers 20 dashboard pages and 119 action groups as of 2026-12-22.
-The phone comparison includes 77 native, 15 partial and 20 open groups.
+covers 20 dashboard pages and 121 action groups as of 2026-12-22.
+The phone comparison includes 79 native, 15 partial and 20 open groups.
 Seven dashboard-only groups cover Permissions and visit grouping. Phones
 filter visits by camera. Other search filters remain on the dashboard.
 The original milestone counts below are historical.
-The coverage script checked 144 method and path references against the agent.
+The coverage script checked 150 method and path references against the agent.
 Device trials remain separate.
 
 **[Web UI deployed](#deployment-and-hardware-evidence), 2026-12-21 UTC.**
@@ -1243,9 +1244,16 @@ household media, real notifications and deployment remain separate.
     parsed the fixture. Verified the text fallback without a decoder.
     Hardware playback and color remain open. No deployment, installation
     or real notifications.
-- [ ] **CAM-08d — Group Needs review by unresolved subject.**
+- [x] **CAM-08d — Group Needs review by unresolved subject.**
   Both. Offer best crops, optional related appearances, per-item exclusions,
   undo and scoped cleanup previews. Test stale groups and permission changes.
+  - Server and Android af12fe7, 2026-12-22. [Grouped review](services/face-recognition/README.md#grouped-reviews)
+    uses saved face evidence. Tracker keys remain optional. Legacy bursts
+    combine only identical crops. Deletion requires an unchanged dashboard
+    preview. [Synthetic checks](services/camera/verification.md#grouped-face-review)
+    passed 230 face, 868 agent, 32 browser and 399 Android tests, both
+    builds, lint and 150 route references. No deployment, installation,
+    hardware changes or real notifications.
 - [ ] **CAM-08e — Build camera setup and profile management.**
   Server. Add discovery, stream mapping, presets, inheritance, sound choices,
   quotas, preview, revision comparison, restore and per-camera pause.

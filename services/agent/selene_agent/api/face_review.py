@@ -78,10 +78,10 @@ async def _authorized(device):
         fail(403)
 
 
-async def _verify(event, command, phone, body):
+async def _verify(event, command, phone, body, *, conn=None):
     # Compare the service reply against both the current decision and
     # durable request. Never relay a stale success, even for the right name.
-    row = await conversation_db.pool.fetchrow("""
+    row = await (conn or conversation_db.pool).fetchrow("""
         SELECT d.id, d.revision, d.person_id, p.name AS person_name,
                d.review_state, d.embedding_contributed,
                r.request_id, r.action, r.reference_id, r.removed, r.undo_request_id

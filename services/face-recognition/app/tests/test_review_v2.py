@@ -11,7 +11,6 @@ import numpy as np
 import pytest
 import pytest_asyncio
 
-from api import detections
 import gallery
 import pipeline
 import rescan
@@ -286,10 +285,15 @@ async def test_withdrawn_image_cannot_be_restored_by_rebuild(client, scene, pool
 
 async def test_shared_snapshot_and_cleanup_retry(client, scene, pool, tmp_path, monkeypatch):
     from pathlib import Path
-    from models import BulkDeleteUnknownsRequest
+    async def cleanup(scope):
+        path = f"{BASE}/cleanup/v1"
+        preview = (await client.post(path, json={"scope": scope})).json()
+        reply = await client.post(path + "/apply", json={"scope": scope, "token": preview["token"]})
+        return SimpleNamespace(**reply.json())
+
     await add(pool, state="rejected")
     snapshot = tmp_path / "valid.jpg"
-    result = await detections.bulk_delete_unknowns(BulkDeleteUnknownsRequest(scope="rejected"))
+    result = await cleanup("rejected")
     assert (result.rows_deleted, result.files_unlinked) == (1, 0)
     assert snapshot.is_file()
     original = Path.unlink
@@ -298,7 +302,7 @@ async def test_shared_snapshot_and_cleanup_retry(client, scene, pool, tmp_path, 
         raise OSError("blocked")
 
     monkeypatch.setattr(Path, "unlink", fail)
-    result = await detections.bulk_delete_unknowns(BulkDeleteUnknownsRequest(scope="all_unknowns"))
+    result = await cleanup("all_unknowns")
     assert (result.rows_deleted, result.files_unlinked) == (1, 0)
     assert snapshot.is_file()
     monkeypatch.setattr(Path, "unlink", original)

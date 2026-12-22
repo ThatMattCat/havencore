@@ -6,13 +6,18 @@
 		previewRescan,
 		changeRescan,
 		getFaceJob,
-		bulkDeleteDetections,
+		previewCleanup, deletePreview,
 	} from '$lib/api';
 	import { needsReview } from '$lib/detections';
+	import RelatedReview from '$lib/components/RelatedReview.svelte';
 	import FaceReview from '$lib/components/FaceReview.svelte';
 	import DetectionPhoto from '$lib/components/DetectionPhoto.svelte';
 
 	let events = $state([]);
+	let related = $state(false);
+	let cleanup = $state(null);
+	let camera = $state('');
+	let scope = $state('rejected');
 	let selected = $state(null);
 	let loading = $state(true);
 	let error = $state('');
@@ -26,6 +31,7 @@
 	let running = $derived(rescanJob?.status === 'running');
 	let resumable = $derived(['cancelled', 'error'].includes(rescanJob?.status));
 	let revision = 0;
+	let generation = 0;
 	let rescanTimer = null;
 	let bulkBusy = $state(false);
 	let statusTimer = null;
@@ -40,15 +46,18 @@
 	}
 
 	async function refresh() {
+		const request = ++generation;
+		cleanup = null;
 		loading = true;
 		events = [];
 		failed = {};
 		ready = {};
 		error = '';
 		try {
-			events = await listDetections({ unknowns_only: true, limit: 100 });
-		} catch (e) {
-			error = e.message ?? String(e);
+			const rows = await listDetections({ grouped: true, unknowns_only: true, limit: 100 });
+			if (request === generation && !document.hidden) events = rows;
+		} catch {
+			if (request === generation) error = 'Could not load the review queue. Refresh to try again.';
 		}
 		loading = false;
 	}
@@ -127,45 +136,65 @@
 		}
 	}
 
-	async function clearRejected() {
-		if (!confirm('Permanently delete all ignored events without a linked profile and their photos across all cameras?')) {
-			return;
-		}
+	async function checkCleanup() {
+		const request = generation;
+		cleanup = null;
 		bulkBusy = true;
 		error = '';
 		try {
-			const r = await bulkDeleteDetections('rejected');
-			flashStatus(`Deleted ${r.rows_deleted} ignored events (${r.files_unlinked} files).`);
-			await refresh();
-		} catch (e) {
-			error = e.message ?? String(e);
+			const result = await previewCleanup({scope, camera: camera.trim() || null});
+			if (result.scope !== scope || (result.camera ?? '') !== camera.trim() ||
+				!Number.isSafeInteger(result.events) || result.events < 0) throw new Error();
+			if (request === generation && !document.hidden) cleanup = result;
+		} catch {
+			error = 'Could not verify the cleanup preview. Check the camera and try again.';
+		} finally {
+			bulkBusy = false;
 		}
-		bulkBusy = false;
 	}
 
-	async function deleteAllUnknowns() {
-		const proceed = confirm(
-			'Permanently delete ALL events without a linked profile and their photos across all cameras? This includes unreviewed faces, no-face activity and events outside this queue.',
-		);
-		if (!proceed) return;
-		const typed = prompt('Type DELETE in uppercase to confirm.');
-		if (typed !== 'DELETE') {
+	async function removePreview() {
+		if (!cleanup?.token || busy || !confirm(
+			`Permanently delete ${cleanup.events} events from ${cleanup.camera ?? 'all cameras'}? This may include events outside this queue. Undo will no longer be available.`
+		)) return;
+		if (scope === 'all_unknowns' && prompt('Type DELETE in uppercase to confirm.') !== 'DELETE') {
 			flashStatus('Aborted — confirmation text did not match.');
 			return;
 		}
 		bulkBusy = true;
-		error = '';
+		const before = cleanup;
+		cleanup = null;
 		try {
-			const r = await bulkDeleteDetections('all_unknowns');
-			flashStatus(`Deleted ${r.rows_deleted} unlinked events (${r.files_unlinked} files).`);
+			const result = await deletePreview({scope, camera:before.camera ?? null}, before.token);
+			if (result.rows_deleted !== before.events || result.scope !== scope ||
+				result.camera !== before.camera) throw new Error();
+			flashStatus(`Deleted ${result.rows_deleted} events (${result.files_unlinked} files).`);
 			await refresh();
-		} catch (e) {
-			error = e.message ?? String(e);
+		} catch {
+			events = [];
+			error = 'Cleanup changed, expired or could not be verified. Refresh and preview again.';
+		} finally {
+			bulkBusy = false;
 		}
-		bulkBusy = false;
 	}
 
-	onMount(() => { refresh(); rescan('restore'); });
+	function clearPrivateView() {
+		if (!document.hidden) return;
+		generation++;
+		selected = null;
+		events = [];
+		cleanup = null;
+		camera = '';
+		statusMessage = '';
+		error = 'Private view closed. Refresh to check the queue and any pending changes.';
+	}
+
+	onMount(() => {
+		refresh();
+		rescan('restore');
+		document.addEventListener('visibilitychange', clearPrivateView);
+		return () => document.removeEventListener('visibilitychange', clearPrivateView);
+	});
 	onDestroy(() => {
 		revision++;
 		clearTimeout(rescanTimer);
@@ -198,14 +227,28 @@
 		</button>
 		<details>
 			<summary>Clean up activity</summary>
-			<p class="muted">
-				Cleanup permanently removes events and photos across all cameras.
-				Unlinked activity includes ignored events, unreviewed faces and events without a face.
-			</p>
-			<button class="action" onclick={clearRejected} disabled={busy}>Clear ignored</button>
-			<button class="action danger" onclick={deleteAllUnknowns} disabled={busy}>
-				Delete all unlinked activity
-			</button>
+			<p class="muted">Unlinked activity includes ignored events, unreviewed faces and events without a face.</p>
+			<div class="scope">
+				<label>Events
+					<select bind:value={scope} disabled={busy} onchange={() => cleanup = null}>
+						<option value="rejected">Ignored only</option>
+						<option value="all_unknowns">All unlinked activity</option>
+					</select>
+				</label>
+				<label>Camera ID · leave blank for all
+					<input list="camera-list" bind:value={camera} disabled={busy} oninput={() => cleanup = null} placeholder="All cameras" />
+					<datalist id="camera-list">
+						{#each [...new Set(events.map(d => d.camera))] as id}<option value={id}></option>{/each}
+					</datalist>
+				</label>
+				<button class="action" onclick={checkCleanup} disabled={busy}>Preview cleanup</button>
+			</div>
+			{#if cleanup}
+				<p role="status">{cleanup.camera ?? 'All cameras'} · {cleanup.events} events · {cleanup.ignored} ignored · {cleanup.no_face} without a face · {cleanup.snapshots} snapshot paths. Shared files stay. Preview expires after two minutes.</p>
+				{#if cleanup.token && cleanup.events}
+					<button class="action danger" onclick={removePreview} disabled={busy}>Delete previewed events</button>
+				{/if}
+			{/if}
 		</details>
 	</div>
 
@@ -304,7 +347,12 @@
 							<p class="muted">Loading photo…</p>
 						{:else}
 							<button class="primary review" disabled={busy}
-								onclick={() => { statusMessage = ''; selected = d; }}>Review face</button>
+								onclick={() => { statusMessage = ''; related = false; selected = d; }}>Review face</button>
+							{#if d.group_revision}
+								{#if d.appearances > 1}<span class="muted">Best of {d.appearances} available photos</span>{/if}
+								<button class="action review" disabled={busy}
+									onclick={() => { statusMessage = ''; related = true; selected = d; }}>Related appearances</button>
+							{/if}
 						{/if}
 					</div>
 				</article>
@@ -313,7 +361,9 @@
 	{/if}
 </div>
 
-{#if selected}
+{#if selected && related}
+	<RelatedReview event={selected} onclose={() => (selected = null)} onresult={reviewed} />
+{:else if selected}
 	<FaceReview event={selected} onclose={() => (selected = null)} onresult={reviewed} />
 {/if}
 
@@ -364,6 +414,12 @@
 		flex-wrap: wrap;
 		margin-bottom: 14px;
 	}
+	.scope { display:flex; flex-wrap:wrap; align-items:end; gap:10px; margin:12px 0; }
+	.scope label { display:grid; gap:6px; min-width:0; }
+	.scope input, .scope select { min-width:0; background:var(--canvas); color:var(--text);
+		border:1px solid var(--strong-edge); padding:8px; border-radius:6px; }
+	details button, .scope input, .scope select { min-height:44px; }
+	details p { overflow-wrap:anywhere; }
 	details { font-size: 13px; }
 	summary {
 		cursor: pointer;

@@ -7,7 +7,7 @@ export function namedMatch(row: FaceDetection) {
 			(row.outcome === 'unknown' && row.review_state === 'confirmed'));
 }
 
-const uuid = (value: unknown) => typeof value === 'string' &&
+export const uuid = (value: unknown) => typeof value === 'string' &&
 	/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(value);
 
 function validIdentity(person: Pick<ReviewPreview, 'person_id' | 'person_name' | 'review_state'>) {
@@ -18,7 +18,7 @@ function validIdentity(person: Pick<ReviewPreview, 'person_id' | 'person_name' |
 
 // Reopening a row after another reviewer changed it requires a fresh list.
 export function matchesEvent(row: FaceDetection, p: ReviewPreview): boolean {
-	if (p.id !== row.id || !Number.isSafeInteger(p.revision) || p.revision < 0 ||
+	if (p.id !== row.id || (row.revision != null && p.revision !== row.revision) || !Number.isSafeInteger(p.revision) || p.revision < 0 ||
 		p.revision >= Number.MAX_SAFE_INTEGER || !validIdentity(p) ||
 		p.review_state !== row.review_state || p.person_id !== (row.person_id ?? null) ||
 		p.person_name !== (row.person_name ?? null) || typeof p.embedding_contributed !== 'boolean' ||

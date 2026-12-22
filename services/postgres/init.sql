@@ -101,6 +101,8 @@ CREATE INDEX IF NOT EXISTS idx_face_detections_unknown
 -- Review revisions also cover older writers, rescans and FK actions.
 ALTER TABLE face_detections ADD COLUMN IF NOT EXISTS revision BIGINT NOT NULL DEFAULT 0;
 ALTER TABLE face_detections ADD COLUMN IF NOT EXISTS matched_images UUID[];
+-- Optional trusted track UUID and uninterrupted segment. Never an MQTT event ID.
+ALTER TABLE face_detections ADD COLUMN IF NOT EXISTS review_track TEXT;
 CREATE INDEX IF NOT EXISTS idx_face_matches ON face_detections USING gin(matched_images);
 CREATE OR REPLACE FUNCTION bump_face_revision() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
