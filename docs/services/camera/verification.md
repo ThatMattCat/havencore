@@ -1895,6 +1895,51 @@ fixture exercises the connection. It cannot establish acoustic coverage,
 field accuracy or timing on a physical camera. No household inputs,
 deployment, hardware trial or real notifications.
 
+### Selected visit analysis
+
+CAM-14g2, 2026-12-22 UTC. The [paired analysis tests](../../../services/agent/tests/test_visit_analysis.py)
+used an in-process HTTPS client, disposable PostgreSQL, synthetic private
+history, generated silent MP4s and a Glimmer stub. Run them with
+`test_camera_scenes.py`, `test_camera_movement.py` and
+`test_camera_parcels.py` in the isolated agent test image.
+
+- **Opt-in and access.** Absent, invalid and stale profiles failed closed.
+  A normal detail read submitted no job. The new route rejected dashboard
+  markers, displays, HTTP and client-supplied analysis switches. History
+  alone returned an after-hours crossing. Even people review and sound
+  access supplied no identity, peer or sound context to analysis.
+- **Fragments.** A crossing between clips stayed factual. A second crossing
+  selected one frame from the matching three-frame fragment. Two reads
+  used one model call. The [queue tests](../../../services/agent/tests/test_camera_scenes.py)
+  checked timed eviction without another read and withheld a nearby
+  sighting when shared playback was false or absent.
+- **Independent encoder check.** Pass generated 128 by 128 RGB pictures
+  with frame durations cycling through 99, 100 and 101 ms and a left-edge
+  exclusion to [encoding.clip](../../../services/camera/haven_camera/encoding.py).
+  Use the midpoint of each separate output with the agent's
+  [action selector](../../../services/agent/selene_agent/services/scene_media.py).
+  The 17, 3 and 3 frame inputs yielded one silent still each at 799, 99
+  and 99 ms. A 60-frame control gave eight video samples and six doorstep
+  samples. Decoded selections kept the masked edge black and center intact.
+- **Failure handling.** Busy chat, saturation, timeout, missing references,
+  an absent file and broken media preserved the same movement findings.
+  Changing grants, profile, policy, visit, settings revision or evidence
+  during transfer stopped dispatch. Revocation in the model stub withheld
+  the reply. Cancelled chat and speech streams released priority.
+- **Doorstep.** Three generated visits showed a clear step, a new object
+  after an approach and possible removal after another approach. The
+  last comparison included the intervening visit and expired with the
+  first clip. Short, withdrawn, changed or expired baselines, a partial
+  window, an epoch change and interactive load withheld comparison
+  without losing movement.
+
+All 511 selected agent tests passed, including camera, visit, pairing,
+permission, session, chat, speech and display coverage. Compose rendering
+with synthetic settings verified the extra read-only profile directory
+only on the opted-in agent. No camera service change, live inference,
+physical calibration, Android build, installation, rollout or real delivery.
+The tests establish no model accuracy or GPU latency under chat load.
+
 ### Required scenarios
 
 | Replay | Evidence to assert |

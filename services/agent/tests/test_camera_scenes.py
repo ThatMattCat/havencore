@@ -123,7 +123,13 @@ def source(monkeypatch):
             observation(
                 11, 4500, spatial=[{"kind": "stop", "zone": "path", "at_ms": 4200}]
             ),
-            observation(12, 2600, "sound", "knock", timing={"observed_ms": 9400.5}),
+            observation(
+                12,
+                2600,
+                "sound",
+                "knock",
+                timing={"observed_ms": 9400.5, "shared_playback": True},
+            ),
             observation(13, 2800, "sound", "bark"),
             observation(14, 5800, validity="late"),
         ],
@@ -176,6 +182,17 @@ def source(monkeypatch):
 
 async def plan(state):
     return await scenes.read_scene(state.reader, "demo", VISIT)
+
+
+@pytest.mark.parametrize("shared", [False, None])
+async def test_nearby_requires_positive_shared_clock_evidence(source, shared):
+    timing = source.observations[2]["timing"]
+    if shared is None:
+        del timing["shared_playback"]
+    else:
+        timing["shared_playback"] = shared
+    sounds = [m for m in (await plan(source)).moments if m.event == "sound"]
+    assert len(sounds) == 2 and all(m.source is None for m in sounds)
 
 
 async def test_projected_times_ownership_and_gaps(source):
@@ -537,3 +554,17 @@ async def test_unavailable_media_and_removal_during_decode(monkeypatch, local):
     with pytest.raises(HTTPException):
         await ask()
     assert not local.requests
+
+
+async def test_hint_evicted_at_source_expiry_even_without_another_read(local, fast):
+    local.clips[0]["expires_at"] = datetime.now(UTC) + timedelta(seconds=1)
+    local.reply = reply("visible")
+    scene = await plan(local)
+    queue = scenes.SceneQueue(busy=lambda: False)
+    result = await queue.describe(
+        local.reader, scene, scene.moments[0], policy_revision=1
+    )
+    budget = queue._budgets[("demo", VISIT)]
+    assert result.hint and budget.results
+    await asyncio.sleep(1.05)
+    assert not budget.results and budget.attempts == 1

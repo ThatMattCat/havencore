@@ -29,6 +29,7 @@ class Profile(Model):
     approach_zone: wire.Camera
     region: tuple[float, float, float, float]
     clear_clip: UUID
+    clear_visit: UUID | None = None
 
     @model_validator(mode="after")
     def bounds(self):
@@ -94,6 +95,7 @@ class Notice:
 class Report:
     findings: tuple[Finding, ...]
     notices: tuple[Notice, ...]
+    expires_at: datetime | None
 
 
 @dataclass(frozen=True)
@@ -377,7 +379,11 @@ def _timeline(snapshots, now):
         c = event.clip
         if any(c.start_at <= gap < c.end_at for gap in gaps):
             continue
-        if any(
+        if c.end_at - c.start_at < timedelta(seconds=3):
+            events.append(
+                _Event(event.at, event.visit_id, reason="Doorstep clip is too short.")
+            )
+        elif any(
             other is not event
             and other.clip.start_at < c.end_at
             and c.start_at < other.clip.end_at
@@ -391,7 +397,13 @@ def _timeline(snapshots, now):
     return sorted(events, key=lambda e: (e.at, e.reason is not None, e.visit_id))
 
 
-async def track(reader: visits.Reader, profile: Profile, review: Review) -> Report:
+async def track(
+    reader: visits.Reader,
+    profile: Profile,
+    review: Review,
+    *,
+    expected: tuple[scenes.Scene, ...] = (),
+) -> Report:
     """Replay a bounded sequence for one reader pinned to the policy revision."""
     camera = profile.camera
 
@@ -404,14 +416,39 @@ async def track(reader: visits.Reader, profile: Profile, review: Review) -> Repo
             snapshot = await scenes.read_snapshot(reader, camera, uid)
             if snapshot.config_revision != profile.config_revision:
                 visits.deny()
+            if profile.clear_visit is not None and not snapshot.scene.closed:
+                visits.deny()
             snapshots[uid] = snapshot
+        for scene in expected:
+            if (
+                scene.visit_id not in snapshots
+                or snapshots[scene.visit_id].scene != scene
+            ):
+                visits.deny()
         return snapshots
 
     now = review.at.astimezone(UTC)
     snapshots = await read()
     events = _timeline(snapshots, now)
+    if profile.clear_visit is not None:
+        # The reference visit may own other clips from before the selected
+        # interval. Do not load those or substitute another clear view.
+        start = next(
+            (
+                i
+                for i, e in enumerate(events)
+                if e.visit_id == profile.clear_visit
+                and e.clip
+                and e.clip.evidence_id == profile.clear_clip
+            ),
+            None,
+        )
+        if start is None:
+            visits.deny()
+    else:
+        start = 0
     tracker = _Tracker(profile)
-    for event in events:
+    for event in events[start:]:
         if event.reason:
             tracker.uncertain(event.visit_id, event.at, event.reason)
             continue
@@ -443,4 +480,5 @@ async def track(reader: visits.Reader, profile: Profile, review: Review) -> Repo
         or any(e.clip and e.clip.expires_at <= datetime.now(UTC) for e in events)
     ):
         visits.deny()
-    return Report(tuple(tracker.findings), tuple(tracker.notices(review)))
+    expires = min((e.clip.expires_at for e in events[start:] if e.clip), default=None)
+    return Report(tuple(tracker.findings), tuple(tracker.notices(review)), expires)

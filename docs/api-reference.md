@@ -933,6 +933,32 @@ return 404. A stale cursor returns 400, malformed parameters 422 and
 service failures 502 or 503. Always clear stale content. Never fall back
 to the dashboard after a paired denial.
 
+### Private visit analysis
+
+CAM-14g2 adds `GET /api/companion/pairing/visits/{visit_id}/analysis?camera={id}`.
+Use the [personal phone credential](#authorized-camera-visits) and the exact
+history grant. No dashboard marker, shared display or additional query
+fields. Only a closed visit matching an [enabled profile](../services/camera/README.md#selected-visit-analysis)
+qualifies. The Android app makes no such request today. Ordinary visit
+reads never schedule this work.
+
+The version 1 response contains `schema_version`, `camera`, `visit_id` and
+the fields below. Times include an offset. Both lists may be empty.
+
+| Field | Contents |
+|---|---|
+| `movement` | Ordered findings with `kind`, `at`, `observation_ids` and `text`. Includes confirmed spatial events, interpretations such as possible arrival, contact edges and coverage gaps. |
+| `description` | Optional local appearance hint with `observation_id`, `evidence_id`, exact sample time `at`, `text` and `expires_at`. |
+| `doorstep` | Comparisons on this visit with `kind`, `text`, `evidence_id`, sample times `before` and `after` and the earliest contributing clip expiry in `expires_at`. A delivery or removal remains tentative. |
+
+Only clip access permits the last two analyses. A busy queue, timeout or
+missing file can leave just the movement findings. Never infer identity
+or authorize an action from a hint. The [visit errors](#authorized-camera-visits)
+apply. A missing, invalid or stale profile or a changed target returns
+404. Discard results on denial, expiry, lock or grant change. Honor
+`private, no-store` and fetch anew before reuse. Private revisions, face
+data, peer links, sound, reference visits and notices stay out of the reply.
+
 ### Visit face review
 
 CAM-14e2 uses [optional camera 0.30.0 review](../services/camera/README.md#review-generated-visits).
@@ -1486,6 +1512,7 @@ Keep credentials, playback paths and payloads out of logs.
 | `POST /automations/runs/{run_id}/review`, `POST /automations/runs/{run_id}/decide` | [Time-limited review proof and one decision](companion-pairing.md#paired-requests) |
 | `GET /visits/access`, `GET /visits`, `GET /visits/{visit_id}`, `GET /visits/{visit_id}/evidence/{evidence_id}` | [Scoped history and evidence](#authorized-camera-visits) for personal phones |
 | `POST /visits/ask` | [Private camera history questions](#private-camera-history-questions) for one authorized camera |
+| `GET /visits/{visit_id}/analysis` | [Optional movement and evidence analysis](#private-visit-analysis) for one closed visit |
 | `GET /camera-alerts`, `POST /camera-alerts`, `DELETE /camera-alerts/{delivery_id}` | [Private camera alerts](#camera-alert-pickup), optional endpoint and posting receipt |
 | `GET /display/{assignment}/camera-alerts`, `DELETE /display/{assignment}/camera-alerts/{delivery_id}`, `GET /display/{assignment}/camera-alerts/{delivery_id}/frame` | [Assignment-bound camera messages](#camera-alert-pickup), dismissal and optional public JPEG |
 | `GET /camera-rules/access`, `GET /camera-rules`, `POST /camera-rules` | [Camera policies and private opt-ins](#camera-rules-and-recipients) for selected personal phones |

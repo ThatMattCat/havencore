@@ -765,7 +765,15 @@ discards the page when access changes. It also checks the selected
 recording after download and every ten seconds while open. If a mask
 change, deletion or expiry withdraws it, the phone closes the media.
 Use **Refresh** to check again. [Generated replay](../services/camera/README.md#record-replay-evidence)
-is the only connected recorder. Shadow still saves no visit media.
+and the [isolated pilot](../services/camera/README.md#single-camera-pilot)
+support recording. Shadow still saves no visit media.
+
+The [visit analysis API](api-reference.md#private-visit-analysis) is off by
+default and has no Android control yet. With a [server profile](../services/camera/README.md#selected-visit-analysis),
+an explicit request can summarize movement. Clip access also permits the
+selected local appearance and doorstep checks. Opening a visit, granting
+people access or opting into alerts does not start analysis. A possible
+delivery or carrying hint cannot identify anyone.
 
 Choose **Camera health** for the selected camera on the phone or
 **Cameras → Health** on the trusted dashboard. The [report](api-reference.md#camera-health)

@@ -1770,6 +1770,62 @@ throwaway supervisor. The temporary agent receives test read and edit
 tokens, filters by zone, splits a signal after closure, rejects a stale
 revision and restores the original grouping.
 
+### Selected visit analysis
+
+CAM-14g2 is an optional [agent read](../../docs/api-reference.md#private-visit-analysis)
+for a personal phone. It defaults off. The Android UI does not call it.
+For an isolated rehearsal, use generated closed visits with the
+[read integration](#agent-visit-reads). Keep the alert map empty.
+Only a requested visit starts work. A read never enables recording,
+recognition, face review, chat or delivery.
+
+1. Save a [dry-run camera policy](../../docs/api-reference.md#camera-rules-and-recipients).
+   Use its positive revision and timezone. Obtain the recorded
+   `config_revision`, line and zone IDs from the matching private camera
+   history and settings. Confirm which direction points inward.
+2. Keep one owner-managed JSON file per camera in
+   `volumes/camera-shadow/config/scenes/`. Use a regular file named for the
+   exact ID, for example `entry.json`, at most 8192 bytes. Keep other files
+   and credentials outside that directory. This synthetic example enables
+   movement only.
+
+   ```json
+   {
+     "camera": "entry",
+     "config_revision": 7,
+     "policy_revision": 2,
+     "boundary": "gate",
+     "inward": "negative_to_positive",
+     "approach_zone": "door",
+     "after_hours": {"start": "22:00", "end": "07:00"},
+     "glimmer": false
+   }
+   ```
+
+3. For selected person crossings or approaches, set `glimmer` to true
+   only with approval for local inference on masked silent clips.
+   Separately, to compare a fixed doorstep, add a `doorstep` object
+   with `clear_visit` and `clear_clip` UUID strings and `region` such as
+   `[0.25, 0.25, 0.75, 0.75]` (normalized left, top, right, bottom).
+   Set `approach_zone` and verify the retained reference clip starts
+   clear. Leave this object out if the baseline is unknown. Read the
+   [comparison limits](../../docs/services/camera/design.md#compare-doorstep-visits)
+   before interpreting a result.
+4. Layer the [profile mount](../../compose.camera-scenes.yaml) over private
+   reads. Check the merged configuration without starting services.
+
+   ```sh
+   docker compose -f compose.yaml -f compose.camera-visits.yaml -f compose.camera-scenes.yaml --profile kokoro --profile camera-shadow config --quiet
+   ```
+
+The agent reads `/run/camera-scenes/{camera}.json` on every access check.
+Replace a file atomically after reviewing revisions. Remove it to stop
+new analysis and withhold pending results. An already submitted local
+model request may finish. A changed policy, including a consent revision,
+requires a new pin. Remove the overlay when retiring the integration.
+No derivative goes to disk. The [synthetic checks](../../docs/services/camera/verification.md#selected-visit-analysis)
+used a model stub and did not measure GPU contention or field accuracy.
+
 ### Dashboard visit edits
 
 Camera 0.18.0 supports [dashboard filters and edits](../../docs/api-reference.md#dashboard-activity).

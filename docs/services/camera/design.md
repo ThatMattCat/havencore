@@ -780,9 +780,14 @@ in the alert tables.
 
 ### Select the moments that matter
 
-CAM-11a adds an internal [scene planner and queue](../../../services/agent/selene_agent/autonomy/camera_scenes.py)
-for optional local interpretation. Capture, recording, alert delivery and
-the public APIs are unchanged. Nothing submits visits automatically.
+CAM-14g2 connects the CAM-11a [scene planner and queue](../../../services/agent/selene_agent/autonomy/camera_scenes.py)
+to an [explicit paired read](../../api-reference.md#private-visit-analysis).
+The [handler](../../../services/agent/selene_agent/api/visit_analysis.py)
+pins a [server profile](../../../services/camera/README.md#selected-visit-analysis),
+the saved camera policy and a closed visit. It narrows the reader to
+one camera without people, peer links or sounds. Every check still
+authenticates the original phone and compares its whole visit grant set.
+No capture, alert or ordinary history read starts this analysis.
 Use structured facts first. Request a view only if it could change a
 summary or answer a question.
 
@@ -792,7 +797,8 @@ summary or answer a question.
    about departure. Convert tracker times using the observation clock
    so a delayed crossing confirmation still selects the crossing.
    A sound can use a nearby view only when the camera service resolved
-   one unambiguous sighting. A nearby object need not have made the sound.
+   one unambiguous sighting and explicitly marked shared playback.
+   A nearby object need not have made the sound.
 2. Choose a moment and call `await queue.describe(reader, scene, moment,
    policy_revision=revision)`. The reader must recheck current access
    and the selected policy on each check. The queue reopens the projection
@@ -819,8 +825,10 @@ summary or answer a question.
 `fact.source.start`. The [loader check](verification.md#timed-scene-evidence)
 covers both the two-image budget and the 32-frame video limit.
 
-Share one `SceneQueue(busy=...)` on the agent loop. Supply a chat and
-speech activity check. The queue skips busy periods, admits four jobs
+One `SceneQueue(busy=...)` on the agent loop checks session locks and
+active chat, transcription and speech HTTP requests through the last
+streamed chunk. It skips new work during these turns but cannot preempt
+inference already dispatched. The queue admits four jobs
 including the active one, runs one at a time and times out after 30 s
 by default. Cancel the caller to cancel waiting, decoding or inference.
 The agent budgets four attempts per visit per five minutes across
@@ -883,9 +891,9 @@ optional `description`. Keep the whole result private to that read.
   because peer links can change independently. Deny a changed visit,
   lost access or withdrawn evidence, even on a cache hit.
 
-The [fixture checks](verification.md#movement-summaries) run without
-capture, automatic model requests, a presence log or alert delivery.
-This step adds no client routes.
+The [fixture checks](verification.md#movement-summaries) include presence
+and identity cases. The [paired read](verification.md#selected-visit-analysis)
+uses neither. It returns movement findings separately from any hint.
 
 ### Compare doorstep visits
 
@@ -936,8 +944,18 @@ each projection before returning private findings.
 The [replays](verification.md#doorstep-comparisons) exercise a fixed
 camera and a single item at a time. Similar objects, shadows and camera
 movement can confuse this simple comparison. Thresholds have no
-household calibration. This adds no capture, model request, weather
-polling, durable reminder, client route or dispatch.
+household calibration.
+
+For CAM-14g2 the agent discovers intervening visits through the private
+recap from the configured clear clip start to the last complete target
+clip end. Require a complete window of at most 24 hours, one video run
+and epoch, matching settings and closed visits. Check the window again
+after comparison. Only one comparison runs at once with a 15 second
+deadline. Skip short fragments under three seconds and break the
+association. Only findings with both sample times in a target clip can
+leave the read. Expire them at the earliest contributing clip expiry.
+Keep patches, notices and follow-ups out of the response. No weather
+polling or dispatch runs here.
 
 ### Wildlife encounters
 

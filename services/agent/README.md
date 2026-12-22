@@ -529,6 +529,7 @@ services/agent/
     │   ├── displays.py       # Kiosk dashboard, reporting and phone management
     │   ├── display_alerts.py # Assigned events and camera previews
     │   ├── visitors.py       # Camera snapshots and visitor review
+    │   ├── visit_analysis.py # Optional paired movement and doorstep reads
     │   ├── operations.py     # Paired provider and metric reports
     │   ├── image_jobs.py     # HTTPS image jobs
     │   ├── conversations.py  # GET /api/conversations

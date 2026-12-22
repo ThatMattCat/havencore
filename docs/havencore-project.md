@@ -108,6 +108,13 @@ sound to a sighting. A degraded input can withhold agent delivery while
 video keeps writing history. Keep this in the CAM-14h checks. No paired
 contract change, deployment, household capture or real delivery.
 
+CAM-14g2, 2026-12-22 UTC. [Private visit analysis](api-reference.md#private-visit-analysis)
+is an explicit paired phone read with a server profile. Ordinary reads
+start no inference. Keep movement separate from tentative clip results
+and never derive identity or alerts from them. [Synthetic checks](services/camera/verification.md#selected-visit-analysis)
+used a model stub. Android [wire notes](../../havencore-companion-app/docs/wire-protocol.md#paired-visit-history-cam-08a)
+only. Off by default, with no deployment, device change or real delivery.
+
 ### Completed camera development
 
 [HavenCore cameras](camera-plan.md) through CAM-12d, 2026-12-22.

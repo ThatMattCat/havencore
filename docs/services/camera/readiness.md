@@ -73,6 +73,11 @@ cover local classification, independent clocks, reconnect and withdrawal.
 No raw audio is retained. Degraded audio can withhold agent delivery
 while video continues. The pilot still supports one camera only.
 
+**CAM-14g2 update.** An [optional paired read](../../api-reference.md#private-visit-analysis)
+now schedules selected scenes from retained evidence. The
+[verification](verification.md#selected-visit-analysis) used generated
+clips and a Glimmer stub. No client UI or automatic delivery was added.
+
 ## Current capture and review
 
 1. [Face startup](../../../services/face-recognition/app/main.py) loads
@@ -302,12 +307,12 @@ can decode an authorized animal clip on demand. The paired
 route `/visits/ask` reads scoped facts through a phone-only tool. No
 Android question UI or general chat registration exists. These reads use
 parts of [camera_scenes](../../../services/agent/selene_agent/autonomy/camera_scenes.py).
-No production caller starts its bounded Glimmer `SceneQueue`, runs
-`camera_movement.summarize` or `camera_parcels.track`, or attaches such
-results to visit revisions. Their tests supply clips, model responses,
-profiles or baselines. See `test_visit_history`, `test_camera_scenes`,
-`test_camera_movement` and `test_camera_parcels`. Keep optional analysis
-separate from the existing single-snapshot legacy routine.
+The original audit found no caller for its bounded Glimmer queue.
+[Visit analysis](../../../services/agent/selene_agent/api/visit_analysis.py)
+now calls `camera_movement.summarize` and optionally `camera_parcels.track`
+for one closed visit. The [server profile](../../../services/camera/README.md#selected-visit-analysis)
+controls selected views and the clear reference. No annotations are
+written to history. Keep this separate from the legacy snapshot routine.
 
 ## Verification and handoff
 

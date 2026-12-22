@@ -278,6 +278,10 @@ class SessionOrchestratorPool:
     def max_size(self) -> int:
         return self._max_size
 
+    def busy(self) -> bool:
+        """Include active WebSocket turns, but not idle open connections."""
+        return any(lock.locked() for lock in self._locks.values())
+
     def health(self) -> Dict[str, Any]:
         return {
             "active_sessions": len(self._sessions),

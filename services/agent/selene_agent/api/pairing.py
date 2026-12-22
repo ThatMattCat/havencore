@@ -25,6 +25,7 @@ from selene_agent.api import (
     room_audio,
     rooms,
     speakers,
+    visit_analysis,
     visit_history,
     visitors,
 )
@@ -454,6 +455,18 @@ async def visit_reader(device: Paired, credential: Secret):
 
 
 router.include_router(camera_visits.routes("/visits", visit_reader))
+
+
+@router.get("/visits/{visit_id}/analysis", response_model_exclude_none=True)
+async def analyze_visit(
+    request: Request, response: Response, visit_id: UUID,
+    target: Annotated[camera_visits.wire.Target, Query()],
+    reader: Annotated[camera_visits.Reader, Depends(visit_reader)],
+) -> visit_analysis.Analysis:
+    if "x-havencore-dashboard" in request.headers:
+        camera_visits.deny(403)
+    response.headers.update(camera_visits._HEADERS)
+    return await visit_analysis.read(request.app.state.visit_analysis, reader, target.camera, visit_id)
 
 
 @router.post("/visits/ask", response_model_exclude_none=True)

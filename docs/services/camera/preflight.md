@@ -82,6 +82,10 @@ blocked and recheck after any revision, consent or membership change.
   additional session capacity and stop procedure. Confirm that clips
   remain silent. Check delay, drift and false alarms separately. The
   worksheet cannot establish acoustic coverage or consent.
+- Check the [optional scene profiles](../../../services/camera/README.md#selected-visit-analysis)
+  separately. Record approval for local inference, matching camera and
+  policy revisions, masks, clip permissions and any trusted clear view
+  privately. Remove stale profiles before restoring older history.
 - In `ha_events` list active HA trigger classes publishing to the face
   path. In `ha_inputs` copy the selected logical IDs and labels after
   checking the [agent bindings](../../../services/camera/fixtures/ha-bindings.json)

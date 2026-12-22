@@ -258,13 +258,22 @@ Keep new behavior off by default.
     [setup](../services/camera/README.md#pilot-sound), upgrade, preflight,
     plan, design, audit, private API and board. Sound defaults off.
     Only 17 of 24 synthetic offsets triggered. No rollout or hardware trial.
-- [ ] **CAM-14g2 — Connect selected scenes to visits.**
+- [x] **CAM-14g2 — Connect selected scenes to visits.**
   Server. Schedule the existing bounded Glimmer queue on opted-in evidence.
   Recheck grants and revisions, expire derivatives and preserve factual
   results when busy, timed out or missing clips. Test movement and parcel
   analysis with synthetic baselines. Never infer identity from a scene.
   Account for [fragmented pilot clips](services/camera/verification.md#pilot-sound)
   and withhold sighting links across independent clocks.
+  - 2026-12-22 UTC. [Synthetic checks](services/camera/verification.md#selected-visit-analysis)
+    passed for the explicit phone read, cached hints, withdrawal, expiry,
+    queue pressure, independent clocks, fragments and doorstep comparisons.
+    Passed 511 agent and three queue tests, encoder, Compose, links and
+    mobile coverage. No new Ruff findings. The agent entry point and
+    session pool retain 73. Updated [setup](../services/camera/README.md#selected-visit-analysis),
+    [API](api-reference.md#private-visit-analysis), pairing, design, plan,
+    audit, preflight, board and companion wire and handoff notes. Off by
+    default. Model stub only. No Android UI, deployment or device trial.
 - [ ] **CAM-14h — Connect policies to delivery.**
   Both. Resolve the [preview mismatch](services/camera/readiness.md#what-a-preview-proves).
   Test zones, dwell, mode and identity against generated facts. Verify

@@ -24,6 +24,7 @@ Mode = Literal["view", "instant", "change", "action"]
 
 class _Timing(wire.Record):
     observed_ms: int | float
+    shared_playback: bool = False
 
 
 class _Association(wire.Record):
@@ -72,6 +73,8 @@ class Scene:
     revision: int
     moments: tuple[Moment, ...]
     gaps: tuple[datetime, ...]
+    config_revision: int | None = None
+    closed: bool = False
 
 
 @dataclass(frozen=True)
@@ -80,9 +83,12 @@ class Snapshot:
 
     scene: Scene
     detail: wire.Detail
-    config_revision: int | None
     segments: dict[UUID, int]
     decisions: frozenset[UUID]
+
+    @property
+    def config_revision(self):
+        return self.scene.config_revision
 
 
 def _plan(detail: wire.Detail, raw: _Visit) -> Scene:
@@ -106,7 +112,13 @@ def _plan(detail: wire.Detail, raw: _Visit) -> Scene:
         for r in detail.observations
         if r.kind == "object" and r.validity == "current"
     }
-    sounds = {r.id for r in detail.observations if r.kind == "sound"}
+    # An arrival timestamp alone cannot synchronize independent RTSP inputs.
+    shared = {
+        r.id
+        for r in raw.observations
+        if r.kind == "sound" and r.timing and r.timing.shared_playback
+    }
+    sounds = {r.id for r in detail.observations if r.kind == "sound" and r.id in shared}
     for match in raw.sound_context:
         if (
             match.sound_id in sounds
@@ -173,6 +185,8 @@ def _plan(detail: wire.Detail, raw: _Visit) -> Scene:
         raw.revision,
         tuple(sorted(moments, key=lambda m: m.at)),
         gaps,
+        raw.config_revision,
+        raw.state == "closed",
     )
 
 
@@ -191,7 +205,6 @@ async def read_snapshot(reader: visits.Reader, camera: str, visit_id: UUID) -> S
     return Snapshot(
         _plan(detail, raw),
         detail,
-        raw.config_revision,
         {r.id: r.segment for r in people if r.segment is not None},
         frozenset(r.id for r in people if r.decision_id),
     )
@@ -394,6 +407,8 @@ class SceneQueue:
             latest = await read_scene(reader, scene.camera, scene.visit_id)
             if (
                 latest.revision != scene.revision
+                or latest.config_revision != scene.config_revision
+                or latest.closed != scene.closed
                 or moment not in latest.moments
                 or (moment.source and moment.source.expires <= datetime.now(UTC))
             ):
@@ -421,13 +436,28 @@ class SceneQueue:
                     self._budgets[visit] = _Budget()
                     loop.call_later(300, self._budgets.pop, visit, None)
                 budget = self._budgets[visit]
-                key = (scene.revision, moment, policy_revision, mode, seconds)
+                key = (
+                    scene.config_revision,
+                    scene.revision,
+                    moment,
+                    policy_revision,
+                    mode,
+                    seconds,
+                )
                 if key in budget.results:
                     return budget.results[key]
                 if budget.attempts >= 4:
                     return Result(moment, "budget")
                 budget.attempts += 1
-                selection = await _select(scene, moment, mode, seconds)
+                try:
+                    selection = await _select(scene, moment, mode, seconds)
+                except HTTPException as error:
+                    # A missing file and a stale revision both return 404.
+                    # Only the former may fall back to a current fact.
+                    if error.status_code != 404:
+                        raise
+                    await current()
+                    return Result(moment, "unavailable")
                 await current()
                 if self.busy():
                     return Result(moment, "busy")

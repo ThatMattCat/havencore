@@ -1,0 +1,10 @@
+# Optional, per-camera analysis profiles. Layer over compose.camera-visits.yaml.
+services:
+  agent:
+    volumes:
+      - type: bind
+        source: ./volumes/camera-shadow/config/scenes
+        target: /run/camera-scenes
+        read_only: true
+        bind:
+          create_host_path: false

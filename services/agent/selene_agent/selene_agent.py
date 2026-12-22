@@ -51,6 +51,7 @@ from selene_agent.api.agent import router as agent_router
 from selene_agent.api.logs import ws_router as logs_ws_router
 from selene_agent.api.pairing import router as pairing_router
 from selene_agent.api.camera_visits import dashboard as camera_visit_router
+from selene_agent.api import visit_analysis
 from selene_agent.api.camera_rules import router as camera_rules_router
 from selene_agent.api.camera_calibration import router as camera_calibration_router
 from selene_agent.api.camera_setup import router as camera_setup_router
@@ -371,6 +372,7 @@ async def lifespan(app: FastAPI):
 # --- FastAPI app ---
 
 app = FastAPI(title="Selene Agent API", version="1.0.0", lifespan=lifespan)
+visit_analysis.install(app)
 
 # Mount static files directory for generated images
 outputs_dir = "/app/selene_agent/outputs"

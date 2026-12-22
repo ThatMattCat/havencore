@@ -14,6 +14,7 @@ def test_pairing_access_log_omits_private_paths():
     assert not logged("/api/companion/pairing/audio/synthetic-clip.wav")
     assert not logged("/api/companion/pairing/speakers/play-id?volume=5")
     assert not logged("/api/companion/pairing/visits/ask")
+    assert not logged("/api/companion/pairing/visits/visit/analysis?camera=entry")
     assert not logged("/api/camera-visits?camera=entry")
     assert not logged("/api/camera-rules?camera=entry")
     assert not logged("/api/camera-visits/visit/evidence/example")

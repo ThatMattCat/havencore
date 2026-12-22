@@ -348,12 +348,15 @@ async def summarize(
     *,
     previous: tuple[Presence, ...] = (),
     queue: scenes.SceneQueue | None = None,
+    expected: scenes.Scene | None = None,
 ) -> Summary:
     """Use an authorized household context and a reader pinned to the policy revision."""
 
     async def read():
         snapshot = await scenes.read_snapshot(reader, profile.camera, visit_id)
-        if snapshot.config_revision != profile.config_revision:
+        if snapshot.config_revision != profile.config_revision or (
+            expected is not None and snapshot.scene != expected
+        ):
             visits.deny()
         findings = tuple(
             sorted(
