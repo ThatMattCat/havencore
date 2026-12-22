@@ -1,6 +1,6 @@
 # Camera service design
 
-[Owner plan](../../camera-plan.md) · [Coding queue](../../havencore-project.md#camera-work) · [Verification](verification.md)
+[Owner plan](../../camera-plan.md) · [Coding queue](../../next-steps.md) · [Verification](verification.md)
 
 **Proposed contracts.** The paths, messages and settings below describe
 the intended implementation. The [API reference](../../api-reference.md)

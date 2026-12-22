@@ -4,7 +4,7 @@ This guide covers development setup, contributing to HavenCore, and extending th
 
 ## Companion development
 
-Read [AGENTS.md](../AGENTS.md) and the [shared HC plan](havencore-project.md)
+Read [AGENTS.md](../AGENTS.md) and relevant [shared decisions](havencore-project.md#decisions-to-carry-between-chats)
 before changing a cross-repository contract. Use sibling checkouts named
 `havencore` and `havencore-companion-app`. Read the companion's
 `AGENTS.md` before editing it. Keep server-only ideas in [todo.md](todo.md).
@@ -42,6 +42,19 @@ Use synthetic data for both roles. Cover revocation, stale data and
 recovery without repeating a write. Record local results separately
 from deployment, APK installation and [hardware checks](havencore-project.md#device-checks).
 Review and commit each repository separately.
+
+### Coding queue
+
+The [active workflow](next-steps.md#workflow) covers both checkouts.
+Put coding tasks under `## Next steps`, grouped by `###` headings. Keep
+the short section guidance before its first checkbox. Start each task
+with `- [ ] ` and indent its details by two spaces. Keep separately
+authorized work under a different level-two heading. Update affected
+docs with each task and link verification details from its completion note.
+
+Preview with `python3 scripts/next-step.py` or `haven-next --show`.
+Aim for a request within the 1,000-byte new-chat limit. Test selection,
+completion and errors with `python3 -m unittest discover -s scripts -p test_next_step.py`.
 
 ## Development Environment Setup
 

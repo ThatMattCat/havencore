@@ -30,8 +30,9 @@ The [device trial](havencore-project.md#device-checks) is tracked separately.
 
 ## Camera service follow-ups
 
-The [camera plan](camera-plan.md) moves the earlier face work into the
-[shared implementation queue](havencore-project.md#camera-work).
+Follow the [active queue](next-steps.md) for production readiness.
+The [camera plan](camera-plan.md) and [completed steps](havencore-project.md#camera-work)
+cover the earlier face work.
 CAM-01a preserves HA source IDs. CAM-02b covers per-camera quality.
 CAM-05e and CAM-10c group visits and suppress duplicate alerts while
 keeping new arrivals visible. Avoid a blanket trigger cooldown that

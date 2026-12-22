@@ -9,7 +9,8 @@ Welcome to the docs for **HavenCore** — a self-hosted AI smart home assistant 
 - [Configuration](configuration.md) — environment variables and `.env` reference
 - [API Reference](api-reference.md) — OpenAI-compatible APIs and agent dashboard APIs
 - [Development](development.md) — contributing and local development workflow
-- [HavenCore camera plan](camera-plan.md) — planned single-server video, sound, visits and facial recognition
+- [Next steps](next-steps.md) — active coding queue, handoffs and camera rollout stages
+- [HavenCore camera plan](camera-plan.md) — single-server video, sound, visits and facial recognition
 - [Troubleshooting](troubleshooting.md) — common issues and fixes
 - [FAQ](faq.md)
 - [TODO](todo.md) — forward-looking items not yet scheduled

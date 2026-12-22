@@ -1,6 +1,7 @@
 # HavenCore cameras
 
-**Coding queue complete.** The [isolated release rehearsal](services/camera/verification.md#isolated-release-rehearsal)
+**CAM-01 through CAM-12 complete.** The [production readiness queue](next-steps.md)
+starts with an audit of the working connections. The [isolated release rehearsal](services/camera/verification.md#isolated-release-rehearsal)
 verified migration and rollback on synthetic data. Live shadow comparison,
 hardware trials and rollout are separate decisions.
 
@@ -59,7 +60,8 @@ dependency, second camera server or VM passthrough in this design.
 
 | Start here | Purpose |
 |---|---|
-| [Implementation queue](havencore-project.md#camera-work) | Completed steps, ownership and verification evidence |
+| [Active queue](next-steps.md) | Production readiness, integration and staged rollout decisions |
+| [Implementation history](havencore-project.md#camera-work) | Completed steps, ownership and verification evidence |
 | [Service design](services/camera/design.md) | Components, contracts, extension points, configuration and upgrades |
 | [Verification and rollout](services/camera/verification.md) | Test scenes, hardware budget, Coral trial, quality measures and recovery |
 | [Current face service](services/face-recognition/README.md) and [camera routines](services/agent/autonomy/cameras.md) | Existing recognition path |
@@ -125,9 +127,8 @@ Other findings determine the order of work.
 
 ## Delivery sequence
 
-The [shared board](havencore-project.md#camera-work) is the only checklist.
-Each row below describes a capability. Its lettered steps on the board
-can ship independently behind compatibility checks or feature switches.
+The [active queue](next-steps.md) owns upcoming work. Each row below
+describes a capability with [verification notes](havencore-project.md#camera-work).
 Hardware trials are separate from completing code.
 
 | Phase | Result | Demonstration |

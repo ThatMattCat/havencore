@@ -1,14 +1,21 @@
 # HavenCore
 
 Shared development notes for the HavenCore server and Android companion.
-Use this board for cross-repository decisions, open questions and next
-steps. Record confirmed changes with their repository and verification
+Use the [active queue](next-steps.md) for coding steps. Record shared
+decisions and confirmed changes here with their repository and verification
 status. Keep it short and safe to publish. Personal memories, chat
 transcripts, private server details and credentials stay out of Git.
 
 ## Current project
 
-**Coding queue complete — [HavenCore cameras](camera-plan.md).**
+**[Camera production readiness](next-steps.md).** The new queue starts
+with an audit of the end-to-end path. Follow its [workflow](next-steps.md#workflow)
+for `next` and `fresh next` in either repository. Keep live rollout separate.
+
+### Completed camera development
+
+[HavenCore cameras](camera-plan.md) through CAM-12d, 2026-12-22.
+
 CAM-01a through CAM-01c separate activity from review in the server APIs,
 visitor tools, dashboard and phone. CAM-02a and CAM-02b add quality
 measurements, offline replay and opt-in checks by camera and lighting.
@@ -54,11 +61,9 @@ CAM-12a surfaces camera health and performance on the dashboard and phone.
 CAM-12b rehearses bounded sensitivity and delay changes with fake Home Assistant devices.
 CAM-12c packages an offline detector example, benchmarks and upgrade guide.
 CAM-12d completed the [isolated release rehearsal](services/camera/verification.md#isolated-release-rehearsal).
-No coding items remain. The legacy path remains authoritative.
+The legacy path remains authoritative.
 Hardware trials, installation and rollout require separate authorization.
 HC-01 through HC-38 remain complete and deployed.
-For each `next` or `fresh next`, follow [Next steps](#next-steps)
-and the [handoff instructions](#working-across-checkouts).
 
 The [HC-38 rollout](#deployment-and-hardware-evidence) includes the
 server, phone and tablet. Manage paired devices and roles on the
@@ -317,20 +322,11 @@ loopback HTTPS comparison of synthetic HEVC video and AAC audio. See
 
 ## Next steps
 
-On `next` or a request to perform the next step, do the first unchecked
-item in order. Read the relevant repository guides, inspect both working
-trees for existing work and continue from the code. Implement the item,
-run its checks and update this board in the same turn. Keep the scope to
-one item per chat. For the current camera queue, the user has requested
-automatic `fresh next` after each verified step. Follow the
-[handoff instructions](#working-across-checkouts) before finishing.
+Use [next-steps.md](next-steps.md) for all active items. The
+[workflow](next-steps.md#workflow) covers verification, documentation and
+handoffs. Run `python3 scripts/next-step.py` to select the current item.
 
-Change `[ ]` to `[x]` after verification. Add a short note under that
-item with the repository, evidence and any follow-up. If blocked, keep
-the box open with the specific blocker and the next action. If all are
-done, report that the queue is complete. Keep hardware checks below
-separate. A request for the next coding step alone does not request a
-deployment, access to a personal device, or sending a real notification.
+## Completed work
 
 - [x] **HC-01 — Add a revocable device registry in the agent.**
   Start at `services/agent/selene_agent/api/push.py` and
@@ -1524,42 +1520,16 @@ remains open for the configurable kiosk builds.
 
 ## How to leave a handoff
 
-Keep one current project above. Add ideas to the backlog with the next
-decision and which repository owns it. When picking up a task, check the
-actual code in each checkout first. Before finishing, update the relevant
-entry with what changed, what was verified and the next concrete step.
-Link detailed design or test plans in their owning repository.
+Keep short verification notes or blockers under the active item in
+[next-steps.md](next-steps.md). Add shared decisions and changes in
+ownership here. Link detailed design and test results in the owning guide.
+Keep deployments, installations and physical checks separate.
 
 ## Working across checkouts
 
-Use `haven-next` from a terminal on the build host to open a fresh
-interactive Codex session for the next item with both roots writable.
-`haven-next --show` previews the item without starting a session.
-
-A plain `next` starts the first unchecked item in the current chat.
-`fresh next` starts it in a new chat. During this camera run, after
-verifying one item, updating this board and committing the work, automatically
-use `fresh next` for the next unchecked coding item. Continue until the
-queue is complete, the user pauses the run or a decision, permission or
-other input is genuinely needed. Resolve routine issues in the current
-chat. Keep a blocked item open and record what is needed. Deployment,
-device checks and real notifications remain separate.
-
-For each `fresh next`, save any pending handoff under its queue item.
-Run `python3 scripts/next-step.py` in the server checkout after updating
-the board. If it succeeds with empty output, report completion and stop.
-Otherwise pass the full generated request to the new-thread action
-exactly once in this checkout. Leave execution to the new chat.
-Regenerate the request at every handoff so the ID, description and
-section links always come from the first unchecked coding item.
-
-If the generated request exceeds the new-thread prompt limit, save its
-full output unchanged in a fresh private file from `mktemp` under `/tmp`.
-Pass the absolute path to the new chat and ask it to read and follow
-that request, including automatic `fresh next` after its verified commit.
-Use a new file for each handoff.
-
-If the new-thread action is unavailable, point to `haven-next` in the terminal.
+The [active workflow](next-steps.md#workflow) covers `next`, `fresh next`
+and `haven-next --show`. Use `haven-next` in the terminal to open a new
+interactive session with both checkouts writable.
 
 Both Git roots have their own instructions and histories. With sibling
 checkouts, open `../havencore-companion-app/HavenCore.code-workspace`

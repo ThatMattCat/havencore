@@ -1,10 +1,11 @@
 # HavenCore development
 
-Read `CLAUDE.md` for this repository's existing development, service and
-testing guidance. Read `docs/havencore-project.md` for shared decisions
-and open work with the Android companion. Update that board when a
-cross-repository decision or handoff changes. Use `docs/todo.md` for
-server-only backlog items.
+Read the relevant development, service and testing guidance in `CLAUDE.md`.
+The [active queue](docs/next-steps.md) covers both repositories. Consult
+only relevant sections of [the board](docs/havencore-project.md) for
+shared decisions, history, device checks and cross-repository backlog.
+Update the board when a shared decision or handoff changes. Use
+`docs/todo.md` for server-only backlog items.
 
 The Android checkout normally lives at `../havencore-companion-app`.
 Read its `AGENTS.md` before editing it. If the checkout is absent, keep
@@ -12,14 +13,14 @@ working from the local contracts and record any unverified assumptions.
 
 ## Working on the HC plan
 
-- The [shared board](docs/havencore-project.md) owns the coding queue,
-  deployment record, device checks and cross-repository backlog. HC-01
-  through HC-38 are checked off. For `next` and `fresh next`, run
-  `python3 scripts/next-step.py` to read the current item and section
-  guidance. Read the board selectively. Skip completed steps and
-  deployment history unless needed.
-  If the queue is empty, report that. Hardware trials and dashboard gaps remain
-  separate until explicitly scheduled.
+- For `next` or a request for the next step, run `python3 scripts/next-step.py`.
+  Read [Workflow](docs/next-steps.md#workflow) and the generated item.
+  Skip completed items and deployment history. Report an empty queue.
+  Implement and verify one item in this chat. For `fresh next`, follow
+  the same workflow and pass the full regenerated request to a new chat
+  once. Hardware trials and dashboard gaps require separate scheduling.
+- Update affected docs in the same change. Record checks, limitations
+  and documentation updates under the item in `docs/next-steps.md`.
 - See [development](docs/development.md#companion-development) for test
   commands. Use the companion's `docs/companion-roadmap.md` for Android
   evidence, `docs/mobile-coverage.md` for dashboard gaps and
@@ -38,10 +39,3 @@ working from the local contracts and record any unverified assumptions.
   deployment, installation and hardware results separately. A coding
   step alone does not authorize deployment, live device changes or real
   notifications. Keep secrets, transcripts and household data out of notes.
-
-When the user says `next` or asks for the next HavenCore step, follow
-the board's **Next steps** instructions. Implement and verify one item
-in this conversation, then update the board. The user can also say
-`fresh next` to explicitly request a new chat for that step. Follow
-the board's **Working across checkouts** instructions. Pass the full
-freshly generated request to the new chat.

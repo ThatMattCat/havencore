@@ -1,8 +1,8 @@
 # HavenCore development
 
-Read [AGENTS.md](../AGENTS.md) and the [shared project board](../docs/havencore-project.md)
-first. The board owns the coding queue, deployment record and device
-checks. Read the Android checkout's instructions before editing it.
+Read [AGENTS.md](../AGENTS.md) and the [active workflow](../docs/next-steps.md#workflow)
+first. Update affected docs with each step. Consult the [shared board](../docs/havencore-project.md)
+for decisions, deployment and device checks. Read the Android checkout's instructions before editing it.
 Keep server ideas in [todo.md](../docs/todo.md). Use synthetic data
 and keep credentials, private content and device identifiers out of
 logs and handoffs. Coding work alone does not authorize deployments,
