@@ -498,6 +498,35 @@ CPU models. Ruff, formatting, offline replay and Compose validation passed.
 Hardware timing, actual acoustic overlap and field accuracy remain
 unverified. No deployment, live capture, device changes or real notifications.
 
+### Spatial rules
+
+CAM-07a, 2026-12-22. All 204 camera tests passed from the 0.15.0 wheel
+with disposable PostgreSQL and Mosquitto, loopback video and both CPU
+models. Ruff, formatting, offline replay, the example settings and
+Compose validation passed.
+
+- The [spatial tests](../../../services/camera/tests/test_spatial.py)
+  distinguished a street pass and endpoint contact from crossings in
+  both directions. Two lines crossed in one step were ordered at 475
+  and 525 ms even with their definitions reversed. A mirrored view
+  reversed direction and kept sound and zone checks on the same foot.
+  A moving vehicle reached two seconds of dwell before stopping twice.
+- The fixtures exercised boundary jitter, concave polygons, host and
+  camera masks including a step touching a masked vertex, quiet frames,
+  weak matches, missed scans, long intervals, epoch changes and concurrent
+  tracks. An injected outbox failure rolled back a transition between
+  heartbeats. Retry kept one confirmation and a subsequent split retained
+  its facts.
+- Both [isolated image checks](../../../services/camera/README.md#isolated-image-check)
+  reported a single dwell and a single stop for the person on the path.
+  The vehicle outside it had neither. The private API returned four
+  observations with video alone and eleven with synthetic HA and audio.
+  Revision notices kept the same fields.
+
+These results use generated scenes and coordinates. Real camera calibration,
+threshold tuning and field accuracy remain unverified. No deployment,
+live capture, device changes or real notifications.
+
 ### Required scenarios
 
 | Replay | Evidence to assert |

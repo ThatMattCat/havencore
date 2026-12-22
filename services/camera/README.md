@@ -3,7 +3,8 @@
 The package supports local logic replay, versioned settings, supervised
 video ingest, masked frame recovery, opt-in event storage, CPU and
 [USB Coral detection](#usb-coral-worker), [tracking](#object-tracking),
-[face selection](#face-selection), [local sound](#local-sound) and [private visit history](#visit-history-v1).
+[face selection](#face-selection), [spatial rules](#spatial-rules),
+[local sound](#local-sound) and [private visit history](#visit-history-v1).
 The [shadow service](#shadow-service) can compare these results with a
 legacy burst. The existing camera path stays in service.
 See the [design](../../docs/services/camera/design.md)
@@ -609,6 +610,66 @@ detection. For a geometry-only comparison start a fresh
 `Tracker(camera_id, Overlap())`. It uses last boxes in one pass and
 never issues face grouping keys. These thresholds are fixture settings.
 
+## Spatial rules
+
+CAM-07a adds optional [spatial analysis](haven_camera/spatial.py) to a
+video camera. Omit `spatial` to leave it off. To try it, add this block
+to the first camera in the [synthetic draft](fixtures/settings.yaml),
+alongside its existing `zones`. The numbers below show the defaults.
+
+```yaml
+    spatial:
+      lines:
+        - id: gate
+          points: [[0.50, 0.85], [0.50, 0.45]]
+      entry_margin: 0.01
+      exit_margin: 0.015
+      persistence: 2
+      max_gap_ms: 1250
+      dwell_s: 30
+      stop_s: 3
+      stop_radius: 0.01
+```
+
+- Configure at least one zone or line. Use up to 16 unique lines.
+  Coordinates run from zero to one with the origin at the upper left.
+  Use the bottom center of the box after the scanner undoes tile offsets
+  and padding. Host and camera masks always use that source plane. Exclude
+  sightings with feet on or inside a mask. A step that touches a mask
+  breaks the path even when both endpoints are visible.
+- For a calibrated zone plane, add `projection: [a, b, c, d, e, f, g, h]`
+  under `spatial`. Divide `(ax + by + c, dx + ey + f)` by `gx + hy + 1`.
+  For example, `[-1, 0, 1, 0, 1, 0, 0, 0]` reverses the horizontal axis.
+  The default is identity. Reject singular matrices and horizons in the
+  image. A point outside the mapped unit square breaks continuity.
+  Zone vertices, sound zone checks, line endpoints, margins and stop
+  radius use the mapped plane. Distances are normalized Euclidean units.
+  Recalibrate after changing the view. Exports omit spatial settings.
+- Confirm either side with `persistence` consecutive reliable matches
+  beyond the relevant margin. Starting inside can establish occupancy
+  without an entry. A lost track creates no exit. For a line use
+  `entry_margin` on both sides and intersect consecutive measured steps
+  with the open segment. In the example, left to right is
+  `negative_to_positive`. Reversing the endpoints reverses the sign.
+- Count dwell between clear inside samples. Pause at the boundary.
+  Record each distinct threshold once per occupancy, including
+  `when.dwell_s` for rules matching the camera, zone and class. Record
+  one stop after `stop_s` within `stop_radius` of a fixed point. Moving
+  farther starts another interval. These are measured facts only.
+  No speed, household mode, action or recipient is inferred.
+- Quiet samples cannot confirm anything. Two measured sightings can
+  bracket quiet samples up to `max_gap_ms` apart. Choose the periodic
+  scan cadence accordingly. A missed detection, weak association,
+  coverage gap, epoch change or longer interval starts fresh. Elapsed
+  time uses the source clock, which for legacy bursts measures time
+  at the proxy. Keep its unknown upstream delay in mind.
+
+Supply the published `inventory=` when constructing `VisitStore` for
+these cameras. The shadow supervisor does this automatically. Every
+confirmed [fact](../../docs/api-reference.md#private-camera-visits)
+keeps its supporting sighting even between heartbeats. See the
+[synthetic checks](../../docs/services/camera/verification.md#spatial-rules).
+
 ## Face selection
 
 CAM-05d adds a [selector](haven_camera/faces.py) and a private
@@ -764,13 +825,13 @@ and the PostgreSQL and Mosquitto images from Compose cached locally, run
 
 ```sh
 docker compose --profile kokoro --profile camera-shadow config --quiet
-docker build -t havencore-camera:0.14.0 services/camera
+docker build -t havencore-camera:0.15.0 services/camera
 HAVEN_CAMERA_TEST_MODEL=/absolute/path/to/ssd_mobilenet_v1_12.onnx services/camera/test-shadow.sh
 ```
 
 [The test](tests/shadow_smoke.py) runs three disposable containers with
 networking disabled. It generates credentials, sends a synthetic burst over
-loopback, reads a visit and checks the private broker. No household services,
+loopback, checks dwell and stopping in visit detail and checks the private broker. No household services,
 USB or GPU are needed. See the [results and limitations](../../docs/services/camera/verification.md#shadow-comparison).
 
 ### Operator configuration
@@ -809,8 +870,9 @@ do not expire visit history.
   [sensor-only configuration](#home-assistant-inputs). Apply masks from both files
   before motion and detection. The service rejects source credentials,
   recording, recognition and automatic enrollment. For optional sound,
-  bind a [separate local input](#local-sound). The service never executes
-  rules, opens reviews, saves pictures or sends alerts.
+  bind a [separate local input](#local-sound). The service can record
+  spatial facts. It never executes rule actions, opens reviews, saves
+  pictures or sends alerts.
 - First startup publishes revision 1 in an empty shadow database. Later
   starts require the mounted settings and inventory to match the active
   revision. For changes, stop analysis, use the [revision CLI](#publish-and-restore)
@@ -1087,6 +1149,7 @@ vehicle and delayed motion at 500 ms. Compare `observed_at` with
 
 | Package | Adapter interface | Scenario and report | Settings | Models and live contracts |
 |---|---|---|---|---|
+| 0.15.0 | Spatial rules on ordered tracker updates | Replay unchanged | YAML v1 adds optional spatial analysis and projection | Private sighting facts, unchanged notices |
 | 0.14.0 | Sound grouping and local sighting context | Replay unchanged | YAML v1 adds optional audio area and zone | Private group IDs, window timing and sighting references, unchanged notices |
 | 0.13.0 | CPU YAMNet and relative level triggers v1 | Adds horn and glass_break | YAML v1 adds explicit microphone binding and tuning | Private audio health and sound observations, unchanged notices |
 | 0.12.0 | Agent HA observer and private inlet v1 | Replay unchanged | YAML v1 adds logical HA inputs and sensor-only source | Separate HA report credential, input health and optional observation state |

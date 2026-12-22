@@ -61,6 +61,8 @@ ALTER TABLE camera_observations ADD COLUMN IF NOT EXISTS ha_state text
     CHECK (ha_state IS NULL OR (kind = 'ha' AND ha_state IN ('on','off','ring')));
 ALTER TABLE camera_observations ADD COLUMN IF NOT EXISTS sound_group_id uuid
     CHECK (sound_group_id IS NULL OR kind = 'sound');
+ALTER TABLE camera_observations ADD COLUMN IF NOT EXISTS spatial jsonb NOT NULL DEFAULT '[]'
+    CHECK (jsonb_typeof(spatial) = 'array' AND (kind = 'object' OR spatial = '[]'::jsonb));
 CREATE UNIQUE INDEX IF NOT EXISTS camera_observation_event
     ON camera_observations (camera,source,source_event_id) WHERE source_event_id IS NOT NULL;
 CREATE INDEX IF NOT EXISTS camera_observation_fallback

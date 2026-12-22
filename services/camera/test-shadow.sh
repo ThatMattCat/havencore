@@ -2,7 +2,7 @@
 # Exercise the built image without joining Compose or using any household input.
 set -euo pipefail
 cd "$(dirname "$0")"
-image=${1:-havencore-camera:0.14.0}
+image=${1:-havencore-camera:0.15.0}
 model=${HAVEN_CAMERA_TEST_MODEL:?set the absolute path to the pinned ONNX model}
 test -f "$model"
 work=$(mktemp -d)
@@ -28,6 +28,12 @@ if [[ -n ${HAVEN_CAMERA_TEST_AGENT_IMAGE:-} ]]; then
 fi
 cp "fixtures/$draft.yaml" "$work/config/settings.yaml"
 cp fixtures/shadow-inventory.yaml "$work/config/inventory.yaml"
+cat >> "$work/config/settings.yaml" <<'YAML'
+    zones:
+      - id: path
+        polygon: [[0.40, 0.60], [0.65, 0.60], [0.65, 1], [0.40, 1]]
+    spatial: {dwell_s: 1, stop_s: 1, max_gap_ms: 1600}
+YAML
 audio=()
 if [[ -n ${HAVEN_CAMERA_TEST_YAMNET:-} ]]; then
     test -f "$HAVEN_CAMERA_TEST_YAMNET"

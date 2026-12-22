@@ -5,7 +5,7 @@ from uuid import UUID, uuid4
 
 from pydantic import Field
 
-from .settings import Audio, Camera, Model, Zone
+from .settings import Audio, Camera, Model, Spatial, Zone
 
 WINDOW_MS = 975
 MAX_REPORT_LAG_MS = 1000
@@ -77,7 +77,7 @@ class SoundGroups:
         return key
 
 
-def _nearby(sound, video, zone: Zone | None):
+def _nearby(sound, video, zone: Zone | None, spatial: Spatial | None):
     timing = sound["timing"]
     if not video:
         return "sound_only", None, None
@@ -92,7 +92,9 @@ def _nearby(sound, video, zone: Zone | None):
             continue
         if zone and row["kind"] == "object":
             left, _, right, bottom = row["box"]
-            if not zone.contains((left + right) / 2, bottom):
+            foot = ((left + right) / 2, bottom)
+            point = spatial.project(*foot) if spatial else foot
+            if point is None or not zone.contains(*point):
                 continue
         stamp = row["timing"]
         if not stamp or stamp["uncertainty_ms"] is None:
@@ -128,7 +130,7 @@ def sound_context(observations, camera: Camera):
     results = []
     for sound in observations:
         if sound["kind"] == "sound":
-            status, sighting, delta = _nearby(sound, video, zone)
+            status, sighting, delta = _nearby(sound, video, zone, camera.spatial)
             results.append(
                 {
                     "sound_id": sound["id"],

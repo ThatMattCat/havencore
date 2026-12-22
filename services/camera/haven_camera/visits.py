@@ -11,7 +11,7 @@ from pydantic import Field, TypeAdapter, model_validator
 
 from .domain import Signal
 from .scenario import HA_CLASSES, SOUNDS
-from .settings import Id, Model, Unit
+from .settings import Id, Inventory, Model, Unit, resolve
 from .settings_store import RevisionConflict, SettingsStore
 from .sound_context import SoundStamp
 from .visit_feed import Change, transaction, utcnow
@@ -72,6 +72,7 @@ class VisitStore:
         camera: str,
         revision: int,
         *,
+        inventory: Inventory | None = None,
         policy: VisitPolicy = DEFAULT_POLICY,
         clock: Callable[[], datetime] = utcnow,
         next_id: Callable[[], UUID] = uuid4,
@@ -84,6 +85,20 @@ class VisitStore:
         )
         if not config:
             raise ValueError("camera unavailable")
+        self.spatial_config = None
+        if config.spatial:
+            # A draft alone omits the operator's masks. Bind the same host
+            # policy that was checked at publication before evaluating geometry.
+            if inventory is None:
+                raise ValueError("spatial rules require the published inventory")
+            host = inventory.model_copy(deep=True)
+            row = db.execute(
+                "SELECT active, media_inventory FROM camera_settings_state WHERE singleton"
+            ).fetchone()
+            if row != (revision, host.media_revision):
+                raise RevisionConflict("reload spatial settings")
+            self.spatial_config = resolve(settings, host)[camera]
+        self.rules = [r for r in settings.rules if r.camera == camera]
         self.sounds = set(config.audio.classes) if config.audio.enabled else set()
         self.microphone = config.audio.microphone
         self.run_id = None

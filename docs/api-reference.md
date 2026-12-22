@@ -629,7 +629,7 @@ serve the three history reads without starting workers.
 |---|---|
 | `/v1/health` | Supervisor only. Status, revision, observed and expiry times, active backend and reason, pool counters, storage and broker state, per-camera producer, timestamps, counts and comparison totals. |
 | `/v1/visits?camera={id}` | Visit IDs, revisions, state, source time range and end reason for one camera, newest creation first. Merged empty entries are omitted. |
-| `/v1/visits/{visit_id}` | Current revision and settings revision, previous segment, members, ordered observations, sound context, decisions with timing and crop, available face evidence IDs, latest 100 moves and nullable current notice. Unknown IDs return 404. |
+| `/v1/visits/{visit_id}` | Current revision and settings revision, previous segment, members, ordered observations with spatial facts, sound context, decisions with timing and crop, available face evidence IDs, latest 100 moves and nullable current notice. Unknown IDs return 404. |
 | `/v1/changes` | [Revision notices](services/camera/design.md#transport-and-recovery) in commit order across cameras, including history-only changes. |
 
 Both lists return `{schema_version, items, next}`. Supply `limit` (1–100,
@@ -730,6 +730,23 @@ coverage and `ambiguous` for multiple plausible tracks. The
 [timing rules](../services/camera/README.md#sound-and-video-timing)
 describe coincidence only. These references and group IDs are private
 sound metadata. No other camera's observations appear in the response.
+
+From camera 0.15.0 each observation has a `spatial` array, empty on
+older rows and on observations without confirmed facts. Only an object
+sighting can carry [spatial facts](../services/camera/README.md#spatial-rules).
+Use the sighting's member, class, camera and epoch. Within a sighting
+facts are ordered by `at_ms` on the same clock as `timing.observed_ms`.
+Confirmation can come later. Never compare these values across restarts
+or treat the interpolated times as exact capture times.
+
+| `kind` | Additional fields | Meaning of `at_ms` |
+|---|---|---|
+| `entry`, `exit` | `zone`, plus `duration_ms` of observed occupancy on exit | First clear sample on the newly confirmed side |
+| `crossing` | `line` and `direction` of `negative_to_positive` or `positive_to_negative` | Estimated intersection with the finite line. Sign comes from the cross product of the directed line and the vector from its start to the projected foot. |
+| `dwell`, `stop` | `zone`, `threshold_s`, measured `duration_ms` | Sighting confirming the threshold |
+
+Facts follow their observation through a split or merge. They are absent
+from MQTT notices and confer no identity, permission or delivery decision.
 
 ### Cameras (zone mapping)
 

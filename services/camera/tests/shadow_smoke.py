@@ -40,7 +40,7 @@ client.loop_start()
 assert ready.wait(3)
 base = "legacy/entry_burst/"
 ticket = request(base + "begin", b"")["ticket"]
-for i in range(1, 12):
+for i in range(1, 14):
     frame, _ = scene(i, object())
     request(
         base + "frame",
@@ -64,6 +64,13 @@ assert json.loads(message.payload)["visit_id"] == visit["visit_id"]
 detail = request("visits/" + visit["visit_id"])
 assert detail["observations"] and not detail["face_evidence"]
 assert all(o["decision"] is None for o in detail["observations"])
+facts = [
+    (row["label"], fact["zone"], fact["kind"])
+    for row in detail["observations"]
+    for fact in row["spatial"]
+]
+assert facts == [("person", "path", "dwell"), ("person", "path", "stop")]
+print("One dwell and one stop for the person on the path.")
 if Path("/config/ha").is_file():
     signals = [o for o in detail["observations"] if o["kind"] == "ha"]
     assert sorted(o["label"] for o in signals) == [

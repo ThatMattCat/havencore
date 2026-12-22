@@ -9,6 +9,7 @@ from psycopg.types.json import Jsonb
 from .detection import StaleFrame
 from .face_views import Calibration, Head, Reply
 from .faces import Decision, aligned
+from .spatial import SpatialRules, TrackPath
 from .tracking import HISTORY, IdentityKey, Sighting, Track, Update, check_order
 from .video import Timestamp
 from .visits import MAX_OBSERVATIONS, VisitStore, revision_label
@@ -39,15 +40,21 @@ class TrackRecorder:
         self._visit: UUID | None = None
         self._saved: dict[UUID, tuple[Sighting, int | None]] = {}
         self._eligible: dict[IdentityKey, tuple[Sighting, ...]] = {}
+        self._spatial = (
+            SpatialRules(store.spatial_config, store.rules)
+            if store.spatial_config
+            else None
+        )
+        self._paths: dict[UUID, TrackPath] = {}
 
-    def _sighting(self, cur, member, track_id, sighting, segment):
+    def _sighting(self, cur, member, track_id, sighting, segment, facts=()):
         stamp, box = sighting.source, sighting.detection
         event = f"{track_id}/{stamp.sequence}"
         return cur.execute(
             """INSERT INTO camera_observations
                (id,member_id,camera,epoch,source,source_event_id,observed_at,received_at,
-                kind,label,score,producer,validity,box,overlap,sequence,segment,timing)
-               VALUES (%s,%s,%s,%s,'tracker',%s,%s,%s,'object',%s,%s,%s,'current',%s,%s,%s,%s,%s)
+                kind,label,score,producer,validity,box,overlap,sequence,segment,timing,spatial)
+               VALUES (%s,%s,%s,%s,'tracker',%s,%s,%s,'object',%s,%s,%s,'current',%s,%s,%s,%s,%s,%s)
                RETURNING id""",
             (
                 self.store.next_id(),
@@ -65,6 +72,7 @@ class TrackRecorder:
                 stamp.sequence,
                 segment,
                 Jsonb(timing(stamp)),
+                Jsonb(facts),
             ),
         ).fetchone()["id"]
 
@@ -85,6 +93,7 @@ class TrackRecorder:
             if visit and self._transition(cur, visit["id"], track):
                 self.store._emit(cur, visit, "updated")
         self._saved.pop(track.track_id, None)
+        self._paths.pop(track.track_id, None)
         self._eligible = {
             k: v for k, v in self._eligible.items() if k[0] != track.track_id
         }
@@ -119,6 +128,9 @@ class TrackRecorder:
             ):
                 raise StaleFrame
             matched.append(a)
+        paths, events = {}, {}
+        if self._spatial:
+            matched, paths, events = self._spatial.advance(update, matched, self._paths)
         with store._write() as cur:
             if not store._epoch(cur, stamp.epoch):
                 raise StaleFrame
@@ -136,6 +148,7 @@ class TrackRecorder:
                 segment = a.identity_key[1] if a.identity_key else None
                 if (
                     not row
+                    or a.track.track_id in events
                     or row[1] != segment
                     or row[0].producer != a.track.last.producer
                     or stamp.observed_ms - row[0].source.observed_ms >= 1000
@@ -150,11 +163,12 @@ class TrackRecorder:
                     saved = {}
                     keep = matched
             if visit:
-                self._record(cur, visit, update, saved, keep, change)
+                self._record(cur, visit, update, saved, keep, change, events)
 
         # Publish new in-memory state only after SQL commits. Never pool two
         # segments or carry a pending decision into a continuation visit.
         current = visit["id"] if visit else None
+        self._paths = paths
         if current != self._visit:
             self._eligible.clear()
         if update.coverage != "quiet":
@@ -177,7 +191,7 @@ class TrackRecorder:
         )
         return current
 
-    def _record(self, cur, visit, update, saved, keep, change):
+    def _record(self, cur, visit, update, saved, keep, change, events):
         changed = False
         for track in (*update.ended, *update.tracks):
             interrupted = track.state != "active" or track.segment is None
@@ -196,7 +210,14 @@ class TrackRecorder:
             if not member:
                 raise StaleFrame
             segment = a.identity_key[1] if a.identity_key else None
-            self._sighting(cur, member["id"], track.track_id, track.last, segment)
+            self._sighting(
+                cur,
+                member["id"],
+                track.track_id,
+                track.last,
+                segment,
+                events.get(track.track_id, ()),
+            )
             saved[track.track_id] = (track.last, segment)
         if (
             update.coverage == "gap"

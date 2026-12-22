@@ -353,7 +353,11 @@ class Shadow:
                 )
             for key, config in configs.items():
                 writer = await asyncio.to_thread(
-                    VisitStore, await database(), key, self.revision
+                    VisitStore,
+                    await database(),
+                    key,
+                    self.revision,
+                    inventory=self.inventory,
                 )
                 await asyncio.to_thread(writer.recover)
                 if not config.binding.video:

@@ -4,7 +4,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from hashlib import sha256
 from itertools import combinations
-from math import isclose
+from math import dist, isclose
 from typing import Annotated, Literal
 
 from pydantic import (
@@ -49,17 +49,25 @@ def _intersects(a: Point, b: Point, c: Point, d: Point) -> bool:
 class Region(Model):
     polygon: list[Point] = Field(min_length=3, max_length=32)
 
-    def contains(self, x: float, y: float) -> bool:
-        """Ray crossing in normalized coordinates. Exclude the boundary."""
+    def touches(self, start, end) -> bool:
+        """Include edge and vertex contact, including a zero-length path."""
+        return any(
+            _intersects(start, end, self.polygon[i - 1], vertex)
+            for i, vertex in enumerate(self.polygon)
+        )
+
+    def contains(self, x: float, y: float, *, boundary: bool = False) -> bool:
+        """Ray crossing in normalized coordinates. Include edges for masks only."""
         inside = False
+        tolerance = 1e-10 if boundary else 0
         for i, (u, v) in enumerate(self.polygon):
             a, b = self.polygon[i - 1]
             if (
-                min(a, u) <= x <= max(a, u)
-                and min(b, v) <= y <= max(b, v)
+                min(a, u) - tolerance <= x <= max(a, u) + tolerance
+                and min(b, v) - tolerance <= y <= max(b, v) + tolerance
                 and isclose((x - a) * (v - b), (y - b) * (u - a), abs_tol=1e-10)
             ):
-                return False
+                return boundary
             if (b > y) != (v > y) and x < a + (y - b) * (u - a) / (v - b):
                 inside = not inside
         return inside
@@ -252,6 +260,55 @@ class Zone(Region):
     min_score: Unit | None = None
 
 
+class Line(Model):
+    id: Id
+    points: list[Point] = Field(min_length=2, max_length=2)
+
+    @field_validator("points")
+    @classmethod
+    def distinct(cls, points):
+        if dist(*points) < 1e-6:
+            raise ValueError("line endpoints must be distinct")
+        return points
+
+
+class Spatial(Model):
+    """Distances in the normalized zone plane. Change with a new camera session."""
+
+    lines: list[Line] = Field(default_factory=list, max_length=16)
+    projection: list[Annotated[float, Field(ge=-1000, le=1000)]] | None = Field(
+        None,
+        min_length=8,
+        max_length=8,
+        description="Row-major source-to-zone homography, final 1 omitted",
+    )
+    entry_margin: float = Field(0.01, gt=0, le=0.25)
+    exit_margin: float = Field(0.015, gt=0, le=0.25)
+    persistence: int = Field(2, ge=2, le=10, description="Consecutive matches")
+    max_gap_ms: int = Field(1250, ge=1, le=2000)
+    dwell_s: int = Field(30, ge=1, le=3600)
+    stop_s: int = Field(3, ge=1, le=3600)
+    stop_radius: float = Field(0.01, gt=0, le=0.25)
+
+    @field_validator("projection")
+    @classmethod
+    def valid_plane(cls, matrix):
+        if matrix is not None:
+            a, b, c, d, e, f, g, h = matrix
+            det = a * (e - f * h) - b * (d - f * g) + c * (d * h - e * g)
+            # The denominator is linear. Check its minimum over the whole image.
+            if abs(det) < 1e-8 or 1 + min(g, 0) + min(h, 0) < 1e-6:
+                raise ValueError("invalid projection")
+        return matrix
+
+    def project(self, x: float, y: float) -> tuple[float, float] | None:
+        if self.projection:
+            a, b, c, d, e, f, g, h = self.projection
+            scale = g * x + h * y + 1
+            x, y = (a * x + b * y + c) / scale, (d * x + e * y + f) / scale
+        return (x, y) if 0 <= x <= 1 and 0 <= y <= 1 else None
+
+
 class ModeOverride(Model):
     mode: Mode
     min_score: Unit
@@ -278,6 +335,7 @@ class Camera(Model):
     min_score: Unit = Field(0.5, description="Object score fraction, hot")
     modes: list[ModeOverride] = Field(default_factory=list, max_length=3)
     zones: list[Zone] = Field(default_factory=list, max_length=16)
+    spatial: Spatial | None = None
     masks: list[Region] = Field(default_factory=list, max_length=16)
 
     @field_validator("ha_inputs")
@@ -399,6 +457,11 @@ def _camera(
         raise SettingsError(f"{path}.audio.classes missing, duplicate or unavailable")
     if len({z.id for z in camera.zones}) != len(camera.zones):
         raise SettingsError(f"{path}.zones duplicate id")
+    if spatial := camera.spatial:
+        if not binding.video or not (camera.zones or spatial.lines):
+            raise SettingsError(f"{path}.spatial requires video and a zone or line")
+        if len({line.id for line in spatial.lines}) != len(spatial.lines):
+            raise SettingsError(f"{path}.spatial.lines duplicate id")
     if camera.audio.zone and (
         not binding.video or camera.audio.zone not in {z.id for z in camera.zones}
     ):

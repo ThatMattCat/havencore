@@ -120,7 +120,7 @@ shares one isolated worker across cameras with a per-camera CPU fallback
 cadence. See the [CPU](verification.md#cpu-detection-baseline) and
 [USB](verification.md#usb-coral-results) comparisons. The private
 [face selector](../../../services/camera/README.md#face-selection) runs
-separately from settings v1. Live recognition and rule evaluation remain ahead.
+separately from settings v1. Live recognition and household policy evaluation remain ahead.
 
 ```yaml
 schema_version: 1
@@ -276,10 +276,17 @@ travel time, direction and corroboration. Keep ambiguous links separate
 and reversible. Derive speed only with a calibrated ground plane and
 reliable times. Otherwise report direction or stationary time.
 
-Use bottom-center track points for ground zones by default. Handle edge
-jitter with persistence and separate entry and exit thresholds. Detect
-direction by ordered line crossings. Pause dwell timers through missing
-coverage. Do not infer continuous presence across a gap.
+The optional [spatial evaluator](../../../services/camera/README.md#spatial-rules)
+uses bottom-center points on ordered reliable matches before visit
+compaction. Test both masks in source coordinates before projecting
+feet into the zone plane. Confirm polygon sides using separate margins
+and persistence. Intersect measured steps with finite directed lines.
+Keep the crossing time separate from the confirmation time. A missed
+interval breaks continuity, so a later sighting must establish occupancy
+again. A fixed anchor distinguishes stopping from a series of small steps.
+Commit the [facts](../../api-reference.md#private-camera-visits) with
+the confirming sighting, then advance in-memory state. Mode, scheduling
+and delivery decisions remain separate.
 
 ### Transport and recovery
 

@@ -30,8 +30,9 @@ CAM-05f adds opt-in shadow comparisons from copies of legacy bursts.
 CAM-06a adds explicitly mapped Home Assistant observations with or without video.
 CAM-06b adds opt-in local sound classification and relative level changes.
 CAM-06c groups overlapping microphone reports and shows nearby video when timing permits.
+CAM-07a records confirmed zone changes, directional crossings, dwell and stops.
 Verified locally, awaiting rollout. Next in the [camera queue](#camera-work),
-CAM-07a evaluates spatial rules.
+CAM-07b links related activity across cameras.
 HC-01 through HC-38 remain complete and deployed.
 For each `next` or `fresh next`, follow [Next steps](#next-steps)
 and the [handoff instructions](#working-across-checkouts).
@@ -1168,16 +1169,26 @@ household media, real notifications and deployment remain separate.
     Verified an off-screen knock, an impact near a vehicle, gaps, split
     and merge, and no sighting link for uncertain legacy timing. No audio
     retention, deployment, live capture or real notifications.
-- [ ] **CAM-07a — Evaluate spatial rules.**
+- [x] **CAM-07a — Evaluate spatial rules.**
   Server. Add polygon entry, exit, line direction, dwell and stopping.
   Check jitter, masked areas, missing intervals and calibrated coordinates.
   - [Region.contains](../services/camera/haven_camera/settings.py) excludes
     polygon edges. The [tracker](../services/camera/haven_camera/tracking.py)
     exposes bottom-center points and gaps. Visit history saves sparse
     sightings, so evaluate motion on ordered updates before compaction.
+  - Server, 2026-12-22. Passed 204 camera tests and two
+    [isolated image checks](services/camera/verification.md#spatial-rules).
+    Verified opt-in spatial facts, jitter, combined masks, gaps, calibrated
+    coordinates and atomic retry. Hardware calibration remains open.
+    No deployment, live capture, device changes or real notifications.
 - [ ] **CAM-07b — Link related activity across cameras.**
   Server. Use adjacency, direction and corroboration. Test conflicting
   evidence, simultaneous arrivals, reversible links and no identity transfer.
+  - [Private visit detail](api-reference.md#private-camera-visits) keeps
+    directed line crossings on the confirming observation. Use the
+    configured line orientation and source timing uncertainty. Legacy
+    bursts have unknown upstream delay. Preserve camera-local membership
+    and keep identity decisions on their original tracks.
 
 #### Give owners and paired clients control
 
