@@ -66,7 +66,8 @@ for notice in [message, *received.queue]:
 (visit,) = request("visits?camera=demo_entry")["items"]
 assert json.loads(message.payload)["visit_id"] == visit["visit_id"]
 detail = request("visits/" + visit["visit_id"])
-assert detail["observations"] and not detail["face_evidence"]
+assert detail["observations"] and not detail["face_evidence"] and not detail["clips"]
+assert not {"run_id", "delivery_authorized"}.intersection(detail)
 assert all(o["decision"] is None for o in detail["observations"])
 facts = [
     (row["label"], fact["zone"], fact["kind"])
@@ -91,7 +92,11 @@ if Path("/config/ha").is_file():
     assert any(o["kind"] == "object" for o in detail["observations"])
     print("One visit contains all six HA classes and tracked video.")
 health = request("health")
-audio = health["cameras"]["demo_entry"]["audio"]
+camera = health["cameras"]["demo_entry"]
+assert health["mode"] == "shadow" and camera["producer"] == "legacy"
+assert not {"run_id", "delivery_authorized"}.intersection(camera)
+assert camera["policy_facts"]["recognition"] is False
+audio = camera["audio"]
 sounds = [o for o in detail["observations"] if o["kind"] == "sound"]
 if Path("/models/yamnet.onnx").is_file():
     (alarm,) = sounds

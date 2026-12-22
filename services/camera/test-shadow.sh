@@ -132,7 +132,18 @@ if [[ -n $previous ]]; then
     previous_settings init
     previous_settings import /config/settings.yaml --inventory /config/inventory.yaml \
         --name baseline --expected-revision 0
-    previous_settings mark-good --expected-revision 1
+    checkpoint=$(previous_settings mark-good --expected-revision 1)
+    # Migrate offline, then repeat the migration before any worker can write.
+    # Both passes must preserve the active revision and known-good checkpoint.
+    for attempt in 1 2; do
+        migrated=$(docker run --pull never --rm --network none --read-only \
+            -e 'HAVEN_CAMERA_SETTINGS_DSN=host=/run/shadow-db dbname=camera_shadow user=camera_shadow' \
+            -v "$db_socket:/run/shadow-db:ro" --entrypoint haven-camera-settings "$image" init)
+        if [[ $migrated != "$checkpoint" ]]; then
+            echo "Migration $attempt changed the checkpoint" >&2
+            exit 1
+        fi
+    done
 fi
 
 media=$(docker volume create)

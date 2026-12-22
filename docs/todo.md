@@ -38,6 +38,11 @@ CAM-05e and CAM-10c group visits and suppress duplicate alerts while
 keeping new arrivals visible. Avoid a blanket trigger cooldown that
 could discard a second person or a better face.
 
+- **Decoder shutdown.** The [release rehearsal](services/camera/verification.md#pinned-release-rehearsal)
+  reported an unclosed asyncio child transport during the full camera
+  run. Reproduce with generated input and resource warnings enabled.
+  Exercise cancellation during EOF and shutdown. Verify the reader
+  closes its pipes and waits for the child before the event loop exits.
 - **Retained per-camera status for outside subscribers.** CAM-12a
   includes health and freshness for HavenCore clients. If an external
   HA card needs status on reconnect, evaluate retained per-camera

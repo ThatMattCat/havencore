@@ -1995,6 +1995,169 @@ pages and 181 method and path references. CPU and Coral Compose files
 rendered with synthetic settings. No USB, household access, deployment,
 installation, device trial or real notifications.
 
+### Pinned release rehearsal
+
+CAM-15a, 2026-12-22 UTC. Keep legacy capture and review authoritative
+and `AUTONOMY_CAMERA_ALERTS={}`. This was an isolated upgrade exercise
+with synthetic data. No deployment, installation, household access,
+USB, GPU, live model service, physical client or real notification.
+
+**Builds.** Linux x86-64, Git exports, untagged local Docker builds.
+These SHA-256 values identify local images. They cannot be used as
+registry pull references. Record new IDs and inventories if rebuilding.
+OS packages and some Python dependencies can change.
+The [Android record](../../../../havencore-companion-app/docs/companion-roadmap.md#implementation-handoff)
+covers the debug build at `4b80b31` and the wall listener regression.
+
+| Component | Source | Image ID |
+|---|---|---|
+| Agent and dashboard | `7b54d23` | `ee37a42ac8e350dfb5e749f0653f31599d81ef779afa559f418488ac319cdc00` |
+| Face | `7b54d23` | `49a89f8dc886f19f2cc0d6d9c1c714dc8ce355848d155b00756d4205160cf08d` |
+| Camera CPU 0.33.0 | `7b54d23` | `4d6ed9a9174dbcdf632d110e186cd22f5e09a8ba4f1efdb3be4d9f8d7fa7bfc0` |
+| Camera Coral 0.33.0, testing only | `7b54d23` | `53cd2fcc4b7a80c7e5dd7e2cf59110fd2012099ceb01e4159f5acc0a9407aab6` |
+| Camera CPU 0.32.0 | `af12f8b` | `1d2a6bfb7c683dd93dbc89182208034b13ec6c645e7bf3050326e4710cd2dd41` |
+| Camera CPU 0.23.0 | `628b41b` | `7dc29b20bfb67ee7a2f6300447159c3a54b4e10053dc9be16268741c30cd812d` |
+
+The camera source archive now includes the [virtual day](../../../services/camera/tests/day_replay.py).
+Its SHA-256 was `643b3c7fc909f7794544c5938e53e019550cba073d95fb12b013a121721ce5ca`.
+The wheel rebuilt from it (`825171e036652443587115b5031fb625eba38b9b7a80bfb92e63f81ea36839f4`)
+matched the CPU image's kit manifest.
+Settings, inventory and built-in profiles matched 0.32.0. Only the version
+changed in the generated API reference since 0.32.0. The private shadow
+paths, notice, setup request, HA report and four weight digests matched
+0.23.0 too. The live private health response adds rule inputs.
+
+**Upgrade and recovery.**
+
+- Ran the [image rehearsal](../../../services/camera/README.md#rehearse-an-upgrade-and-rollback)
+  separately from 0.23.0 and 0.32.0. Seed 42 replay agreed. Both offline
+  migration passes preserved revision 1 and its checkpoint. A legacy
+  burst of 13 generated frames, six HA classes and four YAMNet windows
+  produced one visit with a dwell, a stop and one alarm. Shadow granted
+  no delivery authority and saved neither clips nor face decisions.
+- After split, merge, a stronger mask, phone restore and pause, a second
+  writer could not claim the supervisor. Stopped the candidate, dumped
+  the latest PostgreSQL 15 database, restored to an empty database and
+  rotated the read credential. Both previous readers preserved the six
+  revisions, two masks, pause, closed visit, moves and change cursor.
+  The old key failed. No new change or current notice appeared. The CLI
+  and editor refused the unsafe checkpoint.
+- In a separate agent database, used the `628b41b` registry to create
+  two phones, a display, an old policy, a visit and a pending digest.
+  Ran the current migration twice, revoked one phone and removed the
+  other's sound and clip grants. Dumped and restored to a fresh database
+  and reran migration. Both registry readers kept the revocation, display
+  role and remaining history grant. The policy proof, visit source and
+  delivery revision stayed null. Zero submissions. No older dispatcher ran.
+- [Face migration](../../../services/face-recognition/app/tests/test_detection_storage.py)
+  covered fresh SQL and two legacy layouts. Current SQL rejected a
+  deleted identity from a stale local vector index. The [history](../../../services/camera/tests/test_visit_history.py)
+  and [review](../../../services/camera/tests/test_visits.py) tests applied
+  a newer checkpoint over old records and files. Moved or erased facts
+  stayed withdrawn. A corrected and then erased profile left two erased
+  fingerprints and no restored visit or media. The pilot test switched
+  back under the same guard and kept erasure available.
+- **Rollback limit.** The older binaries only read a compatible shadow
+  fixture with no saved evidence or retention cuts. Never point the
+  0.23.0 reader at reviewed, expired or pilot history. Keep current
+  readers, erasures, restrictions and the guard through [switchback](../../../services/camera/README.md#stop-or-switch-back).
+  Follow the [version limits](../../../services/camera/EXTENDING.md#upgrade-or-revert).
+  A real coordinated restore including gallery, vector state, assignments
+  and all later restrictions still requires [private evidence](preflight.md#recovery-evidence).
+
+**Clients and defaults.** Repeated the 0.32.0 switchback with the packaged
+agent and captured synthetic responses from [both projections](../../../services/camera/tests/visits_smoke.py).
+Replayed each role's own GET bodies offline. Chromium opened Activity by
+keyboard on dashboards `628b41b` and `7b54d23`. Each showed 11 observations
+including the alarm, dwell and stop on both sides. OkHttp interceptors
+fed Android `a4aa674` and `4b80b31`. Both read the same ten
+authorized observation IDs, no alarm, and running then paused health.
+The agent denied setup and then visit detail after removing the respective
+grants. The packaged dashboard passed 56 intercepted Chromium tests.
+
+Rendered Compose from an export with a copy of the example environment.
+The 16 Kokoro services stayed unchanged when adding the three shadow
+services. Without the profile none of the three appeared. Each optional
+overlay affected only its intended service. No default USB mount, pilot,
+mirror, matcher, review, scene profile or alert pin. The sample RTSP
+camera was paused. A generated RTSP pair passed probe, scan and pause on
+an internal bridge. The [synthetic preflight](preflight.md#reproduce-the-synthetic-report)
+blocked as expected. The [policy test](#policy-activation) used a fresh
+generated feed, fake presence, recipients and a loopback hint receiver.
+It checked the three-second timer, unsupported inputs, old policy proof,
+guard withdrawal and suppression for shadow and replay.
+
+**Coral stays test-only.** The [binary archive](https://github.com/google-coral/libedgetpu/releases/tag/release-grouper)
+matched the Dockerfile checksum. Its runtime notice matched the in-image
+copy byte for byte. Absent an applicable Google agreement it covers
+revocable testing use only. Keep deployment and redistribution out of
+scope. The [worker interpreter](https://devguide.python.org/versions/#unsupported-versions)
+is unsupported. The [offline check](../../../services/camera/README.md#coral-image-and-device-free-check)
+loaded runtime 14 under CPython 3.9.23, rejected swapped models and
+detected the generated person with the TFLite CPU control. With no USB
+device the worker refused delegation. Three simulated cameras each got
+three ONNX scans and three rate limits through loss and recovery. In the
+unmodified supervisor, 13 samples yielded seven scans, six gaps and zero
+timeouts with USB preferred. The CPU image lacked the delegate and
+worker environment. It reported no gaps in the ordinary gated burst.
+Physical device permissions, inference, hot unplug and recovery remain open.
+
+**Memory and coverage.** Two simulated days on CPython 3.10 each drove
+three main and preview pairs at 10 Hz. Each reader received 863,200
+of 864,000 scheduled packets (99.91%) after eight scripted ten-second
+stalls. Each preview rejected eight stale packets, replaced 258,951
+pending samples under the slower consumer and flushed nine. The three
+20,000,000-byte rings stayed bounded and emptied on stop. Hourly process
+peak RSS reached 92.6 and 92.7 MiB. This measures buffers only. The
+shadow process with generated HA, video and sound reached 256.4 MiB
+before shutdown in the client run. Neither measurement includes child
+process memory.
+
+Ran the [CPU resource comparison](../../../services/camera/EXTENDING.md#first-run)
+on the same 24 generated panorama frames per policy, four alternating
+pairs with default scheduling and four more restricted to the same
+four CPU indices. All 16 result objects matched. With two tiles and
+motion gating off, the candidate found 20/21 people, 12/18 animals
+and 17/18 vehicles, with no false positives and four unsupported parcel
+examples. Whole-frame scanning found 6/21 people. These count boxes
+in generated frames. A person can appear in multiple frames.
+
+| Image | Peak RSS, default (MiB) | Tiled scan p95 (ms) | Peak RSS, four CPUs (MiB) | Tiled scan p95 (ms) |
+|---|---|---|---|---|
+| 0.32.0 | 255.7–260.9 | 49.3–62.0 | 268.9–281.9 | 44.2–47.8 |
+| 0.33.0 | 259.8–263.5 | 61.6–78.5 | 267.9–281.5 | 44.9–68.7 |
+
+Each range spans four runs. RSS covers all six policies and the ring
+exercise. Latency uses the ungated two-tile policy only. Some candidate
+runs were slower even with fixed affinity. The scanner and model did
+not change. These short runs overlapped other tests and cannot isolate
+the cause. Measure end-to-end latency, total memory, camera fairness
+and voice and chat contention separately before expanding.
+
+**Regression checks.** Used the [isolated development checks](../../development.md#companion-development)
+with temporary PostgreSQL and Mosquitto sockets, loopback streams and
+synthetic responses. No household integrations.
+
+- All 325 camera tests passed on CPython 3.10 with the installed wheel,
+  source archive tests, preflight helper and agent scene selector. An
+  earlier import-path check picked up an older CLI in a child process
+  and missed helpers. A kit command also timed out once. Install the
+  candidate in an isolated environment before running the suite.
+- The agent image passed 1,217 tests with all ten generated feed cases.
+  Excluded the live memory review integration. The face image passed
+  253 tests. Warnings included offline Qdrant version checks, Pydantic
+  field options and the Starlette test client deprecation.
+- The camera suite reported an unclosed asyncio subprocess transport at
+  loop shutdown. The child was gone after the run. Five separate repeats
+  of the decoded preview test passed cleanly. Keep the [shutdown follow-up](../../todo.md#camera-service-follow-ups)
+  open. The Android suite passed 480 tests after the wall listener fix
+  and speaker test change. An intermittent room preview retry and a
+  first-open speaker timeout still lack a confirmed cause.
+
+These checks cannot establish real day and night coverage, HA and kiosk
+continuity or sustained resource use. Keep the [rollout stages](../../next-steps.md#owner-approved-rollout)
+separate and require owner approval before any live comparison.
+
 ### Required scenarios
 
 | Replay | Evidence to assert |

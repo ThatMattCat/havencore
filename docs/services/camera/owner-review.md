@@ -273,9 +273,10 @@ moved the selected point to 0.21, 0.199. Tab focused point two. Compare
 wide equivalents. Check `visits/extra-large-tabs.png` at 320 dp and 200%
 text for all five destinations. The phone tests use semantics for other actions.
 
-See the [full Android suite results](../../../../havencore-companion-app/docs/companion-roadmap.md#implementation-handoff)
-for intermittent failures. Recheck speaker selection, wall mode and
-visit revocation in CAM-15a.
+The [release rehearsal](verification.md#pinned-release-rehearsal)
+rechecked speaker selection, wall mode and visit revocation. See the
+[Android results](../../../../havencore-companion-app/docs/companion-roadmap.md#implementation-handoff)
+for the wall listener fix and intermittent timeouts.
 
 This sampled keyboard paths and visual states. Full keyboard traversal,
 browser zoom, screen readers, TalkBack, dynamic system insets, a real

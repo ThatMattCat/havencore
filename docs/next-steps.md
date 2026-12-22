@@ -324,15 +324,25 @@ Keep new behavior off by default.
 Follow [release and recovery](services/camera/verification.md#release-and-recovery).
 Use disposable environments only.
 
-- [ ] **CAM-15a — Rehearse the pinned release.**
+- [x] **CAM-15a — Rehearse the pinned release.**
   Both. Build candidates. Test migration, restore, old clients and
   rollback. Verify new processing stays off. Recheck the [optional Coral image](../services/camera/README.md#coral-image-and-device-free-check)
   and its runtime terms without USB. Recheck [Android tests](../../havencore-companion-app/docs/companion-roadmap.md#implementation-handoff)
   for speaker timeout, wall mode and visit revocation. Record memory,
   coverage and risks.
+  - 2026-12-22 UTC. [Pins, recovery, coverage and memory](services/camera/verification.md#pinned-release-rehearsal)
+    cover both prior readers, disabled defaults and device-free Coral.
+    Passed 325 camera, 1,217 agent, 253 face, 56 dashboard and 480
+    Android tests after the [wall listener fix](../../havencore-companion-app/docs/wake-word.md).
+    Updated the [image checks](../services/camera/README.md#rehearse-an-upgrade-and-rollback),
+    [board](havencore-project.md#current-project), [plan](camera-plan.md),
+    [owner review](services/camera/owner-review.md#large-text-and-keyboard-focus)
+    and Android roadmap. Check slower CPU runs, [decoder shutdown](todo.md#camera-service-follow-ups)
+    and intermittent Android timeouts. Synthetic only. No rollout.
 - [ ] **CAM-15b — Prepare the operator handoff.**
   Both. Document the approved-scope [checklist](services/camera/preflight.md),
   backup and restore checks, startup order, stop controls and rollback.
+  Use the [rehearsal pins and limits](services/camera/verification.md#pinned-release-rehearsal).
   Verify commands in isolation.
   Link the runbook and remaining gates from the board. End the coding
   run with a readiness summary and the first owner decision.

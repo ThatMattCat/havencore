@@ -1,6 +1,7 @@
 """Inside the isolated Coral image only. No USB mount, network or hardware."""
 
 import asyncio
+import hashlib
 import os
 from dataclasses import replace
 from pathlib import Path
@@ -124,6 +125,11 @@ async def recovery():
 
 async def main():
     assert os.getuid() == 1883 and not edgetpu.USB_ROOT.exists()
+    # Recheck the testing notice from the pinned 20221024 binary archive.
+    notice = Path("/opt/coral/libedgetpu.LICENSE").read_bytes()
+    assert hashlib.sha256(notice).hexdigest() == (
+        "461ae1c6584f55d8a8c8160bde0b07a5ff5852b77248367c9454b70ec1ba80af"
+    ), "Review the changed libedgetpu runtime terms"
     await check_models()
     await recovery()
 

@@ -521,11 +521,14 @@ offline as UID 1883 to check the native imports and library version.
 No models, device rules or host drivers are installed. The Python 3.11
 parent keeps its own NumPy and ONNX Runtime.
 
-Keep this candidate local for testing. Python 3.9 is
-[end of life](https://devguide.python.org/versions/#unsupported-versions).
-Review that dependency and the testing terms in the archive's
-`libedgetpu/LICENSE` (copied to `/opt/coral/libedgetpu.LICENSE`) before
-considering deployment or redistribution.
+**Local testing only.** The 20221024 binary archive's `libedgetpu/LICENSE`
+defers to any applicable Google agreement. Otherwise it grants only
+revocable, non-transferable testing use. The model licenses do not cover
+the binary. The [image check](tests/coral_smoke.py) verifies the reviewed
+notice at `/opt/coral/libedgetpu.LICENSE`. Keep Coral out of rollout and
+redistribution unless applicable terms permit the intended use and the
+[unsupported Python 3.9](https://devguide.python.org/versions/#unsupported-versions)
+dependency is resolved. Keep the CPU image available independently.
 
 From the repository root with the [isolated image check](#isolated-image-check)
 prerequisites, supply the pinned ONNX file and a directory containing both
@@ -1470,22 +1473,25 @@ USB or GPU are needed. See the [results and limitations](../../docs/services/cam
 
 ### Rehearse an upgrade and rollback
 
-Use two different cached camera images and a cached agent image with the
-current runtime dependencies. The test mounts the checked-out agent code
-read-only. For the [0.22.0 to 0.23.0 rehearsal](../../docs/services/camera/verification.md#isolated-release-rehearsal),
-use the pinned [SSD](#reproduce-the-benchmark) and optional
-[YAMNet](#configure-a-synthetic-trial) files. From the repository root run
+Use the [rehearsal pins](../../docs/services/camera/verification.md#pinned-release-rehearsal)
+or build from the corresponding clean Git exports. Use `docker build
+--iidfile` for each image and keep the IDs with the local package inventories.
+The test mounts the checked-out agent code read-only, so match that source
+to the agent image. Use the pinned [SSD](#reproduce-the-benchmark) and
+optional [YAMNet](#configure-a-synthetic-trial) files. From the repository
+root with the three ID files under a private temporary `$trial` directory run
 
 ```sh
 export HAVEN_CAMERA_TEST_MODEL=/absolute/path/to/ssd_mobilenet_v1_12.onnx
 export HAVEN_CAMERA_TEST_YAMNET=/absolute/path/to/yamnet.onnx
-export HAVEN_CAMERA_TEST_AGENT_IMAGE=agent:latest
-export HAVEN_CAMERA_TEST_PREVIOUS_IMAGE=havencore-camera:0.22.0
-services/camera/test-shadow.sh havencore-camera:0.23.0
+export HAVEN_CAMERA_TEST_AGENT_IMAGE=$(cat "$trial/agent.id")
+export HAVEN_CAMERA_TEST_PREVIOUS_IMAGE=$(cat "$trial/previous.id")
+services/camera/test-shadow.sh "$(cat "$trial/cpu.id")"
 ```
 
 The previous CLI creates the schema and checkpoints revision 1. Both
-images must agree on the seed 42 replay. The candidate runs the normal
+images must agree on the seed 42 replay. The candidate repeats the offline
+migration twice and checks both pointers before running the normal
 image check with simulated HA and paired access, including a reviewed
 restore at revision 5 and pause at 6. Even when paused the supervisor
 must prevent a competing claim by the old worker. After shutdown the script pipes
@@ -1499,6 +1505,10 @@ Both the CLI and setup API must refuse to restore the enabled checkpoint.
 The [agent](tests/visits_smoke.py) checks current grants again. A failure
 stops the rehearsal. The exit trap removes the test containers and volumes.
 The script never accepts a database address or an existing volume.
+Only this synthetic shadow history uses the older reader. For a pilot,
+reviewed history, erased profiles or retention cutoffs, follow the
+[reader restrictions](EXTENDING.md#upgrade-or-revert) and the
+[guarded switchback](#stop-or-switch-back).
 
 For the separate 24-hour virtual reader test use the camera Python
 environment with the test extras and run

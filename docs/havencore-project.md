@@ -140,6 +140,14 @@ synthetic dashboard and Android renders were checked. Carry the
 [release rehearsal](services/camera/verification.md#release-and-recovery)
 forward without live access.
 
+CAM-15a, 2026-12-22 UTC. Use the [tested images and recovery limits](services/camera/verification.md#pinned-release-rehearsal)
+for the CAM-15b operator handoff. Only compatible shadow fixtures
+went back to old readers. Keep current privacy guards and restrictions
+through a pilot switchback. The [Android recheck](../../havencore-companion-app/docs/companion-roadmap.md#implementation-handoff)
+fixed a wall listener command lost on role changes. Keep Coral local
+for testing, legacy capture authoritative and the alert map empty.
+No deployment, device installation, physical trial or real alerts.
+
 ### Completed camera development
 
 [HavenCore cameras](camera-plan.md) through CAM-12d, 2026-12-22.
