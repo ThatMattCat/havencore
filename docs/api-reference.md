@@ -1031,6 +1031,65 @@ retry a write automatically. A 422 indicates invalid settings or failed
 preparation. Older servers may lack these routes. Do not fall back to
 the dashboard.
 
+### Camera rules and recipients
+
+CAM-10b stores one [dry-run policy](services/camera/design.md#configure-camera-rules)
+per camera service ID in the agent. No camera, notification or automation
+operation follows a save. The policy revision is independent of setup.
+
+| Route | Authorization and result |
+|---|---|
+| `GET /api/camera-rules?camera={id}` | Trusted dashboard only. Use the [setup](#dashboard-camera-setup) origin checks with `X-HavenCore-Dashboard: camera-rules` and no bearer. Requires the setup catalog. Returns `schema_version:1`, `camera`, `revision` (0 for an empty policy), `settings` and eligible `options`. |
+| `POST /api/camera-rules` | Same marker and matching Origin. Preview or save a policy with the complete selected `targets` array. An empty list removes all recipients and phone editors. |
+| `GET /api/companion/pairing/camera-rules/access` | Personal phone bearer over HTTPS only, no dashboard marker. Returns `schema_version:1` and separate `edit` and `receive` camera ID lists. Both can be empty. No changes to `/me`. |
+| `GET /api/companion/pairing/camera-rules?camera={id}` | Same bearer. Returns version, camera and revision. Only editors get `settings`. Only invited recipients get their own `opted_in` boolean. No device list. |
+| `POST /api/companion/pairing/camera-rules` | Editors may preview and save without `targets`. An invited phone may separately set its own consent. No shared display access. |
+
+Every option has a display `label`, optional room `area`, `selected`,
+`opted_in` and a `target` with `pairing_id`, `kind` and `assignment`.
+Copy only the target when selecting. Kinds are `editor` (per-camera setup),
+`phone` (visit history) or `room` (assigned display with room alert
+authority). Only the room target has a non-null assignment UUID. Choose
+up to 128 distinct targets. The [owner guide](companion-pairing.md#camera-rules)
+explains what each choice permits.
+
+Example dashboard preview for an unconfigured policy with no recipients.
+
+```json
+{
+  "schema_version": 1, "action": "preview", "camera": "entry", "expected": 0,
+  "settings": {
+    "schema_version": 1, "delivery": "dry_run", "timezone": "UTC",
+    "quiet_hours": {"start": "22:00", "end": "07:00"},
+    "rules": [{
+      "id": "porch_wait", "camera": "entry", "zone": "porch",
+      "when": {"class": "person", "modes": ["away", "sleeping"], "dwell_s": 30},
+      "action": {"kind": "notify", "priority": "high"}
+    }]
+  },
+  "sample": {"at": "2030-01-10T23:00:00Z", "rule": "porch_wait"},
+  "targets": []
+}
+```
+
+Use the [v1 policy fields](services/camera/design.md#replay-household-rules)
+plus optional `quiet_hours` in the same format as `sleep`. All rules must
+name the same camera. Supply an offset-aware sample time and an optional
+draft rule ID. Without one, compare a lone unresolved person. The response
+includes version, camera, revision, a short-lived `review` and six `cases`.
+Each contains `case`, `before` and `after`. Each side includes household
+context, facts, winning rule if any, outcome, ordered checks, active
+`quiet` flag and `effective` outcome after quiet hours.
+
+For `save`, repeat the reviewed fields with the changed action and the
+returned proof within five minutes. For phone consent send only
+`schema_version:1`, `camera`, `expected`, `action:"consent"` and boolean
+`opted_in`. Both writes return version, camera and the next revision.
+Read back before reporting success. If a reply is lost, refresh without
+retrying the write. A 409 requires fresh state and review. Missing or
+revoked credentials return 401, denied grants 403, unknown catalog
+cameras 404, bodies over 256 KiB 413 and invalid fields 422. Do not cache.
+
 ### Cameras (zone mapping)
 
 `/api/cameras/*` manages the camera-to-zone map the autonomy engine reads
@@ -1093,6 +1152,7 @@ Keep credentials, playback paths and payloads out of logs.
 | `GET /automations`, `GET /automations/runs`, `POST /automations/forecast`, `POST /automations/change` | [Schedules, traces, management and household pause](companion-pairing.md#automation-access-hc-15) |
 | `POST /automations/runs/{run_id}/review`, `POST /automations/runs/{run_id}/decide` | [Time-limited review proof and one decision](companion-pairing.md#paired-requests) |
 | `GET /visits/access`, `GET /visits`, `GET /visits/{visit_id}`, `GET /visits/{visit_id}/evidence/{evidence_id}` | [Scoped history and evidence](#authorized-camera-visits) for personal phones |
+| `GET /camera-rules/access`, `GET /camera-rules`, `POST /camera-rules` | [Camera policies and private opt-ins](#camera-rules-and-recipients) for selected personal phones |
 | `GET /camera-setup/access`, `GET /camera-setup`, `POST /camera-setup` | [Camera setup](#paired-camera-setup) for individually authorized personal phones |
 | `GET /cameras`, `GET /cameras/{entity}/snapshot` | [Owner-selected cameras](companion-pairing.md#camera-and-people-access-hc-16) |
 | `GET /people`, `GET /people/{person_id}`, `GET /people/{person_id}/images/{image_id}`, `GET /detections`, `GET /detections/{event}/snapshot`, `POST /detections/{event}/review` | [Household profiles and detections with separate review permission](companion-pairing.md#private-images-and-review) |

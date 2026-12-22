@@ -1,9 +1,11 @@
 <script>
 	import { onMount, tick } from 'svelte';
 	import { Cctv, Settings2, AudioLines, RefreshCw } from '$lib/icons';
+	import Rules from './Rules.svelte';
 	import Geometry from './Geometry.svelte';
 	import GeometryReview from './GeometryReview.svelte';
 
+	let rules = $state(false);
 	let catalog = $state(null);
 	let selected = $state('');
 	let row = $derived(catalog?.cameras.find(c => c.id === selected));
@@ -159,12 +161,17 @@
 					{/each}
 				</select>
 			</label>
+			<button disabled={!!busy} aria-pressed={rules} onclick={() => rules = !rules}>
+				{rules ? 'Back to setup' : 'Rules and recipients'}
+			</button>
 			<p>Revision {catalog.revision} · {catalog.backend} · Disk {catalog.storage}</p>
 			{#if row?.effective?.enabled}
 				<button class="pause" disabled={!!busy} onclick={() => send('pause')}>Pause this camera</button>
 			{/if}
 		</div>
-		{#if row && draft && profile}
+		{#if row && rules}
+			{#key row}<Rules camera={row.id} geometry={row.draft.geometry} />{/key}
+		{:else if row && draft && profile}
 			<p>Pause stops this shadow worker and clears its buffers. Other cameras and the original HA or face service keep running.</p>
 			<details>
 				<summary>Home Assistant discovery · {catalog.devices?.length ?? 'offline'} </summary>

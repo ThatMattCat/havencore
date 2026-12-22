@@ -630,6 +630,37 @@ action. Revoking a grant cannot cancel a write already dispatched.
 The [paired API](api-reference.md#paired-camera-setup) never returns
 camera media or household discovery results.
 
+## Camera rules
+
+CAM-10b is a dry run. It saves future choices without enabling live
+delivery. On a trusted dashboard with [camera setup](#phone-camera-setup)
+configured, open **Cameras → Setup & profiles**. Choose a service camera,
+then **Rules and recipients**. Each camera starts with history only,
+UTC and no recipients. Set the time zone, sleep schedule and quiet hours.
+Add rules and choose the one to test. **Compare dry run** shows how the
+same sample fares under both revisions. Expand a case to see why.
+Confirm to save this camera’s policy separately from capture settings.
+
+| Selection | What it permits |
+|---|---|
+| Edit rules | A personal phone with Camera setup for this ID can change rules and timing. It cannot see or select other devices. |
+| Private alerts | A personal phone with Visit history for this ID can opt in. The invitation alone never enables alerts. |
+| Public room alert | Approve only the generic text “Camera activity” for the current display assignment. Requires room alert authority. No image, audio, name or private details. Tablet consent and playback remain separate. |
+
+Use the full pairing ID to tell similar labels apart. Review the selected
+access list before saving. On a selected unlocked phone, open **More →
+Camera rules**. Choose **Private alerts on this phone** and confirm opt-in
+or opt-out. This choice applies to that phone and camera and clears draft
+edits. Editing and accepting are independent. No push registration or
+reminder grant is a substitute for this consent.
+
+Remove a selection on the dashboard to withdraw it. Removing the underlying
+phone permission also removes its selection. Regranting visit history
+requires a new invitation and acceptance. Reassigning a room requires a
+new public approval. Revoke access before retiring a camera ID and use a
+new ID for a replacement. If a save is uncertain, reload the [current
+revision](api-reference.md#camera-rules-and-recipients) before doing anything else.
+
 ## Visit history and evidence (CAM-08a)
 
 [Enable the private read integration](../services/camera/README.md#agent-visit-reads)

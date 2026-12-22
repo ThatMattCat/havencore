@@ -862,6 +862,34 @@ The [simulator](design.md#replay-household-rules) has no deployment,
 physical device, capture or delivery path. Live input quality and alert
 delivery were outside these checks.
 
+### Camera policy editing
+
+CAM-10b, 2026-12-22. Verified [policy configuration](design.md#configure-camera-rules)
+with synthetic inputs. No delivery, live camera access, deployment,
+installation or device changes.
+
+- The isolated agent suite passed 927 tests against disposable PostgreSQL,
+  excluding live memory review. Two unrelated origin tests warned about
+  Qdrant version discovery. The 14 [policy tests](../../../services/agent/tests/test_camera_policies.py)
+  covered simultaneous saves, modified and expired previews, duplicate
+  labels, reassigned rooms, revoked phones, invitation removal, opt-out,
+  regrant, priority ties, empty and conflicting presence, quiet boundaries,
+  contact conflict, line, dwell, sound and identity examples. Preview
+  left policy and recipient tables empty on first use.
+- The production dashboard build and 43 Chromium tests passed. Keyboard
+  review covered widths of 320, 390, 768 and 1366 pixels, stale changes
+  and a lost response. A separate Chromium run routed the real dashboard
+  requests to the agent with a synthetic setup catalog and temporary
+  database. At 23:00 UTC a 30-second porch dwell matched priority when
+  away or sleeping. Quiet hours held both in history. After saving and
+  reading back, removing quiet hours in a new draft restored priority.
+  Missing, conflicting and stale presence stayed in history.
+- Android passed [426 simulated tests](../../../../havencore-companion-app/docs/companion-roadmap.md#implementation-handoff).
+  Debug assembly, lint and the seven rules tests passed after a unit
+  label adjustment. Reviewed synthetic light, dark and large-text layouts.
+  The inventory covers 20 pages and 165 method and path references.
+  Hardware, screen reader and real alert checks remain separate.
+
 ### Required scenarios
 
 | Replay | Evidence to assert |

@@ -4,7 +4,7 @@ from uuid import UUID
 
 from selene_agent.api import (
     automation_decisions, automations, autonomy, companion_memory, display_alerts, display_streams, displays,
-    camera_visits, phone_setup, face, face_gallery, face_review, review_groups, operations, room_audio, rooms, speakers, visitors,
+    camera_rules, camera_visits, phone_setup, face, face_gallery, face_review, review_groups, operations, room_audio, rooms, speakers, visitors,
 )
 from selene_agent.utils import reminders
 
@@ -319,6 +319,32 @@ async def dashboard(device: Paired, credential: Secret):
 @router.post("/display")
 async def adjust_display(body: displays.Adjustment, device: Paired, credential: Secret):
     return await displays.adjust(device, credential, body)
+
+
+async def rules_phone(request: Request, response: Response, device: Paired):
+    if device.display or "x-havencore-dashboard" in request.headers:
+        camera_visits.deny(403)
+    response.headers.update(_no_store)
+    return device.pairing_id
+
+
+RulesPhone = Annotated[UUID, Depends(rules_phone)]
+
+
+@router.get("/camera-rules/access")
+async def rules_access(uid: RulesPhone):
+    return await camera_rules.access(uid)
+
+
+@router.get("/camera-rules")
+async def rules_settings(target: Annotated[camera_visits.wire.Target, Query()], uid: RulesPhone):
+    return await camera_rules.policy(target.camera, uid)
+
+
+@router.post("/camera-rules")
+async def rules_change(request: Request, uid: RulesPhone):
+    item = await camera_rules.read_change(request)
+    return await camera_rules.policy(item.camera, uid, item)
 
 
 async def camera_editor(request: Request, device: Paired, credential: Secret):

@@ -370,6 +370,8 @@ async def _kiosk(conn, snapshot, d, new):
             # The dashboard owner confirmed new cameras in _check_publication.
             # No tablet editor session or tablet-staged grants are involved.
             await repo.publish_dashboard(d, new.area_id, document, None, [], streams)
+    if moved or "alerts" not in new.grants:
+        await conn.execute("DELETE FROM camera_policy_targets WHERE pairing_id=$1", uid)
     if moved or old.alerts != new.alerts:
         # Keep the dismissal watermark of every unchanged rule.
         keep = [] if moved else [a.source for a in new.alerts if a in old.alerts]

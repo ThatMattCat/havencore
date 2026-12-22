@@ -587,6 +587,41 @@ visit snapshot and the triggering observation ID.
   for the same camera, visit, member and rule can suppress the winner
   to history. Lower-ranked rules cannot bypass that cooldown.
 
+### Configure camera rules
+
+CAM-10b adds [dashboard and paired operations](../../api-reference.md#camera-rules-and-recipients).
+The agent keeps `camera_policies` and `camera_policy_targets` in PostgreSQL
+beside pairing grants. The camera service owns shapes and capture. A
+policy uses their service IDs and does not publish a camera revision.
+`delivery` still accepts only `dry_run`. The CLI remains a pure simulator.
+
+The [comparison](../../../services/agent/selene_agent/autonomy/camera_policy.py)
+generates an observation using the draft rule’s class, exact count, spatial
+condition, identity and contact. It assumes those inputs exist. A synthetic
+match cannot establish detector capability, sensor availability or a
+published dwell threshold. No previous alerts are supplied. Both policies
+use the same observation and instant with fresh home and away readings,
+a sleeping override, absent readings, disagreeing readings and an old
+reading. Sleep can change fresh home to sleeping. Quiet hours use the
+same local window logic as sleep, after priority resolution and cooldown.
+They reduce notify, priority and digest to history without falling through
+to another rule. Both outcomes remain visible.
+
+The [agent](../../../services/agent/selene_agent/api/camera_rules.py)
+serializes edits per camera and locks relevant pairing rows during grant
+checks. A five-minute process-local proof binds a preview to the actor,
+revision, sample, policy and visible device choices. A write advances
+the revision, including a separate phone opt-in. Dashboard edits preserve
+acceptance only for retained phone invitations. Grant removal clears
+that selection. Neither a setup grant alone nor a visit grant alone
+enables a target. A room selection binds the exact assignment and only
+approves generic public text.
+
+For CAM-10c, recheck current targets, consent, grants, assignment, evidence
+scope and expiry at dispatch and pickup. A saved selection is insufficient.
+Keep live delivery separately disabled by default. A shared display still
+needs local consent. Media previews need independent approval in CAM-10d.
+
 ### Select the moments that matter
 
 Keep continuous work in specialized detectors. Ask the local model for

@@ -1296,3 +1296,72 @@ test('saved views identify approved and automatic sources and a stale reference 
 	await page.getByText(/Could not verify the change/).waitFor();
 	assert.equal(state.actions.length, 2);
 });
+
+test('rule review binds explicit recipients and clears stale drafts on conflict or a lost save', async t => {
+	const {page} = await setupPage(t, 320);
+	const data = {
+		schema_version:1, camera:'entry', revision:0,
+		settings:{schema_version:1,delivery:'dry_run',timezone:'UTC',presence_max_age_s:300,rules:[]},
+		options:['editor','phone','room'].map((kind,i)=>({
+			target:{kind,pairing_id:'00000000-0000-4000-8000-00000000000'+i,assignment:i===2?'test':null},
+			label:i===2?'Tablet':'Phone',area:i===2?'den':null,selected:false,opted_in:false
+		}))
+	};
+	const result = {effective:'history',outcome:'history',household:{local:'23:00',mode:'away',presence:'away',source:'presence'},
+		facts:{label:'person',count:1,identity:'unresolved',contact:'missing',spatial:[]},checks:[]};
+	let last, fail, saves = 0;
+	await page.route(origin+'/api/camera-rules**', route => {
+		const request = route.request(), headers = request.headers();
+		assert.equal(headers['x-havencore-dashboard'],'camera-rules');
+		assert.ok(!headers.authorization);
+		const body = request.postDataJSON();
+		if (!body) return route.fulfill({json:data});
+		if (body.action === 'preview') {
+			last = body;
+			return route.fulfill({json:{...data,review:'fixture',cases:[
+				{case:'away',before:result,after:{...result,quiet:true,outcome:'priority',rule_id:'person_1'}}
+			]}});
+		}
+		assert.deepEqual(body,{...last,action:'save',review:'fixture'});
+		saves++;
+		if (fail === 'lost') return route.abort();
+		if (fail) return route.fulfill({status:409,json:{}});
+		data.settings = body.settings;
+		data.revision++;
+		data.options[1].selected=true;
+		return route.fulfill({json:data});
+	});
+	const button = name => page.getByRole('button',{name,exact:true}).press('Enter');
+	await button('Rules and recipients');
+	await button('Add rule');
+	await page.getByRole('combobox',{name:'Outcome'}).selectOption({label:'Priority'});
+	await page.getByRole('combobox',{name:'Movement'}).selectOption({label:'Dwell'});
+	await page.getByLabel('Quiet hours',{exact:true}).check();
+	await page.getByLabel(/Private alerts/).check();
+	await button('Compare dry run');
+	await page.getByText('Current → proposed').waitFor();
+	assert.deepEqual(last.targets,[data.options[1].target]);
+	assert.equal(last.settings.rules[0].zone,'porch');
+	assert.equal(last.settings.rules[0].when.dwell_s,30);
+	assert.equal(last.settings.rules[0].action.priority,'high');
+	assert.equal(last.settings.quiet_hours.end,'07:00');
+	await page.getByText(/Away · History/).click();
+	for (const width of [320,390,768,1366]) {
+		await page.setViewportSize({width,height:844});
+		assert.ok(await page.locator('.rules').evaluate(el=>el.scrollWidth-el.clientWidth < 2),'overflow at '+width);
+	}
+	await page.getByLabel('Rule ID').fill('yard');
+	assert.equal(await page.getByText('Current → proposed').count(),0);
+	await button('Compare dry run');
+	await button('Confirm and save rules');
+	await page.getByText(/Saved and verified/).waitFor();
+	for (fail of ['conflict','lost']) {
+		await button('Compare dry run');
+		await button('Confirm and save rules');
+		await page.getByText(fail==='lost'?/Save unconfirmed/:/Revision, permissions/).waitFor();
+		assert.equal(await page.getByLabel('Rule ID').count(),0);
+		await button('Reload rules');
+		await page.getByLabel('Rule ID').waitFor();
+	}
+	assert.equal(saves,3);
+});

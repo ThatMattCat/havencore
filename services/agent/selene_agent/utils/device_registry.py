@@ -48,6 +48,21 @@ ALTER TABLE paired_devices ADD COLUMN IF NOT EXISTS config_cameras TEXT[] NOT NU
 ALTER TABLE paired_devices ADD COLUMN IF NOT EXISTS people_enroll BOOLEAN NOT NULL DEFAULT false;
 ALTER TABLE paired_devices ADD COLUMN IF NOT EXISTS people_access TEXT NOT NULL DEFAULT 'off'
     CHECK (people_access IN ('off', 'read', 'review'));
+CREATE TABLE IF NOT EXISTS camera_policies (
+    camera TEXT PRIMARY KEY,
+    revision BIGINT NOT NULL,
+    settings JSONB NOT NULL
+);
+CREATE TABLE IF NOT EXISTS camera_policy_targets (
+    camera TEXT NOT NULL REFERENCES camera_policies,
+    pairing_id UUID NOT NULL REFERENCES paired_devices,
+    kind TEXT NOT NULL CHECK (kind IN ('phone','editor','room')),
+    assignment UUID,
+    opted_in BOOLEAN NOT NULL DEFAULT false,
+    CHECK ((kind='room') = (assignment IS NOT NULL)),
+    CHECK (kind='phone' OR NOT opted_in),
+    PRIMARY KEY (camera, pairing_id, kind)
+);
 CREATE TABLE IF NOT EXISTS companion_detection_claims (
     detection_id UUID PRIMARY KEY,
     expires_at TIMESTAMPTZ NOT NULL
@@ -422,6 +437,7 @@ class DeviceRegistry:
                 return False
             await conn.execute("DELETE FROM display_management WHERE pairing_id=$1", pairing_id)
             await conn.execute("DELETE FROM display_alert_rules WHERE pairing_id=$1", pairing_id)
+            await conn.execute("DELETE FROM camera_policy_targets WHERE pairing_id=$1", pairing_id)
             await conn.executemany(
                 """INSERT INTO display_alert_rules (pairing_id, assignment, source, kind, message, camera)
                    VALUES ($1, $2, $3, $4, $5, $6)""", rules,
@@ -571,11 +587,17 @@ class DeviceRegistry:
         if (len(cameras) > 64 or len(cameras) != len(set(cameras))
                 or any(not re.fullmatch(VISIT_CAMERA, key) for key in cameras)):
             raise ValueError("Choose up to 64 distinct camera service IDs.")
-        status = await self._pool.execute(
-            """UPDATE paired_devices SET role_id=NULL, config_cameras=$2
-               WHERE pairing_id=$1 AND NOT display AND revoked_at IS NULL""",
-            pairing_id, sorted(cameras),
-        )
+        async with self.transaction() as conn:
+            status = await conn.execute(
+                """UPDATE paired_devices SET role_id=NULL, config_cameras=$2
+                   WHERE pairing_id=$1 AND NOT display AND revoked_at IS NULL""",
+                pairing_id, sorted(cameras),
+            )
+            # A later grant must never revive an old invitation or acceptance.
+            if status == "UPDATE 1":
+                await conn.execute(
+                    """DELETE FROM camera_policy_targets WHERE pairing_id=$1
+                       AND kind='editor' AND NOT camera=ANY($2::text[])""", pairing_id, cameras)
         return status == "UPDATE 1"
 
     async def set_visits(self, pairing_id: UUID, cameras: list[str], clips: list[str], sounds: list[str]) -> bool:
@@ -584,11 +606,17 @@ class DeviceRegistry:
             raise ValueError("Choose up to 64 distinct camera service IDs.")
         if (set(clips) | set(sounds)) - set(cameras):
             raise ValueError("Clip and sound cameras also require visit history.")
-        status = await self._pool.execute(
-            """UPDATE paired_devices SET role_id=NULL, visit_cameras=$2, clip_cameras=$3, sound_cameras=$4
-               WHERE pairing_id=$1 AND NOT display AND revoked_at IS NULL""",
-            pairing_id, sorted(cameras), sorted(clips), sorted(sounds),
-        )
+        async with self.transaction() as conn:
+            status = await conn.execute(
+                """UPDATE paired_devices SET role_id=NULL, visit_cameras=$2, clip_cameras=$3, sound_cameras=$4
+                   WHERE pairing_id=$1 AND NOT display AND revoked_at IS NULL""",
+                pairing_id, sorted(cameras), sorted(clips), sorted(sounds),
+            )
+            # A later grant must never revive an old invitation or acceptance.
+            if status == "UPDATE 1":
+                await conn.execute(
+                    """DELETE FROM camera_policy_targets WHERE pairing_id=$1
+                       AND kind='phone' AND NOT camera=ANY($2::text[])""", pairing_id, cameras)
         return status == "UPDATE 1"
 
     async def set_operations(self, pairing_id: UUID, enabled: bool) -> bool:
@@ -664,6 +692,7 @@ class DeviceRegistry:
                           role_id=NULL, revoked_at = clock_timestamp(), credential_hash = NULL, reminder_endpoint = NULL
                    WHERE pairing_id = $1 AND revoked_at IS NULL""", pairing_id,
             )
+            await conn.execute("DELETE FROM camera_policy_targets WHERE pairing_id=$1", pairing_id)
             await conn.execute("DELETE FROM display_management WHERE pairing_id=$1 OR owner_id=$1", pairing_id)
             if status == "UPDATE 1":
                 await conn.execute(

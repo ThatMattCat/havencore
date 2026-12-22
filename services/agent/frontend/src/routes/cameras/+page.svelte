@@ -83,7 +83,7 @@
 		<div>
 			<h1 class="page-title">Cameras</h1>
 			<p class="page-subtitle">
-				{setup ? 'Manage local processing and review changes before publishing.' : 'Group cameras by location so routines can recognize where an event happened.'}
+				{setup ? 'Manage local processing, rules and alert recipients. Review changes before saving.' : 'Group cameras by location so routines can recognize where an event happened.'}
 			</p>
 		</div>
 	</header>

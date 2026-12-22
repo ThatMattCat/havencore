@@ -206,8 +206,9 @@ Test screen readers, TalkBack, zoom, rotation and narrow layouts.
 The [offline simulator](services/camera/design.md#replay-household-rules)
 replays this table with an editable JSON policy and delivery disabled.
 It explains the winning rule, alternatives and cooldown. The examples
-use history when presence is missing or conflicting. Recipient settings,
-quiet hours and delivery are separate steps.
+use history when presence is missing or conflicting. [Dashboard and phone editors](companion-pairing.md#camera-rules)
+compare saved and proposed rules with quiet hours and separate device
+consent. Delivery stays disabled.
 
 | Activity | Home | Away | Sleeping |
 |---|---|---|---|
