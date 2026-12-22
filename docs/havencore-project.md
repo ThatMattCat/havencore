@@ -275,8 +275,9 @@ On `next` or a request to perform the next step, do the first unchecked
 item in order. Read the relevant repository guides, inspect both working
 trees for existing work and continue from the code. Implement the item,
 run its checks and update this board in the same turn. Keep the scope to
-one item unless the user asks for more. A session starts with the board,
-so there is no need for a prompt or transcript from the last chat.
+one item per chat. For the current camera queue, the user has requested
+automatic `fresh next` after each verified step. Follow the
+[handoff instructions](#working-across-checkouts) before finishing.
 
 Change `[ ]` to `[x]` after verification. Add a short note under that
 item with the repository, evidence and any follow-up. If blocked, keep
@@ -1138,14 +1139,29 @@ Use `haven-next` from a terminal on the build host to open a fresh
 interactive Codex session for the next item with both roots writable.
 `haven-next --show` previews the item without starting a session.
 
-If the user explicitly asks to start the next task in a new chat
-(including the agreed shorthand `fresh next`), save any pending handoff
-here, then use the available new-thread action exactly once. Start a
-fresh thread in this checkout with the request “Perform the next step
-in the shared HavenCore plan in this chat. Read the shared project board,
-verify the work and update the board.” Leave execution to the new chat.
-If that action is unavailable, point to `haven-next` in the terminal.
-A plain `next` runs in the current conversation.
+A plain `next` starts the first unchecked item in the current chat.
+`fresh next` starts it in a new chat. During this camera run, after
+verifying one item, updating this board and committing the work, automatically
+use `fresh next` for the next unchecked coding item. Continue until the
+queue is complete, the user pauses the run or a decision, permission or
+other input is genuinely needed. Resolve routine issues in the current
+chat. Keep a blocked item open and record what is needed. Deployment,
+device checks and real notifications remain separate.
+
+For each `fresh next`, save any pending handoff here. Use the new-thread
+action exactly once in this checkout and leave execution to the new chat.
+Pass the following request along each time.
+
+> Perform the next step in the shared HavenCore plan in this chat. Read the
+> shared project board, verify the work and update the board. The user
+> explicitly requests a fresh chat for every subsequent camera coding step.
+> After committing the verified step, automatically use `fresh next` once
+> for the next unchecked step and pass this entire request along. Stop when
+> the queue is complete, the user pauses the run or you genuinely need user
+> input. Use synthetic fixtures. No deployment, live device changes or real
+> notifications.
+
+If the new-thread action is unavailable, point to `haven-next` in the terminal.
 
 Both Git roots have their own instructions and histories. With sibling
 checkouts, open `../havencore-companion-app/HavenCore.code-workspace`
