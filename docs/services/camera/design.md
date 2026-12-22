@@ -175,8 +175,10 @@ reference atomically. Keep deletion and revocation effective in both.
 
 The private [reader](../../../services/camera/README.md#reader-contract)
 and [masked recovery](../../../services/camera/README.md#masked-recovery)
-support synthetic checks of pre-roll, timing and stop controls. Hardware
-calibration, identity association and permanent evidence remain separate.
+support synthetic checks of pre-roll, timing and stop controls. The
+[event store](../../../services/camera/README.md#private-event-evidence)
+can retain selected masked media in an isolated rehearsal. Hardware
+calibration and identity association remain separate.
 
 - Give each physical camera a stable ID independent of an HA entity rename.
   Resolve the HA device, stream roles, binary sensors and settings
@@ -500,6 +502,12 @@ and [coverage inventory](../../../../havencore-companion-app/docs/mobile-coverag
 as changes ship. Check route, role and tool schema fixtures together.
 
 ### Retention
+
+CAM-04e implements the [media policies and recovery procedure](../../../services/camera/README.md#private-event-evidence)
+for stills, thumbnails and silent clips. PostgreSQL holds the catalog,
+links and erasure ledger. The service creates no face profiles,
+embeddings or search derivatives. Keep their lifecycle with the owning
+services as integration proceeds.
 
 Set separate per-camera limits for activity metadata, unidentified
 evidence, known snapshots, thumbnails, optional event clips, short-lived

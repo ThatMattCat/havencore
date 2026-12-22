@@ -20,8 +20,9 @@ service skeleton and deterministic offline replay. CAM-04b adds
 versioned profiles, local capability checks and settings recovery.
 CAM-04c adds independent video readers and bounded delivery queues.
 CAM-04d adds masked pre-roll, aligned main frames and per-camera stops.
+CAM-04e adds private event storage with recording off by default.
 Verified locally, awaiting rollout. Next in the [camera queue](#camera-work),
-CAM-04e stores private event evidence.
+CAM-05a adds motion filtering and CPU object detection.
 HC-01 through HC-38 remain complete and deployed.
 For each `next` or `fresh next`, follow [Next steps](#next-steps)
 and the [handoff instructions](#working-across-checkouts).
@@ -1036,9 +1037,16 @@ household media, real notifications and deployment remain separate.
     3840 × 1920 frame to its substream. CAM-04e can consume
     [masked pictures and gaps](../services/camera/README.md#masked-recovery).
     Physical calibration pending. No deployment, devices or notifications.
-- [ ] **CAM-04e — Store private event evidence.**
+- [x] **CAM-04e — Store private event evidence.**
   Server. Add masked stills and optional silent clips, retention, quotas,
   erasure, crash reconciliation and reserve tests. Default recording off.
+  - Server, 2026-12-22. All 67 camera tests passed with package 0.5.0,
+    disposable PostgreSQL and synthetic video. [Private event storage](../services/camera/README.md#private-event-evidence)
+    requires separate still and clip opt-ins. Verified masks, silent
+    playback, expiry, shared erasure, revocation during writes, concurrent
+    quotas and [simulated disk and crash recovery](services/camera/verification.md#test-harness).
+    CAM-05f should schedule reconciliation, sweeps and storage warnings.
+    No deployment, device access or notifications.
 - [ ] **CAM-05a — Add motion filtering and a CPU object detector.**
   Server. Compare whole-frame and tiled detections, periodic scans and
   class coverage against known boxes. Save throughput and miss counts.

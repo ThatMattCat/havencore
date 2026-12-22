@@ -187,6 +187,7 @@ class Picture(Timestamp):
     width: int
     height: int
     rgb: bytes = field(repr=False)
+    duration_ms: int = 0
 
 
 @dataclass(frozen=True)

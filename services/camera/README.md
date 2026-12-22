@@ -1,7 +1,8 @@
 # HavenCore camera service
 
 The package supports local logic replay, versioned settings, supervised
-video ingest, masked frame recovery and a private FastAPI shell.
+video ingest, masked frame recovery, opt-in event storage and a private
+FastAPI shell.
 The existing camera path stays in service.
 See the [design](../../docs/services/camera/design.md)
 and [verification plan](../../docs/services/camera/verification.md).
@@ -70,14 +71,17 @@ and combines two masks. The second inherits a 12 s post-roll.
   The inventory, secret references and values stay outside PostgreSQL.
   No file accepts a raw endpoint, credential, recipient or grant.
 - Sound classes describe synthetic events only. Audio defaults off.
-  Recognition, automatic enrollment, clip and audio storage are unavailable.
+  Recognition, automatic enrollment and audio storage are unavailable.
+  [Event media](#private-event-evidence) requires separate host and
+  camera opt-ins.
   No command starts capture, changes a device or sends a notification.
 
 ### Publish and restore
 
 For a rehearsal, set `HAVEN_CAMERA_SETTINGS_DSN` privately to a disposable
 PostgreSQL 15 database with an empty schema. Run `init` there to install
-the [camera tables](haven_camera/settings.sql). It is safe to repeat.
+the [settings](haven_camera/settings.sql) and [evidence](haven_camera/evidence.sql)
+tables. It is safe to repeat.
 Read `status` before editing. The following sequence assumes a fresh
 database and a verified synthetic baseline.
 
@@ -252,6 +256,112 @@ python -m unittest discover -s tests -p test_ring.py -v
 python -m unittest discover -s tests -p test_recovery.py -v
 ```
 
+## Private event evidence
+
+CAM-04e adds a private [PostgreSQL catalog](haven_camera/evidence.sql)
+and [local store](haven_camera/evidence.py) for selected event media.
+**Recording defaults off.** The supplied fixtures, replay, settings CLI
+and reader never start a recorder. There is no HTTP media route. The
+legacy face service keeps its own snapshots, gallery and vectors.
+
+### Fixture settings and limits
+
+For an isolated rehearsal, run `haven-camera-settings init` again on
+the disposable settings database to add the catalog. Publish a new
+revision against the current inventory before opening the store.
+The host binding must allow each kind independently with `allow_stills`
+and `allow_clips`. Both default to false. The camera must also be enabled,
+have buffered main video and request each kind in its own `media` section.
+For example, this draft requests stills only.
+
+```yaml
+media:
+  save_stills: true
+  save_clips: false
+  max_bytes: 134217728
+  unidentified: {seconds: 3600, max_bytes: 33554432}
+  known: {seconds: 7200, max_bytes: 33554432}
+  thumbnail: {seconds: 900, max_bytes: 8388608}
+  clip: {seconds: 1800, max_bytes: 58720256}
+```
+
+- The defaults are one day and 256 MiB per kind, 1 GiB per camera.
+  The inventory defaults to 4 GiB across all cameras (`media_bytes`)
+  and a 2 GiB free-space floor (`reserve_bytes`). Tune these on a
+  dedicated volume before any trial. Measure actual storage needs
+  separately. Export drops recording options. Restore refuses to
+  re-enable recording or increase enabled retention or quotas.
+- `store.preview(camera, proposed_media)` reports current ready bytes,
+  the proposed payload ceiling, files with shorter deadlines and bytes
+  newly due now. Deadlines start at the source time. Publication can
+  shorten existing lifetimes. A thumbnail expires by its parent's
+  deadline. Lower caps block new writes above budget without evicting
+  other evidence. Disabling a camera or media kind, changing masks or
+  replacing the binding blocks affected files through expiry, even if
+  the next revision restores the earlier settings.
+- Quotas charge encoded bytes including pending writes and unlinks.
+  The free-space check rounds up to whole blocks, budgets an extra
+  block per file and checks again after sync. Handle `StoragePressure`
+  as a warning and skip the optional write. Keep capture running.
+  Concurrent external writers still need separate filesystem limits.
+
+### Worker contract and recovery
+
+Use a dedicated idle psycopg connection with `autocommit=True` per
+worker, the published revision and matching inventory. Keep one local
+Linux directory per catalog, owned by the worker with mode 0700, outside
+any served tree. All workers must share this directory and its locks.
+Use a temporary directory for tests. Keep bytes, paths and exceptions
+containing filesystem details out of API responses and logs.
+
+1. Construct `EvidenceStore(connection, root, inventory, revision)`.
+   On startup call `store.reconcile()` before accepting work. On
+   `RevisionConflict`, discard queued work and reopen against the new
+   revision. Stop the old readers before changing their masks.
+2. Request a still from a recovered main `Picture` with
+   `store.save_still(picture, owners, current=check, thumbnail=True)`.
+   Owners are a tuple of 1–64 opaque event UUIDs. Optionally specify
+   `track_id`, `known=True` for the known snapshot policy and a
+   half-open pixel crop (left, top, right, bottom). Both masks are
+   reapplied before cropping and scaling. Stills and thumbnails use PNG.
+3. For a contiguous interval use
+   `store.save_clip(pictures, owners, current=check)`. The encoder
+   accepts an iterator of recovered RGB pictures from one session,
+   camera and epoch. Keep gaps in the event and split at missing
+   coverage. Unknown durations, gaps within a clip and reordered
+   frames are rejected. The MP4 has one lossless H.264 RGB stream,
+   millisecond timestamps and no audio. This is a private storage
+   format. Check client playback compatibility separately. Limits are
+   30 seconds, 900 pictures per clip and 64 MiB per file.
+4. Run encoding and storage outside the capture loop. Keep handoff
+   queues bounded. The synchronous `check(picture)` must consult
+   `capture.current(picture)` on the capture loop and reject cancelled
+   jobs. A stale first frame aborts the whole write. The store reserves
+   space in PostgreSQL, syncs and renames private files, then publishes
+   the batch together. A successful write returns opaque evidence IDs.
+   Internal `read(id, camera=..., owner=...)` rechecks expiry, integrity
+   and revision. Event ownership confers no device access.
+5. Call `store.sweep()` periodically even when recording is off.
+   `erase_owner(uuid)` drops that link from all files and prevents its
+   reuse. The last release removes the bytes. `erase(id)` removes the
+   evidence for all owners, including any dependent thumbnail. Readers
+   finish before cleanup marks rows unavailable and commits erasures.
+   A failed unlink remains fenced for retry.
+6. Keep the opaque `camera_evidence_erased` ledger separately backed up.
+   Before using an older backup, merge the latest ledger by scope and
+   ID, reapply current restrictions and run `reconcile()` in isolation.
+   It replays erasures, verifies file digests, removes incomplete,
+   expired or damaged media and sweeps orphaned store files. Never
+   point a restored catalog at another instance's working volume.
+
+The [evidence tests](tests/test_evidence.py) use the video extra and
+`HAVEN_CAMERA_TEST_DSN` described above. The service shell does not yet
+schedule startup, expiry or health reporting.
+
+```sh
+python -m unittest discover -s tests -p test_evidence.py -v
+```
+
 ## Scenario v1
 
 Use only synthetic data. Supply one UTF-8 JSON file up to 1 MiB. Duplicate
@@ -313,6 +423,7 @@ vehicle and delayed motion at 500 ms. Compare `observed_at` with
 
 | Package | Adapter interface | Scenario and report | Settings | Models and live contracts |
 |---|---|---|---|---|
+| 0.5.0 | fixture v1, private PyAV stream v1 with event storage | JSON v1 | YAML v1, optional media policy | Private PNG and silent MP4 |
 | 0.4.0 | fixture v1, private PyAV stream v1 with buffered recovery | JSON v1 | YAML v1 | Local masked video only |
 | 0.3.0 | fixture v1, private PyAV stream v1 | JSON v1 | YAML v1 | Local video input only |
 | 0.2.0 | fixture v1 | JSON v1 | YAML v1 | None |

@@ -4,11 +4,12 @@ import re
 from collections.abc import Mapping
 from dataclasses import dataclass
 from importlib.resources import files
+from typing import get_args
 
 from psycopg import Connection
 from psycopg.types.json import Jsonb
 
-from .settings import Inventory, Settings, resolve
+from .settings import Inventory, Media, MediaKind, Settings, resolve
 from .settings_io import SettingsError, validate_document
 
 
@@ -22,6 +23,20 @@ class State:
     known_good: int | None
 
 
+def _widens_recording(now: Media, target: Media) -> bool:
+    for kind in get_args(MediaKind):
+        if target.permits(kind):
+            before, after = getattr(now, kind), getattr(target, kind)
+            if (
+                not now.permits(kind)
+                or target.max_bytes > now.max_bytes
+                or after.seconds > before.seconds
+                or after.max_bytes > before.max_bytes
+            ):
+                return True
+    return False
+
+
 def _check_restore(current: Settings, target: Settings) -> None:
     """A rollback must not restart stopped inputs or weaken existing exclusions."""
     active = {c.id: c for c in current.cameras}
@@ -31,6 +46,7 @@ def _check_restore(current: Settings, target: Settings) -> None:
             not now
             or now.source != camera.source
             or (camera.enabled and not now.enabled)
+            or _widens_recording(now.media, camera.media)
             or (
                 camera.audio.enabled
                 and (
@@ -50,9 +66,11 @@ class SettingsStore:
         self.db = connection
 
     def initialize(self) -> None:
-        ddl = files("haven_camera").joinpath("settings.sql").read_text(encoding="utf-8")
         with self.db.transaction():
-            self.db.execute(ddl)
+            for name in ("settings.sql", "evidence.sql"):
+                self.db.execute(
+                    files("haven_camera").joinpath(name).read_text(encoding="utf-8")
+                )
 
     def status(self, *, for_update: bool = False) -> State:
         query = "SELECT active, known_good FROM camera_settings_state WHERE singleton"
@@ -132,7 +150,8 @@ class SettingsStore:
         candidate = validate_document(Settings, document)
         if candidate != settings:
             raise SettingsError("draft contains unsaved changes to inherited settings")
-        for effective in resolve(candidate, inventory).values():
+        cameras = resolve(candidate, inventory)
+        for effective in cameras.values():
             if effective.camera.enabled:
                 effective.binding.secret(environment)
         revision = state.active + 1
@@ -142,6 +161,36 @@ class SettingsStore:
             (revision, name, Jsonb(document), restored_from),
         )
         self.db.execute(
-            "UPDATE camera_settings_state SET active = %s WHERE singleton", (revision,)
+            """UPDATE camera_settings_state SET active = %s, media_inventory = %s
+               WHERE singleton""",
+            (revision, inventory.media_revision),
+        )
+        # Never revive a revoked derivative or lengthen an existing deadline,
+        # even if two revisions are published between maintenance runs.
+        self.db.execute(
+            "UPDATE camera_evidence SET blocked = true WHERE camera <> ALL(%s)",
+            (list(cameras),),
+        )
+        for effective in cameras.values():
+            camera = effective.camera
+            for kind in get_args(MediaKind):
+                seconds = getattr(camera.media, kind).seconds
+                self.db.execute(
+                    """UPDATE camera_evidence
+                       SET blocked = blocked OR mask_revision <> %s OR NOT %s,
+                           expires_at = least(expires_at, start_at + %s * interval '1 second')
+                       WHERE camera = %s AND kind = %s""",
+                    (
+                        effective.mask_revision,
+                        camera.enabled and camera.media.permits(kind),
+                        seconds,
+                        camera.id,
+                        kind,
+                    ),
+                )
+        self.db.execute(
+            """UPDATE camera_evidence t SET expires_at = p.expires_at
+               FROM camera_evidence p
+               WHERE t.parent_id = p.id AND t.expires_at > p.expires_at"""
         )
         return State(revision, state.known_good)

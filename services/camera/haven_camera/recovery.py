@@ -68,6 +68,7 @@ async def decode(
                     h.width,
                     h.height,
                     rgb,
+                    h.duration_ms,
                 )
                 try:
                     emit(picture)

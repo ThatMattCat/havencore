@@ -77,6 +77,7 @@ def _run(args: argparse.Namespace) -> str:
                             "min_score": c.min_score,
                             "score_origin": c.score_origin,
                             "mask_count": len(c.masks),
+                            "media": c.camera.media.model_dump(),
                             "enabled": c.camera.enabled,
                         }
                         for c in effective.values()

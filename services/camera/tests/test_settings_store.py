@@ -23,7 +23,7 @@ TEST_DSN = os.environ.get("HAVEN_CAMERA_TEST_DSN")
 
 
 @unittest.skipUnless(TEST_DSN, "requires HAVEN_CAMERA_TEST_DSN (disposable PostgreSQL)")
-class SettingsStoreTests(unittest.TestCase):
+class PostgresCase(unittest.TestCase):
     def setUp(self):
         schema = "test_camera_" + uuid4().hex
         self.dsn = make_conninfo(TEST_DSN, options=f"-c search_path={schema}")
@@ -42,6 +42,8 @@ class SettingsStoreTests(unittest.TestCase):
     def publish(self, expected):
         return self.store.publish(expected, "trial", self.draft, self.inventory, {})
 
+
+class SettingsStoreTests(PostgresCase):
     def test_checkpoint_restore_revalidates_today_and_never_rewinds(self):
         with self.assertRaises(SettingsError):
             self.store.mark_good(0)

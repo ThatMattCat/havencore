@@ -2,6 +2,7 @@
 
 from collections.abc import Mapping
 from dataclasses import dataclass
+from hashlib import sha256
 from itertools import combinations
 from math import isclose
 from typing import Annotated, Literal
@@ -103,6 +104,8 @@ class Binding(Source):
     ) = Field(None, repr=False)
     max_detect_fps: int = Field(30, ge=1, le=30)
     main_stream: bool = False
+    allow_stills: bool = False
+    allow_clips: bool = False
     objects: list[ObjectClass] = Field(
         default_factory=lambda: list(OBJECTS), max_length=len(OBJECTS)
     )
@@ -129,7 +132,15 @@ class Inventory(Model):
     schema_version: Version
     max_total_fps: int = Field(60, ge=1, le=240)
     max_total_ring_mib: int = Field(256, ge=1, le=1024)
+    media_bytes: int = Field(4 << 30, ge=1, le=1 << 50)
+    reserve_bytes: int = Field(2 << 30, ge=1, le=1 << 50)
     sources: list[Binding] = Field(min_length=1, max_length=32)
+
+    @property
+    def media_revision(self) -> str:
+        # Workers must use the host policy checked at publication. No secrets.
+        policy = self.model_dump_json(exclude={"sources": {"__all__": {"secret_ref"}}})
+        return sha256(policy.encode()).hexdigest()
 
     @field_validator("sources")
     @classmethod
@@ -157,9 +168,26 @@ Disabled = Annotated[
 ]
 
 
+MediaKind = Literal["unidentified", "known", "thumbnail", "clip"]
+
+
+class Retention(Model):
+    seconds: int = Field(86400, ge=1, le=365 * 86400)
+    max_bytes: int = Field(256 << 20, ge=1, le=1 << 40)
+
+
 class Media(Model):
-    save_clips: Disabled = False
+    save_stills: bool = False
+    save_clips: bool = False
     save_audio: Disabled = False
+    max_bytes: int = Field(1 << 30, ge=1, le=1 << 40)
+    unidentified: Retention = Field(default_factory=Retention)
+    known: Retention = Field(default_factory=Retention)
+    thumbnail: Retention = Field(default_factory=Retention)
+    clip: Retention = Field(default_factory=Retention)
+
+    def permits(self, kind: MediaKind) -> bool:
+        return self.save_clips if kind == "clip" else self.save_stills
 
 
 class Recognition(Model):
@@ -235,6 +263,12 @@ class EffectiveCamera:
     min_score: float
     score_origin: str
 
+    @property
+    def mask_revision(self) -> str:
+        # Include the binding so a replacement cannot inherit earlier evidence.
+        parts = [self.camera.source.ref, *(r.model_dump_json() for r in self.masks)]
+        return sha256("\n".join(parts).encode()).hexdigest()
+
     def score_threshold(self, zone: Zone | None, mode: Mode) -> tuple[float, str]:
         for override in self.camera.modes:
             if override.mode == mode:
@@ -264,6 +298,13 @@ def _camera(
         raise SettingsError(f"{path}.capture.detect_fps exceeds source capability")
     if capture.pre_roll_s and not binding.main_stream:
         raise SettingsError(f"{path}.capture.pre_roll_s requires main stream")
+    media = camera.media
+    if media.save_stills and not binding.allow_stills:
+        raise SettingsError(f"{path}.media.save_stills unavailable")
+    if media.save_clips and not binding.allow_clips:
+        raise SettingsError(f"{path}.media.save_clips unavailable")
+    if (media.save_stills or media.save_clips) and not capture.pre_roll_s:
+        raise SettingsError(f"{path}.media requires buffered main video")
     classes = camera.audio.classes
     if (
         (camera.audio.enabled and not classes)

@@ -67,6 +67,7 @@ class ValidationTests(unittest.TestCase):
         self.assertEqual(entry.score_threshold(zone, "home"), (0.6, "zone"))
         self.assertEqual(entry.score_threshold(None, "home"), (0.55, "profile"))
         self.assertFalse(camera.audio.enabled)
+        self.assertFalse(camera.media.save_stills)
         self.assertFalse(camera.media.save_clips)
         self.assertFalse(camera.media.save_audio)
         self.assertFalse(camera.recognition.automatic_enrollment)
@@ -92,8 +93,11 @@ class ValidationTests(unittest.TestCase):
             (self.first, "detector", {"preferred": "coral_usb"}),
             (self.first, "recognition", {"automatic_enrollment": True}),
             (self.first, "media", {"save_audio": True}),
+            (self.first, "media", {"save_stills": True}),
             (self.first, "media", {"save_clips": True}),
             (self.first, "media", {"save_clips": 0}),
+            (self.first, "media", {"clip": {"seconds": 0}}),
+            (self.first, "media", {"known": {"max_bytes": -1}}),
             (self.first, "audio", {"enabled": True}),
             (self.first["audio"], "classes", ["bark"]),
             (self.first["source"], "ref", "vehicle"),
@@ -113,6 +117,8 @@ class ValidationTests(unittest.TestCase):
             (self.inventory, "sources", [self.source] * 2),
             (self.inventory, "max_total_fps", 9),
             (self.inventory, "max_total_ring_mib", 95),
+            (self.inventory, "reserve_bytes", 0),
+            (self.inventory, "media_bytes", True),
             (self.draft, "rules", [rule, rule]),
             (rule, "camera", "demo_drive"),
             (rule, "zone", "missing"),
@@ -127,6 +133,17 @@ class ValidationTests(unittest.TestCase):
                 self.assertRaises(SettingsError),
             ):
                 self.resolve()
+
+    def test_recording_needs_main_buffer_and_kind_specific_host_permission(self):
+        self.source["allow_stills"] = True
+        self.first["media"] = {"save_stills": True, "save_clips": True}
+        with self.assertRaisesRegex(SettingsError, "media.save_clips"):
+            self.resolve()
+        self.source["allow_clips"] = True
+        self.assertTrue(self.resolve()["demo_entry"].camera.media.save_clips)
+        self.first["capture"]["pre_roll_s"] = 0
+        with self.assertRaisesRegex(SettingsError, "buffered"):
+            self.resolve()
 
     def test_reject_malformed_polygons_including_self_intersections(self):
         for polygon in [

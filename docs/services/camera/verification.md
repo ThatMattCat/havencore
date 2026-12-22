@@ -124,6 +124,17 @@ Peak Python process RSS was about 93 MiB with allocation tracing enabled.
 This measures the ring and indexes alone. Budget active decoders, RGB
 output and other services separately.
 
+The [CAM-04e tests](../../../services/camera/tests/test_evidence.py)
+use a new PostgreSQL schema and temporary media directory per case.
+They recover seven generated H.264 pictures at 100 ms intervals, encode
+a silent MP4 and decode it again. Additional RGB fixtures check both
+mask edges, precise crops and thumbnail generation. Two writers compete
+for one file's quota. An active read delays erasure. Simulated 4 KiB
+blocks and an 8 KiB reserve exercise the exact boundary, a post-write
+space drop and a failed rename with `ENOSPC`. Interruptions on both
+sides of rename and a failed unlink test restart cleanup. These tests
+do not fill a real volume or simulate a physical power loss.
+
 As adapters ship, keep the command, fixture generator, seed and dependency
 versions in the service README. For integration tests use a disposable
 database, local test broker, fake notifiers, temporary media root and no
