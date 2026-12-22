@@ -28,6 +28,7 @@ dependencies = [
     "websockets",
     "aiofiles",
     "aiohttp",
+    "av==16.1.0",
     "python-multipart",
     "croniter>=2.0.0",
     "hdbscan>=0.8.33",

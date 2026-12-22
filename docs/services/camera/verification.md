@@ -947,6 +947,54 @@ CAM-10d, 2026-12-22. Synthetic fixtures and fake recipients only.
   Reviewed synthetic phone and tablet renders. No deployment, installation,
   household capture, real notifications or physical device checks.
 
+### Timed scene evidence
+
+CAM-11a, 2026-12-22. The [fixture check](../../../scripts/vllm-trial/camera_loader.py)
+used the camera store's masked RGB encoder, the agent's selector and the
+pinned vLLM image on CPU with networking disabled. Every generated frame
+encodes its number in two color channels. Frame 356 alone carries an
+action marker in the third. The loader returned the expected source
+numbers in order and the excluded edge stayed black in every sample.
+
+| Input to the loader | Samples | Frame 356 |
+|---|---:|---|
+| Original 4 s at 30 fps | 8 | Outside the clip |
+| Original 16 s at 30 fps | 32 | Missed |
+| Original 30 s at 30 fps | 32 | Missed |
+| Selected 4 s from the 30 s source | 8 | Present |
+| Selected 16 s from the same source | 32 | Present |
+| Exact still | 1 | Present |
+| Before and after pair | 2 | Present in the first image |
+
+To repeat from the repository root, use a Python environment with the
+camera package's video dependencies and the Compose vLLM image already
+cached. The pipe carries generated media only. No model weights, live
+service, camera, GPU or output files are required.
+
+```bash
+set -o pipefail
+image=$(awk '/^  vllm:$/ {found=1} found && /^    image:/ {print $2; exit}' compose.yaml)
+PYTHONPATH=services/camera:services/agent python3 -B scripts/vllm-trial/camera_loader.py generate |
+  docker run --rm -i --pull never --runtime=runc --network none \
+    -e HF_HUB_OFFLINE=1 -e CUDA_VISIBLE_DEVICES= \
+    -v "$PWD/scripts/vllm-trial/camera_loader.py:/check.py:ro" \
+    --entrypoint python3 "$image" /check.py check
+```
+
+The isolated agent suite passed 990 tests with disposable PostgreSQL 15,
+excluding live memory review. Two origin tests warned about Qdrant version
+discovery. The 17 [scene tests](../../../services/agent/tests/test_camera_scenes.py)
+cover timing and gaps, distinct stills, a real decoder subprocess, fake
+Glimmer replies, endpoint pinning, redirects, unsupported claims, busy and
+full queues, timeouts, cancellation, budgets, duplicates, revision changes,
+expiry and revocation. After adjusting sharpness scoring for contrast
+changes near a mask, repeated the loader check and all 23 scene and visit
+tests. The 14 host runner tests and mobile inventory also passed.
+
+This verifies sample selection and response handling. Model interpretation,
+host contention, live capture, deployment and hardware trials remain
+separate. No household media or real recipients were used.
+
 ### Required scenarios
 
 | Replay | Evidence to assert |

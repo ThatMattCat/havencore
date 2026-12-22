@@ -45,8 +45,9 @@ CAM-10a simulates household rules without side effects.
 CAM-10b adds reviewed policies, quiet hours and per-camera opt-ins.
 CAM-10c adds deduplicated server alerts and separate paired inboxes.
 CAM-10d opens private visits on phones and optional public snapshots on shared displays.
+CAM-11a selects timed evidence for optional local Glimmer analysis.
 Verified locally, awaiting rollout. Next in the [camera queue](#camera-work),
-CAM-11a selects short clips and key moments for Glimmer.
+CAM-11b summarizes arrivals, departures and unusual movement.
 HC-01 through HC-38 remain complete and deployed.
 For each `next` or `fresh next`, follow [Next steps](#next-steps)
 and the [handoff instructions](#working-across-checkouts).
@@ -1354,9 +1355,15 @@ household media, real notifications and deployment remain separate.
     viewer rechecks delivery and visit grants. [Public snapshots](companion-pairing.md#public-camera-snapshots)
     require an explicit public HA view, local opt-in and a tap. No deployment,
     installation, device access, household capture or real notifications.
-- [ ] **CAM-11a — Select short clips and key moments for Glimmer.**
+- [x] **CAM-11a — Select short clips and key moments for Glimmer.**
   Server. Test timed evidence selection against the 32-frame loader with
   generated clips. Add a local-only queue and factual fallback.
+  - Verified in havencore, 2026-12-22. The [CPU loader check](services/camera/verification.md#timed-scene-evidence)
+    recovered a one-frame action missed in the full 30 s clip. Both selected
+    windows, a still and a pair preserved it. All 990 isolated agent tests
+    passed. CAM-11b can use the [internal queue](services/camera/design.md#select-the-moments-that-matter)
+    with a scoped reader and a chat and speech activity check. Model replies
+    were simulated. No automatic submissions, deployment or device changes.
 - [ ] **CAM-11b — Summarize arrivals, departures and unusual movement.**
   Server. Combine structured context and optional validated descriptions.
   Test conflicting presence, gaps, repeated approaches and a parked vehicle.

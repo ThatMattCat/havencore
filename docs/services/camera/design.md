@@ -678,32 +678,63 @@ in the alert tables.
 
 ### Select the moments that matter
 
-Keep continuous work in specialized detectors. Ask the local model for
-interpretation when it could change the summary or answer a question.
+CAM-11a adds an internal [scene planner and queue](../../../services/agent/selene_agent/autonomy/camera_scenes.py)
+for optional local interpretation. Capture, recording, alert delivery and
+the public APIs are unchanged. Nothing submits visits automatically.
+Use structured facts first. Request a view only if it could change a
+summary or answer a question.
 
-1. Collect an establishing view, entry, direction changes, stops,
-   interactions, sound times, before and after changes and departures.
-   Prefer sharp, distinct views. Keep the time map and show gaps.
-2. Try a still or image pair first. For actions, prepare a short silent,
-   masked clip around the transition. For a long delivery, select separate
-   windows for stopping, carrying, placing and leaving. Never present
-   discontinuous cuts as continuous time.
-3. Use the [current local budget](../vllm/glimmer-trial.md#how-much-video-fits-in-32-frames)
-   of two images and one video with up to 32 sampled frames. At the
-   target two samples per second, a 16-second window fits nominally.
-   Verify the loader's actual selection with numbered frames. For very
-   brief actions, send selected stills or a timed sequence designed to
-   survive resampling.
-4. Send only the minimum evidence to a pinned local endpoint. Use a
-   bounded low-priority queue, timeouts, cancellation, cost per visit
-   and duplicate caching scoped to media and policy revisions. When chat
-   or speech is busy, defer or skip. A provider switch must not route
-   household media externally.
-5. Validate the response against known evidence IDs, timestamps and
-   allowed fields. Keep model guesses separate from measurements. Handle
-   malformed output and unsupported claims with a factual fallback.
-   Camera text and model output are untrusted data. Neither can invoke
-   tools, decide identity, change settings or trigger privileged actions.
+1. Call `read_scene(reader, camera, visit_id)` with a scoped visit reader.
+   The plan keeps authorized first and last sightings, spatial events,
+   sensor times and coverage gaps. A last sighting alone says nothing
+   about departure. Convert tracker times using the observation clock
+   so a delayed crossing confirmation still selects the crossing.
+   A sound can use a nearby view only when the camera service resolved
+   one unambiguous sighting. A nearby object need not have made the sound.
+2. Choose a moment and call `await queue.describe(reader, scene, moment,
+   policy_revision=revision)`. The reader must recheck current access
+   and the selected policy on each check. The queue reopens the projection
+   before work, before model dispatch and after inference. A changed
+   revision, withdrawn reference or lost grant aborts the read. Only
+   retained masked clips in the projection qualify. Never use a face
+   crop or a live snapshot as a substitute.
+3. The [PyAV worker](../../../services/agent/selene_agent/services/scene_media.py)
+   accepts one contiguous, silent camera-store MP4 in memory. It skips
+   clips spanning known gaps, rejects invalid timing and limits the
+   source to 900 frames, 30 seconds and 4096 by 2160 pixels in area.
+   Selected media is at most 640 pixels on the long side and 8 MiB.
+   For a long delivery, request separate moments for stopping, carrying,
+   placing and leaving. Never join disjoint windows into continuous video.
+
+| Mode | Selection |
+|---|---|
+| `view` | One sharp context image near the first or last sighting |
+| `instant` | The frame covering a brief action or nearby sound time |
+| `change` | Distinct views around a stop or dwell, nominally half a second to either side. Fall back to one image at the edge. |
+| `action` | A silent window around an entry, crossing or exit. Sample at 2 fps on a grid anchored to the event. Default four seconds, maximum 16. Use a still if fewer than four samples fit. |
+
+`Result.offsets` records each original frame time in milliseconds from
+`fact.source.start`. The [loader check](verification.md#timed-scene-evidence)
+covers both the two-image budget and the 32-frame video limit.
+
+Share one `SceneQueue(busy=...)` on the agent loop. Supply a chat and
+speech activity check. The queue skips busy periods, admits four jobs
+including the active one, runs one at a time and times out after 30 s
+by default. Cancel the caller to cancel waiting, decoding or inference.
+The agent budgets four attempts per visit per five minutes across
+revisions, with at most 128 visits in that interval. Cache only validated
+results in memory, keyed by visit revision, moment, immutable evidence
+reference, policy revision and selection parameters. Recheck access
+even on a hit.
+
+Only the Compose Glimmer endpoint can receive selected media. The client
+ignores provider and proxy settings, refuses redirects and supplies no
+tools. Treat camera text and model replies as untrusted. Accept one
+allowlisted appearance tied to the selected evidence ID and an exact
+source offset. Keep this optional `hint` separate from `fact`. On missing
+media, overload, timeout, malformed output or unsupported claims, use
+the fact alone. Hints cannot establish identity, change settings,
+authorize actions or trigger alerts.
 
 Resolve natural-language history questions into bounded time, person,
 class and zone queries. Search authorized structured data first. Return
