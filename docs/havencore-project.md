@@ -8,7 +8,7 @@ transcripts, private server details and credentials stay out of Git.
 
 ## Current project
 
-**In progress — [HavenCore cameras](camera-plan.md).**
+**Coding queue complete — [HavenCore cameras](camera-plan.md).**
 CAM-01a through CAM-01c separate activity from review in the server APIs,
 visitor tools, dashboard and phone. CAM-02a and CAM-02b add quality
 measurements, offline replay and opt-in checks by camera and lighting.
@@ -53,8 +53,9 @@ CAM-11e answers private camera history questions through a paired phone API.
 CAM-12a surfaces camera health and performance on the dashboard and phone.
 CAM-12b rehearses bounded sensitivity and delay changes with fake Home Assistant devices.
 CAM-12c packages an offline detector example, benchmarks and upgrade guide.
-Verified locally, awaiting rollout. Next in the [camera queue](#camera-work),
-CAM-12d rehearses migration, coexistence and rollback in isolation.
+CAM-12d completed the [isolated release rehearsal](services/camera/verification.md#isolated-release-rehearsal).
+No coding items remain. The legacy path remains authoritative.
+Hardware trials, installation and rollout require separate authorization.
 HC-01 through HC-38 remain complete and deployed.
 For each `next` or `fresh next`, follow [Next steps](#next-steps)
 and the [handoff instructions](#working-across-checkouts).
@@ -1448,9 +1449,19 @@ household media, real notifications and deployment remain separate.
     the kit for compatibility checks. Model interpretation and hardware
     remain separate. No deployment, household capture, device changes
     or real notifications.
-- [ ] **CAM-12d — Rehearse migration, coexistence and rollback.**
+- [x] **CAM-12d — Rehearse migration, coexistence and rollback.**
   Both. Run isolated end-to-end replay, compatibility, privacy, accessibility,
   failure and recovery suites. Record remaining hardware gates separately.
+  - Verified in both checkouts, 2026-12-22. The [rehearsal](services/camera/verification.md#isolated-release-rehearsal)
+    preserved the pause, masks, current grants and history after restoring
+    PostgreSQL and reverting the worker. A virtual day covered 24 stalls.
+    Passed 252 camera, 245 face, 1,120 agent and 46 dashboard tests.
+    [Android](../../havencore-companion-app/docs/companion-roadmap.md#implementation-handoff)
+    passed assembly, lint, coverage and all 39 visit tests. The last
+    full run passed 450/451. The speaker timeout passed separately.
+    Keep [hardware checks](#device-checks) open, including memory monitoring
+    during the soak. No deployment, installation, household capture,
+    device changes or real notifications.
 
 ## Device checks
 

@@ -927,6 +927,45 @@ networking disabled. It generates credentials, sends a synthetic burst over
 loopback, checks dwell and stopping in visit detail and checks the private broker. No household services,
 USB or GPU are needed. See the [results and limitations](../../docs/services/camera/verification.md#shadow-comparison).
 
+### Rehearse an upgrade and rollback
+
+Use two different cached camera images and a cached agent image with the
+current runtime dependencies. The test mounts the checked-out agent code
+read-only. For the [0.22.0 to 0.23.0 rehearsal](../../docs/services/camera/verification.md#isolated-release-rehearsal),
+use the pinned [SSD](#reproduce-the-benchmark) and optional
+[YAMNet](#configure-a-synthetic-trial) files. From the repository root run
+
+```sh
+export HAVEN_CAMERA_TEST_MODEL=/absolute/path/to/ssd_mobilenet_v1_12.onnx
+export HAVEN_CAMERA_TEST_YAMNET=/absolute/path/to/yamnet.onnx
+export HAVEN_CAMERA_TEST_AGENT_IMAGE=agent:latest
+export HAVEN_CAMERA_TEST_PREVIOUS_IMAGE=havencore-camera:0.22.0
+services/camera/test-shadow.sh havencore-camera:0.23.0
+```
+
+The previous CLI creates the schema and checkpoints revision 1. Both
+images must agree on the seed 42 replay. The candidate runs the normal
+image check with simulated HA and paired access, including a reviewed
+restore at revision 5 and pause at 6. Even when paused the supervisor
+must prevent a competing claim by the old worker. After shutdown the script pipes
+`pg_dump` into a separate empty database on the same disposable server.
+It rotates the test read credential and starts the previous worker on the
+restored state with the same media volume. Recording stays off.
+
+The [rollback check](tests/rollback_smoke.py) expects both readers to
+agree on the history, grouping, change cursor and current configuration.
+Both the CLI and setup API must refuse to restore the enabled checkpoint.
+The [agent](tests/visits_smoke.py) checks current grants again. A failure
+stops the rehearsal. The exit trap removes the test containers and volumes.
+The script never accepts a database address or an existing volume.
+
+For the separate 24-hour virtual reader test use the camera Python
+environment with the test extras and run
+`python services/camera/tests/day_replay.py`. This exercises the real
+buffers with generated packets and a simulated consumer. It opens no
+streams. Expect eight stalls per camera, stale packet rejection, at most
+one pending preview per camera and empty rings after stop.
+
 ### Operator configuration
 
 Keep all existing Compose profiles when adding `camera-shadow`. Explicit

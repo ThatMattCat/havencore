@@ -1,6 +1,8 @@
 """Check the agent projections against the disposable camera supervisor."""
 
 import asyncio
+import sys
+from dataclasses import replace
 from datetime import datetime, timezone
 from uuid import uuid4
 
@@ -33,6 +35,30 @@ async def main():
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app), base_url="https://agent"
     ) as client:
+        if sys.argv[1:] == ["recovered"]:
+            # Camera backups have no authority over current agent grants.
+            client.headers = {"Authorization": "Bearer fixture"}
+            query = {"camera": "demo_entry"}
+            visits = "/companion/pairing/visits"
+            setup = "/companion/pairing/camera-setup"
+            phone = replace(phone, config_cameras=[])
+            assert (await client.get(setup, params=query)).status_code == 403
+            health = (await client.get(visits + "/health", params=query)).json()
+            assert health["status"] == "paused" and "stream" not in health
+            (row,) = (await client.get(visits, params=query)).json()["items"]
+            path = visits + "/" + row["visit_id"]
+            result = await client.get(path, params=query)
+            assert (
+                result.status_code == 200
+                and "no-store" in result.headers["cache-control"]
+            )
+            assert "person" in result.json()["labels"] and "alarm" not in result.text
+            assert "moves" not in result.json() and "revision" not in result.json()
+            phone = replace(phone, visit_cameras=[])
+            assert (await client.get(path, params=query)).status_code == 403
+            print("Recovered history respected separate setup, visit and sound grants.")
+            return
+
         for path, headers in (
             ("/camera-visits", {"X-HavenCore-Dashboard": "camera-visits"}),
             ("/companion/pairing/visits", {"Authorization": "Bearer fixture"}),

@@ -1,6 +1,10 @@
 # HavenCore cameras
 
-**In progress.** The [camera package](../services/camera/README.md)
+**Coding queue complete.** The [isolated release rehearsal](services/camera/verification.md#isolated-release-rehearsal)
+verified migration and rollback on synthetic data. Live shadow comparison,
+hardware trials and rollout are separate decisions.
+
+The [camera package](../services/camera/README.md)
 supports offline replay, versioned fixture settings and concurrent
 [video ingest](../services/camera/README.md#concurrent-video-ingest)
 tested with generated streams. [Private event storage](../services/camera/README.md#private-event-evidence)
@@ -55,7 +59,7 @@ dependency, second camera server or VM passthrough in this design.
 
 | Start here | Purpose |
 |---|---|
-| [Implementation queue](havencore-project.md#camera-work) | Ordered steps, ownership and progress. Use `next` for one step. |
+| [Implementation queue](havencore-project.md#camera-work) | Completed steps, ownership and verification evidence |
 | [Service design](services/camera/design.md) | Components, contracts, extension points, configuration and upgrades |
 | [Verification and rollout](services/camera/verification.md) | Test scenes, hardware budget, Coral trial, quality measures and recovery |
 | [Current face service](services/face-recognition/README.md) and [camera routines](services/agent/autonomy/cameras.md) | Existing recognition path |

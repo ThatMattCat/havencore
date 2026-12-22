@@ -1,5 +1,6 @@
 """Run with services/face-recognition/test.sh against disposable PostgreSQL."""
 
+from contextlib import closing
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
@@ -9,14 +10,17 @@ import cv2
 import numpy as np
 import pytest
 from fastapi import HTTPException
+from qdrant_client import QdrantClient
 
 import config
+import gallery
+import matching
 import mqtt_bridge
 import pipeline
 from api import detections
 from db import db
+from face_qdrant import vector_store
 from models import DetectionOut
-
 
 pytestmark = pytest.mark.asyncio
 INIT_SQL = (Path(__file__).parent / "../../../postgres/init.sql").resolve()
@@ -141,6 +145,46 @@ async def test_upgrade_preserves_history_and_cleanup_scopes(pool, has_estimates,
     assert {r["id"] for r in await db.list_unknown_detection_paths(only_rejected=True)} == {
         r["id"] for r in before if r["review_state"] == "rejected"
     }
+
+
+async def test_restart_with_pre_deletion_index_and_gallery(pool, tmp_path, monkeypatch):
+    """The SQL deletion committed just before the file and vector workers stopped."""
+    monkeypatch.setattr(config, "SNAPSHOT_DIR", str(tmp_path))
+    await db.migrate()
+    person = (await db.create_person("Example", "guest", None))["id"]
+    image, point = uuid4(), uuid4()
+    path = tmp_path / "reference.jpg"
+    assert cv2.imwrite(str(path), np.zeros((8, 8, 3), dtype=np.uint8))
+    await db.insert_face_image(image, person, path.name, point, "agent_enroll", .9, True, None)
+    detection = await pool.fetchval("""
+        INSERT INTO face_detections (event_id, camera, person_id, snapshot_path, outcome, confidence)
+        VALUES (gen_random_uuid(), 'entry', $1, 'seen.jpg', 'identified', .9) RETURNING id
+    """, person)
+    face = SimpleNamespace(normed_embedding=np.full(vector_store.dim, 1 / np.sqrt(vector_store.dim)))
+    index = str(tmp_path / "index")
+    with closing(QdrantClient(path=index)) as client:
+        monkeypatch.setattr(vector_store, "client", client)
+        vector_store.ensure_collection()
+        vector_store.upsert_point(str(point), face.normed_embedding.tolist(), {
+            "person_id": str(person), "face_image_id": str(image),
+        })
+        assert await db.resolve_match(matching.match_views([face])) == (image,)
+    await db.delete_person(person)
+    await db.migrate()
+
+    # Reopen stale on-disk data with the current database. Cleanup runs in a thread.
+    with closing(QdrantClient(path=index, force_disable_check_same_thread=True)) as client:
+        monkeypatch.setattr(vector_store, "client", client)
+        stale = matching.match_views([face])
+        assert stale.person == person and path.exists()
+        assert await db.resolve_match(stale) is None
+        row = await db.get_detection(detection)
+        assert row["person_id"] is None and not row["review_eligible"]
+        assert await gallery.cleanup() == 1
+        assert await gallery.cleanup() == 0
+        assert not path.exists() and not vector_store.scroll_all_payload()
+        assert not await pool.fetchval("SELECT count(*) FROM face_cleanup")
+        assert not await db.get_person_name(person)
 
 
 async def test_fresh_schema_and_review_transitions(pool):

@@ -3,10 +3,17 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 image=${1:-havencore-camera:0.23.0}
+previous=${HAVEN_CAMERA_TEST_PREVIOUS_IMAGE:-}
+if [[ -n $previous ]]; then
+    : "${HAVEN_CAMERA_TEST_AGENT_IMAGE:?rollback needs the agent setup and visit checks}"
+    previous=$(docker image inspect --format '{{.Id}}' "$previous")
+    image=$(docker image inspect --format '{{.Id}}' "$image")
+    if [[ $previous == "$image" ]]; then echo "Expected two different images" >&2; exit 1; fi
+fi
 model=${HAVEN_CAMERA_TEST_MODEL:?set the absolute path to the pinned ONNX model}
 test -f "$model"
 work=$(mktemp -d)
-camera= broker= pg= mqtt_socket= db_socket=
+camera= broker= pg= mqtt_socket= db_socket= media=
 cleanup_shadow_test() {
     set +e
     if [[ -n $camera ]]; then docker stop "$camera" >/dev/null; fi
@@ -14,7 +21,8 @@ cleanup_shadow_test() {
     if [[ -n $pg ]]; then docker stop "$pg" >/dev/null; fi
     if [[ -n ${mqtt_socket:-} ]]; then docker volume rm "$mqtt_socket" >/dev/null; fi
     if [[ -n ${db_socket:-} ]]; then docker volume rm "$db_socket" >/dev/null; fi
-    rm -f "$work/config/"{settings.yaml,inventory.yaml,read,mirror,ha,edit,setup}
+    if [[ -n $media ]]; then docker volume rm "$media" >/dev/null; fi
+    rm -f "$work/config/"{settings.yaml,inventory.yaml,read,retired,mirror,ha,edit,setup}
     rm -f "$work/entry_mic.audio.mkv"
     rmdir "$work/config" "$work"
 }
@@ -70,16 +78,44 @@ for attempt in {1..30}; do
     if (( attempt == 30 )); then exit 1; fi
     sleep 1
 done
-camera=$(docker run "${isolated[@]}" --read-only --cap-drop ALL --security-opt no-new-privileges \
-    --tmpfs /tmp:mode=1777,size=64m -v /media \
-    -v "$work/config:/config:ro" -v "$model:/models/ssd_mobilenet_v1_12.onnx:ro" \
-    "${audio[@]}" \
-    -v "$mqtt_socket:/run/shadow-mqtt:ro" -v "$db_socket:/run/shadow-db:ro" "$image")
-for attempt in {1..10}; do
-    if docker exec "$camera" haven-camera-shadow health 2>/dev/null; then break; fi
-    if (( attempt == 10 )); then echo "shadow not ready" >&2; exit 1; fi
-    sleep 1
-done
+previous_python() {
+    docker run --pull never --rm -i --network none --read-only --entrypoint python \
+        -e 'HAVEN_CAMERA_SETTINGS_DSN=host=/run/shadow-db dbname=camera_shadow user=camera_shadow' \
+        -v "$work/config:/config:ro" -v "$db_socket:/run/shadow-db:ro" \
+        "$previous" "$@"
+}
+previous_settings() {
+    previous_python -m haven_camera.settings_cli "$@" </dev/null
+}
+if [[ -n $previous ]]; then
+    replay_fixture() {
+        docker run --pull never --rm --network none --read-only --entrypoint python \
+            -v "$PWD/fixtures/smoke.json:/smoke.json:ro" "$1" -m haven_camera.replay /smoke.json
+    }
+    baseline=$(replay_fixture "$previous")
+    candidate=$(replay_fixture "$image")
+    if [[ $baseline != "$candidate" ]]; then echo "Replay changed" >&2; exit 1; fi
+    previous_settings init
+    previous_settings import /config/settings.yaml --inventory /config/inventory.yaml \
+        --name baseline --expected-revision 0
+    previous_settings mark-good --expected-revision 1
+fi
+
+media=$(docker volume create)
+start_shadow() {
+    camera=$(docker run "${isolated[@]}" --read-only --cap-drop ALL --security-opt no-new-privileges \
+        --tmpfs /tmp:mode=1777,size=64m -v "$media:/media" \
+        -v "$work/config:/config:ro" -v "$model:/models/ssd_mobilenet_v1_12.onnx:ro" \
+        "${audio[@]}" \
+        -v "$mqtt_socket:/run/shadow-mqtt:ro" -v "$db_socket:/run/shadow-db:ro" "$1")
+    for attempt in {1..10}; do
+        if docker exec "$camera" haven-camera-shadow health 2>/dev/null; then return; fi
+        sleep 1
+    done
+    echo "shadow not ready" >&2
+    exit 1
+}
+start_shadow "$image"
 if [[ $draft == shadow-ha ]]; then
     # Share only the disposable camera's loopback. No other service tokens.
     docker run --pull never --rm -i --network "container:$camera" \
@@ -89,11 +125,61 @@ if [[ $draft == shadow-ha ]]; then
         -w /app "$HAVEN_CAMERA_TEST_AGENT_IMAGE" python -B - < tests/ha_smoke.py
 fi
 docker exec -i "$camera" python - < tests/shadow_smoke.py
-if [[ -n ${HAVEN_CAMERA_TEST_AGENT_IMAGE:-} ]]; then
+check_agent_visits() {
     docker run --pull never --rm -i --network "container:$camera" \
         -v "$PWD/../agent/selene_agent:/app/selene_agent:ro" \
         -v "$work/config/read:/run/camera-visits/read:ro" \
         -v "$work/config/setup:/run/camera-setup/setup:ro" \
         -v "$work/config/edit:/run/camera-visits/edit:ro" \
-        -w /app "$HAVEN_CAMERA_TEST_AGENT_IMAGE" python -B - < tests/visits_smoke.py
+        -w /app "$HAVEN_CAMERA_TEST_AGENT_IMAGE" python -B - "$@" < tests/visits_smoke.py
+}
+if [[ -n ${HAVEN_CAMERA_TEST_AGENT_IMAGE:-} ]]; then
+    check_agent_visits
+fi
+if [[ -n $previous ]]; then
+    before=$(docker exec -i "$camera" python - < tests/rollback_smoke.py)
+    # A paused worker still owns the supervisor lease. The previous release
+    # must fail at the lease, before starting readers or changing the schema.
+    previous_python - <<'PY'
+from haven_camera.service import CONFIG, DSN
+from haven_camera.settings import Inventory, Settings
+from haven_camera.settings_io import load
+from haven_camera.shadow import claim, connect
+
+with connect(DSN, readonly=True) as db:
+    try:
+        claim(db, load(Settings, CONFIG / "settings.yaml"),
+              load(Inventory, CONFIG / "inventory.yaml"), managed=True)
+    except RuntimeError as error:
+        if str(error) != "shadow supervisor already running":
+            raise
+    else:
+        raise SystemExit("Previous worker claimed a concurrent lease")
+PY
+    docker stop "$camera" >/dev/null
+    camera=
+    # Restore the newest committed state into an empty database. Retain the
+    # original until teardown. Never roll settings back by restoring old data.
+    docker exec -u postgres "$pg" createdb -T template0 recovered
+    docker exec -u postgres "$pg" pg_dump -Fc camera_shadow |
+        docker exec -iu postgres "$pg" pg_restore --exit-on-error -d recovered
+    docker exec -iu postgres "$pg" psql -v ON_ERROR_STOP=1 -d postgres <<'SQL'
+ALTER DATABASE camera_shadow RENAME TO original;
+ALTER DATABASE recovered RENAME TO camera_shadow;
+SQL
+    mv "$work/config/read" "$work/config/retired"
+    python3 -c 'import secrets; print(secrets.token_urlsafe(32))' > "$work/config/read"
+    chmod 444 "$work/config/read"
+    # The old checkpoint would undo a pause and remove a mask.
+    status=0
+    reason=$(previous_settings restore --inventory /config/inventory.yaml --expected-revision 6 2>&1) || status=$?
+    if [[ $status != 2 || $reason != *"restore requires explicit review"* ]]; then
+        echo "Expected unsafe restore to be refused" >&2
+        exit 1
+    fi
+    start_shadow "$previous"
+    after=$(docker exec -i "$camera" python - < tests/rollback_smoke.py)
+    if [[ $before != "$after" ]]; then echo "Rollback changed history or settings" >&2; exit 1; fi
+    check_agent_visits recovered
+    echo "Previous worker read restored history and kept the pause, masks and credential rotation."
 fi

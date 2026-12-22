@@ -14,7 +14,7 @@ household activity out of published test results.
 
 [Sizing](#first-sizing-calculation) · [CPU](#cpu-detection-baseline) · [Coral](#direct-usb-coral-trial) ·
 [Tracking](#tracker-comparison) · [Face selection](#track-face-selection) · [Shadow](#shadow-comparison) ·
-[Extension kit](#extension-kit) · [Test scenes](#required-scenarios) · [Scorecard](#scorecard) ·
+[Extension kit](#extension-kit) · [Release rehearsal](#isolated-release-rehearsal) · [Test scenes](#required-scenarios) · [Scorecard](#scorecard) ·
 [Vision comparison](#video-model-experiment) · [Rollout](#release-and-recovery)
 
 ## Single-server budget
@@ -1254,6 +1254,102 @@ policies with the pinned CPython 3.9 environment including ctypes.
 The 14 host runner tests, Ruff, Compose validation and mobile coverage
 also passed. No deployment, device changes, household media or real
 notifications.
+
+### Isolated release rehearsal
+
+CAM-12d, 2026-12-22. The [upgrade test](../../../services/camera/README.md#rehearse-an-upgrade-and-rollback)
+ran on Linux x86-64 with disposable PostgreSQL 15, Mosquitto and
+loopback-only containers. We reused a cached test image and overlaid
+the camera package, comparing all package files with Git for 0.22.0
+(`b24e11a`) and 0.23.0 (`a142e0c`). This tests source compatibility in
+the same runtime. A release build still needs its own image pin and check.
+No change to production defaults, schema, client contracts or permissions.
+
+1. **Baseline and coexistence.** Both versions returned the same seed 42
+   trace for six observations on three cameras. The previous CLI initialized
+   the schema and checkpointed revision 1. Rendering Compose with the
+   example environment and Kokoro left all 16 existing service definitions
+   unchanged when adding the three shadow services. The mirror override
+   changed only the face service. HA, setup, reads and grouping overrides
+   changed only the agent. The [legacy trigger test](../../../services/face-recognition/app/tests/test_camera_shadow.py)
+   counted one capture, learning call and publication per trigger through
+   mirror enablement, disconnect and switchback, all with test doubles.
+2. **Candidate.** The CPU worker processed 13 generated panorama frames,
+   six HA signal classes with a duplicate input, and four YAMNet windows.
+   One visit contained 11 observations including one alarm. One dwell
+   and one stop survived grouping edits. The private broker received
+   visit notices. There were no face decisions, retained clips or outbound
+   alerts. The basic run without HA or sound also passed.
+3. **Restore.** The dashboard added a mask and paused the camera. A
+   synthetic phone reviewed a change, restored revision 2 as revision 5
+   and paused again at 6. The previous worker could not claim the
+   supervisor lease during that pause. After shutdown a logical backup
+   of the latest database was restored into an empty database. The previous
+   worker accepted the restored state. The [comparison](../../../services/camera/tests/rollback_smoke.py)
+   matched all six revision entries, effective settings, both masks, the
+   closed visit, split and merge history and change feed. No current
+   notice or new change followed the last cursor. The old read credential
+   failed. The inactive burst endpoint rejected capture. Neither the
+   checkpoint nor the setup preview could undo the pause.
+4. **Deletion during recovery.** The [face tests](../../../services/face-recognition/app/tests/test_detection_storage.py)
+   exercised fresh SQL and two legacy layouts with repeated migration.
+   A second case interrupted deletion after SQL commit. On reopening a
+   stale local Qdrant index, the test vector still found a candidate.
+   SQL rejected it. The event remained anonymous and outside review.
+   Cleanup removed the JPEG and point, and a second sweep did no work.
+   This requires current SQL and its deletion records. Quarantine older
+   backups until later deletions and revocations can be reconciled.
+5. **Clients.** With simulated phone authentication, the restored
+   [agent projection](../../../services/camera/tests/visits_smoke.py)
+   denied setup, omitted sound and denied the visit after grant removal.
+   An offline OkHttp interceptor supplied the paired responses to the
+   compiled Android visit client. All ten authorized observation IDs
+   matched across rollback. The health decoder accepted running and
+   paused reports at their observation times. [Android tests](../../../../havencore-companion-app/docs/companion-roadmap.md#implementation-handoff)
+   separately exercised an older agent returning 404, changed grants
+   and recovery after a lost alert receipt.
+
+**Load and failure checks.** The [virtual day](../../../services/camera/tests/day_replay.py)
+ran three pairs of main and preview buffers at 10 packets per second.
+One input stalled for ten seconds each hour, rotating across cameras.
+Each reader received 863,200 packets and recovered eight times. Each
+preview rejected eight stale arrivals. With 5 fps selection and a 2 fps
+consumer, 258,951 previews per camera were replaced and nine flushed.
+All 20-second rings stayed at or below 20,000,000 bytes each and emptied
+on stop. Peak RSS was 92.3–92.5 MiB across three runs with hourly
+checkpoints. An earlier run reported 433 MiB without intermediate
+measurements. The cause is unknown. Monitor process memory separately
+during the soak. This test covers queue pressure, clock gaps and retention
+in RAM. It excludes decoder processes, continuous storage, inference and
+host contention.
+
+**Regression suites.** All 252 camera tests passed with the installed
+0.23.0 wheel, pinned CPU models, local test broker, disposable SQL,
+loopback RTSP and simulated Coral faults. The 245 face tests and 1,120
+agent tests passed in isolated containers with generated fixtures and
+fake recipients. The live memory integration test was excluded. These
+suites include rescan interruption, mask changes, shared file expiry,
+storage pressure, stale workers, lost broker acknowledgments, revoked
+access, duplicate triggers and suppressed late alerts.
+
+**Accessibility.** The production dashboard build passed all 46 Chromium
+tests with intercepted traffic. Checked keyboard navigation to a polygon
+vertex, visible focus and arrow adjustment at 200% text. The accessibility
+tree listed a person, knock and coverage gap in order. Reviewed Android
+35 Robolectric renders of history, revoked access and stalled health in
+light and dark layouts including 320 dp with 150% text. Simulated lock,
+rotation and background checks do not establish physical device behavior.
+
+**Remaining gates.** Keep the legacy producer authoritative. Before any
+pilot, inventory actual subscriptions and owner rules, verify current
+backup and deletion records, and rehearse the pinned artifacts. Obtain
+separate authorization for the [staged rollout](#release-and-recovery).
+Keep the [device checks](../../havencore-project.md#device-checks) open
+for USB loss and re-enumeration, day and IR accuracy, real audio timing,
+HA and kiosk limits, concurrent voice and GPU load, power loss, the
+72-hour soak, screen reader and TalkBack navigation, physical lock and
+playback, and delivery to approved recipients. No deployment, install,
+device access, household capture or real notification in this rehearsal.
 
 ### Required scenarios
 
