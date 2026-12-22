@@ -585,6 +585,39 @@ policy changes on a read-only connection.
 No deployment, real notifications, household capture or physical device
 checks. Native visit playback remains scheduled for CAM-08c.
 
+### Activity timeline
+
+CAM-08b, 2026-12-22. The [dashboard](../../../services/agent/frontend/README.md)
+uses the [visit contract](../../api-reference.md#dashboard-activity).
+
+- All 229 camera tests passed from the 0.18.0 wheel with temporary
+  PostgreSQL, MQTT, generated streams and the pinned SSD and YAMNet models.
+  Search precedes paging. Tests covered time bounds, hidden sounds,
+  crossing direction, zone and matching a person and outcome on the
+  same decision. An oversized merge rolled back both visit revisions.
+- All 867 agent tests passed with an isolated database and synthetic
+  settings, excluding live memory review. Two offline Qdrant version
+  warnings remained. Verified separate dashboard credentials, origin
+  checks, read-only phone access, stale edits and older service behavior.
+  The Compose check compared read and edit overrides with and without
+  HA and mirror integration. The companion check covered 144 routes.
+- The [isolated image test](../../../services/camera/tests/visits_smoke.py)
+  ran both projections, filtered by zone and split a synthetic doorbell
+  signal after closure. Repeating the request returned 409. Merging it
+  back restored all original observations and recorded two moves.
+- The production dashboard build and 30 Chromium tests passed. Checked
+  20 routes at 320, 390, 768, 1024 and 1366 px. The visit checks exercised
+  keyboard access, linked visits, image selection, muted playback, URL
+  release, background clearing, stale revisions and a lost reply. Untagged
+  lossless RGB initially looked green in Chromium. Explicit sRGB metadata
+  restored the expected test pixel. The offline demo also ran through
+  both edits and reflowed at up to 200% text size.
+
+No deployment, household capture, physical device, real notification or
+screen reader checks. Recording remains off in shadow mode. Android and
+other browsers still need playback checks with the generated RGB MP4.
+Rule and delivery history depend on later camera work.
+
 ### Required scenarios
 
 | Replay | Evidence to assert |

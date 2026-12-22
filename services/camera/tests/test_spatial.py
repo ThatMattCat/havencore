@@ -302,6 +302,13 @@ class SpatialVisitTests(PostgresCase):
         self.assertFalse(start["spatial"])
         self.assertEqual(confirm["timing"]["observed_ms"], 500)
         self.assertEqual([f["kind"] for f in confirm["spatial"]], ["crossing", "entry"])
+        direction = confirm["spatial"][0]["direction"]
+        self.assertTrue(
+            self.feed.activity(ENTRY, True, zone="path", direction=direction)["items"]
+        )
+        self.assertFalse(self.feed.activity(ENTRY, True, zone="elsewhere")["items"])
+        reverse = "_to_".join(reversed(direction.split("_to_")))
+        self.assertFalse(self.feed.activity(ENTRY, True, direction=reverse)["items"])
         self.assertNotIn("spatial", detail["notice"])
         self.assertNotIn("gate", str(detail["notice"]))
         self.writer.signal(

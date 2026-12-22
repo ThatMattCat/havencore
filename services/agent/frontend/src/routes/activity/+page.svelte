@@ -1,0 +1,343 @@
+<script>
+	import { onMount, tick } from 'svelte';
+	import { AudioLines, Cctv, ChevronDown, CircleAlert, RefreshCw, Settings2, UserRound } from '$lib/icons';
+	import { listPeople } from '$lib/api';
+	import { day, time, span, sounds, title, label, request } from './visits';
+	import Visit from './Visit.svelte';
+
+	const defaults = {label:'', since:'', until:'', zone:'', direction:'', person_id:'', outcome:''};
+	const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+	let filters = $state({...defaults});
+	let more = $state(false);
+	let camera = $state('');
+	let access = $state(null);
+	let people = $state([]);
+	let rows = $state([]);
+	let next = $state(null);
+	let selected = $state('');
+	let detail = $state(null);
+	let busy = $state('');
+	let error = $state('');
+	let note = $state('');
+	let heading;
+	let active;
+	let directory;
+	let query;
+	let paused = $state(false);
+	let invalidRange = $derived(filters.since && filters.until && filters.since >= filters.until);
+	let invalidZone = $derived(filters.zone && !/^[a-z][a-z0-9_]{0,47}$/.test(filters.zone));
+
+	function begin(action) {
+		active?.abort();
+		active = new AbortController();
+		busy = action;
+		error = note = '';
+		detail = null;
+		selected = '';
+		return active.signal;
+	}
+
+	function clear() {
+		active?.abort();
+		directory?.abort();
+		rows = people = [];
+		next = detail = access = query = null;
+		selected = camera = busy = error = note = '';
+		filters = {...defaults};
+	}
+
+	function pause() {
+		paused = true;
+		clear();
+	}
+
+	onMount(() => {
+		if (document.hidden) pause();
+		else refresh();
+		return clear;
+	});
+
+	async function focusHeading() {
+		await tick();
+		heading?.focus();
+	}
+
+	// A slow or unavailable face directory must not delay history, stop
+	// playback or leave an edit confirmation waiting for profile names.
+	async function names() {
+		directory?.abort();
+		directory = new AbortController();
+		const {signal} = directory;
+		const result = await listPeople(signal).catch(() => []);
+		if (!signal.aborted) people = result;
+	}
+
+	async function refresh(message = '') {
+		paused = false;
+		const signal = begin('refresh');
+		rows = [];
+		next = null;
+		try {
+			const catalog = await request('/access', signal);
+			if (signal.aborted) return;
+			access = catalog;
+			if (!catalog.visit_cameras.includes(camera)) camera = catalog.visit_cameras[0] || '';
+			people = [];
+			if (camera) {
+				names();
+				await load(false, signal);
+			}
+			if (!signal.aborted) note = message;
+		} catch {
+			if (signal.aborted) return;
+			clear();
+			error = 'Visit history is unavailable. Check the camera service and dashboard connection.';
+		}
+		if (!signal.aborted) busy = '';
+	}
+
+	// Keep the submitted query and opaque cursor together across page boundaries.
+	async function load(append, signal = begin(append ? 'more' : 'list')) {
+		if (!append) {
+			query = new URLSearchParams({camera, limit: '25'});
+			for (const [key, value] of Object.entries(filters)) {
+				if (value) query.set(key, ['since','until'].includes(key) ? new Date(value).toISOString() : value);
+			}
+			rows = [];
+			next = null;
+		}
+		const params = new URLSearchParams(query);
+		if (append) params.set('after', next);
+		try {
+			const page = await request('?' + params, signal);
+			if (signal.aborted) return;
+			const index = rows.length;
+			rows = [...rows, ...page.items];
+			next = page.next;
+			busy = '';
+			if (append && page.items.length) {
+				await tick();
+				document.getElementById('visit-' + rows[index]?.visit_id)?.focus();
+			}
+		} catch (e) {
+			if (signal.aborted) return;
+			clear();
+			error = e.status === 400 ? 'History changed. Refresh to start again.' : 'Could not load visits. Refresh to try again.';
+		}
+	}
+
+	async function open(row, link) {
+		const closing = selected === row.visit_id && !link;
+		const signal = begin(closing ? '' : 'detail');
+		if (closing) return;
+		selected = row.visit_id;
+		try {
+			const path = '/' + row.visit_id + '?camera=' + encodeURIComponent(row.camera);
+			const visit = await request(path, signal);
+			if (signal.aborted) return;
+			const {observations, moves, evidence, links, ...summary} = visit;
+			if (link) {
+				// Recheck the original route, even if the local revision hasn't changed.
+				const fresh = await request(link.from, signal);
+				if (signal.aborted) return;
+				if (![fresh,visit].every(v => v.links.some(l => l.route_id === link.route_id &&
+					l.departure.observation_id === link.departure.observation_id &&
+					l.arrival.observation_id === link.arrival.observation_id &&
+					l.departure.visit_id === link.departure.visit_id && l.arrival.visit_id === link.arrival.visit_id))) throw new Error();
+				camera = row.camera;
+				filters = {...defaults};
+				rows = [summary];
+				next = null;
+			} else {
+				rows = rows.map(item => item.visit_id === selected ? summary : item);
+			}
+			detail = visit;
+			busy = '';
+			await tick();
+			document.getElementById('visit-' + selected)?.focus();
+		} catch {
+			if (signal.aborted) return;
+			clear();
+			error = 'Visit or route unavailable. Refresh for current activity.';
+			focusHeading();
+		}
+	}
+
+	async function save(change) {
+		const source = detail;
+		const signal = begin('save');
+		rows = [];
+		next = null;
+		try {
+			await request('/' + source.visit_id + '/move', signal, {
+				schema_version: 1, camera: source.camera, expected: source.revision, ...change
+			});
+			if (signal.aborted) return;
+			camera = source.camera;
+			filters = {...defaults};
+			await refresh(change.action === 'split' ? 'Visit split. History refreshed.' : 'Visits merged. History refreshed.');
+		} catch (e) {
+			if (signal.aborted) return;
+			clear();
+			error = e.status === 409 ? 'A visit changed. Refresh and review both visits before editing again.'
+				: e.status === 422 ? 'These visits cannot be grouped. Check the recording session and time span.'
+				: e.status === 403 ? 'Editing is unavailable. Refresh to check access.'
+				: 'Save could not be confirmed. Refresh and check history before making another change.';
+		}
+		focusHeading();
+	}
+</script>
+
+<svelte:document onvisibilitychange={() => { if (document.hidden) pause(); }} />
+<svelte:window onpagehide={pause} />
+
+<div class="activity">
+	<header>
+		<div>
+			<h1 tabindex="-1" bind:this={heading}>Activity</h1>
+			<p>Camera visits · Local time ({zone})</p>
+		</div>
+		<button class="control" disabled={!!busy || invalidRange || invalidZone} onclick={() => refresh()}>
+			<RefreshCw size={16}/> {paused ? 'Resume history' : 'Refresh'}
+		</button>
+	</header>
+	{#if paused}
+		<p role="status">History cleared while this page was hidden.</p>
+	{:else if access?.visit_cameras.length}
+		<form onsubmit={e => { e.preventDefault(); if (!busy && !invalidRange && !invalidZone) load(false); }}>
+			<fieldset disabled={!!busy}>
+				<div class="toolbar">
+					<label>Camera
+						<select bind:value={camera}>
+							{#each access.visit_cameras as id}<option value={id}>{id}</option>{/each}
+						</select>
+					</label>
+					<label>Activity type
+						<select bind:value={filters.label}>
+							<option value="">All activity</option>
+							{#each ['person','vehicle','animal','package','motion','contact','doorbell','coverage'] as kind}
+								<option value={kind}>{label(kind)}</option>
+							{/each}
+							<optgroup label="Sounds">{#each sounds as sound}<option value={sound}>{label(sound)}</option>{/each}</optgroup>
+						</select>
+					</label>
+					<button class="control" type="button" aria-expanded={more} onclick={() => more = !more}>
+						<Settings2 size={17}/> Filters {Object.values(filters).filter(Boolean).length || ''}
+					</button>
+					<button class="control apply" disabled={invalidRange || invalidZone}>Apply</button>
+				</div>
+				{#if more}
+					<div class="advanced">
+						<label>Starts from<input type="datetime-local" bind:value={filters.since}/></label>
+						<label>Starts before<input type="datetime-local" bind:value={filters.until}/></label>
+						<label>Zone ID<input placeholder="Any zone" pattern={'[a-z][a-z0-9_]{0,47}'} bind:value={filters.zone}/></label>
+						<label>Crossing direction
+							<select bind:value={filters.direction}>
+								<option value="">Either direction</option>
+								<option value="negative_to_positive">Negative to positive</option>
+								<option value="positive_to_negative">Positive to negative</option>
+							</select>
+						</label>
+						<label>Person
+							<select bind:value={filters.person_id}>
+								<option value="">Anyone</option>
+								{#each people as person}<option value={person.id}>{person.name}</option>{/each}
+							</select>
+						</label>
+						<label>Face outcome
+							<select bind:value={filters.outcome}>
+								<option value="">All outcomes</option>
+								{#each ['identified','no_face','uncertain','unmatched'] as outcome}
+									<option value={outcome}>{label(outcome)}</option>
+								{/each}
+							</select>
+						</label>
+					</div>
+					<button class="control" type="button" onclick={() => {filters = {...defaults}; load(false);}}>Clear filters</button>
+				{/if}
+				{#if invalidRange}<p role="alert">Choose an end time after the start.</p>{/if}
+				{#if invalidZone}<p role="alert">Use a zone ID of up to 48 lowercase letters, digits or underscores, starting with a letter.</p>{/if}
+			</fieldset>
+		</form>
+	{:else if access}
+		<p>No cameras have visit history yet.</p>
+	{/if}
+
+	{#if error}<p class="problem" role="alert">{error}</p>{/if}
+	<p role="status">{busy ? (busy === 'save' ? 'Saving change…' : 'Loading activity…') : note}</p>
+	{#if rows.length}
+		<div class="summary"><strong>{rows[0].camera}</strong> · {rows.length} {rows.length === 1 ? 'visit' : 'visits'} shown</div>
+		{#each rows as row, index (row.visit_id)}
+			{@const expanded = selected === row.visit_id}
+			{@const Icon = row.labels.includes('person') ? UserRound : row.labels.some(v => sounds.includes(v)) ? AudioLines : Cctv}
+			{#if !index || day(row.started_at) !== day(rows[index-1].started_at)}
+				<h2>{day(row.started_at)}</h2>
+			{/if}
+			<article class:expanded>
+				<button id={'visit-' + row.visit_id} class="row" aria-expanded={expanded} onclick={() => open(row)}>
+					<span class="icon"><Icon size={20}/></span>
+					<span class="when"><time datetime={row.started_at}>{time(row.started_at)}</time> <small>{span(row)}</small></span>
+					<span class="subject">{title(row)}
+						{#if row.labels.includes('coverage')}<small class="gap"><CircleAlert size={14}/> Coverage gap</small>{/if}
+					</span>
+					<span class="state" class:live={row.state !== 'closed'}>{label(row.state)}</span>
+					<ChevronDown size={18}/>
+				</button>
+				{#if expanded && detail}
+					<Visit visit={detail} {rows} {people} canEdit={access.edit_cameras?.includes(detail.camera)} {save}
+						follow={(peer, link) => open(peer, {...link, from:'/' + detail.visit_id + '?camera=' + detail.camera})}/>
+				{/if}
+			</article>
+		{/each}
+		{#if next}<button class="control older" disabled={!!busy} onclick={() => load(true)}>Load older visits</button>{/if}
+	{:else if access?.visit_cameras.length && !busy}
+		<p role="status">No visits match these filters.</p>
+	{/if}
+</div>
+
+<style>
+	.activity { overflow-wrap:anywhere; }
+	header, .toolbar, .control, .icon, .row, .gap { display:flex; align-items:center; gap: .65rem; }
+	header, .toolbar { flex-wrap:wrap; }
+	header { justify-content:space-between; margin-bottom:var(--gap); }
+	h1 { font-size:clamp(1.75rem, 3vw, 2.25rem); }
+	p, small, .summary { color:var(--secondary); line-height:1.5; font-size:.91rem; }
+	p:not(:empty) { margin:.45rem 0; }
+	.problem, [role=alert] { color:var(--danger); }
+	.summary { margin-top:1.5rem; }
+	.summary strong { color:var(--accent); }
+	fieldset, article { min-width:0; border:1px solid var(--edge); background:var(--panel); border-radius:var(--radius); }
+	fieldset { padding:clamp(.8rem,2vw,1.25rem); }
+	.toolbar { align-items:flex-end; }
+	.advanced { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,15rem),1fr)); gap:.9rem; margin:1rem 0; }
+	.activity :global(label) { display:grid; min-width:0; gap:.4rem; font-size:.85rem; font-weight:560; color:var(--secondary); }
+	.toolbar label { flex:1 1 13rem; }
+	.activity :global(select), input, .activity :global(.control) { border:1px solid var(--strong-edge); background:var(--surface); min-height:44px; padding:.6rem .9rem; border-radius:10px; color:var(--heading); font-weight:540; font-size:.94rem; }
+	.activity :global(select), input { width:100%; min-width:0; }
+	.activity :global(.control) { display:inline-flex; align-items:center; justify-content:center; gap:.5rem; }
+	.activity :global(.control:enabled:hover), .row:hover { background:var(--hover); }
+	.activity :global(.control.apply) { color:white; background:var(--primary); }
+	.activity :global(.control.apply:enabled:hover) { background:#5943c1; }
+	.activity :global(button:disabled) { opacity:.6; }
+	h2 { font-weight:620; font-size:.95rem; margin:1.4rem 0 .7rem; color:var(--secondary); }
+	article { margin-bottom:.6rem; }
+	.expanded { border-color:var(--violet); }
+	.row { text-align:left; padding:1rem 1.2rem; width:100%; border-radius:inherit; gap:1.1rem; font-weight:620; }
+	.row[aria-expanded=true] { background:var(--selected); border-radius:var(--radius) var(--radius) 0 0; }
+	.expanded .row > :global(svg) { transform:rotate(180deg); }
+	.icon { width:2.7rem; aspect-ratio:1; border-radius:50%; justify-content:center; color:var(--accent); background:var(--selected); }
+	.when { font-variant-numeric:tabular-nums; flex-basis:8rem; }
+	.subject { flex:1; }
+	small { display:block; font-size:.83rem; font-weight:480; }
+	.gap { color:var(--amber); gap:.3rem; margin-top:.2rem; }
+	.state { color:var(--secondary); font-size:.82rem; font-weight:540; }
+	.live { color:var(--mint); }
+	.older { margin:1rem auto; }
+	@media(max-width:680px) {
+		.row { display:grid; grid-template-columns: minmax(0,1fr) auto auto; padding:.9rem; gap:.55rem; }
+		.icon { display:none; }
+		.when { font-size:.9rem; }
+		.subject { grid-row:2; grid-column:1/-1; }
+		.toolbar button { flex:auto; }
+	}
+</style>

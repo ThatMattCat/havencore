@@ -9,6 +9,8 @@
 - Pick a recent conversation to review that save in History. On phones, tap **Conversations** to return to the list. **Resume** continues the live session or its latest save, which can be newer than the entry you opened.
 - Expand **Turn details** to inspect reply timings. After a disconnect, **Retry now** reconnects without resending the question. Check History before repeating a request that might have triggered an action.
 - Open a device type from Home overview, then search by name, entity ID or state. **Active only** uses the same states as the Home Assistant summary. Use **Refresh** for a new snapshot.
+- Open **Activity** for camera visits. Choose a camera and activity type. **Filters** adds local start times, zone, crossing direction, person and face outcome. Select **Apply** to restart the list. Expand a visit for the ordered sequence, coverage gaps, possible routes, stills and silent clips. Opening another view or hiding the page releases the current media.
+- With [grouping enabled](../../camera/README.md#dashboard-visit-edits), expand **Split or merge** in a closed visit. Split one track or signal, or choose another closed visit from the same camera to receive the entire group. Check the summary and revisions before confirming. Refresh after a conflict or lost reply to see what was saved. Edits leave face labels unchanged.
 - Open **People → Activity** to see camera events and how many on this page need review. **Needs review** lists eligible faces independently of the Activity filters. **Rescan faces** previews matches across all cameras. Cancel and resume the latest job or choose **Apply matches** to confirm matches that still agree without adding references. [Cleanup](../../../docs/services/face-recognition/README.md#managing-the-review-queue) can delete events outside the review list.
 - Choose **Review face** to check the selected crop before saving a label. In **Activity**, review a named match to correct it or remove its name. Only **Add reference photo** uses the face for future recognition. **Undo last review** shows the previous name and status. [Review details](../../../docs/services/face-recognition/README.md#versioned-detection-review) explain what happens to existing references.
 - Choose **7d** or **14d** on the activity chart. Hover, tap or focus a point to read the count for that day. The greeting follows your browser clock. The chart uses the server's calendar day.
@@ -26,7 +28,7 @@ npm run build
 npm test
 ```
 
-Rebuild before testing changes. Playwright loads the compiled files from `build/`, intercepts HTTP and WebSocket traffic and supplies [synthetic fixtures](tests/fixtures.js). The tests cover all 19 routes at widths of 320, 390, 768, 1024 and 1366 pixels. The suite needs no running agent, model or household devices.
+Rebuild before testing changes. Playwright loads the compiled files from `build/`, intercepts HTTP and WebSocket traffic and supplies [synthetic fixtures](tests/fixtures.js). The tests cover all 20 routes at widths of 320, 390, 768, 1024 and 1366 pixels. The suite needs no running agent, model or household devices.
 
 For development against a disposable agent, `npm run dev` proxies API and WebSocket requests to `localhost:6002`. Actions in that mode reach the configured services. See the [development guide](../../../docs/development.md#live-development-with-volume-mounts) for the separate deployment process.
 

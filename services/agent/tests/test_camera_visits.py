@@ -36,6 +36,7 @@ async def source(monkeypatch, tmp_path, client):
     token = tmp_path / "read"
     token.write_text("x" * 48)
     monkeypatch.setattr(camera_visits, "_TOKEN", token)
+    monkeypatch.setattr(camera_visits, "_EDIT", tmp_path / "edit")
     ids = SimpleNamespace(
         visit=key(),
         person=key(),
@@ -49,6 +50,8 @@ async def source(monkeypatch, tmp_path, client):
         peer=key(),
         match=key(),
         calls=[],
+        edits=[],
+        edit_fail=None,
         hook=None,
         fail=None,
     )
@@ -110,6 +113,7 @@ async def source(monkeypatch, tmp_path, client):
         "camera": "entry",
         "visit_id": s.visit,
         "revision": 3,
+        "moves": [{"member_id": s.member, "from_id": s.peer, "to_id": s.visit, "moved_at": TIME}],
         "state": "closed",
         "end_reason": "quiet",
         "observations": [person, sound],
@@ -158,13 +162,17 @@ async def source(monkeypatch, tmp_path, client):
         if s.fail:
             return s.fail()
         if request.path == "/cameras":
-            return web.json_response({"schema_version": 1, "cameras": ["entry", "drive"]})
+            return web.json_response(
+                {"schema_version": 1, "cameras": ["entry", "drive"], "edit_cameras": ["entry"]}
+            )
         if request.path == "/activity":
             assert request.query["camera"] == "entry"
+            s.query = dict(request.query)
             return web.json_response(
                 {
                     "schema_version": 1,
                     "sound": request.query["sound"] == "true",
+                    "filtered": "zone" in request.query,
                     "items": [s.summary],
                     "next": None,
                 }
@@ -178,8 +186,20 @@ async def source(monkeypatch, tmp_path, client):
             return web.Response(body=b"png", content_type="image/png")
         raise web.HTTPNotFound()
 
+    async def move(request):
+        assert request.headers.getall("Authorization") == ["Bearer " + "e" * 48]
+        assert "x-havencore-dashboard" not in request.headers
+        body = await request.json()
+        s.edits.append(body)
+        if s.edit_fail:
+            return s.edit_fail()
+        return web.json_response(
+            {"schema_version": 1, "visit_id": body.get("target", s.peer), "secret": True}
+        )
+
     app = web.Application()
     app.router.add_get("/{path:.*}", handle)
+    app.router.add_post("/visits/" + s.visit + "/move", move)
     runner = web.AppRunner(app)
     await runner.setup()
     try:
@@ -202,7 +222,9 @@ async def test_grants_old_roles_and_kiosk_isolation(client, pool, source):
     uid, auth = await pair(client)
     kiosk, screen = await display(client)
     state = await load(client)
-    assert all(not {"visit_read", "sound_read", "clip_read"}.intersection(r["grants"]) for r in state["roles"])
+    assert all(
+        not {"visit_read", "sound_read", "clip_read"}.intersection(r["grants"]) for r in state["roles"]
+    )
     path = "/devices/" + str(uid)
     old = access(state, uid, "Owner", cameras=["camera.entry"])
     for name in ("visit_cameras", "clip_cameras", "sound_cameras"):
@@ -220,14 +242,25 @@ async def test_grants_old_roles_and_kiosk_isolation(client, pool, source):
             client, state, "/roles", "POST", 422, role={"name": "Visits", "display": False, "grants": grants}
         )
     await write(
-        client, state, "/roles", "POST", 422, role={"name": "Visits", "display": True, "grants": ["visit_read"]}
+        client,
+        state,
+        "/roles",
+        "POST",
+        422,
+        role={"name": "Visits", "display": True, "grants": ["visit_read"]},
     )
     grants = ["visit_read", "clip_read", "sound_read"]
     state = await write(
         client, state, "/roles", "POST", 201, role={"name": "Visits", "display": False, "grants": grants}
     )
     new = access(
-        state, uid, "Visits", cameras=[], visit_cameras=["entry"], clip_cameras=["entry"], sound_cameras=["entry"]
+        state,
+        uid,
+        "Visits",
+        cameras=[],
+        visit_cameras=["entry"],
+        clip_cameras=["entry"],
+        sound_cameras=["entry"],
     )
     for invalid in (
         {"visit_cameras": ["camera.entry"]},
@@ -247,7 +280,9 @@ async def test_grants_old_roles_and_kiosk_isolation(client, pool, source):
     }
     key_path = "/roles/" + role(state, "Visits")["id"]
     for values in ([], grants):
-        state = await write(client, state, key_path, role={"name": "Visits", "display": False, "grants": values})
+        state = await write(
+            client, state, key_path, role={"name": "Visits", "display": False, "grants": values}
+        )
         await get(client, PHONE, auth, 403)
         assert not access(state, uid)["clip_cameras"] and not access(state, uid)["sound_cameras"]
     assert await run(Namespace(command="visits", pairing_id=uid, cameras=["entry"], clips=[], sounds=[])) == 0
@@ -283,6 +318,53 @@ async def test_dashboard_is_separate_and_transport_fails_closed(client, source):
     await get(client, PHONE, auth, 502)
     camera_visits._TOKEN.unlink()
     await get(client, PHONE, auth, 503)
+
+
+async def test_dashboard_filters_and_edits_never_reach_the_phone_router(client, source):
+    s = source
+    uid, auth = await pair(client)
+    await registry.set_visits(uid, ["entry"], ["entry"], ["entry"])
+    query = {"camera": "entry", "zone": "gate", "direction": DIRECTION, "person_id": s.person, "since": TIME}
+    await get(client, PHONE, auth, 422, **query)
+    await get(client, WEB, DASH, **query)
+    assert {k: s.query[k] for k in query} == query
+    await get(client, WEB, DASH, 502, camera="entry", label="person")  # old service ignores filters
+    assert "moves" not in (await get(client, s.path, auth)).json()
+    assert (await get(client, WEB + "/" + s.visit, DASH)).json()["moves"][0]["from_id"] == s.peer
+    common = {"schema_version": 1, "camera": "entry", "expected": 3}
+    split = dict(common, action="split", member_id=s.member)
+    merge = dict(common, action="merge", target=s.peer, target_revision=5)
+    url = WEB + "/" + s.visit + "/move"
+
+    async def post(body, status, headers=DASH):
+        reply = await client.post(url, headers=headers, json=body)
+        assert reply.status_code == status, reply.text
+        assert "no-store" in reply.headers["cache-control"]
+        assert "secret" not in reply.text
+        return reply.json()
+
+    assert (await get(client, WEB + "/access", DASH)).json()["edit_cameras"] == []
+    await post(split, 403)
+    camera_visits._EDIT.write_text("e" * 48)
+    assert (await get(client, WEB + "/access", DASH)).json()["edit_cameras"] == ["entry"]
+    assert "edit_cameras" not in (await get(client, PHONE + "/access", auth)).json()
+    assert (await client.post(s.path + "/move", headers=auth, json=split)).status_code == 404
+    for headers in (
+        DASH | auth,
+        {"X-HavenCore-Dashboard": "camera-visits"},
+        DASH | {"Origin": "https://other"},
+    ):
+        await post(split, 403, headers)
+    await post(split | {"camera": "drive"}, 403)
+    await post(split | {"expected": True}, 422)
+    await post(merge | {"member_id": s.member}, 422)
+    assert not s.edits
+    assert (await post(split, 200))["visit_id"] == s.peer
+    await post(merge, 200)
+    for status in (409, 422):
+        s.edit_fail = lambda status=status: web.json_response({"detail": "secret"}, status=status)
+        await post(merge, status)
+    assert s.edits == [split, merge, merge, merge]
 
 
 async def test_redact_links_sound_and_derivatives_before_disclosure(client, source):

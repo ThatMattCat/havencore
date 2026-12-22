@@ -773,7 +773,8 @@ psycopg connection with `autocommit=True` to each worker or request.
    samples are rejected.
 6. To separate a member of a closed visit call
    `move(member_id, source=visit_id, expected=revision)`. To regroup it,
-   also supply `target` and `target_revision`. Both sides must belong to
+   also supply `target` and `target_revision`. Pass `None` for the member
+   with an explicit target to merge the entire source. Both sides must belong to
    the same camera run, epoch and settings revision. Each edit revises
    both visits and records the move. The member keeps its observations
    and decisions. An emptied source remains available by ID for history.
@@ -877,7 +878,7 @@ and the PostgreSQL and Mosquitto images from Compose cached locally, run
 
 ```sh
 docker compose --profile kokoro --profile camera-shadow config --quiet
-docker build -t havencore-camera:0.17.0 services/camera
+docker build -t havencore-camera:0.18.0 services/camera
 HAVEN_CAMERA_TEST_MODEL=/absolute/path/to/ssd_mobilenet_v1_12.onnx services/camera/test-shadow.sh
 ```
 
@@ -966,7 +967,35 @@ after transfer, including on range requests.
 
 With `HAVEN_CAMERA_TEST_AGENT_IMAGE` set, the isolated image check also
 exercises [both agent projections](tests/visits_smoke.py) against the
-throwaway supervisor. The temporary reader receives only the test read token.
+throwaway supervisor. The temporary agent receives test read and edit
+tokens, filters by zone, splits a signal after closure, rejects a stale
+revision and restores the original grouping.
+
+### Dashboard visit edits
+
+Camera 0.18.0 supports [dashboard filters and edits](../../docs/api-reference.md#dashboard-activity).
+Filtering only needs the read integration. Grouping changes start off.
+**Anyone who can reach the trusted dashboard can edit when enabled.**
+For an authorized setup, provision a separate random URL-safe token
+(43–128 characters, at least 32 random bytes) in the shadow configuration
+file `edit`. Restrict it to the service users. The supervisor reads it
+at startup. Never reuse read, mirror or HA credentials. Add the
+[edit override](../../compose.camera-visit-edits.yaml) after the read
+override to mount it read-only at `/run/camera-visits/edit` on the agent.
+Validate the configuration without starting any services.
+
+```sh
+docker compose -f compose.yaml -f compose.camera-visits.yaml -f compose.camera-visit-edits.yaml --profile kokoro --profile camera-shadow config --quiet
+```
+
+The dashboard can edit only cameras with an active writer. Each operation
+uses its own database connection with the supervisor's current writer
+and settings checks. The default merged limit is 512 observations over
+at most five minutes. Edits record history without sending fresh notices.
+To disable editing, remove the edit override and credential and recreate
+the agent and supervisor. A read-only replica cannot mount this operation.
+Recording remains off in shadow mode. New silent clips carry explicit
+sRGB metadata for browser playback. Old recordings are unchanged.
 
 ### Passive legacy comparison and rollback
 
@@ -1237,6 +1266,7 @@ vehicle and delayed motion at 500 ms. Compare `observed_at` with
 | Package | Adapter interface | Scenario and report | Settings | Models and live contracts |
 |---|---|---|---|---|
 | 0.17.0 | Scoped history and evidence reads | Replay unchanged | No change | Private ID catalog, activity pages, clip references and evidence bytes |
+| 0.18.0 | Dashboard visit search and optional grouping edits | Replay unchanged | No change | Filtered pages, edit capability and separate write credential. Silent RGB clip color metadata |
 | 0.16.0 | Directed links between camera-local sightings | Replay unchanged | YAML v1 adds optional routes | Private crossing uncertainty and visit links, unchanged notices |
 | 0.15.0 | Spatial rules on ordered tracker updates | Replay unchanged | YAML v1 adds optional spatial analysis and projection | Private sighting facts, unchanged notices |
 | 0.14.0 | Sound grouping and local sighting context | Replay unchanged | YAML v1 adds optional audio area and zone | Private group IDs, window timing and sighting references, unchanged notices |

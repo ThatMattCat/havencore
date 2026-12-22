@@ -20,6 +20,7 @@ from selene_agent.utils.origins import is_same_host_origin
 
 _ROOT = "http://camera-shadow:6070/v1"
 _TOKEN = Path("/run/camera-visits/read")
+_EDIT = Path("/run/camera-visits/edit")
 _HEADERS = {"Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff"}
 
 
@@ -42,35 +43,43 @@ class PrivateRoute(APIRoute):
         return private
 
 
-def _read_token():
-    with _TOKEN.open() as source:
+def _read_token(path):
+    with path.open() as source:
         data = source.read(130)
     if len(data) == 130 or not re.fullmatch(r"[A-Za-z0-9_-]{43,128}", data.strip()):
         deny(503)
     return data.strip()
 
 
-async def _get(path, params, *, media_type="application/json"):
+async def _request(path, params, *, media_type="application/json", edit=None):
     """Only fixed private destinations, service credentials and bounded responses."""
     try:
-        token = await asyncio.to_thread(_read_token)
+        token = await asyncio.to_thread(_read_token, _EDIT if edit else _TOKEN)
         maximum = (4 if media_type == "application/json" else 64) << 20
         async with (
             aiohttp.ClientSession(
                 timeout=aiohttp.ClientTimeout(total=12, connect=2), auto_decompress=False
             ) as client,
-            client.get(
+            client.request(
+                "POST" if edit else "GET",
                 _ROOT + path,
                 params=params,
+                json=edit,
                 headers={"Authorization": "Bearer " + token},
                 allow_redirects=False,
             ) as reply,
         ):
+            if edit and reply.status in (409, 422):
+                deny(reply.status)
             if reply.status == 400:
                 deny(400)
             if reply.status == 404:
                 deny()
-            if reply.status != 200 or reply.content_type != media_type or reply.headers.get("Content-Encoding"):
+            if (
+                reply.status != 200
+                or reply.content_type != media_type
+                or reply.headers.get("Content-Encoding")
+            ):
                 deny(502)
             size = reply.content_length
             if size is None or not 0 < size <= maximum:
@@ -80,8 +89,8 @@ async def _get(path, params, *, media_type="application/json"):
         deny(503)
 
 
-async def _read(model, path, **params):
-    data = await _get(path, params)
+async def _read(model, path, *, edit=None, **params):
+    data = await _request(path, params, edit=edit)
     try:
         return model.model_validate_json(data, strict=True)
     except ValueError:
@@ -118,7 +127,10 @@ async def _dashboard(request: Request):
         or "authorization" in headers
         or headers.getlist("sec-fetch-site") not in ([], ["same-origin"])
         or len(headers.getlist("origin")) > 1
-        or ("origin" in headers and not is_same_host_origin(headers["origin"], headers.get("host")))
+        or (
+            ("origin" in headers or request.method != "GET")
+            and not is_same_host_origin(headers.get("origin"), headers.get("host"))
+        )
     ):
         deny(403)
     catalog = await _read(wire.Catalog, "/cameras")
@@ -126,9 +138,16 @@ async def _dashboard(request: Request):
     async def trusted():
         pass
 
+    editable = []
+    if catalog.edit_cameras and await asyncio.to_thread(_EDIT.is_file):
+        editable = sorted(set(catalog.cameras).intersection(catalog.edit_cameras))
     return Reader(
         wire.Access(
-            visit_cameras=catalog.cameras, clip_cameras=catalog.cameras, sound_cameras=catalog.cameras, people=True
+            visit_cameras=catalog.cameras,
+            clip_cameras=catalog.cameras,
+            sound_cameras=catalog.cameras,
+            people=True,
+            edit_cameras=editable,
         ),
         trusted,
         dashboard=True,
@@ -167,7 +186,10 @@ def _links(visit, access, observations):
                 continue
         elif not support.observation_id or (
             local == b
-            and (support.observation_id not in observations or observations[support.observation_id].kind != "ha")
+            and (
+                support.observation_id not in observations
+                or observations[support.observation_id].kind != "ha"
+            )
         ):
             continue
         yield wire.Link(
@@ -249,6 +271,7 @@ def _project(visit, reader):
         end_reason=visit.end_reason if reader.dashboard else None,
         evidence=list(_evidence(visit, access, observations)),
         links=list(_links(visit, access, observations)),
+        moves=visit.moves if reader.dashboard else None,
     )
 
 
@@ -277,16 +300,16 @@ def _media(data, media_type, ranges):
     return Response(status_code=416, headers=headers)
 
 
-def routes(prefix, authorize):
+def routes(prefix, authorize, filters=wire.Filters):
     router = APIRouter(prefix=prefix, route_class=PrivateRoute)
     Current = Annotated[Reader, Depends(authorize)]
 
-    @router.get("/access")
+    @router.get("/access", response_model_exclude_none=True)
     async def access(reader: Current) -> wire.Access:
         return reader.access
 
     @router.get("")
-    async def visits(filters: Annotated[wire.Filters, Query()], reader: Current) -> wire.Page:
+    async def visits(filters: Annotated[filters, Query()], reader: Current) -> wire.Page:
         reader.require(filters.camera)
         sound = filters.camera in reader.access.sound_cameras
         page = await _read(
@@ -295,7 +318,8 @@ def routes(prefix, authorize):
             sound=str(sound).lower(),
             **filters.model_dump(mode="json", exclude_none=True),
         )
-        if page.sound != sound or len(page.items) > filters.limit:
+        filtered = isinstance(filters, wire.Timeline) and filters.filtered()
+        if page.sound != sound or page.filtered != filtered or len(page.items) > filters.limit:
             deny(502)
         for row in page.items:
             if row.camera != filters.camera or (not sound and wire.SOUNDS.intersection(row.labels)):
@@ -333,7 +357,7 @@ def routes(prefix, authorize):
             deny()
         await reader.check()
         media_type = "video/mp4" if item.kind == "clip" else "image/png"
-        data = await _get(
+        data = await _request(
             f"/visits/{visit_id}/evidence/{evidence_id}",
             {"camera": target.camera, "revision": revision},
             media_type=media_type,
@@ -350,4 +374,17 @@ def routes(prefix, authorize):
     return router
 
 
-dashboard = routes("/camera-visits", _dashboard)
+dashboard = routes("/camera-visits", _dashboard, wire.Timeline)
+
+
+@dashboard.post("/{visit_id}/move")
+async def move(
+    visit_id: UUID, body: wire.Split | wire.Merge, reader: Annotated[Reader, Depends(_dashboard)]
+) -> wire.Destination:
+    reader.require(body.camera)
+    if body.camera not in (reader.access.edit_cameras or []):
+        deny(403)
+    result = await _read(wire.Destination, f"/visits/{visit_id}/move", edit=body.model_dump(mode="json"))
+    if result.visit_id == visit_id or isinstance(body, wire.Merge) and result.visit_id != body.target:
+        deny(502)
+    return result

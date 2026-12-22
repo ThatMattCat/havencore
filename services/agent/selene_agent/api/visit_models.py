@@ -9,6 +9,8 @@ from selene_agent.utils.device_registry import VISIT_CAMERA
 
 Camera = Annotated[str, Field(pattern=VISIT_CAMERA)]
 Direction = Literal["negative_to_positive", "positive_to_negative"]
+Outcome = Literal["identified", "no_face", "uncertain", "unmatched"]
+Revision = Annotated[int, Field(strict=True, ge=1, le=2**63 - 1)]
 Label = Literal[
     "person",
     "vehicle",
@@ -43,12 +45,57 @@ class Filters(Target):
     limit: int = Field(50, ge=1, le=100)
 
 
+class Timeline(Filters):
+    since: AwareDatetime | None = None
+    until: AwareDatetime | None = None
+    label: Label | None = None
+    zone: Camera | None = None
+    direction: Direction | None = None
+    person_id: UUID | None = None
+    outcome: Outcome | None = None
+
+    def filtered(self):
+        return any(
+            getattr(self, field) is not None
+            for field in Timeline.model_fields.keys() - Filters.model_fields.keys()
+        )
+
+
+class Edit(Target):
+    schema_version: Literal[1]
+    expected: Revision
+
+
+class Split(Edit):
+    action: Literal["split"]
+    member_id: UUID
+
+
+class Merge(Edit):
+    action: Literal["merge"]
+    target: UUID
+    target_revision: Revision
+
+
+class Destination(Record):
+    schema_version: Literal[1]
+    visit_id: UUID
+
+
+class Move(Record):
+    member_id: UUID
+    from_id: UUID
+    to_id: UUID
+    moved_at: AwareDatetime
+
+
 class Access(Record):
     schema_version: Literal[1] = 1
     visit_cameras: list[Camera]
     clip_cameras: list[Camera]
     sound_cameras: list[Camera]
     people: bool
+    edit_cameras: list[Camera] | None = None
 
 
 class Summary(Record):
@@ -81,7 +128,7 @@ class Fact(Record):
 
 
 class Face(Record):
-    outcome: Literal["identified", "no_face", "uncertain", "unmatched"]
+    outcome: Outcome
     person_id: UUID | None = None
     reason: str | None = Field(None, pattern="^[a-z_]{1,64}$")
     similarity: float | None = None
@@ -135,16 +182,19 @@ class Detail(Summary):
     observations: list[Observation]
     evidence: list[Evidence]
     links: list[Link]
+    moves: list[Move] | None = None
 
 
 # Only parse inputs used by the projection. Unrecognized fields stay private.
 class Catalog(Record):
     schema_version: Literal[1]
     cameras: list[Camera]
+    edit_cameras: list[Camera] = Field(default_factory=list)
 
 
 class Activity(Page):
     sound: StrictBool
+    filtered: StrictBool = False
 
 
 class SourceObservation(ObservationFields):
@@ -190,3 +240,4 @@ class Visit(Record):
     face_evidence: list[Crop]
     clips: list[Clip]
     links: list[Suggestion]
+    moves: list[Move] = Field(default_factory=list)

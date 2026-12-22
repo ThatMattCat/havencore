@@ -38,6 +38,8 @@ const agenda = ['Morning briefing', 'Water the garden', 'Office lights', 'Air qu
 	};
 });
 export const fixtures = {
+	'/camera-visits/access': {schema_version:1, visit_cameras:['entry'], edit_cameras:[]},
+	'/camera-visits': {schema_version:1, items:[], next:null},
 	'/autonomy/reminders': {tasks: []}, '/tts/players': {players: []},
 	'/status': {
 		agent: { name: 'Selene', healthy: true }, llm: { healthy: true, models: { data: [{ id: 'local-assistant' }] } },

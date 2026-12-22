@@ -134,6 +134,8 @@ class EvidenceTests(PostgresCase):
         self.assertNotIn("media", redacted_template(self.draft)["cameras"][0])
 
     def test_both_masks_before_crop_thumbnail_and_lossless_silent_clip(self):
+        import av
+
         self.activate()
         track = uuid4()
         crop = (0, 0, 319, 155)
@@ -143,7 +145,19 @@ class EvidenceTests(PostgresCase):
         )
         (still,) = decode(self.read(saved.id))
         (thumb,) = decode(self.read(saved.thumbnail))
-        video = decode(self.read(clip.id))
+        encoded = self.read(clip.id)
+        with av.open(io.BytesIO(encoded)) as source:
+            codec = source.streams.video[0].codec_context
+            self.assertEqual(
+                (
+                    codec.color_primaries,
+                    codec.color_trc,
+                    codec.colorspace,
+                    codec.color_range,
+                ),
+                (1, 13, 0, 2),
+            )
+        video = decode(encoded)
         self.assertEqual([round(f.time * 1000) for f in video], [0, 100])
         self.assertEqual((still.width, still.height), (319, 155))
         self.assertEqual(thumb.width, 256)

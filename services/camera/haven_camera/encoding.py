@@ -82,6 +82,12 @@ def clip(first: Picture, rest: Iterable[Picture], mask: Mask) -> tuple[bytes, in
         video = output.add_stream("libx264rgb")
         video.width, video.height = first.width, first.height
         video.pix_fmt = "rgb24"
+        # Tag the lossless RGB as sRGB. Without the primaries and transfer
+        # metadata Chromium can interpret the three planes as YUV.
+        video.codec_context.color_primaries = 1  # BT.709
+        video.codec_context.color_trc = 13  # IEC 61966-2-1
+        video.codec_context.colorspace = 0  # identity matrix
+        video.codec_context.color_range = 2  # full
         video.time_base = video.codec_context.time_base = TIME_BASE
         video.codec_context.thread_count = 1
         # Lossless RGB keeps exclusion edges black without chroma subsampling.

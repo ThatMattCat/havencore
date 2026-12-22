@@ -111,9 +111,9 @@ class VisitStore:
         self.run_id = None
 
     @contextmanager
-    def _write(self, *, startup=False, peer_visit=None):
+    def _write(self, *, startup=False, peer_visit=None, db=None):
         # Camera-local serialization. A settings publication fences all writers.
-        with transaction(self.db) as cur:
+        with transaction(self.db if db is None else db) as cur:
             state = cur.execute(
                 "SELECT active FROM camera_settings_state WHERE singleton FOR SHARE"
             ).fetchone()
@@ -480,15 +480,20 @@ class VisitStore:
 
     def move(
         self,
-        member_id: UUID,
+        member_id: UUID | None,
         *,
         source: UUID,
         expected: int,
         target: UUID | None = None,
         target_revision: int | None = None,
+        db: Connection | None = None,
     ) -> UUID:
-        """Split into a new visit, or regroup into an existing closed visit."""
-        with self._write() as cur:
+        """Move one member, or merge the entire source into an existing visit.
+
+        An HTTP editor supplies a dedicated connection. Share the supervisor's
+        writer fence and policy, never its capture transaction.
+        """
+        with self._write(db=db) as cur:
 
             def closed(key, revision):
                 row = cur.execute(
@@ -500,11 +505,12 @@ class VisitStore:
                 return row
 
             old = closed(source, expected)
-            member = cur.execute(
-                "SELECT * FROM camera_visit_members WHERE id=%s AND visit_id=%s",
-                (member_id, source),
-            ).fetchone()
-            if not member or target == source:
+            members = cur.execute(
+                """SELECT id,track_id FROM camera_visit_members WHERE visit_id=%s
+                   AND (%s::uuid IS NULL OR id=%s) ORDER BY id""",
+                (source, member_id, member_id),
+            ).fetchall()
+            if not members or target == source or (not target and not member_id):
                 raise ValueError("invalid visit member")
             if target is None:
                 new = self._new(cur, old["epoch"], old["started_at"], reason="split")
@@ -517,21 +523,27 @@ class VisitStore:
                 if any(
                     old[k] != new[k] for k in ("run_id", "epoch", "config_revision")
                 ) or (
-                    member["track_id"]
-                    and cur.execute(
-                        "SELECT 1 FROM camera_visit_members WHERE visit_id=%s AND track_id=%s",
-                        (target, member["track_id"]),
+                    new["end_reason"] == "merged"
+                    or cur.execute(
+                        "SELECT 1 FROM camera_visit_members WHERE visit_id=%s AND track_id=ANY(%s::uuid[])",
+                        (target, [m["track_id"] for m in members]),
                     ).fetchone()
                 ):
                     raise ValueError("incompatible visits")
             cur.execute(
-                "UPDATE camera_visit_members SET visit_id=%s WHERE id=%s",
-                (new["id"], member_id),
-            )
-            cur.execute(
-                """INSERT INTO camera_visit_moves (member_id,from_id,to_id,moved_at)
-                   VALUES (%s,%s,%s,%s)""",
-                (member_id, source, new["id"], self.clock()),
+                """WITH moved AS (
+                       UPDATE camera_visit_members SET visit_id=%s
+                       WHERE id=ANY(%s::uuid[]) RETURNING id
+                   )
+                   INSERT INTO camera_visit_moves (member_id,from_id,to_id,moved_at)
+                   SELECT id,%s,%s,%s FROM moved""",
+                (
+                    new["id"],
+                    [m["id"] for m in members],
+                    source,
+                    new["id"],
+                    self.clock(),
+                ),
             )
             for visit in (old, new):
                 times = cur.execute(
@@ -552,7 +564,5 @@ class VisitStore:
                     raise ValueError("invalid group size or interval")
                 else:
                     visit.update(started_at=times["first"], last_at=times["last"])
-                    if visit["end_reason"] == "merged":
-                        visit["end_reason"] = "split"
                 self._emit(cur, visit, "merged" if target else "split")
             return new["id"]

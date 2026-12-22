@@ -12,6 +12,7 @@ from importlib.util import find_spec
 from pathlib import Path
 from queue import Queue
 from threading import Barrier, Event
+from types import SimpleNamespace
 from unittest.mock import Mock
 from uuid import uuid4
 
@@ -180,6 +181,114 @@ class LifecycleTests(VisitCase):
         with self.assertRaises(ValueError):
             self.feed.activity(DRIVE, False, page["next"])
         self.assertIn(ENTRY, self.feed.cameras()["cameras"])
+        self.assertEqual(self.feed.activity(ENTRY, False, label="knock")["items"], [])
+        page = self.feed.activity(ENTRY, True, label="motion", limit=1)
+        self.assertEqual(page["items"][0]["visit_id"], first)
+        self.assertIsNone(page["next"])
+        page = self.feed.activity(
+            ENTRY,
+            True,
+            since=START + timedelta(seconds=20),
+            until=self.now(),
+            label="knock",
+        )
+        self.assertEqual(page["items"][0]["labels"], ["knock", "person"])
+        self.assertEqual(self.feed.activity(ENTRY, True, until=START)["items"], [])
+        with self.assertRaises(ValueError):
+            self.feed.activity(ENTRY, True, since=START, until=START)
+
+    @unittest.skipUnless(
+        find_spec("fastapi") and find_spec("httpx") and EXTRAS, "requires shadow extras"
+    )
+    def test_dashboard_edits_require_distinct_authority_and_current_closed_pair(self):
+        import httpx
+
+        from haven_camera.service import application
+
+        shadow = SimpleNamespace(
+            dsn=self.dsn,
+            root=None,
+            stopping=Event(),
+            cameras={ENTRY: SimpleNamespace(store=self.writer)},
+        )
+        read, mirror, ha, edit = (c * 48 for c in "rmhe")
+        for token in (read, mirror, ha, ""):
+            with self.assertRaises(ValueError):
+                application(shadow, read, mirror, ha, edit_token=token)
+        visit = self.signal("a")
+        self.signal("b", "person")
+        self.signal("c", "contact")
+        key = str(self.feed.detail(visit)["observations"][0]["member_id"])
+        common = {"camera": ENTRY, "schema_version": 1}
+        split = dict(common, action="split", expected=3, member_id=key)
+        path = f"/v1/visits/{visit}/move"
+
+        async def verify():
+            def client(token):
+                app = application(shadow, read, mirror, ha, edit_token=token)
+                return httpx.AsyncClient(
+                    transport=httpx.ASGITransport(app=app), base_url="http://test"
+                )
+
+            async with client(None) as off, client(edit) as api:
+                self.assertEqual((await off.post(path, json=split)).status_code, 404)
+                for token in (read, mirror, ha, "wrong"):
+                    api.headers["Authorization"] = "Bearer " + token
+                    self.assertEqual(
+                        (await api.post(path, json=split)).status_code, 401
+                    )
+                api.headers["Authorization"] = "Bearer " + read
+                self.assertEqual(
+                    (await api.get("/v1/cameras")).json()["edit_cameras"], [ENTRY]
+                )
+                page = await api.get(
+                    "/v1/activity",
+                    params={
+                        "camera": ENTRY,
+                        "sound": True,
+                        "label": "person",
+                        "since": START.isoformat(),
+                    },
+                )
+                self.assertTrue(page.json()["filtered"])
+                api.headers["Authorization"] = "Bearer " + edit
+                self.assertEqual((await api.get("/v1/cameras")).status_code, 401)
+
+                async def post(data, status):
+                    response = await api.post(path, json=data)
+                    self.assertEqual(response.status_code, status, response.text)
+                    self.assertEqual(response.headers["cache-control"], "no-store")
+                    return response.json()
+
+                await post(split, 409)  # active
+                self.at(10000)
+                self.writer.tick()
+                await post(split, 409)  # stale
+                split["expected"] = 4
+                await post(split | {"target": str(visit)}, 422)
+                result = await post(split, 200)
+                await post(split, 409)  # lost reply
+                merge = dict(
+                    common,
+                    action="merge",
+                    expected=5,
+                    target=result["visit_id"],
+                    target_revision=1,
+                )
+                await post(merge | {"target_revision": 2}, 409)
+                await post(merge | {"target": str(visit)}, 422)
+                self.assertEqual(len(self.feed.detail(visit)["members"]), 2)
+                await post(merge, 200)
+                await post(merge, 409)
+                (row,) = self.feed.activity(ENTRY, True)["items"]
+                data = self.feed.detail(row["visit_id"])
+                self.assertEqual(str(row["visit_id"]), result["visit_id"])
+                self.assertEqual(len(data["observations"]), 3)
+                self.assertEqual(len(data["moves"]), 3)
+                self.assertEqual(data["revision"], 2)
+                self.assertFalse(self.feed.publish_one(Mock()))
+
+        asyncio.run(verify())
 
     def test_observation_limit_links_a_fresh_segment(self):
         from haven_camera.visits import MAX_OBSERVATIONS
@@ -194,6 +303,18 @@ class LifecycleTests(VisitCase):
         closed = self.feed.detail(first)
         self.assertEqual(closed["end_reason"], "limit")
         self.assertEqual(len(closed["observations"]), MAX_OBSERVATIONS)
+        self.at(10000)
+        self.writer.tick()
+        with self.assertRaisesRegex(ValueError, "invalid group size"):
+            self.writer.move(
+                None,
+                source=second,
+                expected=2,
+                target=first,
+                target_revision=closed["revision"],
+            )
+        self.assertEqual(self.feed.detail(first), closed)
+        self.assertEqual(len(self.feed.detail(second)["members"]), 1)
 
     def test_long_visit_continues_but_reset_does_not(self):
         self.writer = self.start(policy=VisitPolicy(quiet_s=4, maximum_s=5))
@@ -507,6 +628,16 @@ class TrackVisitTests(VisitCase):
         self.assertFalse(self.save(known))
         self.assertTrue(self.save(miss))
         data = self.feed.detail(visit)
+        self.assertTrue(
+            self.feed.activity(
+                ENTRY, True, person_id=known.result.person_id, outcome="identified"
+            )["items"]
+        )
+        self.assertFalse(
+            self.feed.activity(
+                ENTRY, True, person_id=known.result.person_id, outcome="unmatched"
+            )["items"]
+        )
         self.assertEqual(data["revision"], 3)
         members = {r["member_id"]: r["track_id"] for r in data["members"]}
         self.assertEqual(set(members.values()), {known.key[0], miss.key[0]})

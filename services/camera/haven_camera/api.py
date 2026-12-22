@@ -1,17 +1,37 @@
 """Private control plane. Capture is owned separately from API workers."""
 
 from collections.abc import Callable
+from typing import Annotated, Literal
 from uuid import UUID
 
 from fastapi import Depends, FastAPI, HTTPException, Query, Response
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
 
 from . import visit_media
 from .media_volume import MissingMedia
+from .scenario import HAClass, ObjectClass, SoundClass
 from .settings import Id
 from .visit_feed import VisitFeed
 
 
-def create_app(*, authorized_feed: Callable | None = None, media_root=None) -> FastAPI:
+class ActivityQuery(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    camera: Id
+    sound: bool
+    after: UUID | None = None
+    limit: int = Field(50, ge=1, le=100)
+    since: AwareDatetime | None = None
+    until: AwareDatetime | None = None
+    label: ObjectClass | HAClass | SoundClass | Literal["coverage"] | None = None
+    zone: Id | None = None
+    direction: Literal["negative_to_positive", "positive_to_negative"] | None = None
+    person_id: UUID | None = None
+    outcome: Literal["identified", "no_face", "uncertain", "unmatched"] | None = None
+
+
+def create_app(
+    *, authorized_feed: Callable | None = None, media_root=None, editable=None
+) -> FastAPI:
     """Mount reads only with a request-scoped service authentication dependency."""
     app = FastAPI(
         title="HavenCore Camera",
@@ -43,20 +63,16 @@ def create_app(*, authorized_feed: Callable | None = None, media_root=None) -> F
 
     @app.get("/v1/cameras")
     def cameras(feed: VisitFeed = dependency):
-        return feed.cameras()
+        return {**feed.cameras(), "edit_cameras": editable() if editable else []}
 
     @app.get("/v1/activity")
     def activity(
-        camera: Id,
-        sound: bool,
-        after: UUID | None = None,
-        limit: int = Query(50, ge=1, le=100),
-        feed: VisitFeed = dependency,
+        query: Annotated[ActivityQuery, Query()], feed: VisitFeed = dependency
     ):
         try:
-            return feed.activity(camera, sound, after, limit)
+            return feed.activity(**query.model_dump())
         except ValueError:
-            raise HTTPException(400, "invalid cursor") from None
+            raise HTTPException(400, "invalid activity filters") from None
 
     @app.get("/v1/visits")
     def visits(

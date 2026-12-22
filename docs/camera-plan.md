@@ -24,6 +24,9 @@ can now supply shadow observations alongside video or on their own.
 [Cross-camera links](../services/camera/README.md#cross-camera-links)
 can suggest a route between independently supported observations while
 keeping visits and identity decisions local to each camera.
+The dashboard [Activity timeline](api-reference.md#dashboard-activity)
+supports search, evidence playback and optional grouping edits. Paired
+history reads have separate per-camera grants. Phone UI remains planned.
 Live trials remain separate.
 The plan is to
 run the local service on the same server as the rest of the stack, with

@@ -633,8 +633,8 @@ project [authorized activity](#authorized-camera-visits).
 | `/v1/health` | Supervisor only. Status, revision, observed and expiry times, active backend and reason, pool counters, storage and broker state, per-camera producer, timestamps, counts and comparison totals. |
 | `/v1/visits?camera={id}` | Visit IDs, revisions, state, source time range and end reason for one camera, newest creation first. Merged empty entries are omitted. |
 | `/v1/visits/{visit_id}` | Current revision and settings revision, previous segment, members, ordered observations with spatial facts, sound context, direct links, decisions with timing and crop, available face evidence IDs, latest 100 moves and nullable current notice. Unknown IDs return 404. |
-| `/v1/cameras` | Configured and historical camera service IDs in `cameras`. No source bindings. |
-| `/v1/activity?camera={id}&sound={bool}` | Visit page with distinct labels. Echoes the requested `sound` flag. Filters sound before computing intervals and pagination. Omits empty and gap-only entries. |
+| `/v1/cameras` | Configured and historical camera service IDs in `cameras`. Version 0.18.0 adds `edit_cameras` for active writers with editing enabled. No source bindings. |
+| `/v1/activity?camera={id}&sound={bool}` | Visit page with distinct labels. Echoes the requested `sound` flag. Filters sound before computing intervals and pagination. Omits empty and gap-only entries. Version 0.18.0 also accepts the [dashboard filters](#dashboard-activity) and sets `filtered` when any are applied. |
 | `/v1/visits/{visit_id}/evidence/{evidence_id}?camera={id}&revision={n}` | Full PNG or silent MP4 for a single exact visit owner. Returns 404 on stale revision or unavailable media. |
 | `/v1/changes` | [Revision notices](services/camera/design.md#transport-and-recovery) in commit order across cameras, including history-only changes. |
 
@@ -645,6 +645,11 @@ last processed change's `event_id` to continue polling. Validate any MQTT
 hint against the detail response's current `notice` before use. A null
 notice or mismatch rules it out. Private history can include identity
 and sound metadata. Never forward this projection directly to clients.
+
+Only the supervisor with a [distinct edit credential](../services/camera/README.md#dashboard-visit-edits)
+mounts `POST /v1/visits/{visit_id}/move`. Use the [dashboard edit body](#dashboard-activity)
+and receipt below. The agent replaces dashboard headers with the private
+edit bearer. Read, mirror and HA bearers cannot move members.
 
 Health responses expire after five seconds. Treat an expired or unreachable
 supervisor as unavailable. A degraded supervisor can still serve reads.
@@ -783,7 +788,7 @@ share a 512-file limit. See [ownership checks](../services/camera/README.md#agen
 
 ### Authorized camera visits
 
-CAM-08a adds read-only agent routes with the same version 1 data types and
+CAM-08a adds agent reads with the same version 1 data types and
 separate entry points. Both use `Cache-Control: private, no-store`. Keep the
 dashboard on a trusted network. Anyone with dashboard access can read all
 visits and available evidence when this integration is enabled.
@@ -829,6 +834,40 @@ in-flight grant change returns 403. Missing, hidden or stale records
 return 404. A stale cursor returns 400, malformed parameters 422 and
 service failures 502 or 503. Always clear stale content. Never fall back
 to the dashboard after a paired denial.
+
+### Dashboard Activity
+
+CAM-08b adds these capabilities only to `/api/camera-visits`. The phone
+contract stays read-only. Use the same dashboard header and origin checks
+as for reads. Writes also require a matching `Origin` and a separate
+server credential. The dashboard has no login.
+
+- `GET /access` adds `edit_cameras`. Missing or empty means read-only.
+- `GET ?camera={id}` also accepts `since` (inclusive) and `until` (exclusive)
+  on the first visible observation. Send offset timestamps. Optional
+  `label` includes objects, sensor labels, sounds and `coverage`. Use an
+  exact `zone` ID and crossing `direction` from the spatial facts. Each
+  condition must occur in the visit. If both `person_id` and `outcome`
+  are set they must match the same face decision. Results retain all
+  visible observations. Apply filters before paging and reset the cursor
+  when changing them. An older service ignoring filters causes a 502.
+- `GET /{visit_id}?camera={id}` adds up to 100 recent membership changes in
+  `moves`, each with `member_id`, `from_id`, `to_id` and `moved_at`.
+- `POST /{visit_id}/move` takes JSON with `schema_version: 1`, `camera`,
+  `expected` (current source revision) and one of the following actions.
+
+| Action | Other fields | Effect |
+|---|---|---|
+| `split` | `member_id` | Move one whole track or signal into a new closed visit. Both visits must retain activity. |
+| `merge` | `target` (visit UUID), `target_revision` | Move all members, including gap markers, into the target. Omit the empty source from history lists. |
+
+Success returns 200 with `{schema_version: 1, visit_id}` naming the destination.
+Both revisions and the move history change atomically. The visits must be
+closed and compatible in camera, capture run, epoch and configuration.
+Return 403 for denied edits, 409 for changed, active or unavailable visits
+and 422 for invalid input, duplicate tracks or incompatible groups.
+After an edit, conflict or lost reply, discard any open media and reload
+history. Never resubmit a write automatically.
 
 ### Cameras (zone mapping)
 

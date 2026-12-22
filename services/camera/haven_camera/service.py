@@ -7,24 +7,47 @@ import signal
 import sys
 import urllib.request
 from pathlib import Path
+from typing import Annotated, Literal
 from uuid import UUID
 
 import psycopg
 from fastapi import HTTPException, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
+from pydantic import BaseModel, ConfigDict, Field
 
 from .api import create_app
 from .ha import Report
 from .legacy import MAX_RGB
-from .settings import Inventory, Settings
+from .settings import Id, Inventory, Settings
 from .settings_io import load
+from .settings_store import RevisionConflict
 from .shadow import Shadow, connect
 from .visit_feed import VisitFeed
 
 CONFIG = Path("/config")
 DSN = "host=/run/shadow-db dbname=camera_shadow user=camera_shadow"
 SOCKET = "/run/shadow-mqtt/broker.sock"
+
+Revision = Annotated[int, Field(strict=True, ge=1, le=2**63 - 1)]
+
+
+class Edit(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    schema_version: Literal[1]
+    camera: Id
+    expected: Revision
+
+
+class Split(Edit):
+    action: Literal["split"]
+    member_id: UUID
+
+
+class Merge(Edit):
+    action: Literal["merge"]
+    target: UUID
+    target_revision: Revision
 
 
 def credential(value):
@@ -50,7 +73,7 @@ async def sample_bytes(request, size):
     return bytes(data)
 
 
-def reads(dsn, token, *, media_root=None):
+def reads(dsn, token, *, media_root=None, editable=None):
     expected = credential(token)
 
     def authorized_feed(request: Request):
@@ -58,7 +81,9 @@ def reads(dsn, token, *, media_root=None):
         with connect(dsn, readonly=True) as db:
             yield VisitFeed(db)
 
-    app = create_app(authorized_feed=authorized_feed, media_root=media_root)
+    app = create_app(
+        authorized_feed=authorized_feed, media_root=media_root, editable=editable
+    )
 
     @app.exception_handler(psycopg.Error)
     async def unavailable(request, error):
@@ -71,12 +96,46 @@ def reads(dsn, token, *, media_root=None):
     return app
 
 
-def application(shadow: Shadow, read_token, mirror_token, ha_token=None):
+def application(
+    shadow: Shadow, read_token, mirror_token, ha_token=None, *, edit_token=None
+):
     read, mirror = credential(read_token), credential(mirror_token)
     ha = credential(ha_token) if ha_token is not None else None
-    if read == mirror or ha in (read, mirror):
+    edit = credential(edit_token) if edit_token is not None else None
+    tokens = [t for t in (read, mirror, ha, edit) if t]
+    if len(tokens) != len(set(tokens)):
         raise ValueError("separate credentials required")
-    app = reads(shadow.dsn, read_token, media_root=shadow.root)
+
+    def editable():
+        return sorted(shadow.cameras) if edit and not shadow.stopping.is_set() else []
+
+    app = reads(shadow.dsn, read_token, media_root=shadow.root, editable=editable)
+
+    if edit:
+
+        @app.post("/v1/visits/{visit_id}/move")
+        def move(request: Request, visit_id: UUID, body: Split | Merge):
+            authorize(request, edit)
+            if body.camera not in editable():
+                raise HTTPException(409, "inactive camera")
+            writer = shadow.cameras[body.camera].store
+            try:
+                with connect(shadow.dsn) as db:
+                    destination = writer.move(
+                        body.member_id if isinstance(body, Split) else None,
+                        source=visit_id,
+                        expected=body.expected,
+                        target=body.target if isinstance(body, Merge) else None,
+                        target_revision=body.target_revision
+                        if isinstance(body, Merge)
+                        else None,
+                        db=db,
+                    )
+            except RevisionConflict:
+                raise HTTPException(409, "stale visit") from None
+            except ValueError:
+                raise HTTPException(422, "incompatible visits") from None
+            return {"schema_version": 1, "visit_id": destination}
 
     @app.get("/v1/health")
     async def health(request: Request, response: Response):
@@ -158,6 +217,9 @@ async def serve():
         (CONFIG / "mirror").read_text().strip(),
         (CONFIG / "ha").read_text().strip()
         if any(c.enabled and c.ha_inputs for c in shadow.settings.cameras)
+        else None,
+        edit_token=(CONFIG / "edit").read_text().strip()
+        if (CONFIG / "edit").is_file()
         else None,
     )
     server = uvicorn.Server(

@@ -1,0 +1,10 @@
+# Optional dashboard split and merge. Layer over compose.camera-visits.yaml.
+services:
+  agent:
+    volumes:
+      - type: bind
+        source: ./volumes/camera-shadow/config/edit
+        target: /run/camera-visits/edit
+        read_only: true
+        bind:
+          create_host_path: false

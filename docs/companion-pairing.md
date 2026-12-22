@@ -576,6 +576,12 @@ accessible to dashboard users. The phone grants below apply only to the
 [paired visit routes](api-reference.md#authorized-camera-visits). Native
 playback and history are scheduled for CAM-08c.
 
+For the dashboard, use **Activity** to filter and expand camera visits.
+[Split and merge](../services/camera/README.md#dashboard-visit-edits)
+require a separate opt-in. This lets anyone with dashboard access change
+visit grouping. Phone and display permissions cannot enable these edits.
+**People → Activity** still shows individual face service events.
+
 In **Permissions**, select the exact personal phone. Use individual
 permissions or edit its role under **Camera activity**, then set the
 targets on the phone. All three start off, including for Owner. Use

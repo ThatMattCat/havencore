@@ -55,8 +55,52 @@ async def main():
             )
             if "Authorization" in headers:
                 assert "alarm" not in result.text and "revision" not in detail
+                assert "edit_cameras" not in access and "moves" not in detail
             else:
                 assert detail["revision"] > 0
+                assert access["edit_cameras"] == ["demo_entry"]
+                params = query | {"zone": "path", "label": "person"}
+                assert (await client.get(path, params=params)).json()["items"]
+                params["zone"] = "elsewhere"
+                assert not (await client.get(path, params=params)).json()["items"]
+        # Only the synthetic dashboard can change the grouping, after closure.
+        path = "/camera-visits/" + item["visit_id"]
+        client.headers = {
+            "X-HavenCore-Dashboard": "camera-visits",
+            "Origin": "https://agent",
+        }
+        for _ in range(30):
+            detail = (await client.get(path, params=query)).json()
+            if detail["state"] == "closed":
+                break
+            await asyncio.sleep(0.5)
+        assert detail["state"] == "closed"
+        signal = next(o for o in detail["observations"] if o["label"] == "doorbell")
+        edit = dict(
+            query,
+            schema_version=1,
+            expected=detail["revision"],
+            action="split",
+            member_id=signal["member_id"],
+        )
+        result = await client.post(path + "/move", json=edit)
+        assert result.status_code == 200
+        assert (await client.post(path + "/move", json=edit)).status_code == 409
+        merge = dict(
+            query,
+            schema_version=1,
+            expected=1,
+            action="merge",
+            target=detail["visit_id"],
+            target_revision=detail["revision"] + 1,
+        )
+        move = "/camera-visits/" + result.json()["visit_id"] + "/move"
+        assert (await client.post(move, json=merge)).status_code == 200
+        restored = (await client.get(path, params=query)).json()
+        assert (
+            restored["observations"] == detail["observations"]
+            and len(restored["moves"]) == 2
+        )
     print("Dashboard and paired visit projections verified.")
 
 

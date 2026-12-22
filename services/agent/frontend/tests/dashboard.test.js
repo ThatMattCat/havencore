@@ -2,6 +2,7 @@ import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { chromium } from 'playwright';
 import { fixtures } from './fixtures.js';
+import { entry, other, peer, summary } from './visits.js';
 
 let browser;
 before(async () => { browser = await chromium.launch(); });
@@ -60,7 +61,7 @@ async function dashboard(t, width = 1366) {
 test('all pages fit narrow, tablet and desktop layouts with synthetic data', async t => {
 	const {page} = await dashboard(t);
 	const paths = ['/', '/chat', '/history', '/devices', '/metrics', '/autonomy', '/memory', '/system',
-		'/permissions', '/people', '/people/sample', '/people/unknowns', '/people/detections', '/cameras',
+		'/permissions', '/people', '/people/sample', '/people/unknowns', '/people/detections', '/cameras', '/activity',
 		'/playgrounds', ...['tts','stt','vision','comfy'].map(key => '/playgrounds/' + key)];
 	const overflow = [];
 	for (const path of paths) {
@@ -684,4 +685,170 @@ test('visit targets use service IDs and removing history clears dependent select
 	await camera.fill('demo_entry');
 	await camera.press('Enter');
 	assert.equal(await page.locator('#clip_read input:checked, #sound_read input:checked').count(), 0);
+});
+
+async function activity(t, width = 1366) {
+	const {page} = await dashboard(t, width);
+	const state = {queries:[], writes:[], requests:[], editable:true, status:200, errors:[]};
+	await page.addInitScript(() => {
+		window.released = [];
+		const revoke = URL.revokeObjectURL;
+		URL.revokeObjectURL = url => { window.released.push(url); revoke.call(URL, url); };
+	});
+	await page.route(origin + '/api/camera-visits**', route => {
+		const request = route.request();
+		const {pathname, searchParams} = new URL(request.url());
+		const path = pathname.slice('/api/camera-visits'.length);
+		state.requests.push(path);
+		if (request.headers()['x-havencore-dashboard'] !== 'camera-visits' || request.headers().authorization) state.errors.push(path);
+		if (path === '/access') return route.fulfill({json:{schema_version:1,visit_cameras:['demo_entry','drive'],edit_cameras:state.editable ? ['demo_entry'] : []}});
+		if (path === '') {
+			state.queries.push(Object.fromEntries(searchParams));
+			const more = searchParams.has('after');
+			const items = searchParams.get('camera') === 'drive' ? [peer] : more ? [other] : [entry];
+			return route.fulfill({json:{schema_version:1, items:items.map(summary), next:more ? null : 'cursor'}});
+		}
+		if (path === '/entry') return route.fulfill({json:state.unlinked ? {...entry,links:[]} : entry});
+		if (path === '/peer') return route.fulfill({json:peer});
+		if (path === '/older') return route.fulfill({json:other});
+		if (path.startsWith('/entry/evidence/')) {
+			if (state.expired) return route.fulfill({status:404});
+			return route.fulfill({path:'tests/synthetic.' + (path.endsWith('clip') ? 'mp4' : 'png')});
+		}
+		if (path === '/entry/move' && request.method() === 'POST') {
+			state.writes.push(request.postDataJSON());
+			if (!state.status) return route.abort();
+			return route.fulfill({status:state.status, json:{schema_version:1,visit_id:'older'}});
+		}
+		state.errors.push(path);
+		return route.abort();
+	});
+	t.after(() => assert.deepEqual(state.errors, []));
+	await page.goto(origin + '/activity');
+	const first = page.locator('#visit-entry');
+	await first.waitFor();
+	return {page, state, first};
+}
+
+test('visit filters use browser time, preserve the cursor and recheck both ends of a route', async t => {
+	const {page, state, first} = await activity(t, 390);
+	await page.getByRole('button',{name:'Filters'}).click();
+	await page.getByLabel('Activity type').selectOption('knock');
+	await page.getByLabel('Zone ID').fill('porch');
+	await page.getByLabel('Starts from').fill('2030-04-03T08:00');
+	await page.getByRole('combobox',{name:'Person',exact:true}).selectOption('sample');
+	await page.getByLabel('Face outcome').selectOption('identified');
+	await page.getByLabel('Crossing direction').selectOption('negative_to_positive');
+	await page.getByRole('button',{name:'Apply'}).press('Enter');
+	await page.getByRole('button',{name:'Load older visits'}).click();
+	await page.locator('#visit-older').waitFor();
+	assert.deepEqual(state.queries.at(-1), {
+		camera:'demo_entry',limit:'25', label:'knock', zone:'porch', after:'cursor', person_id:'sample',
+		outcome:'identified',direction:'negative_to_positive',since:await page.evaluate(()=>new Date('2030-04-03T08:00').toISOString())
+	});
+	await first.press('Enter');
+	await page.getByRole('button',{name:/Open drive/}).click();
+	await page.locator('#visit-peer[aria-expanded=true]').waitFor();
+	assert.equal(state.requests.filter(p => p === '/entry').length, 2);
+	state.unlinked = true;
+	await page.getByRole('button',{name:/Open demo_entry/}).click();
+	await page.getByText(/Visit or route unavailable/).waitFor();
+	assert.equal(await page.locator('article').count(), 0);
+});
+
+test('keyboard sequence, silent clip, alternative crop, expiry, background clearing and narrow layouts', async t => {
+	const {page, first, state} = await activity(t);
+	await first.focus();
+	await page.keyboard.press('Enter');
+	const list = page.getByRole('region',{name:'Visit sequence'}).getByRole('listitem');
+	await list.first().waitFor();
+	assert.deepEqual((await list.allTextContents()).map(s => /Person 1|Knock 1|Coverage gap/.exec(s)?.[0]),
+		['Person 1','Knock 1','Coverage gap','Person 1']);
+	await page.getByText(/Duration unknown/).waitFor();
+	await page.getByText(/Crossing · gate/).waitFor();
+	await page.getByRole('link',{name:'Robin'}).waitFor();
+	await page.locator('article img').waitFor();
+	await page.keyboard.press('Tab');
+	assert.equal(await page.getByLabel('Still image').evaluate(el=>el===document.activeElement), true);
+	await page.keyboard.press('ArrowDown');
+	await page.getByAltText(/Crop/).waitFor();
+	await page.keyboard.press('Tab');
+	await page.keyboard.press('Enter');
+	const video = page.locator('video');
+	await video.waitFor();
+	assert.deepEqual(await video.evaluate(v=>[v.controls,v.muted,v.paused,v.src.startsWith('blob:')]),[true,true,true,true]);
+	await video.evaluate(v=>v.play());
+	await page.waitForFunction(()=>document.querySelector('video')?.currentTime > .01);
+	const pixel = await video.evaluate(v => {
+		v.pause();
+		const context = document.createElement('canvas').getContext('2d');
+		context.drawImage(v, 0, 0);
+		return [...context.getImageData(40,20,1,1).data];
+	});
+	// Untagged lossless RGB decodes as green YUV in Chromium.
+	assert.deepEqual(pixel, [28,32,52,255]);
+	await page.getByText('Split or merge').press('Enter');
+	for (const width of [320,390,768,1024,1366]) {
+		await page.setViewportSize({width,height:844});
+		const overflow = await page.locator('main').evaluate(async el => {
+			await new Promise(requestAnimationFrame);
+			return el.scrollWidth - el.clientWidth;
+		});
+		assert.ok(overflow < 2, 'overflow at ' + width + ': ' + overflow);
+	}
+	state.expired = true;
+	await page.getByRole('button',{name:/Load silent clip/}).click();
+	await page.getByText(/Evidence unavailable/).waitFor();
+	assert.equal(await video.count(),0);
+	assert.equal(await page.evaluate(()=>window.released.length),3);
+	await page.evaluate(()=>window.dispatchEvent(new Event('pagehide')));
+	await page.getByText(/History cleared/).waitFor();
+	assert.equal(await page.locator('article').count(),0);
+});
+
+test('split confirmation uses a whole member and a stale merge clears the selection without replay', async t => {
+	const {page, state, first} = await activity(t,320);
+	await first.press('Enter');
+	await page.getByText('Split or merge').press('Enter');
+	await page.getByLabel('Move to a new visit').selectOption('track');
+	await page.getByRole('button',{name:'Split visit'}).press('Enter');
+	await page.keyboard.press('Escape');
+	assert.equal(state.writes.length,0);
+	await page.getByRole('button',{name:'Split visit'}).press('Enter');
+	await page.getByRole('button',{name:'Confirm split'}).press('Enter');
+	await page.getByText(/Visit split/).waitFor();
+	const common = {schema_version:1,camera:'demo_entry',expected:3};
+	assert.deepEqual(state.writes,[{...common,action:'split',member_id:'track'}]);
+	await page.getByRole('button',{name:'Load older visits'}).click();
+	await page.locator('#visit-older').waitFor();
+	await first.press('Enter');
+	await page.getByText('Split or merge').press('Enter');
+	await page.getByLabel('Merge entire visit into').selectOption('older');
+	await page.getByRole('button',{name:'Merge visits'}).press('Enter');
+	await page.getByRole('dialog').getByText(/Revision 6/).waitFor();
+	state.status = 409;
+	await page.getByRole('button',{name:'Confirm merge'}).press('Enter');
+	await page.getByText(/A visit changed/).waitFor();
+	assert.deepEqual(state.writes[1],{...common,action:'merge',target:'older',target_revision:6});
+	assert.equal(await page.locator('article').count(),0);
+	state.editable = false;
+	await page.getByRole('button',{name:'Refresh'}).click();
+	await first.press('Enter');
+	await page.getByText(/grouping is read-only/).waitFor();
+	assert.equal(state.writes.length,2);
+});
+
+test('lost visit reply requires a refresh, with no repeat submission', async t => {
+	const {page, state, first} = await activity(t);
+	state.status = 0;
+	await first.click();
+	await page.getByText('Split or merge').click();
+	await page.getByLabel('Move to a new visit').selectOption('sound');
+	await page.getByRole('button',{name:'Split visit'}).click();
+	await page.getByRole('button',{name:'Confirm split'}).click();
+	await page.getByText(/Save could not be confirmed/).waitFor();
+	assert.equal(await page.locator('article img').count(),0);
+	await page.getByRole('button',{name:'Refresh'}).click();
+	await first.waitFor();
+	assert.equal(state.writes.length,1);
 });

@@ -137,11 +137,25 @@ class VisitFeed:
             return {"schema_version": 1, "cameras": [r["camera"] for r in rows]}
 
     def activity(
-        self, camera: str, sound: bool, after: UUID | None = None, limit: int = 50
+        self,
+        camera: str,
+        sound: bool,
+        after: UUID | None = None,
+        limit: int = 50,
+        *,
+        since=None,
+        until=None,
+        label=None,
+        zone=None,
+        direction=None,
+        person_id=None,
+        outcome=None,
     ):
         """Filter before paging. A hidden sound cannot add a row or extend its times."""
         if type(sound) is not bool or type(limit) is not int or not 1 <= limit <= 100:
             raise ValueError("invalid activity filters")
+        if since and until and since >= until:
+            raise ValueError("invalid activity interval")
         with transaction(self.db) as cur:
             position = 0
             if after:
@@ -154,6 +168,8 @@ class VisitFeed:
                 if not row:
                     raise ValueError("unknown cursor")
                 position = row["position"]
+            # Match whole visits. Keep the other visible labels and the full
+            # interval, even if just one observation met the search criteria.
             rows = cur.execute(
                 """SELECT n.event_id, v.id AS visit_id, v.camera, v.revision,
                           v.state, v.end_reason, visible.*
@@ -162,12 +178,35 @@ class VisitFeed:
                        SELECT min(o.observed_at) AS started_at, max(o.observed_at) AS last_at,
                               array_agg(DISTINCT o.label ORDER BY o.label) AS labels
                        FROM camera_visit_members m JOIN camera_observations o ON o.member_id=m.id
-                       WHERE m.visit_id=v.id AND (o.kind<>'sound' OR %s)
+                       LEFT JOIN camera_visit_faces f ON f.observation_id=o.id
+                       WHERE m.visit_id=v.id AND (o.kind<>'sound' OR %(sound)s)
                        HAVING bool_and(o.camera=v.camera) AND bool_or(o.kind<>'gap')
+                         AND (%(since)s::timestamptz IS NULL OR min(o.observed_at)>=%(since)s)
+                         AND (%(until)s::timestamptz IS NULL OR min(o.observed_at)<%(until)s)
+                         AND (%(label)s::text IS NULL OR bool_or(o.label=%(label)s))
+                         AND (%(zone)s::text IS NULL OR bool_or(o.spatial @>
+                              jsonb_build_array(jsonb_build_object('zone',%(zone)s::text))))
+                         AND (%(direction)s::text IS NULL OR bool_or(o.spatial @>
+                              jsonb_build_array(jsonb_build_object('direction',%(direction)s::text))))
+                         AND bool_or((%(person)s::text IS NULL OR f.result->>'person_id'=%(person)s)
+                             AND (%(outcome)s::text IS NULL OR f.result->>'outcome'=%(outcome)s))
                    ) visible
-                   WHERE n.revision=1 AND v.camera=%s AND (%s=0 OR n.position<%s)
-                   ORDER BY n.position DESC LIMIT %s""",
-                (sound, camera, position, position, limit + 1),
+                   WHERE n.revision=1 AND v.camera=%(camera)s
+                     AND (%(position)s=0 OR n.position<%(position)s)
+                   ORDER BY n.position DESC LIMIT %(count)s""",
+                {
+                    "sound": sound,
+                    "camera": camera,
+                    "position": position,
+                    "count": limit + 1,
+                    "since": since,
+                    "until": until,
+                    "label": label,
+                    "zone": zone,
+                    "direction": direction,
+                    "person": str(person_id) if person_id else None,
+                    "outcome": outcome,
+                },
             ).fetchall()
         cursor = rows[limit - 1]["event_id"] if len(rows) > limit else None
         for row in rows:
@@ -175,6 +214,7 @@ class VisitFeed:
         return {
             "schema_version": 1,
             "sound": sound,
+            "filtered": any((since, until, label, zone, direction, person_id, outcome)),
             "items": rows[:limit],
             "next": cursor,
         }
