@@ -558,6 +558,33 @@ These checks do not establish field accuracy, clock calibration or travel
 times for any physical route. No deployment, live capture, device changes
 or real notifications.
 
+### Visit access
+
+CAM-08a, 2026-12-22. The camera 0.17.0 wheel passed 228 tests with
+disposable PostgreSQL, Mosquitto, loopback video and both CPU models.
+The [visit tests](../../../services/camera/tests/test_visits.py) exercised
+sound filtering before pagination, exact ownership, PNG crops and thumbnails,
+silent MP4 decoding, shared file refusal, stale revisions, erasure and
+policy changes on a read-only connection.
+
+- The agent passed 866 tests in an isolated container with a disposable
+  autonomy schema, UTC and synthetic tool settings. The live memory review
+  integration was excluded. Two Qdrant version checks warned while offline.
+  [Visit tests](../../../services/agent/tests/test_camera_visits.py)
+  covered older roles, display denial, peer and people grants, hidden audio,
+  withdrawn links, single and invalid ranges and revocation during transfer.
+- The [isolated image check](../../../services/camera/README.md#isolated-image-check)
+  combined generated tracking, six HA labels and one classified alarm.
+  The agent returned activity through both routes. The phone without sound
+  access received no alarm. The dashboard retained the local revision.
+- The dashboard production build and 26 synthetic Chromium tests passed,
+  including selecting history cameras and removing dependent grants.
+  Verified the Compose overlay with and without the HA and mirror overrides,
+  Nginx syntax with a temporary certificate and 143 mobile route references.
+
+No deployment, real notifications, household capture or physical device
+checks. Native visit playback remains scheduled for CAM-08c.
+
 ### Required scenarios
 
 | Replay | Evidence to assert |

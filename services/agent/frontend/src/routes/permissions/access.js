@@ -5,6 +5,9 @@ export const permissions = {
 	home_control: ['Device controls', 'Change selected lights, fans and switches.'],
 	speakers: ['Direct speakers', 'Play, adjust volume and stop on selected Home Assistant speakers.'],
 	camera_read: ['Camera snapshots', 'Request still images from selected cameras.'],
+	visit_read: ['Visit history', 'See activity on selected cameras. People access also reveals identities and face crops.'],
+	clip_read: ['Visit clips', 'Play silent video on selected history cameras.'],
+	sound_read: ['Sound labels', 'See sound types, times and scores on selected history cameras.'],
 	memory_read: ['Read memory', 'Search all household memories and their sources.'],
 	memory_manage: ['Manage memory', 'Add, edit, approve and permanently delete memories.'],
 	people_read: ['People and detections', 'See profiles and detection photos from every camera.'],
@@ -30,10 +33,12 @@ export const permissions = {
 	remote_management: ['Owner phone', 'Allow one phone to monitor and adjust screen settings after local opt-in.']
 };
 
-export const targets = { home_control: 'home_entities', speakers: 'speakers', camera_read: 'cameras', audio_send: 'audio_targets' };
+export const visitTargets = { visit_read: 'visit_cameras', clip_read: 'clip_cameras', sound_read: 'sound_cameras' };
+export const targets = { home_control: 'home_entities', speakers: 'speakers', camera_read: 'cameras', audio_send: 'audio_targets', ...visitTargets };
 
 export const phoneGroups = [
 	['Home', ['home_read', 'home_control', 'camera_read', 'speakers']],
+	['Camera activity', Object.keys(visitTargets)],
 	['Personal', ['reminders', 'memory_read', 'memory_manage', 'people_read', 'people_review']],
 	['Automations', ['automation_read', 'automation_manage', 'automation_decide', 'automation_admin']],
 	['Audio and system', ['audio_send', 'audio_receive', 'operations_read', 'display_manager']]
@@ -62,10 +67,7 @@ export function restrict(access, grants) {
 		if (!permits('alert_camera')) a.alerts = a.alerts.map(rule => ({ ...rule, camera: null }));
 		if (!permits('remote_management')) a.manager = null;
 	} else {
-		if (!permits('home_control')) a.home_entities = [];
-		if (!permits('camera_read')) a.cameras = [];
-		if (!permits('speakers')) a.speakers = [];
-		if (!permits('audio_send')) a.audio_targets = [];
+		for (const [key, field] of Object.entries(targets)) if (!permits(key)) a[field] = [];
 	}
 	return a;
 }
@@ -93,6 +95,9 @@ export function changes(before, after, devices) {
 		diff(alerts(before), alerts(after), v => v);
 	} else {
 		for (const key of ['home_entities', 'cameras', 'speakers']) diff(before[key], after[key], v => v);
+		for (const [key, field] of Object.entries(visitTargets)) {
+			diff(before[field], after[field], v => permissions[key][0] + ' · ' + v);
+		}
 		diff(before.audio_targets, after.audio_targets, v => 'receiver ' + name(v));
 	}
 	return lines;

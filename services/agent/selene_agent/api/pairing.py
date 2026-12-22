@@ -4,7 +4,7 @@ from uuid import UUID
 
 from selene_agent.api import (
     automation_decisions, automations, autonomy, companion_memory, display_alerts, display_streams, displays,
-    face, face_review, operations, room_audio, rooms, speakers, visitors,
+    camera_visits, face, face_review, operations, room_audio, rooms, speakers, visitors,
 )
 from selene_agent.utils import reminders
 
@@ -319,6 +319,20 @@ async def dashboard(device: Paired, credential: Secret):
 @router.post("/display")
 async def adjust_display(body: displays.Adjustment, device: Paired, credential: Secret):
     return await displays.adjust(device, credential, body)
+
+
+async def visit_reader(device: Paired, credential: Secret):
+    access = camera_visits.phone_access(device)
+
+    async def check():
+        current = await authenticated_device(credential)
+        if current.pairing_id != device.pairing_id or camera_visits.phone_access(current) != access:
+            camera_visits.deny(403)
+
+    return camera_visits.Reader(access, check)
+
+
+router.include_router(camera_visits.routes("/visits", visit_reader))
 
 
 @router.get("/cameras")

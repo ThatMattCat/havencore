@@ -1,25 +1,27 @@
 """Reusable companion policies. Exact destinations always belong to a pairing."""
 from uuid import uuid4
 
-PHONE = (
+_STARTER_PHONE = (
     "reminders", "home_read", "home_control", "speakers", "camera_read",
     "memory_read", "memory_manage", "people_read", "people_review",
     "automation_read", "automation_manage", "automation_decide", "automation_admin",
     "operations_read", "audio_receive", "audio_send", "display_manager",
 )
+PHONE = _STARTER_PHONE + ("visit_read", "clip_read", "sound_read")
 KIOSK = (
     "tiles", "light.power", "light.brightness", "fan.power", "fan.speed", "switch.power",
     "climate.target", "camera.stream", "alerts", "alert_camera", "audio_receive", "remote_management",
 )
 REQUIRES = {
+    "clip_read": "visit_read", "sound_read": "visit_read",
     "home_control": "home_read", "memory_manage": "memory_read", "people_review": "people_read",
     "automation_manage": "automation_read", "automation_decide": "automation_read",
     "automation_admin": "automation_read", "alert_camera": "alerts",
     **{key: "tiles" for key in KIOSK if "." in key},
 }
 STARTERS = {
-    "Owner": PHONE,
-    "Administrator": tuple(key for key in PHONE if key not in ("memory_manage", "people_review")),
+    "Owner": _STARTER_PHONE,
+    "Administrator": tuple(key for key in _STARTER_PHONE if key not in ("memory_manage", "people_review")),
     "Adult": ("reminders", "home_read", "home_control", "speakers", "audio_receive", "audio_send"),
     "Child": ("reminders", "audio_receive"),
     "Guest": ("speakers",),

@@ -77,9 +77,11 @@ export const fixtures = {
 	'/face/people': [person], '/face/people/sample': person, '/face/detections': [], '/face/cameras': [],
 	'/cameras': {cameras: [{camera_entity: 'camera.porch',zone: 'porch',zone_label: 'Porch'}],zones: ['porch']},
 	'/permissions': {
-		revision: 'example', requires: {}, roles: [{id: 'guest', name: 'Guest', display: false, grants: ['home_read']}],
+		revision: 'example', requires: {clip_read: 'visit_read', sound_read: 'visit_read'},
+		roles: [{id: 'guest', name: 'Guest', display: false, grants: ['home_read']}],
 		devices: [{id: 'sample-phone', label: 'Test phone', display: false, scopes: ['home_read'],
-			access: {role_id: null, display: false, grants: ['home_read'], home_entities: [], speakers: [], cameras: [], audio_targets: []}}]
+			access: {role_id: null, display: false, grants: ['home_read'], home_entities: [], speakers: [], cameras: [],
+				visit_cameras: [], clip_cameras: [], sound_cameras: [], audio_targets: []}}]
 	}, '/permissions/catalog': {entities: [],areas:{}},
 	'/tts/voices': { voices: [{id: 'test', label: 'Sample',kind: 'bundled'}], formats: ['wav'], default: 'test' },
 	...Object.fromEntries(['stt','tts','comfy','vision'].map(key => ['/'+key+'/health', {status:'healthy'}]))

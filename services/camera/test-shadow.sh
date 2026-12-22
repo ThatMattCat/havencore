@@ -2,7 +2,7 @@
 # Exercise the built image without joining Compose or using any household input.
 set -euo pipefail
 cd "$(dirname "$0")"
-image=${1:-havencore-camera:0.16.0}
+image=${1:-havencore-camera:0.17.0}
 model=${HAVEN_CAMERA_TEST_MODEL:?set the absolute path to the pinned ONNX model}
 test -f "$model"
 work=$(mktemp -d)
@@ -89,3 +89,9 @@ if [[ $draft == shadow-ha ]]; then
         -w /app "$HAVEN_CAMERA_TEST_AGENT_IMAGE" python -B - < tests/ha_smoke.py
 fi
 docker exec -i "$camera" python - < tests/shadow_smoke.py
+if [[ -n ${HAVEN_CAMERA_TEST_AGENT_IMAGE:-} ]]; then
+    docker run --pull never --rm -i --network "container:$camera" \
+        -v "$PWD/../agent/selene_agent:/app/selene_agent:ro" \
+        -v "$work/config/read:/run/camera-visits/read:ro" \
+        -w /app "$HAVEN_CAMERA_TEST_AGENT_IMAGE" python -B - < tests/visits_smoke.py
+fi

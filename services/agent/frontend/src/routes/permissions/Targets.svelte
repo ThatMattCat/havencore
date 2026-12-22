@@ -16,6 +16,10 @@
 	function choose(field) {
 		const id = fields[field]?.trim();
 		issue = '';
+		if (field === 'visit_cameras' && !/^[a-z][a-z0-9_]{0,47}$/.test(id || '')) {
+			issue = 'Enter a camera service ID such as demo_entry.';
+			return;
+		}
 		if (!id || (field === 'speakers' && !ip.trim())) {
 			issue = 'Enter the entity ID' + (field === 'speakers' ? ' and its reserved IP address.' : '.');
 			return;
@@ -36,6 +40,12 @@
 		}
 		fields[field] = '';
 		ip = '';
+	}
+
+	function removeHistory(id) {
+		for (const field of ['visit_cameras', 'clip_cameras', 'sound_cameras']) {
+			draft[field] = draft[field].filter(item => item !== id);
+		}
 	}
 
 	function eligible(row) {
@@ -107,6 +117,33 @@
 			</section>
 		{/if}
 	{/each}
+	{#if permitted('visit_read')}
+		<section class="section" id="visit_read">
+			<h3>History cameras · {draft.visit_cameras.length}</h3>
+			<small>Use exact camera service IDs. Home Assistant entity IDs are separate.</small>
+			{#each draft.visit_cameras as camera}
+				<div class="line target">
+					<span>{camera}</span>
+					<button type="button" aria-label={'Remove history for ' + camera} onclick={() => removeHistory(camera)}><Icon name="close" size={15} /></button>
+				</div>
+			{/each}
+			{#if draft.visit_cameras.length < 64}
+				{@render picker('visit_cameras', 'History cameras', 'demo_entry')}
+			{/if}
+		</section>
+		{#each [['clip_read', 'clip_cameras'], ['sound_read', 'sound_cameras']] as [scope, field]}
+			{#if permitted(scope)}
+				<section class="section" id={scope}>
+					<h3>{permissions[scope][0]}</h3>
+					{#each draft.visit_cameras as camera}
+						<label class="check"><input type="checkbox" checked={draft[field].includes(camera)}
+							onchange={e => draft[field] = e.target.checked ? [...draft[field], camera] : draft[field].filter(c => c !== camera)} />
+							{camera}</label>
+					{:else}<small>Add a history camera first.</small>{/each}
+				</section>
+			{/if}
+		{/each}
+	{/if}
 	{#if permitted('audio_send')}
 		<section class="section" id="audio_send">
 			<h3>Android receivers</h3>

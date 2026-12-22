@@ -148,6 +148,39 @@ class LifecycleTests(VisitCase):
         self.assertFalse(self.feed.publish_one(Mock()))
         self.assertNotIn(self.signal("fresh"), (visit, detached))
 
+    def test_activity_pages_exclude_hidden_signals_before_limiting(self):
+        def sound():
+            return self.writer.signal(
+                1,
+                Signal("sound", "knock", 0.9),
+                self.now(),
+                source="mic",
+                producer="fixture",
+            )
+
+        first = self.signal("motion")
+        self.at(10000)
+        hidden = sound()
+        self.at(20000)
+        last = sound()
+        self.at(21000)
+        self.signal("arrival", "person")
+        page = self.feed.activity(ENTRY, False, limit=1)
+        (item,) = page["items"]
+        self.assertEqual(item["visit_id"], last)
+        self.assertEqual(item["started_at"], self.now())
+        self.assertEqual(item["labels"], ["person"])
+        rest = self.feed.activity(ENTRY, False, page["next"], 1)
+        self.assertEqual(rest["items"][0]["visit_id"], first)
+        self.assertIsNone(rest["next"])
+        self.assertEqual(
+            [r["visit_id"] for r in self.feed.activity(ENTRY, True)["items"]],
+            [last, hidden, first],
+        )
+        with self.assertRaises(ValueError):
+            self.feed.activity(DRIVE, False, page["next"])
+        self.assertIn(ENTRY, self.feed.cameras()["cameras"])
+
     def test_observation_limit_links_a_fresh_segment(self):
         from haven_camera.visits import MAX_OBSERVATIONS
 
@@ -587,6 +620,103 @@ class TrackVisitTests(VisitCase):
             )
             files.erase_owner(owner)
             self.assertEqual(self.feed.detail(visit)["face_evidence"], [])
+
+    @unittest.skipUnless(
+        all(find_spec(name) for name in ("av", "fastapi", "httpx")),
+        "requires video,api,test",
+    )
+    def test_private_bytes_recheck_membership_revision_and_media(self):
+        import httpx
+        from test_evidence import decode
+
+        from haven_camera.evidence import EvidenceStore
+        from haven_camera.service import reads
+        from haven_camera.settings import Media
+
+        self.draft.cameras[0].media = Media(save_stills=True, save_clips=True)
+        self.inventory.sources[0].allow_stills = self.inventory.sources[
+            0
+        ].allow_clips = True
+        self.inventory.reserve_bytes = 8192
+        self.publish(1)
+        self.writer = VisitStore(self.db, ENTRY, 2, clock=self.now)
+        self.writer.recover()
+        self.record = TrackRecorder(self.writer, self.plane)
+        self.scan(0, SEAM)
+        visit = self.scan(200, SEAM)
+        (decision,) = self.decisions(MISS)
+        self.save(decision)
+        detail = self.feed.detail(visit)
+        (obs,) = detail["observations"]
+        member = obs["member_id"]
+        main = asyncio.run(self.capture.aligned(decision.sub, tolerance_ms=80))
+        first = replace(main, observed_at=self.now(), epoch=1, duration_ms=100)
+        second = replace(
+            first,
+            observed_ms=first.observed_ms + 100,
+            observed_at=self.now() + timedelta(milliseconds=100),
+        )
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        root = Path(tmp.name)
+        files = EvidenceStore(self.db, root, self.inventory, 2, clock=self.now)
+        kwargs = {"current": self.capture.current, "track_id": decision.key[0]}
+        face = files.save_still(
+            main, (obs["decision_id"],), crop=decision.crop, thumbnail=True, **kwargs
+        )
+        clip = files.save_clip([first, second], (member,), **kwargs)
+        mixed = files.save_clip([first, second], (member, uuid4()), **kwargs)
+        (ref,) = self.feed.detail(visit)["clips"]
+        self.assertEqual((ref["evidence_id"], ref["member_id"]), (clip.id, member))
+
+        async def verify():
+            transport = httpx.ASGITransport(
+                app=reads(self.dsn, "a" * 48, media_root=root)
+            )
+            async with httpx.AsyncClient(
+                transport=transport, base_url="http://test"
+            ) as client:
+                url = f"/v1/visits/{visit}/evidence/"
+                params = {"camera": ENTRY, "revision": detail["revision"]}
+                for path in (
+                    "/v1/cameras",
+                    "/v1/activity?camera=demo_entry&sound=false",
+                    url + str(clip.id),
+                ):
+                    self.assertEqual(
+                        (await client.get(path, params=None)).status_code, 401
+                    )
+                client.headers["Authorization"] = "Bearer " + "a" * 48
+                for key in (face.id, face.thumbnail, clip.id):
+                    response = await client.get(url + str(key), params=params)
+                    self.assertEqual(response.headers["cache-control"], "no-store")
+                    self.assertEqual(response.status_code, 200)
+                    if key == clip.id:
+                        self.assertEqual(len(decode(response.content)), 2)
+                    else:
+                        self.assertTrue(response.content.startswith(b"\x89PNG"))
+                for key, change in (
+                    (mixed.id, {}),
+                    (clip.id, {"camera": DRIVE}),
+                    (face.id, {"revision": 99}),
+                ):
+                    result = await client.get(url + str(key), params=params | change)
+                    self.assertEqual(result.status_code, 404)
+                files.erase(face.id)
+                self.assertEqual(
+                    (
+                        await client.get(url + str(face.thumbnail), params=params)
+                    ).status_code,
+                    404,
+                )
+                self.draft.cameras[0].media.save_clips = False
+                self.publish(2)
+                self.assertEqual(
+                    (await client.get(url + str(clip.id), params=params)).status_code,
+                    404,
+                )
+
+        asyncio.run(verify())
 
     def test_delayed_decision_cannot_extend_an_expired_visit(self):
         self.scan(0, SEAM)

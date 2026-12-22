@@ -15,6 +15,7 @@ from selene_agent.utils.dashboard import Dashboard, DashboardConflict, SavedDash
 
 
 CAMERA_ENTITY = r"^camera\.[a-z0-9_]+$"
+VISIT_CAMERA = r"^[a-z][a-z0-9_]{0,47}$"
 SPEAKER_ENTITY = r"^media_player\.[a-z0-9_]+$"
 CONTROL_ENTITY = r"^(light|switch|fan)\.[a-z0-9_]+$"
 
@@ -42,6 +43,9 @@ ALTER TABLE paired_devices ADD COLUMN IF NOT EXISTS editor_cameras TEXT[] NOT NU
 ALTER TABLE paired_devices ADD COLUMN IF NOT EXISTS home_entities TEXT[];
 ALTER TABLE paired_devices ADD COLUMN IF NOT EXISTS operations_read BOOLEAN NOT NULL DEFAULT false;
 ALTER TABLE paired_devices ADD COLUMN IF NOT EXISTS cameras TEXT[] NOT NULL DEFAULT '{}';
+ALTER TABLE paired_devices ADD COLUMN IF NOT EXISTS visit_cameras TEXT[] NOT NULL DEFAULT '{}';
+ALTER TABLE paired_devices ADD COLUMN IF NOT EXISTS clip_cameras TEXT[] NOT NULL DEFAULT '{}';
+ALTER TABLE paired_devices ADD COLUMN IF NOT EXISTS sound_cameras TEXT[] NOT NULL DEFAULT '{}';
 ALTER TABLE paired_devices ADD COLUMN IF NOT EXISTS people_access TEXT NOT NULL DEFAULT 'off'
     CHECK (people_access IN ('off', 'read', 'review'));
 CREATE TABLE IF NOT EXISTS companion_detection_claims (
@@ -154,6 +158,9 @@ class Device:
     audio_targets: list[UUID] = field(default_factory=list)
     audio_revision: UUID | None = None
     dashboard_revision: int = 0
+    visit_cameras: list[str] = field(default_factory=list)
+    clip_cameras: list[str] = field(default_factory=list)
+    sound_cameras: list[str] = field(default_factory=list)
 
     @property
     def outputs(self) -> dict[str, str]:
@@ -173,7 +180,8 @@ def _digest(secret: str) -> bytes:
 _DEVICE_FIELDS = """pairing_id, label, paired_at, revoked_at, reminders, home_entities, speakers,
                     memory_access, automation_scopes, cameras, people_access, operations_read,
                     display, assignment, area_id, display_reads, display_controls,
-                    audio_receive, audio_targets, audio_revision, dashboard_revision"""
+                    audio_receive, audio_targets, audio_revision, dashboard_revision,
+                    visit_cameras, clip_cameras, sound_cameras"""
 
 
 class DeviceRegistry:
@@ -554,6 +562,19 @@ class DeviceRegistry:
             """UPDATE paired_devices SET role_id=NULL, cameras=$2
                WHERE pairing_id=$1 AND NOT display AND revoked_at IS NULL""",
             pairing_id, sorted(set(cameras)),
+        )
+        return status == "UPDATE 1"
+
+    async def set_visits(self, pairing_id: UUID, cameras: list[str], clips: list[str], sounds: list[str]) -> bool:
+        if (len(cameras) > 64 or any(not re.fullmatch(VISIT_CAMERA, key) for key in cameras)
+                or any(len(values) != len(set(values)) for values in (cameras, clips, sounds))):
+            raise ValueError("Choose up to 64 distinct camera service IDs.")
+        if (set(clips) | set(sounds)) - set(cameras):
+            raise ValueError("Clip and sound cameras also require visit history.")
+        status = await self._pool.execute(
+            """UPDATE paired_devices SET role_id=NULL, visit_cameras=$2, clip_cameras=$3, sound_cameras=$4
+               WHERE pairing_id=$1 AND NOT display AND revoked_at IS NULL""",
+            pairing_id, sorted(cameras), sorted(clips), sorted(sounds),
         )
         return status == "UPDATE 1"
 

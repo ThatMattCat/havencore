@@ -50,7 +50,7 @@ async def sample_bytes(request, size):
     return bytes(data)
 
 
-def reads(dsn, token):
+def reads(dsn, token, *, media_root=None):
     expected = credential(token)
 
     def authorized_feed(request: Request):
@@ -58,7 +58,7 @@ def reads(dsn, token):
         with connect(dsn, readonly=True) as db:
             yield VisitFeed(db)
 
-    app = create_app(authorized_feed=authorized_feed)
+    app = create_app(authorized_feed=authorized_feed, media_root=media_root)
 
     @app.exception_handler(psycopg.Error)
     async def unavailable(request, error):
@@ -76,7 +76,7 @@ def application(shadow: Shadow, read_token, mirror_token, ha_token=None):
     ha = credential(ha_token) if ha_token is not None else None
     if read == mirror or ha in (read, mirror):
         raise ValueError("separate credentials required")
-    app = reads(shadow.dsn, read_token)
+    app = reads(shadow.dsn, read_token, media_root=shadow.root)
 
     @app.get("/v1/health")
     async def health(request: Request, response: Response):

@@ -50,6 +50,7 @@ from selene_agent.api.cameras import router as cameras_router
 from selene_agent.api.agent import router as agent_router
 from selene_agent.api.logs import ws_router as logs_ws_router
 from selene_agent.api.pairing import router as pairing_router
+from selene_agent.api.camera_visits import dashboard as camera_visit_router
 from selene_agent.api.permissions import router as permissions_router
 from selene_agent.api.push import router as push_router
 from selene_agent.utils import log_stream
@@ -72,7 +73,7 @@ class _AccessLogFilter(_logging.Filter):
     def filter(self, record: _logging.LogRecord) -> bool:
         msg = record.getMessage()
         # Pairing URLs include temporary speaker links and private record IDs.
-        return "/health" not in msg and "/api/companion/pairing/" not in msg
+        return not any(path in msg for path in ("/health", "/api/companion/pairing/", "/api/camera-visits"))
 
 
 _logging.getLogger("uvicorn.access").addFilter(_AccessLogFilter())
@@ -404,6 +405,7 @@ app.include_router(face_router, prefix="/api")
 app.include_router(cameras_router, prefix="/api")
 app.include_router(agent_router, prefix="/api")
 app.include_router(pairing_router, prefix="/api")
+app.include_router(camera_visit_router, prefix="/api")
 app.include_router(permissions_router, prefix="/api")
 app.include_router(push_router, prefix="/api")
 app.include_router(chat_ws_router, prefix="/ws")

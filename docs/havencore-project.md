@@ -32,8 +32,9 @@ CAM-06b adds opt-in local sound classification and relative level changes.
 CAM-06c groups overlapping microphone reports and shows nearby video when timing permits.
 CAM-07a records confirmed zone changes, directional crossings, dwell and stops.
 CAM-07b links corroborated crossings across configured camera routes.
+CAM-08a adds separate dashboard and paired visit reads with per-camera grants.
 Verified locally, awaiting rollout. Next in the [camera queue](#camera-work),
-CAM-08a authorizes visit history and evidence.
+CAM-08b builds the dashboard Activity timeline.
 HC-01 through HC-38 remain complete and deployed.
 For each `next` or `fresh next`, follow [Next steps](#next-steps)
 and the [handoff instructions](#working-across-checkouts).
@@ -73,7 +74,7 @@ covers 19 dashboard pages and 116 action groups as of 2026-12-22.
 The phone comparison includes 76 native, 14 partial and 20 open groups.
 Six dashboard-only groups cover Permissions. CAM-03d adds correction,
 reference addition and undo. The original milestone counts below are historical.
-The coverage script checked 135 method and path references against the agent.
+The coverage script checked 143 method and path references against the agent.
 Device trials remain separate.
 
 **[Web UI deployed](#deployment-and-hardware-evidence), 2026-12-21 UTC.**
@@ -1199,7 +1200,7 @@ household media, real notifications and deployment remain separate.
 
 #### Give owners and paired clients control
 
-- [ ] **CAM-08a — Authorize visit history and evidence.**
+- [x] **CAM-08a — Authorize visit history and evidence.**
   Server. Add default-off grants, typed paired and separate dashboard reads.
   Test mixed-camera redaction, private audio metadata, range requests,
   revocation, old roles and display isolation.
@@ -1208,9 +1209,18 @@ household media, real notifications and deployment remain separate.
     dismissed suggestions and derivatives. Recheck peer access and people
     rights for independent face matches. The local revision alone cannot
     validate a cached route. Keep sound groups and context private.
+  - Server, 2026-12-22. [Verified](services/camera/verification.md#visit-access)
+    228 camera, 866 agent and 26 browser tests plus an isolated image check.
+    The [optional agent connection](../services/camera/README.md#agent-visit-reads)
+    and phone grants start off. Companion 5fbf6db documents the wire contract
+    and checks both route sets. No deployment, device changes or real alerts.
 - [ ] **CAM-08b — Build the Activity timeline.**
   Server. Add web filtering, detail, text sequence, clips, gaps, split and
   merge. Check keyboard access, narrow screens and stale revisions.
+  - Use [dashboard visit reads](api-reference.md#authorized-camera-visits).
+    The shadow supervisor keeps recording off. Use synthetic media.
+    [VisitStore.move](../services/camera/haven_camera/visits.py) checks
+    closed revisions. Add separate write authority for dashboard edits.
 - [ ] **CAM-08c — Bring visits to personal phones.**
   Android. Implement scoped history, private playback and evidence detail.
   Test mock HTTPS, keyguard, large text, interruption and clearing on revoke.

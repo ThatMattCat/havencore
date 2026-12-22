@@ -658,3 +658,30 @@ test('lost rescan reply recovers with a read and polling stops on exit', async t
 	assert.equal(writes, 1);
 	assert.equal(reads, 2);
 });
+
+test('visit targets use service IDs and removing history clears dependent selections', async t => {
+	const {page} = await dashboard(t, 390);
+	await page.goto(origin + '/permissions');
+	await page.getByRole('switch', {name: 'Visit clips'}).check();
+	assert.equal(await page.getByRole('switch', {name: 'Visit history'}).isChecked(), true);
+	await page.getByRole('switch', {name: 'Sound labels'}).check();
+	const camera = page.getByLabel('History cameras', {exact: true});
+	await camera.fill('camera.entry');
+	await camera.press('Enter');
+	await page.getByText(/Enter a camera service ID/).waitFor();
+	await camera.fill('demo_entry');
+	await camera.press('Enter');
+	for (const id of ['clip_read', 'sound_read']) {
+		await page.locator('#' + id).getByRole('checkbox', {name: 'demo_entry'}).check();
+	}
+	await page.getByRole('button', {name: 'Review changes'}).click();
+	const dialog = page.getByRole('dialog');
+	for (const title of ['Visit history', 'Visit clips', 'Sound labels']) {
+		await dialog.getByText('Add ' + title + ' · demo_entry').waitFor();
+	}
+	await dialog.getByRole('button', {name:'Cancel'}).click();
+	await page.getByRole('button', {name:'Remove history for demo_entry'}).click();
+	await camera.fill('demo_entry');
+	await camera.press('Enter');
+	assert.equal(await page.locator('#clip_read input:checked, #sound_read input:checked').count(), 0);
+});

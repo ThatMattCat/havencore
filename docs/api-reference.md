@@ -623,16 +623,22 @@ and paired APIs expose none of these routes. Requests require exactly one
 Missing or wrong credentials return 401. Responses use `Cache-Control: no-store`.
 The default app mounts no routes. `service.reads` injects a request-scoped
 read-only connection through `create_app(authorized_feed=...)` and can
-serve the three history reads without starting workers.
+serve metadata without starting workers. For evidence bytes it also
+needs the correct private `media_root`. Only the agent can use the optional
+[read integration](../services/camera/README.md#agent-visit-reads) to
+project [authorized activity](#authorized-camera-visits).
 
 | Camera service GET | Version 1 result |
 |---|---|
 | `/v1/health` | Supervisor only. Status, revision, observed and expiry times, active backend and reason, pool counters, storage and broker state, per-camera producer, timestamps, counts and comparison totals. |
 | `/v1/visits?camera={id}` | Visit IDs, revisions, state, source time range and end reason for one camera, newest creation first. Merged empty entries are omitted. |
 | `/v1/visits/{visit_id}` | Current revision and settings revision, previous segment, members, ordered observations with spatial facts, sound context, direct links, decisions with timing and crop, available face evidence IDs, latest 100 moves and nullable current notice. Unknown IDs return 404. |
+| `/v1/cameras` | Configured and historical camera service IDs in `cameras`. No source bindings. |
+| `/v1/activity?camera={id}&sound={bool}` | Visit page with distinct labels. Echoes the requested `sound` flag. Filters sound before computing intervals and pagination. Omits empty and gap-only entries. |
+| `/v1/visits/{visit_id}/evidence/{evidence_id}?camera={id}&revision={n}` | Full PNG or silent MP4 for a single exact visit owner. Returns 404 on stale revision or unavailable media. |
 | `/v1/changes` | [Revision notices](services/camera/design.md#transport-and-recovery) in commit order across cameras, including history-only changes. |
 
-Both lists return `{schema_version, items, next}`. Supply `limit` (1–100,
+Paged reads return `{schema_version, items, next}`. Supply `limit` (1–100,
 default 50) and pass the opaque `next` UUID as `after` with the same
 query. An unknown cursor returns 400. When caught up, checkpoint the
 last processed change's `event_id` to continue polling. Validate any MQTT
@@ -709,8 +715,9 @@ Private observations with `kind: sound` identify `source` as
 is the selected class score. For `level/v1`, the label is `loud_change`
 and the score is a normalized rise over ambient. The observation time
 estimates the window midpoint. The receiver supplies `received_at`.
-There is no sound payload in revision notices, media, dashboard or
-paired responses. Existing playback grants confer no analysis rights.
+Revision notices and media carry no sound. The agent can expose selected
+sound metadata with [separate access](#authorized-camera-visits).
+Existing playback grants confer no analysis rights.
 
 From camera 0.14.0, local sound observations include an opaque
 `sound_group_id` UUID and `timing`. Both can be null on older rows.
@@ -769,6 +776,59 @@ writes. Keep these references private. Any onward projection needs
 authorization for both cameras and all contributing evidence, including
 people access for identity-derived links. A link cannot identify a
 subject, group other members or authorize a further hop.
+
+From camera 0.17.0 detail adds `clips` with `evidence_id`, `kind`,
+`member_id`, `start_at`, `end_at` and `expires_at`. The two evidence lists
+share a 512-file limit. See [ownership checks](../services/camera/README.md#agent-visit-reads).
+
+### Authorized camera visits
+
+CAM-08a adds read-only agent routes with the same version 1 data types and
+separate entry points. Both use `Cache-Control: private, no-store`. Keep the
+dashboard on a trusted network. Anyone with dashboard access can read all
+visits and available evidence when this integration is enabled.
+
+- A personal phone uses `/api/companion/pairing/visits` with its own HTTPS
+  bearer. The [phone grants](companion-pairing.md#visit-history-and-evidence-cam-08a)
+  are independent of HA snapshots and kiosk playback. Displays have no access.
+- The dashboard uses `/api/camera-visits` with
+  `X-HavenCore-Dashboard: camera-visits` and same-origin requests. It has
+  no login. The agent rejects Authorization headers. Fetch protected media
+  with the same header and release any temporary object URLs.
+
+| GET relative to either prefix | Result |
+|---|---|
+| `/access` | `schema_version`, `visit_cameras`, `clip_cameras`, `sound_cameras` (exact service ID arrays) and `people` (boolean). Phone grants can be read while the camera service is offline. |
+| `?camera={id}` | `{schema_version, items, next}`. Newest creation first. Use `limit` 1–100 (default 50) and opaque `next` UUID as `after` for the same camera. Null ends the list. Restart paging on access changes. |
+| `/{visit_id}?camera={id}` | Summary plus `schema_version`, ordered `observations`, `links` and `evidence`. Empty arrays are valid. Null detail fields are omitted. |
+| `/{visit_id}/evidence/{evidence_id}?camera={id}` | PNG face or thumbnail, or silent MP4 clip. A full GET returns 200. A single `Range: bytes=…` supports closed, open and suffix intervals with 206 and `Content-Range`. Invalid or multiple ranges return 416 after authorization. No validators, so If-Range gets a full response. |
+
+Summaries contain `camera`, `visit_id`, `started_at`, `last_at` and distinct
+`labels` from visible observations. Times are ISO 8601 with offset. Only
+the dashboard receives `revision`, `state` and `end_reason` values. Phone
+list rows have nulls for these fields. Sound-only visits require sound
+access. The [typed projection](../services/agent/selene_agent/api/visit_models.py)
+includes the following fields.
+
+- Observations have `id`, `member_id`, `observed_at`, `kind` (object, ha,
+  gap or sound), `label`, `validity`, optional `ha_state` and `score` and
+  the [spatial facts](#private-camera-visits) in `spatial`. People access
+  adds an optional `face` with `outcome`, optional `person_id`, `reason`,
+  `similarity` and `quality`. No microphone IDs, sound groups or sound context.
+- Links include `route_id`, `departure`, `arrival`, `travel_ms` and
+  `uncertainty_ms` as defined above. Only enabled suggestions with both
+  cameras authorized appear. Independent matches also require people access.
+  A peer can change without a local revision change. Fetch detail anew.
+- Each evidence reference has `evidence_id`, `member_id`, `expires_at`
+  and `kind`. A `face` or `thumbnail` adds `observation_id` and needs
+  people access. A `clip` adds `start_at` and `end_at` and needs clip
+  access for that camera. A reference alone grants nothing.
+
+Missing or revoked phone credentials return 401. Denied access or an
+in-flight grant change returns 403. Missing, hidden or stale records
+return 404. A stale cursor returns 400, malformed parameters 422 and
+service failures 502 or 503. Always clear stale content. Never fall back
+to the dashboard after a paired denial.
 
 ### Cameras (zone mapping)
 
@@ -831,6 +891,7 @@ Keep credentials, playback paths and payloads out of logs.
 | `POST /memory`, `POST /memory/sources`, `GET /memory/count`, `POST /memory/change` | [Search, sources, counts and reviewed changes](companion-pairing.md#memory-access-hc-14) |
 | `GET /automations`, `GET /automations/runs`, `POST /automations/forecast`, `POST /automations/change` | [Schedules, traces, management and household pause](companion-pairing.md#automation-access-hc-15) |
 | `POST /automations/runs/{run_id}/review`, `POST /automations/runs/{run_id}/decide` | [Time-limited review proof and one decision](companion-pairing.md#paired-requests) |
+| `GET /visits/access`, `GET /visits`, `GET /visits/{visit_id}`, `GET /visits/{visit_id}/evidence/{evidence_id}` | [Scoped history and evidence](#authorized-camera-visits) for personal phones |
 | `GET /cameras`, `GET /cameras/{entity}/snapshot` | [Owner-selected cameras](companion-pairing.md#camera-and-people-access-hc-16) |
 | `GET /people`, `GET /people/{person_id}`, `GET /people/{person_id}/images/{image_id}`, `GET /detections`, `GET /detections/{event}/snapshot`, `POST /detections/{event}/review` | [Household profiles and detections with separate review permission](companion-pairing.md#private-images-and-review) |
 | `GET /detections/{event}/review/v2`, `POST /detections/{event}/review/v2` | [Versioned review](services/face-recognition/README.md#versioned-detection-review) requires `people_review` on a personal phone. |

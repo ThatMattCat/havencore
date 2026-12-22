@@ -61,7 +61,7 @@ CLI display assignment switches it to individual access.
 
 | Starter | Initial access |
 |---|---|
-| Owner | All phone permissions, including eligibility to manage displays |
+| Owner | All original phone permissions, including display management eligibility. Visit, clip and sound grants start off |
 | Administrator | Owner permissions except memory changes and face review |
 | Adult | Reminders, home inventory, selected controls, speakers and Android audio |
 | Child | Reminders and receiving room audio |
@@ -566,6 +566,42 @@ recover a current receipt. No v2 action falls back to legacy confirmation.
 A [dashboard rescan](services/face-recognition/README.md#managing-the-review-queue)
 skips newer review decisions. Phones cannot start, control or apply rescans.
 Revocation cannot recall a dispatched action or a photo already received.
+
+## Visit history and evidence (CAM-08a)
+
+[Enable the private read integration](../services/camera/README.md#agent-visit-reads)
+only on a trusted network. The dashboard has no login. Enabling reads
+makes all available history, including identities, sound labels and media,
+accessible to dashboard users. The phone grants below apply only to the
+[paired visit routes](api-reference.md#authorized-camera-visits). Native
+playback and history are scheduled for CAM-08c.
+
+In **Permissions**, select the exact personal phone. Use individual
+permissions or edit its role under **Camera activity**, then set the
+targets on the phone. All three start off, including for Owner. Use
+camera service IDs from the published settings, such as `demo_entry`.
+Home Assistant entity IDs have a separate purpose. Keep service IDs stable
+and remove grants before retiring or reusing an ID.
+
+| Permission | Key and target list | What the phone can read |
+|---|---|---|
+| Visit history | `visit_read`, `visit_cameras` | Activity and gaps on the selected cameras. A route needs both cameras. Household `people_read` also reveals face decisions, crops and links based on identity. |
+| Visit clips | `clip_read`, `clip_cameras` | Available silent recordings on a subset of history cameras |
+| Sound labels | `sound_read`, `sound_cameras` | Sound events, times and scores on a subset of history cameras |
+
+Choose up to 64 distinct IDs. No selection grants nothing. Saving a role
+removal clears those targets across linked phones. For individual access,
+the CLI replaces all three lists together. The second example clears them.
+
+```sh
+docker compose exec agent python -m selene_agent.devices visits PAIRING_UUID demo_entry demo_drive --clips demo_drive --sounds demo_entry
+docker compose exec agent python -m selene_agent.devices visits PAIRING_UUID
+```
+
+The original `/me` scopes stay unchanged for compatibility. Use
+`GET /api/companion/pairing/visits/access` for the current selections.
+A shared display, snapshot permission or people permission alone has no
+visit access. Nothing here enables recording or microphone analysis.
 
 ## Operations access (HC-17)
 

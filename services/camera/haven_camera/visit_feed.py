@@ -11,6 +11,7 @@ from psycopg.pq import TransactionStatus
 from psycopg.rows import dict_row
 from pydantic import AwareDatetime, Field
 
+from . import visit_media
 from .routes import visit_links
 from .settings import Id, Model, Version
 from .settings_store import SettingsStore
@@ -124,6 +125,60 @@ class VisitFeed:
     def visits(self, camera: str, after: UUID | None = None, limit: int = 50):
         return self._page(after, limit, camera)
 
+    def cameras(self):
+        """History can outlive an active camera. Never include settings or bindings."""
+        with transaction(self.db) as cur:
+            rows = cur.execute(
+                """SELECT DISTINCT camera FROM camera_visits
+                   UNION SELECT c->>'id' AS camera FROM camera_settings_state s
+                   JOIN camera_settings_revisions r ON r.revision=s.active,
+                   jsonb_array_elements(r.document->'cameras') c ORDER BY camera"""
+            )
+            return {"schema_version": 1, "cameras": [r["camera"] for r in rows]}
+
+    def activity(
+        self, camera: str, sound: bool, after: UUID | None = None, limit: int = 50
+    ):
+        """Filter before paging. A hidden sound cannot add a row or extend its times."""
+        if type(sound) is not bool or type(limit) is not int or not 1 <= limit <= 100:
+            raise ValueError("invalid activity filters")
+        with transaction(self.db) as cur:
+            position = 0
+            if after:
+                row = cur.execute(
+                    """SELECT n.position FROM camera_visit_outbox n
+                       JOIN camera_visits v ON v.id=n.visit_id
+                       WHERE n.event_id=%s AND n.revision=1 AND v.camera=%s""",
+                    (after, camera),
+                ).fetchone()
+                if not row:
+                    raise ValueError("unknown cursor")
+                position = row["position"]
+            rows = cur.execute(
+                """SELECT n.event_id, v.id AS visit_id, v.camera, v.revision,
+                          v.state, v.end_reason, visible.*
+                   FROM camera_visit_outbox n JOIN camera_visits v ON v.id=n.visit_id
+                   CROSS JOIN LATERAL (
+                       SELECT min(o.observed_at) AS started_at, max(o.observed_at) AS last_at,
+                              array_agg(DISTINCT o.label ORDER BY o.label) AS labels
+                       FROM camera_visit_members m JOIN camera_observations o ON o.member_id=m.id
+                       WHERE m.visit_id=v.id AND (o.kind<>'sound' OR %s)
+                       HAVING bool_and(o.camera=v.camera) AND bool_or(o.kind<>'gap')
+                   ) visible
+                   WHERE n.revision=1 AND v.camera=%s AND (%s=0 OR n.position<%s)
+                   ORDER BY n.position DESC LIMIT %s""",
+                (sound, camera, position, position, limit + 1),
+            ).fetchall()
+        cursor = rows[limit - 1]["event_id"] if len(rows) > limit else None
+        for row in rows:
+            del row["event_id"]
+        return {
+            "schema_version": 1,
+            "sound": sound,
+            "items": rows[:limit],
+            "next": cursor,
+        }
+
     def detail(self, visit_id: UUID, *, notice: Notice | None = None):
         with transaction(self.db) as cur:
             # One coherent revision across the projection, even on a read-only
@@ -182,25 +237,9 @@ class VisitFeed:
                 settings = SettingsStore(self.db).read(visit["config_revision"])
                 camera = next(c for c in settings.cameras if c.id == visit["camera"])
                 visit["sound_context"] = sound_context(visit["observations"], camera)
-            # A decision owns only its exact retained crop. Keep bytes, storage
-            # keys, owner lists and file digests outside the visit projection.
-            visit["face_evidence"] = cur.execute(
-                """SELECT e.id AS evidence_id, f.id AS decision_id, e.kind, e.expires_at
-                   FROM camera_visit_members m
-                   JOIN camera_observations o ON o.member_id=m.id
-                   JOIN camera_visit_faces f ON f.observation_id=o.id
-                   JOIN camera_evidence e ON e.owners @> ARRAY[f.id]
-                   WHERE m.visit_id=%s AND e.camera=o.camera AND e.revision=%s
-                     AND e.track_id=m.track_id AND e.crop=f.crop
-                     AND e.epoch=(f.main_timing->>'epoch')::bigint
-                     AND e.start_at=(f.main_timing->>'observed_at')::timestamptz
-                     AND e.kind<>'clip' AND e.state='ready' AND NOT e.blocked AND e.expires_at>%s
-                     AND NOT EXISTS (SELECT 1 FROM camera_evidence_erased d
-                         WHERE (d.scope='owner' AND d.id=f.id)
-                            OR (d.scope='evidence' AND d.id IN (e.id,e.parent_id)))
-                   ORDER BY e.start_at,e.id LIMIT 512""",
-                (visit_id, visit["config_revision"], self.clock()),
-            ).fetchall()
+            visit["face_evidence"], visit["clips"] = visit_media.references(
+                cur, visit, self.clock()
+            )
             visit["moves"] = cur.execute(
                 """SELECT member_id, from_id, to_id, moved_at FROM camera_visit_moves
                    WHERE from_id=%s OR to_id=%s ORDER BY position DESC LIMIT 100""",

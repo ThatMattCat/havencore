@@ -877,7 +877,7 @@ and the PostgreSQL and Mosquitto images from Compose cached locally, run
 
 ```sh
 docker compose --profile kokoro --profile camera-shadow config --quiet
-docker build -t havencore-camera:0.16.0 services/camera
+docker build -t havencore-camera:0.17.0 services/camera
 HAVEN_CAMERA_TEST_MODEL=/absolute/path/to/ssd_mobilenet_v1_12.onnx services/camera/test-shadow.sh
 ```
 
@@ -932,6 +932,41 @@ do not expire visit history.
   `host=/run/shadow-db dbname=camera_shadow user=camera_shadow`, update
   the mounted files and restart. Disable an individual camera with
   `enabled: false`. Leave the service stopped when none are enabled.
+
+### Agent visit reads
+
+CAM-08a adds a separate, optional [Compose override](../../compose.camera-visits.yaml).
+The shadow profile alone keeps these reads private. Adding the override
+connects only the agent to the private network and mounts only the read
+credential at `/run/camera-visits/read`. Limit file access to the service
+users. The agent contacts the fixed private HTTP origin without redirects.
+It receives no database, broker or media mounts. Remove the override and
+recreate the agent to disconnect it during rollback.
+
+**The dashboard has no login.** Before enabling reads, restrict the agent
+and gateway to trusted users and review the [owner guide](../../docs/companion-pairing.md#visit-history-and-evidence-cam-08a).
+Check the merged configuration without starting services.
+
+```sh
+docker compose -f compose.yaml -f compose.camera-visits.yaml --profile kokoro --profile camera-shadow config --quiet
+```
+
+The [agent reads](../../docs/api-reference.md#authorized-camera-visits) require
+camera 0.17.0 or later. The shadow supervisor still saves no pictures or clips.
+For an authorized worker with storage enabled, use the exact face decision
+as sole owner of a crop and its thumbnail. For a silent clip, use one
+object's visit member UUID as sole owner and set its track UUID. A sighting
+from that member must lie in the half-open clip interval and match its epoch.
+Use a common verified epoch for that recording. Keep other clips private.
+Both kinds must match the camera and configuration revision. Shared files,
+blocked derivatives and expired evidence stay unavailable. Reads verify
+the requested visit revision, membership, file integrity and retention
+around file I/O. The agent checks current evidence and phone rights again
+after transfer, including on range requests.
+
+With `HAVEN_CAMERA_TEST_AGENT_IMAGE` set, the isolated image check also
+exercises [both agent projections](tests/visits_smoke.py) against the
+throwaway supervisor. The temporary reader receives only the test read token.
 
 ### Passive legacy comparison and rollback
 
@@ -1201,6 +1236,7 @@ vehicle and delayed motion at 500 ms. Compare `observed_at` with
 
 | Package | Adapter interface | Scenario and report | Settings | Models and live contracts |
 |---|---|---|---|---|
+| 0.17.0 | Scoped history and evidence reads | Replay unchanged | No change | Private ID catalog, activity pages, clip references and evidence bytes |
 | 0.16.0 | Directed links between camera-local sightings | Replay unchanged | YAML v1 adds optional routes | Private crossing uncertainty and visit links, unchanged notices |
 | 0.15.0 | Spatial rules on ordered tracker updates | Replay unchanged | YAML v1 adds optional spatial analysis and projection | Private sighting facts, unchanged notices |
 | 0.14.0 | Sound grouping and local sighting context | Replay unchanged | YAML v1 adds optional audio area and zone | Private group IDs, window timing and sighting references, unchanged notices |

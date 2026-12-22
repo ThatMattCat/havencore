@@ -1,0 +1,353 @@
+"""Project private camera history at the agent boundary. No shared response cache."""
+
+import asyncio
+import re
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Annotated
+from uuid import UUID
+
+import aiohttp
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
+from fastapi.exceptions import RequestValidationError
+from fastapi.routing import APIRoute
+
+from selene_agent.api import visit_models as wire
+from selene_agent.utils.device_registry import Device
+from selene_agent.utils.origins import is_same_host_origin
+
+_ROOT = "http://camera-shadow:6070/v1"
+_TOKEN = Path("/run/camera-visits/read")
+_HEADERS = {"Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff"}
+
+
+def deny(status=404):
+    raise HTTPException(status, "Camera activity unavailable", headers=_HEADERS)
+
+
+class PrivateRoute(APIRoute):
+    def get_route_handler(self):
+        handle = super().get_route_handler()
+
+        async def private(request):
+            try:
+                response = await handle(request)
+            except RequestValidationError:
+                deny(422)
+            response.headers.update(_HEADERS)
+            return response
+
+        return private
+
+
+def _read_token():
+    with _TOKEN.open() as source:
+        data = source.read(130)
+    if len(data) == 130 or not re.fullmatch(r"[A-Za-z0-9_-]{43,128}", data.strip()):
+        deny(503)
+    return data.strip()
+
+
+async def _get(path, params, *, media_type="application/json"):
+    """Only fixed private destinations, service credentials and bounded responses."""
+    try:
+        token = await asyncio.to_thread(_read_token)
+        maximum = (4 if media_type == "application/json" else 64) << 20
+        async with (
+            aiohttp.ClientSession(
+                timeout=aiohttp.ClientTimeout(total=12, connect=2), auto_decompress=False
+            ) as client,
+            client.get(
+                _ROOT + path,
+                params=params,
+                headers={"Authorization": "Bearer " + token},
+                allow_redirects=False,
+            ) as reply,
+        ):
+            if reply.status == 400:
+                deny(400)
+            if reply.status == 404:
+                deny()
+            if reply.status != 200 or reply.content_type != media_type or reply.headers.get("Content-Encoding"):
+                deny(502)
+            size = reply.content_length
+            if size is None or not 0 < size <= maximum:
+                deny(502)
+            return await reply.content.readexactly(size)
+    except (aiohttp.ClientError, TimeoutError, OSError, ValueError, asyncio.IncompleteReadError):
+        deny(503)
+
+
+async def _read(model, path, **params):
+    data = await _get(path, params)
+    try:
+        return model.model_validate_json(data, strict=True)
+    except ValueError:
+        deny(502)
+
+
+def phone_access(device: Device) -> wire.Access:
+    if device.display or not device.visit_cameras:
+        deny(403)
+    history = set(device.visit_cameras)
+    return wire.Access(
+        visit_cameras=device.visit_cameras,
+        clip_cameras=sorted(history.intersection(device.clip_cameras)),
+        sound_cameras=sorted(history.intersection(device.sound_cameras)),
+        people=device.people_access in ("read", "review"),
+    )
+
+
+@dataclass(frozen=True)
+class Reader:
+    access: wire.Access
+    check: Callable[[], Awaitable[None]]
+    dashboard: bool = False
+
+    def require(self, camera):
+        if camera not in self.access.visit_cameras:
+            deny(403)
+
+
+async def _dashboard(request: Request):
+    headers = request.headers
+    if (
+        headers.getlist("x-havencore-dashboard") != ["camera-visits"]
+        or "authorization" in headers
+        or headers.getlist("sec-fetch-site") not in ([], ["same-origin"])
+        or len(headers.getlist("origin")) > 1
+        or ("origin" in headers and not is_same_host_origin(headers["origin"], headers.get("host")))
+    ):
+        deny(403)
+    catalog = await _read(wire.Catalog, "/cameras")
+
+    async def trusted():
+        pass
+
+    return Reader(
+        wire.Access(
+            visit_cameras=catalog.cameras, clip_cameras=catalog.cameras, sound_cameras=catalog.cameras, people=True
+        ),
+        trusted,
+        dashboard=True,
+    )
+
+
+def _links(visit, access, observations):
+    # The service resolves both endpoints and supporting evidence in one fresh
+    # snapshot. Do not treat the local revision as a validator for the peer.
+    for link in visit.links:
+        a, b = link.departure, link.arrival
+        if (
+            not link.enabled
+            or a.camera == b.camera
+            or a.visit_id == b.visit_id
+            or a.camera not in access.visit_cameras
+            or b.camera not in access.visit_cameras
+        ):
+            continue
+        local = a if a.visit_id == visit.visit_id else b
+        sighting = observations.get(local.observation_id)
+        if (
+            local.visit_id != visit.visit_id
+            or local.camera != visit.camera
+            or not sighting
+            or sighting.kind != "object"
+            or not any(
+                fact.kind == "crossing" and fact.line == local.line and fact.direction == local.direction
+                for fact in sighting.spatial
+            )
+        ):
+            continue
+        support = link.corroboration
+        if support.kind == "independent_matches":
+            if not access.people:
+                continue
+        elif not support.observation_id or (
+            local == b
+            and (support.observation_id not in observations or observations[support.observation_id].kind != "ha")
+        ):
+            continue
+        yield wire.Link(
+            route_id=link.route_id,
+            departure=a,
+            arrival=b,
+            travel_ms=link.travel_ms,
+            uncertainty_ms=link.uncertainty_ms,
+        )
+
+
+def _evidence(visit, access, observations):
+    now = datetime.now(UTC)
+    if access.people:
+        owners = {
+            o.decision_id: o
+            for o in visit.observations
+            if o.kind == "object" and o.label == "person" and o.decision_id and o.decision
+        }
+        for item in visit.face_evidence:
+            owner = owners.get(item.decision_id)
+            if owner and item.expires_at > now:
+                yield wire.Evidence(
+                    evidence_id=item.evidence_id,
+                    member_id=owner.member_id,
+                    observation_id=owner.id,
+                    expires_at=item.expires_at,
+                    kind="thumbnail" if item.kind == "thumbnail" else "face",
+                )
+    if visit.camera in access.clip_cameras:
+        for clip in visit.clips:
+            if clip.expires_at > now and any(
+                o.kind == "object"
+                and o.member_id == clip.member_id
+                and clip.start_at <= o.observed_at < clip.end_at
+                for o in observations.values()
+            ):
+                yield wire.Evidence(**clip.model_dump())
+
+
+def _project(visit, reader):
+    access = reader.access
+    observations = {}
+    for row in visit.observations:
+        # A visit is camera-local. Refuse inseparable or ambiguous source data.
+        if (
+            row.camera != visit.camera
+            or row.id in observations
+            or (row.kind == "sound") != (row.label in wire.SOUNDS)
+        ):
+            deny()
+        if row.kind == "sound" and row.camera not in access.sound_cameras:
+            continue
+        observations[row.id] = wire.Observation(
+            id=row.id,
+            member_id=row.member_id,
+            observed_at=row.observed_at,
+            kind=row.kind,
+            label=row.label,
+            validity=row.validity,
+            ha_state=row.ha_state if row.kind == "ha" else None,
+            score=row.score,
+            spatial=row.spatial if row.kind == "object" else [],
+            face=row.decision if access.people and row.kind == "object" and row.label == "person" else None,
+        )
+    if not any(o.kind != "gap" for o in observations.values()):
+        deny()
+    times = [o.observed_at for o in observations.values()]
+    return wire.Detail(
+        schema_version=1,
+        camera=visit.camera,
+        visit_id=visit.visit_id,
+        started_at=min(times),
+        last_at=max(times),
+        labels=sorted({o.label for o in observations.values()}),
+        observations=list(observations.values()),
+        revision=visit.revision if reader.dashboard else None,
+        state=visit.state if reader.dashboard else None,
+        end_reason=visit.end_reason if reader.dashboard else None,
+        evidence=list(_evidence(visit, access, observations)),
+        links=list(_links(visit, access, observations)),
+    )
+
+
+async def _detail(reader, camera, visit_id):
+    reader.require(camera)
+    visit = await _read(wire.Visit, f"/visits/{visit_id}")
+    if visit.camera != camera or visit.visit_id != visit_id:
+        deny()
+    return _project(visit, reader), visit.revision
+
+
+def _media(data, media_type, ranges):
+    size = len(data)
+    headers = {"Accept-Ranges": "bytes"}
+    if not ranges:
+        return Response(data, media_type=media_type, headers=headers)
+    match = re.fullmatch(r"bytes=([0-9]{0,19})-([0-9]{0,19})", ranges[0], re.IGNORECASE)
+    if len(ranges) == 1 and match:
+        left, right = match.groups()
+        start = int(left) if left else max(0, size - int(right or 0))
+        end = min(size - 1, int(right)) if left and right else size - 1
+        if start <= end:
+            headers["Content-Range"] = f"bytes {start}-{end}/{size}"
+            return Response(data[start : end + 1], 206, media_type=media_type, headers=headers)
+    headers["Content-Range"] = f"bytes */{size}"
+    return Response(status_code=416, headers=headers)
+
+
+def routes(prefix, authorize):
+    router = APIRouter(prefix=prefix, route_class=PrivateRoute)
+    Current = Annotated[Reader, Depends(authorize)]
+
+    @router.get("/access")
+    async def access(reader: Current) -> wire.Access:
+        return reader.access
+
+    @router.get("")
+    async def visits(filters: Annotated[wire.Filters, Query()], reader: Current) -> wire.Page:
+        reader.require(filters.camera)
+        sound = filters.camera in reader.access.sound_cameras
+        page = await _read(
+            wire.Activity,
+            "/activity",
+            sound=str(sound).lower(),
+            **filters.model_dump(mode="json", exclude_none=True),
+        )
+        if page.sound != sound or len(page.items) > filters.limit:
+            deny(502)
+        for row in page.items:
+            if row.camera != filters.camera or (not sound and wire.SOUNDS.intersection(row.labels)):
+                deny(502)
+            if not reader.dashboard:
+                row.revision = row.state = row.end_reason = None
+        await reader.check()
+        return wire.Page(schema_version=1, items=page.items, next=page.next)
+
+    @router.get("/{visit_id}", response_model_exclude_none=True)
+    async def detail(visit_id: UUID, target: Annotated[wire.Target, Query()], reader: Current) -> wire.Detail:
+        result, _ = await _detail(reader, target.camera, visit_id)
+        await reader.check()
+        return result
+
+    @router.get(
+        "/{visit_id}/evidence/{evidence_id}",
+        response_class=Response,
+        responses={
+            200: {"content": {"image/png": {}, "video/mp4": {}}},
+            206: {"description": "Single byte range"},
+            416: {"description": "Invalid range"},
+        },
+    )
+    async def evidence(
+        request: Request,
+        visit_id: UUID,
+        evidence_id: UUID,
+        target: Annotated[wire.Target, Query()],
+        reader: Current,
+    ):
+        result, revision = await _detail(reader, target.camera, visit_id)
+        item = next((e for e in result.evidence if e.evidence_id == evidence_id), None)
+        if not item:
+            deny()
+        await reader.check()
+        media_type = "video/mp4" if item.kind == "clip" else "image/png"
+        data = await _get(
+            f"/visits/{visit_id}/evidence/{evidence_id}",
+            {"camera": target.camera, "revision": revision},
+            media_type=media_type,
+        )
+        # Files can be erased or blocked by a mask change without a visit edit.
+        # Re-resolve the reference after the transfer, then check the principal.
+        latest, _ = await _detail(reader, target.camera, visit_id)
+        await reader.check()
+        if item not in latest.evidence or item.expires_at <= datetime.now(UTC):
+            deny()
+        ranges = [] if "if-range" in request.headers else request.headers.getlist("range")
+        return _media(data, media_type, ranges)
+
+    return router
+
+
+dashboard = routes("/camera-visits", _dashboard)

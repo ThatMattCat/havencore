@@ -1,0 +1,7 @@
+# Optional private visit reads. The agent never mounts the camera media volume.
+services:
+  agent:
+    networks:
+      camera_private: {}
+    volumes:
+      - ./volumes/camera-shadow/config/read:/run/camera-visits/read:ro
