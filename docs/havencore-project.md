@@ -15,9 +15,10 @@ measurements, offline replay and opt-in checks by camera and lighting.
 CAM-03a adds complete, resumable rescans with a dashboard preview.
 CAM-03b binds recognition to one subject and preserves the face region.
 CAM-03c and CAM-03d separate labels and corrections from adding a
-reference on the dashboard and paired phones. Verified locally, awaiting
-rollout. Next in the [camera queue](#camera-work), CAM-04a starts the
-private camera service and deterministic replay.
+reference on the dashboard and paired phones. CAM-04a adds the private
+service skeleton and deterministic offline replay. Verified locally,
+awaiting rollout. Next in the [camera queue](#camera-work), CAM-04b
+versions camera profiles and settings.
 HC-01 through HC-38 remain complete and deployed.
 For each `next` or `fresh next`, follow [Next steps](#next-steps)
 and the [handoff instructions](#working-across-checkouts).
@@ -33,8 +34,8 @@ The dated notes under each milestone describe that step when verified.
 tracking, visits, sound and evidence on the HavenCore host. Use the
 existing USB Coral directly on that host with a CPU fallback. Keep
 Glimmer for selected scenes. See the [design](services/camera/design.md)
-and [trial plan](services/camera/verification.md). The new camera service
-and hardware trials remain planned.
+and [trial plan](services/camera/verification.md). Live capture in the
+new service and hardware trials remain planned.
 
 | Milestones | What is available | Where to look |
 |---|---|---|
@@ -993,9 +994,14 @@ household media, real notifications and deployment remain separate.
 
 #### Build the local camera service
 
-- [ ] **CAM-04a — Create the camera package and deterministic replay.**
+- [x] **CAM-04a — Create the camera package and deterministic replay.**
   Server. Add the private service skeleton, adapter interfaces, fake clock,
   scenario format and a runnable offline smoke test with no live dependencies.
+  - Server, 2026-12-22. [Offline replay](../services/camera/README.md#offline-smoke-test)
+    passed 10 standard-library tests and one in-process FastAPI test.
+    Source and installed CLI reports were byte-identical for three synthetic
+    cameras, six observations and one reset. Visits use fixture grouping.
+    No deployment, device access or notifications.
 - [ ] **CAM-04b — Version camera profiles and settings.**
   Server. Implement validated configuration, secret references, capabilities,
   CLI import, redacted export, revision conflict tests and known-good restore.

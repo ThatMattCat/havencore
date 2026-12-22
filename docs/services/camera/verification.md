@@ -2,9 +2,11 @@
 
 [Owner plan](../../camera-plan.md) · [Service design](design.md) · [Queue and evidence](../../havencore-project.md#camera-work)
 
-These are proposed experiments and release criteria. No custom service,
-Coral trial, camera installation or rollout is claimed here. Use generated
-fixtures and isolated data stores for coding. Record hardware checks,
+These are proposed experiments and release criteria. The
+[offline smoke test](../../../services/camera/README.md#offline-smoke-test)
+covers synthetic logic only. Coral trials, camera installation and rollout
+remain pending. Use generated fixtures and isolated data stores for coding.
+Record hardware checks,
 deployment, phone installation and owner observations separately on the
 board. Keep images, private audio, addresses, device IDs, names and
 household activity out of published test results.
@@ -98,13 +100,16 @@ slot or port and driver checks, cost, and a rollback path on this host.
 
 ## Test harness
 
-Build one deterministic replay command that accepts a versioned scenario,
-fixture streams, optional synthetic HA and sound events, configuration
-revision, clock and backend selection. Emit a machine-readable visit trace,
-resource report and a redacted comparison with the expected result. Include
-the command, fixture generator, seed and dependency versions in the service
-README when they exist. Use a disposable database, local test broker, fake
-notifiers, temporary media root and no route to household services.
+The [replay command](../../../services/camera/README.md#scenario-v1)
+accepts a versioned scenario with fixture streams, optional synthetic HA
+and sound events, a configuration revision and a clock origin. The only
+backend is `fixture`. The command emits a JSON trace grouped by camera and
+epoch, work counts and a redacted comparison with expected observations.
+
+As adapters ship, keep the command, fixture generator, seed and dependency
+versions in the service README. For integration tests use a disposable
+database, local test broker, fake notifiers, temporary media root and no
+route to household services.
 
 Use three levels of replay. Keep the same scoring code across all three.
 
