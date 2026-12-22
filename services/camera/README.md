@@ -226,9 +226,10 @@ source connection is enabled.
   for missing coverage, disabled buffering, busy workers, reset or stop.
   An unknown packet duration establishes only the frame's millisecond.
   A reset or stop invalidates the whole request.
-- The synchronous `emit(picture)` callback receives one packed, masked
-  RGB24 image at a time. Consume promptly or hand it to a bounded queue.
-  Keep callbacks nonblocking. Recheck `capture.current(picture)` before
+- The `emit(picture)` callback receives one packed, masked RGB24 image
+  at a time. Consume promptly or hand it to a bounded queue. An async
+  callback can wait for queue space within the recovery deadline.
+  Keep the capture loop nonblocking. Recheck `capture.current(picture)` before
   using delayed results. The picture expires with its group of packets.
   Never bridge gaps by repeating an image.
 - `await capture.stop(camera)` invalidates issued work, clears both
@@ -278,10 +279,10 @@ python -m unittest discover -s tests -p test_recovery.py -v
 
 CAM-04e adds a private [PostgreSQL catalog](haven_camera/evidence.sql)
 and [local store](haven_camera/evidence.py) for selected event media.
-**Recording defaults off.** The supplied fixtures, replay, settings CLI
-and reader never start a recorder. Shadow settings reject both save
-options. The [private visit route](../../docs/api-reference.md#private-camera-visits)
-can serve eligible evidence written by isolated tests. The legacy face
+**Recording defaults off.** Only [explicit private replay](#record-replay-evidence)
+connects the camera worker to storage. The supplied settings enable neither
+kind. Shadow settings reject both save options. The [private visit route](../../docs/api-reference.md#private-camera-visits)
+can serve eligible evidence in isolation. The legacy face
 service keeps its own snapshots, gallery and vectors.
 
 ### Fixture settings and limits
@@ -375,8 +376,8 @@ containing filesystem details out of API responses and logs.
    point a restored catalog at another instance's working volume.
 
 The [evidence tests](tests/test_evidence.py) use the video extra and
-`HAVEN_CAMERA_TEST_DSN` described above. The service shell does not yet
-schedule startup, expiry or health reporting.
+`HAVEN_CAMERA_TEST_DSN` described above. Shadow maintains its volume even with recording off.
+The finite replay command maintains its private volume only during the run.
 
 ```sh
 python -m unittest discover -s tests -p test_evidence.py -v
@@ -526,10 +527,10 @@ The build needs the public artifacts or their build cache. The test runs
 offline without the USB overlay.
 
 ```sh
-docker build --target coral -t havencore-camera:0.28.0-coral services/camera
+docker build --target coral -t havencore-camera:0.29.0-coral services/camera
 HAVEN_CAMERA_TEST_MODEL=/absolute/path/to/ssd_mobilenet_v1_12.onnx \
 HAVEN_CAMERA_TEST_CORAL=/absolute/path/to/tflite-pair \
-  services/camera/test-shadow.sh havencore-camera:0.28.0-coral
+  services/camera/test-shadow.sh havencore-camera:0.29.0-coral
 ```
 
 The [image test](tests/coral_smoke.py) checks the model pair, the TFLite
@@ -869,9 +870,73 @@ from household services. Compose supplies no socket or profile mapping.
    the visit, segment and frames under the writer lock before saving.
    A new visit clears unresolved and final results even when the track
    continues. Read the [private visit detail](../../docs/api-reference.md#private-camera-visits)
-   in the isolated database. No image bytes are saved by this command.
+   in the isolated database. This invocation saves no image bytes.
    [Verification](../../docs/services/camera/verification.md#private-face-replay)
    separates the generated, simulated and untested portions.
+
+### Record replay evidence
+
+Camera 0.29.0 can retain selected evidence from a **generated** pair.
+Use the [private replay setup](#private-face-replay) and a new disposable
+catalog. Three separate choices are required.
+
+1. In a copy of the operator inventory, set `allow_stills` and/or
+   `allow_clips` to true on the matching binding. Review the [volume limits](#fixture-settings-and-limits)
+   and optional [visit limits](#bound-visit-history).
+2. In the matching CPU replay camera, request each permitted kind with
+   `media: {save_stills: true, save_clips: true}`. Publish the two edited
+   files together. Face crops require calibrated recognition. For clips
+   alone, omit recognition, set only `save_clips` and omit `--socket-dir`.
+3. Supply `--media-root` explicitly at replay time. Use a dedicated
+   private directory on a volume with room above the reserve. Reuse
+   the same directory for every run on that catalog. This example starts
+   with an unpublished database and both kinds enabled. Set `$inventory`
+   to the edited inventory and `$media` to a new path.
+
+   ```sh
+   mkdir -m 700 "$media"
+   haven-camera-settings import "$trial" --inventory "$inventory" --name trial --expected-revision 0
+   python -m haven_camera.face_replay demo_entry --inventory "$inventory" \
+     --fixtures "$generated" --model "$HAVEN_CAMERA_TEST_MODEL" \
+     --socket-dir "$private" --media-root "$media"
+   ```
+
+The [recorder](haven_camera/replay_evidence.py) uses the existing masked
+main ring and a separate catalog connection. It queues up to 32 requests
+with timestamps and IDs. Two pictures can wait for the encoder. Both
+roles of a fixture pair share one UTC origin. The writer checks the
+active run, revision and ownership before reservation and publication.
+
+- An identified or unmatched decision with an exact crop can own one
+  PNG and its thumbnail. The worker recovers the selected main instant
+  again and compares the entire timestamp, including the session and
+  packet number. Missing, uncertain and no-face results save no still.
+  A file creates no review case and cannot add a reference.
+- A committed object sighting requests a silent clip for that member.
+  More sightings extend the window through post-roll. Each window uses
+  at most 30 seconds and three quarters of the ring duration. Pre-roll
+  takes at most three quarters of that window. Leave space for recovery
+  and expect less coverage at file boundaries or under pressure.
+  A tracker gap or visit change cuts the window. Missing main packets
+  split the recording. Keep only contiguous runs of at least two frames
+  containing a sighting for that member and epoch. Never fill a gap by
+  holding or repeating a frame.
+- Check `evidence` in the command output. `stills` counts saved pairs
+  and `clips` counts separate files. `gaps` includes unavailable
+  post-roll at file end. Busy queues, invalid or expired pictures,
+  missing owners, incomplete clips and storage pressure can leave a
+  visit with less media or none. Counts describe writes. Check current
+  availability on read. A stale settings revision requires a fresh run.
+
+The command reconciles at startup, sweeps during replay and at completion,
+and closes remaining recorded activity as history with `end_reason=reset`.
+There is no background service after exit. Reads enforce file deadlines.
+Continue [maintenance](#worker-contract-and-recovery) on a retained test
+catalog, including visit sweeps, or dispose of the catalog and volume
+together. Use only the [existing authorized reads](#agent-visit-reads)
+in isolation. The command starts no network listener. See the
+[generated playback checks](../../docs/services/camera/verification.md#private-evidence-and-playback)
+for the tested clients and decoder limits.
 
 ## Visit history v1
 
@@ -907,8 +972,8 @@ psycopg connection with `autocommit=True` to each worker or request.
    that key. Missing, uncertain and no-face outcomes stay distinct from
    unmatched. No decision opens a review, trains a gallery or grants access.
    For a separately permitted still, verify the selected main picture
-   again and pass its exact crop, track UUID and the returned detail row's
-   `decision_id` as owner to the [evidence store](#worker-contract-and-recovery).
+   again and pass its exact crop, track UUID and the committed
+   `decision_id` returned by `face()` as owner to the [evidence store](#worker-contract-and-recovery).
    Detail projects only available matching IDs. Recheck availability on read.
 5. Schedule `tick()` even when the camera is silent. For RTSP pass the
    current preview epoch as `preview_epoch` so a failed reader can
@@ -1152,7 +1217,7 @@ and the PostgreSQL and Mosquitto images from Compose cached locally, run
 
 ```sh
 HOST_IP_ADDRESS=127.0.0.1 docker compose --env-file /dev/null --profile kokoro --profile camera-shadow config --quiet
-docker build -t havencore-camera:0.28.0 services/camera
+docker build -t havencore-camera:0.29.0 services/camera
 HAVEN_CAMERA_TEST_MODEL=/absolute/path/to/ssd_mobilenet_v1_12.onnx services/camera/test-shadow.sh
 ```
 
@@ -1310,7 +1375,7 @@ sound and rollback checks, with their optional variables unset.
 ```sh
 HAVEN_CAMERA_TEST_MODEL=/absolute/path/to/ssd_mobilenet_v1_12.onnx \
 HAVEN_CAMERA_TEST_AGENT_IMAGE=agent:latest HAVEN_CAMERA_TEST_RTSP=1 \
-services/camera/test-shadow.sh havencore-camera:0.28.0
+services/camera/test-shadow.sh havencore-camera:0.29.0
 ```
 
 The script creates a disposable internal network and generated H.264
@@ -1798,6 +1863,7 @@ and [upgrade steps](EXTENDING.md#upgrade-or-revert).
 
 | Package | Adapter interface | Scenario and report | Settings | Models and live contracts |
 |---|---|---|---|---|
+| 0.29.0 | Async recovery sink and committed decision IDs | Optional replay evidence counters | Same opt-in media fields | Same private and paired visit reads |
 | 0.28.0 | Private matcher socket v1 | Paired MKV replay | Optional replay recognition dimensions and synthetic HA labels | Revisioned face decisions in replay only |
 | 0.27.0 | Unchanged capture | Unchanged scenario v1 | Optional inventory `visit_history` | Bounded private history and recovery, same visit and notice formats |
 | 0.26.0 | Preview epoch on RTSP writer ticks | Unchanged scenario v1 | YAML v1 unchanged | Private reader and tracker gaps, same visit and notice v1 formats |

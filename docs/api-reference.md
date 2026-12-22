@@ -855,7 +855,11 @@ subject, group other members or authorize a further hop.
 
 From camera 0.17.0 detail adds `clips` with `evidence_id`, `kind`,
 `member_id`, `start_at`, `end_at` and `expires_at`. The two evidence lists
-share a 512-file limit. See [ownership checks](../services/camera/README.md#agent-visit-reads).
+share a 512-file limit. Camera 0.29.0 [private replay](../services/camera/README.md#record-replay-evidence)
+can populate both lists. The decision owns the crop and thumbnail.
+A clip belongs to one object member. A coverage gap can yield several
+clips. File availability can change without a visit revision change.
+See [ownership checks](../services/camera/README.md#agent-visit-reads).
 
 ### Authorized camera visits
 
@@ -903,7 +907,10 @@ includes the following fields.
 - Each evidence reference has `evidence_id`, `member_id`, `expires_at`
   and `kind`. A `face` or `thumbnail` adds `observation_id` and needs
   people access. A `clip` adds `start_at` and `end_at` and needs clip
-  access for that camera. A reference alone grants nothing.
+  access for that camera. Require a sighting for that member in the
+  half-open interval from `start_at` through just before `end_at`.
+  A reference alone grants nothing. The phone checks the reference
+  again after transfer and while the file is open.
 
 Missing or revoked phone credentials return 401. Denied access or an
 in-flight grant change returns 403. Missing, hidden or stale records

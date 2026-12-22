@@ -761,7 +761,11 @@ On an unlocked personal phone, open **More → Camera visits** or select
 or silent clip to load it. The [sequence](../../havencore-companion-app/docs/mobile-design.md#camera-visits)
 remains available if the phone cannot play the recording. Leaving the
 app closes the private view. The phone checks grants during use and
-discards the page when access changes. Use **Refresh** to check again.
+discards the page when access changes. It also checks the selected
+recording after download and every ten seconds while open. If a mask
+change, deletion or expiry withdraws it, the phone closes the media.
+Use **Refresh** to check again. [Generated replay](../services/camera/README.md#record-replay-evidence)
+is the only connected recorder. Shadow still saves no visit media.
 
 Choose **Camera health** for the selected camera on the phone or
 **Cameras → Health** on the trusted dashboard. The [report](api-reference.md#camera-health)

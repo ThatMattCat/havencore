@@ -28,6 +28,8 @@ class TrackRecorder:
         self._coverage = None
         self._last: Timestamp | None = None
         self._visit: UUID | None = None
+        # Only committed object sightings from the most recent update.
+        self.recorded: dict[UUID, UUID] = {}
         self._saved: dict[UUID, tuple[Sighting, int | None]] = {}
         self._eligible: dict[IdentityKey, tuple[Sighting, ...]] = {}
         self._spatial = (
@@ -91,6 +93,7 @@ class TrackRecorder:
 
     def observe(self, update: Update) -> UUID | None:
         """Submit every update in order, including quiet, missing and reset frames."""
+        self.recorded = {}
         store, stamp = self.store, update.source
         if stamp.stream != (store.camera, "sub") or self._run != store.run_id:
             raise StaleFrame
@@ -153,12 +156,14 @@ class TrackRecorder:
                 if change == "opened":
                     saved = {}
                     keep = matched
+            recorded = {}
             if visit:
-                self._record(cur, visit, update, saved, keep, change, events)
+                recorded = self._record(cur, visit, update, saved, keep, change, events)
 
         # Publish new in-memory state only after SQL commits. Never pool two
         # segments or carry a pending decision into a continuation visit.
         current = visit["id"] if visit else None
+        self.recorded = recorded
         self._paths = paths
         if current != self._visit:
             self._eligible.clear()
@@ -184,6 +189,7 @@ class TrackRecorder:
 
     def _record(self, cur, visit, update, saved, keep, change, events):
         changed = False
+        recorded = {}
         for track in (*update.ended, *update.tracks):
             interrupted = track.state != "active" or track.segment is None
             if track.end_reason or (interrupted and track.track_id in saved):
@@ -213,17 +219,19 @@ class TrackRecorder:
             if facts and self.store.routes:
                 record_passages(cur, self.store, sighting_id, a.detection.label, facts)
             saved[track.track_id] = (track.last, segment)
+            recorded[member["id"]] = track.track_id
         if update.coverage == "gap" and (
             self._coverage != "gap" or self._visit != visit["id"]
         ):
             changed |= self.store._gap(cur, visit, update.source)
         if keep or changed:
             self.store._emit(cur, visit, change)
+        return recorded
 
     def face(
         self, decision: Decision, *, model_revision: str, gallery_revision: str
-    ) -> bool:
-        """Append a selector change to its exact source sighting. Refuse stale work."""
+    ) -> UUID | None:
+        """Return the committed decision ID only for a new, exact sighting."""
         store = self.store
         if store.mode != "replay":
             raise StaleFrame
@@ -289,20 +297,21 @@ class TrackRecorder:
                 ),
             ).fetchone()
             if row and row["decision_id"]:
-                return False
+                return None
             if not row and store._size(cur, self._visit) >= MAX_OBSERVATIONS:
-                return False
+                return None
             key = (
                 row["id"]
                 if row
                 else self._sighting(cur, member["id"], track_id, view, segment)
             )
+            decision_id = store.next_id()
             cur.execute(
                 """INSERT INTO camera_visit_faces
                    (id,observation_id,model_revision,gallery_revision,main_timing,crop,result)
                    VALUES (%s,%s,%s,%s,%s,%s,%s)""",
                 (
-                    store.next_id(),
+                    decision_id,
                     key,
                     model_revision,
                     gallery_revision,
@@ -313,4 +322,4 @@ class TrackRecorder:
             )
             visit["last_at"] = max(visit["last_at"], decision.sub.observed_at)
             store._emit(cur, visit, "updated")
-            return True
+            return decision_id

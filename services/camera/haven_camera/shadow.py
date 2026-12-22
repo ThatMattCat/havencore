@@ -20,6 +20,7 @@ from .ingest import Supervisor, probe
 from .legacy import MAX_AGE_MS, LegacySource, millis
 from .media_volume import StoragePressure, locked_volume
 from .microphone import Microphone
+from .replay_evidence import ReplayEvidence
 from .settings import Inventory, Settings, resolve
 from .settings_io import SettingsError
 from .settings_store import RevisionConflict, SettingsStore
@@ -85,7 +86,16 @@ class CameraWorker:
     """One serialized scanner, tracker and SQL writer. Ticks continue in silence."""
 
     def __init__(
-        self, config, source, pool, store, sound_groups, inlet, *, matcher=None
+        self,
+        config,
+        source,
+        pool,
+        store,
+        sound_groups,
+        inlet,
+        *,
+        matcher=None,
+        evidence=None,
     ):
         self.config = config
         self.cycle = asyncio.Lock()
@@ -120,6 +130,18 @@ class CameraWorker:
         self.status = "waiting" if source is not None else "sensor_only"
         self.started_at = utcnow()
         self.last_sample = self.last_scan = self.lag_ms = None
+        self.recording = None
+        self.evidence = evidence
+        if evidence is not None and (
+            store.mode != "replay"
+            or self.producer != "fixture"
+            or source is None
+            or not (config.camera.media.save_stills or config.camera.media.save_clips)
+            or not store.run_id
+            or store.run_id != evidence.visit_run
+            or config != evidence.replay_config(store.camera, store.revision)
+        ):
+            raise ValueError("evidence requires an opted-in replay writer")
 
     def retune(self, replacement):
         """Between frames, install fresh analysis under the new writer fence."""
@@ -182,6 +204,8 @@ class CameraWorker:
             if self.faces:
                 self.faces.reset()
         else:
+            if self.recording:
+                self.recording.observe(visit, update, self.recorder.recorded)
             if self.faces:
                 if visit != self._face_visit:
                     self.faces.reset()
@@ -200,12 +224,15 @@ class CameraWorker:
         if not revisions or self.retired:
             return False
         try:
-            return await asyncio.to_thread(
+            owner = await asyncio.to_thread(
                 self.recorder.face,
                 decision,
                 model_revision=revisions.model,
                 gallery_revision=revisions.gallery,
             )
+            if owner and self.recording:
+                self.recording.face(owner, decision)
+            return bool(owner)
         except StaleFrame:
             return False
 
@@ -220,13 +247,23 @@ class CameraWorker:
             )
 
     async def run(self, stopping):
+        if self.evidence is not None:
+            self.recording = ReplayEvidence(
+                self.source, self.evidence, self.config, stopping
+            )
         try:
             await self._scan_loop(stopping)
+        except BaseException:
+            if self.recording:
+                stopping.set()
+            raise
         finally:
             if self.faces:
                 self.faces.stop()
                 if self._face_job:
                     await asyncio.gather(self._face_job, return_exceptions=True)
+            if self.recording:
+                await self.recording.finish()
         self.ha.pending.clear()
         if self.source is not None and not self.retired:
             for track in self.tracker.stop():
@@ -258,7 +295,7 @@ class CameraWorker:
             if frame is None:
                 ended = True
                 self.status = "ended"
-                if self.faces:
+                if self.faces or self.recording:
                     # Finite replay. Flush the last views before ending the tracks.
                     if self._face_job:
                         await self._face_job

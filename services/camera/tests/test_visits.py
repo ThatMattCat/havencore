@@ -693,6 +693,80 @@ class TrackVisitTests(VisitCase):
         )
         self.assertEqual(data["observations"], self.feed.detail(visit)["observations"])
 
+    @unittest.skipUnless(find_spec("av"), "requires video extra")
+    def test_recording_requires_exact_committed_owner_frame_and_writer(self):
+        from haven_camera.evidence import EvidenceStore, Unavailable
+        from haven_camera.settings import Media, Retention
+
+        self.draft.cameras[0].media = Media(
+            save_stills=True, save_clips=True, unidentified=Retention(seconds=1)
+        )
+        self.inventory.sources[0].allow_stills = True
+        self.inventory.sources[0].allow_clips = True
+        self.inventory.reserve_bytes = 8192
+        self.publish(1)
+        self.writer = VisitStore(self.db, ENTRY, 2, clock=self.now)
+        self.writer.recover()
+        self.record = TrackRecorder(self.writer, self.plane)
+        self.scan(0, SEAM, RIGHT)
+        visit = self.scan(200, SEAM, RIGHT)
+        miss, known = self.decisions(MISS, KNOWN)
+        owner = self.save(miss)
+        other = self.save(known)
+        obs = next(
+            o
+            for o in self.feed.detail(visit)["observations"]
+            if o["decision_id"] == owner
+        )
+        member = obs["member_id"]
+        frame = asyncio.run(self.capture.aligned(miss.sub, tolerance_ms=80))
+        with tempfile.TemporaryDirectory() as root:
+            files = EvidenceStore(
+                self.db,
+                Path(root),
+                self.inventory,
+                2,
+                clock=self.now,
+                visit_run=self.writer.run_id,
+            )
+            args = {"current": self.capture.current, "track_id": miss.key[0]}
+            for change in (
+                {"owners": (other,)},
+                {"owners": (member,)},
+                {"owners": (owner, other)},
+                {"picture": replace(frame, sequence=frame.sequence + 1)},
+                {"crop": (0, 0, 32, 32)},
+                {"known": True},
+                {"track_id": known.key[0]},
+            ):
+                with self.assertRaises(Unavailable):
+                    files.save_still(
+                        **(
+                            dict(picture=frame, owners=(owner,), crop=miss.crop, **args)
+                            | change
+                        )
+                    )
+            first = replace(frame, epoch=1, observed_at=self.now(), duration_ms=100)
+            second = replace(
+                first,
+                observed_ms=first.observed_ms + 100,
+                observed_at=self.now() + timedelta(milliseconds=100),
+            )
+            for invalid in ((owner,), (member, other)):
+                with self.assertRaises(Unavailable):
+                    files.save_clip((first, second), invalid, **args)
+            self.assertFalse(list(Path(root).rglob("*.blob")))
+            files.save_still(frame, (owner,), crop=miss.crop, thumbnail=True, **args)
+            files.save_clip((first, second), (member,), **args)
+            self.assertEqual(len(self.feed.detail(visit)["face_evidence"]), 2)
+            self.at(1275)
+            self.assertEqual(files.sweep().removed, 2)
+            self.assertFalse(self.feed.detail(visit)["face_evidence"])
+            self.assertEqual(len(self.feed.detail(visit)["clips"]), 1)
+            self.writer.recover()
+            with self.assertRaises(Unavailable):
+                files.save_clip((first, second), (member,), **args)
+
     def test_absent_bad_and_stale_faces_never_become_unknown(self):
         self.scan(0, SEAM)
         visit = self.scan(200, SEAM)

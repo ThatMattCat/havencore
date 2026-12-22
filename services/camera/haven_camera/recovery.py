@@ -3,18 +3,20 @@
 import asyncio
 import json
 import time
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 
 from .ring import PacketRing
 from .video import MAX_PIXELS, Picture, Stream
 from .worker import worker
+
+Sink = Callable[[Picture], Awaitable[None] | None]
 
 
 async def decode(
     stream: Stream,
     ring: PacketRing,
     plan: list[tuple[int, bool]],
-    emit: Callable[[Picture], None],
+    emit: Sink,
     coverage: list[tuple[int, int]],
 ):
     """The plan holds IDs only. Eviction or reset during a read invalidates it."""
@@ -71,7 +73,9 @@ async def decode(
                     h.duration_ms,
                 )
                 try:
-                    emit(picture)
+                    pending = emit(picture)
+                    if pending is not None:
+                        await pending
                 except (OSError, EOFError, asyncio.TimeoutError) as exc:
                     # Do not downgrade a downstream write failure to a media gap.
                     raise RuntimeError("picture consumer failed") from exc

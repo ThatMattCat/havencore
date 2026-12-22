@@ -78,6 +78,13 @@ The matcher supplies model and gallery revisions. Shadow cannot save
 face decisions. Keep physical recognition, review, learning and delivery
 off in this path. No paired contract change, deployment or hardware trial.
 
+CAM-14e, 2026-12-22 UTC. [Private evidence and playback](services/camera/verification.md#private-evidence-and-playback)
+use generated replay and the existing visit grants. Stills follow the
+exact decision. Silent clips follow one member. The phone checks for
+withdrawal during use. Keep review separate and recheck decision,
+evidence and owner authority for CAM-14e2. Recording defaults off.
+No shadow recording, live trial, delivery or installation.
+
 ### Completed camera development
 
 [HavenCore cameras](camera-plan.md) through CAM-12d, 2026-12-22.

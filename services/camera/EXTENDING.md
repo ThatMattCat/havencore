@@ -124,6 +124,13 @@ missing observation require different fixes. See [scenario v1](README.md#scenari
 
 ## Upgrade or revert
 
+Camera 0.29.0 adds [opt-in replay evidence](README.md#record-replay-evidence).
+`TrackRecorder.face` returns a new decision UUID or `None`. Recovery
+accepts async sinks as well as synchronous callbacks. No schema change.
+To revert, stop replay and omit `--media-root`. Keep maintaining the
+catalog, matching volume, erasure ledger and expiry limits. Disabling
+the media kinds in a new revision also blocks previously saved files.
+
 Camera 0.28.0 adds [private face replay](README.md#private-face-replay).
 The matcher socket is optional. Keep it out of shadow. No SQL or client
 migration is required. For rollback stop the replay, unset

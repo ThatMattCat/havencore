@@ -51,6 +51,10 @@ saves decisions with both revisions. Shadow rejects recognition and
 face writes. Live ownership, physical calibration, retained evidence
 and review are still open.
 
+**CAM-14e update.** Camera 0.29.0 connects [private recording and playback](verification.md#private-evidence-and-playback)
+in generated replay only. The phone rechecks selected evidence after
+download and while open. Production ownership and review are still open.
+
 ## Current capture and review
 
 1. [Face startup](../../../services/face-recognition/app/main.py) loads
@@ -170,10 +174,11 @@ unless another suite is named.
   operate on a single uninterrupted segment per request. The recorder
   checks the selected sighting and revisions. Shadow receives no socket.
   A review-floor flag creates no case.
-- **Evidence stops before writing.** The supervisor opens
-  [EvidenceStore](../../../services/camera/haven_camera/evidence.py),
-  reconciles, sweeps and reloads it. Face replay recovers main frames in
-  memory. No worker schedules `save_still` or `save_clip`. Tests call these directly. A retained face
+- **Recording is opt-in for generated replay.** Shadow only maintains
+  [EvidenceStore](../../../services/camera/haven_camera/evidence.py).
+  The [replay recorder](../../../services/camera/haven_camera/replay_evidence.py)
+  can schedule `save_still` and `save_clip` with separate host and
+  camera permissions and an explicit local volume. A retained face
   requires the decision ID, exact crop, frame and track. A silent clip
   requires the member ID and a sighting inside its interval.
   [visit_media](../../../services/camera/haven_camera/visit_media.py) and

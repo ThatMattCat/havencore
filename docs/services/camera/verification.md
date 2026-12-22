@@ -1654,6 +1654,71 @@ GPU load and gallery revision cost at household scale remain unverified.
 No deployment, device trial, household input, learning, saved visitor
 media or real notification.
 
+### Private evidence and playback
+
+CAM-14e, 2026-12-22 UTC. Camera 0.29.0 adds [opt-in evidence](../../../services/camera/README.md#record-replay-evidence)
+to generated replay. Run the following from `services/camera` with the
+`video`, `detection`, `api` and `test` extras, the pinned SSD model in
+`HAVEN_CAMERA_TEST_MODEL` and a disposable `HAVEN_CAMERA_TEST_DSN`.
+
+```sh
+python -B -m unittest discover -s tests -p test_face_replay.py -v
+python -B -m unittest discover -s tests -p test_visits.py -v
+```
+
+- **Recording.** The [paired H.264 tests](../../../services/camera/tests/test_face_replay.py)
+  used a scripted matcher. Omitting the media root wrote nothing even
+  with both save flags enabled. Shadow refused a recorder. Clip-only
+  replay used no matcher. Still-only replay saved one unmatched crop and
+  thumbnail for one decision without assigning a person ID. Dropping
+  the main packet at 1.8 seconds interrupted decoding until the 2.2 second
+  keyframe. Two silent clips for the same member contained nine and four
+  frames at 200 ms intervals. Both masked corners stayed black. The
+  decision owned the PNG and its thumbnail. Deleting that owner left
+  both clips available. Deleting one clip left the other available.
+  Tightening the mask then restoring it kept the earlier file hidden.
+- **Limits.** A one-byte quota prevented both writes and kept the
+  visit and decision. Sweeping one day after the visit removed a clip
+  with a two-day lifetime. [Owner tests](../../../services/camera/tests/test_visits.py)
+  rejected a different decision, track, frame, crop, category, multiple
+  owners and a replaced writer. A one-second unmatched retention limit
+  removed both stills and preserved the clip.
+- **Separate processes.** Repeated the [private matcher trial](#private-face-replay)
+  with the 0.29.0 wheel, the same two resolutions and synthetic face
+  inference. One no-face result followed by one identification yielded
+  a 120 × 120 crop, a thumbnail and a silent 5.4 second MP4. The gallery
+  remained unchanged with no face detection rows. PyAV decoded all 27
+  frames, each with both masks black and the expected timestamp.
+- **Authorized reads.** The read-only camera service used a private
+  socket. The agent used fixture phone authentication and synthetic
+  grants. Dashboard and paired routes returned identical files on full
+  GETs and matching first 24 bytes on range requests (200 and 206).
+  Removing people access hid both images while the clip stayed readable.
+  Revoking clip access during a range read returned 403 and a later
+  request returned 404. Removing history access denied detail.
+- **Clients.** Chromium used the captured responses in the production
+  dashboard build. The crop opened and the muted 2160 × 1280 clip
+  played with controls. The compiled Kotlin client parsed the paired
+  access, page and detail responses and read the exact MP4 bytes.
+  Separate [phone tests](../../../../havencore-companion-app/docs/companion-roadmap.md#implementation-handoff)
+  used loopback HTTPS and Robolectric API 35. Reviewed the thumbnail,
+  withdrawal, unavailable and decoder failure states, including 150%
+  text. Media3 parsed RGB AVC but the simulator lacked a decoder.
+  Playback controls used simulated first-frame events.
+
+The 300-test camera suite passed with disposable PostgreSQL 15, private
+MQTT, loopback RTSP and pinned models. All 11 private face replay tests
+passed again with the added still-only case, covering 301 distinct tests.
+The source distribution and wheel built. Ruff and the default, shadow,
+Coral and combined Compose checks passed. The agent passed 30 visit,
+scene and pairing log tests. The dashboard build and three focused
+tests passed. The final Android run passed all 463 tests, including
+44 visit cases, with no skips. Debug assembly and lint passed with
+11 existing warnings. Mobile coverage checked 20 pages and 179 references.
+
+Recording remains off by default. No shadow recording, hardware decoding
+trial, household input, installation, deployment or real notification.
+
 ### Required scenarios
 
 | Replay | Evidence to assert |

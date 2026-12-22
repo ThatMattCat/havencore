@@ -197,22 +197,29 @@ Keep new behavior off by default.
     [matcher](services/face-recognition/README.md#private-track-matcher),
     service guides, API, design, audit, plan and board. Synthetic face
     inference and vector hits only. No shadow recognition or rollout.
-- [ ] **CAM-14e — Connect private evidence and visit playback.**
+- [x] **CAM-14e — Connect private evidence and visit playback.**
   Both. Connect masked recovery to opt-in still and silent clip writes.
   Start with [private face replay](../services/camera/README.md#private-face-replay).
   Bind exact decision and member IDs and honor [visit expiry](../services/camera/README.md#bound-visit-history).
   Use the existing dashboard and paired reads. Test gaps, quotas, expiry,
   deletion, mask changes and revocation with generated media. Keep
   recording off by default.
+  - 2026-12-22 UTC. [Synthetic playback](services/camera/verification.md#private-evidence-and-playback)
+    passed 301 camera tests across runs, 30 agent, three dashboard and
+    463 Android tests. Checked the wheel, Compose, grants, playback,
+    coverage, links and three queue tests. Updated [recording](../services/camera/README.md#record-replay-evidence),
+    API, pairing, design, audit, plan, board and [phone guides](../../havencore-companion-app/docs/companion-roadmap.md#implementation-handoff).
+    Simulated Android controls only. No device decoding or rollout.
 - [ ] **CAM-14e2 — Connect visit decisions to owner review.**
-  Both. Reuse review authority and correction flows. Require available
-  evidence and at most one useful unmatched review per track. Test poor
-  views, later identification, wrong names, dismissal, revocation and
+  Both. Reuse review authority and correction flows. Require
+  [available evidence](../services/camera/README.md#record-replay-evidence)
+  and at most one useful unmatched review per track. Test poor views,
+  later identification, wrong names, dismissal, revocation and
   deletion across linked history, derivatives and [restore](../services/camera/README.md#recover-a-history-backup).
   No auto-learning.
 - [ ] **CAM-14f — Enforce one producer per camera.**
   Server. Bind delivery to explicit pilot ownership and safe switchback.
-  Gate the [matcher and evidence](services/camera/verification.md#private-face-replay)
+  Gate the [matcher and evidence](services/camera/verification.md#private-evidence-and-playback)
   behind the same ownership check. Keep shadow free of face decisions.
   Fence MQTT and manual triggers as well as the supervisor. Test a
   competing worker, restart, stale revision and queued work.

@@ -90,8 +90,10 @@ class VisitStore:
         self._rtsp = config.source.adapter == "rtsp"
         self.mode = settings.mode
         self.face_config = None
+        self.media_config = None
         self.spatial_config = None
-        if config.spatial or config.recognition.enabled:
+        media = config.media.save_clips or config.media.save_stills
+        if config.spatial or config.recognition.enabled or (inventory and media):
             # A draft alone omits the operator's masks. Bind the same host
             # policy that was checked at publication before evaluating geometry.
             if inventory is None:
@@ -107,6 +109,8 @@ class VisitStore:
                 self.spatial_config = resolved
             if config.recognition.enabled:
                 self.face_config = resolved
+            if media:
+                self.media_config = resolved
         self.rules = [r for r in settings.rules if r.camera == camera]
         self.routes = [
             r
@@ -245,6 +249,14 @@ class VisitStore:
             if self._rtsp and preview_epoch is not None:
                 self._epoch(cur, preview_epoch)
             self._advance(cur, self.clock())
+
+    def finish_replay(self):
+        """A finite input ended. Close as history without assuming a departure."""
+        if self.mode != "replay":
+            raise ValueError("expected a replay writer")
+        with self._write() as cur:
+            if visit := self._live(cur):
+                self._close(cur, visit, "reset")
 
     def _epoch(self, cur, epoch, *, observed_at=None):
         row = cur.execute(

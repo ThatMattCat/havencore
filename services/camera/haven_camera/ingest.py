@@ -5,7 +5,6 @@ import json
 import random
 import time
 from collections import Counter, deque
-from collections.abc import Callable
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
 from importlib.util import find_spec
@@ -14,7 +13,7 @@ from pathlib import Path
 from pydantic import Field
 
 from .domain import Manifest
-from .recovery import decode
+from .recovery import Sink, decode
 from .ring import PacketRing, missing
 from .settings import Model
 from .video import (
@@ -50,13 +49,16 @@ class Limits(Model, frozen=True):
 class Buffer:
     """One epoch at a time. The producer never waits for the consumer."""
 
-    def __init__(self, stream: Stream, limits: Limits, start_ms: int):
+    def __init__(
+        self, stream: Stream, limits: Limits, start_ms: int, *, fixture_utc=None
+    ):
         self.stream = stream
         self.limits = limits
         self.session = object()
         self.ring = PacketRing(stream.ring) if stream.ring else None
         self.epoch = 1
         self.start_ms = start_ms
+        self._fixture_utc = fixture_utc
         self.last_ms: int | None = None
         self.gaps: deque[Gap] = deque(maxlen=32)
         self.counts: Counter[str] = Counter()
@@ -184,6 +186,10 @@ class Buffer:
             observed -= timing.delay_ms
             uncertainty = timing.uncertainty_ms + abs(residual) + 1
         received = datetime.now(timezone.utc) - timedelta(milliseconds=now - arrival)
+        if self._fixture_utc is not None and h.presentation_ms is not None:
+            # Paired fixtures have a common presentation clock. Per-packet
+            # wall-clock rounding can put the sighting just before its clip.
+            received = self._fixture_utc + timedelta(milliseconds=arrival)
         item = Video(
             self.stream.key,
             self.epoch,
@@ -282,8 +288,16 @@ class Supervisor:
         if find_spec("av") is None:
             raise RuntimeError("install the video extra before starting readers")
         start = _now()
+        fixture_utc = datetime.now(timezone.utc) - timedelta(
+            microseconds=time.monotonic_ns() // 1000
+        )
         for stream in self._streams:
-            buffer = self.buffers[stream.key] = Buffer(stream, self._limits, start)
+            buffer = self.buffers[stream.key] = Buffer(
+                stream,
+                self._limits,
+                start,
+                fixture_utc=fixture_utc if isinstance(stream.source, Path) else None,
+            )
             self._tasks[stream.key] = asyncio.create_task(self._run(buffer, start))
         return self
 
@@ -346,7 +360,7 @@ class Supervisor:
         return buffer.current(item, _now())
 
     async def recover(
-        self, camera: str, start_ms: int, end_ms: int, emit: Callable[[Picture], None]
+        self, camera: str, start_ms: int, end_ms: int, emit: Sink
     ) -> list[Gap]:
         """Read [start, end) from the current main epoch, reporting absent intervals."""
         if start_ms >= end_ms:

@@ -1026,6 +1026,14 @@ requires current erasures and exact surviving revisions. It suppresses
 old notices even if a claim had time left. The agent already restarts
 polling after a 400 and rechecks authority, freshness and current detail.
 
+CAM-14e connects [opt-in recording](../../../services/camera/README.md#record-replay-evidence)
+to finite replay. A committed member triggers clip selection independently
+of recognition. The exact face decision can own a cropped still. Keep
+the original track and run through encoding, verify the owner again
+under the settings and volume locks, and release it on visit expiry.
+Use the same masked ring and existing read projections. Never grant
+media rights from a review flag, notification or linked visit.
+
 CAM-04e implements the [media policies and recovery procedure](../../../services/camera/README.md#private-event-evidence)
 for stills, thumbnails and silent clips. PostgreSQL holds the catalog,
 links and erasure ledger. The service creates no face profiles,

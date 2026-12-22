@@ -14,6 +14,7 @@ from uuid import UUID, uuid4
 from psycopg import Connection
 from psycopg.pq import TransactionStatus
 from psycopg.rows import dict_row
+from psycopg.types.json import Jsonb
 
 from . import encoding, visit_history
 from .masking import Mask
@@ -73,11 +74,13 @@ class EvidenceStore:
         revision: int,
         *,
         clock: Callable[[], datetime] = _now,
+        visit_run: UUID | None = None,
     ):
         if not db.autocommit:
             raise ValueError("evidence needs an autocommit connection")
         self.db = db
         self.clock = clock
+        self.visit_run = visit_run
         self._inventory = Inventory.model_validate(inventory.model_dump())
         self._revision = revision
         with self._active():
@@ -93,6 +96,11 @@ class EvidenceStore:
                     raise Unavailable("media volume missing")
                 self._root.mkdir(mode=0o700)
                 os.fsync(parent.fd)
+
+    def replay_config(self, camera, revision):
+        if self.visit_run is None or revision != self._revision:
+            raise RevisionConflict("inactive replay writer")
+        return self._cameras[camera]
 
     def reload(self, revision, configs):
         """The supervisor serializes shadow maintenance with its own publications."""
@@ -218,6 +226,10 @@ class EvidenceStore:
         ids = [asset.id for asset in assets]
 
         def check():
+            if self.visit_run is not None:
+                if len(owners) != 1:
+                    raise Unavailable
+                self._check_owner(picture, end, owners[0], track_id, crop, kind)
             if current(picture) is not True or any(
                 a.expires <= self.clock() for a in assets
             ):
@@ -284,6 +296,52 @@ class EvidenceStore:
                     raise StoragePressure("media volume full") from None
                 raise
         return Saved(ids[0], ids[1] if small else None)
+
+    def _check_owner(self, picture, end, owner, track, crop, kind):
+        # Under the volume and active settings locks. Fence writer replacement
+        # and check again at publication, even for previously unattached IDs.
+        params = {
+            "camera": picture.stream[0],
+            "run": self.visit_run,
+            "revision": self._revision,
+            "track": track,
+            "owner": owner,
+            "epoch": picture.epoch,
+            "start": picture.observed_at,
+            "end": end,
+            "timing": Jsonb(picture.timing()),
+            "crop": list(crop) if crop else [],
+            "outcome": "identified" if kind == "known" else "unmatched",
+        }
+        if not self.db.execute(
+            """SELECT 1 FROM camera_visit_streams
+               WHERE camera=%(camera)s AND run_id=%(run)s FOR SHARE""",
+            params,
+        ).fetchone():
+            raise Unavailable
+        match = (
+            """m.id=%(owner)s AND o.epoch=%(epoch)s
+               AND o.observed_at>=%(start)s AND o.observed_at<%(end)s"""
+            if kind == "clip"
+            else """f.id=%(owner)s AND f.main_timing=%(timing)s AND f.crop=%(crop)s::integer[]
+               AND f.result->>'outcome'=%(outcome)s"""
+        )
+        if (
+            self.db.execute(
+                """SELECT 1 FROM camera_visits v
+               JOIN camera_visit_members m ON m.visit_id=v.id
+               JOIN camera_observations o ON o.member_id=m.id
+               LEFT JOIN camera_visit_faces f ON f.observation_id=o.id
+               WHERE v.camera=%(camera)s AND v.config_revision=%(revision)s
+                 AND v.run_id=%(run)s AND m.track_id=%(track)s AND o.kind='object'
+                 AND """
+                + match
+                + " LIMIT 1",
+                params,
+            ).fetchone()
+            is None
+        ):
+            raise Unavailable
 
     def _budget(self, camera: str, assets: list[_Asset], volume: Volume):
         sizes = [len(a.data) for a in assets]

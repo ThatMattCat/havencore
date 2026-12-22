@@ -6,18 +6,29 @@ import os
 import tempfile
 import unittest
 from dataclasses import replace
+from datetime import timedelta
 from pathlib import Path
 from unittest.mock import AsyncMock, Mock
 from uuid import uuid4
 
+import psycopg
 from test_settings_store import PostgresCase
 from test_shadow import EXTRAS
 from test_visits import ENTRY, START
 
+from haven_camera.evidence import EvidenceStore
 from haven_camera.face_socket import SocketMatcher
 from haven_camera.face_views import Head
 from haven_camera.replay import FakeClock
-from haven_camera.settings import Detector, Recognition, Region, resolve
+from haven_camera.settings import (
+    Detector,
+    Media,
+    Recognition,
+    Region,
+    Retention,
+    VisitHistory,
+    resolve,
+)
 from haven_camera.settings_io import SettingsError
 from haven_camera.settings_store import RevisionConflict
 from haven_camera.visit_feed import VisitFeed
@@ -272,8 +283,11 @@ class FaceReplayTests(PostgresCase):
         )
         with self.assertRaises(ValueError):
             CameraWorker(*args, matcher=self.peer.client)
+        with self.assertRaises(ValueError):
+            CameraWorker(*args, evidence=Mock())
         worker = CameraWorker(*args)
         self.assertIsNone(worker.faces)
+        self.assertIsNone(worker.recording)
         with self.assertRaises(StaleFrame):
             worker.recorder.face(Mock(), model_revision="demo", gallery_revision="demo")
         self.assertEqual(
@@ -295,8 +309,7 @@ class FaceReplayTests(PostgresCase):
         with self.assertRaisesRegex(SettingsError, "explicit review"):
             self.store.restore(2, self.inventory, {})
 
-    @unittest.skipUnless(MODEL, "requires pinned SSD")
-    def test_generated_h264_cpu_replay_sends_only_masked_heads(self):
+    def generated(self, *, gap=False):
         width, height = 540, 320
         self.camera.recognition = Recognition(
             enabled=True, sub=[width, height], main=[width * 2, height * 2]
@@ -304,7 +317,6 @@ class FaceReplayTests(PostgresCase):
         self.inventory.sources[0].masks.append(
             Region(polygon=[[0, 0], [1, 0], [1, 0.41], [0, 0.41]])
         )
-        self.publish(0)
         image = Image.new("RGB", (width, height), "#b9bec1")
         draw = ImageDraw.Draw(image)
         draw.rectangle((0, 99, width, 202), fill="#648150")
@@ -317,6 +329,8 @@ class FaceReplayTests(PostgresCase):
                 stream.width, stream.height = width * scale, height * scale
                 stream.options = {"bf": "0", "g": "5"}
                 for t in range(15):
+                    if gap and role == "main" and t == 9:
+                        continue
                     frame = av.VideoFrame.from_image(
                         image.resize((stream.width, stream.height))
                     )
@@ -325,6 +339,14 @@ class FaceReplayTests(PostgresCase):
                         output.mux(packet)
                 for packet in stream.encode(None):
                     output.mux(packet)
+
+    @unittest.skipUnless(MODEL, "requires pinned SSD")
+    def test_generated_h264_cpu_replay_sends_only_masked_heads(self):
+        self.generated()
+        self.camera.media = Media(save_stills=True, save_clips=True)
+        self.inventory.sources[0].allow_clips = True
+        self.inventory.sources[0].allow_stills = True
+        self.publish(0)
 
         async def run():
             self.peer.replies = [
@@ -339,6 +361,7 @@ class FaceReplayTests(PostgresCase):
         self.assertEqual(report["faces"].get("no_face"), 1, report)
         header, data = self.peer.requests[0]
         view = header["views"][0]
+        width, height = self.camera.recognition.sub
         self.assertLess(view["width"], width)
         self.assertLess(view["height"], height)
         self.assertEqual(data[: view["width"] * 3], bytes(view["width"] * 3))
@@ -348,3 +371,161 @@ class FaceReplayTests(PostgresCase):
         self.assertEqual(
             record["main_timing"]["observed_ms"], record["timing"]["observed_ms"]
         )
+        self.assertNotIn("evidence", report)
+        self.assertEqual(
+            self.db.execute("SELECT count(*) FROM camera_evidence").fetchone()[0], 0
+        )
+
+    def recorded_replay(
+        self, *, clips=True, stills=True, gap=False, quota=None, unmatched=False
+    ):
+        self.generated(gap=gap)
+        if not stills:
+            self.camera.recognition = Recognition()
+        self.camera.media = Media(
+            save_stills=stills, save_clips=clips, clip=Retention(seconds=172800)
+        )
+        if quota:
+            self.camera.media.max_bytes = quota
+        self.inventory.sources[0].allow_stills = stills
+        self.inventory.sources[0].allow_clips = clips
+        self.inventory.reserve_bytes = 8192
+        self.inventory.visit_history = VisitHistory(
+            days=1, visits_per_camera=1, changes=1
+        )
+        self.publish(0)
+        self.media = self.root / "media"
+        self.media.mkdir(mode=0o700)
+        self.feed = VisitFeed(self.db)
+
+        async def run():
+            result = dict(MISS if unmatched else KNOWN, box=(12, 15, 42, 45))
+            self.peer.replies = [{"result": result}] * 15
+            async with await self.peer.start():
+                with psycopg.connect(self.dsn, autocommit=True) as db:
+                    return await replay(
+                        self.db,
+                        ENTRY,
+                        self.inventory,
+                        self.root,
+                        Path(MODEL),
+                        self.root if stills else None,
+                        media_root=self.media,
+                        media_db=db,
+                    )
+
+        return asyncio.run(run())
+
+    @unittest.skipUnless(MODEL, "requires pinned SSD")
+    def test_unmatched_still_only_belongs_to_one_decision(self):
+        report = self.recorded_replay(clips=False, unmatched=True)
+        self.assertEqual(report["evidence"].get("stills"), 1, report)
+        visit = self.detail()
+        self.assertFalse(visit["clips"])
+        (face,) = [o for o in visit["observations"] if o["decision"]]
+        self.assertEqual(face["decision"]["outcome"], "unmatched")
+        self.assertNotIn("person_id", face["decision"])
+        refs = visit["face_evidence"]
+        self.assertEqual({r["kind"] for r in refs}, {"unidentified", "thumbnail"})
+        self.assertEqual({r["decision_id"] for r in refs}, {face["decision_id"]})
+        self.assertEqual(len(list(self.media.rglob("*.blob"))), 2)
+
+    @unittest.skipUnless(MODEL, "requires pinned SSD")
+    def test_replay_evidence_private_reads_mask_change_and_erasure(self):
+        import httpx
+        from test_evidence import decode, pixel
+
+        from haven_camera.service import reads
+
+        report = self.recorded_replay(gap=True)
+        self.assertEqual(report["evidence"].get("stills"), 1, report)
+        self.assertEqual(report["evidence"].get("clips"), 2, report)
+        self.assertGreaterEqual(report["evidence"]["gaps"], 1)
+        visit = self.detail()
+        self.assertEqual(visit["state"], "closed")
+        (face,) = [o for o in visit["observations"] if o["decision"]]
+        refs = visit["face_evidence"]
+        self.assertEqual({r["kind"] for r in refs}, {"known", "thumbnail"})
+        self.assertEqual({r["decision_id"] for r in refs}, {face["decision_id"]})
+        a, b = visit["clips"]
+        self.assertEqual(a["member_id"], face["member_id"])
+        self.assertEqual(b["member_id"], face["member_id"])
+        self.assertLess(a["end_at"], b["start_at"])
+        self.assertEqual(b["start_at"] - a["end_at"], timedelta(milliseconds=400))
+        self.assertIn(b["start_at"], [o["observed_at"] for o in visit["observations"]])
+        files = EvidenceStore(self.db, self.media, self.inventory, 1)
+        self.assertEqual(len(list(self.media.rglob("*.blob"))), 4)
+
+        async def check():
+            transport = httpx.ASGITransport(
+                app=reads(self.dsn, "a" * 48, media_root=self.media)
+            )
+            async with httpx.AsyncClient(
+                transport=transport, base_url="http://test"
+            ) as client:
+                client.headers["Authorization"] = "Bearer " + "a" * 48
+
+                async def fetch(ref, expected=200):
+                    response = await client.get(
+                        f"/v1/visits/{visit['visit_id']}/evidence/{ref['evidence_id']}",
+                        params={"camera": ENTRY, "revision": visit["revision"]},
+                    )
+                    self.assertEqual(response.status_code, expected)
+                    self.assertEqual(response.headers["cache-control"], "no-store")
+                    return response.content
+
+                for ref in refs:
+                    (picture,) = decode(await fetch(ref))
+                    self.assertEqual((picture.width, picture.height), (30, 30))
+                for ref, count in ((a, 9), (b, 4)):
+                    frames = decode(await fetch(ref))
+                    self.assertEqual(
+                        [round(f.time * 1000) for f in frames],
+                        list(range(0, count * 200, 200)),
+                    )
+                    for f in frames:
+                        self.assertEqual(pixel(f, 0, 0), bytes(3))
+                        self.assertEqual(pixel(f, f.width - 1, 0), bytes(3))
+                        self.assertNotEqual(pixel(f, 500, 400), bytes(3))
+                files.erase_owner(face["decision_id"])
+                for ref in refs:
+                    await fetch(ref, 404)
+                self.assertFalse(self.detail()["face_evidence"])
+                await fetch(a)
+                files.erase(a["evidence_id"])
+                await fetch(a, 404)
+                await fetch(b)
+                self.camera.masks.append(Region(polygon=[[0, 0], [0.5, 0], [0.5, 1]]))
+                self.publish(1)
+                await fetch(b, 404)
+                self.camera.masks.pop()
+                self.publish(2)
+                await fetch(b, 404)
+                self.assertFalse(self.detail()["clips"])
+
+        asyncio.run(check())
+
+    @unittest.skipUnless(MODEL, "requires pinned SSD")
+    def test_replay_evidence_clip_only_and_visit_expiry(self):
+        report = self.recorded_replay(stills=False)
+        self.assertFalse(self.peer.requests)
+        self.assertEqual(report["evidence"].get("clips"), 1, report)
+        visit = self.detail()
+        self.assertFalse(visit["face_evidence"])
+        after = visit["last_at"] + timedelta(days=1, seconds=1)
+        files = EvidenceStore(
+            self.db, self.media, self.inventory, 1, clock=lambda: after
+        )
+        self.assertEqual(files.sweep().removed, 1)
+        self.assertIsNone(self.feed.detail(visit["visit_id"]))
+        self.assertFalse(list(self.media.rglob("*.blob")))
+
+    @unittest.skipUnless(MODEL, "requires pinned SSD")
+    def test_replay_evidence_quota_skips_writes_only(self):
+        report = self.recorded_replay(quota=1)
+        self.assertEqual(report["evidence"].get("storage_pressure"), 2, report)
+        visit = self.detail()
+        self.assertEqual(visit["state"], "closed")
+        self.assertTrue(any(o["decision_id"] for o in visit["observations"]))
+        self.assertFalse(visit["face_evidence"] or visit["clips"])
+        self.assertFalse(list(self.media.rglob("*.blob")))
