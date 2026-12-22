@@ -11,6 +11,14 @@ The Android checkout normally lives at `../havencore-companion-app`.
 Read its `AGENTS.md` before editing it. If the checkout is absent, keep
 working from the local contracts and record any unverified assumptions.
 
+## Local commits
+
+For HavenCore work, the owner approves committing verified changes
+directly to local `main` in both repositories. Keep using the same branch
+across chats. If direct commits are unavailable, use the shared
+`work/havencore` fallback in the [workflow](docs/next-steps.md#workflow).
+Do not create per-task branches or push unless specifically requested.
+
 ## Working on the HC plan
 
 - For `next` or a request for the next step, run `python3 scripts/next-step.py`.

@@ -12,6 +12,10 @@ transcripts, private server details and credentials stay out of Git.
 [workflow](next-steps.md#workflow) for `next` and `fresh next` in either
 repository. Keep live rollout separate.
 
+The owner approved verified commits on local `main` in both repositories
+across chats. If direct commits are unavailable, continue on one shared
+`work/havencore` branch per repository. Push only on explicit request.
+
 CAM-13a, 2026-12-22 UTC. The [server and Android audit](services/camera/readiness.md)
 confirmed shadow visit writing and client reads. Keep legacy capture and
 review authoritative. The worker lacks production stream, matcher and

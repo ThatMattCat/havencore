@@ -163,6 +163,11 @@ rebuild and recreate the agent with `docker compose up -d --build agent`.
 
 #### Making Changes
 
+For the owner's local HavenCore work, follow the [shared branch
+workflow](next-steps.md#workflow) in both repositories. Commit verified
+changes directly to local `main` by default. The feature branch example
+below applies to separate contributions.
+
 1. **Create a feature branch**:
 ```bash
 git checkout -b feature/your-feature-name

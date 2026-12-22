@@ -53,6 +53,7 @@ See [guide](guide.md).
         for expected in (
             "First open", "Required checks", "Outstanding blocker", "### Current",
             "[guide](guide.md)", "docs/next-steps.md", "Update affected docs", "fresh next",
+            "local `main`", "reuse `work/havencore`", "No push",
         ):
             self.assertIn(expected, result.stdout)
         for excluded in ("Outside", "Earlier", "Old evidence", "Later", "Live trial"):

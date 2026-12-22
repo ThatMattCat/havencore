@@ -36,15 +36,17 @@ def request(document: str) -> str:
     step = next_step(document)
     if not step:
         return ""
-    return f"""Implement and verify one HavenCore step in this chat.
+    return f"""Implement and verify one HavenCore step here.
 
 {step}
 
-Recheck `python3 scripts/next-step.py` in the server repo. Use current output.
-Links and Workflow are in docs/next-steps.md. Follow both AGENTS.md files.
-Check both trees. Synthetic data only. No live access, deployment or real alerts.
-Update affected docs and log checks or a blocker in the queue. After verified
-commits, run `fresh next` once with fresh output. Stop if paused, blocked or empty."""
+Recheck `python3 scripts/next-step.py` in the server repo.
+Check both trees. Follow both AGENTS.md files and docs/next-steps.md Workflow.
+Synthetic only. No live access, deployment or real alerts.
+Update affected docs. Log checks or blockers in the queue.
+Commit to local `main` or reuse `work/havencore` per Workflow. No push.
+After verified commits run `fresh next` once with fresh output.
+Stop if paused, blocked or empty."""
 
 
 if __name__ == "__main__":

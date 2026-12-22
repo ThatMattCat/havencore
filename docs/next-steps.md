@@ -8,6 +8,14 @@ opens one new chat. Run `python3 scripts/next-step.py` from the server or
 generated item. Use linked sections as needed. The [shared board](havencore-project.md)
 keeps history, decisions and device results. Skip its completed lists.
 
+**Local commits.** The owner approves verified local commits to `main`
+in both repositories across chats. Work on `main` by default. If a
+direct commit to `main` is denied, use one local `work/havencore` branch
+per repository. Create it from local `main` only if absent. Once either
+checkout uses that fallback, continue on it in both checkouts across
+handoffs. Preserve unrelated work and report any branch conflict.
+Never create a new branch for each item. Pushing needs a separate request.
+
 **Starting point.** HC-38 is deployed. CAM-01a through CAM-12d passed
 [isolated verification](services/camera/verification.md#isolated-release-rehearsal).
 The existing face service still owns capture and alerts follow existing
