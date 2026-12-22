@@ -1069,6 +1069,34 @@ The [tracker](design.md#compare-doorstep-visits) has no live input or
 notification path. These generated scenes do not measure performance
 in household lighting or weather.
 
+### Wildlife and activity recap
+
+CAM-11d, 2026-12-22. Generated detector outputs, silent clips and
+sensor edges only. No household media or delivery.
+
+- All 240 camera tests passed from the 0.21.0 wheel with disposable
+  PostgreSQL 15 and an isolated broker. [Animal-only tracking](../../../services/camera/tests/test_visits.py)
+  requested no main frame alignment or matcher calls. Verified both SSD
+  label maps with fixtures, rejected shared and erased clip candidates
+  and paged 4,500 sightings across a tied boundary without losing a row.
+  The isolated shadow check used updated source on the cached camera test
+  image. Its synthetic six-class visit reached both recap routes. Checked
+  the Compose profile and overlays with example settings.
+- All 1,051 agent tests passed with disposable PostgreSQL 15 and live
+  memory review excluded. Two origin tests warned about Qdrant version
+  discovery. The [grouping tests](../../../services/agent/tests/test_visit_recap.py)
+  cover five-minute spacing, the half-hour bound, gaps, session changes,
+  mixed or weak labels and repeat observations. [Reader tests](../../../services/agent/tests/test_camera_visits.py)
+  check dashboard separation, hidden sound, revocation and exact PNG
+  selection from a generated clip. Deletion or grant loss during the
+  read prevented disclosure. Ruff and 14 host runner tests also passed.
+- Production dashboard build and all 44 Chromium tests passed. Checked
+  keyboard opening, earlier activity, source navigation, an expired frame,
+  service failure, hiding and widths from 320 to 1366 pixels. The
+  [Android checks](../../../../havencore-companion-app/docs/companion-roadmap.md#implementation-handoff)
+  include the paired gallery and simulated grant changes. Physical
+  accessibility and detection accuracy remain unverified.
+
 ### Required scenarios
 
 | Replay | Evidence to assert |

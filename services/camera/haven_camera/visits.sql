@@ -63,6 +63,10 @@ ALTER TABLE camera_observations ADD COLUMN IF NOT EXISTS sound_group_id uuid
     CHECK (sound_group_id IS NULL OR kind = 'sound');
 ALTER TABLE camera_observations ADD COLUMN IF NOT EXISTS spatial jsonb NOT NULL DEFAULT '[]'
     CHECK (jsonb_typeof(spatial) = 'array' AND (kind = 'object' OR spatial = '[]'::jsonb));
+ALTER TABLE camera_observations ADD COLUMN IF NOT EXISTS animal_type text
+    CHECK (animal_type IS NULL OR (kind='object' AND label='animal' AND animal_type IN
+        ('bird','cat','dog','horse','sheep','cow','elephant','bear','zebra','giraffe')));
+CREATE INDEX IF NOT EXISTS camera_recap ON camera_observations (camera,observed_at DESC,id);
 CREATE UNIQUE INDEX IF NOT EXISTS camera_observation_event
     ON camera_observations (camera,source,source_event_id) WHERE source_event_id IS NOT NULL;
 CREATE INDEX IF NOT EXISTS camera_observation_fallback

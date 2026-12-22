@@ -15,6 +15,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.routing import APIRoute
 
 from selene_agent.api import visit_models as wire
+from selene_agent.api import visit_recap
 from selene_agent.utils.device_registry import Device
 from selene_agent.utils.origins import is_same_host_origin
 
@@ -337,6 +338,16 @@ def routes(prefix, authorize, filters=wire.Filters):
                 row.revision = row.state = row.end_reason = None
         await reader.check()
         return wire.Page(schema_version=1, items=page.items, next=page.next)
+
+    @router.get("/recap")
+    async def recap(window: Annotated[visit_recap.Window, Query()], reader: Current) -> visit_recap.Recap:
+        return await visit_recap.read(reader, window)
+
+    @router.get("/{visit_id}/wildlife/{observation_id}")
+    async def wildlife(
+        visit_id: UUID, observation_id: UUID, target: Annotated[wire.Target, Query()], reader: Current
+    ) -> visit_recap.Preview:
+        return await visit_recap.preview(reader, target.camera, visit_id, observation_id)
 
     @router.get("/{visit_id}", response_model_exclude_none=True)
     async def detail(visit_id: UUID, target: Annotated[wire.Target, Query()], reader: Current) -> wire.Detail:

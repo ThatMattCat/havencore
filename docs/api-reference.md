@@ -674,6 +674,7 @@ project [authorized activity](#authorized-camera-visits).
 | `/v1/visits/{visit_id}` | Current revision and settings revision, previous segment, members, ordered observations with spatial facts, sound context, direct links, decisions with timing and crop, available face evidence IDs, latest 100 moves and nullable current notice. Unknown IDs return 404. |
 | `/v1/cameras` | Configured and historical camera service IDs in `cameras`. Version 0.18.0 adds `edit_cameras` for active writers with editing enabled. No source bindings. |
 | `/v1/activity?camera={id}&sound={bool}` | Visit page with distinct labels. Echoes the requested `sound` flag. Filters sound before computing intervals and pagination. Omits empty and gap-only entries. Version 0.18.0 also accepts the [dashboard filters](#dashboard-activity) and sets `filtered` when any are applied. |
+| `/v1/recap?camera={id}&since={time}&until={time}&sound={bool}&clips={bool}` | Camera 0.21.0. One observation window up to 24 hours, inclusive start and exclusive end with offsets. Echoes scope and times. Returns up to 4,096 current sightings and gaps, newest first, in `items` with a `partial` flag. Filters sound before limiting. Includes private stream, member and observation IDs, optional detector `animal_type` and score, plus a candidate clip flag only with `clips`. No face joins or media. |
 | `/v1/visits/{visit_id}/evidence/{evidence_id}?camera={id}&revision={n}` | Full PNG or silent MP4 for a single exact visit owner. Returns 404 on stale revision or unavailable media. |
 | `/v1/changes` | [Revision notices](services/camera/design.md#transport-and-recovery) in commit order across cameras, including history-only changes. |
 
@@ -846,6 +847,8 @@ visits and available evidence when this integration is enabled.
 |---|---|
 | `/access` | `schema_version`, `visit_cameras`, `clip_cameras`, `sound_cameras` (exact service ID arrays) and `people` (boolean). Phone grants can be read while the camera service is offline. |
 | `?camera={id}` | `{schema_version, items, next}`. Newest creation first. Use `limit` 1–100 (default 50) and opaque `next` UUID as `after` for the same camera. Null ends the list. Restart paging on access changes. |
+| `/recap?camera={id}` | [Activity totals and wildlife gallery](#wildlife-and-activity-recap). Optionally supply an offset timestamp as `until`. |
+| `/{visit_id}/wildlife/{observation_id}?camera={id}` | One masked frame at the animal sighting. Requires current history and clip access. |
 | `/{visit_id}?camera={id}` | Summary plus `schema_version`, ordered `observations`, `links` and `evidence`. Empty arrays are valid. Null detail fields are omitted. |
 | `/{visit_id}/evidence/{evidence_id}?camera={id}` | PNG face or thumbnail, or silent MP4 clip. A full GET returns 200. A single `Range: bytes=…` supports closed, open and suffix intervals with 206 and `Content-Range`. Invalid or multiple ranges return 416 after authorization. No validators, so If-Range gets a full response. |
 
@@ -875,6 +878,33 @@ in-flight grant change returns 403. Missing, hidden or stale records
 return 404. A stale cursor returns 400, malformed parameters 422 and
 service failures 502 or 503. Always clear stale content. Never fall back
 to the dashboard after a paired denial.
+
+### Wildlife and activity recap
+
+CAM-11d adds two read-only operations under both [visit prefixes](#authorized-camera-visits).
+Use the camera history grant. Neither operation sends an alert. Both
+return version 1 JSON and recheck access after processing.
+
+- `/recap` returns `camera`, `since`, `until`, `partial`, `visits`, `by_label`,
+  `gaps` and newest-first `encounters`. The default is the 24 hours before
+  the request. The start is inclusive and the end exclusive. Request the
+  preceding window with `until` set to the returned `since`. For a busy
+  window `partial` is true and `since` is the oldest included instant.
+  Each window stands alone. Visits can span a boundary. Counts are
+  distinct visits with current activity, once per visible label. Labels
+  can overlap. Gaps count interruptions separately. Sound requires its
+  own grant and late observations and closing edges stay in the timeline.
+- An encounter has `started_at`, `last_at`, `sightings` (observations),
+  `sources` (one `visit_id` and first `observed_at` per visit), `assessment`,
+  nullable `species` and nullable `preview`. Only `possible` has a suggested
+  detector label. `sensor_only`, `insufficient` and `conflicting` keep the
+  species uncertain. See [grouping and limits](services/camera/design.md#wildlife-encounters).
+- A candidate `preview` has `visit_id`, `observation_id` and `observed_at`.
+  On request, the wildlife frame route returns these fields, `camera`,
+  `expires_at` and `png` (base64 PNG, longest side at most 640 pixels).
+  Discard it on expiry or leaving the view. If the reference disappears
+  or the decoder is unavailable, the visit can still be read separately.
+  Face crops and live snapshots never substitute for a missing clip.
 
 ### Dashboard Activity
 

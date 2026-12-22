@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import { chromium } from 'playwright';
 import { fixtures } from './fixtures.js';
 import { simulation } from './setup.js';
-import { entry, other, peer, summary } from './visits.js';
+import { readFileSync } from 'node:fs';
+import { entry, other, peer, summary, recap } from './visits.js';
 
 let browser;
 before(async () => { browser = await chromium.launch(); });
@@ -738,6 +739,19 @@ async function activity(t, width = 1366) {
 			const items = searchParams.get('camera') === 'drive' ? [peer] : more ? [other] : [entry];
 			return route.fulfill({json:{schema_version:1, items:items.map(summary), next:more ? null : 'cursor'}});
 		}
+		if (path === '/recap') {
+			const camera = searchParams.get('camera');
+			const until = searchParams.get('until');
+			if (camera === 'drive') return route.fulfill({status:503});
+			if (until && until !== recap.since) state.errors.push('wrong boundary');
+			return route.fulfill({json:until ? {...recap, until, since:'2030-04-01T00:00:00Z',
+				visits:0, by_label:{}, gaps:0, encounters:[]} : recap});
+		}
+		if (path === '/older/wildlife/animal') {
+			return route.fulfill({json:{...recap.encounters[0].preview, camera:recap.camera, schema_version:1,
+				expires_at:state.expired ? '2000-01-01T00:00:00Z' : '2099-01-01T00:00:00Z',
+				png:readFileSync('tests/wildlife.png','base64')}});
+		}
 		if (path === '/entry') return route.fulfill({json:state.unlinked ? {...entry,links:[]} : entry});
 		if (path === '/peer') return route.fulfill({json:peer});
 		if (path === '/older') return route.fulfill({json:other});
@@ -1364,4 +1378,42 @@ test('rule review binds explicit recipients and clears stale drafts on conflict 
 		await page.getByLabel('Rule ID').waitFor();
 	}
 	assert.equal(saves,3);
+});
+
+test('wildlife recap keeps the source visits, requests frames on demand and clears on hide', async t => {
+	const {page, state} = await activity(t);
+	const button = name => page.getByRole('button',{name});
+	await button('Wildlife and activity recap').press('Enter');
+	await page.getByText('Possible cat').waitFor();
+	await page.getByText('Sensor only').waitFor();
+	assert.equal(await button(/Open visit/).count(), 3);
+	assert.ok(!state.requests.some(path => path.includes('/wildlife/')));
+	await button('Show clip frame').click();
+	const image = page.getByRole('img',{name:/Wildlife frame/});
+	await image.waitFor();
+	await image.evaluate(el => el.decode());
+	for (const width of [1366, 768, 390, 320]) {
+		await page.setViewportSize({width, height:844});
+		assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+	}
+	await button(/Open visit/).first().press('Enter');
+	await page.locator('#visit-older[aria-expanded=true]').waitFor();
+	await button('Back to recap').click();
+	await page.getByText('Possible cat').waitFor();
+	assert.equal(await image.count(), 0);
+	await button('Earlier activity').click();
+	await page.getByText(/No animal sightings/).waitFor();
+	await button('Latest 24 hours').click();
+	state.expired = true;
+	await button('Show clip frame').click();
+	await page.getByText('Frame unavailable or expired.').waitFor();
+	assert.equal(await image.count(), 0);
+	await page.getByRole('combobox', {name:'Camera', exact:true}).selectOption('drive');
+	await page.getByText(/Recap unavailable/).waitFor();
+	await page.getByRole('combobox', {name:'Camera', exact:true}).selectOption('demo_entry');
+	await page.getByText('Possible cat').waitFor();
+	await page.evaluate(() => window.dispatchEvent(new Event('pagehide')));
+	await button('Resume history').waitFor();
+	assert.equal(await page.getByText('Possible cat').count(), 0);
+	assert.deepEqual(state.writes, []);
 });

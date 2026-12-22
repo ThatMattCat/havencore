@@ -38,6 +38,7 @@ export { default as Mic } from '@lucide/svelte/icons/mic';
 export { default as Network } from '@lucide/svelte/icons/network';
 export { default as PanelLeftClose } from '@lucide/svelte/icons/panel-left-close';
 export { default as PanelLeftOpen } from '@lucide/svelte/icons/panel-left-open';
+export { default as PawPrint } from '@lucide/svelte/icons/paw-print';
 export { default as Plug } from '@lucide/svelte/icons/plug';
 export { default as Plus } from '@lucide/svelte/icons/plus';
 export { default as Radio } from '@lucide/svelte/icons/radio';

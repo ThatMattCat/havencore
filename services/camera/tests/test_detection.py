@@ -272,6 +272,7 @@ class CpuTests(unittest.IsolatedAsyncioTestCase):
             [r.label for r in rows],
             ["person", "animal", "vehicle", "vehicle", "vehicle"],
         )
+        self.assertEqual(rows[1].animal_type, "dog")
         self.assertEqual(rows[0].box, (0.3, 0.1, 0.6, 0.7))
         for bad in (101, 0.5, -1, float("nan")):
             with self.assertRaises(ValueError):

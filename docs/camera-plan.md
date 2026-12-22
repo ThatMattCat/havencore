@@ -28,6 +28,8 @@ The dashboard [Activity timeline](api-reference.md#dashboard-activity)
 supports search, evidence playback and optional grouping edits. The
 [personal phone view](../../havencore-companion-app/docs/mobile-design.md#camera-visits)
 uses separate per-camera grants for history, silent clips and sound labels.
+Both views offer an on-demand [wildlife gallery and 24-hour activity recap](api-reference.md#wildlife-and-activity-recap)
+with tentative animal types and optional frames from retained clips.
 The [setup editor](../services/camera/README.md#dashboard-camera-setup)
 can configure and pause individual shadow cameras using preapproved inputs.
 Owners can [draw or enter vertices](../services/camera/README.md#edit-zones-exclusions-and-lines)

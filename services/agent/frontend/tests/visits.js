@@ -36,3 +36,16 @@ export const peer = {
 	links:[link]
 };
 export function summary({observations, evidence, links, moves, ...item}) { return item; }
+
+// A recorder with authorized clips and a second, sensor-only encounter.
+export const recap = {
+	schema_version:1, camera:other.camera, since:at(-84000), until:at(2400),
+	visits:4, by_label:{animal:3, person:1, knock:1, vehicle:1}, gaps:1, partial:false,
+	encounters:[
+		{started_at:at(-32), last_at:at(-12), assessment:'possible', species:'cat', sightings:4,
+			sources:[{visit_id:other.visit_id, observed_at:at(-32)}, {visit_id:'second', observed_at:at(-14)}],
+			preview:{observation_id:'animal', visit_id:other.visit_id, observed_at:at(-32)}},
+		{started_at:at(-5200), last_at:at(-5200), assessment:'sensor_only', species:null, sightings:1,
+			sources:[{visit_id:'sensor', observed_at:at(-5200)}], preview:null}
+	]
+};

@@ -41,6 +41,11 @@ async def main():
             access = (await client.get(path + "/access")).json()
             assert access["visit_cameras"] == ["demo_entry"]
             query = {"camera": "demo_entry"}
+            recap = (await client.get(path + "/recap", params=query)).json()
+            assert recap["visits"] == 1 and recap["by_label"]["animal"] == 1
+            assert recap["encounters"] and not recap["partial"]
+            if "Authorization" in headers:
+                assert "alarm" not in recap["by_label"]
             page = (await client.get(path, params=query)).json()
             (item,) = page["items"]
             result = await client.get(path + "/" + item["visit_id"], params=query)

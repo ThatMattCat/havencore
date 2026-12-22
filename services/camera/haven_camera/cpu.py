@@ -16,10 +16,27 @@ MODEL_SHA256 = "b8fba5e404077d4048d27fcd1667e85e27e192eb9bf51e696c46a3acd7d21058
 MODEL_BYTES = 29_461_455
 OUTPUTS = ["detection_boxes", "detection_classes", "detection_scores", "num_detections"]
 # TensorFlow's sparse COCO category IDs. No parcel class in this model.
+ANIMALS = dict(
+    enumerate(
+        (
+            "bird",
+            "cat",
+            "dog",
+            "horse",
+            "sheep",
+            "cow",
+            "elephant",
+            "bear",
+            "zebra",
+            "giraffe",
+        ),
+        16,
+    )
+)
 LABELS = {
     1: "person",
     **dict.fromkeys((2, 3, 4, 6, 8), "vehicle"),
-    **dict.fromkeys(range(16, 26), "animal"),
+    **dict.fromkeys(ANIMALS, "animal"),
 }
 
 
@@ -35,10 +52,15 @@ def _decode(boxes, classes, scores, count) -> tuple[Detection, ...]:
         raise ValueError("invalid SSD output")
     results = []
     for index in range(int(count[0])):
-        label = LABELS.get(float(classes[0, index]))
+        category = float(classes[0, index])
+        label = LABELS.get(category)
         if label:
             y, x, v, u = map(float, boxes[0, index])
-            results.append(Detection(label, float(scores[0, index]), (x, y, u, v)))
+            results.append(
+                Detection(
+                    label, float(scores[0, index]), (x, y, u, v), ANIMALS.get(category)
+                )
+            )
     return tuple(results)
 
 

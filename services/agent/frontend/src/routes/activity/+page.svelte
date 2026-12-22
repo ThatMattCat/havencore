@@ -1,14 +1,16 @@
 <script>
 	import { onMount, tick } from 'svelte';
-	import { AudioLines, Cctv, ChevronDown, CircleAlert, RefreshCw, Settings2, UserRound } from '$lib/icons';
+	import { AudioLines, Cctv, ChevronDown, CircleAlert, PawPrint, RefreshCw, Settings2, UserRound } from '$lib/icons';
 	import { listPeople } from '$lib/api';
 	import { day, time, span, sounds, title, label, request } from './visits';
 	import Visit from './Visit.svelte';
+	import Recap from './Recap.svelte';
 
 	const defaults = {label:'', since:'', until:'', zone:'', direction:'', person_id:'', outcome:''};
 	const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
 	let filters = $state({...defaults});
 	let more = $state(false);
+	let gallery = $state(false);
 	let camera = $state('');
 	let access = $state(null);
 	let people = $state([]);
@@ -38,6 +40,7 @@
 	}
 
 	function clear() {
+		gallery = false;
 		active?.abort();
 		directory?.abort();
 		rows = people = [];
@@ -72,6 +75,19 @@
 		if (!signal.aborted) people = result;
 	}
 
+	function toggleRecap() {
+		if (gallery) {
+			gallery = false;
+			refresh();
+		} else {
+			begin('');
+			rows = [];
+			next = null;
+			gallery = true;
+		}
+		focusHeading();
+	}
+
 	async function refresh(message = '') {
 		paused = false;
 		const signal = begin('refresh');
@@ -84,7 +100,7 @@
 			if (!catalog.visit_cameras.includes(camera)) camera = catalog.visit_cameras[0] || '';
 			people = [];
 			if (camera) {
-				names();
+				if (more) names();
 				await load(false, signal);
 			}
 			if (!signal.aborted) note = message;
@@ -129,7 +145,10 @@
 	async function open(row, link) {
 		const closing = selected === row.visit_id && !link;
 		const signal = begin(closing ? '' : 'detail');
-		if (closing) return;
+		if (closing) {
+			if (gallery) { rows = []; focusHeading(); }
+			return;
+		}
 		selected = row.visit_id;
 		try {
 			const path = '/' + row.visit_id + '?camera=' + encodeURIComponent(row.camera);
@@ -144,13 +163,15 @@
 					l.departure.observation_id === link.departure.observation_id &&
 					l.arrival.observation_id === link.arrival.observation_id &&
 					l.departure.visit_id === link.departure.visit_id && l.arrival.visit_id === link.arrival.visit_id))) throw new Error();
+				gallery = false;
 				camera = row.camera;
 				filters = {...defaults};
 				rows = [summary];
 				next = null;
 			} else {
-				rows = rows.map(item => item.visit_id === selected ? summary : item);
+				rows = gallery ? [summary] : rows.map(item => item.visit_id === selected ? summary : item);
 			}
+			if (!people.length && observations.some(row => row.face?.person_id)) names();
 			detail = visit;
 			busy = '';
 			await tick();
@@ -164,6 +185,7 @@
 	}
 
 	async function save(change) {
+		gallery = false;
 		const source = detail;
 		const signal = begin('save');
 		rows = [];
@@ -197,12 +219,33 @@
 			<h1 tabindex="-1" bind:this={heading}>Activity</h1>
 			<p>Camera visits · Local time ({zone})</p>
 		</div>
-		<button class="control" disabled={!!busy || invalidRange || invalidZone} onclick={() => refresh()}>
-			<RefreshCw size={16}/> {paused ? 'Resume history' : 'Refresh'}
-		</button>
+		<div class="toolbar">
+			{#if access?.visit_cameras.length}
+				<button class="control" disabled={!!busy || (!gallery && (invalidRange || invalidZone))} onclick={toggleRecap}>
+					<PawPrint size={17}/> {gallery ? 'Visit timeline' : 'Wildlife and activity recap'}
+				</button>
+			{/if}
+			{#if !gallery}
+				<button class="control" disabled={!!busy || invalidRange || invalidZone} onclick={() => refresh()}>
+					<RefreshCw size={16}/> {paused ? 'Resume history' : 'Refresh'}
+				</button>
+			{/if}
+		</div>
 	</header>
 	{#if paused}
 		<p role="status">History cleared while this page was hidden.</p>
+	{:else if gallery}
+		<div hidden={!!detail}>
+			<label>Camera
+				<select bind:value={camera} disabled={!!busy}>
+					{#each access.visit_cameras as id}<option value={id}>{id}</option>{/each}
+				</select>
+			</label>
+			{#key camera}
+				<Recap {camera} {busy} inspect={source => open({...source, camera})}/>
+			{/key}
+		</div>
+		{#if detail}<button class="control" onclick={() => open(detail)}>Back to recap</button>{/if}
 	{:else if access?.visit_cameras.length}
 		<form onsubmit={e => { e.preventDefault(); if (!busy && !invalidRange && !invalidZone) load(false); }}>
 			<fieldset disabled={!!busy}>
@@ -221,7 +264,7 @@
 							<optgroup label="Sounds">{#each sounds as sound}<option value={sound}>{label(sound)}</option>{/each}</optgroup>
 						</select>
 					</label>
-					<button class="control" type="button" aria-expanded={more} onclick={() => more = !more}>
+					<button class="control" type="button" aria-expanded={more} onclick={() => { more = !more; if (more) names(); }}>
 						<Settings2 size={17}/> Filters {Object.values(filters).filter(Boolean).length || ''}
 					</button>
 					<button class="control apply" disabled={invalidRange || invalidZone}>Apply</button>
@@ -290,7 +333,7 @@
 			</article>
 		{/each}
 		{#if next}<button class="control older" disabled={!!busy} onclick={() => load(true)}>Load older visits</button>{/if}
-	{:else if access?.visit_cameras.length && !busy}
+	{:else if !gallery && access?.visit_cameras.length && !busy}
 		<p role="status">No visits match these filters.</p>
 	{/if}
 </div>

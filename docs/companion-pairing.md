@@ -743,6 +743,14 @@ remains available if the phone cannot play the recording. Leaving the
 app closes the private view. The phone checks grants during use and
 discards the page when access changes. Use **Refresh** to check again.
 
+Choose **Wildlife and activity recap** in **Camera visits** on a personal
+phone or in **Activity** on the dashboard. Browse the last 24 hours for
+one camera or choose **Earlier activity**. Open the source visits to check
+an uncertain sighting. Visit history alone includes the grouped sightings.
+Sound counts and **Show clip frame** follow their separate grants below.
+This [recap](api-reference.md#wildlife-and-activity-recap) works without an
+alert invitation. It adds no room access or delivery.
+
 For the dashboard, use **Activity** to filter and expand camera visits.
 [Split and merge](../services/camera/README.md#dashboard-visit-edits)
 require a separate opt-in. This lets anyone with dashboard access change

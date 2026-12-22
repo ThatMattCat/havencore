@@ -858,6 +858,16 @@ disposable Mosquitto Unix listener isolated from all household services.
 python -m unittest discover -s tests -p test_visits.py -v
 ```
 
+### Activity recap
+
+Camera 0.21.0 adds a nullable animal type and a camera/time index in
+[visits.sql](haven_camera/visits.sql). Initialization is repeatable.
+Older visits remain readable with unknown species. The private
+[recap read](../../docs/api-reference.md#private-camera-visits) uses the
+existing read credential. The [agent](../../docs/services/camera/design.md#wildlife-encounters)
+groups camera-local encounters and checks clip grants for optional frames.
+No recording setting changes.
+
 ## Shadow service
 
 CAM-05f adds the off-by-default `camera-shadow` Compose profile. One
@@ -878,7 +888,7 @@ and the PostgreSQL and Mosquitto images from Compose cached locally, run
 
 ```sh
 docker compose --profile kokoro --profile camera-shadow config --quiet
-docker build -t havencore-camera:0.20.0 services/camera
+docker build -t havencore-camera:0.21.0 services/camera
 HAVEN_CAMERA_TEST_MODEL=/absolute/path/to/ssd_mobilenet_v1_12.onnx services/camera/test-shadow.sh
 ```
 
@@ -1368,6 +1378,7 @@ vehicle and delayed motion at 500 ms. Compare `observed_at` with
 
 | Package | Adapter interface | Scenario and report | Settings | Models and live contracts |
 |---|---|---|---|---|
+| 0.21.0 | Scoped recap observations and candidate clips | Scenario replay unchanged | No change | Optional animal type on tracked sightings, unchanged notices |
 | 0.20.0 | Setup geometry and walk preview | Scenario replay unchanged | YAML v1 adds optional exclusion IDs | Camera-local edits, revision checks on evidence in progress |
 | 0.19.0 | Optional setup credential and per-camera worker changes | Replay unchanged | Optional logical inlet and local role reversal | Preview, named revisions, restore and pause |
 | 0.18.0 | Dashboard visit search and optional grouping edits | Replay unchanged | No change | Filtered pages, edit capability and separate write credential. Silent RGB clip color metadata |

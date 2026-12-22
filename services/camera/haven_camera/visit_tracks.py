@@ -54,8 +54,8 @@ class TrackRecorder:
         return cur.execute(
             """INSERT INTO camera_observations
                (id,member_id,camera,epoch,source,source_event_id,observed_at,received_at,
-                kind,label,score,producer,validity,box,overlap,sequence,segment,timing,spatial)
-               VALUES (%s,%s,%s,%s,'tracker',%s,%s,%s,'object',%s,%s,%s,'current',%s,%s,%s,%s,%s,%s)
+                kind,label,score,producer,validity,box,overlap,sequence,segment,timing,spatial,animal_type)
+               VALUES (%s,%s,%s,%s,'tracker',%s,%s,%s,'object',%s,%s,%s,'current',%s,%s,%s,%s,%s,%s,%s)
                RETURNING id""",
             (
                 self.store.next_id(),
@@ -74,6 +74,7 @@ class TrackRecorder:
                 segment,
                 Jsonb(timing(stamp)),
                 Jsonb(facts),
+                box.animal_type,
             ),
         ).fetchone()["id"]
 

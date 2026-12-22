@@ -149,6 +149,31 @@ class LifecycleTests(VisitCase):
         self.assertFalse(self.feed.publish_one(Mock()))
         self.assertNotIn(self.signal("fresh"), (visit, detached))
 
+    def test_busy_recap_preserves_same_time_observations_at_page_boundary(self):
+        # Model several visits with a tie right at the oldest page boundary.
+        for i in range(9):
+            self.at(i * 10000)
+            visit = self.signal(str(i), "animal")
+            self.db.execute(
+                """INSERT INTO camera_observations
+                   (id,member_id,camera,epoch,source,source_event_id,observed_at,
+                    received_at,kind,label,producer,validity)
+                   SELECT gen_random_uuid(),member_id,camera,epoch,'fixture',id::text || n,
+                          observed_at,received_at,kind,label,producer,validity
+                   FROM camera_observations o CROSS JOIN generate_series(1,499) n
+                   WHERE member_id IN (SELECT id FROM camera_visit_members WHERE visit_id=%s)""",
+                (visit,),
+            )
+        first = self.feed.recap(ENTRY, START, self.at(90000), sound=False, clips=False)
+        self.assertTrue(first["partial"])
+        self.assertEqual(len(first["items"]), 4000)
+        older = self.feed.recap(
+            ENTRY, START, first["items"][-1]["observed_at"], sound=False, clips=False
+        )
+        self.assertFalse(older["partial"])
+        self.assertEqual(len(older["items"]), 500)
+        self.assertEqual(len({r["id"] for r in first["items"] + older["items"]}), 4500)
+
     def test_activity_pages_exclude_hidden_signals_before_limiting(self):
         def sound():
             return self.writer.signal(
@@ -812,6 +837,7 @@ class TrackVisitTests(VisitCase):
                 for path in (
                     "/v1/cameras",
                     "/v1/activity?camera=demo_entry&sound=false",
+                    "/v1/recap",
                     url + str(clip.id),
                 ):
                     self.assertEqual(
@@ -888,6 +914,108 @@ class TrackVisitTests(VisitCase):
             self.scan(400, SEAM)
         self.assertFalse(self.feed.publish_one(Mock()))
         self.assertEqual(self.feed.detail(visit)["members"][0]["end_reason"], "restart")
+
+    @unittest.skipUnless(find_spec("av"), "requires video")
+    def test_recap_preview_needs_an_available_single_owner_clip(self):
+        from haven_camera.evidence import EvidenceStore
+        from haven_camera.settings import Media
+        from haven_camera.video import Picture
+
+        self.draft.cameras[0].media = Media(save_clips=True)
+        self.inventory.sources[0].allow_clips = True
+        self.inventory.reserve_bytes = 8192
+        self.publish(1)
+        self.writer = VisitStore(self.db, ENTRY, 2, clock=self.now)
+        self.writer.recover()
+        self.record = TrackRecorder(self.writer, self.plane)
+        self.scan(0, box(0.5, "animal"))
+        visit = self.scan(200, box(0.5, "animal"))
+        (member,) = self.feed.detail(visit)["members"]
+
+        first = Picture(
+            (ENTRY, "main"),
+            1,
+            1,
+            200,
+            self.now(),
+            self.now(),
+            2,
+            self.capture.session,
+            1920,
+            640,
+            bytes(1920 * 640 * 3),
+            100,
+        )
+        second = replace(first, sequence=2, observed_ms=300, observed_at=self.at(300))
+
+        def available(clips=True):
+            (item,) = self.feed.recap(
+                ENTRY, START, self.now(), sound=False, clips=clips
+            )["items"]
+            return item["preview"]
+
+        with tempfile.TemporaryDirectory() as root:
+            files = EvidenceStore(
+                self.db, Path(root), self.inventory, 2, clock=self.now
+            )
+
+            def save(*owners):
+                return files.save_clip(
+                    [first, second],
+                    owners,
+                    current=self.capture.current,
+                    track_id=member["track_id"],
+                )
+
+            save(member["member_id"], uuid4())
+            self.assertFalse(available())
+            clip = save(member["member_id"])
+            self.assertTrue(available())
+            self.assertFalse(available(False))
+            files.erase(clip.id)
+            self.assertFalse(available())
+
+    def test_animal_recap_never_aligns_or_matches_a_face(self):
+        cat = replace(box(0.3, "animal"), animal_type="cat")
+        for ms in range(0, 3000, 200):
+            visit = self.scan(ms, cat)
+        self.assertFalse(self.decisions())
+        self.assertFalse(self.capture.calls)
+        self.matcher.match.assert_not_called()
+        self.assertEqual(self.feed.detail(visit)["face_evidence"], [])
+        self.signal("ha", "animal")
+        self.writer.signal(
+            1,
+            Signal("sound", "knock", 0.9),
+            self.now(),
+            source="mic",
+            producer="fixture",
+        )
+        self.writer.signal(
+            1,
+            Signal("ha", "contact", ha_state="off"),
+            self.now(),
+            source="end",
+            producer="fixture",
+        )
+        self.signal("other", "animal", writer=self.start(DRIVE))
+        end = self.at(3000)
+        items = self.feed.recap(ENTRY, START, end, sound=False, clips=False)["items"]
+        self.assertEqual([r["animal_type"] for r in items], [None, "cat", "cat", "cat"])
+        self.assertEqual({r["visit_id"] for r in items}, {visit})
+        self.assertFalse(any(r["preview"] or "decision" in r for r in items))
+        rows = self.feed.recap(
+            ENTRY, items[0]["observed_at"], end, sound=True, clips=True
+        )
+        self.assertEqual({r["label"] for r in rows["items"]}, {"animal", "knock"})
+        earlier = self.feed.recap(
+            ENTRY, START, items[0]["observed_at"], sound=True, clips=True
+        )
+        self.assertEqual(len(earlier["items"]), 3)
+        with self.assertRaises(ValueError):
+            self.feed.recap(
+                ENTRY, START, end + timedelta(days=1), sound=True, clips=False
+            )
 
     def test_nonperson_compact_heartbeat_and_no_face_work(self):
         for ms in range(0, 3200, 200):

@@ -3,7 +3,7 @@
 import asyncio
 import math
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Protocol, runtime_checkable
 
 from PIL import Image, ImageChops
@@ -124,7 +124,7 @@ class Window:
         box = horizontal(x), unpad(y, h), horizontal(u), unpad(v, h)
         if box[0] >= box[2] or box[1] >= box[3]:
             return None
-        return Detection(detection.label, detection.score, box)
+        return replace(detection, box=box)
 
 
 def _windows(image: Image.Image, size: int, tiled: bool) -> list[Window]:

@@ -145,6 +145,66 @@ class VisitFeed:
             )
             return {"schema_version": 1, "cameras": [r["camera"] for r in rows]}
 
+    def recap(self, camera, since, until, *, sound: bool, clips: bool):
+        """A bounded observation window. Never join identity or face data."""
+        if not timedelta(0) < until - since <= timedelta(days=1):
+            raise ValueError("invalid recap window")
+        with transaction(self.db) as cur:
+            # Limit after visibility checks. The extra row signals a partial
+            # recap. A candidate clip still needs a fresh evidence read.
+            rows = cur.execute(
+                """SELECT v.camera, v.id AS visit_id, v.run_id, v.config_revision,
+                          o.epoch, o.id, o.member_id, o.observed_at, o.kind, o.label,
+                          o.score, o.animal_type,
+                          (%(clips)s AND o.kind='object' AND o.label='animal' AND EXISTS (
+                              SELECT FROM camera_evidence e
+                              WHERE e.camera=v.camera AND e.kind='clip'
+                                AND e.revision=v.config_revision AND e.epoch=o.epoch
+                                AND e.track_id=m.track_id AND e.owners=ARRAY[m.id]
+                                AND e.start_at<=o.observed_at AND o.observed_at<e.end_at
+                                AND e.state='ready' AND NOT e.blocked AND e.expires_at>%(now)s
+                                AND NOT EXISTS (SELECT FROM camera_evidence_erased d
+                                    WHERE (d.scope='owner' AND d.id=m.id)
+                                       OR (d.scope='evidence' AND d.id=e.id))
+                          )) AS preview
+                   FROM camera_observations o JOIN camera_visit_members m ON m.id=o.member_id
+                   JOIN camera_visits v ON v.id=m.visit_id AND v.camera=o.camera
+                   WHERE o.camera=%(camera)s AND o.observed_at>=%(since)s AND o.observed_at<%(until)s
+                     AND (o.kind<>'sound' OR %(sound)s) AND o.ha_state IS DISTINCT FROM 'off'
+                     AND (o.validity='current' OR (o.kind='gap' AND EXISTS (
+                        SELECT FROM camera_visit_members peer
+                        JOIN camera_observations a ON a.member_id=peer.id
+                        WHERE peer.visit_id=v.id AND a.camera=v.camera AND a.kind<>'gap'
+                          AND (a.kind<>'sound' OR %(sound)s))))
+                   ORDER BY o.observed_at DESC,o.id LIMIT 4097""",
+                {
+                    "camera": camera,
+                    "since": since,
+                    "until": until,
+                    "sound": sound,
+                    "clips": clips,
+                    "now": self.clock(),
+                },
+            ).fetchall()
+        partial = len(rows) > 4096
+        if partial:
+            # Older windows exclude the last returned instant. Leave a whole
+            # simultaneous batch for the next request when it straddles the cap.
+            cutoff = rows[-1]["observed_at"]
+            rows = [r for r in rows if r["observed_at"] > cutoff]
+            if not rows:
+                raise ValueError("too many simultaneous observations")
+        return {
+            "schema_version": 1,
+            "camera": camera,
+            "sound": sound,
+            "clips": clips,
+            "since": since,
+            "until": until,
+            "partial": partial,
+            "items": rows,
+        }
+
     def activity(
         self,
         camera: str,

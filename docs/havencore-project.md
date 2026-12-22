@@ -47,8 +47,10 @@ CAM-10c adds deduplicated server alerts and separate paired inboxes.
 CAM-10d opens private visits on phones and optional public snapshots on shared displays.
 CAM-11a selects timed evidence for optional local Glimmer analysis.
 CAM-11b summarizes arrivals, departures and unusual movement within one authorized visit.
+CAM-11c tracks possible deliveries and removals in synthetic doorstep visits.
+CAM-11d groups wildlife sightings in a browsable activity recap on the dashboard and phone.
 Verified locally, awaiting rollout. Next in the [camera queue](#camera-work),
-CAM-11c tracks possible deliveries and removals.
+CAM-11e answers scoped questions about camera history.
 HC-01 through HC-38 remain complete and deployed.
 For each `next` or `fresh next`, follow [Next steps](#next-steps)
 and the [handoff instructions](#working-across-checkouts).
@@ -84,12 +86,12 @@ is checked out alongside this repository.
 ### Dashboard coverage
 
 The [Android inventory](../../havencore-companion-app/docs/mobile-coverage.md)
-covers 20 dashboard pages and 129 action groups as of 2026-12-22.
-The phone comparison includes 85 native, 15 partial and 20 open groups.
+covers 20 dashboard pages and 130 action groups as of 2026-12-22.
+The phone comparison includes 86 native, 15 partial and 20 open groups.
 Nine dashboard-only groups cover Permissions, visit grouping, camera
 recipient selection and HA discovery. Phones filter visits by camera. Other search filters remain on the dashboard.
 The original milestone counts below are historical.
-The coverage script checked 171 method and path references against the agent.
+The coverage script checked 175 method and path references against the agent.
 Eight Android extras include opening private camera alerts and digests.
 Device trials remain separate.
 
@@ -1385,9 +1387,17 @@ household media, real notifications and deployment remain separate.
     needs a known clear reference and produces dry-run notices only.
     CAM-11d can reuse scoped visit reads and source times. No deployment,
     household capture, device changes or real notifications.
-- [ ] **CAM-11d — Build wildlife and activity digests.**
+- [x] **CAM-11d — Build wildlife and activity digests.**
   Both. Group encounters, expose uncertain species and add a browsable
   gallery and recap. Verify animal-only events skip face work.
+  - Verified in havencore and havencore-companion-app, 2026-12-22.
+    The [recap](api-reference.md#wildlife-and-activity-recap) uses existing
+    history, sound and clip grants. [Synthetic verification](services/camera/verification.md#wildlife-and-activity-recap)
+    passed 240 camera, 1,051 agent, 44 dashboard and 445 Android tests.
+    Animal-only tracking skipped alignment and face matching. Android
+    build, lint and mobile coverage passed. CAM-11e can reuse the scoped
+    observation window and source visit IDs with a verified caller.
+    No deployment, household capture, device changes or real notifications.
 - [ ] **CAM-11e — Answer scoped questions about camera history.**
   Server. Add time and zone search, evidence references and coverage gaps.
   Test tool schema parity, caller identity, ambiguous times and privacy.

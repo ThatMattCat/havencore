@@ -837,6 +837,36 @@ movement can confuse this simple comparison. Thresholds have no
 household calibration. This adds no capture, model request, weather
 polling, durable reminder, client route or dispatch.
 
+### Wildlife encounters
+
+CAM-11d preserves the optional animal category from the pinned CPU and
+Coral SSD outputs through projection and the track recorder. The broad
+`animal` label still drives tracking, zone rules and delivery. Existing
+observations and HA inputs have no category. Animal tracks never qualify
+for a face identity key.
+
+The [agent](../../../services/agent/selene_agent/api/visit_recap.py)
+groups a [scoped snapshot](../../api-reference.md#wildlife-and-activity-recap)
+in observation order. A group ends at an interruption, run, epoch or
+settings change, a gap over five minutes, or 30 minutes from the first
+sighting. The group is a period of activity. It can cover several visits
+or animals and makes no claim of continuous presence. A single label
+needs scores of at least 0.80 at two distinct times on one member. Any
+conflicting category in the group suppresses the suggestion. The labels
+are bird, cat, dog, horse, sheep, cow, elephant, bear, zebra and giraffe.
+These are tentative model categories. The threshold is a conservative
+display choice with no measured household accuracy.
+
+Compute each recap on request without persisting a summary. Keep the
+newest 4,096 observations at most, leaving a tied batch for the previous
+window. Reject an instant that alone exceeds the bound. A gallery frame
+uses the strongest available animal observation with a candidate clip.
+Recheck the current visit, exact member, time interval, coverage, expiry
+and grants around the isolated [instant decoder](#select-the-moments-that-matter).
+At most two decoders run for previews per agent process, each with an
+18-second timeout. No vision prompt, extra recording or new notification
+schedule. Existing [rule digests](#deliver-camera-alerts) remain separate.
+
 ### Answer history questions
 
 Resolve natural-language history questions into bounded time, person,

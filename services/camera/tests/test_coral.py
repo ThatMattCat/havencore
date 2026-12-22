@@ -88,6 +88,7 @@ class ProtocolTests(unittest.IsolatedAsyncioTestCase):
             [row.label for row in rows],
             ["person", "vehicle", "vehicle", "vehicle", "animal", "animal"],
         )
+        self.assertEqual([r.animal_type for r in rows[-2:]], ["bird", "giraffe"])
         self.assertEqual(rows[0].box, (0.125, 0.25, 0.5, 0.75))
         self.assertEqual(await backend.detect(image, deadline()), ())
 

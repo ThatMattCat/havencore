@@ -74,6 +74,20 @@ def create_app(
         except ValueError:
             raise HTTPException(400, "invalid activity filters") from None
 
+    @app.get("/v1/recap")
+    def recap(
+        camera: Id,
+        since: AwareDatetime,
+        until: AwareDatetime,
+        sound: bool,
+        clips: bool,
+        feed: VisitFeed = dependency,
+    ):
+        try:
+            return feed.recap(camera, since, until, sound=sound, clips=clips)
+        except ValueError:
+            raise HTTPException(400, "invalid recap interval") from None
+
     @app.get("/v1/visits")
     def visits(
         camera: Id,

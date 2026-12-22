@@ -7,10 +7,10 @@ from uuid import uuid4
 
 import pytest
 from aiohttp import web
-
 from selene_agent.api import camera_visits
 from selene_agent.devices import run
 from selene_agent.utils.device_registry import device_registry as registry
+
 from tests.test_device_registry import pool  # noqa: F401
 from tests.test_displays import display
 from tests.test_pairing import ME, client  # noqa: F401
@@ -183,7 +183,7 @@ async def source(monkeypatch, tmp_path, client):
         if "/evidence/" in request.path:
             assert dict(request.query) == {"camera": "entry", "revision": "3"}
             if request.path.endswith(s.clip):
-                return web.Response(body=b"0123456789", content_type="video/mp4")
+                return web.Response(body=getattr(s, "video", b"0123456789"), content_type="video/mp4")
             return web.Response(body=b"png", content_type="image/png")
         raise web.HTTPNotFound()
 
@@ -478,3 +478,102 @@ async def test_removed_media_cannot_finish_even_with_an_unchanged_revision(clien
 
     source.hook = erase
     await get(client, source.media + source.clip, auth | {"Range": "bytes=0-1"}, 404)
+
+
+async def test_recap_scoped_before_counting_and_after_read(client, source):
+    uid, auth = await pair(client)
+    _, screen = await display(client)
+    await registry.set_visits(uid, ["entry"], [], [])
+    path = PHONE + "/recap"
+    await get(client, path, screen, 403)
+    await get(client, WEB + "/recap", DASH | auth, 403)
+    await get(client, path, auth, 403, camera="drive")
+    await get(client, path, auth, 422, camera="entry", sound=True)
+    assert not source.calls
+    row = {
+        "camera": "entry",
+        "visit_id": source.visit,
+        "member_id": source.member,
+        "run_id": key(),
+        "epoch": 1,
+        "config_revision": 7,
+        "id": key(),
+        "observed_at": TIME,
+        "kind": "ha",
+        "label": "animal",
+        "preview": False,
+        "private": "secret",
+    }
+    data = {
+        "schema_version": 1,
+        "camera": "entry",
+        "sound": False,
+        "clips": False,
+        "partial": False,
+        "since": "2029-12-31T01:00:05Z",
+        "until": LATER,
+        "items": [row],
+    }
+    source.fail = lambda: web.json_response(data)
+    query = {"camera": "entry", "until": LATER}
+    result = await get(client, path, auth, **query)
+    assert source.calls == ["/recap"] and source.member not in result.text
+    assert result.json()["encounters"][0]["assessment"] == "sensor_only"
+    for change in (
+        {"camera": "drive"},
+        {"preview": True},
+        {"observed_at": LATER},
+        {"kind": "sound", "label": "knock"},
+        {"animal_type": "cat"},
+    ):
+        data["items"] = [row | change]
+        await get(client, path, auth, 502, **query)
+    data["items"] = [row, row]
+    await get(client, path, auth, 502, **query)
+    data["items"] = [row]
+
+    async def revoke(_):
+        await registry.set_visits(uid, [], [], [])
+
+    source.hook = revoke
+    await get(client, path, auth, 403, **query)
+
+
+async def test_wildlife_preview_needs_same_current_animal_clip_and_grant(client, source):
+    from selene_agent.services.scene_media import select
+
+    from tests.test_camera_scenes import numbered
+
+    uid, auth = await pair(client)
+    await registry.set_visits(uid, ["entry"], [], [])
+    row = source.detail["observations"][0]
+    path = source.path + "/wildlife/" + row["id"]
+    await get(client, path, auth, 403)
+    assert not source.calls
+    await registry.set_visits(uid, ["entry"], ["entry"], [])
+    await get(client, path, auth, 404)
+    row.update(label="animal", observed_at="2030-01-01T01:00:02.320Z")
+    row["validity"] = "late"
+    await get(client, path, auth, 404)
+    row["validity"] = "current"
+    assert not any("/evidence/" in p for p in source.calls)
+    source.video = numbered(50)
+    reply = (await get(client, path, auth)).json()
+    assert reply["png"] == select(source.video, 5000, 2320, "instant")["media"][0]
+    assert reply["expires_at"] == EXPIRES and reply["observation_id"] == row["id"]
+
+    async def erase(url):
+        if "/evidence/" in url:
+            source.detail["clips"] = []
+
+    source.hook = erase
+    clips = source.detail["clips"]
+    await get(client, path, auth, 404)
+    source.detail["clips"] = clips
+
+    async def revoke(url):
+        if "/evidence/" in url:
+            await registry.set_visits(uid, ["entry"], [], [])
+
+    source.hook = revoke
+    await get(client, path, auth, 403)
