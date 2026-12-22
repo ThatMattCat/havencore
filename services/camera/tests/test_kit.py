@@ -47,6 +47,13 @@ class KitTests(unittest.TestCase):
             inventory = manifests.inventory()
         deps = inventory["dependencies"]
         self.assertIn("FROM " + deps["image_base"], (ROOT / "Dockerfile").read_text())
+        worker = edgetpu.runtime(True)
+        self.assertIn(
+            "cpython-" + worker["python"] + "%2B", (ROOT / "Dockerfile").read_text()
+        )
+        requirements = (ROOT / "coral-requirements.txt").read_text()
+        for name in ("numpy", "tflite-runtime"):
+            self.assertIn(f"{name}=={worker[name]} --hash=sha256:", requirements)
         pins = deps["linux_x86_64_python310"]
         project = (ROOT / "pyproject.toml").read_text()
         for name, pin in re.findall(r'"([\w-]+)(?:\[binary\])?==([^"]+)"', project):

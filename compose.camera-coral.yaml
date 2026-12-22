@@ -1,0 +1,18 @@
+# Optional. Only the host's filtered Coral directory may supply device nodes.
+# See services/camera/README.md before using this on an approved trial host.
+services:
+  camera-shadow:
+    image: havencore-camera:0.25.0-coral
+    build:
+      target: coral
+    group_add:
+      - "${HAVEN_CAMERA_CORAL_GID:?Set the dedicated Coral group ID}"
+    # Firmware can change the minor. No mknod or writable directory mount.
+    device_cgroup_rules: ["c 189:* rw"]
+    volumes:
+      - type: bind
+        source: /dev/haven-camera-coral
+        target: /dev/bus/usb
+        read_only: true
+        bind:
+          create_host_path: false

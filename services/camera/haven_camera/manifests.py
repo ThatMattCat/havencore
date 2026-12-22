@@ -98,6 +98,7 @@ def inventory() -> dict:
             "image_base": "python:3.11.14-slim-bookworm@sha256:"
             "65a93d69fa75478d554f4ad27c85c1e69fa184956261b4301ebaf6dbb0a3543d",
             "image_libraries": ["libgomp1", "libstdc++6"],
+            "coral_image_libraries": ["libusb-1.0-0"],
             "usb_library": "libedgetpu1-std 16.0",
         },
         "adapters": {

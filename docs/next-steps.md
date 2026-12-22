@@ -146,10 +146,18 @@ behavior off by default.
     [API](api-reference.md#dashboard-camera-setup), [owner guide](companion-pairing.md#phone-camera-setup),
     design, audit, board and [phone docs](../../havencore-companion-app/docs/companion-roadmap.md#implementation-handoff).
     Shadow only. No device trial, live access, deployment or alerts.
-- [ ] **CAM-14b — Package the Coral runtime and CPU fallback.**
+- [x] **CAM-14b — Package the Coral runtime and CPU fallback.**
   Server. Package the pinned interpreter, delegate and model checks.
   Add optional scoped USB access. Check the image, simulated loss,
   re-enumeration and fair reduced-rate CPU recovery without a device.
+  - 2026-12-22 UTC. Both 0.25.0 images, source and wheel, scoped
+    Compose renders, udev syntax, generated RTSP and 270 isolated
+    camera tests passed. Ruff, links and the three queue tests passed.
+    [Device-free recovery](services/camera/verification.md#coral-image-and-fallback)
+    gave all three cameras equal ONNX coverage. Updated [setup](../services/camera/README.md#coral-image-and-device-free-check),
+    [upgrade guide](../services/camera/EXTENDING.md#upgrade-or-revert),
+    design, audit, plan and board. Review legacy Python and archive terms
+    before rollout. Physical USB remains untested. No deployment or alerts.
 - [ ] **CAM-14c — Follow a person through a visit.**
   Server. Exercise the existing scanner, tracker, spatial facts and HA
   writer on [generated RTSP](services/camera/verification.md#private-rtsp-shadow-inputs).
@@ -215,7 +223,8 @@ Use disposable environments only.
 
 - [ ] **CAM-15a — Rehearse the pinned release.**
   Both. Build candidates. Test migration, restore, old clients and
-  rollback. Verify new processing stays off. Recheck [Android tests](../../havencore-companion-app/docs/companion-roadmap.md#implementation-handoff)
+  rollback. Verify new processing stays off. Recheck the [optional Coral image](../services/camera/README.md#coral-image-and-device-free-check)
+  and its runtime terms without USB. Recheck [Android tests](../../havencore-companion-app/docs/companion-roadmap.md#implementation-handoff)
   for speaker timeout, wall mode and visit revocation. Record memory,
   coverage and risks.
 - [ ] **CAM-15b — Prepare the operator handoff.**

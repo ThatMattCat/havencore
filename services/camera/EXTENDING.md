@@ -124,6 +124,14 @@ missing observation require different fixes. See [scenario v1](README.md#scenari
 
 ## Upgrade or revert
 
+Camera 0.25.0 adds an [optional Coral image](README.md#coral-image-and-device-free-check).
+Keep its tag separate from the default CPU image. The standalone worker
+now checks the exact CPython patch and standard-clock library digest.
+Rebuild parent and worker together. Recheck the hash-pinned archives
+and wheels, both TFLite models and the required ONNX fallback. A CPU
+rollback uses the original profile without the USB overlay and an
+explicit CPU preference for every enabled video source.
+
 Camera 0.24.0 adds the optional [RTSP binding](README.md#private-rtsp-inputs)
 and setup controls. Existing inventories keep their digest without this
 binding. Older workers cannot load a revision containing `rtsp`, even

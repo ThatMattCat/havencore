@@ -137,8 +137,12 @@ runs separately. The CLI does not connect to a camera. The private
 [scanner](../../../services/camera/README.md#scanner-contract)
 accepts masked substream samples. The
 [USB Coral pool](../../../services/camera/README.md#scheduling-and-recovery)
-shares one isolated worker across cameras with a per-camera CPU fallback
-cadence. See the [CPU](verification.md#cpu-detection-baseline) and
+shares one isolated worker across cameras. Shadow video requires the
+ONNX model even with Coral selected. On loss, each camera gets at most
+one CPU scan per 400 ms of source time within an epoch. Only the
+[optional shadow overlay](../../../services/camera/README.md#scoped-usb-for-an-approved-trial)
+mounts the host-filtered device directory. The [image test](verification.md#coral-image-and-fallback)
+simulates re-enumeration. See the [CPU](verification.md#cpu-detection-baseline) and
 [USB](verification.md#usb-coral-results) comparisons. The private
 [face selector](../../../services/camera/README.md#face-selection) runs
 separately from settings v1. The agent can [simulate household rules](#replay-household-rules)

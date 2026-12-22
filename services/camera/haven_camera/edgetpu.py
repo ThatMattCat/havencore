@@ -9,9 +9,11 @@ import os
 import sys
 from hashlib import sha256
 from importlib.metadata import version
+from pathlib import Path
 from struct import Struct
 
 SIZE = 300
+USB_ROOT = Path("/dev/bus/usb")
 PIXELS = SIZE * SIZE * 3
 MAX_ROWS = 20
 REQUEST = Struct("!Q")
@@ -19,18 +21,20 @@ REPLY = Struct("!QB")
 ROW = Struct("!6f")  # zero-based COCO index, score, top, left, bottom, right
 EDGE_SHA = "90ea0ccfbe524ce877f794d59b61476a8ca9eac675becca55f47618029be4a87"
 CONTROL_SHA = "020d9f0a3e8b84e13cb1dbe70a756ef4dd5884bfc50e77f43c7bac84e791dd9d"
+DELEGATE_SHA = "686c861ec1601a1dcb81bba698ec919f1ebe07720c189baf26a8f952aa261ced"
 
 
 def runtime(usb):
     """The CPU TFLite model is a benchmark control. Production fallback is ONNX."""
     return {
         "protocol": "haven-ssd/1",
-        "python": "3.9",
+        "python": "3.9.23",
         "tflite-runtime": "2.11.0",
         "numpy": "1.26.4",
         "device": "usb:0" if usb else "cpu",
         "threads": 1 if usb else 4,
-        "delegate": "libedgetpu.so.1" if usb else None,
+        "delegate": "/usr/lib/x86_64-linux-gnu/libedgetpu.so.1" if usb else None,
+        "delegate_sha256": DELEGATE_SHA if usb else None,
         "runtime_version": 14 if usb else None,
         "model": "ssd_mobilenet_v1_coco_quant_postprocess",
         "model_sha256": EDGE_SHA if usb else CONTROL_SHA,
@@ -48,25 +52,35 @@ def _model(path, spec):
     return graph
 
 
-def _interpreter(graph, spec):
+def check_runtime(spec):
+    """Check the installed ABI and standard-clock binary without opening USB."""
     if (
         sys.implementation.name != "cpython"
-        or f"{sys.version_info.major}.{sys.version_info.minor}" != spec["python"]
+        or ".".join(map(str, sys.version_info[:3])) != spec["python"]
         or any(version(name) != spec[name] for name in ("numpy", "tflite-runtime"))
     ):
         raise ValueError("runtime")
-    import numpy as np
-    from tflite_runtime.interpreter import Interpreter, OpResolverType, load_delegate
+    from tflite_runtime import interpreter  # noqa: F401 - exercise the native import
 
-    delegates = []
     if spec["delegate"]:
         import ctypes
 
+        digest = sha256(Path(spec["delegate"]).read_bytes()).hexdigest()
+        if digest != spec["delegate_sha256"]:
+            raise ValueError("delegate")
         lib = ctypes.CDLL(spec["delegate"])
         lib.edgetpu_version.restype = ctypes.c_char_p
         expected = f"RuntimeVersion({spec['runtime_version']})"
         if not lib.edgetpu_version().endswith(expected.encode()):
             raise ValueError("runtime")
+
+
+def _interpreter(graph, spec):
+    import numpy as np
+    from tflite_runtime.interpreter import Interpreter, OpResolverType, load_delegate
+
+    delegates = []
+    if spec["delegate"]:
         delegates.append(load_delegate(spec["delegate"], {"device": spec["device"]}))
     model = Interpreter(
         model_content=graph,
@@ -130,6 +144,15 @@ def serve():
     except (OSError, ValueError):
         sink.write(b"model_error\n")
         return 2
+    try:
+        check_runtime(spec)
+    except (ImportError, OSError, ValueError, AttributeError):
+        sink.write(b"runtime_mismatch\n")
+        return 2
+    # Do not start device discovery with an absent or empty USB mount.
+    # The next worker must look again, since firmware may change the address.
+    if spec["delegate"] and not any(USB_ROOT.glob("???/???")):
+        return 2
     infer = _interpreter(graph, spec)
     infer(bytes(PIXELS))
     sink.write(json.dumps(spec).encode() + b"\n")
@@ -144,4 +167,7 @@ def serve():
 
 if __name__ == "__main__":
     os.environ["OPENBLAS_NUM_THREADS"] = "1"
-    sys.exit(serve())
+    if sys.argv[1:] == ["--check-runtime"]:
+        check_runtime(runtime(True))
+    else:
+        sys.exit(serve())

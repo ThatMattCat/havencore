@@ -9,6 +9,7 @@ from contextlib import asynccontextmanager
 from dataclasses import replace
 from importlib.util import find_spec
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from haven_camera import edgetpu as wire
@@ -60,10 +61,47 @@ def reply(sequence, *labels):
     )
 
 
+class RuntimeTests(unittest.TestCase):
+    def test_unpinned_interpreter_and_packages_stop_before_native_import(self):
+        spec = wire.runtime(True)
+        installed = {"numpy": spec["numpy"], "tflite-runtime": spec["tflite-runtime"]}
+        for key in ("python", *installed):
+            with (
+                self.subTest(key=key),
+                patch.object(sys, "version_info", (3, 9, 23)),
+                patch.object(wire, "version", side_effect=installed.__getitem__),
+                patch.dict(sys.modules, {"tflite_runtime": None}),
+                self.assertRaisesRegex(ValueError, "^runtime$"),
+            ):
+                wire.check_runtime({**spec, key: "other"})
+
+    def test_nonstandard_library_rejected_before_loading(self):
+        spec = {**wire.runtime(True), "delegate": __file__}
+        with (
+            patch.object(sys, "version_info", (3, 9, 23)),
+            patch.object(wire, "version", side_effect=spec.__getitem__),
+            patch.dict(
+                sys.modules, {"tflite_runtime": SimpleNamespace(interpreter=None)}
+            ),
+            patch("ctypes.CDLL", side_effect=AssertionError),
+            self.assertRaisesRegex(ValueError, "^delegate$"),
+        ):
+            wire.check_runtime(spec)
+
+
 @unittest.skipUnless(DETECTION, "requires detection extra")
 class ProtocolTests(unittest.IsolatedAsyncioTestCase):
     async def test_mismatched_protocol_device_model_and_runtime(self):
-        for key in ("protocol", "device", "model_sha256", "tflite-runtime"):
+        for key in (
+            "protocol",
+            "device",
+            "model_sha256",
+            "python",
+            "tflite-runtime",
+            "numpy",
+            "delegate_sha256",
+            "runtime_version",
+        ):
             spec = {**wire.runtime(True), key: "other"}
             pipe = Pipe(json.dumps(spec).encode() + b"\n")
             with self.assertRaisesRegex(WorkerError, "^runtime_mismatch$"):

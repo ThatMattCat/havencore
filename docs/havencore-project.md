@@ -49,6 +49,13 @@ while paused and see dimensions only. [Isolated checks](services/camera/verifica
 covered the packaged worker and both agent paths. Keep legacy ownership
 and delivery isolation. No live trial, deployment or device installation.
 
+CAM-14b, 2026-12-22 UTC. The [optional Coral build](../services/camera/README.md#coral-image-and-device-free-check)
+and filtered USB overlay leave the default CPU image unchanged in behavior.
+[Device-free checks](services/camera/verification.md#coral-image-and-fallback)
+verified fair ONNX fallback and simulated re-enumeration. Review the
+legacy interpreter and archive terms before rollout. Physical USB
+permissions and recovery remain open. No host rule installation or deployment.
+
 ### Completed camera development
 
 [HavenCore cameras](camera-plan.md) through CAM-12d, 2026-12-22.

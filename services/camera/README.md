@@ -457,9 +457,10 @@ continues to use only its recorded boxes.
 
 ## USB Coral worker
 
-CAM-05b adds one [local scheduler](haven_camera/coral.py) for the USB
-accelerator and a dedicated ONNX fallback. Select
-`detector: {preferred: coral_usb, layout: tiles}` on a fixture camera.
+The [local scheduler](haven_camera/coral.py) shares one USB
+accelerator and one ONNX fallback. The [optional image](#coral-image-and-device-free-check)
+adds the worker runtime. Select `detector: {preferred: coral_usb, layout: tiles}`
+on all enabled shadow video cameras to request it.
 The scanner applies the same masks, transforms, score floor and class
 filter on either backend. YAML cannot select a device, program, model
 file or download. The default remains `fixture`.
@@ -468,13 +469,14 @@ file or download. The default remains `fixture`.
 
 Keep the parent on the camera package's `detection` extra. The
 [worker and runtime manifest](haven_camera/edgetpu.py) run in a separate
-Linux x86-64 CPython 3.9 environment. The worker needs ctypes, NumPy
+Linux x86-64 CPython 3.9.23 environment. The worker needs ctypes, NumPy
 1.26.4 and tflite-runtime 2.11.0. The tested standard-clock host package
 is `libedgetpu1-std` 16.0 with `libedgetpu.so.1` reporting runtime 14.
 See [Coral setup](https://coral.ai/docs/accelerator/get-started/) and the
 [local compatibility check](../../docs/services/camera/verification.md#usb-coral-results).
-Restrict access to the accelerator. Keep USB access out of the API and
-other services. This package installs no drivers or device rules.
+The worker checks the SHA-256 of
+`/usr/lib/x86_64-linux-gnu/libedgetpu.so.1` against the standard-clock
+binary before loading it. The kit manifest includes the digest.
 
 Use the SSD MobileNet V1 pair on [Coral's model page](https://coral.ai/models/object-detection/)
 from the [Apache-2.0 test repository](https://github.com/google-coral/test_data).
@@ -497,17 +499,94 @@ One numbered request carries 270,000 RGB bytes. Only the matching reply
 with up to 20 rows is accepted. A broken pipe or timeout retires the
 process. Stderr and the parent's environment stay out of the protocol.
 
+### Coral image and device-free check
+
+The default BuildKit target stays CPU only. The `coral` target in the
+[Dockerfile](Dockerfile) adds libusb, the standard-clock library from
+[Google's runtime archive](https://github.com/google-coral/libedgetpu/releases/tag/release-grouper)
+and a separate [CPython build](https://github.com/astral-sh/python-build-standalone/releases/tag/20250818)
+under `/opt/coral`. The build verifies both archives and the
+[worker wheels](coral-requirements.txt). It runs `edgetpu.py --check-runtime`
+offline as UID 1883 to check the native imports and library version.
+No models, device rules or host drivers are installed. The Python 3.11
+parent keeps its own NumPy and ONNX Runtime.
+
+Keep this candidate local for testing. Python 3.9 is
+[end of life](https://devguide.python.org/versions/#unsupported-versions).
+Review that dependency and the testing terms in the archive's
+`libedgetpu/LICENSE` (copied to `/opt/coral/libedgetpu.LICENSE`) before
+considering deployment or redistribution.
+
+From the repository root with the [isolated image check](#isolated-image-check)
+prerequisites, supply the pinned ONNX file and a directory containing both
+TFLite files above. Leave agent, sound, RTSP and rollback test options unset.
+The build needs the public artifacts or their build cache. The test runs
+offline without the USB overlay.
+
+```sh
+docker build --target coral -t havencore-camera:0.25.0-coral services/camera
+HAVEN_CAMERA_TEST_MODEL=/absolute/path/to/ssd_mobilenet_v1_12.onnx \
+HAVEN_CAMERA_TEST_CORAL=/absolute/path/to/tflite-pair \
+  services/camera/test-shadow.sh havencore-camera:0.25.0-coral
+```
+
+The [image test](tests/coral_smoke.py) checks the model pair, the TFLite
+CPU control, simulated loss and address changes and the real ONNX fallback.
+The shadow service then uses the unmodified worker with no USB device.
+See [results and limits](../../docs/services/camera/verification.md#coral-image-and-fallback).
+
+### Scoped USB for an approved trial
+
+Only the optional [Coral overlay](../../compose.camera-coral.yaml) adds
+USB access to `camera-shadow`. The whole container shares this access,
+including its private API process. No other service receives it. Keep
+the overlay out of ordinary builds and device-free checks.
+
+1. On an approved Linux trial host, reserve a dedicated `haven-coral`
+   group and one physical USB port. Review the [udev example](99-haven-camera-coral.rules.example)
+   before installation. Replace `CHOSEN_PORT` with the exact kernel port
+   on that host. Check both firmware states. The rule matches USB device
+   IDs `1a6e:089a` and `18d1:9302` and gives the group read/write access.
+   Check for conflicting permissions and rules.
+2. Keep a root-owned directory `/dev/haven-camera-coral` on the same
+   devtmpfs as the USB nodes, mode 0755. Ensure it exists on each boot
+   before starting the container. The rule hard-links the approved node
+   under its three-digit bus and address, then removes that link on
+   disconnect. Keep the directory itself in place, even when empty.
+   Verify that no other devices or stale links appear there.
+3. Set `HAVEN_CAMERA_CORAL_GID` to the dedicated numeric GID for Compose.
+   The overlay selects the Coral target and mounts only this filtered
+   directory read-only at `/dev/bus/usb`. The [device rule](https://docs.docker.com/reference/cli/docker/container/run/#using-dynamically-created-devices---device-cgroup-rule)
+   allows read/write on USB major 189 across changing minors. The host
+   filter and group permissions enforce the device scope. Never mount
+   the host USB tree, grant node creation or use privileged mode.
+4. Supply both the ONNX fallback and compiled model under the private
+   [models directory](#operator-configuration). Verify the preferred
+   backend, actual scans, gaps and [recovery](#scheduling-and-recovery).
+   To revert, stop analysis, restore the CPU preference and recreate the
+   service without the overlay. Remove trial-only host access separately.
+
+To check Compose syntax without starting anything, use a dummy GID and
+a blank environment file. This does not verify host permissions.
+
+```sh
+HOST_IP_ADDRESS=127.0.0.1 HAVEN_CAMERA_CORAL_GID=41234 docker compose --env-file /dev/null \
+  -f compose.yaml -f compose.camera-coral.yaml \
+  --profile kokoro --profile camera-shadow config --quiet
+```
+
 ### Reproduce the worker comparison
 
-With the camera environment active, create the separate interpreter once.
+From `services/camera` with the camera environment active, create the
+separate interpreter once.
 Use local paths on a test host. The last command requires an available
 USB Coral. Each benchmark requires its exact worker and fails if it
 cannot run. The [failure simulations](tests/test_coral.py) need no USB.
 
 ```sh
-python3.9 -m venv /path/to/coral-venv
+/path/to/cpython-3.9.23/bin/python -m venv /path/to/coral-venv
 worker=/path/to/coral-venv/bin/python
-"$worker" -m pip install 'numpy==1.26.4' 'tflite-runtime==2.11.0'
+"$worker" -m pip install --require-hashes --only-binary=:all: -r coral-requirements.txt
 models=/path/to/models
 python -m unittest discover -s tests -p test_coral.py -v
 haven-camera-benchmark --control-python "$worker" "$models/ssd_mobilenet_v1_coco_quant_postprocess.tflite" > control.json
@@ -934,8 +1013,8 @@ From the repository root with the [pinned CPU model](#reproduce-the-benchmark)
 and the PostgreSQL and Mosquitto images from Compose cached locally, run
 
 ```sh
-docker compose --profile kokoro --profile camera-shadow config --quiet
-docker build -t havencore-camera:0.24.0 services/camera
+HOST_IP_ADDRESS=127.0.0.1 docker compose --env-file /dev/null --profile kokoro --profile camera-shadow config --quiet
+docker build -t havencore-camera:0.25.0 services/camera
 HAVEN_CAMERA_TEST_MODEL=/absolute/path/to/ssd_mobilenet_v1_12.onnx services/camera/test-shadow.sh
 ```
 
@@ -1006,11 +1085,12 @@ do not expire visit history.
   For video, place `ssd_mobilenet_v1_12.onnx` in `models/`. No downloads occur at startup.
 - Validate with `haven-camera-settings validate settings.yaml --inventory inventory.yaml`.
   Use `mode: shadow` and `delivery: dry_run`. Choose one preferred backend
-  for all enabled video cameras. The shipped image uses CPU. Choosing `coral_usb`
-  probes the [isolated interpreter](#runtime-and-model-pins) at
-  `/opt/coral/bin/python` and the compiled model under `/models`. Without
-  a separately provisioned runtime and approved USB access expect reduced-rate
-  CPU fallback. Inspect `backend`, `reason` and camera counts in
+  for all enabled video cameras. The default image uses CPU. For `coral_usb`
+  use the [optional image](#coral-image-and-device-free-check), [scoped USB](#scoped-usb-for-an-approved-trial)
+  and `ssd_mobilenet_v1_coco_quant_postprocess_edgetpu.tflite` in `models/`.
+  ONNX must load before the pool starts. An absent interpreter, bad compiled
+  model, runtime mismatch or unavailable USB device leaves ONNX at reduced
+  rate. Inspect `backend`, `reason` and camera counts in
   [private health](../../docs/api-reference.md#private-camera-visits).
 - Each camera has one source. For `fixture`, put generated video under
   `fixtures/<ref>.sub.mkv`, plus `<ref>.main.mkv` for positive pre-roll.
@@ -1092,7 +1172,7 @@ sound and rollback checks, with their optional variables unset.
 ```sh
 HAVEN_CAMERA_TEST_MODEL=/absolute/path/to/ssd_mobilenet_v1_12.onnx \
 HAVEN_CAMERA_TEST_AGENT_IMAGE=agent:latest HAVEN_CAMERA_TEST_RTSP=1 \
-services/camera/test-shadow.sh havencore-camera:0.24.0
+services/camera/test-shadow.sh havencore-camera:0.25.0
 ```
 
 The script creates a disposable internal network and generated H.264
@@ -1548,6 +1628,7 @@ and [upgrade steps](EXTENDING.md#upgrade-or-revert).
 
 | Package | Adapter interface | Scenario and report | Settings | Models and live contracts |
 |---|---|---|---|---|
+| 0.25.0 | Optional Coral image, exact worker pins and scoped USB | Unchanged scenario v1 | YAML v1 unchanged | ONNX required for shadow video, same models and health fields |
 | 0.24.0 | Private RTSP input through the existing PyAV reader v1 | Unchanged scenario v1 | YAML v1 adds `rtsp` and per-role inventory bindings | Setup v1 role tests and swaps, same visit and notice formats, shadow only |
 | 0.23.0 | Replay-only painted parcel region detector v1 | Kit reports v1, unchanged scenario v1 | YAML v1 unchanged | Same model pins, private visits and notices v1 |
 | 0.22.0 | Masked sample repeats and worker counters | Replay unchanged | No change | Additive health fields and optional rejection category, unchanged notices |

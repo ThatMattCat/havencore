@@ -1,4 +1,5 @@
 *
 !pyproject.toml
+!coral-requirements.txt
 !haven_camera/
 **/__pycache__

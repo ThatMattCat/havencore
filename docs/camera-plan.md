@@ -17,7 +17,8 @@ The [CPU detector](../services/camera/README.md#motion-and-cpu-detection)
 has a [synthetic baseline](services/camera/verification.md#cpu-detection-baseline)
 for whole frames, overlapping tiles and periodic scans. A separate
 [USB Coral worker](../services/camera/README.md#usb-coral-worker)
-supports reduced-rate CPU fallback. The
+supports reduced-rate CPU fallback. The [optional image check](services/camera/verification.md#coral-image-and-fallback)
+simulated a disconnect and a new USB address. The earlier
 [hardware comparison](services/camera/verification.md#usb-coral-results)
 used generated inputs only. [Camera-local tracking](../services/camera/README.md#object-tracking)
 follows people and moving objects in replay. [Face selection](../services/camera/README.md#face-selection)

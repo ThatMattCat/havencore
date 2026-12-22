@@ -12,7 +12,7 @@ deployment, phone installation and owner observations separately on the
 board. Keep images, private audio, addresses, device IDs, names and
 household activity out of published test results.
 
-[Sizing](#first-sizing-calculation) · [CPU](#cpu-detection-baseline) · [Coral](#direct-usb-coral-trial) ·
+[Sizing](#first-sizing-calculation) · [CPU](#cpu-detection-baseline) · [Coral](#direct-usb-coral-trial) · [Coral image](#coral-image-and-fallback) ·
 [Tracking](#tracker-comparison) · [Face selection](#track-face-selection) · [Shadow](#shadow-comparison) ·
 [Extension kit](#extension-kit) · [Release rehearsal](#isolated-release-rehearsal) · [Test scenes](#required-scenarios) · [Scorecard](#scorecard) ·
 [Vision comparison](#video-model-experiment) · [Rollout](#release-and-recovery)
@@ -1433,6 +1433,58 @@ a device, deployment or alert.
 Keep [production authority](readiness.md#delivery-boundary) withheld.
 These checks do not establish alignment across physical feeds, exclusive
 capture ownership or a complete visit from a generated person.
+
+### Coral image and fallback
+
+CAM-14b, 2026-12-22 UTC. Built both Linux x86-64 camera 0.25.0 targets
+from the [Dockerfile](../../../services/camera/Dockerfile). Ran the
+[CPU check](../../../services/camera/README.md#isolated-image-check) and
+[Coral check](../../../services/camera/README.md#coral-image-and-device-free-check)
+without devices or external networking at runtime. No host rule install,
+hardware access, deployment, household input or notification.
+
+- **Packaging.** The default image had no worker interpreter or delegate.
+  The optional target loaded CPython 3.9.23, NumPy 1.26.4, TFLite 2.11.0
+  and the standard-clock library reporting runtime 14 as UID 1883.
+  Checked the source archive, wheel and kit manifest. The [image test](../../../services/camera/tests/coral_smoke.py)
+  rejected both swapped TFLite models. The CPU control recognized a
+  generated person. The compiled model passed its digest check and the
+  worker declined to start without USB.
+- **Recovery.** A [test-only interpreter double](../../../services/camera/tests/synthetic_coral.py)
+  kept the packaged child process, model and runtime checks, pipes and
+  scheduler. Removing a synthetic address broke the pipe. A one-second
+  retry found no node. A new address appeared during backoff and the next
+  retry after two seconds opened a fresh worker. All three concurrent
+  cameras switched from the old synthetic class to real ONNX person
+  detections and then to the new synthetic class. Each received three
+  two-tile CPU scans and three rate-limited gaps on 200 ms source steps.
+  All admitted scans met the shared 400 ms deadline. The backoff clock
+  was simulated. Sustained throughput remains unmeasured.
+- **Service.** The unmodified shadow entry point with a generated mirror
+  burst, private SQL and Mosquitto sockets and no USB reported degraded
+  CPU coverage and retried initialization. With motion gating disabled,
+  13 samples produced seven scans, six rate-limited gaps and no timeouts.
+  The CPU-only run with normal gating reported healthy, no gaps, one
+  dwell and one stop. Repeated the Coral checks from the source archive.
+  The default image passed the [generated RTSP regression](#private-rtsp-shadow-inputs)
+  with both setup paths, CPU scans and pause. All 270 camera tests passed
+  with disposable PostgreSQL 15, Mosquitto, loopback RTSP, pinned ONNX
+  and YAMNet models.
+- **Access.** Rendered Compose with a blank environment file, the profile
+  off and on, the [overlay](../../../compose.camera-coral.yaml) alone
+  and with streams, HA, mirror, setup and visit reads. Only the overlaid
+  camera got the filtered read-only directory, supplementary group and
+  USB rule. An absent GID failed validation. Debian's `udevadm verify`
+  accepted the [example](../../../services/camera/99-haven-camera-coral.rules.example).
+  With its link commands redirected to temporary regular files, an
+  offline container saw the old link disappear and its replacement
+  appear through one read-only mount. An unrelated file stayed outside.
+
+Keep the [earlier hardware result](#usb-coral-results) separate. Before
+rollout review the legacy interpreter and archive terms. The authorized
+trial still needs to verify actual udev events and device permissions,
+firmware re-enumeration, delegated inference, hot unplug, restart and
+contention with other workloads.
 
 ### Required scenarios
 

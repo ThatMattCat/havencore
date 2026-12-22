@@ -32,6 +32,12 @@ to shadow capture, probes and role swaps. The [isolated check](verification.md#p
 covers generated inputs only. Legacy ownership, withheld production
 authority and the remaining matcher, evidence and review limits still apply.
 
+**CAM-14b update.** Version 0.25.0 supplies an [optional Coral image](../../../services/camera/README.md#coral-image-and-device-free-check)
+and a separate filtered USB overlay. The default image remains CPU only.
+[Packaged checks](verification.md#coral-image-and-fallback) exercised
+the real ONNX fallback and simulated device changes. Physical USB
+permissions, delegation in this image and recovery still need a trial.
+
 ## Current capture and review
 
 1. [Face startup](../../../services/face-recognition/app/main.py) loads
@@ -125,7 +131,7 @@ unless another suite is named.
 | Burst mirror | `compose.camera-mirror.yaml` connects [Mirror](../../../services/face-recognition/app/camera_shadow.py) to `/v1/legacy/{ref}/{action}`. `LegacySource` accepts begin, frame and finish by ticket. A burst starts an epoch. The scanner applies masks. | Pixels can cross the private link unmasked. Only categorical legacy outcomes and rejection counts support comparison. No main stream, reliable exposure clock, identity or fallback capture. `test_shadow`, face `test_camera_shadow`. |
 | HA | `compose.camera-ha.yaml` opts [camera_bridge](../../../services/agent/selene_agent/services/camera_bridge.py) into registry and state observation. `/v1/ha/{camera}` validates a logical report. `HAInbox.drain` writes edges through `VisitStore.signal`, including sensor-only cameras. | Main and sub availability does not transport video. No capture command. Agent `test_camera_ha`, `test_ha`, `ha_smoke.py` cover binding, freshness, duplicates and reconnect. |
 | Sound | `Microphone.run` starts `audio_reader` for a separately consented local Matroska file or pipe. YAMNet and level changes reach `VisitStore.signal`. `SoundGroups` and `sound_context` compare uncertain windows. | No microphone producer supplied. Video drops audio. A shared group cannot establish cause. Only common-clock fixtures support a nearby sighting today. `test_microphone`, `test_sound`, `test_sound_context`. |
-| Detection | `CameraWorker.process` runs [Scanner](../../../services/camera/haven_camera/detection.py) with motion, periodic scans, optional tiles and one shared [CoralPool](../../../services/camera/haven_camera/coral.py). Busy, late or failed inference can yield tracker gaps. | CPU ONNX uses a mounted model. [Worker pins](../../../services/camera/haven_camera/edgetpu.py) exist, but the image lacks `/opt/coral/bin/python` and its delegate. Expect reduced-rate CPU fallback if USB is selected. `test_detection`, `test_adapter_contract`, `test_coral`, `test_shadow`. |
+| Detection | `CameraWorker.process` runs [Scanner](../../../services/camera/haven_camera/detection.py) with motion, periodic scans, optional tiles and one shared [CoralPool](../../../services/camera/haven_camera/coral.py). Busy, late or failed inference can yield tracker gaps. | CPU ONNX uses a mounted model. The audited 0.23.0 image lacked the [pinned worker runtime](../../../services/camera/haven_camera/edgetpu.py). See the CAM-14b update above. `test_detection`, `test_adapter_contract`, `test_coral`, `test_shadow`. |
 | Tracks and zones | [Tracker](../../../services/camera/haven_camera/tracking.py) associates boxes per camera. [TrackRecorder.observe](../../../services/camera/haven_camera/visit_tracks.py) stores confirmed sightings, segment changes, heartbeats, gaps during visits and spatial facts when configured. | A silent reader stall is distinct from a failed scan. Verify coverage and restart across stalled real-time inputs. `test_tracking`, `test_spatial`, `test_routes`, `test_visits`. |
 
 ### Visits and evidence

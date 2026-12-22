@@ -2,7 +2,7 @@
 # Exercise the built image without joining Compose or using any household input.
 set -euo pipefail
 cd "$(dirname "$0")"
-image=${1:-havencore-camera:0.24.0}
+image=${1:-havencore-camera:0.25.0}
 previous=${HAVEN_CAMERA_TEST_PREVIOUS_IMAGE:-}
 if [[ -n $previous ]]; then
     : "${HAVEN_CAMERA_TEST_AGENT_IMAGE:?rollback needs the agent setup and visit checks}"
@@ -52,6 +52,24 @@ if [[ ${HAVEN_CAMERA_TEST_RTSP:-} == 1 ]]; then
 fi
 cp "fixtures/$draft.yaml" "$work/config/settings.yaml"
 cp "fixtures/$inventory.yaml" "$work/config/inventory.yaml"
+coral=()
+if [[ -n ${HAVEN_CAMERA_TEST_CORAL:-} ]]; then
+    if [[ $draft != shadow || -n ${HAVEN_CAMERA_TEST_YAMNET:-} ]]; then
+        echo "Run Coral separately from agent, RTSP, rollback and sound checks" >&2
+        exit 1
+    fi
+    pair=ssd_mobilenet_v1_coco_quant_postprocess
+    test -f "$HAVEN_CAMERA_TEST_CORAL/$pair.tflite"
+    test -f "$HAVEN_CAMERA_TEST_CORAL/${pair}_edgetpu.tflite"
+    coral=(-v "$HAVEN_CAMERA_TEST_CORAL/${pair}_edgetpu.tflite:/models/${pair}_edgetpu.tflite:ro")
+    docker run --pull never --rm -i --network none --read-only --cap-drop ALL \
+        --security-opt no-new-privileges --tmpfs /tmp:mode=1777,size=64m \
+        -v "$model:/models/ssd_mobilenet_v1_12.onnx:ro" "${coral[@]}" \
+        -v "$HAVEN_CAMERA_TEST_CORAL/$pair.tflite:/models/$pair.tflite:ro" \
+        -v "$PWD/tests/synthetic_coral.py:/synthetic_coral.py:ro" \
+        --entrypoint python "$image" - < tests/coral_smoke.py
+    sed -i 's/preferred: cpu/preferred: coral_usb, motion: false/' "$work/config/settings.yaml"
+fi
 cat >> "$work/config/settings.yaml" <<'YAML'
     zones:
       - id: path
@@ -122,7 +140,7 @@ start_shadow() {
     camera=$(docker run "${isolated[@]}" --read-only --cap-drop ALL --security-opt no-new-privileges \
         --tmpfs /tmp:mode=1777,size=64m -v "$media:/media" \
         -v "$work/config:/config:ro" -v "$model:/models/ssd_mobilenet_v1_12.onnx:ro" \
-        "${audio[@]}" \
+        "${audio[@]}" "${coral[@]}" \
         -v "$mqtt_socket:/run/shadow-mqtt:ro" -v "$db_socket:/run/shadow-db:ro" "$1")
     for attempt in {1..10}; do
         if docker exec "$camera" haven-camera-shadow health 2>/dev/null; then return; fi

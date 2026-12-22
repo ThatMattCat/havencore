@@ -73,8 +73,10 @@ facts = [
     for row in detail["observations"]
     for fact in row["spatial"]
 ]
-assert facts == [("person", "path", "dwell"), ("person", "path", "stop")]
-print("One dwell and one stop for the person on the path.")
+fallback = any(Path("/models").glob("*_edgetpu.tflite"))
+if not fallback:
+    assert facts == [("person", "path", "dwell"), ("person", "path", "stop")]
+    print("One dwell and one stop for the person on the path.")
 if Path("/config/ha").is_file():
     signals = [o for o in detail["observations"] if o["kind"] == "ha"]
     assert sorted(o["label"] for o in signals) == [
@@ -109,7 +111,20 @@ if Path("/models/yamnet.onnx").is_file():
     print("One alarm from four windows. Unknown legacy timing withheld the link.")
 else:
     assert not sounds and not detail["sound_context"] and audio["status"] == "off"
-assert health["status"] == "ok" and health["backend"] == "cpu"
+assert health["backend"] == "cpu"
+if fallback:
+    assert (
+        health["status"] == "degraded" and health["reason"] == "initialization_failed"
+    )
+    stream = health["cameras"]["demo_entry"]["stream"]
+    assert stream["preferred"] == "coral_usb" and stream["scans"] > 0
+    assert stream["rate_limited"] > 0 and stream["gaps"] >= stream["rate_limited"]
+    assert health["pool_counts"]["initialization_failed"] >= 2
+    print(
+        "The shadow supervisor retried USB while reporting reduced-rate CPU coverage."
+    )
+else:
+    assert health["status"] == "ok"
 assert health["cameras"]["demo_entry"]["comparison"].get("no_face/person") == 1
 print(health["cameras"]["demo_entry"], len(detail["observations"]), "observations")
 client.disconnect()
