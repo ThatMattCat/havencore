@@ -4,7 +4,7 @@ import asyncio
 import math
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from typing import Protocol
+from typing import Protocol, runtime_checkable
 
 from PIL import Image, ImageChops
 
@@ -24,6 +24,44 @@ class RegionDetector(Adapter, Protocol):
     ) -> tuple[Detection, ...]:
         """Deadline in event loop seconds, shared by all regions of a frame."""
         ...
+
+
+@dataclass(frozen=True)
+class Inference:
+    """All regions of one frame, from exactly one model."""
+
+    producer: Manifest
+    regions: tuple[tuple[Detection, ...], ...]
+
+
+@runtime_checkable
+class FrameDetector(Adapter, Protocol):
+    size: int
+
+    async def detect_frame(
+        self,
+        source: Timestamp,
+        images: tuple[Image.Image, ...],
+        current: Callable[[], bool],
+        deadline: float,
+    ) -> Inference: ...
+
+
+async def infer(
+    backend: RegionDetector,
+    images: tuple[Image.Image, ...],
+    current: Callable[[], bool],
+    deadline: float,
+) -> Inference:
+    regions = []
+    for image in images:
+        if current() is not True:
+            raise StaleFrame
+        rows = await backend.detect(image, deadline)
+        if len(rows) > 128:
+            raise ValueError("too many detector outputs")
+        regions.append(rows)
+    return Inference(backend.manifest, tuple(regions))
 
 
 @dataclass(frozen=True)
@@ -108,7 +146,9 @@ def _windows(image: Image.Image, size: int, tiled: bool) -> list[Window]:
 class Scanner:
     """Use one instance per resolved camera and capture session on the capture loop."""
 
-    def __init__(self, camera: EffectiveCamera, backend: RegionDetector):
+    def __init__(
+        self, camera: EffectiveCamera, backend: RegionDetector | FrameDetector
+    ):
         manifest = backend.manifest
         if not camera.camera.enabled or (
             manifest.adapter_id != camera.camera.detector.preferred
@@ -183,18 +223,7 @@ class Scanner:
         elif frame.observed_ms - self._periodic >= self._config.periodic_ms:
             reason = "periodic"
 
-        self._active = loop.create_task(self._run(frame, current, deadline, reason))
-        try:
-            thumb, calls, detections = await asyncio.wait_for(
-                self._active, deadline - loop.time()
-            )
-        finally:
-            self._active = None
-        if loop.time() >= deadline:
-            raise asyncio.TimeoutError
-        if self._stopped or current(frame) is not True:
-            raise StaleFrame
-        self._last = Timestamp(
+        source = Timestamp(
             frame.stream,
             frame.epoch,
             frame.sequence,
@@ -204,13 +233,28 @@ class Scanner:
             frame.uncertainty_ms,
             frame.session,
         )
+        self._active = loop.create_task(
+            self._run(frame, source, current, deadline, reason)
+        )
+        try:
+            thumb, result, detections = await asyncio.wait_for(
+                self._active, deadline - loop.time()
+            )
+        finally:
+            self._active = None
+        if loop.time() >= deadline:
+            raise asyncio.TimeoutError
+        if self._stopped or current(frame) is not True:
+            raise StaleFrame
+        self._last = source
+        calls = len(result.regions)
         if calls:
             self._reference = thumb
         if reason in ("initial", "periodic"):
             self._periodic = frame.observed_ms
         return Scan(
             self._last,
-            self._backend.manifest,
+            result.producer,
             reason or ("motion" if calls else "quiet"),
             calls,
             detections,
@@ -221,7 +265,7 @@ class Scanner:
         if not job.cancelled():
             job.exception()
 
-    async def _run(self, frame, current, deadline, reason):
+    async def _run(self, frame, source, current, deadline, reason):
         # Cancellation cannot preempt a native resize. Keep its slot and
         # mask cache exclusive until the thread has actually finished.
         job = asyncio.get_running_loop().run_in_executor(
@@ -230,13 +274,19 @@ class Scanner:
         self._preparing = True
         job.add_done_callback(self._prepared)
         thumb, windows = await asyncio.shield(job)
+        if not windows:
+            return thumb, Inference(self._backend.manifest, ()), ()
+        images = tuple(w.image for w in windows)
+
+        def fresh():
+            return not self._stopped and current(frame) is True
+
+        if isinstance(self._backend, FrameDetector):
+            result = await self._backend.detect_frame(source, images, fresh, deadline)
+        else:
+            result = await infer(self._backend, images, fresh, deadline)
         candidates = []
-        for window in windows:
-            if current(frame) is not True:
-                raise StaleFrame
-            rows = await self._backend.detect(window.image, deadline)
-            if len(rows) > 128:
-                raise ValueError("too many detector outputs")
+        for window, rows in zip(windows, result.regions, strict=True):
             for row in rows:
                 if (
                     row.label in self._classes
@@ -245,4 +295,4 @@ class Scanner:
                     projected = window.project(row)
                     if projected is not None:
                         candidates.append(projected)
-        return thumb, len(windows), _merge(candidates)
+        return thumb, result, _merge(candidates)

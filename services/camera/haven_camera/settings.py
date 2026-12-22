@@ -195,11 +195,11 @@ class Recognition(Model):
     automatic_enrollment: Disabled = False
 
 
-CPU_CLASSES = ("person", "animal", "vehicle")
+SSD_CLASSES = ("person", "animal", "vehicle")
 
 
 class Detector(Model):
-    preferred: Literal["fixture", "cpu"] = "fixture"
+    preferred: Literal["fixture", "cpu", "coral_usb"] = "fixture"
     layout: Literal["whole", "tiles"] = "whole"
     motion: bool = True
     delta: int = Field(20, ge=1, le=255, description="Minimum luma change")
@@ -275,7 +275,9 @@ class EffectiveCamera:
 
     @property
     def objects(self) -> tuple[str, ...]:
-        available = CPU_CLASSES if self.camera.detector.preferred == "cpu" else OBJECTS
+        available = (
+            OBJECTS if self.camera.detector.preferred == "fixture" else SSD_CLASSES
+        )
         return tuple(label for label in self.binding.objects if label in available)
 
     @property

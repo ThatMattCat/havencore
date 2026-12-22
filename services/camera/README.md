@@ -1,8 +1,8 @@
 # HavenCore camera service
 
 The package supports local logic replay, versioned settings, supervised
-video ingest, masked frame recovery, opt-in event storage, CPU detection
-and a private FastAPI shell.
+video ingest, masked frame recovery, opt-in event storage, CPU and
+[USB Coral detection](#usb-coral-worker) and a private FastAPI shell.
 The existing camera path stays in service.
 See the [design](../../docs/services/camera/design.md)
 and [verification plan](../../docs/services/camera/verification.md).
@@ -435,8 +435,105 @@ continues to use only its recorded boxes.
   If `healthy()` fails, recreate the detector and its scanners. Call
   `scanner.stop()` alongside capture stop and before replacing settings.
   This cancels outstanding work and clears motion history. Keep previous
-  fixture settings for rollback. Scheduling, live integration and
-  tracking are separate work.
+  fixture settings for rollback. Live integration and tracking remain
+  separate work.
+
+## USB Coral worker
+
+CAM-05b adds one [local scheduler](haven_camera/coral.py) for the USB
+accelerator and a dedicated ONNX fallback. Select
+`detector: {preferred: coral_usb, layout: tiles}` on a fixture camera.
+The scanner applies the same masks, transforms, score floor and class
+filter on either backend. YAML cannot select a device, program, model
+file or download. The default remains `fixture`.
+
+### Runtime and model pins
+
+Keep the parent on the camera package's `detection` extra. The
+[worker and runtime manifest](haven_camera/edgetpu.py) run in a separate
+Linux x86-64 CPython 3.9 environment. The worker needs ctypes, NumPy
+1.26.4 and tflite-runtime 2.11.0. The tested standard-clock host package
+is `libedgetpu1-std` 16.0 with `libedgetpu.so.1` reporting runtime 14.
+See [Coral setup](https://coral.ai/docs/accelerator/get-started/) and the
+[local compatibility check](../../docs/services/camera/verification.md#usb-coral-results).
+Restrict access to the accelerator. Keep USB access out of the API and
+other services. This package installs no drivers or device rules.
+
+Use the SSD MobileNet V1 pair on [Coral's model page](https://coral.ai/models/object-detection/)
+from the [Apache-2.0 test repository](https://github.com/google-coral/test_data).
+Provision local copies separately. These are demonstration weights.
+
+| Artifact | SHA-256 |
+|---|---|
+| [Compiled USB model](https://raw.githubusercontent.com/google-coral/test_data/master/ssd_mobilenet_v1_coco_quant_postprocess_edgetpu.tflite) | `90ea0ccfbe524ce877f794d59b61476a8ca9eac675becca55f47618029be4a87` |
+| [Matching CPU control](https://raw.githubusercontent.com/google-coral/test_data/master/ssd_mobilenet_v1_coco_quant_postprocess.tflite) | `020d9f0a3e8b84e13cb1dbe70a756ef4dd5884bfc50e77f43c7bac84e791dd9d` |
+| [Labels embedded in each model](https://raw.githubusercontent.com/google-coral/test_data/master/coco_labels.txt) | `dc183f003fc753c4c43fae6fdf7f387559449573f13fa32e517fb7453fd380f1` |
+
+The worker checks the model bytes before native loading. Both accept a
+300 by 300 RGB square with uint8 scale 1/128 and zero point 128. COCO
+indices here start at zero. The [parent adapter](haven_camera/tflite.py)
+adds one before using the ONNX label map. Neither model covers parcels.
+The USB worker requires `usb:0`, checks delegation of the compiled
+operation and runs a black frame before acknowledging `haven-ssd/1`.
+Two dequantizations and detection postprocessing remain on the CPU.
+One numbered request carries 270,000 RGB bytes. Only the matching reply
+with up to 20 rows is accepted. A broken pipe or timeout retires the
+process. Stderr and the parent's environment stay out of the protocol.
+
+### Reproduce the worker comparison
+
+With the camera environment active, create the separate interpreter once.
+Use local paths on a test host. The last command requires an available
+USB Coral. Each benchmark requires its exact worker and fails if it
+cannot run. The [failure simulations](tests/test_coral.py) need no USB.
+
+```sh
+python3.9 -m venv /path/to/coral-venv
+worker=/path/to/coral-venv/bin/python
+"$worker" -m pip install 'numpy==1.26.4' 'tflite-runtime==2.11.0'
+models=/path/to/models
+python -m unittest discover -s tests -p test_coral.py -v
+haven-camera-benchmark --control-python "$worker" "$models/ssd_mobilenet_v1_coco_quant_postprocess.tflite" > control.json
+haven-camera-benchmark --coral-python "$worker" "$models/ssd_mobilenet_v1_coco_quant_postprocess_edgetpu.tflite" > coral.json
+```
+
+### Scheduling and recovery
+
+Bind trusted `Path` values outside the API. Create the CPU adapter off
+the event loop. Pass `None` if CPU inference is unavailable. Share one
+pool on the capture loop across all configured Coral scanners.
+
+```python
+cpu = await asyncio.to_thread(CpuDetector, onnx_path)
+async with CoralPool(camera_ids, worker_python, compiled_path, cpu) as pool:
+    scanner = Scanner(effective_camera, pool)
+    try:
+        result = await scanner.scan(sub, current=capture.current, deadline=end)
+    finally:
+        scanner.stop()
+```
+
+- Create one scanner per camera session. Run cameras concurrently.
+  The pool admits one waiting or active frame per camera, up to 32
+  configured IDs. It serves frames in arrival order. Keep the reader's
+  latest-only substream queue. Discard obsolete work before submission.
+- Allow up to 5 s for initial readiness, outside the frame deadline.
+  USB inference has a 250 ms limit per region, capped by the original
+  scan deadline. A fault discards partial outputs. While time and freshness
+  allow, the pool retries the complete frame on ONNX. Inspect `Scan.producer`
+  for the actual model on a completed scan. A quiet frame has zero calls.
+- CPU fallback admits a frame every 400 ms of source time per camera
+  and epoch. For three synchronized, tiled inputs start with a 400 ms
+  scan budget within the freshness limit. A 200 ms budget lost coverage
+  in [testing](../../docs/services/camera/verification.md#usb-coral-results).
+  `CoverageGap` reports busy, rate-limited or unavailable work. Treat
+  this, cancellation, stale input and timeouts as missing coverage.
+- Inspect `pool.active`, `pool.reason` and `pool.counts` for degradation.
+  `sensor_only` leaves independent signals available. `healthy()` reports
+  USB readiness. New scans trigger one background reconnect after 1 s,
+  doubling to 60 s until a successful USB scan. No old frames are replayed.
+  Stop scanners before closing the pool. To roll back, select `cpu` and
+  recreate scanners with the [ONNX adapter](#scanner-contract).
 
 ## Scenario v1
 
@@ -499,6 +596,7 @@ vehicle and delayed motion at 500 ms. Compare `observed_at` with
 
 | Package | Adapter interface | Scenario and report | Settings | Models and live contracts |
 |---|---|---|---|---|
+| 0.7.0 | Region detector v1, USB worker `haven-ssd/1` | JSON v1, panorama v1 | YAML v1, optional `coral_usb` | Compiled SSD MobileNet V1, ONNX fallback |
 | 0.6.0 | fixture v1, private PyAV stream v1, region detector v1 | JSON v1, panorama v1 | YAML v1, optional CPU detector | Local SSD MobileNet V1 opset 12 |
 | 0.5.0 | fixture v1, private PyAV stream v1 with event storage | JSON v1 | YAML v1, optional media policy | Private PNG and silent MP4 |
 | 0.4.0 | fixture v1, private PyAV stream v1 with buffered recovery | JSON v1 | YAML v1 | Local masked video only |

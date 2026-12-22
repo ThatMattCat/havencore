@@ -1,4 +1,4 @@
-"""Compare full and tiled CPU detection on the same synthetic panorama. No media I/O."""
+"""Compare whole and tiled detection on the same synthetic panorama. No media I/O."""
 
 import argparse
 import asyncio
@@ -133,18 +133,44 @@ async def compare(backend: RegionDetector) -> dict:
     }
 
 
+async def _worker_comparison(python: Path, model: Path, usb: bool) -> dict:
+    from .edgetpu import runtime
+    from .tflite import tflite
+
+    start = perf_counter()
+    async with tflite(python, model, usb=usb) as backend:
+        startup = perf_counter() - start
+        report = await compare(backend)
+    report["runtime"] = runtime(usb)
+    report["startup_and_probe_ms"] = round(1000 * startup, 2)
+    for run in report["runs"]:
+        run["parent_cpu_seconds"] = run.pop("cpu_seconds")
+    return report
+
+
 def main() -> int:
     from .cpu import CpuDetector
 
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("model", type=Path, help="local SSD MobileNet V1 opset 12 file")
+    parser.add_argument(
+        "model", type=Path, help="local SSD MobileNet V1 file (default ONNX)"
+    )
+    worker = parser.add_mutually_exclusive_group()
+    worker.add_argument("--coral-python", type=Path, help="isolated USB worker Python")
+    worker.add_argument(
+        "--control-python", type=Path, help="isolated TFLite CPU control Python"
+    )
     args = parser.parse_args()
     try:
-        report = asyncio.run(compare(CpuDetector(args.model)))
+        python = args.coral_python or args.control_python
+        if python:
+            report = asyncio.run(
+                _worker_comparison(python, args.model, bool(args.coral_python))
+            )
+        else:
+            report = asyncio.run(compare(CpuDetector(args.model)))
     except (OSError, ValueError, RuntimeError, asyncio.TimeoutError):
-        print(
-            "CPU benchmark failed. Check model, checksum and runtime.", file=sys.stderr
-        )
+        print("Benchmark failed. Check model, runtime and device.", file=sys.stderr)
         return 2
     print(json.dumps(report, indent=2, allow_nan=False))
     return 0

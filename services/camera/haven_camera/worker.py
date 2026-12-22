@@ -19,18 +19,25 @@ def limit_memory():
         resource.setrlimit(resource.RLIMIT_AS, (limit, hard))
 
 
-@asynccontextmanager
-async def worker(module: str):
-    # Never place an endpoint on the command line or log native diagnostics.
-    process = await asyncio.create_subprocess_exec(
+def worker(module: str):
+    return subprocess_worker(
         sys.executable,
         "-m",
         module,
+        env={"PYTHONPATH": os.environ.get("PYTHONPATH", "")},
+    )
+
+
+@asynccontextmanager
+async def subprocess_worker(*command, env: dict[str, str]):
+    # Never place an endpoint on the command line or log native diagnostics.
+    process = await asyncio.create_subprocess_exec(
+        *command,
         stdin=asyncio.subprocess.PIPE,
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.DEVNULL,
         # The child needs its package, never other cameras' secrets or DB access.
-        env={"PYTHONPATH": os.environ.get("PYTHONPATH", "")},
+        env=env,
         limit=4096,
     )
     try:

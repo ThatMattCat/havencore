@@ -10,7 +10,7 @@ import onnxruntime as ort
 from PIL import Image
 
 from .domain import Detection, Manifest
-from .settings import CPU_CLASSES
+from .settings import SSD_CLASSES
 
 MODEL_SHA256 = "b8fba5e404077d4048d27fcd1667e85e27e192eb9bf51e696c46a3acd7d21058"
 MODEL_BYTES = 29_461_455
@@ -48,7 +48,7 @@ class CpuDetector:
     manifest = Manifest(
         "cpu",
         1,
-        CPU_CLASSES,
+        SSD_CLASSES,
         "uint8 RGB NHWC 1x300x300x3",
         "detector/v1",
         model_checksum=MODEL_SHA256,

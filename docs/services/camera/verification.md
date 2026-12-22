@@ -4,8 +4,9 @@
 
 These are proposed experiments and release criteria. The
 [offline smoke test](../../../services/camera/README.md#offline-smoke-test)
-covers synthetic logic only. Coral trials, camera installation and rollout
-remain pending. Use generated fixtures and isolated data stores for coding.
+covers synthetic logic only. The [USB check](#usb-coral-results) used
+generated pixels. Extended trials, camera installation and rollout remain
+pending. Use generated fixtures and isolated data stores for coding.
 Record hardware checks,
 deployment, phone installation and owner observations separately on the
 board. Keep images, private audio, addresses, device IDs, names and
@@ -211,6 +212,68 @@ cadence under load and measure fairness and contention separately.
 Drawings cannot establish real-camera recall, site calibration or
 sustained capacity. No capture gaps, live cameras or accelerators were
 part of this comparison.
+
+### USB Coral results
+
+CAM-05b, 2026-12-22. See the [worker pins and commands](../../../services/camera/README.md#usb-coral-worker).
+Use the same panorama, scorer, thresholds, accounting and 24 samples
+per policy as the [ONNX baseline](#cpu-detection-baseline). Times include
+preparation, local pipe transfer, inference and merging. Exclude startup
+and warm-up. Worker reports count parent CPU seconds separately from wall
+time. The benchmark never switches backends.
+
+**Software checks.** Synthetic workers exercised interruption during the
+second tile, invalid and stale replies, timeouts, camera stop, queued
+expiry, excess submissions and a slow restart. Three scanners received
+equal service through fallback and recovery. Repeated failures backed off
+to 60 s. The pinned ONNX model also processed both tiles when the worker
+rejected an invalid model. With both detectors missing, callers got a
+coverage gap. These checks required no USB device.
+
+**Direct USB check.** Linux 5.15.0-208, 5 Gbit/s USB link, existing
+group permissions, standard-clock libedgetpu1-std 16.0. An isolated
+TFLite 2.14 probe crashed. CPython 3.9.23, TFLite 2.11.0 and NumPy 1.26.4
+worked in a separate environment with runtime 14. Both fresh worker
+starts took about 2.94 s through the first synthetic inference. Each
+verified the delegate's output tensors against the compiled TPU node.
+The host performed two dequantizations and SSD postprocessing. The
+paired quantized CPU control used the same interpreter with four threads
+and no delegate. Both embedded label files matched the published labels.
+
+The table uses the packaged 0.7.0 run. Counts agreed in two runs of
+each TFLite model. All policies had zero false positives after merging
+and four unsupported parcel boxes. The 57 supported boxes include
+repeated views. Misses exclude skipped boxes.
+
+| Coverage | Gate | Calls | Person / 21 | Animal / 18 | Vehicle / 18 | Misses | Skips | USB calls/s | USB mean ms/call | USB p95 ms/scan |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| Whole | Every frame | 24 | 21 | 0 | 12 | 24 | 0 | 50.40 | 19.84 | 20.97 |
+| Whole | Motion + 30 s | 10 | 11 | 0 | 2 | 14 | 30 | 42.24 | 23.67 | 21.80 |
+| Whole | Motion + 1 s | 13 | 13 | 0 | 4 | 16 | 24 | 44.61 | 22.42 | 21.62 |
+| Two tiles | Every frame | 48 | 21 | 16 | 17 | 3 | 0 | 55.53 | 18.01 | 36.68 |
+| Two tiles | Motion + 30 s | 20 | 11 | 6 | 7 | 3 | 30 | 54.26 | 18.43 | 36.41 |
+| Two tiles | Motion + 1 s | 26 | 13 | 8 | 9 | 3 | 24 | 52.66 | 18.99 | 36.37 |
+
+At full tiled cadence, USB reached 55.53–56.58 calls/s, below the
+25 ms mean target on both runs. The matching TFLite CPU control reached
+7.23–7.80 calls/s. Keep ONNX as the fallback. It reached 37.96–38.08
+calls/s with eight misses. The model revisions differ, so the change
+in hits cannot be attributed to acceleration.
+
+**Concurrent synthetic inputs.** Three scanners each offered all 24
+frames on the same 200 ms ticks, with two tiles and motion gating off.
+Measure latency from the scheduled tick through the complete result.
+The USB worker served all 72 frames with a 200 ms budget. The slowest
+finished in 88.4 ms. Separately, a missing compiled model forced ONNX.
+The 400 ms fallback cadence intentionally skipped 36 of the 72 inputs.
+With a 200 ms deadline, 10 of the 36 scheduled scans timed out in each
+of two trials. A 400 ms deadline allowed all 12 per camera to finish,
+with a maximum of 236.6 ms. Start shadow testing with that budget subject
+to sample freshness. Never extend a deadline after a fault.
+
+The USB device was already enumerated. Physical unplug and re-enumeration,
+host restart, isolated USB transfer timing, contention, sustained trials
+and live-camera accuracy remain open. No device settings changed.
 
 ### Required scenarios
 

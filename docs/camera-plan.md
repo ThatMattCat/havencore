@@ -7,7 +7,11 @@ tested with generated streams. [Private event storage](../services/camera/README
 supports masked stills and silent clips with recording off by default.
 The [CPU detector](../services/camera/README.md#motion-and-cpu-detection)
 has a [synthetic baseline](services/camera/verification.md#cpu-detection-baseline)
-for whole frames, overlapping tiles and periodic scans.
+for whole frames, overlapping tiles and periodic scans. A separate
+[USB Coral worker](../services/camera/README.md#usb-coral-worker)
+supports reduced-rate CPU fallback. The
+[hardware comparison](services/camera/verification.md#usb-coral-results)
+used generated inputs only.
 The plan is to
 run the local service on the same server as the rest of the stack, with
 the existing USB Coral connected directly to that host. HavenCore will

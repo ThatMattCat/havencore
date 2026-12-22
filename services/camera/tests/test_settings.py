@@ -90,7 +90,8 @@ class ValidationTests(unittest.TestCase):
             (self.first, "enabled", 1),
             (self.first, "masks", [zone]),
             (self.first, "zones", [zone, zone]),
-            (self.first, "detector", {"preferred": "coral_usb"}),
+            (self.first, "detector", {"preferred": "unreviewed"}),
+            (self.first, "detector", {"preferred": "coral_usb", "device": "usb:1"}),
             (self.first, "recognition", {"automatic_enrollment": True}),
             (self.first, "media", {"save_audio": True}),
             (self.first, "media", {"save_stills": True}),
@@ -134,7 +135,7 @@ class ValidationTests(unittest.TestCase):
             ):
                 self.resolve()
 
-    def test_cpu_class_coverage_and_bounded_motion_options(self):
+    def test_ssd_class_coverage_and_bounded_motion_options(self):
         config = {"preferred": "cpu", "layout": "tiles", "periodic_ms": 800}
         self.first["detector"] = config
         entry = self.resolve()["demo_entry"]
@@ -160,8 +161,10 @@ class ValidationTests(unittest.TestCase):
             ):
                 self.resolve()
         self.draft["rules"][0]["when"]["class"] = "package"
-        with self.assertRaisesRegex(SettingsError, "class unavailable"):
-            self.resolve()
+        for preferred in ("cpu", "coral_usb"):
+            config["preferred"] = preferred
+            with self.assertRaisesRegex(SettingsError, "class unavailable"):
+                self.resolve()
         config["preferred"] = "fixture"
         self.assertIn("package", self.resolve()["demo_entry"].objects)
 

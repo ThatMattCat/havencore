@@ -113,10 +113,13 @@ implements v1 validation and publication for synthetic sources. Validate
 this example with the [fixture inventory](../../../services/camera/fixtures/inventory.yaml).
 The [private video reader](../../../services/camera/README.md#reader-contract)
 runs separately. The CLI does not connect to a camera. The private
-[CPU scanner](../../../services/camera/README.md#scanner-contract)
-accepts masked substream samples and has a separate
-[offline comparison](verification.md#cpu-detection-baseline).
-Coral support, recognition and rule evaluation remain separate steps.
+[scanner](../../../services/camera/README.md#scanner-contract)
+accepts masked substream samples. The
+[USB Coral pool](../../../services/camera/README.md#scheduling-and-recovery)
+shares one isolated worker across cameras with a per-camera CPU fallback
+cadence. See the [CPU](verification.md#cpu-detection-baseline) and
+[USB](verification.md#usb-coral-results) comparisons. Recognition and
+rule evaluation remain separate steps.
 
 ```yaml
 schema_version: 1

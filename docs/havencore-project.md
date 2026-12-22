@@ -22,8 +22,9 @@ CAM-04c adds independent video readers and bounded delivery queues.
 CAM-04d adds masked pre-roll, aligned main frames and per-camera stops.
 CAM-04e adds private event storage with recording off by default.
 CAM-05a adds motion filtering and CPU object detection.
+CAM-05b adds a shared USB Coral worker with reduced-rate CPU fallback.
 Verified locally, awaiting rollout. Next in the [camera queue](#camera-work),
-CAM-05b adds the USB Coral worker and CPU fallback.
+CAM-05c tracks individuals and moving objects.
 HC-01 through HC-38 remain complete and deployed.
 For each `next` or `fresh next`, follow [Next steps](#next-steps)
 and the [handoff instructions](#working-across-checkouts).
@@ -39,8 +40,9 @@ The dated notes under each milestone describe that step when verified.
 tracking, visits, sound and evidence on the HavenCore host. Use the
 existing USB Coral directly on that host with a CPU fallback. Keep
 Glimmer for selected scenes. See the [design](services/camera/design.md)
-and [trial plan](services/camera/verification.md). Live capture in the
-new service and hardware trials remain planned.
+and [trial plan](services/camera/verification.md). The
+[initial Coral check](services/camera/verification.md#usb-coral-results)
+used generated images. Live capture and extended trials remain planned.
 
 | Milestones | What is available | Where to look |
 |---|---|---|
@@ -1058,15 +1060,21 @@ household media, real notifications and deployment remain separate.
     at full cadence. Parcels are unsupported. Tiling reached 38 calls/s
     but exceeded the 25 ms mean target. No hardware trial, deployment,
     device changes or real notifications.
-- [ ] **CAM-05b — Support the directly attached USB Coral.**
+- [x] **CAM-05b — Support the directly attached USB Coral.**
   Server. Add a versioned Edge TPU worker, runtime manifest and CPU
   fallback. Simulate device loss, backpressure, reinitialization and fairness.
-  - Handoff from CAM-05a. The user has offered the connected USB Coral
-    for use if helpful. Use synthetic inputs only and record any hardware
-    check separately. Compare with the [CPU baseline](services/camera/verification.md#cpu-detection-baseline).
+  - Server, 2026-12-22. All 95 camera tests passed against package 0.7.0
+    with isolated PostgreSQL, generated video and the ONNX model.
+    Simulations covered loss mid-scan, queue pressure, timeout, cancellation,
+    three-camera fairness, CPU fallback, sensor-only gaps and recovery.
+    See [worker and runtime pins](../services/camera/README.md#usb-coral-worker)
+    and [device checks](#device-checks). No deployment or notifications.
 - [ ] **CAM-05c — Track individuals and moving objects.**
   Server. Compare tracker adapters. Test crossings, occlusion, stationary
   subjects, camera resets, uncertain associations and independent identities.
+  - Use `Scan.source` timing and epoch. Keep quiet frames, coverage gaps
+    and successful empty scans distinct. A whole scan can switch producer
+    between USB and CPU without a camera reset.
 - [ ] **CAM-05d — Resolve a face from the best views of each track.**
   Server. Map panoramic regions across streams, verify timestamps, reuse
   face decisions and test a late clear view, two people and a busy GPU.
@@ -1077,6 +1085,9 @@ household media, real notifications and deployment remain separate.
   Server. Add opt-in Compose wiring, private service authentication, health,
   a legacy adapter and one producer per camera. Rehearse isolated comparisons
   and switching back without duplicate capture, learning or delivery.
+  - Check [fallback timing](services/camera/verification.md#usb-coral-results).
+    Start with a 400 ms budget for synchronized tiled scans within the
+    sample freshness limit. Expose the pool's active backend and reason.
 
 #### Understand events
 
@@ -1175,8 +1186,14 @@ household media, real notifications and deployment remain separate.
 
 ## Device checks
 
-**Camera trials are pending.** Follow [verification and rollout](services/camera/verification.md#release-and-recovery)
-separately for direct USB Coral testing, competing workloads, HA and kiosk
+**USB Coral, 2026-12-22.** The [synthetic hardware check](services/camera/verification.md#usb-coral-results)
+verified delegated inference and 55.53–56.58 tiled calls/s. All 72 scans
+from three simulated cameras finished within 200 ms. Separately, ONNX
+fallback completed 26/36 scheduled scans at 200 ms and 36/36 at 400 ms.
+No camera access, device setting changes or physical unplug.
+
+**Extended camera trials are pending.** Follow [verification and rollout](services/camera/verification.md#release-and-recovery)
+separately for USB re-enumeration, competing workloads, HA and kiosk
 connection limits, day and IR calibration, opt-in audio, one-camera shadow
 comparison, authorized pilot, phone and tablet checks and sustained operation.
 No purchase, deployment, setting change or recording follows from the queue.
