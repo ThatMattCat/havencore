@@ -1,0 +1,125 @@
+"""One disposable PyAV process. Only the private parent pipe carries media."""
+
+import json
+import sys
+import time
+from pathlib import Path
+
+from .video import MAX_PAYLOAD, Header
+
+
+def _rgb(frame) -> bytes:
+    # PyAV planes can have padded rows. Never transfer the padding.
+    row = frame.width * 3
+    if row * frame.height > MAX_PAYLOAD:
+        raise ValueError("oversized substream")
+    plane = frame.reformat(format="rgb24").planes[0]
+    pixels = memoryview(plane)
+    stride = plane.line_size
+    if stride == row:
+        return bytes(pixels[: row * frame.height])
+    return b"".join(pixels[i * stride : i * stride + row] for i in range(frame.height))
+
+
+def _run(source: str, role: str, origin_ms: int | None) -> None:
+    import av
+
+    pixels = MAX_PAYLOAD // 3 if role == "sub" else 8192 * 4320
+    options = {"threads": "1", "max_pixels": str(pixels)}
+    if origin_ms is None:
+        options.update(
+            rtsp_transport="tcp",
+            allowed_media_types="video",
+            protocol_whitelist="tcp",
+            fflags="nobuffer",
+            analyzeduration="250000",
+            probesize="524288",
+        )
+        container = av.open(source, format="rtsp", options=options, timeout=(6, 3))
+    else:
+        # Force the demuxer. A fixture cannot turn into a playlist or URL.
+        fmt = {".ts": "mpegts", ".mkv": "matroska"}[Path(source).suffix]
+        options["protocol_whitelist"] = "file"
+        container = av.open(str(Path(source).resolve()), format=fmt, options=options)
+    with container:
+        stream = container.streams.video[0]
+        codec = stream.codec_context
+        codec.thread_count = 1
+        # Demuxer dimensions can stay fixed during an in-band format change.
+        # Preserve the actual sequence headers without decoding the main stream.
+        parameters = codec.extradata or b""
+        extract = None
+        if role == "main" and (
+            codec.name == "mpeg2video"
+            or (codec.name in {"h264", "hevc"} and not parameters.startswith(b"\x01"))
+        ):
+            extract = av.bitstream.BitStreamFilterContext("extract_extradata", stream)
+        base = None
+        started = False
+        output = sys.stdout.buffer
+        for packet in container.demux(stream):
+            if packet.is_corrupt:
+                raise ValueError("corrupt video")
+            if role == "main" and not packet.size:
+                continue  # PyAV's decoder flush sentinel
+            if extract is not None:
+                (packet,) = extract.filter(packet)
+            side = packet.get_sidedata("new_extradata")
+            if side:
+                parameters = bytes(side)
+            for unit in packet.decode() if role == "sub" else (packet,):
+                # Some RTSP sessions start with an untimed access unit.
+                # Decode through it, but never assign it a made-up timestamp.
+                if unit.pts is None and not started:
+                    continue
+                if unit.is_corrupt or unit.pts is None:
+                    raise ValueError("invalid video timestamp or payload")
+                started = True
+                dts = unit.dts if role == "main" else None
+                tick = unit.time_base
+                arrival = time.monotonic_ns() // 1_000_000
+                if origin_ms is not None:
+                    # A reopened fixture continues on the same playback clock.
+                    order = unit.pts if dts is None else dts
+                    if base is None:
+                        base = order * tick
+                    due = origin_ms + int((order * tick - base) * 1000)
+                    if due > arrival:
+                        time.sleep((due - arrival) / 1000)
+                    arrival = due
+                if role == "sub":
+                    width, height = unit.width, unit.height
+                    pixel_format = unit.format.name
+                    data = _rgb(unit)
+                else:
+                    width, height = codec.width, codec.height
+                    pixel_format = codec.pix_fmt or ""
+                    if unit.size > MAX_PAYLOAD:
+                        raise ValueError("oversized packet")
+                    data = bytes(unit)
+                header = Header(
+                    codec=codec.name,
+                    pixel_format=pixel_format,
+                    width=width,
+                    height=height,
+                    numerator=tick.numerator,
+                    denominator=tick.denominator,
+                    pts=unit.pts,
+                    dts=dts,
+                    keyframe=bool(
+                        unit.key_frame if role == "sub" else unit.is_keyframe
+                    ),
+                    arrival_ms=arrival,
+                    size=len(data),
+                    parameters_size=len(parameters),
+                )
+                output.write(header.model_dump_json().encode() + b"\n")
+                output.write(parameters)
+                output.write(data)
+                output.flush()
+        output.write(b"end\n")
+        output.flush()
+
+
+if __name__ == "__main__":
+    _run(**json.load(sys.stdin))

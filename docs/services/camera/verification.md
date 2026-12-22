@@ -106,6 +106,11 @@ and sound events, a configuration revision and a clock origin. The only
 backend is `fixture`. The command emits a JSON trace grouped by camera and
 epoch, work counts and a redacted comparison with expected observations.
 
+The separate [video tests](../../../services/camera/README.md#concurrent-video-ingest)
+use generated MPEG-2 files and an opt-in loopback H.264 RTSP server.
+They exercise concurrent capture, reader recovery and epoch boundaries.
+Pre-roll, cross-stream alignment and hardware timing need separate checks.
+
 As adapters ship, keep the command, fixture generator, seed and dependency
 versions in the service README. For integration tests use a disposable
 database, local test broker, fake notifiers, temporary media root and no

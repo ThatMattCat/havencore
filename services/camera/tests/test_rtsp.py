@@ -1,0 +1,112 @@
+"""Opt-in RTSP over interleaved TCP. The only endpoint is a local synthetic peer."""
+
+import asyncio
+import os
+import re
+import struct
+import unittest
+from fractions import Fraction
+
+from pydantic import SecretStr
+
+from haven_camera.ingest import Limits, Supervisor
+from haven_camera.video import Stream
+
+SDP = (
+    "v=0\r\no=- 0 0 IN IP4 127.0.0.1\r\ns=synthetic\r\nc=IN IP4 127.0.0.1\r\n"
+    "t=0 0\r\nm=video 0 RTP/AVP 96\r\na=rtpmap:96 H264/90000\r\n"
+    "a=fmtp:96 packetization-mode=1\r\na=control:trackID=0\r\n"
+)
+
+
+def pictures():
+    import av
+
+    codec = av.CodecContext.create("libx264", "w")
+    codec.width, codec.height = 96, 64
+    codec.pix_fmt = "yuv420p"
+    codec.time_base = Fraction(1, 15)
+    codec.options = {"preset": "ultrafast", "tune": "zerolatency", "g": "10"}
+    codec.thread_count = 1
+    for tick in range(60):
+        frame = av.VideoFrame(codec.width, codec.height, codec.pix_fmt)
+        frame.pts = tick
+        for i, plane in enumerate(frame.planes):
+            plane.update(bytes([128 if i else tick * 3 + 32]) * plane.buffer_size)
+        for packet in codec.encode(frame):
+            yield re.split(b"\0\0\0?\x01", bytes(packet))[1:]
+
+
+async def play(reader, writer, frames):
+    try:
+        replies = {
+            "OPTIONS": "Public: OPTIONS, DESCRIBE, SETUP, PLAY, TEARDOWN\r\n",
+            "DESCRIBE": f"Content-Type: application/sdp\r\nContent-Length: {len(SDP)}\r\n",
+            "SETUP": "Transport: RTP/AVP/TCP;unicast;interleaved=0-1\r\nSession: 1234\r\n",
+            "PLAY": "Session: 1234\r\nRange: npt=0.000-\r\n",
+        }
+        while True:
+            request = (await reader.readuntil(b"\r\n\r\n")).decode()
+            method = request.split()[0]
+            seq = request.split("CSeq: ")[1].split()[0]
+            body = SDP if method == "DESCRIBE" else ""
+            reply = f"RTSP/1.0 200 OK\r\nCSeq: {seq}\r\n{replies[method]}\r\n{body}"
+            writer.write(reply.encode())
+            await writer.drain()
+            if method == "PLAY":
+                break
+        sequence = 1
+        for tick, units in enumerate(frames):
+            for index, nal in enumerate(units):
+                marker = 128 if index + 1 == len(units) else 0
+                rtp = struct.pack(
+                    "!BBHII", 128, 96 | marker, sequence, 9000 + 6000 * tick, 233
+                )
+                writer.write(
+                    struct.pack("!BBH", 36, 0, len(rtp) + len(nal)) + rtp + nal
+                )
+                sequence += 1
+            await writer.drain()
+            await asyncio.sleep(1 / 15)
+        await reader.read()  # Stall until the watchdog closes this connection.
+    except (ConnectionError, asyncio.IncompleteReadError):
+        pass
+    finally:
+        writer.close()
+
+
+@unittest.skipUnless(
+    os.getenv("HAVEN_CAMERA_TEST_LOOPBACK") == "1", "opt-in synthetic RTSP"
+)
+class LoopbackTests(unittest.IsolatedAsyncioTestCase):
+    async def test_tcp_stall_and_restart(self):
+        frames = list(pictures())
+
+        async def connect(reader, writer):
+            await play(reader, writer, frames)
+
+        server = await asyncio.start_server(connect, "127.0.0.1", 0)
+        async with server:
+            port = server.sockets[0].getsockname()[1]
+            source = SecretStr(f"rtsp://127.0.0.1:{port}/synthetic")
+            streams = [
+                Stream(camera="demo", role=role, source=source)
+                for role in ("sub", "main")
+            ]
+            async with Supervisor(streams, Limits(stall_ms=700)) as sup:
+
+                async def pair(epoch):
+                    items = {}
+                    while len(items) < 2:
+                        item = await sup.next()
+                        if item.epoch == epoch:
+                            items[item.stream] = item
+                    return items
+
+                first = await asyncio.wait_for(pair(1), 7)
+                fresh = await asyncio.wait_for(pair(2), 10)
+                for stream in streams:
+                    self.assertFalse(sup.current(first[stream.key]))
+                    self.assertTrue(sup.current(fresh[stream.key]))
+                    self.assertEqual(sup.buffers[stream.key].counts["stall"], 1)
+                self.assertTrue(sup.healthy())

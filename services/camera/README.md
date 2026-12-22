@@ -1,7 +1,8 @@
 # HavenCore camera service
 
-The package supports local logic replay, versioned settings and a private
-FastAPI shell. The existing camera path stays in service. See the [design](../../docs/services/camera/design.md)
+The package supports local logic replay, versioned settings, supervised
+video ingest and a private FastAPI shell. The existing camera path stays
+in service. See the [design](../../docs/services/camera/design.md)
 and [verification plan](../../docs/services/camera/verification.md).
 
 ## Offline smoke test
@@ -115,6 +116,70 @@ set `HAVEN_CAMERA_TEST_DSN` separately to a disposable PostgreSQL 15
 database. Each test creates and drops a unique schema. The tests never
 fall back to the operator DSN.
 
+## Concurrent video ingest
+
+CAM-04c adds an internal Python reader with an optional PyAV 16.1.0
+dependency. From `services/camera`, run the following in a virtual
+environment. The first suite generates temporary MPEG-2 video in Matroska
+files. The second serves generated H.264 over RTSP on an ephemeral
+loopback port. Neither needs a camera. No media leaves the host.
+
+```sh
+python -m pip install '.[video,api,test]'
+python -m unittest discover -s tests -p test_ingest.py -v
+HAVEN_CAMERA_TEST_LOOPBACK=1 python -m unittest discover -s tests -p test_rtsp.py -v
+```
+
+The [three-camera test](tests/test_ingest.py) encodes the frame number
+in brightness at 10 frames/s. One input skips from 1.2 to 2.8 s, another
+changes width from 64 to 96 pixels and the third keeps running. The
+600 ms watchdog restarts only the stalled reader. Reopening the file
+keeps its original playback clock. Both peers deliver frames during
+the gap. The recovered stream starts a new epoch and rejects earlier
+frames. The [loopback test](tests/test_rtsp.py) stalls two TCP sessions
+and checks recovery for both stream roles. Timing depends on the host.
+
+### Reader contract
+
+- Build one [Supervisor](haven_camera/ingest.py) outside API workers.
+  Use `async with Supervisor(streams) as capture` and one dispatcher
+  calling `await capture.next()`. Delivery rotates among ready streams.
+  A clean file end drains queued work once. The dispatcher receives
+  `None` after all files finish or capture closes. Exiting cancels
+  retries, clears queues and reaps decoder processes.
+- [fixture_streams](haven_camera/video.py) accepts validated settings,
+  inventory and a mapping from `(source_ref, role)` to local `Path`
+  objects for `.mkv` or `.ts` files. It skips disabled cameras, uses
+  effective sample rates and requests main video for pre-roll. Settings
+  v1 stays fixture-only. Separately, trusted host code can construct a
+  `Stream` with a private RTSP endpoint in a `SecretStr`. Only literal
+  private or loopback IPv4 addresses are accepted. Use a trusted network.
+  The endpoint travels to the worker through stdin. Keep it out of logs,
+  command arguments and portable configuration.
+- Each unique camera and role gets one [decoder process](haven_camera/decoder.py).
+  `sub` retains only the latest packed RGB24 frame, sampled at up to
+  five frames/s by default. `main` retains compressed packets in decode
+  order, including PTS, DTS, time base, keyframe flag and codec parameters.
+  Check parameter changes and verify decoded dimensions before mapping a
+  crop. Container dimensions can lag in-band changes. Audio is discarded.
+  All pixels here are private and unmasked. Keep them inside capture.
+  Masking, compressed pre-roll and cross-stream alignment follow in CAM-04d.
+- Default limits are 8 MiB per payload, 64 KiB of codec parameters and
+  16 MiB per pending queue with at most 16 main packets. These bounds
+  exclude native decoding, pipe buffers and items held by the dispatcher.
+  Release items promptly. Use `capture.current(item)` after asynchronous
+  work to reject expired items and obsolete epochs. A sequence gap can
+  indicate lost packets. Inspect `capture.buffers[item.stream].counts`
+  and the last 32 monotonic gap intervals in `gaps`.
+- The default first-frame deadline is 8 s. Fresh progress renews a 3 s
+  watchdog. Stalls, failures and live disconnects trigger exponential
+  retry with jitter from 250 ms up to 30 s. Format changes and clock
+  jumps also invalidate the previous epoch. Age checks run on receipt
+  and dispatch with a default 1 s limit. UTC observation times estimate
+  presentation relative to the first arrival in an epoch. They cannot
+  measure delay upstream of the reader or prove the age of the first
+  frame after an RTSP reconnect.
+
 ## Scenario v1
 
 Use only synthetic data. Supply one UTF-8 JSON file up to 1 MiB. Duplicate
@@ -176,6 +241,7 @@ vehicle and delayed motion at 500 ms. Compare `observed_at` with
 
 | Package | Adapter interface | Scenario and report | Settings | Models and live contracts |
 |---|---|---|---|---|
+| 0.3.0 | fixture v1, private PyAV stream v1 | JSON v1 | YAML v1 | Local video input only |
 | 0.2.0 | fixture v1 | JSON v1 | YAML v1 | None |
 | 0.1.0 | fixture v1 | JSON v1 | None | None |
 

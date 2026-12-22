@@ -18,8 +18,9 @@ CAM-03c and CAM-03d separate labels and corrections from adding a
 reference on the dashboard and paired phones. CAM-04a adds the private
 service skeleton and deterministic offline replay. CAM-04b adds
 versioned profiles, local capability checks and settings recovery.
+CAM-04c adds independent video readers and bounded delivery queues.
 Verified locally, awaiting rollout. Next in the [camera queue](#camera-work),
-CAM-04c ingests concurrent local video streams.
+CAM-04d recovers pre-roll and aligned high-resolution frames.
 HC-01 through HC-38 remain complete and deployed.
 For each `next` or `fresh next`, follow [Next steps](#next-steps)
 and the [handoff instructions](#working-across-checkouts).
@@ -1013,9 +1014,16 @@ household media, real notifications and deployment remain separate.
     1 as 3. Failed activation left state intact. Restore refused to drop
     a new mask or restart a stopped input.
     No deployment, live capture, device changes or notifications.
-- [ ] **CAM-04c — Ingest concurrent local video streams.**
+- [x] **CAM-04c — Ingest concurrent local video streams.**
   Server. Supervise independent readers, bound queues and reconnect safely.
   Test three generated streams with stalls, format changes and stale frames.
+  - Server, 2026-12-22. All 39 camera tests passed, including disposable
+    PostgreSQL 15 and [generated video](../services/camera/README.md#concurrent-video-ingest).
+    Both peers advanced through one stall. The restarted reader rejected
+    old frames. Decoded width and compressed header changes reset epochs.
+    Both H.264 roles recovered over loopback RTSP. Installed 0.3.0 also
+    drained three files. CAM-04d must check timing uncertainty and mask
+    private frames before use. No deployment, device access or notifications.
 - [ ] **CAM-04d — Recover pre-roll and aligned high-resolution frames.**
   Server. Add compressed rings, keyframe lookup, clock alignment, privacy
   masks and stop controls. Verify memory limits and missing intervals.
