@@ -46,19 +46,6 @@ router = APIRouter(prefix="/api/people", tags=["people"])
 ENROLLMENT_DIR = Path(config.SNAPSHOT_DIR) / "enrollments"
 
 
-def _select_best_face_in_burst(frames: list[np.ndarray], fov_type: Optional[str] = None):
-    """FOV-aware best-quality face across a burst.
-
-    Thin adapter over `pipeline.select_best_face` (the one place the
-    tile-or-not decision lives) that keeps this module's
-    `(face, quality, frame_idx, faces_kept)` return shape. Synchronous so the
-    caller can offload the whole thing to a thread (insightface inference is
-    CPU/CUDA-blocking from asyncio's perspective).
-    """
-    best = pipeline.select_best_face(frames, fov_type)
-    return best.face, best.quality, best.frame_idx, best.faces_kept
-
-
 async def _persist_enrollment(
     *,
     person_id: uuid.UUID,
@@ -259,24 +246,21 @@ async def enroll_from_camera(
     # full-frame pass downscales a 7680x2160 panorama ~6x at DET_SIZE and
     # finds nothing (issue #55).
     fov_type = await pipeline.resolve_fov_type(payload.camera)
-    best_face, best_quality, best_frame_idx, faces_kept = await asyncio.to_thread(
-        _select_best_face_in_burst, frames, fov_type
+    best = await asyncio.to_thread(
+        pipeline.select_best_face, frames, fov_type, payload.camera, for_learning=True,
     )
 
-    if best_face is None:
+    if best.face is None:
         raise HTTPException(
             status_code=422,
-            detail=(
-                f"no face cleared quality floor ({config.QUALITY_FLOOR:.2f}) "
-                f"across {len(frames)} frames"
-            ),
+            detail=f"no face met enrollment quality requirements across {len(frames)} frames",
         )
 
     persisted = await _persist_enrollment(
         person_id=person_id,
-        frame=frames[best_frame_idx],
-        embedding=best_face.normed_embedding,
-        quality_score=best_quality,
+        frame=frames[best.frame_idx],
+        embedding=best.face.normed_embedding,
+        quality_score=best.quality,
         is_primary=payload.is_primary,
         source="agent_enroll",
     )
@@ -284,9 +268,9 @@ async def enroll_from_camera(
     return CameraEnrollmentResult(
         id=persisted["row"]["id"],
         qdrant_point_id=persisted["qdrant_point_id"],
-        quality_score=best_quality,
+        quality_score=best.quality,
         frames_processed=len(frames),
-        faces_kept=faces_kept,
+        faces_kept=best.faces_kept,
     )
 
 

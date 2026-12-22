@@ -567,7 +567,7 @@ it's also the only surface the SvelteKit `/people` UI calls.
 | `GET`  | `/api/face/face_images/{id}/bytes` | Stream a face_image JPEG |
 | `GET`  | `/api/face/detections` | Full activity by default. Supports `camera`, `person_id`, `since_seconds_ago`, `review_state`, `unknowns_only` for reviews, `visitors_only` for sightings and `limit` (1–200). |
 | `GET`  | `/api/face/detections/{id}/snapshot` | Stream a detection snapshot JPEG |
-| `POST` | `/api/face/detections/{id}/confirm` | Body `{person_id}` or `{name}` (exactly one) — re-embeds + persists + marks `confirmed` |
+| `POST` | `/api/face/detections/{id}/confirm` | Body `{person_id}` or `{name}` (exactly one). Check `embedding_contributed` separately from the saved label. |
 | `POST` | `/api/face/detections/{id}/reject` | Marks `rejected` so it leaves Needs review and remains in Activity |
 | `POST` | `/api/face/detections/bulk-delete` | Body `{scope: "rejected"\|"all_unknowns"}` — deletes unlinked activity and photos [across all cameras](services/face-recognition/README.md#managing-the-review-queue), including events outside the queue. Returns `{rows_deleted, files_unlinked, scope}` |
 | `POST` | `/api/face/admin/rescan-unknowns` | Starts a rescan of reviewable faces. The job stops at the first batch without a match. Poll `/api/face/admin/jobs/{id}` for progress. |
@@ -581,6 +581,10 @@ person and review state can change after capture. The dashboard returns
 409 for closed reviews and 410 for unavailable photos. Paired reviews
 require a separate [phone grant](companion-pairing.md#private-images-and-review)
 and report stale evidence as 409. Existing receipt fields are unchanged.
+With [camera quality profiles](services/face-recognition/README.md#camera-quality-profiles),
+`quality_reason` can identify a failed check. An unmatched face below
+the review floor has `review_eligible=false`. A confirmation below the
+learning floor saves the label with `embedding_contributed=false`.
 
 Other operator endpoints — `POST /api/admin/retention/sweep`, `POST
 /api/admin/rebuild-embeddings`, `GET /api/admin/jobs?limit=` — are

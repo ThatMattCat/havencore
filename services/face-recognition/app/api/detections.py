@@ -138,10 +138,10 @@ async def confirm_detection(
     # pipeline tiled it — a single full-frame pass downscales a 7680x2160
     # panorama ~6x at DET_SIZE and loses the face entirely (issue #55).
     fov_type = await pipeline.resolve_fov_type(detection.get("camera"))
-    best = await asyncio.to_thread(pipeline.select_best_face, [img], fov_type)
-    best_face, best_quality, faces_detected = (
-        best.face, best.quality, best.faces_detected,
+    best = await asyncio.to_thread(
+        pipeline.select_best_face, [img], fov_type, detection.get("camera"),
     )
+    contribute = best.can_learn_from_snapshot(detection.get("quality_score"))
 
     # Inference can take long enough for the photo or review to disappear.
     # Claim before enrollment. Roll back any new profile on a stale claim.
@@ -153,16 +153,16 @@ async def confirm_detection(
             raise HTTPException(status_code=404, detail="person not found")
         updated = await db.confirm_detection(
             detection_id=detection_id, person_id=person["id"],
-            embedding_contributed=best_face is not None, snapshot_path=path, conn=conn,
+            embedding_contributed=contribute, snapshot_path=path, conn=conn,
         )
         if updated is None:
             raise HTTPException(status_code=409, detail="detection is no longer reviewable")
-        if best_face is not None:
+        if contribute:
             await _persist_enrollment(
                 person_id=person["id"],
                 frame=img,
-                embedding=best_face.normed_embedding,
-                quality_score=best_quality,
+                embedding=best.face.normed_embedding,
+                quality_score=best.quality,
                 is_primary=False,
                 source="detection_confirmed",
                 conn=conn,
@@ -172,9 +172,9 @@ async def confirm_detection(
         detection_id=detection_id,
         person_id=person["id"],
         person_name=person["name"],
-        embedding_contributed=best_face is not None,
-        quality_score=best_quality if best_face is not None else None,
-        faces_detected=faces_detected,
+        embedding_contributed=contribute,
+        quality_score=best.quality if contribute else None,
+        faces_detected=best.faces_detected,
     )
 
 

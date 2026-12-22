@@ -180,17 +180,14 @@ def test_evicted_auto_improvement_file_is_unlinked(monkeypatch, tmp_path):
 
     monkeypatch.setattr(pipeline.vector_store, "upsert_point", _boom)
 
-    candidate = SimpleNamespace(
-        face=SimpleNamespace(normed_embedding=np.zeros(512, dtype=np.float32)),
-    )
-
     contributed = asyncio.run(
-        pipeline._maybe_contribute_embedding(
+        pipeline.contribute_embedding_for_detection(
             person_id=person_id,
             detection_id=uuid.uuid4(),
-            best_candidate=candidate,
-            best_frame=np.zeros((8, 8, 3), dtype=np.uint8),
-            best_quality=0.9,
+            face=SimpleNamespace(normed_embedding=np.zeros(512, dtype=np.float32)),
+            frame=np.zeros((8, 8, 3), dtype=np.uint8),
+            limits=None,
+            quality=0.9,
             confidence=0.9,
         )
     )

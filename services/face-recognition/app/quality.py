@@ -1,7 +1,7 @@
 """Source-pixel measurements for a detection, before any quality filtering.
 
-Only the historical four-factor score participates in selection. Diagnostic
-reasons are independent observations for comparing synthetic examples.
+The historical four-factor score ranks candidates. Configured cameras
+also check individual measurements before ranking (see quality_gates).
 """
 
 import logging
@@ -134,8 +134,8 @@ def _landmarks(
 def measure_face(frame: np.ndarray, face) -> FaceQuality:
     """Measure one detection in the original BGR frame, after tile translation.
 
-    Pass None for a detector miss. The flags below are diagnostic probes,
-    never matching, review or enrollment rules.
+    Pass None for a detector miss. Diagnostic cutoffs here are fixed even
+    when the camera uses different thresholds.
     """
     h, w = frame.shape[:2]
     if face is None:

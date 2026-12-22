@@ -140,10 +140,10 @@ def test_panorama_uses_original_pixels_for_both_selection_paths(monkeypatch):
     detections = iter([[], [sample()[1]], [], [sample()[1]]])
     monkeypatch.setattr(pipeline.embedder, "detect_and_embed", lambda tile: next(detections))
     monkeypatch.setattr(config, "QUALITY_FLOOR", .4)
-    candidates, count = pipeline._detect_and_score_sync([panorama], pipeline.FOV_PANORAMIC)
+    burst = pipeline._detect_and_score_sync([panorama], pipeline.FOV_PANORAMIC)
     best = pipeline.select_best_face([panorama], pipeline.FOV_PANORAMIC)
-    assert count == best.faces_kept == len(candidates) == 1
-    assert best.quality == candidates[0].quality == pytest.approx(.808)
+    assert burst.detected == best.faces_kept == len(burst.candidates) == 1
+    assert best.quality == burst.candidates[0].quality == pytest.approx(.808)
     q = measure_face(panorama, best.face)
     assert (q.frame_width_px, q.crop_width_px) == (4000, 120)
     assert q.landmarks_valid and q.reasons == ()

@@ -13,7 +13,7 @@ import logging
 import time
 import uuid as _uuid
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List
 
 import cv2
 from fastapi import APIRouter, HTTPException
@@ -114,9 +114,8 @@ async def start_rescan_unknowns():
 
     Useful after confirming several unknowns as a known person — the new
     embeddings raise the chance that older near-misses now clear
-    MATCH_THRESHOLD. High-quality matches that also clear the live
-    pipeline's IMPROVEMENT_QUALITY_FLOOR / IMPROVEMENT_THRESHOLD will
-    additionally feed the gallery (FIFO-bounded by MAX_EMBEDDINGS_PER_PERSON).
+    MATCH_THRESHOLD. Automatic contributions follow the same camera and
+    improvement checks as live capture (bounded by MAX_EMBEDDINGS_PER_PERSON).
 
     Returns immediately with a job_id. Poll GET /api/admin/jobs/{job_id}.
     Single-flight per process; second concurrent request returns 409.
@@ -210,7 +209,8 @@ async def _run_rebuild(job_id: str) -> None:
                     img = cv2.imread(str(abs_path))
                     if img is None:
                         raise ValueError("cv2.imread returned None")
-                    best, q = await asyncio.to_thread(_best_face_in_frame, img)
+                    # Legacy gallery rows have no source camera.
+                    best = await asyncio.to_thread(pipeline.select_best_face, [img], None)
                 except Exception as e:
                     job["totals"]["embed_failed"] += 1
                     job["errors"].append({
@@ -220,7 +220,7 @@ async def _run_rebuild(job_id: str) -> None:
                     })
                     continue
 
-                if best is None:
+                if best.face is None:
                     job["totals"]["no_face"] += 1
                     job["errors"].append({
                         "face_image_id": str(fi_id),
@@ -232,14 +232,14 @@ async def _run_rebuild(job_id: str) -> None:
                     # Same point id → in-place replace (Qdrant upsert semantics).
                     vector_store.upsert_point(
                         point_id=str(qd_id),
-                        vector=best.normed_embedding.tolist(),
+                        vector=best.face.normed_embedding.tolist(),
                         payload={
                             "person_id": str(person_id),
                             "face_image_id": str(fi_id),
                             "source": source,
                         },
                     )
-                    await db.update_face_image_quality(fi_id, float(q))
+                    await db.update_face_image_quality(fi_id, best.quality)
                     job["totals"]["re_embedded"] += 1
                 except Exception as e:
                     job["totals"]["embed_failed"] += 1
@@ -329,8 +329,8 @@ async def _run_rescan(job_id: str) -> None:
                         # it, or the query embedding comes from an
                         # undetectable/degraded face (issue #55).
                         fov_type = await pipeline.resolve_fov_type(row.get("camera"))
-                        best, q = await asyncio.to_thread(
-                            _best_face_in_frame, img, fov_type,
+                        best = await asyncio.to_thread(
+                            pipeline.select_best_face, [img], fov_type, row.get("camera"),
                         )
                     except Exception as e:
                         job["totals"]["errors"] += 1
@@ -341,13 +341,13 @@ async def _run_rescan(job_id: str) -> None:
                         })
                         continue
 
-                    if best is None:
+                    if best.face is None:
                         job["totals"]["no_match"] += 1
                         continue
 
                     try:
                         hits = await asyncio.to_thread(
-                            vector_store.query, best.normed_embedding, 3,
+                            vector_store.query, best.face.normed_embedding, 3,
                         )
                     except Exception as e:
                         job["totals"]["errors"] += 1
@@ -395,14 +395,17 @@ async def _run_rescan(job_id: str) -> None:
                         continue
                     job["totals"]["matched"] += 1
                     progress = True
+                    if not best.can_learn_from_snapshot(row.get("quality_score")):
+                        continue
 
                     try:
                         contributed = await pipeline.contribute_embedding_for_detection(
                             person_id=pid,
                             detection_id=detection_id,
-                            face=best,
+                            face=best.face,
                             frame=img,
-                            quality=float(q),
+                            limits=best.limits,
+                            quality=best.quality,
                             confidence=confidence,
                         )
                     except Exception as e:
@@ -440,15 +443,3 @@ async def _run_rescan(job_id: str) -> None:
         finally:
             job["finished_at"] = time.time()
             job["elapsed_ms"] = int((job["finished_at"] - job["started_at"]) * 1000)
-
-
-def _best_face_in_frame(img, fov_type: Optional[str] = None):
-    """Single-frame FOV-aware detect+score.
-
-    Thin adapter over `pipeline.select_best_face` (the one place the
-    tile-or-not decision lives) that keeps this module's `(best, quality)`
-    return shape. `fov_type=None` means "standard" — used by the
-    rebuild-embeddings job, whose face_images rows carry no camera.
-    """
-    best = pipeline.select_best_face([img], fov_type)
-    return best.face, best.quality

@@ -1,10 +1,10 @@
 """Per-event detection pipeline.
 
   burst capture → detect+embed each frame → quality-score each face
-  → drop anything below QUALITY_FLOOR → keep top-K by quality across all
+  → apply camera gates and QUALITY_FLOOR → keep top-K by quality across all
   frames → mean of L2-normalized embeddings (re-normalized) → Qdrant knn
   → identified vs unknown decision → persist (snapshot + face_detections row)
-  → continuous-improvement (3 gates + FIFO eviction) when identified.
+  → continuous improvement (opt-in on profiled cameras) when identified.
 
 Decoupled from FastAPI and MQTT so the same `process_event` is used by both
 the manual /api/trigger endpoint (step 4) and the MQTT bridge (step 5).
@@ -39,7 +39,8 @@ from db import db
 from embedder import embedder
 from face_qdrant import vector_store
 from models import PipelineResult
-from quality import score_face
+from quality import measure_face, score_face
+from quality_gates import QualityLimits, rejection_reason
 
 
 logger = logging.getLogger("face-recognition.pipeline")
@@ -65,6 +66,7 @@ class _Candidate:
     frame_idx: int
     face: object  # insightface Face: .bbox, .kps, .det_score, .normed_embedding
     quality: float
+    limits: QualityLimits | None
 
 
 def _select_top_k(candidates: list[_Candidate], k: int) -> list[_Candidate]:
@@ -121,22 +123,24 @@ def _save_auto_improvement_image(
     return abs_path.relative_to(SNAPSHOT_DIR)
 
 
-async def _maybe_contribute_embedding(
+async def contribute_embedding_for_detection(
     *,
     person_id: uuid.UUID,
     detection_id: uuid.UUID,
-    best_candidate: _Candidate,
-    best_frame: np.ndarray,
-    best_quality: float,
+    face,
+    frame: np.ndarray,
+    quality: float,
     confidence: float,
+    limits: QualityLimits | None,
 ) -> bool:
-    """Run the three continuous-improvement gates; return True if a new
-    embedding was added for this person.
+    """Check automatic learning before any gallery changes, live or on rescan.
 
     File → Qdrant → DB ordering, same as enrollment. FIFO cap eviction
     happens BEFORE the new write so we don't briefly exceed the cap.
     """
-    if best_quality < config.IMPROVEMENT_QUALITY_FLOOR:
+    if limits is not None and (not limits.automatic_learning or not limits.allows_learning(quality)):
+        return False
+    if quality < config.IMPROVEMENT_QUALITY_FLOOR:
         return False
     if confidence < config.IMPROVEMENT_THRESHOLD:
         return False
@@ -173,13 +177,13 @@ async def _maybe_contribute_embedding(
     face_image_id = uuid.uuid4()
     qdrant_point_id = uuid.uuid4()
 
-    rel_path = _save_auto_improvement_image(best_frame, person_id, face_image_id)
+    rel_path = _save_auto_improvement_image(frame, person_id, face_image_id)
     abs_path = SNAPSHOT_DIR / rel_path
 
     try:
         vector_store.upsert_point(
             point_id=str(qdrant_point_id),
-            vector=best_candidate.face.normed_embedding.tolist(),
+            vector=face.normed_embedding.tolist(),
             payload={
                 "person_id": str(person_id),
                 "face_image_id": str(face_image_id),
@@ -198,7 +202,7 @@ async def _maybe_contribute_embedding(
             path=str(rel_path),
             qdrant_point_id=qdrant_point_id,
             source="detection_auto",
-            quality_score=best_quality,
+            quality_score=quality,
             detection_id=detection_id,
         )
     except Exception as e:
@@ -211,34 +215,9 @@ async def _maybe_contribute_embedding(
 
     logger.info(
         "Contributed new embedding for person %s (quality=%.2f, confidence=%.2f)",
-        person_id, best_quality, confidence,
+        person_id, quality, confidence,
     )
     return True
-
-
-async def contribute_embedding_for_detection(
-    *,
-    person_id: uuid.UUID,
-    detection_id: uuid.UUID,
-    face,
-    frame: np.ndarray,
-    quality: float,
-    confidence: float,
-) -> bool:
-    """Public wrapper for backfill jobs (rescan-unknowns) — applies the same
-    IMPROVEMENT_QUALITY_FLOOR / IMPROVEMENT_THRESHOLD gates the live pipeline
-    uses, with FIFO eviction and file/Qdrant/DB ordering identical to the
-    live path. Keeps `_Candidate` private to this module.
-    """
-    candidate = _Candidate(frame_idx=0, face=face, quality=quality)
-    return await _maybe_contribute_embedding(
-        person_id=person_id,
-        detection_id=detection_id,
-        best_candidate=candidate,
-        best_frame=frame,
-        best_quality=quality,
-        confidence=confidence,
-    )
 
 
 def _iou(a, b) -> float:
@@ -359,85 +338,81 @@ def detect_faces_for_fov(frame: np.ndarray, fov_type: Optional[str]) -> list:
 
 @dataclass
 class BestFace:
-    """Result of a FOV-aware best-face search over one or more frames.
-
-    `face is None` means nothing cleared QUALITY_FLOOR; `quality` stays -1.0
-    and `frame_idx` -1 in that case (the sentinels every existing call site
-    already expects).
-    """
+    """A failed search has face=None, quality=-1 and frame_idx=-1."""
     face: Optional[object]
     quality: float
     frame_idx: int
     faces_detected: int
     faces_kept: int
+    limits: QualityLimits | None = None
+
+    def can_learn_from_snapshot(self, capture_quality: float | None) -> bool:
+        # A JPEG round trip can move the score across a threshold. Require
+        # both scores on profiled cameras before adding a reference.
+        return self.face is not None and (
+            self.limits is None or (
+                capture_quality is not None
+                and self.limits.allows_learning(capture_quality)
+                and self.limits.allows_learning(self.quality)
+            )
+        )
 
 
-def select_best_face(
-    frames: list[np.ndarray], fov_type: Optional[str]
-) -> BestFace:
-    """Highest-quality face across `frames`, using FOV-aware detection.
-
-    Shared by the confirm, rescan/rebuild and enroll-from-camera re-embed
-    paths — a burst is just `frames` with more than one entry, and a single
-    saved snapshot is a one-element list. Quality scoring runs against the
-    full frame regardless of tiling, exactly as `_detect_and_score_sync`
-    does, so `quality.score_face`'s area weighting keeps the same
-    denominator the live pipeline used.
-
-    Synchronous so callers can offload it with `asyncio.to_thread`
-    (insightface inference is CPU/CUDA-blocking).
-    """
-    best_face = None
-    best_quality = -1.0
-    best_frame_idx = -1
-    faces_detected = 0
-    faces_kept = 0
-    for idx, frame in enumerate(frames):
-        faces = detect_faces_for_fov(frame, fov_type)
-        faces_detected += len(faces)
-        for face in faces:
-            q = score_face(frame, face)
-            if q < config.QUALITY_FLOOR:
-                continue
-            faces_kept += 1
-            if q > best_quality:
-                best_quality = q
-                best_face = face
-                best_frame_idx = idx
-    return BestFace(
-        face=best_face,
-        quality=best_quality,
-        frame_idx=best_frame_idx,
-        faces_detected=faces_detected,
-        faces_kept=faces_kept,
-    )
+@dataclass
+class _Burst:
+    candidates: list[_Candidate]
+    detected: int
+    rejection: str
 
 
 def _detect_and_score_sync(
-    frames: list[np.ndarray], fov_type: str
-) -> tuple[list[_Candidate], int]:
-    """Return candidates above the floor and the count before filtering.
+    frames: list[np.ndarray], fov_type: Optional[str], camera: Optional[str] = None,
+    *, for_learning: bool = False,
+) -> _Burst:
+    """Measure original pixels after panoramic translation, before ranking.
 
-    For ``fov_type='panoramic_dual_lens'``, each frame is split into two
-    horizontally overlapping halves and detection runs per tile, with
-    bboxes translated back to full-frame coords and overlap-dedup'd. Quality
-    scoring runs on the full frame regardless, so quality.score_face's area
-    weighting reflects "face vs full panoramic frame" — same denominator as
-    the snapshot the operator sees in the dashboard.
-
-    Wrapped sync so the caller can offload it to a thread (insightface
-    inference is blocking C/CUDA work).
+    When the entire burst fails, explain the highest-scoring rejected view.
+    Never stop on the first rejection. Conditions can change within a burst.
     """
-    candidates: list[_Candidate] = []
+    profile = config.QUALITY_PROFILES.get(camera)
+    candidates = []
     detected = 0
+    rejection = "not_detected"
+    highest_rejected = -1.0
     for idx, frame in enumerate(frames):
         faces = detect_faces_for_fov(frame, fov_type)
         detected += len(faces)
+        limits = profile.for_frame(frame) if profile and faces else None
         for face in faces:
-            q = score_face(frame, face)
-            if q >= config.QUALITY_FLOOR:
-                candidates.append(_Candidate(frame_idx=idx, face=face, quality=q))
-    return candidates, detected
+            if limits is None:
+                score = score_face(frame, face)
+                reason = None if score >= config.QUALITY_FLOOR else "below_quality_floor"
+            else:
+                q = measure_face(frame, face)
+                score = q.score
+                reason = rejection_reason(frame, face, q, limits, config.QUALITY_FLOOR)
+                if not reason and for_learning and not limits.allows_learning(score):
+                    reason = "below_learning_floor"
+                logger.info("camera quality score=%.3f result=%s", score, reason or "accepted")
+            if reason is None:
+                candidates.append(_Candidate(idx, face, score, limits))
+            elif score > highest_rejected:
+                highest_rejected, rejection = score, reason
+    return _Burst(candidates, detected, rejection)
+
+
+def select_best_face(
+    frames: list[np.ndarray], fov_type: Optional[str], camera: Optional[str] = None,
+    *, for_learning: bool = False,
+) -> BestFace:
+    """Use the same camera checks for re-detection and camera enrollment."""
+    burst = _detect_and_score_sync(frames, fov_type, camera, for_learning=for_learning)
+    if not burst.candidates:
+        return BestFace(None, -1.0, -1, burst.detected, 0)
+    best = max(burst.candidates, key=lambda c: c.quality)
+    return BestFace(
+        best.face, best.quality, best.frame_idx, burst.detected, len(burst.candidates), best.limits,
+    )
 
 
 async def process_event(
@@ -493,11 +468,9 @@ async def process_event(
         await _emit("matching")
         # insightface inference is CPU-blocking from asyncio's perspective;
         # offload so the FastAPI event loop stays responsive.
-        candidates, detected = await asyncio.to_thread(
-            _detect_and_score_sync, frames, fov_type
-        )
+        burst = await asyncio.to_thread(_detect_and_score_sync, frames, fov_type, camera)
 
-        if not candidates:
+        if not burst.candidates:
             logger.info(
                 "event %s: %d frames, no face cleared quality floor",
                 event_id, len(frames),
@@ -513,7 +486,7 @@ async def process_event(
                 event_id=event_id,
                 source_event_id=source_event_id,
                 outcome="no_face",
-                quality_reason="below_quality_floor" if detected else "not_detected",
+                quality_reason=burst.rejection,
                 camera=camera,
                 captured_at=captured_at,
                 person_id=None,
@@ -532,7 +505,7 @@ async def process_event(
                 snapshot_path=no_face_snapshot,
             )
 
-        top = _select_top_k(candidates, TOP_K_FACES)
+        top = _select_top_k(burst.candidates, TOP_K_FACES)
         best = top[0]
         best_frame = frames[best.frame_idx]
         best_quality = best.quality
@@ -593,11 +566,16 @@ async def process_event(
             person_id is None and confidence is not None
             and confidence > config.MATCH_THRESHOLD
         )
+        # An otherwise usable match query may still lack a clear review photo.
+        # The shared SQL eligibility predicate only accepts passed_quality_floor.
+        reason = "passed_quality_floor"
+        if person_id is None and best.limits and not best.limits.allows_review(best_quality):
+            reason = "below_review_floor"
         detection = await db.insert_face_detection(
             event_id=event_id,
             source_event_id=source_event_id,
             outcome="uncertain" if unresolved else outcome,
-            quality_reason="passed_quality_floor",
+            quality_reason=reason,
             camera=camera,
             captured_at=captured_at,
             person_id=person_id,
@@ -611,12 +589,13 @@ async def process_event(
 
         embedding_contributed = False
         if person_id is not None and confidence is not None:
-            embedding_contributed = await _maybe_contribute_embedding(
+            embedding_contributed = await contribute_embedding_for_detection(
                 person_id=person_id,
                 detection_id=detection_id,
-                best_candidate=best,
-                best_frame=best_frame,
-                best_quality=best_quality,
+                face=best.face,
+                frame=best_frame,
+                quality=best_quality,
+                limits=best.limits,
                 confidence=confidence,
             )
 

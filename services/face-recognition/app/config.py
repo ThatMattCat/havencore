@@ -6,6 +6,8 @@ restart (compose down/up), per HavenCore's cross-service convention.
 
 import os
 
+from quality_gates import parse_profiles
+
 
 def _bool(value: str, default: bool) -> bool:
     if value is None:
@@ -49,6 +51,7 @@ MATCH_THRESHOLD = _float(os.getenv("FACE_REC_MATCH_THRESHOLD"), 0.50)
 IMPROVEMENT_THRESHOLD = _float(os.getenv("FACE_REC_IMPROVEMENT_THRESHOLD"), 0.65)
 QUALITY_FLOOR = _float(os.getenv("FACE_REC_QUALITY_FLOOR"), 0.40)
 IMPROVEMENT_QUALITY_FLOOR = _float(os.getenv("FACE_REC_IMPROVEMENT_QUALITY_FLOOR"), 0.65)
+QUALITY_PROFILES = parse_profiles(os.getenv("FACE_REC_QUALITY_PROFILES", ""))
 MAX_EMBEDDINGS_PER_PERSON = _int(os.getenv("FACE_REC_MAX_EMBEDDINGS_PER_PERSON"), 50)
 
 # --- Capture (used in step 4+) ---

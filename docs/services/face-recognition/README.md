@@ -87,13 +87,16 @@ The original trigger ID stays internal. MQTT topics and payloads are unchanged.
 
 | Stored `outcome` | Evidence at capture |
 |---|---|
-| `no_face` | The detector found no face (`quality_reason = not_detected`) or all candidates fell below the floor (`below_quality_floor`). |
+| `no_face` | The detector found no face (`not_detected`), or all candidates failed a quality check. See [camera quality profiles](#camera-quality-profiles). |
 | `unknown` | A face passed the quality floor but had no match. An empty gallery leaves confidence null. |
 | `identified` | A match resolved to an existing person. |
 | `uncertain` | A strong match had no resolvable profile. The legacy trigger result remains `unknown`. |
 
-The last three cases use `passed_quality_floor`. A burst with no decoded
-frames returns `no_frames` and creates no detection or snapshot.
+A successful quality check records `passed_quality_floor`. An unlinked face
+below the separate review floor records `below_review_floor` and stays
+out of Needs review and visitor results. The match outcome and MQTT topic
+still describe recognition. A burst with no decoded frames returns
+`no_frames` and creates no detection or snapshot.
 
 The one-time upgrade keeps existing labels, review states, scores, UUIDs
 and paths. It leaves `source_event_id` null where the original trigger ID
@@ -138,15 +141,15 @@ the migrated columns and uses the private batch lookup below for
 
 1. Use a supplied UUID or mint an `event_id`. Publish `capturing` to `haven/face/status`.
 2. Burst-capture `FACE_REC_BURST_FRAMES` frames via HA `camera_proxy` REST (default 6 frames at 500 ms).
-3. Run RetinaFace on each frame; quality-score every face (4 factors: bbox area, Laplacian sharpness, pose alignment, brightness).
-4. Drop anything below `FACE_REC_QUALITY_FLOOR`; keep top-3 by quality across all frames.
-5. ArcFace-embed each, mean over the L2-normalized embeddings, re-normalize.
+3. Run InsightFace detection and embedding on each frame. Score each face using area, sharpness, pose alignment and brightness.
+4. Apply `FACE_REC_QUALITY_FLOOR` and any [camera quality profile](#camera-quality-profiles) before keeping the three highest scoring faces across the burst.
+5. Average their L2-normalized embeddings and normalize the result again.
 6. Qdrant knn (k=3); top hit > `FACE_REC_MATCH_THRESHOLD` → identified, otherwise unknown.
 7. Persist a `face_detections` row + best-frame JPEG to `{SNAPSHOT_DIR}/{yyyy/mm/dd}/{event_id}.jpg`.
-8. **Continuous improvement** (only when identified): if quality ≥ `FACE_REC_IMPROVEMENT_QUALITY_FLOOR`, confidence ≥ `FACE_REC_IMPROVEMENT_THRESHOLD`, and the person has fewer than `FACE_REC_MAX_EMBEDDINGS_PER_PERSON` gallery embeddings, contribute the new crop. FIFO-evicts the oldest non-primary embedding if the cap is hit.
+8. For an identification, check automatic learning permission and quality, `FACE_REC_IMPROVEMENT_QUALITY_FLOOR` and `FACE_REC_IMPROVEMENT_THRESHOLD` before adding a gallery image. At the `FACE_REC_MAX_EMBEDDINGS_PER_PERSON` cap the oldest non-primary image is evicted first.
 9. Publish to `haven/face/identified` or `haven/face/unknown`; status → `idle` (in `try/finally` so it always emits).
 
-If no face cleared `FACE_REC_QUALITY_FLOOR` at step 4 (frames were captured but nothing identifiable came back — hidden face, bad angle, wildlife), the pipeline still saves the *middle* frame as a snapshot, inserts a `face_detections` row with `person_id=NULL`, `confidence=NULL`, `quality_score=0.0`, `age=NULL`, `sex=NULL`, and publishes to `haven/face/no_face`. This gives downstream subscribers (the autonomy engine and the vision scene-description gather) a chance to evaluate the snapshot for context — see [autonomy/cameras.md](../agent/autonomy/cameras.md).
+If no face passed step 4 (frames were captured but nothing identifiable came back — hidden face, bad angle, wildlife), the pipeline still saves the *middle* frame as a snapshot, inserts a `face_detections` row with `person_id=NULL`, `confidence=NULL`, `quality_score=0.0`, `age=NULL`, `sex=NULL`, and publishes to `haven/face/no_face`. This gives downstream subscribers (the autonomy engine and the vision scene-description gather) a chance to evaluate the snapshot for context — see [autonomy/cameras.md](../agent/autonomy/cameras.md).
 
 InsightFace inference runs in a worker thread (`asyncio.to_thread`) so a burst doesn't peg the FastAPI event loop while the MQTT bridge is consuming triggers.
 
@@ -157,7 +160,7 @@ InsightFace inference runs in a worker thread (`asyncio.to_thread`) so a burst d
 | `haven/face/trigger/{camera}` | HA → face-rec | `{source, event_id, captured_at}`. The topic suffix supplies the camera. The bridge keeps the original ID as `source_event_id` text, including HA timestamps. Snapshot paths and result topics use the supplied UUID or a fresh UUID. |
 | `haven/face/identified` | face-rec → world | `{event_id, detection_id, camera, person_id, person_name, confidence, quality_score, snapshot_path, captured_at}` |
 | `haven/face/unknown` | face-rec → world | `{event_id, detection_id, camera, snapshot_path, quality_score, captured_at}` |
-| `haven/face/no_face` | face-rec → world | `{event_id, detection_id, camera, snapshot_path, frames_processed, captured_at}` — person sensor tripped + frames captured, but no face cleared `FACE_REC_QUALITY_FLOOR`. Middle frame is saved so a vision-LLM gather step can still inspect it. |
+| `haven/face/no_face` | face-rec → world | `{event_id, detection_id, camera, snapshot_path, frames_processed, captured_at}` — person sensor tripped + frames captured, but no face passed the quality checks. Middle frame is saved so a vision-LLM gather step can still inspect it. |
 | `haven/face/status` | face-rec → world | `{camera, mode: "idle"\|"capturing"\|"matching", since}` (single global topic; not retained) |
 
 `detection_id` on the result topics is the UUID of the inserted `face_detections` row. Downstream consumers (e.g. the agent's autonomy `sensor_events` normalizer) use it to synthesize the snapshot URL `{AGENT_INTERNAL_BASE_URL}/api/face/detections/{detection_id}/snapshot` for notification attachments.
@@ -209,7 +212,7 @@ All paths below are served on port 6006 directly. The agent at port 6002 mirrors
 | `GET` | `/api/detections` | Supports `camera`, `person_id`, `since_seconds_ago`, `review_state`, `unknowns_only`, `visitors_only`, `limit` (1–200, default 20) |
 | `POST` | `/api/detections/availability` | Internal lookup. Send 1–200 detection UUIDs as a JSON array. Returns a map from available IDs to review eligibility. Unavailable IDs are absent. |
 | `GET` | `/api/detections/{id}/snapshot` | Streams the snapshot JPEG |
-| `POST` | `/api/detections/{id}/confirm` | Supply exactly one of `{person_id}` or `{name}` (get or create). Returns `embedding_contributed=false` if re-detection finds no usable face and the label alone was saved. |
+| `POST` | `/api/detections/{id}/confirm` | Supply exactly one of `{person_id}` or `{name}` (get or create). Returns `embedding_contributed=false` if the label was saved but the photo failed re-detection or the learning floor. |
 | `POST` | `/api/detections/{id}/reject` | Marks `review_state='rejected'` so it leaves Needs review and remains in Activity |
 | `POST` | `/api/detections/bulk-delete` | Body `{scope: "rejected"\|"all_unknowns"}`. Mass-deletes unknown (`person_id IS NULL`) detection rows + their snapshot files. `rejected` narrows to `review_state='rejected'`; `all_unknowns` is the heavy hammer. Mirrors the retention sweeper's list → unlink → batch-delete pattern; file unlinks are best-effort. Returns `{rows_deleted, files_unlinked, scope}` |
 
@@ -310,9 +313,9 @@ log for a synthetic 20 × 20 crop illustrates why the score alone can mislead.
 quality score=0.703 (area=0.01 sharp=1.00 pose=1.00 bright=1.00) face=20x20 det=0.95 reasons=small_crop,small_eye_distance
 ```
 
-The following diagnostic flags help compare crops. They have no effect
-on selection, review or learning. The stored event-level `quality_reason`
-and API and MQTT responses stay unchanged.
+The following diagnostic thresholds stay fixed for comparison.
+[Camera quality profiles](#camera-quality-profiles) can apply different
+limits to these measurements.
 
 | Measurement | What the scorer flags |
 |---|---|
@@ -326,8 +329,58 @@ and API and MQTT responses stay unchanged.
 Run the [offline comparison](../../../services/face-recognition/README.md#compare-face-quality-offline)
 to reproduce this example. The simulated landmarks, pose and detector
 results exercise scoring only. They cannot establish camera accuracy or
-calibrate matching thresholds. CAM-02b will compare settings by camera
-and lighting condition.
+calibrate matching thresholds.
+
+### Camera quality profiles
+
+**Off by default.** With no profile for a camera, the existing score,
+review behavior and automatic improvement settings still apply. Compare
+[synthetic views](../../../services/face-recognition/README.md#compare-camera-gates-offline)
+before changing settings. The example below is for replay only.
+
+```dotenv
+FACE_REC_QUALITY_PROFILES='{"camera.demo":{"day":{"min_width_px":85,"review_floor":0.70,"learning_floor":0.78},"ir":{"min_width_px":100,"min_luma":35}}}'
+```
+
+Use exact HA snapshot entity IDs. Both `day` and `ir` require a positive
+integer `min_width_px`. Each mode has independent settings. Duplicate keys,
+unknown fields, invalid ranges and missing modes stop startup without
+printing the configuration. Keep the last known good value. For rollback,
+restore that value or remove the camera entry and recreate the face
+service during an authorized rollout. An empty object or unset variable
+restores the previous behavior for every camera, **including automatic
+improvement**. No setting change rewrites historical review eligibility,
+removes existing references or reruns past triggers.
+
+The HA snapshot provides BGR pixels without a verified day/night signal.
+On each frame the [selector](../../../services/face-recognition/app/quality_gates.py)
+samples a grid. If at least 95% of the sampled pixels have a spread of
+six or less across color channels, it uses `ir`. Otherwise it uses `day`.
+A monochrome daytime scene or color overlay can mislead this heuristic.
+Use identical settings in both modes if the distinction is unreliable.
+
+| Profile setting | Default and effect |
+|---|---|
+| `min_width_px`, `min_eye_distance_px` | Width is required. Eyes must be at least 20 source pixels apart. Reject clipped boxes and require five valid landmarks in the original crop. |
+| `min_detector`, `min_symmetry`, `max_pose_deg` | Require detector confidence ≥ 0.60, symmetry ≥ 0.70 and available pitch, yaw and roll each within ±30°. |
+| `min_sharpness`, `min_feature_contrast` | Require Laplacian variance ≥ 75 and local grayscale standard deviation ≥ 5 at each landmark. Flat patches may indicate a covering. Texture can fool this check. |
+| `min_luma`, `max_luma`, `max_clipped_fraction` | Mean grayscale 40–215 inclusive. Reject if either shadows or highlights reach 0.20 of the crop. |
+| `match_floor` | 0.40. Both this and the global quality floor must pass before gallery search. The gallery similarity threshold is unchanged. |
+| `review_floor` | 0.40. At capture, an unmatched face must also clear this score to enter review. |
+| `learning_floor` | 0.65. Applies to camera enrollment, confirmation and automatic contributions. Saved photos require both the capture and remeasured scores to pass. Confirmation can save a label alone. |
+| `automatic_learning` | False. Enabling it permits live and rescan contributions only if the existing improvement thresholds also pass. |
+
+Each failed view has a specific reason such as `small_crop`,
+`large_pose_angle`, `low_feature_contrast` or `below_quality_floor`.
+If all views fail, history records the first failed check of the
+highest-scoring rejected view. The middle frame remains the activity
+snapshot. Later usable views within the burst can still win.
+
+Rescan and confirmation use the saved camera ID and reassess lighting
+on the stored JPEG. Gallery rebuilds lack source camera IDs. They retain
+the previous selection behavior, as do uploads and the independent
+phone identify route. Distinguishing multiple subjects in a burst and
+recording the exact source crop remain [CAM-03b](../../havencore-project.md#camera-work).
 
 ## Troubleshooting
 
@@ -343,7 +396,7 @@ HA's `camera_proxy` returned 0 frames. Check `HAOS_URL` / `HAOS_TOKEN` and that 
 
 Check the improvement gates. On outdoor wide-angle cameras, `quality_score`
 often falls below `FACE_REC_IMPROVEMENT_QUALITY_FLOOR` (default 0.65).
-See [CAM-02b](../../havencore-project.md#camera-work) for planned per-camera settings.
+For [profiled cameras](#camera-quality-profiles), also check `automatic_learning` and the learning floor.
 
 ### Managing the review queue
 

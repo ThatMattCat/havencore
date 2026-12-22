@@ -75,8 +75,8 @@ TRIGGER_TOPIC_PATTERN = "haven/face/trigger/+"
 TRIGGER_TOPIC_PREFIX = "haven/face/trigger/"
 TOPIC_IDENTIFIED = "haven/face/identified"
 TOPIC_UNKNOWN = "haven/face/unknown"
-# Published when a trigger fires + frames are captured but no face cleared
-# QUALITY_FLOOR. Useful for "person sensor tripped but face hidden" — gives
+# Published when a trigger fires + frames are captured but no face passed
+# quality checks. Useful for "person sensor tripped but face hidden" — gives
 # autonomy a chance to evaluate context (presence, time, zone) and, when a
 # vision LLM is wired in, to inspect the snapshot for suspicious cues.
 TOPIC_NO_FACE = "haven/face/no_face"

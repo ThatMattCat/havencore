@@ -10,10 +10,10 @@ transcripts, private server details and credentials stay out of Git.
 
 **In progress — [HavenCore cameras](camera-plan.md).**
 CAM-01a through CAM-01c separate activity from review in the server APIs,
-visitor tools, dashboard and phone. CAM-02a adds face quality measurements
-and an offline comparison. Verified locally, awaiting rollout.
-Next in the [camera queue](#camera-work), CAM-02b compares settings in
-replay before gating matching by camera and conditions.
+visitor tools, dashboard and phone. CAM-02a and CAM-02b add quality
+measurements, offline replay and opt-in checks by camera and lighting.
+Verified locally, awaiting rollout. Next in the [camera queue](#camera-work),
+CAM-03a makes rescans complete and resumable.
 HC-01 through HC-38 remain complete and deployed.
 For each `next` or `fresh next`, follow [Next steps](#next-steps)
 and the [handoff instructions](#working-across-checkouts).
@@ -923,9 +923,17 @@ household media, real notifications and deployment remain separate.
     The 20 × 20 crop still passed at 0.703. CAM-02b can compare minimum
     widths of 70, 85 and 100 pixels by camera and lighting condition.
     No deployment, installation, hardware trial or real notification.
-- [ ] **CAM-02b — Gate matching by camera and conditions.**
+- [x] **CAM-02b — Gate matching by camera and conditions.**
   Server. Compare candidate settings in replay first. Test tiny, turned,
   obscured and IR faces, independent review and learning floors and rollback.
+  - Server, 2026-12-22. [Camera quality profiles](services/face-recognition/README.md#camera-quality-profiles)
+    use color and near-monochrome frames as day and IR proxies. Automatic
+    learning defaults off on profiled cameras. Two identical [offline replays](../services/face-recognition/README.md#compare-camera-gates-offline)
+    rejected all 28 weak views. Widths of 70, 85 and 100 px retained 14,
+    10 and 6 of 16 clear views. No global cutoff selected. All 131 isolated
+    face tests passed, including rollback. CAM-03a should retain the saved
+    camera and both quality checks on rescan. No deployment, installation,
+    hardware trial or real notification.
 - [ ] **CAM-03a — Make rescan complete and resumable.**
   Server. Use stable cursors, dry run, cancellation, totals and conflict
   checks. Reach older rows after 200 consecutive misses. Never auto-enroll

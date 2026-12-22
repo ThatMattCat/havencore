@@ -141,7 +141,7 @@ class PipelineResult(BaseModel):
     string instead of inferring from null fields:
       identified  — top-1 cosine similarity > MATCH_THRESHOLD
       unknown     — face(s) found, top-1 below threshold
-      no_face     — frames captured, but nothing cleared QUALITY_FLOOR
+      no_face     — frames captured, but nothing passed the quality checks
       no_frames   — burst returned zero decoded frames
     """
 

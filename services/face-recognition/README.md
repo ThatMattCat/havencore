@@ -163,7 +163,7 @@ and publishes one of:
 |---|---|
 | `haven/face/identified` | A face matched a known person above threshold |
 | `haven/face/unknown` | A face was found but no gallery match |
-| `haven/face/no_face` | Frames captured but no face cleared `FACE_REC_QUALITY_FLOOR` |
+| `haven/face/no_face` | Frames captured but no face passed the quality checks |
 | `haven/face/status` | Lifecycle ticks: `capturing` → `matching` → `idle` |
 
 (The `no_frames` outcome — capture failed before InsightFace ran — is
@@ -223,6 +223,39 @@ minimum visible width of 70, 85 or 100 pixels. These comparisons leave
 service settings untouched. The [measurement guide](../../docs/services/face-recognition/README.md#quality-scoring)
 explains the limits of the synthetic examples.
 
+### Compare camera gates offline
+
+Run the [camera comparison](app/tests/compare_gates.py) from the repository root.
+
+```bash
+docker run --pull never --rm --network none \
+  -v "$PWD/services/face-recognition/app:/app:ro" \
+  face-recognition:latest -B -m tests.compare_gates
+```
+
+The report groups the same 44 generated views by synthetic camera and
+lighting condition. Each group has four clear widths and seven weak
+views, including a cover with plausible landmarks. All 44 pass the
+original 0.40 score floor. With the [optional checks](../../docs/services/face-recognition/README.md#camera-quality-profiles)
+all 28 weak views fail at every width. The number of clear views that
+qualify for a gallery lookup varies.
+
+| Synthetic camera and condition | 70 px | 85 px | 100 px |
+|---|---:|---:|---:|
+| Near, day | 4 | 3 | 2 |
+| Near, IR-like | 4 | 3 | 2 |
+| Wide, day | 3 | 2 | 1 |
+| Wide, IR-like | 3 | 2 | 1 |
+| **Total eligible for matching** | **14** | **10** | **6** |
+| Also clear the 0.70 review floor | 13 | 10 | 6 |
+| Also clear the 0.78 learning floor | 4 | 4 | 3 |
+
+These counts measure eligibility only. The replay performs no actual
+identity lookup, review or learning. It exits nonzero on an unexpected
+condition or rejection reason. No camera settings are selected from
+these results. Check real lighting and false matches in a separate
+authorized trial.
+
 ## Smoke test
 
 ```bash
@@ -260,6 +293,7 @@ container start).
 |---|---|---|
 | `FACE_REC_MATCH_THRESHOLD` | `0.50` | Cosine-sim cutoff for "this is a known person" |
 | `FACE_REC_IMPROVEMENT_THRESHOLD` | `0.65` | Match must clear this to additionally feed the gallery |
+| `FACE_REC_QUALITY_PROFILES` | `{}` | Optional [day and IR settings by camera](../../docs/services/face-recognition/README.md#camera-quality-profiles). Profiled cameras default to automatic learning off. |
 | `FACE_REC_QUALITY_FLOOR` | `0.40` | Faces below this quality are discarded outright |
 | `FACE_REC_IMPROVEMENT_QUALITY_FLOOR` | `0.65` | Quality cutoff for adding a detection to the gallery |
 | `FACE_REC_MAX_EMBEDDINGS_PER_PERSON` | `50` | FIFO cap on stored face images per person |

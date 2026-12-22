@@ -384,6 +384,7 @@ FACE_REC_MATCH_THRESHOLD=0.50
 # stricter than the match threshold so we only learn from confident hits.
 FACE_REC_IMPROVEMENT_THRESHOLD=0.65
 FACE_REC_QUALITY_FLOOR=0.40
+FACE_REC_QUALITY_PROFILES='{}'             # optional checks by snapshot camera and lighting
 FACE_REC_IMPROVEMENT_QUALITY_FLOOR=0.65   # tune via the per-face quality logs (area/sharp/pose/bright breakdown)
 FACE_REC_MAX_EMBEDDINGS_PER_PERSON=50     # FIFO eviction on cap
 
@@ -416,6 +417,9 @@ FACE_REC_MQTT_ENABLED=true
 FACE_REC_MQTT_CLIENT_ID=havencore-face-recognition
 FACE_REC_MQTT_RECONNECT_MAX_SEC=60
 ```
+
+See [camera quality profiles](services/face-recognition/README.md#camera-quality-profiles)
+for the independent review and learning floors, replay and rollback.
 
 The agent's MCP shim and frontend proxy both use:
 
