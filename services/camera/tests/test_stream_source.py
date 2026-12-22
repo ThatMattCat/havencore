@@ -14,10 +14,19 @@ from test_settings import ROOT
 from test_settings_store import PostgresCase
 from test_shadow import EXTRAS, MIRROR, READ, Detector, auth, config, until
 
+from haven_camera.domain import Signal
 from haven_camera.ingest import Buffer, Limits, probe
-from haven_camera.settings import Inventory, Settings, redacted_template, resolve
+from haven_camera.settings import (
+    HAInput,
+    Inventory,
+    Settings,
+    redacted_template,
+    resolve,
+)
 from haven_camera.settings_io import SettingsError, load
 from haven_camera.video import bind_stream
+from haven_camera.visit_feed import VisitFeed, utcnow
+from haven_camera.visits import VisitStore
 
 if EXTRAS:
     import httpx
@@ -126,6 +135,50 @@ class BindingTests(unittest.TestCase):
             self.assertEqual(buf.take(201).observed_ms, 185)
 
 
+class ReaderResetTests(PostgresCase):
+    def test_edge_after_preview_reset_precedes_tick(self):
+        self.draft, self.inventory = inputs()
+        camera = self.draft.cameras[0]
+        camera.enabled = True
+        camera.ha_inputs = [HAInput(id="motion", label="motion")]
+        self.inventory.sources[0].ha_inputs = camera.ha_inputs
+        self.publish(0)
+        store = VisitStore(self.db, KEY, 1)
+        store.recover()
+        feed = VisitFeed(self.db)
+
+        def edge(epoch, key):
+            return store.signal(
+                epoch,
+                Signal("ha", "motion", source_event_id=key),
+                utcnow(),
+                source="motion",
+                producer="ha/v1",
+            )
+
+        store.tick(preview_epoch=2)
+        self.assertFalse(feed.visits(KEY)["items"])
+        before = edge(2, "first")
+        after = edge(3, "second")
+        self.assertEqual(before, edge(3, "first"))
+        store.tick(preview_epoch=3)
+        closed = feed.detail(before)
+        self.assertEqual((closed["revision"], closed["end_reason"]), (2, "reset"))
+        self.assertIsNone(closed["notice"])
+        trigger, gap = closed["observations"]
+        self.assertEqual(trigger["observed_at"], closed["last_at"])
+        self.assertEqual((gap["source"], gap["epoch"]), ("reader", 2))
+        self.assertEqual(feed.detail(after)["revision"], 1)
+
+        # Lack of space for a marker must not prevent the reset or start a visit.
+        with patch("haven_camera.visits.MAX_OBSERVATIONS", 1):
+            store.tick(preview_epoch=4)
+        full = feed.detail(after)
+        self.assertEqual(full["end_reason"], "reset")
+        self.assertEqual(len(full["observations"]), 1)
+        self.assertEqual(len(feed.visits(KEY)["items"]), 2)
+
+
 class ProbeTests(unittest.IsolatedAsyncioTestCase):
     async def test_stale_duplicate_and_reset_clocks_fail_the_probe(self):
         @asynccontextmanager
@@ -150,14 +203,17 @@ class ProbeTests(unittest.IsolatedAsyncioTestCase):
                 await probe(stream())
 
 
+def feed(path, width):
+    return publisher(path, list(pictures(width)) * 4)
+
+
 @asynccontextmanager
-async def feed(path, width):
-    frames = list(pictures(width))
+async def publisher(path, frames, **options):
     peers = []
 
     async def connect(reader, writer):
         peers.append(writer)
-        await play(reader, writer, frames * 4)
+        await play(reader, writer, frames, **options)
 
     server = await asyncio.start_server(connect, "127.0.0.1", 0)
     async with server:

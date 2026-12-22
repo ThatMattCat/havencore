@@ -888,6 +888,17 @@ class TrackVisitTests(VisitCase):
         self.assertEqual(data["state"], "closed")
         self.assertIsNone(data["observations"][0]["decision"])
 
+    def test_ongoing_scan_loss_marks_a_new_sensor_visit_once(self):
+        self.assertIsNone(self.scan(0, gap=True))
+        visit = self.signal("bell", "doorbell")
+        self.scan(200, gap=True)
+        self.scan(400, gap=True)
+        detail = self.feed.detail(visit)
+        self.assertEqual(detail["last_at"], START)
+        signal, gap = detail["observations"]
+        self.assertEqual(signal["kind"], "ha")
+        self.assertEqual((gap["kind"], gap["sequence"]), ("gap", 2))
+
     def test_disappearance_timeout_exit_and_reset(self):
         self.scan(0, SEAM, RIGHT)
         visit = self.scan(200, SEAM, RIGHT)

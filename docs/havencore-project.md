@@ -56,6 +56,13 @@ verified fair ONNX fallback and simulated re-enumeration. Review the
 legacy interpreter and archive terms before rollout. Physical USB
 permissions and recovery remain open. No host rule installation or deployment.
 
+CAM-14c, 2026-12-22 UTC. A [generated RTSP visit](services/camera/verification.md#generated-rtsp-visit)
+passed through CPU detection, geometry, HA and private history. A silent
+preview reset ends the interrupted visit while its peer continues. Private
+gap sources distinguish reader resets and missed scans. Both still project
+as coverage gaps to clients. Keep tracking separate from identity, saved
+media and delivery. No deployment or hardware trial.
+
 ### Completed camera development
 
 [HavenCore cameras](camera-plan.md) through CAM-12d, 2026-12-22.

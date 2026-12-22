@@ -1486,6 +1486,52 @@ trial still needs to verify actual udev events and device permissions,
 firmware re-enumeration, delegated inference, hot unplug, restart and
 contention with other workloads.
 
+### Generated RTSP visit
+
+CAM-14c, 2026-12-22 UTC. The [loopback tests](../../../services/camera/tests/test_rtsp_visit.py)
+ran the 0.26.0 shadow supervisor, its decoder children, pinned ONNX SSD,
+scanner, tracker, spatial evaluator and HA writer against disposable
+PostgreSQL 15. The [repeat command](../../../services/camera/README.md#generated-rtsp-visit)
+requires the CPU model. No boxes or track updates were injected.
+
+- **Walk.** Two synchronized H.264 publishers sent the same generated
+  540 × 320 scene at five frames per second. After four empty seconds
+  a drawn person moved from left to right over 21 frames. One confirmed
+  track in one segment entered the path, crossed the gate from positive
+  to negative, then left the path. Each fact preceded its confirming
+  sighting. Two accepted HA reports for one doorbell event added one
+  observation. The member timed out and the same visit settled and closed
+  for quiet. The outbox had one opening and one closure.
+- **Timing.** The test used saved preview timestamps to recover masked
+  main pictures before, during and after the walk. It located the shirt
+  independently in all 21 positions, checked the crossing against the
+  pictures on either side and compared each saved box with the corresponding
+  main frame. Separation plus both uncertainties stayed within 100 ms.
+  The test allows a partial frame at the start of the requested interval
+  and up to 1 ms of clock adjustment between pictures. The synthetic
+  preview and main delay settings were 15 and 30 ms.
+- **Interruption.** Two consecutive injected inference timeouts on
+  received frames counted as two missed scans and one timestamped tracker
+  gap. The reader stayed healthy. The same track resumed in a new segment.
+  Then one publisher stopped sending data while keeping TCP open.
+  The writer recorded a separate reader gap without inventing a frame,
+  closed the visit as history and issued no current notice. The peer
+  continued scanning and committing to its original visit. Reconnection
+  produced a fresh epoch, visit and track. Separate SQL checks cover an
+  HA edge arriving before the reset tick and a visit opening during
+  ongoing scan loss. A reduced observation cap confirmed that a full
+  visit still closes without exceeding the limit.
+
+All 274 camera tests passed with disposable PostgreSQL, a private
+Mosquitto socket, loopback RTSP and the pinned CPU and sound models.
+The walk and interruption tests also passed from the unpacked wheel
+with the broker disconnected. The separate
+[packaged RTSP check](#private-rtsp-shadow-inputs) used a private broker
+and exercised both setup paths, CPU scans and pause. Both CPU and Coral
+images built. No household input, physical timing measurement, USB access,
+recognition, media write from the walk, deployment or real notification.
+The drawing does not measure visitor recall on a physical camera.
+
 ### Required scenarios
 
 | Replay | Evidence to assert |

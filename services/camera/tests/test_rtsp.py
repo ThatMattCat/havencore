@@ -19,25 +19,39 @@ SDP = (
 )
 
 
-def pictures(width=96):
+def encode(frames, width, height, fps):
     import av
 
     codec = av.CodecContext.create("libx264", "w")
-    codec.width, codec.height = width, 64
+    codec.width, codec.height = width, height
     codec.pix_fmt = "yuv420p"
-    codec.time_base = Fraction(1, 15)
-    codec.options = {"preset": "ultrafast", "tune": "zerolatency", "g": "10"}
+    codec.time_base = Fraction(1, fps)
+    codec.options = {
+        "preset": "ultrafast",
+        "tune": "zerolatency",
+        "g": str(min(fps, 10)),
+    }
     codec.thread_count = 1
-    for tick in range(60):
-        frame = av.VideoFrame(codec.width, codec.height, codec.pix_fmt)
+    for tick, frame in enumerate(frames):
         frame.pts = tick
-        for i, plane in enumerate(frame.planes):
-            plane.update(bytes([128 if i else tick * 3 + 32]) * plane.buffer_size)
         for packet in codec.encode(frame):
             yield re.split(b"\0\0\0?\x01", bytes(packet))[1:]
 
 
-async def play(reader, writer, frames):
+def pictures(width=96):
+    import av
+
+    def frames():
+        for tick in range(60):
+            frame = av.VideoFrame(width, 64, "yuv420p")
+            for i, plane in enumerate(frame.planes):
+                plane.update(bytes([128 if i else tick * 3 + 32]) * plane.buffer_size)
+            yield frame
+
+    return encode(frames(), width, 64, 15)
+
+
+async def play(reader, writer, frames, *, fps=15, start=None):
     try:
         replies = {
             "OPTIONS": "Public: OPTIONS, DESCRIBE, SETUP, PLAY, TEARDOWN\r\n",
@@ -55,19 +69,28 @@ async def play(reader, writer, frames):
             await writer.drain()
             if method == "PLAY":
                 break
+        if start:
+            await start()
         sequence = 1
+        clock = asyncio.get_running_loop().time
+        origin = clock()
         for tick, units in enumerate(frames):
             for index, nal in enumerate(units):
                 marker = 128 if index + 1 == len(units) else 0
                 rtp = struct.pack(
-                    "!BBHII", 128, 96 | marker, sequence, 9000 + 6000 * tick, 233
+                    "!BBHII",
+                    128,
+                    96 | marker,
+                    sequence,
+                    9000 + 90000 * tick // fps,
+                    233,
                 )
                 writer.write(
                     struct.pack("!BBH", 36, 0, len(rtp) + len(nal)) + rtp + nal
                 )
                 sequence += 1
             await writer.drain()
-            await asyncio.sleep(1 / 15)
+            await asyncio.sleep(origin + (tick + 1) / fps - clock())
         await reader.read()  # Stall until the watchdog closes this connection.
     except (ConnectionError, asyncio.IncompleteReadError):
         pass

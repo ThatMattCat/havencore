@@ -131,8 +131,9 @@ Start with the [audit](services/camera/readiness.md).
 
 ### CAM-14 · Production integration
 
-See the [audit](services/camera/readiness.md#delivery-boundary). Keep new
-behavior off by default.
+See the [audit](services/camera/readiness.md#delivery-boundary) and
+[generated visit](services/camera/verification.md#generated-rtsp-visit).
+Keep new behavior off by default.
 
 - [x] **CAM-14a — Connect a stream source to the supervisor.**
   Both. Bind private main and preview references and timing to the existing
@@ -158,12 +159,20 @@ behavior off by default.
     [upgrade guide](../services/camera/EXTENDING.md#upgrade-or-revert),
     design, audit, plan and board. Review legacy Python and archive terms
     before rollout. Physical USB remains untested. No deployment or alerts.
-- [ ] **CAM-14c — Follow a person through a visit.**
+- [x] **CAM-14c — Follow a person through a visit.**
   Server. Exercise the existing scanner, tracker, spatial facts and HA
   writer on [generated RTSP](services/camera/verification.md#private-rtsp-shadow-inputs).
   Verify buffered timing, arrival, crossing, departure and duplicate
   triggers in isolated history. Distinguish missing scans from a stalled
   reader and keep its peer running.
+  - 2026-12-22 UTC. The [generated walk and stall](services/camera/verification.md#generated-rtsp-visit)
+    passed from source and wheel. All 274 camera tests, both 0.26.0
+    builds, Compose checks and isolated agent RTSP smoke passed.
+    Ruff, local links and three queue tests passed.
+    Updated [reader behavior](../services/camera/README.md#generated-rtsp-visit),
+    [private API](api-reference.md#private-camera-visits), upgrade guide,
+    design, audit, plan and board. Shadow only. No physical calibration,
+    deployment, hardware access or alerts.
 - [ ] **CAM-14c2 — Bound stored visit history.**
   Server. Media sweeps leave metadata and the outbox untouched. Add safe
   limits and recovery for visits, links, edits and change cursors. Test a

@@ -524,10 +524,10 @@ The build needs the public artifacts or their build cache. The test runs
 offline without the USB overlay.
 
 ```sh
-docker build --target coral -t havencore-camera:0.25.0-coral services/camera
+docker build --target coral -t havencore-camera:0.26.0-coral services/camera
 HAVEN_CAMERA_TEST_MODEL=/absolute/path/to/ssd_mobilenet_v1_12.onnx \
 HAVEN_CAMERA_TEST_CORAL=/absolute/path/to/tflite-pair \
-  services/camera/test-shadow.sh havencore-camera:0.25.0-coral
+  services/camera/test-shadow.sh havencore-camera:0.26.0-coral
 ```
 
 The [image test](tests/coral_smoke.py) checks the model pair, the TFLite
@@ -856,7 +856,10 @@ psycopg connection with `autocommit=True` to each worker or request.
    again and pass its exact crop, track UUID and the returned detail row's
    `decision_id` as owner to the [evidence store](#worker-contract-and-recovery).
    Detail projects only available matching IDs. Recheck availability on read.
-5. Schedule `tick()` even when the camera is silent. Default `VisitPolicy`
+5. Schedule `tick()` even when the camera is silent. For RTSP pass the
+   current preview epoch as `preview_epoch` so a failed reader can
+   [close interrupted visits](#generated-rtsp-visit) before reconnect.
+   Default `VisitPolicy`
    settles at 2 s and closes at 8 s since last evidence. New evidence
    resumes the same visit during settling. Epoch changes break continuity.
    Split at 300 s or 512 observations and link continuing activity with
@@ -1014,7 +1017,7 @@ and the PostgreSQL and Mosquitto images from Compose cached locally, run
 
 ```sh
 HOST_IP_ADDRESS=127.0.0.1 docker compose --env-file /dev/null --profile kokoro --profile camera-shadow config --quiet
-docker build -t havencore-camera:0.25.0 services/camera
+docker build -t havencore-camera:0.26.0 services/camera
 HAVEN_CAMERA_TEST_MODEL=/absolute/path/to/ssd_mobilenet_v1_12.onnx services/camera/test-shadow.sh
 ```
 
@@ -1172,12 +1175,44 @@ sound and rollback checks, with their optional variables unset.
 ```sh
 HAVEN_CAMERA_TEST_MODEL=/absolute/path/to/ssd_mobilenet_v1_12.onnx \
 HAVEN_CAMERA_TEST_AGENT_IMAGE=agent:latest HAVEN_CAMERA_TEST_RTSP=1 \
-services/camera/test-shadow.sh havencore-camera:0.25.0
+services/camera/test-shadow.sh havencore-camera:0.26.0
 ```
 
 The script creates a disposable internal network and generated H.264
 publisher. It tests both setup paths, checks CPU scans and pauses the
 worker. It accepts no camera address.
+
+### Generated RTSP visit
+
+Camera 0.26.0 distinguishes two interruptions in private visit history.
+Both use `kind=gap` and `label=coverage`. Neither starts a visit, extends
+activity or proves a departure.
+
+- A received preview that misses inference counts toward health `stream.gaps`.
+  During a visit the first in a run records `source=tracker` with its
+  frame sequence and timing. Tracking can resume in a fresh segment.
+  A motion skip or a successful empty scan is a separate outcome.
+- A preview reader reset, including the watchdog expiring during silence,
+  closes the old visit with `end_reason=reset` and a history-only revision.
+  The writer records `source=reader` when it sees the epoch change, even
+  without a new frame. The marker has no sequence or frame timing. It
+  counts against the same 512-observation limit. A full visit still closes.
+  A main-only outage affects health and buffered recovery independently.
+
+To repeat the [synthetic walk and interruption checks](../../docs/services/camera/verification.md#generated-rtsp-visit),
+use the [CPU test environment](#reproduce-the-benchmark) with
+`HAVEN_CAMERA_TEST_MODEL` set to the pinned ONNX file. Set
+`HAVEN_CAMERA_TEST_DSN` to a disposable PostgreSQL 15 database and run
+from `services/camera`.
+
+```sh
+HAVEN_CAMERA_TEST_LOOPBACK=1 python -B -m unittest discover -s tests -p test_rtsp_visit.py -v
+```
+
+Expect two passes. Missing prerequisites skip these tests. The publishers
+serve generated H.264 on loopback. The HA reports are synthetic and the
+broker is disconnected. The test reads masked main frames from RAM
+without enabling recording, recognition or delivery.
 
 ### Dashboard camera setup
 
@@ -1628,6 +1663,7 @@ and [upgrade steps](EXTENDING.md#upgrade-or-revert).
 
 | Package | Adapter interface | Scenario and report | Settings | Models and live contracts |
 |---|---|---|---|---|
+| 0.26.0 | Preview epoch on RTSP writer ticks | Unchanged scenario v1 | YAML v1 unchanged | Private reader and tracker gaps, same visit and notice v1 formats |
 | 0.25.0 | Optional Coral image, exact worker pins and scoped USB | Unchanged scenario v1 | YAML v1 unchanged | ONNX required for shadow video, same models and health fields |
 | 0.24.0 | Private RTSP input through the existing PyAV reader v1 | Unchanged scenario v1 | YAML v1 adds `rtsp` and per-role inventory bindings | Setup v1 role tests and swaps, same visit and notice formats, shadow only |
 | 0.23.0 | Replay-only painted parcel region detector v1 | Kit reports v1, unchanged scenario v1 | YAML v1 unchanged | Same model pins, private visits and notices v1 |

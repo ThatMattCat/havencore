@@ -21,7 +21,9 @@ supports reduced-rate CPU fallback. The [optional image check](services/camera/v
 simulated a disconnect and a new USB address. The earlier
 [hardware comparison](services/camera/verification.md#usb-coral-results)
 used generated inputs only. [Camera-local tracking](../services/camera/README.md#object-tracking)
-follows people and moving objects in replay. [Face selection](../services/camera/README.md#face-selection)
+follows people and moving objects in replay. A [generated RTSP walk](services/camera/verification.md#generated-rtsp-visit)
+also exercised tracking, spatial facts and duplicate doorbell events
+in shadow history. [Face selection](../services/camera/README.md#face-selection)
 uses aligned main-stream crops for each reliable segment in synthetic tests.
 [Visit history](../services/camera/README.md#visit-history-v1) persists
 camera-local observations and publishes revision notices in isolation.

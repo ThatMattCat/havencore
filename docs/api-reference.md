@@ -686,6 +686,13 @@ hint against the detail response's current `notice` before use. A null
 notice or mismatch rules it out. Private history can include identity
 and sound metadata. Never forward this projection directly to clients.
 
+In private detail, a `gap` with `source=tracker` carries the first
+unscanned preview's sequence and timing. Camera 0.26.0 can also record
+`source=reader` at an [RTSP preview reset](../services/camera/README.md#generated-rtsp-visit).
+Its observation time is when the writer detected the reset. Both
+`sequence` and `timing` are null. Both gap sources use the existing
+`coverage` label. Neither is a sighting or renews the visit clock.
+
 The shipped supervisor reports `mode=shadow`. Neither this report nor
 private visit history authorizes delivery. The agent reserves a
 [production check](services/camera/design.md#deliver-camera-alerts)

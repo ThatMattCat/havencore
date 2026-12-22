@@ -119,12 +119,12 @@ async def unplugged(*args):
     yield
 
 
-async def until(condition):
+async def until(condition, timeout=4):
     async def check():
         while not condition():
             await asyncio.sleep(0.02)
 
-    await asyncio.wait_for(check(), 4)
+    await asyncio.wait_for(check(), timeout)
 
 
 @unittest.skipUnless(EXTRAS, "requires api, test, detection, video")

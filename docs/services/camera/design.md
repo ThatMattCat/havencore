@@ -222,6 +222,13 @@ short-lived reader. Publication checks the selected streams before
 switching. HA supplies independent metadata and cannot initiate capture.
 Shadow has no production authority.
 
+CAM-14c checks the [preview epoch on writer ticks](../../../services/camera/README.md#generated-rtsp-visit)
+as well as on new observations. A reset closes the interrupted visit
+and records a reader gap in the same transaction when space permits.
+This keeps a silent source from appearing to have observed an empty
+scene. A failed scan has a frame timestamp and breaks the tracking
+segment within the current visit. The main buffer has its own epoch.
+
 The private [reader](../../../services/camera/README.md#reader-contract)
 and [masked recovery](../../../services/camera/README.md#masked-recovery)
 support synthetic checks of pre-roll, timing and stop controls. The

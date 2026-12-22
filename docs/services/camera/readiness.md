@@ -38,6 +38,12 @@ and a separate filtered USB overlay. The default image remains CPU only.
 the real ONNX fallback and simulated device changes. Physical USB
 permissions, delegation in this image and recovery still need a trial.
 
+**CAM-14c update.** Version 0.26.0 passed a [generated RTSP walk](verification.md#generated-rtsp-visit)
+through CPU detection, tracking, spatial facts, HA and visit history.
+Preview resets now end interrupted visits even in silence. Private history
+distinguishes reader resets from missed scans. This leaves physical
+calibration, face matching, evidence and production authority open.
+
 ## Current capture and review
 
 1. [Face startup](../../../services/face-recognition/app/main.py) loads

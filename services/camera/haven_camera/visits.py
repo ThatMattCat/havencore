@@ -15,6 +15,7 @@ from .scenario import HA_CLASSES, SOUNDS
 from .settings import Id, Inventory, Model, Unit, resolve
 from .settings_store import RevisionConflict, SettingsStore
 from .sound_context import SoundStamp
+from .video import Timestamp
 from .visit_feed import Change, transaction, utcnow
 
 MAX_OBSERVATIONS = 512
@@ -86,6 +87,7 @@ class VisitStore:
         )
         if not config:
             raise ValueError("camera unavailable")
+        self._rtsp = config.source.adapter == "rtsp"
         self.spatial_config = None
         if config.spatial:
             # A draft alone omits the operator's masks. Bind the same host
@@ -230,8 +232,12 @@ class VisitStore:
             self._emit(cur, visit, "settling")
         return visit
 
-    def tick(self):
+    def tick(self, *, preview_epoch: int | None = None):
         with self._write() as cur:
+            # A silent reader may never deliver another frame. Fence the old
+            # visit as soon as the watchdog advances the preview epoch.
+            if self._rtsp and preview_epoch is not None:
+                self._epoch(cur, preview_epoch)
             self._advance(cur, self.clock())
 
     def _epoch(self, cur, epoch):
@@ -240,12 +246,42 @@ class VisitStore:
         ).fetchone()["epoch"]
         if epoch > old:
             if visit := self._live(cur):
+                if self._rtsp:
+                    # This can also be the first HA edge or frame after a
+                    # reconnect. Only the epoch transition writes the marker.
+                    self._gap(cur, visit)
                 self._close(cur, visit, "reset")
             cur.execute(
                 "UPDATE camera_visit_streams SET epoch=%s WHERE camera=%s",
                 (epoch, self.camera),
             )
         return epoch >= old
+
+    def _gap(self, cur, visit, frame: Timestamp | None = None):
+        """Only a failed scan has a frame. A reader reset has a detection time."""
+        if self._size(cur, visit["id"]) >= MAX_OBSERVATIONS:
+            return False
+        source = "tracker" if frame else "reader"
+        observed = frame.observed_at if frame else self.clock()
+        cur.execute(
+            """INSERT INTO camera_observations
+               (id,member_id,camera,epoch,source,observed_at,received_at,
+                kind,label,producer,validity,sequence,timing)
+               VALUES (%s,%s,%s,%s,%s,%s,%s,'gap','coverage',%s,'gap',%s,%s)""",
+            (
+                self.next_id(),
+                self._member(cur, visit),
+                self.camera,
+                visit["epoch"],
+                source,
+                observed,
+                frame.received_at if frame else observed,
+                Jsonb({"revision": f"{source}/v1"}),
+                frame.sequence if frame else None,
+                Jsonb(frame.timing()) if frame else None,
+            ),
+        )
+        return True
 
     def _new(self, cur, epoch, at, *, previous=None, reason=None):
         return cur.execute(

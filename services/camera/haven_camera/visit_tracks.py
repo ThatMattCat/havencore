@@ -16,17 +16,6 @@ from .video import Timestamp
 from .visits import MAX_OBSERVATIONS, VisitStore, revision_label
 
 
-def timing(stamp: Timestamp):
-    return {
-        "epoch": stamp.epoch,
-        "sequence": stamp.sequence,
-        "observed_ms": stamp.observed_ms,
-        "observed_at": stamp.observed_at.isoformat(),
-        "received_at": stamp.received_at.isoformat(),
-        "uncertainty_ms": stamp.uncertainty_ms,
-    }
-
-
 class TrackRecorder:
     """Bind one recorder to a recovered writer and a single tracker session."""
 
@@ -72,7 +61,7 @@ class TrackRecorder:
                 sighting.overlap,
                 stamp.sequence,
                 segment,
-                Jsonb(timing(stamp)),
+                Jsonb(stamp.timing()),
                 Jsonb(facts),
                 box.animal_type,
             ),
@@ -224,30 +213,10 @@ class TrackRecorder:
             if facts and self.store.routes:
                 record_passages(cur, self.store, sighting_id, a.detection.label, facts)
             saved[track.track_id] = (track.last, segment)
-        if (
-            update.coverage == "gap"
-            and self._coverage != "gap"
-            and self.store._size(cur, visit["id"]) < MAX_OBSERVATIONS
+        if update.coverage == "gap" and (
+            self._coverage != "gap" or self._visit != visit["id"]
         ):
-            stamp = update.source
-            cur.execute(
-                """INSERT INTO camera_observations
-                   (id,member_id,camera,epoch,source,observed_at,received_at,
-                    kind,label,producer,validity,sequence,timing)
-                   VALUES (%s,%s,%s,%s,'tracker',%s,%s,'gap','coverage',%s,'gap',%s,%s)""",
-                (
-                    self.store.next_id(),
-                    self.store._member(cur, visit),
-                    self.store.camera,
-                    stamp.epoch,
-                    stamp.observed_at,
-                    stamp.received_at,
-                    Jsonb({"revision": "tracker/v1"}),
-                    stamp.sequence,
-                    Jsonb(timing(stamp)),
-                ),
-            )
-            changed = True
+            changed |= self.store._gap(cur, visit, update.source)
         if keep or changed:
             self.store._emit(cur, visit, change)
 
@@ -309,7 +278,7 @@ class TrackRecorder:
                     member["id"],
                     decision.sub.sequence,
                     segment,
-                    Jsonb(timing(decision.sub)),
+                    Jsonb(decision.sub.timing()),
                 ),
             ).fetchone()
             if row and row["decision_id"]:
@@ -330,7 +299,7 @@ class TrackRecorder:
                     key,
                     model_revision,
                     gallery_revision,
-                    Jsonb(timing(decision.main)),
+                    Jsonb(decision.main.timing()),
                     list(crop) if crop else None,
                     Jsonb(reply.model_dump(mode="json", exclude_none=True)),
                 ),

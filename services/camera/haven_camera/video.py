@@ -219,6 +219,16 @@ class Timestamp:
     uncertainty_ms: int | None
     session: object = field(repr=False)
 
+    def timing(self):
+        return {
+            "epoch": self.epoch,
+            "sequence": self.sequence,
+            "observed_ms": self.observed_ms,
+            "observed_at": self.observed_at.isoformat(),
+            "received_at": self.received_at.isoformat(),
+            "uncertainty_ms": self.uncertainty_ms,
+        }
+
     def timestamp(self) -> "Timestamp":
         """Detach timing from any video or picture payload."""
         return Timestamp(

@@ -175,8 +175,9 @@ class CameraWorker:
                 if stopping.is_set():
                     break
                 await self.microphone.drain(self.store)
-                if loop.time() >= tick:
-                    await asyncio.to_thread(self.store.tick)
+                if not stopping.is_set() and loop.time() >= tick:
+                    preview = self.epoch if self.producer == "rtsp" else None
+                    await asyncio.to_thread(self.store.tick, preview_epoch=preview)
                     tick = loop.time() + TICK_S
             if ended:
                 await asyncio.sleep(TICK_S)

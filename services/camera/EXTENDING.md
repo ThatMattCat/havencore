@@ -124,6 +124,12 @@ missing observation require different fixes. See [scenario v1](README.md#scenari
 
 ## Upgrade or revert
 
+Camera 0.26.0 records [RTSP preview resets](README.md#generated-rtsp-visit)
+using the existing coverage label. Readers must accept gap rows without
+a frame sequence or timing. No SQL migration or settings change is needed.
+Reverting to 0.25.0 preserves the rows but loses the silent-reader check
+on writer ticks.
+
 Camera 0.25.0 adds an [optional Coral image](README.md#coral-image-and-device-free-check).
 Keep its tag separate from the default CPU image. The standalone worker
 now checks the exact CPython patch and standard-clock library digest.
