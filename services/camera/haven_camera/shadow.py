@@ -8,6 +8,7 @@ from pathlib import Path
 from uuid import uuid4
 
 import psycopg
+from psycopg.rows import dict_row
 
 from .coral import CoralPool
 from .cpu import CpuDetector
@@ -19,6 +20,7 @@ from .legacy import MAX_AGE_MS, LegacySource, millis
 from .media_volume import StoragePressure, locked_volume
 from .microphone import Microphone
 from .settings import Inventory, Settings, resolve
+from .settings_io import SettingsError
 from .settings_store import RevisionConflict, SettingsStore
 from .sound_context import SoundGroups
 from .tracking import Tracker
@@ -40,7 +42,7 @@ def connect(dsn, *, readonly=False):
     return db
 
 
-def claim(db, settings, inventory):
+def claim(db, settings, inventory, managed):
     # Held by a dedicated session until every worker and reader has drained.
     if not db.execute("SELECT pg_try_advisory_lock(714265, 1)").fetchone()[0]:
         raise RuntimeError("shadow supervisor already running")
@@ -48,12 +50,24 @@ def claim(db, settings, inventory):
     store.initialize()
     revision = store.status().active
     if not revision:
-        return store.publish(0, "shadow", settings, inventory, {}).active
+        return store.publish(0, "shadow", settings, inventory, {}).active, settings
     # A stale container restart must never undo a stop or a stronger mask.
     active = store.read(revision)
     if active.model_dump(exclude_unset=True) != settings.model_dump(exclude_unset=True):
-        raise RevisionConflict("shadow settings changed")
-    return revision
+        base, digest = db.execute(
+            "SELECT setup_base, media_inventory FROM camera_settings_state"
+        ).fetchone()
+        if (
+            not managed
+            or not base
+            or digest != inventory.media_revision
+            or (
+                store.read(base).model_dump(exclude_unset=True)
+                != settings.model_dump(exclude_unset=True)
+            )
+        ):
+            raise RevisionConflict("shadow settings changed")
+    return revision, active
 
 
 def maintain(evidence, root, reserve, *, startup=False):
@@ -69,18 +83,36 @@ def maintain(evidence, root, reserve, *, startup=False):
 class CameraWorker:
     """One serialized scanner, tracker and SQL writer. Ticks continue in silence."""
 
-    def __init__(self, config, source, pool, store, sound_groups):
+    def __init__(self, config, source, pool, store, sound_groups, inlet):
+        self.config = config
+        self.cycle = asyncio.Lock()
+        self.retired = False
+        self.tasks = []
         self.source, self.store = source, store
+        self.ref = config.binding.ref
         self.producer = config.binding.adapter
         if source is not None:
             self.scanner = Scanner(config, pool)
             self.tracker = Tracker(store.camera)
             self.recorder = TrackRecorder(store)
-        self.ha = HAInbox(config.camera.ha_inputs)
+        self.ha = HAInbox(config.camera.ha_inputs, inlet)
         self.microphone = Microphone(config.camera.audio, sound_groups)
         self.counts = Counter()
         self.status = "waiting" if source is not None else "sensor_only"
         self.last_sample = self.last_scan = None
+
+    def retune(self, replacement):
+        """Between frames, install fresh analysis under the new writer fence."""
+        self.store.db.close()
+        self.config, self.store = replacement.config, replacement.store
+        self.ha.pending.clear()
+        self.ha = replacement.ha
+        self.microphone.pending.clear()
+        if self.source:
+            self.scanner.stop()
+            self.scanner = replacement.scanner
+            self.tracker = replacement.tracker
+            self.recorder = replacement.recorder
 
     @property
     def video_start_ms(self):
@@ -128,13 +160,16 @@ class CameraWorker:
         tick = loop.time() + TICK_S
         ended = self.source is None
         while not stopping.is_set():
-            await self.ha.drain(self.store)
-            if stopping.is_set():
-                break
-            await self.microphone.drain(self.store)
-            if loop.time() >= tick:
-                await asyncio.to_thread(self.store.tick)
-                tick = loop.time() + TICK_S
+            async with self.cycle:
+                if self.retired:
+                    return
+                await self.ha.drain(self.store)
+                if stopping.is_set():
+                    break
+                await self.microphone.drain(self.store)
+                if loop.time() >= tick:
+                    await asyncio.to_thread(self.store.tick)
+                    tick = loop.time() + TICK_S
             if ended:
                 await asyncio.sleep(TICK_S)
                 continue
@@ -148,14 +183,17 @@ class CameraWorker:
                 continue
             self.status = "running"
             try:
-                await self.process(frame)
+                async with self.cycle:
+                    if self.retired:
+                        return
+                    await self.process(frame)
             except asyncio.CancelledError:
                 if not stopping.is_set():
                     raise
                 break
             del frame
         self.ha.pending.clear()
-        if self.source is not None:
+        if self.source is not None and not self.retired:
             for track in self.tracker.stop():
                 await asyncio.to_thread(self.recorder.end, track)
 
@@ -183,7 +221,18 @@ class CameraWorker:
 
 
 class Shadow:
-    def __init__(self, dsn, settings: Settings, inventory: Inventory, root: Path):
+    def __init__(
+        self,
+        dsn,
+        settings: Settings,
+        inventory: Inventory,
+        root: Path,
+        *,
+        managed=False,
+    ):
+        self.managed = managed
+        self.seed = settings
+        self.changes = asyncio.Lock()
         self.dsn, self.settings, self.inventory, self.root = (
             dsn,
             settings,
@@ -249,20 +298,21 @@ class Shadow:
             self.failure = "supervisor_failed"
             self.stopping.set()
 
-    async def _watch(self, leader, evidence):
+    async def _watch(self, leader):
         loop = asyncio.get_running_loop()
         sweep = loop.time() + SWEEP_S
         while not self.stopping.is_set():
             self.sound_groups.expire(millis())
-            state = await asyncio.to_thread(SettingsStore(leader).status)
-            if state.active != self.revision:
-                raise RevisionConflict("shadow revision changed")
-            if loop.time() >= sweep:
-                self.storage = await asyncio.to_thread(
-                    maintain, evidence, self.root, self.inventory.reserve_bytes
-                )
-                self.sweeps += 1
-                sweep = loop.time() + SWEEP_S
+            async with self.changes:
+                state = await asyncio.to_thread(SettingsStore(leader).status)
+                if state.active != self.revision:
+                    raise RevisionConflict("shadow revision changed")
+                if loop.time() >= sweep:
+                    self.storage = await asyncio.to_thread(
+                        maintain, self.evidence, self.root, self.inventory.reserve_bytes
+                    )
+                    self.sweeps += 1
+                    sweep = loop.time() + SWEEP_S
             await asyncio.sleep(TICK_S)
 
     async def _stop_microphones(self):
@@ -288,29 +338,184 @@ class Shadow:
                 self.broker = "offline"
             await asyncio.sleep(0.2)
 
+    def inlet(self, binding):
+        return binding.ha_inputs or next(
+            (c.ha_inputs for c in self.seed.cameras if c.id == binding.camera), []
+        )
+
+    def streams(self, settings, key):
+        # Validate only this camera's files. A missing peer cannot prevent pause.
+        one = settings.model_copy(
+            update={
+                "cameras": [c for c in settings.cameras if c.id == key],
+                "routes": [],
+                "rules": [],
+            }
+        )
+        ref = one.cameras[0].source.ref
+        return fixture_streams(
+            one,
+            self.inventory,
+            {
+                (ref, role): self.fixtures / f"{ref}.{role}.mkv"
+                for role in ("sub", "main")
+            },
+        )
+
+    async def _ensure_pool(self, backend):
+        if self.pool is not None:
+            if self.pool.manifest.adapter_id != backend:
+                raise SettingsError("detector must match the shared pool")
+            return
+        cpu = await asyncio.to_thread(
+            CpuDetector, self.models / "ssd_mobilenet_v1_12.onnx"
+        )
+        self.pool = await self.stack.enter_async_context(
+            CoralPool(
+                [s.camera for s in self.inventory.sources if s.video],
+                Path("/opt/coral/bin/python") if backend == "coral_usb" else None,
+                self.models / "ssd_mobilenet_v1_coco_quant_postprocess_edgetpu.tflite",
+                cpu,
+            )
+        )
+
+    def keep_readers(self, config):
+        worker = self.cameras.get(config.camera.id)
+        return bool(
+            worker
+            and config.camera.enabled
+            and worker.config.camera.source == config.camera.source
+            and worker.config.mask_revision == config.mask_revision
+            and worker.config.capture.detect_fps == config.capture.detect_fps
+            and (
+                worker.config.capture == config.capture
+                or not (worker.config.capture.pre_roll_s or config.capture.pre_roll_s)
+            )
+            and worker.config.camera.audio == config.camera.audio
+        )
+
+    def _worker(self, config, streams, writer):
+        if streams is None:
+            source = self.cameras[writer.camera].source
+        elif not config.binding.video:
+            source = None
+        elif config.binding.adapter == "legacy":
+            source = LegacySource(writer.camera, config.capture.detect_fps)
+        else:
+            source = Supervisor(streams)
+        return CameraWorker(
+            config,
+            source,
+            self.pool,
+            writer,
+            self.sound_groups,
+            self.inlet(config.binding),
+        )
+
+    async def _start(self, worker):
+        if isinstance(worker.source, Supervisor):
+            await worker.source.__aenter__()
+        elif isinstance(worker.source, LegacySource):
+            self.sources[worker.ref] = worker.source
+        self.cameras[worker.store.camera] = worker
+        operations = [worker.run(self.stopping)]
+        if worker.microphone.audio.enabled and not self.stopping.is_set():
+            origin = worker.video_start_ms or millis()
+            operations.append(
+                worker.microphone.run(self.models, self.fixtures, worker, origin)
+            )
+        worker.tasks = [asyncio.create_task(self._guard(op)) for op in operations]
+
+    def _publish_camera(self, db, draft, config, streams, name, restore):
+        """Fence old work and construct the replacement before the pointer commits."""
+        key = config.camera.id
+        store = SettingsStore(db)
+        with db.transaction(), db.cursor(row_factory=dict_row) as cur:
+            state = store._claim(self.revision)
+            (base,) = db.execute(
+                "SELECT setup_base FROM camera_settings_state"
+            ).fetchone()
+            state = store._activate(state, name, draft, self.inventory, {}, restore)
+            db.execute(
+                "UPDATE camera_settings_state SET setup_base=%s",
+                (base or self.revision,),
+            )
+            if config.camera.enabled:
+                writer = VisitStore(db, key, state.active, inventory=self.inventory)
+                writer.recover_locked(cur, self.session_id)
+                return self._worker(config, streams, writer)
+            if previous := self.cameras.get(key):
+                if visit := previous.store._live(cur):
+                    previous.store._close(cur, visit, "restart")
+                cur.execute("DELETE FROM camera_visit_streams WHERE camera=%s", (key,))
+            return None
+
+    async def apply(self, draft, key, name, restore=None):
+        """Called under changes. Quiesce writers at frame boundaries, leaving peer readers up."""
+        configs = resolve(draft, self.inventory)
+        config = configs[key]
+        streams = []
+        if self.keep_readers(config):
+            streams = None
+        elif config.camera.enabled and config.binding.video:
+            streams = self.streams(draft, key)
+            await self._ensure_pool(config.camera.detector.preferred)
+        db = await asyncio.to_thread(connect, self.dsn)
+        try:
+            async with AsyncExitStack() as locks:
+                for worker in self.cameras.values():
+                    await locks.enter_async_context(worker.cycle)
+                if self.stopping.is_set():
+                    raise RevisionConflict("stopping")
+                replacement = await asyncio.to_thread(
+                    self._publish_camera, db, draft, config, streams, name, restore
+                )
+                self.revision += 1
+                self.settings = draft
+                self.evidence.reload(self.revision, configs)
+                for other, peer in self.cameras.items():
+                    if other != key:
+                        peer.store.revision = self.revision
+                if streams is None:
+                    self.cameras[key].retune(replacement)
+                    db = None
+                    return
+                previous = self.cameras.pop(key, None)
+                if previous:
+                    previous.retired = True
+                    previous.microphone.stop()
+                    previous.ha.pending.clear()
+                    self.sources.pop(config.binding.ref, None)
+                    if previous.source:
+                        previous.scanner.stop()
+                        await previous.source.stop()
+                    mic = config.binding.microphone
+                    self.sound_groups.recent = [
+                        g for g in self.sound_groups.recent if mic not in g.microphones
+                    ]
+            if previous:
+                await asyncio.gather(*previous.tasks)
+                previous.store.db.close()
+            if replacement:
+                await self._start(replacement)
+                db = None  # the new writer owns this connection
+        finally:
+            if db is not None:
+                db.close()
+
     @asynccontextmanager
     async def supervise(self, models: Path, fixtures: Path, client):
-        configs = {
-            k: v
-            for k, v in resolve(self.settings, self.inventory).items()
-            if v.camera.enabled
-        }
-        video = {k: c for k, c in configs.items() if c.binding.video}
-        backends = {c.camera.detector.preferred for c in video.values()}
         if (
             self.settings.mode != "shadow"
-            or not configs
-            or len(backends) > 1
             or self.tasks
+            or (not self.managed and not any(c.enabled for c in self.settings.cameras))
         ):
-            raise ValueError("expected enabled shadow cameras sharing one pool")
-        paths = {
-            (c.binding.ref, role): fixtures / f"{c.binding.ref}.{role}.mkv"
-            for c in configs.values()
-            for role in ("sub", "main")
-        }
-        streams = fixture_streams(self.settings, self.inventory, paths)
+            raise ValueError("expected unused shadow supervisor")
+        self.models, self.fixtures = models, fixtures
+        self.pool = None
+        self.session_id = uuid4()
         async with AsyncExitStack() as stack:
+            self.stack = stack
 
             async def database():
                 db = await asyncio.to_thread(connect, self.dsn)
@@ -318,10 +523,20 @@ class Shadow:
                 return db
 
             leader = await database()
-            self.revision = await asyncio.to_thread(
-                claim, leader, self.settings, self.inventory
+            self.revision, self.settings = await asyncio.to_thread(
+                claim, leader, self.settings, self.inventory, self.managed
             )
-            evidence = await asyncio.to_thread(
+            configs = {
+                k: c
+                for k, c in resolve(self.settings, self.inventory).items()
+                if c.camera.enabled
+            }
+            backends = {
+                c.camera.detector.preferred for c in configs.values() if c.binding.video
+            }
+            if len(backends) > 1 or (not configs and not self.managed):
+                raise ValueError("expected enabled shadow cameras sharing one pool")
+            self.evidence = await asyncio.to_thread(
                 EvidenceStore,
                 await database(),
                 self.root,
@@ -330,29 +545,15 @@ class Shadow:
             )
             self.storage = await asyncio.to_thread(
                 maintain,
-                evidence,
+                self.evidence,
                 self.root,
                 self.inventory.reserve_bytes,
                 startup=True,
             )
             feed = VisitFeed(await database())
-            self.pool = None
-            if video:
-                cpu = await asyncio.to_thread(
-                    CpuDetector, models / "ssd_mobilenet_v1_12.onnx"
-                )
-                self.pool = await stack.enter_async_context(
-                    CoralPool(
-                        video,
-                        Path("/opt/coral/bin/python")
-                        if "coral_usb" in backends
-                        else None,
-                        models
-                        / "ssd_mobilenet_v1_coco_quant_postprocess_edgetpu.tflite",
-                        cpu,
-                    )
-                )
-            session_id = uuid4()
+            if backends:
+                await self._ensure_pool(next(iter(backends)))
+            workers = []
             for key, config in configs.items():
                 writer = await asyncio.to_thread(
                     VisitStore,
@@ -361,44 +562,31 @@ class Shadow:
                     self.revision,
                     inventory=self.inventory,
                 )
-                await asyncio.to_thread(writer.recover, session_id=session_id)
-                if not config.binding.video:
-                    source = None
-                elif config.binding.adapter == "legacy":
-                    source = LegacySource(key, config.capture.detect_fps)
-                    self.sources[config.binding.ref] = source
-                else:
-                    source = Supervisor([s for s in streams if s.camera == key])
-                self.cameras[key] = CameraWorker(
-                    config, source, self.pool, writer, self.sound_groups
+                await asyncio.to_thread(writer.recover, session_id=self.session_id)
+                workers.append(
+                    self._worker(config, self.streams(self.settings, key), writer)
                 )
-
-            for camera in self.cameras.values():
-                if isinstance(camera.source, Supervisor):
-                    await stack.enter_async_context(camera.source)
-
             operations = [
-                self._watch(leader, evidence),
+                self._watch(leader),
                 self._publish(feed, client),
                 self._stop_microphones(),
             ]
-            for camera in self.cameras.values():
-                if camera.microphone.audio.enabled:
-                    origin = camera.video_start_ms or millis()
-                    operations.append(
-                        camera.microphone.run(models, fixtures, camera, origin)
-                    )
-            operations.extend(c.run(self.stopping) for c in self.cameras.values())
             self.tasks = [asyncio.create_task(self._guard(op)) for op in operations]
             try:
+                for camera in workers:
+                    await self._start(camera)
+                workers.clear()
                 yield self
             finally:
                 self.stopping.set()
-                producers = [self.cameras[k] for k in video]
-                for camera in producers:
-                    camera.scanner.stop()
-                await asyncio.gather(
-                    *(c.source.stop() for c in producers),
-                    return_exceptions=True,
-                )
+                async with self.changes:
+                    producers = [c for c in self.cameras.values() if c.source]
+                    for camera in producers:
+                        camera.scanner.stop()
+                    await asyncio.gather(
+                        *(c.source.stop() for c in producers), return_exceptions=True
+                    )
+                    for camera in self.cameras.values():
+                        await asyncio.gather(*camera.tasks, return_exceptions=True)
+                        camera.store.db.close()
                 await asyncio.gather(*self.tasks, return_exceptions=True)

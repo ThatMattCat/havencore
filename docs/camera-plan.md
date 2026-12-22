@@ -28,6 +28,8 @@ The dashboard [Activity timeline](api-reference.md#dashboard-activity)
 supports search, evidence playback and optional grouping edits. The
 [personal phone view](../../havencore-companion-app/docs/mobile-design.md#camera-visits)
 uses separate per-camera grants for history, silent clips and sound labels.
+The [setup editor](../services/camera/README.md#dashboard-camera-setup)
+can configure and pause individual shadow cameras using preapproved inputs.
 Live trials remain separate.
 The plan is to
 run the local service on the same server as the rest of the stack, with

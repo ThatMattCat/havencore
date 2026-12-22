@@ -40,9 +40,11 @@ class Report(Model):
 class HAInbox:
     """One event-loop owner. Heartbeats never create observations or renew a visit."""
 
-    def __init__(self, bindings: list[HAInput]):
+    def __init__(self, bindings: list[HAInput], allowed=None):
+        self.inlet = {b.id: b.label for b in (allowed or bindings)}
         self.labels = {b.id: b.label for b in bindings}
         self.status = {}
+        self.started = utcnow()
         self.last_report = None
         self.pending = deque()
         self.dropped = 0
@@ -52,17 +54,20 @@ class HAInbox:
         status = {i.id: i.status for i in report.inputs}
         if (
             len(status) != len(report.inputs)
-            or {i.id: i.label for i in report.inputs} != self.labels
+            or {i.id: i.label for i in report.inputs} != self.inlet
             or report.sent_at > now
             or now - report.sent_at > MAX_AGE
             or (self.last_report and report.sent_at <= self.last_report)
         ):
             raise ValueError("stale or mismatched report")
         edge = report.event
+        if edge and edge.source in self.inlet and edge.source not in self.labels:
+            edge = None
         if edge:
             if (
                 status.get(edge.source) != "available"
                 or not valid_edge(self.labels[edge.source], edge.state)
+                or edge.observed_at < self.started
                 or edge.observed_at > report.sent_at
                 or now - edge.observed_at > MAX_AGE
             ):
@@ -72,7 +77,8 @@ class HAInbox:
                 self.dropped += 1
                 return False
             self.pending.append((epoch, edge, now))
-        self.last_report, self.status = report.sent_at, status
+        self.last_report = report.sent_at
+        self.status = {key: status[key] for key in self.labels}
         return True
 
     async def drain(self, store: VisitStore):

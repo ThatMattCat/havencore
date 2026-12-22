@@ -51,10 +51,10 @@ def _read_token(path):
     return data.strip()
 
 
-async def _request(path, params, *, media_type="application/json", edit=None):
+async def _request(path, params, *, media_type="application/json", edit=None, credential=None):
     """Only fixed private destinations, service credentials and bounded responses."""
     try:
-        token = await asyncio.to_thread(_read_token, _EDIT if edit else _TOKEN)
+        token = await asyncio.to_thread(_read_token, credential or (_EDIT if edit else _TOKEN))
         maximum = (4 if media_type == "application/json" else 64) << 20
         async with (
             aiohttp.ClientSession(
@@ -69,6 +69,11 @@ async def _request(path, params, *, media_type="application/json", edit=None):
                 allow_redirects=False,
             ) as reply,
         ):
+            if credential and reply.status == 422 and 0 < (reply.content_length or 0) <= 512:
+                # Only the setup validator emits field-level, non-echoing errors.
+                issue = (await reply.json()).get("detail")
+                if isinstance(issue, str) and re.fullmatch(r"[a-zA-Z0-9 .,_()-]{1,160}", issue):
+                    raise HTTPException(422, issue, headers=_HEADERS)
             if edit and reply.status in (409, 422):
                 deny(reply.status)
             if reply.status == 400:
@@ -120,10 +125,10 @@ class Reader:
             deny(403)
 
 
-async def _dashboard(request: Request):
+def require_dashboard(request: Request, marker: str):
     headers = request.headers
     if (
-        headers.getlist("x-havencore-dashboard") != ["camera-visits"]
+        headers.getlist("x-havencore-dashboard") != [marker]
         or "authorization" in headers
         or headers.getlist("sec-fetch-site") not in ([], ["same-origin"])
         or len(headers.getlist("origin")) > 1
@@ -133,6 +138,10 @@ async def _dashboard(request: Request):
         )
     ):
         deny(403)
+
+
+async def _dashboard(request: Request):
+    require_dashboard(request, "camera-visits")
     catalog = await _read(wire.Catalog, "/cameras")
 
     async def trusted():

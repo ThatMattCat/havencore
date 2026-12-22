@@ -667,6 +667,45 @@ Recognition accuracy and live track ingestion require separate trials.
   and changing cleanup scope. Hardware accessibility, field accuracy
   and review burden per 100 visits remain unmeasured.
 
+### Dashboard camera setup
+
+CAM-08e, 2026-12-22. Synthetic inputs only. Camera 0.19.0 built as an
+offline wheel. All 233 camera tests passed with disposable PostgreSQL,
+a private Mosquitto socket, loopback streams and pinned CPU models.
+
+- [Setup tests](../../../services/camera/tests/test_setup.py) checked
+  separate credentials, masked file probes with reversed roles, a
+  missing file and model, invalid input choices, host budgets, inheritance,
+  tampered previews, two competing saves and a failed worker swap. A
+  score change retained the same reader with one open. A restore left
+  the other profiles intact and could not resume a paused source.
+- Stopping one camera invalidated its burst and pending notice. The
+  peer retained its reader and eligible notice. Stopping the final
+  camera survived a restart. The original seed could resume one camera
+  through a reviewed edit. A changed seed was refused. A generated
+  stereo signal exercised opt-in analysis, stop and queue clearing.
+- All 870 isolated agent tests passed excluding the live memory review
+  integration test. Two compatibility warnings came from unavailable
+  Qdrant. [Synthetic HA and private endpoints](../../../services/agent/tests/test_camera_setup.py)
+  exercised renamed, disabled, unrelated and mismatched registry entries,
+  same-origin checks, bounded bodies and credential separation.
+- The dashboard built and all 34 Chromium tests passed. Setup covered
+  keyboard selection, edits, revision comparison, stale and lost replies,
+  background clearing and layouts from 320 to 1366 pixels. The standalone
+  offline simulation passed at 320 and 1120 pixels. The companion
+  inventory checked 152 method and path references. Android changes
+  were documentation only.
+- The [isolated rehearsal](../../../services/camera/test-shadow.sh) ran
+  current source over cached image dependencies with a synthetic HA
+  server, generated video and audio. The agent exercised visit reads,
+  grouping, setup preview, publication, stale replay rejection and pause.
+  Rendered Compose with and without the HA and mirror overlays. Only
+  the agent gained the private connection and read-only setup credential.
+
+No deployment, live cameras, microphone capture, real notifications or
+device changes. Screen reader checks, optical alignment, upstream lag
+and real resource limits remain separate trials.
+
 ### Required scenarios
 
 | Replay | Evidence to assert |

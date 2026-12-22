@@ -47,6 +47,7 @@ def _check_restore(current: Settings, target: Settings) -> None:
         if (
             not now
             or now.source != camera.source
+            or now.reverse_streams != camera.reverse_streams
             or (camera.enabled and not now.enabled)
             or any(item not in now.ha_inputs for item in camera.ha_inputs)
             or (camera.spatial and not now.spatial)
@@ -174,7 +175,7 @@ class SettingsStore:
             (revision, name, Jsonb(document), restored_from),
         )
         self.db.execute(
-            """UPDATE camera_settings_state SET active = %s, media_inventory = %s
+            """UPDATE camera_settings_state SET active = %s, media_inventory = %s, setup_base = NULL
                WHERE singleton""",
             (revision, inventory.media_revision),
         )

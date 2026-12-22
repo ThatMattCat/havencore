@@ -6,13 +6,14 @@ from uuid import uuid4
 
 import httpx
 from fastapi import FastAPI
-from selene_agent.api import camera_visits, pairing
+from selene_agent.api import camera_setup, camera_visits, pairing
 from selene_agent.utils.device_registry import Device
 
 
 async def main():
     camera_visits._ROOT = "http://127.0.0.1:6070/v1"
     app = FastAPI()
+    app.include_router(camera_setup.router)
     app.include_router(camera_visits.dashboard)
     app.include_router(pairing.router)
     phone = Device(
@@ -101,7 +102,34 @@ async def main():
             restored["observations"] == detail["observations"]
             and len(restored["moves"]) == 2
         )
-    print("Dashboard and paired visit projections verified.")
+
+        client.headers = {
+            "X-HavenCore-Dashboard": "camera-setup",
+            "Origin": "https://agent",
+        }
+        setup = "/camera-setup"
+        catalog = (await client.get(setup)).json()
+        (camera,) = catalog["cameras"]
+        assert camera["id"] == "demo_entry"
+        draft = camera["draft"]
+        draft.update(min_score=0.75, listen=False)
+        request = dict(
+            query,
+            action="preview",
+            expected=catalog["revision"],
+            schema_version=1,
+            name="trial",
+            draft=draft,
+        )
+        preview = (await client.post(setup, json=request)).json()
+        assert preview["after"]["min_score"] == 0.75
+        request.update(action="publish", review=preview["review"])
+        assert (await client.post(setup, json=request)).json()["revision"] == 2
+        assert (await client.post(setup, json=request)).status_code == 409
+        pause = dict(query, action="pause", expected=2, schema_version=1)
+        assert (await client.post(setup, json=pause)).json()["revision"] == 3
+        assert (await client.get(setup)).json()["cameras"][0]["health"] is None
+    print("Dashboard setup, pause and paired visit projections verified.")
 
 
 asyncio.run(main())

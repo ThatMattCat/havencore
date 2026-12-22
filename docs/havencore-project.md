@@ -73,12 +73,12 @@ is checked out alongside this repository.
 ### Dashboard coverage
 
 The [Android inventory](../../havencore-companion-app/docs/mobile-coverage.md)
-covers 20 dashboard pages and 121 action groups as of 2026-12-22.
-The phone comparison includes 79 native, 15 partial and 20 open groups.
-Seven dashboard-only groups cover Permissions and visit grouping. Phones
-filter visits by camera. Other search filters remain on the dashboard.
+covers 20 dashboard pages and 123 action groups as of 2026-12-22.
+The phone comparison includes 79 native, 15 partial and 21 open groups.
+Eight dashboard-only groups cover Permissions, visit grouping and
+HA discovery. Phones filter visits by camera. Other search filters remain on the dashboard.
 The original milestone counts below are historical.
-The coverage script checked 150 method and path references against the agent.
+The coverage script checked 152 method and path references against the agent.
 Device trials remain separate.
 
 **[Web UI deployed](#deployment-and-hardware-evidence), 2026-12-21 UTC.**
@@ -1254,9 +1254,16 @@ household media, real notifications and deployment remain separate.
     passed 230 face, 868 agent, 32 browser and 399 Android tests, both
     builds, lint and 150 route references. No deployment, installation,
     hardware changes or real notifications.
-- [ ] **CAM-08e — Build camera setup and profile management.**
+- [x] **CAM-08e — Build camera setup and profile management.**
   Server. Add discovery, stream mapping, presets, inheritance, sound choices,
   quotas, preview, revision comparison, restore and per-camera pause.
+  - Server and companion docs b020c7a, 2026-12-22. [Dashboard setup](api-reference.md#dashboard-camera-setup)
+    manages preapproved shadow inputs, profiles and camera-local pause.
+    [Synthetic checks](services/camera/verification.md#dashboard-camera-setup)
+    passed 233 camera, 870 agent and 34 browser tests, both server builds,
+    an isolated rehearsal and 152 route references. No deployment, device
+    changes or real notifications. CAM-08f can reuse the preview and
+    publication path. Configuration grants remain separate for CAM-08g.
 - [ ] **CAM-08f — Edit zones, exclusions and lines accessibly.**
   Server. Combine drawing with named vertex lists, keyboard controls and
   replay. Verify mask changes invalidate old derivatives and queued work.
@@ -1351,7 +1358,7 @@ remains open for the configurable kiosk builds.
 
 | Project | Owner | Next decision |
 |---|---|---|
-| [Dashboard follow-ups](../../havencore-companion-app/docs/mobile-coverage.md#remaining-work) | Both | Track the 35 partial or open groups separately from HC-18–25. Android owns chat rendering, clear and paging. Both need extended paired visit filters. Server grants are needed for saved history, voice administration, Music Assistant, memory jobs, advanced routines, camera zones, profile changes, cleanup, provider switching and redacted logs. |
+| [Dashboard follow-ups](../../havencore-companion-app/docs/mobile-coverage.md#remaining-work) | Both | Track the 36 partial or open groups separately from HC-18–25. CAM-08g covers scoped camera configuration. Android owns chat rendering, clear and paging. Both need extended paired visit filters. Server grants are needed for saved history, voice administration, Music Assistant, memory jobs, advanced routines, camera zones, profile changes, cleanup, provider switching and redacted logs. |
 | Shared tasks and shopping | Both | Check available HA to-do lists. Choose stable item IDs and completion semantics before exposing tools and UI. See [server backlog](todo.md#agent-tool-surface--additions). |
 | Calendar | Both | Choose one source of truth for edits. Existing HA read/create and deferred CalDAV work are in [todo.md](todo.md). |
 | Phone capabilities | Both | Add a typed result path for cancellation, denial, launch and completion. Decide which capabilities each paired device offers. |

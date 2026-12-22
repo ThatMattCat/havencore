@@ -70,6 +70,15 @@ _NOTICE = """SELECT o.event_id, o.visit_id, o.revision, o.change, v.camera, o.ob
              FROM camera_visit_outbox o JOIN camera_visits v ON v.id=o.visit_id"""
 
 
+# A dashboard edit only replaces the selected writer. Keep a peer's
+# pending notices valid while the same run remains active. A CLI publication
+# clears setup_base and an edited camera always loses its old run.
+_CURRENT = """EXISTS (SELECT 1 FROM camera_settings_state s WHERE
+    v.config_revision=s.active OR (v.config_revision>=s.setup_base AND EXISTS (
+        SELECT 1 FROM camera_visit_streams w WHERE w.camera=v.camera AND w.run_id=v.run_id
+    )))"""
+
+
 class VisitFeed:
     """One connection per worker or request. No listener or automatic dispatch."""
 
@@ -236,7 +245,8 @@ class VisitFeed:
                 _NOTICE
                 + """ WHERE o.visit_id=%s AND o.revision=v.revision
                       AND o.status IN ('pending','sent') AND o.expires_at>%s
-                      AND v.config_revision=(SELECT active FROM camera_settings_state)""",
+                      AND """
+                + _CURRENT,
                 (visit_id, self.clock()),
             ).fetchone()
             if current:
@@ -309,8 +319,9 @@ class VisitFeed:
             row = cur.execute(
                 _NOTICE
                 + """ WHERE o.status='pending' AND o.revision=v.revision
-                              AND v.config_revision=(SELECT active FROM camera_settings_state)
-                              AND (o.retry_at IS NULL OR o.retry_at<=%s)
+                              AND """
+                + _CURRENT
+                + """ AND (o.retry_at IS NULL OR o.retry_at<=%s)
                               ORDER BY o.position LIMIT 1 FOR UPDATE OF o SKIP LOCKED""",
                 (now,),
             ).fetchone()

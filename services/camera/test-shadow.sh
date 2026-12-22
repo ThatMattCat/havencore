@@ -2,7 +2,7 @@
 # Exercise the built image without joining Compose or using any household input.
 set -euo pipefail
 cd "$(dirname "$0")"
-image=${1:-havencore-camera:0.18.0}
+image=${1:-havencore-camera:0.19.0}
 model=${HAVEN_CAMERA_TEST_MODEL:?set the absolute path to the pinned ONNX model}
 test -f "$model"
 work=$(mktemp -d)
@@ -14,7 +14,7 @@ cleanup_shadow_test() {
     if [[ -n $pg ]]; then docker stop "$pg" >/dev/null; fi
     if [[ -n ${mqtt_socket:-} ]]; then docker volume rm "$mqtt_socket" >/dev/null; fi
     if [[ -n ${db_socket:-} ]]; then docker volume rm "$db_socket" >/dev/null; fi
-    rm -f "$work/config/"{settings.yaml,inventory.yaml,read,mirror,ha,edit}
+    rm -f "$work/config/"{settings.yaml,inventory.yaml,read,mirror,ha,edit,setup}
     rm -f "$work/entry_mic.audio.mkv"
     rmdir "$work/config" "$work"
 }
@@ -24,7 +24,7 @@ draft=shadow
 tokens=(read mirror)
 if [[ -n ${HAVEN_CAMERA_TEST_AGENT_IMAGE:-} ]]; then
     draft=shadow-ha
-    tokens+=(ha edit)
+    tokens+=(ha edit setup)
 fi
 cp "fixtures/$draft.yaml" "$work/config/settings.yaml"
 cp fixtures/shadow-inventory.yaml "$work/config/inventory.yaml"
@@ -93,6 +93,7 @@ if [[ -n ${HAVEN_CAMERA_TEST_AGENT_IMAGE:-} ]]; then
     docker run --pull never --rm -i --network "container:$camera" \
         -v "$PWD/../agent/selene_agent:/app/selene_agent:ro" \
         -v "$work/config/read:/run/camera-visits/read:ro" \
+        -v "$work/config/setup:/run/camera-setup/setup:ro" \
         -v "$work/config/edit:/run/camera-visits/edit:ro" \
         -w /app "$HAVEN_CAMERA_TEST_AGENT_IMAGE" python -B - < tests/visits_smoke.py
 fi

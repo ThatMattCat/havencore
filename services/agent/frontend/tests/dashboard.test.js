@@ -2,6 +2,7 @@ import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { chromium } from 'playwright';
 import { fixtures } from './fixtures.js';
+import { simulation } from './setup.js';
 import { entry, other, peer, summary } from './visits.js';
 
 let browser;
@@ -925,4 +926,94 @@ test('a changed group closes the preview and never repeats a write', async t => 
 	await button(page,'Refresh').click();
 	await button(page,'Related appearances').waitFor();
 	assert.equal(writes,1);
+});
+
+async function setupPage(t, width=1366) {
+	const {page}=await dashboard(t,width);
+	const reply=simulation();
+	const state={writes:[],fail:null};
+	await page.route(origin+'/api/camera-setup',route=>{
+		const request=route.request();
+		assert.equal(request.headers()['x-havencore-dashboard'],'camera-setup');
+		assert.ok(!request.headers().authorization);
+		const body=request.postDataJSON();
+		if (body) state.writes.push(body);
+		if (state.fail && body?.action==='publish') return state.fail==='lost' ? route.abort() :
+			route.fulfill({status:state.fail,json:{detail:'stale'}});
+		return route.fulfill({json:reply(body)});
+	});
+	await page.goto(origin+'/cameras');
+	await page.getByRole('button',{name:'Setup & profiles'}).press('Enter');
+	await page.getByText('Camera setup',{exact:true}).waitFor();
+	return {page,state};
+}
+
+test('setup previews inheritance, stream roles, sound and quotas before a named revision',async t=>{
+	const {page,state}=await setupPage(t,320);
+	await page.locator('summary').filter({hasText:'Home Assistant discovery'}).press('Enter');
+	await page.getByText(/camera.sample_main/).waitFor();
+	await page.getByRole('button',{name:'Test sub file'}).press('Enter');
+	await page.getByText(/640 × 360/).waitFor();
+	await page.getByLabel(/^small ·/).selectOption('main');
+	await page.getByLabel(/^Starting profile/).selectOption('driveway');
+	await page.getByLabel(/^Samples per second/).clear();
+	await page.getByLabel(/^Minimum object score/).fill('0.74');
+	await page.getByLabel(/^Camera allowance/).fill('512');
+	await page.getByLabel('Enable microphone analysis').check();
+	await page.getByLabel('knock',{exact:true}).check();
+	await page.getByLabel(/^Save as reusable/).fill('night');
+	await page.getByRole('button',{name:'Preview changes'}).press('Enter');
+	await page.getByText('Sample activity').waitFor();
+	const body=state.writes.at(-1);
+	assert.equal(body.action,'preview');
+	assert.equal(body.draft.profile,'driveway');
+	assert.deepEqual(body.draft.capture,{});
+	assert.deepEqual(body.draft.sounds,['knock']);
+	assert.equal(body.draft.max_bytes,536870912);
+	assert.equal(body.draft.ha_inputs.find(i=>i.label==='main').id,'small');
+	assert.equal(body.draft.min_score,.74);
+	assert.equal(await page.locator('.review h3').first().evaluate(el=>document.activeElement===el),true);
+	for (const width of [320,390,768,1366]) {
+		await page.setViewportSize({width,height:844});
+		const overflow=await page.locator('main').evaluate(async el=>{
+			await new Promise(requestAnimationFrame);
+			return el.scrollWidth-el.clientWidth;
+		});
+		assert.ok(overflow<2,'setup overflow '+overflow+' at '+width);
+	}
+	await page.getByLabel(/^New revision name/).fill('after_dark');
+	assert.equal(await page.getByText('Confirm and save').count(),0);
+	await page.getByRole('button',{name:'Preview changes'}).click();
+	await page.getByText('Confirm and save').click();
+	await page.getByText(/Saved entry at revision 3/).waitFor();
+	assert.equal(state.writes.at(-1).review,'f'.repeat(64));
+	await page.getByLabel(/^Operation/).selectOption('restore');
+	await page.getByText('Compare revision',{exact:true}).click();
+	await page.getByText('Confirm restore').click();
+	await page.getByText(/Saved entry at revision 4/).waitFor();
+	assert.equal(state.writes.at(-1).restore,2);
+	await page.getByText('Pause this camera').click();
+	await page.getByText(/Paused entry at revision 5/).waitFor();
+	assert.deepEqual(state.writes.at(-1),{schema_version:1,expected:4,camera:'entry',action:'pause'});
+	await page.getByText('Preview changes',{exact:true}).click();
+	await page.getByText('Confirm and start').click();
+	await page.getByText(/Saved entry at revision 6/).waitFor();
+});
+
+test('setup clears background state, reconciles conflict and never repeats an uncertain publish',async t=>{
+	const {page,state}=await setupPage(t);
+	for (const failure of [409,'lost']) {
+		state.fail=failure;
+		await page.getByText('Preview changes',{exact:true}).click();
+		await page.getByText('Confirm and save').click();
+		await page.getByText(failure===409?/Settings changed/:/Could not verify/).waitFor();
+		assert.equal(await page.getByText('Confirm and save').count(),0);
+		await page.getByRole('button',{name:'Refresh',exact:true}).click();
+	}
+	await page.getByText('Preview changes',{exact:true}).click();
+	await page.getByText('Confirm and save').waitFor();
+	await page.evaluate(()=>window.dispatchEvent(new Event('pagehide')));
+	await page.getByText(/Setup cleared/).waitFor();
+	assert.equal(await page.getByText('Confirm and save').count(),0);
+	assert.equal(state.writes.filter(body=>body.action==='publish').length,2);
 });

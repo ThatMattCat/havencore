@@ -873,6 +873,54 @@ and 422 for invalid input, duplicate tracks or incompatible groups.
 After an edit, conflict or lost reply, discard any open media and reload
 history. Never resubmit a write automatically.
 
+### Dashboard camera setup
+
+CAM-08e adds `GET /api/camera-setup` and `POST /api/camera-setup`. Keep
+these on the trusted dashboard network. Send `X-HavenCore-Dashboard: camera-setup`
+without Authorization. Only same-origin browser requests are accepted.
+POST requires a matching Origin. Replies use private no-store caching.
+The agent calls `GET` or `POST /v1/setup` with the [dedicated setup
+credential](../services/camera/README.md#dashboard-camera-setup).
+Only the supervisor mounts those private handlers. Neither phone nor
+display grants authorize setup. This leaves [camera locations](#cameras-zone-mapping)
+and the existing face service independent.
+
+GET returns `schema_version: 1`, active `revision`, the latest 50 revision
+numbers and names in `history`, `profiles`, host `limits`, `backend`, `storage`
+and `cameras`. Each camera has an ID, adapter, logical input choices,
+capabilities, mask count, editable `draft`, active `effective` values with
+origins and worker `health`. An unused binding has no effective settings.
+A paused camera has no worker. The agent adds `devices`, up to 64 HA
+device groups of up to 128 camera, sensor, event and setting entities
+with availability and any logical mappings. Null indicates unavailable
+discovery. The response omits endpoints, registry IDs, arbitrary state
+attributes, credentials, raw samples and microphone references.
+
+POST takes at most 32 KiB of JSON. Send `schema_version: 1`, the current
+`expected` revision, exact service `camera` and an `action`.
+
+| Action | Additional fields and result |
+|---|---|
+| `test` | Send `role` (`sub` or `main`) and the draft to honor its role swap. Test one operator-provided Matroska file, even if paused. Returns role, width and height only. |
+| `preview` | Send a lowercase revision `name` and either `draft` or an earlier `restore` revision. Returns `before`, `after`, `previous_examples`, `examples`, aggregate `fps` and `ring_mib`, retention `usage`, `keep_readers` and a `review` proof. A blocked restore returns a reason and no proof. No inputs start. |
+| `publish` | Repeat the reviewed request with the new action and returned `review`. The proof binds the supervisor, camera, revision, name, restore target and validated result. Recheck capabilities, then advance the active pointer. A draft starts or resumes the selected camera. A restore preserves the saved enabled state subject to current restrictions. |
+| `pause` | No draft or proof. Immediately publish a disabled camera, stop its shadow inputs and clear temporary buffers. Both writes return the new `revision`. |
+
+Start from the returned draft. Choose a `profile`, optional new reusable
+`save_profile`, explicit `capture` overrides and nullable `min_score`.
+Omit individual overrides or set the score to null to inherit.
+Use `ha_inputs` with approved logical IDs and labels, `reverse_streams`
+for paired local files, `listen` and selected `sounds` for local analysis,
+`max_bytes` for the camera allowance and `retention` seconds for each
+of `known`, `unidentified`, `thumbnail` and `clip`. See the
+[settings schema](../services/camera/haven_camera/settings.py) for bounds.
+New profile and revision names use 1–48 lowercase letters, digits or
+underscores, starting with a letter. Keep names free of private data.
+
+A 422 indicates invalid settings or failed preparation. On 409, missing
+reply or service failure, refresh and inspect history before starting a
+new preview. Never automatically repeat a write.
+
 ### Cameras (zone mapping)
 
 `/api/cameras/*` manages the camera-to-zone map the autonomy engine reads

@@ -144,15 +144,19 @@ class VisitStore:
 
     def recover(self, *, session_id: UUID | None = None):
         """Call once on supervisor startup, before accepting any fresh observations."""
-        run_id = self.next_id()
         with self._write(startup=True) as cur:
-            cur.execute(
-                """INSERT INTO camera_visit_streams (camera,run_id) VALUES (%s,%s)
-                   ON CONFLICT (camera) DO UPDATE SET run_id=excluded.run_id, epoch=0""",
-                (self.camera, run_id),
-            )
-            if visit := self._live(cur):
-                self._close(cur, visit, "restart")
+            self.recover_locked(cur, session_id)
+
+    def recover_locked(self, cur, session_id):
+        """Start a writer under the settings row lock, also during a live swap."""
+        run_id = self.next_id()
+        cur.execute(
+            """INSERT INTO camera_visit_streams (camera,run_id) VALUES (%s,%s)
+               ON CONFLICT (camera) DO UPDATE SET run_id=excluded.run_id, epoch=0""",
+            (self.camera, run_id),
+        )
+        if visit := self._live(cur):
+            self._close(cur, visit, "restart")
         self.run_id = run_id
         # Only writers started together share a monotonic time base.
         self.session_id = session_id or run_id

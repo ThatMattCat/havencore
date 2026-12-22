@@ -483,6 +483,12 @@ separate from these grants.
 
 ## Camera and people access (HC-16)
 
+[Camera setup and profiles](../services/camera/README.md#dashboard-camera-setup)
+are trusted dashboard administration. The dashboard has no login. Keep
+setup on a restricted operator network. Pairing, visit history, live
+tiles and people review grant no setup authority. Pausing the shadow
+worker leaves separately configured HA and kiosk playback in place.
+
 Use only on an unlocked, personal phone. Pairing and room inventory alone
 grant no photos. Each command replaces just the named grant. Match the
 full pairing ID in Settings. The camera IDs below are examples.

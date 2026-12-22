@@ -93,6 +93,11 @@ class EvidenceStore:
                 self._root.mkdir(mode=0o700)
                 os.fsync(parent.fd)
 
+    def reload(self, revision, configs):
+        """The supervisor serializes shadow maintenance with its own publications."""
+        self._revision = revision
+        self._cameras = configs
+
     @contextmanager
     def _active(self):
         # Publication takes FOR UPDATE on this row. File I/O and encoding

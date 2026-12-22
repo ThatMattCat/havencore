@@ -1,7 +1,9 @@
 <script>
+	import Setup from './Setup.svelte';
 	import { onMount } from 'svelte';
 	import { listCameraZones, setCameraZone, clearCameraZone } from '$lib/api';
 
+	let setup = $state(false);
 	let cameras = $state([]); // CameraZoneRow[]
 	let knownZones = $state([]); // string[]
 	let loading = $state(true);
@@ -81,11 +83,19 @@
 		<div>
 			<h1 class="page-title">Cameras</h1>
 			<p class="page-subtitle">
-				Group cameras by location so routines can recognize where an event happened.
+				{setup ? 'Manage local processing and review changes before publishing.' : 'Group cameras by location so routines can recognize where an event happened.'}
 			</p>
 		</div>
 	</header>
 
+	<nav class="sub-nav" aria-label="Camera controls">
+		<button aria-pressed={!setup} onclick={() => setup = false}>Locations</button>
+		<button aria-pressed={setup} onclick={() => setup = true}>Setup &amp; profiles</button>
+	</nav>
+
+	{#if setup}
+		<Setup />
+	{:else}
 	{#if error}
 		<div class="error-banner">{error}</div>
 	{/if}
@@ -152,9 +162,13 @@
 			{/each}
 		</div>
 	{/if}
+	{/if}
 </div>
 
 <style>
+	.sub-nav { width: fit-content; max-width: 100%; margin-bottom: 18px; }
+	.sub-nav button { padding: .5rem .85rem; border-radius: 10px; border: none; background: transparent; min-height: 44px; color: var(--secondary); font-weight: 600; }
+	.sub-nav button[aria-pressed=true] { color: var(--accent); background: var(--selected); }
 	.page {
 		max-width: 1100px;
 		margin: 0 auto;

@@ -878,7 +878,7 @@ and the PostgreSQL and Mosquitto images from Compose cached locally, run
 
 ```sh
 docker compose --profile kokoro --profile camera-shadow config --quiet
-docker build -t havencore-camera:0.18.0 services/camera
+docker build -t havencore-camera:0.19.0 services/camera
 HAVEN_CAMERA_TEST_MODEL=/absolute/path/to/ssd_mobilenet_v1_12.onnx services/camera/test-shadow.sh
 ```
 
@@ -926,13 +926,72 @@ do not expire visit history.
   bind a [separate local input](#local-sound). The service can record
   spatial facts. It never executes rule actions, opens reviews, saves
   pictures or sends alerts.
-- First startup publishes revision 1 in an empty shadow database. Later
+- First startup publishes revision 1 in an empty shadow database. Without
+  [dashboard setup](#dashboard-camera-setup), later
   starts require the mounted settings and inventory to match the active
   revision. For changes, stop analysis, use the [revision CLI](#publish-and-restore)
   against the isolated socket with `HAVEN_CAMERA_SETTINGS_DSN` set to
   `host=/run/shadow-db dbname=camera_shadow user=camera_shadow`, update
   the mounted files and restart. Disable an individual camera with
   `enabled: false`. Leave the service stopped when none are enabled.
+
+### Dashboard camera setup
+
+Camera 0.19.0 offers optional [setup administration](../../docs/api-reference.md#dashboard-camera-setup)
+under **Cameras → Setup & profiles**. The dashboard has no login. Restrict
+access to trusted operators before enabling it. Keep the ordinary profile
+and [agent visit reads](#agent-visit-reads) independent of setup.
+
+1. Start with the [operator configuration](#operator-configuration).
+   Use a fresh camera ID for a replacement. Review the new masks and
+   bindings and revoke superseded grants before commissioning it. The
+   editor cannot replace a source reference, take a URL or grant access.
+2. Provision a separate random token named `setup` in the same private
+   configuration directory as `read`. The supervisor and agent need read
+   permission. [The override](../../compose.camera-setup.yaml) mounts only
+   this credential on the agent and connects it to the private network.
+   Check the merged configuration without launching any services.
+
+   ```sh
+   docker compose -f compose.yaml -f compose.camera-setup.yaml --profile kokoro --profile camera-shadow config --quiet
+   ```
+
+3. The inventory supplies preapproved cameras, including unused bindings.
+   For [HA observation](#home-assistant-inputs), the optional inventory
+   field `sources[].ha_inputs` lists the full logical inlet using the
+   same ID and label pairs as the agent mapping. Otherwise the original
+   mounted camera's `ha_inputs` supplies this list. The owner can select a
+   subset and assign the two camera roles. Sensor labels stay pinned.
+   Discovery is read-only and never starts an HA stream.
+4. **Test sub file** and **Test main file** check the first local sample
+   independently. Swap roles only for aligned views of the same scene.
+   Pre-roll above zero requires the main file. Availability and dimensions
+   alone cannot verify seam alignment, blind spots or timing.
+5. Preview a named change. To reuse the capture and object score choices,
+   enter an unused profile ID. Existing profiles stay unchanged. Sound
+   needs a bound [microphone and pinned model](#local-sound). A disk
+   allowance and retention settings never enable recording. The sample
+   comparison filters fixed object scores, sensor events and sound
+   onsets. It cannot estimate detection accuracy or recover missing events.
+
+The supervisor publishes a new immutable revision in PostgreSQL and
+switches the selected writer between frames. Preparation checks files
+and model availability for new readers. An unchanged capture and sound
+configuration keeps the readers running. Changed inputs start a new
+session. Peer workers retain their readers, trackers and eligible notices.
+**Pause this camera** stops its shadow processing, including microphone
+analysis, even for the last camera. HA devices, the agent's passive HA
+observer, face recognition and kiosk streams have separate lifecycles.
+
+With setup enabled the mounted settings seed can remain at the original
+revision across restarts. The database records that base and verifies
+the seed and host inventory before loading dashboard changes. A CLI
+publication clears this exception. To return to CLI management, reconcile
+the mounted settings with the active revision and remove setup access.
+Never restore a stale seed over a newer pause or exclusion. A dashboard
+restore applies only the selected camera's setup controls. It preserves
+advanced policy, geometry and other cameras. Resuming, re-enabling
+sound classes or restoring removed inputs requires a new explicit draft.
 
 ### Agent visit reads
 
@@ -1266,6 +1325,7 @@ vehicle and delayed motion at 500 ms. Compare `observed_at` with
 | Package | Adapter interface | Scenario and report | Settings | Models and live contracts |
 |---|---|---|---|---|
 | 0.17.0 | Scoped history and evidence reads | Replay unchanged | No change | Private ID catalog, activity pages, clip references and evidence bytes |
+| 0.19.0 | Optional setup credential and per-camera worker changes | Replay unchanged | Optional logical inlet and local role reversal | Preview, named revisions, restore and pause |
 | 0.18.0 | Dashboard visit search and optional grouping edits | Replay unchanged | No change | Filtered pages, edit capability and separate write credential. Silent RGB clip color metadata |
 | 0.16.0 | Directed links between camera-local sightings | Replay unchanged | YAML v1 adds optional routes | Private crossing uncertainty and visit links, unchanged notices |
 | 0.15.0 | Spatial rules on ordered tracker updates | Replay unchanged | YAML v1 adds optional spatial analysis and projection | Private sighting facts, unchanged notices |

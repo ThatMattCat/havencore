@@ -122,6 +122,28 @@ class Source(Model):
         return self.adapter in ("fixture", "legacy")
 
 
+class HAInput(Model):
+    """Logical binding only. Physical device and registry IDs stay in the agent."""
+
+    id: Id
+    label: HAClass | Literal["main", "sub"]
+
+
+def _unique_inputs(inputs):
+    roles = [i.label for i in inputs if i.label in ("main", "sub")]
+    if len(set(roles)) != len(roles) or len({i.id for i in inputs}) != len(inputs):
+        raise ValueError("duplicate HA input or stream role")
+    return inputs
+
+
+def check_inputs(inputs, allowed):
+    labels = {i.id: i.label for i in allowed}
+    for item in inputs:
+        original = labels.get(item.id)
+        if item.label != original and not {item.label, original} <= {"main", "sub"}:
+            raise SettingsError("ha_inputs unbound or mismatched")
+
+
 class Binding(Source):
     """Operator-owned inventory. A reference can only address camera secrets."""
 
@@ -131,6 +153,10 @@ class Binding(Source):
     ) = Field(None, repr=False)
     max_detect_fps: int = Field(30, ge=1, le=30)
     main_stream: bool = False
+    # Optional full logical inlet. Older installations use the seed settings.
+    ha_inputs: list[HAInput] = Field(
+        default_factory=list, max_length=32, exclude_if=lambda v: not v
+    )
     allow_stills: bool = False
     allow_clips: bool = False
     objects: list[ObjectClass] = Field(
@@ -140,6 +166,11 @@ class Binding(Source):
     # Preserve the inventory digest for existing installations without a mic.
     microphone: Id | None = Field(None, exclude_if=lambda value: value is None)
     masks: list[Region] = Field(default_factory=list, max_length=16)
+
+    @field_validator("ha_inputs")
+    @classmethod
+    def unique_inputs(cls, inputs):
+        return _unique_inputs(inputs)
 
     @field_validator("objects", "sounds")
     @classmethod
@@ -314,18 +345,12 @@ class ModeOverride(Model):
     min_score: Unit
 
 
-class HAInput(Model):
-    """Logical binding only. Physical device and registry IDs stay in the agent."""
-
-    id: Id
-    label: HAClass | Literal["main", "sub"]
-
-
 class Camera(Model):
     id: Id
     profile: Id
     source: Source
     enabled: bool = True
+    reverse_streams: bool = Field(False, exclude_if=lambda v: not v)
     ha_inputs: list[HAInput] = Field(default_factory=list, max_length=32)
     capture: Capture = Field(default_factory=Capture)
     detector: Detector = Field(default_factory=Detector)
@@ -341,10 +366,7 @@ class Camera(Model):
     @field_validator("ha_inputs")
     @classmethod
     def unique_inputs(cls, inputs):
-        roles = [i.label for i in inputs if i.label in ("main", "sub")]
-        if len(set(roles)) != len(roles) or len({i.id for i in inputs}) != len(inputs):
-            raise ValueError("duplicate HA input or stream role")
-        return inputs
+        return _unique_inputs(inputs)
 
 
 class Condition(Model):
@@ -419,6 +441,8 @@ class EffectiveCamera:
     def mask_revision(self) -> str:
         # Include the binding so a replacement cannot inherit earlier evidence.
         parts = [self.camera.source.ref, *(r.model_dump_json() for r in self.masks)]
+        if self.camera.reverse_streams:
+            parts.append("reversed")
         return sha256("\n".join(parts).encode()).hexdigest()
 
     def score_threshold(self, zone: Zone | None, mode: Mode) -> tuple[float, str]:
@@ -446,6 +470,12 @@ def _camera(
         key: "camera" if key in explicit else "profile" if key in profile else "default"
         for key in Capture.model_fields
     }
+    if binding.ha_inputs:
+        check_inputs(camera.ha_inputs, binding.ha_inputs)
+    if camera.reverse_streams and (
+        binding.adapter != "fixture" or not binding.main_stream
+    ):
+        raise SettingsError(f"{path}.reverse_streams requires paired local files")
     if not binding.video:
         if (
             (

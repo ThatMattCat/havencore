@@ -94,7 +94,10 @@ def fixture_streams(
         for role in ("sub", "main"):
             if role == "main" and not effective.capture.pre_roll_s:
                 continue
-            path = paths.get((camera.source.ref, role))
+            file_role = (
+                ("main" if role == "sub" else "sub") if camera.reverse_streams else role
+            )
+            path = paths.get((camera.source.ref, file_role))
             if not isinstance(path, Path):
                 raise TypeError("missing local fixture binding")
             capture = effective.capture

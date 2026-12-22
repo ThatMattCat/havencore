@@ -20,8 +20,10 @@ from .api import create_app
 from .ha import Report
 from .legacy import MAX_RGB
 from .settings import Id, Inventory, Settings
-from .settings_io import load
+from .settings_io import SettingsError, load
 from .settings_store import RevisionConflict
+from .setup import Request as SetupRequest
+from .setup import Setup
 from .shadow import Shadow, connect
 from .visit_feed import VisitFeed
 
@@ -97,12 +99,19 @@ def reads(dsn, token, *, media_root=None, editable=None):
 
 
 def application(
-    shadow: Shadow, read_token, mirror_token, ha_token=None, *, edit_token=None
+    shadow: Shadow,
+    read_token,
+    mirror_token,
+    ha_token=None,
+    *,
+    edit_token=None,
+    setup_token=None,
 ):
     read, mirror = credential(read_token), credential(mirror_token)
     ha = credential(ha_token) if ha_token is not None else None
     edit = credential(edit_token) if edit_token is not None else None
-    tokens = [t for t in (read, mirror, ha, edit) if t]
+    setup = credential(setup_token) if setup_token is not None else None
+    tokens = [t for t in (read, mirror, ha, edit, setup) if t]
     if len(tokens) != len(set(tokens)):
         raise ValueError("separate credentials required")
 
@@ -110,6 +119,48 @@ def application(
         return sorted(shadow.cameras) if edit and not shadow.stopping.is_set() else []
 
     app = reads(shadow.dsn, read_token, media_root=shadow.root, editable=editable)
+
+    if setup:
+        manager = Setup(shadow)
+
+        async def run_setup(body):
+            async with shadow.changes:
+                if shadow.stopping.is_set():
+                    raise HTTPException(503, "stopped")
+                try:
+                    if body is None:
+                        return await manager.catalog()
+                    return await manager.handle(body)
+                except RevisionConflict:
+                    raise HTTPException(409, "refresh and preview again") from None
+                except SettingsError as error:
+                    raise HTTPException(422, str(error)) from None
+                except (
+                    ValueError,
+                    OSError,
+                    RuntimeError,
+                    EOFError,
+                    asyncio.TimeoutError,
+                ):
+                    raise HTTPException(
+                        422, "check the local stream files and pinned models"
+                    ) from None
+
+        @app.get("/v1/setup")
+        async def catalog(request: Request):
+            authorize(request, setup)
+            return await run_setup(None)
+
+        @app.post("/v1/setup")
+        async def change(request: Request):
+            authorize(request, setup)
+            try:
+                data = await asyncio.wait_for(sample_bytes(request, 32768), 1)
+                body = SetupRequest.model_validate_json(data)
+            except (ValueError, asyncio.TimeoutError):
+                raise HTTPException(422, "check the fields and their limits") from None
+            # A lost HTTP reply must not interrupt a transaction and worker swap.
+            return await asyncio.shield(run_setup(body))
 
     if edit:
 
@@ -190,7 +241,7 @@ def application(
             try:
                 data = await asyncio.wait_for(sample_bytes(request, 8192), 0.5)
                 message = Report.model_validate_json(data)
-                if shadow.stopping.is_set():
+                if shadow.stopping.is_set() or worker.retired:
                     raise HTTPException(503, "stopped")
                 if not worker.ha.accept(message, worker.epoch):
                     raise HTTPException(429, "busy")
@@ -210,6 +261,7 @@ async def serve():
         load(Settings, CONFIG / "settings.yaml"),
         load(Inventory, CONFIG / "inventory.yaml"),
         Path("/media"),
+        managed=(CONFIG / "setup").is_file(),
     )
     app = application(
         shadow,
@@ -217,7 +269,9 @@ async def serve():
         (CONFIG / "mirror").read_text().strip(),
         (CONFIG / "ha").read_text().strip()
         if any(c.enabled and c.ha_inputs for c in shadow.settings.cameras)
+        or (shadow.managed and (CONFIG / "ha").is_file())
         else None,
+        setup_token=(CONFIG / "setup").read_text().strip() if shadow.managed else None,
         edit_token=(CONFIG / "edit").read_text().strip()
         if (CONFIG / "edit").is_file()
         else None,

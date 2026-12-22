@@ -25,3 +25,7 @@ CREATE TABLE IF NOT EXISTS camera_settings_state (
 );
 
 INSERT INTO camera_settings_state DEFAULT VALUES ON CONFLICT DO NOTHING;
+
+-- Only dashboard publications can inherit the operator-approved seed across restarts.
+ALTER TABLE camera_settings_state ADD COLUMN IF NOT EXISTS setup_base bigint
+    REFERENCES camera_settings_revisions;

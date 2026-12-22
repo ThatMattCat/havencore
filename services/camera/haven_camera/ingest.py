@@ -480,3 +480,14 @@ class Supervisor:
                 failures += 1
         finally:
             self._ready.set()
+
+
+async def probe(stream: Stream) -> dict:
+    """Check one local file independently. Return dimensions, never samples."""
+    if not isinstance(stream.source, Path) or stream.source.is_symlink():
+        raise ValueError("expected local file")
+    async with _decoder(stream, _now()) as pipe:
+        first = await asyncio.wait_for(_read(pipe, stream), 3)
+        if not first:
+            raise ValueError("empty stream")
+        return {"width": first.header.width, "height": first.header.height}

@@ -108,6 +108,13 @@ defaults, profile, camera, zone and active mode in that order. Show the
 effective value, its source, units, bounds and restart cost. Masks combine
 and restrictive permissions win. A rule cannot enable a disabled sensor.
 
+CAM-08e adds [dashboard setup](../../../services/camera/README.md#dashboard-camera-setup)
+for prebound shadow cameras. The agent discovers HA capabilities and
+the supervisor owns publication. Each edit affects one camera and may
+add a reusable profile. The [setup API](../../api-reference.md#dashboard-camera-setup)
+keeps configuration separate from history, HA observations and visit edits.
+Recording and device writes remain disabled.
+
 The [settings CLI](../../../services/camera/README.md#camera-settings-v1)
 implements v1 validation and publication for replay and passive shadow sources. Validate
 this example with the [fixture inventory](../../../services/camera/fixtures/inventory.yaml).
