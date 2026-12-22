@@ -7,10 +7,10 @@ from uuid import uuid4
 
 import pytest
 from aiohttp import web
+
 from selene_agent.api import camera_visits
 from selene_agent.devices import run
 from selene_agent.utils.device_registry import device_registry as registry
-
 from tests.test_device_registry import pool  # noqa: F401
 from tests.test_displays import display
 from tests.test_pairing import ME, client  # noqa: F401
@@ -67,6 +67,7 @@ async def source(monkeypatch, tmp_path, client):
         "validity": "current",
         "label": "person",
         "observed_at": TIME,
+        "segment": 7,
         "spatial": [crossing],
         "decision_id": s.decision,
         "decision": {"outcome": "identified", "person_id": s.person, "private": "secret"},
@@ -215,6 +216,7 @@ async def get(client, path, headers, status=200, **params):
     assert result.status_code == status, result.text
     assert "no-store" in result.headers["cache-control"]
     assert "secret" not in result.text and "x" * 48 not in result.text
+    assert '"segment"' not in result.text
     return result
 
 

@@ -5,7 +5,7 @@ from uuid import UUID
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, StrictBool
 
-from selene_agent.utils.device_registry import VISIT_CAMERA
+from selene_agent.utils.camera_ids import VISIT_CAMERA
 
 Camera = Annotated[str, Field(pattern=VISIT_CAMERA)]
 Direction = Literal["negative_to_positive", "positive_to_negative"]
@@ -199,6 +199,7 @@ class Activity(Page):
 
 class SourceObservation(ObservationFields):
     camera: Camera
+    segment: int | None = None
     decision_id: UUID | None = None
     decision: Face | None = None
 

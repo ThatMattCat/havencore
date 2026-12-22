@@ -140,7 +140,8 @@ shares one isolated worker across cameras with a per-camera CPU fallback
 cadence. See the [CPU](verification.md#cpu-detection-baseline) and
 [USB](verification.md#usb-coral-results) comparisons. The private
 [face selector](../../../services/camera/README.md#face-selection) runs
-separately from settings v1. Live recognition and household policy evaluation remain ahead.
+separately from settings v1. The agent can [simulate household rules](#replay-household-rules)
+offline. Live recognition and delivery remain separate.
 
 ```yaml
 schema_version: 1
@@ -532,6 +533,59 @@ authenticated pickup for private phone data. General push, MQTT, speaker,
 Signal and HA routes receive only content explicitly allowed for those
 destinations. Do not forward a legacy snapshot link as private media.
 Time-sensitive rules operate without a scene description.
+
+### Replay household rules
+
+Run the [agent simulator](../../../services/agent/selene_agent/autonomy/camera_replay.py)
+from the server checkout with Python 3.11 or newer, Pydantic 2 and local
+time zone data. It prints the seven [camera examples](../../camera-plan.md#rules-worth-shipping)
+at home, away and during sleep. Add `--json` for the facts, local time
+and offset, mode source, ignored presence readings, first failed
+condition or suppression reason per rule and remaining cooldown seconds.
+
+```sh
+cd services/agent
+python -B -m selene_agent.autonomy.camera_replay tests/fixtures/camera_rules.json
+```
+
+Try a copy of the [example policy](../../../services/agent/tests/fixtures/camera_rules.json).
+For example, raising the gate threshold above 30 seconds leaves the
+sample in history. The CLI accepts up to 256 KiB and 128 unique rules.
+It reads only the policy and uses synthetic visits. There are no live
+inputs, settings writes, recipients, delivery calls or saved cooldowns.
+The agent policy accepts the camera v1 dwell rule shape. Its additional
+conditions belong to the agent and do not change camera settings.
+
+The [evaluator](../../../services/agent/selene_agent/autonomy/camera_rules.py)
+takes a policy, a context with an explicit decision time, a private v1
+visit snapshot and the triggering observation ID.
+
+- Supply one occupancy estimate per independent whole-house source.
+  A manual mode wins. Otherwise fresh estimates must agree. A home
+  estimate becomes sleeping during the local sleep window. Away stays
+  away. Ignore unavailable, future and older readings. The example
+  accepts ages through 300 seconds. Conflict or no usable input yields
+  `unknown`. Only rules listing that mode can match it. A rule can also
+  require a specific presence status, including stale or missing.
+- Sleep and rule windows use the decision time in the policy's IANA
+  zone. Start is inclusive, end exclusive. Overnight windows belong to
+  the starting weekday, with Monday numbered zero. Both occurrences of
+  a repeated minute match. Skipped minutes never occur. Freshness and
+  cooldowns use elapsed UTC time.
+- Match one camera and class. Use only current observations through the
+  decision time. Count distinct tracked members of that class in the
+  visit. A known person requires an identified decision with a single
+  unambiguous person ID on that member and reliable segment. Presence
+  and HA sensors cannot identify or count people. Contact uses the
+  latest visit edge, with conflicting simultaneous edges kept explicit.
+  Require direction on the selected line and dwell duration on an actual
+  dwell fact in the selected zone. Never interpolate between sightings.
+- Highest rank wins, then priority notification, notification, digest,
+  history, quiet and ignore. Break ties in declaration order. The solo
+  arrival exception outranks a generic door approach. History is the
+  default. A supplied previous notification of equal or greater urgency
+  for the same camera, visit, member and rule can suppress the winner
+  to history. Lower-ranked rules cannot bypass that cooldown.
 
 ### Select the moments that matter
 

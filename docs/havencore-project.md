@@ -1311,10 +1311,15 @@ household media, real notifications and deployment remain separate.
 
 #### Deliver and explain useful activity
 
-- [ ] **CAM-10a — Simulate household rules.**
+- [x] **CAM-10a — Simulate household rules.**
   Server. Resolve modes, presence freshness, schedules and priorities.
   Replay the [example policies](camera-plan.md#rules-worth-shipping) with
   an explanation and zero side effects.
+  - Verified in havencore, 2026-12-22. The [agent simulator](services/camera/design.md#replay-household-rules)
+    matched all 21 outcomes offline. [913 isolated tests](services/camera/verification.md#household-rule-replay)
+    passed, including 37 rule checks. No public API changes, deployment,
+    device access or notifications. CAM-10b can reuse the policy and
+    explanations for editing and comparison.
 - [ ] **CAM-10b — Configure rules and recipients.**
   Both. Offer editable policies, dry-run comparison, quiet hours and explicit
   opt-ins. Test conflicts, missing inputs and revoked destinations.
@@ -1444,6 +1449,12 @@ Otherwise pass the full generated request to the new-thread action
 exactly once in this checkout. Leave execution to the new chat.
 Regenerate the request at every handoff so the ID, description and
 section links always come from the first unchecked coding item.
+
+If the generated request exceeds the new-thread prompt limit, save its
+full output unchanged in a fresh private file from `mktemp` under `/tmp`.
+Pass the absolute path to the new chat and ask it to read and follow
+that request, including automatic `fresh next` after its verified commit.
+Use a new file for each handoff.
 
 If the new-thread action is unavailable, point to `haven-next` in the terminal.
 

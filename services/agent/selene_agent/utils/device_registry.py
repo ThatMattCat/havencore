@@ -1,21 +1,19 @@
 """Internal pairing identities, independent of chat names and push registrations."""
+import json
+import re
+import secrets
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from hashlib import sha256
 from ipaddress import ip_address
-import json
-import re
-import secrets
 from uuid import UUID, uuid4
 
 from selene_agent.utils import permission_roles
+from selene_agent.utils.camera_ids import CAMERA_ENTITY, VISIT_CAMERA
 from selene_agent.utils.conversation_db import conversation_db
 from selene_agent.utils.dashboard import Dashboard, DashboardConflict, SavedDashboard
 
-
-CAMERA_ENTITY = r"^camera\.[a-z0-9_]+$"
-VISIT_CAMERA = r"^[a-z][a-z0-9_]{0,47}$"
 SPEAKER_ENTITY = r"^media_player\.[a-z0-9_]+$"
 CONTROL_ENTITY = r"^(light|switch|fan)\.[a-z0-9_]+$"
 

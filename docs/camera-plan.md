@@ -203,9 +203,11 @@ Test screen readers, TalkBack, zoom, rotation and narrow layouts.
 
 ## Rules worth shipping
 
-Use these as editable examples in the simulator. Start with delivery
-disabled. Owners choose recipients, quiet hours, priority and exceptions.
-Keep an explicit policy for missing or conflicting presence information.
+The [offline simulator](services/camera/design.md#replay-household-rules)
+replays this table with an editable JSON policy and delivery disabled.
+It explains the winning rule, alternatives and cooldown. The examples
+use history when presence is missing or conflicting. Recipient settings,
+quiet hours and delivery are separate steps.
 
 | Activity | Home | Away | Sleeping |
 |---|---|---|---|

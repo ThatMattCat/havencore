@@ -834,6 +834,34 @@ CAM-09b, 2026-12-22. All checks used synthetic data and isolated services.
   left and right guidance. Live capture, hardware accessibility,
   notifications, deployment and installation were outside this check.
 
+### Household rule replay
+
+CAM-10a, 2026-12-22. The [agent rule tests](../../../services/agent/tests/test_camera_rules.py)
+passed 37 checks. The full isolated agent suite passed 913 tests with
+disposable PostgreSQL, excluding live memory review. Two unrelated
+origin tests warned that Qdrant version discovery was unavailable.
+
+- All 21 [example outcomes](../../camera-plan.md#rules-worth-shipping)
+  matched in a read-only container without networking. Raising the gate
+  threshold from 30 to 31 seconds changed only the three gate outcomes
+  to history. The camera v1 fixture's `path_dwell` rule yielded history
+  at home and priority when away or sleeping.
+- Checked missing, stale, future, conflicting and unavailable presence,
+  mode overrides, overnight weekdays, the spring gap and both autumn
+  occurrences. A second person defeated the solo exception. A decision
+  from another segment could not supply identity. Tests also covered
+  contact changes, sound alone, mismatched directions, gaps, priority
+  ties, escalation and cooldown expiry.
+- Repeated evaluations returned the same explanation without changing
+  the visit. An audit hook guarded the CLI against writes, sockets and
+  subprocesses. No registry, notifier or engine loaded. Visit read tests
+  kept segment IDs private. Mobile coverage remained at 20 dashboard
+  pages and 160 method and path references.
+
+The [simulator](design.md#replay-household-rules) has no deployment,
+physical device, capture or delivery path. Live input quality and alert
+delivery were outside these checks.
+
 ### Required scenarios
 
 | Replay | Evidence to assert |
