@@ -19,8 +19,9 @@ reference on the dashboard and paired phones. CAM-04a adds the private
 service skeleton and deterministic offline replay. CAM-04b adds
 versioned profiles, local capability checks and settings recovery.
 CAM-04c adds independent video readers and bounded delivery queues.
+CAM-04d adds masked pre-roll, aligned main frames and per-camera stops.
 Verified locally, awaiting rollout. Next in the [camera queue](#camera-work),
-CAM-04d recovers pre-roll and aligned high-resolution frames.
+CAM-04e stores private event evidence.
 HC-01 through HC-38 remain complete and deployed.
 For each `next` or `fresh next`, follow [Next steps](#next-steps)
 and the [handoff instructions](#working-across-checkouts).
@@ -1024,9 +1025,17 @@ household media, real notifications and deployment remain separate.
     Both H.264 roles recovered over loopback RTSP. Installed 0.3.0 also
     drained three files. CAM-04d must check timing uncertainty and mask
     private frames before use. No deployment, device access or notifications.
-- [ ] **CAM-04d — Recover pre-roll and aligned high-resolution frames.**
+- [x] **CAM-04d — Recover pre-roll and aligned high-resolution frames.**
   Server. Add compressed rings, keyframe lookup, clock alignment, privacy
   masks and stop controls. Verify memory limits and missing intervals.
+  - Server, 2026-12-22. All 51 camera tests passed with disposable
+    PostgreSQL and generated video. Verified B-frame timing, both masks,
+    missing intervals and cancellation while two peers kept running.
+    Three [simulated rings](services/camera/verification.md#test-harness)
+    held 60 MB total and cleared on stop. Installed 0.4.0 aligned a masked
+    3840 × 1920 frame to its substream. CAM-04e can consume
+    [masked pictures and gaps](../services/camera/README.md#masked-recovery).
+    Physical calibration pending. No deployment, devices or notifications.
 - [ ] **CAM-04e — Store private event evidence.**
   Server. Add masked stills and optional silent clips, retention, quotas,
   erasure, crash reconciliation and reserve tests. Default recording off.

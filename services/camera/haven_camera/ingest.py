@@ -2,13 +2,11 @@
 
 import asyncio
 import json
-import os
 import random
-import sys
 import time
 from collections import Counter, deque
-from contextlib import asynccontextmanager, suppress
-from dataclasses import dataclass
+from collections.abc import Callable
+from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
 from importlib.util import find_spec
 from pathlib import Path
@@ -16,8 +14,11 @@ from pathlib import Path
 from pydantic import Field
 
 from .domain import Manifest
+from .recovery import decode
+from .ring import PacketRing, missing
 from .settings import Model
-from .video import MAX_PAYLOAD, Header, Sample, Stream, StreamKey
+from .video import MAX_PAYLOAD, Gap, Header, Picture, Sample, Stream, StreamKey, Video
+from .worker import worker
 
 
 def _now() -> int:
@@ -32,28 +33,8 @@ class Limits(Model, frozen=True):
     max_age_ms: int = Field(1000, ge=1, le=10000)
     queue_bytes: int = Field(2 * MAX_PAYLOAD, ge=1, le=64 * 1024 * 1024)
     queue_items: int = Field(16, ge=1, le=128)
-
-
-@dataclass(frozen=True)
-class Video:
-    stream: StreamKey
-    epoch: int
-    sequence: int
-    observed_ms: int
-    observed_at: datetime
-    received_at: datetime
-    sample: Sample
-
-    @property
-    def size(self) -> int:
-        return len(self.sample.data) + len(self.sample.parameters)
-
-
-@dataclass(frozen=True)
-class Gap:
-    reason: str
-    start_ms: int
-    end_ms: int | None = None
+    decode_ms: int = Field(10000, ge=100, le=60000)
+    decoders: int = Field(2, ge=1, le=4)
 
 
 class Buffer:
@@ -62,6 +43,8 @@ class Buffer:
     def __init__(self, stream: Stream, limits: Limits, start_ms: int):
         self.stream = stream
         self.limits = limits
+        self.session = object()
+        self.ring = PacketRing(stream.ring) if stream.ring else None
         self.epoch = 1
         self.start_ms = start_ms
         self.last_ms: int | None = None
@@ -72,6 +55,7 @@ class Buffer:
         self._format = None
         self._last_order: int | None = None
         self._offset = 0
+        self._slew_ms = 0
         self._sampled: int | None = None
 
     def _pop(self) -> Video:
@@ -88,6 +72,8 @@ class Buffer:
         self.counts["flushed"] += len(self.pending)
         self.pending.clear()
         self.pending_bytes = 0
+        if self.ring is not None:
+            self.ring.clear()
         self.epoch += 1
         self.start_ms = now
         self.last_ms = self._format = self._last_order = self._sampled = None
@@ -95,6 +81,7 @@ class Buffer:
     def current(self, item: Video, now: int) -> bool:
         return (
             item.stream == self.stream.key
+            and item.session is self.session
             and item.epoch == self.epoch
             and self.last_ms is not None
             and now - self.last_ms <= self.limits.stall_ms
@@ -111,26 +98,36 @@ class Buffer:
             self.counts["expired"] += 1
         return None
 
+    def _stale(self) -> bool:
+        self.counts["stale"] += 1
+        if self.ring is not None:
+            self.ring.discontinuity()
+        return False
+
     def push(self, sample: Sample, now: int) -> bool:
         """Use DTS for compressed ordering. Never sort B-frames by PTS."""
         h = sample.header
         arrival = h.arrival_ms
         order = h.millis(h.pts if h.dts is None else h.dts)
+        # A picture beyond a hole can arrive with the preceding group's DTS.
+        # Keep that group until the ordered clock jumps or the watchdog fires.
+        if (
+            self.ring is not None
+            and abs(h.millis(h.pts) - order) > self.limits.stall_ms
+        ):
+            return self._stale()
         if not self.start_ms <= arrival <= now or now - arrival > min(
             self.limits.max_age_ms, self.limits.stall_ms
         ):
-            self.counts["stale"] += 1
-            return False
+            return self._stale()
         if self.last_ms is not None and arrival < self.last_ms:
-            self.counts["stale"] += 1
-            return False
+            return self._stale()
         if self._last_order is not None:
             delta = order - self._last_order
             if delta <= -self.limits.stall_ms:
                 raise ClockReset
             if delta <= 0 or now - (order + self._offset) > self.limits.max_age_ms:
-                self.counts["stale"] += 1
-                return False
+                return self._stale()
             if sample.format != self._format:
                 self.reset("format", arrival)
             elif (
@@ -141,6 +138,14 @@ class Buffer:
         if self._last_order is None:
             self._format = sample.format
             self._offset = arrival - order
+            self._slew_ms = arrival
+        # Follow slow source drift at most 1 ms/s. Charge the remaining
+        # arrival jitter to this frame instead of moving the clock abruptly.
+        residual = arrival - order - self._offset
+        allowance = (arrival - self._slew_ms) // 1000
+        if allowance:
+            self._offset += max(-allowance, min(allowance, residual))
+            self._slew_ms += allowance * 1000
         self._last_order = order
         self.last_ms = arrival
         self.counts["received"] += 1
@@ -156,6 +161,13 @@ class Buffer:
             return False
         self._sampled = order
         observed = self._offset + h.millis(h.pts)
+        uncertainty = None
+        if isinstance(self.stream.source, Path) and h.presentation_ms is not None:
+            observed = h.presentation_ms
+            uncertainty = 1
+        elif timing := self.stream.timing:
+            observed -= timing.delay_ms
+            uncertainty = timing.uncertainty_ms + abs(residual) + 1
         received = datetime.now(timezone.utc) - timedelta(milliseconds=now - arrival)
         item = Video(
             self.stream.key,
@@ -164,8 +176,13 @@ class Buffer:
             observed,
             received + timedelta(milliseconds=observed - arrival),
             received,
+            uncertainty,
+            self.session,
             sample,
         )
+        if self.ring is not None:
+            self.ring.append(item, now)
+            return False  # No second queue of private packets for buffered streams.
         return self._enqueue(item)
 
     def _enqueue(self, item: Video) -> bool:
@@ -190,42 +207,19 @@ class ClockReset(Exception):
 
 @asynccontextmanager
 async def _decoder(stream: Stream, origin: int):
-    # Never place an endpoint on the command line or log native diagnostics.
-    process = await asyncio.create_subprocess_exec(
-        sys.executable,
-        "-m",
-        "haven_camera.decoder",
-        stdin=asyncio.subprocess.PIPE,
-        stdout=asyncio.subprocess.PIPE,
-        stderr=asyncio.subprocess.DEVNULL,
-        # The child needs its package, never other cameras' secrets or DB access.
-        env={"PYTHONPATH": os.environ.get("PYTHONPATH", "")},
-        limit=4096,
-    )
-    try:
+    async with worker("haven_camera.decoder") as process:
         fixture = isinstance(stream.source, Path)
         request = {
             "source": str(stream.source)
             if fixture
             else stream.source.get_secret_value(),
             "role": stream.role,
+            "masks": [m.model_dump() for m in stream.masks],
             "origin_ms": origin if fixture else None,
         }
         process.stdin.write(json.dumps(request).encode())
         process.stdin.close()
         yield process.stdout
-    finally:
-        if process.returncode is None:
-            with suppress(ProcessLookupError):
-                process.kill()
-        # Drain a partial frame as well. A full pipe can otherwise block wait().
-        while await process.stdout.read(65536):
-            pass
-        # Keep a timer armed while reaping. In an isolated runtime the
-        # child watcher's wakeup socket may be disabled even for local IPC.
-        while process.returncode is None:
-            await asyncio.sleep(0.01)
-        await process.wait()
 
 
 async def _read(pipe: asyncio.StreamReader, stream: Stream) -> Sample | None:
@@ -252,12 +246,19 @@ class Supervisor:
     def __init__(self, streams: list[Stream], limits: Limits | None = None):
         if not 1 <= len(streams) <= 64 or len({s.key for s in streams}) != len(streams):
             raise ValueError("expected 1-64 unique camera and role pairs")
-        self._streams = tuple(streams)
+        masks = {}
+        for stream in streams:
+            if masks.setdefault(stream.camera, stream.masks) != stream.masks:
+                raise ValueError("camera roles must share the same masks")
+        self._streams = tuple(s.model_copy(deep=True) for s in streams)
         self._limits = limits or Limits()
         self._stopped = False
         self._ready = asyncio.Event()
         self._order = deque(s.key for s in streams)
         self._tasks: dict[StreamKey, asyncio.Task] = {}
+        self._jobs: dict[str, asyncio.Task] = {}
+        self._closed: set[str] = set()
+        self._timers: dict[str, asyncio.TimerHandle] = {}
         self.buffers: dict[StreamKey, Buffer] = {}
 
     async def __aenter__(self):
@@ -272,30 +273,139 @@ class Supervisor:
         return self
 
     async def __aexit__(self, *_):
-        self._stopped = True
-        for task in self._tasks.values():
-            task.cancel()
-        for buffer in self.buffers.values():
-            buffer.reset("stopped", _now())
+        await self.stop()
+
+    async def stop(self, camera: str | None = None):
+        """Invalidate synchronously before awaiting any child. Resume with new readers."""
+        if camera is None:
+            self._stopped = True
+        tasks = []
+        for key, buffer in self.buffers.items():
+            name, role = key
+            if camera is not None and camera != name:
+                continue
+            tasks.append(self._tasks[key])
+            if name not in self._closed:
+                buffer.reset("stopped", _now())
+                self._tasks[key].cancel()
+            if role == "main":
+                if timer := self._timers.pop(name, None):
+                    timer.cancel()
+                if job := self._jobs.get(name):
+                    if name not in self._closed:
+                        job.cancel()
+                    tasks.append(job)
+        self._closed.update(key[0] for key in self.buffers if camera in (None, key[0]))
         self._ready.set()
-        results = await asyncio.gather(*self._tasks.values(), return_exceptions=True)
+        results = await asyncio.gather(*tasks, return_exceptions=True)
         for result in results:
             if isinstance(result, Exception):
                 raise result
 
     def healthy(self) -> bool:
         now = _now()
-        return bool(self.buffers) and all(
+        active = {k: b for k, b in self.buffers.items() if k[0] not in self._closed}
+        return bool(active) and all(
             b.last_ms is not None
             and now - b.last_ms <= b.limits.stall_ms
             and not self._tasks[key].done()
-            for key, b in self.buffers.items()
+            for key, b in active.items()
         )
 
-    def current(self, item: Video) -> bool:
+    def current(self, item: Video | Picture) -> bool:
         """Check again before using a result from asynchronous work."""
         buffer = self.buffers.get(item.stream)
-        return not self._stopped and buffer is not None and buffer.current(item, _now())
+        if buffer is None or self._stopped or item.stream[0] in self._closed:
+            return False
+        if isinstance(item, Picture):
+            ring = buffer.ring
+            if ring is not None:
+                ring.expire(_now())
+            return (
+                item.session is buffer.session
+                and item.epoch == buffer.epoch
+                and ring is not None
+                and item.sequence in ring
+            )
+        return buffer.current(item, _now())
+
+    async def recover(
+        self, camera: str, start_ms: int, end_ms: int, emit: Callable[[Picture], None]
+    ) -> list[Gap]:
+        """Read [start, end) from the current main epoch, reporting absent intervals."""
+        if start_ms >= end_ms:
+            raise ValueError("empty recovery window")
+        buffer = self.buffers.get((camera, "main"))
+        if self._stopped or camera in self._closed:
+            return [Gap("stopped", start_ms, end_ms)]
+        if buffer is None or buffer.ring is None:
+            return [Gap("disabled", start_ms, end_ms)]
+        ring = buffer.ring
+        if camera in self._jobs or len(self._jobs) >= self._limits.decoders:
+            ring.counts["busy"] += 1
+            return [Gap("busy", start_ms, end_ms)]
+        ring.expire(_now())
+        plan = ring.plan(start_ms, end_ms)
+        coverage = []
+        if plan:
+            epoch = buffer.epoch
+            job = self._jobs[camera] = asyncio.create_task(
+                decode(buffer.stream, ring, plan, emit, coverage)
+            )
+            try:
+                await asyncio.wait_for(job, self._limits.decode_ms / 1000)
+            except asyncio.CancelledError:
+                if camera not in self._closed:
+                    raise
+                return [Gap("stopped", start_ms, end_ms)]
+            except (OSError, EOFError, asyncio.TimeoutError):
+                ring.counts["decode_error"] += 1
+            finally:
+                del self._jobs[camera]
+            if epoch != buffer.epoch:
+                return [Gap("reset", start_ms, end_ms)]
+        gaps = missing(start_ms, end_ms, coverage)
+        ring.counts["gaps"] += len(gaps)
+        return gaps
+
+    async def aligned(self, sub: Video, tolerance_ms: int = 80) -> Picture | None:
+        """Only pair a current sub frame with a sufficiently certain main picture."""
+        camera, role = sub.stream
+        if role != "sub" or not 0 <= tolerance_ms <= 250:
+            raise ValueError("expected substream and 0-250 ms tolerance")
+        main = self.buffers.get((camera, "main"))
+        if (
+            main is None
+            or main.ring is None
+            or not self.current(sub)
+            or sub.uncertainty_ms is None
+            or sub.observed_ms < main.start_ms
+        ):
+            return None
+        at = main.ring.nearest(sub.observed_ms, tolerance_ms - sub.uncertainty_ms)
+        if at is None or at < self.buffers[sub.stream].start_ms:
+            return None
+        frames = []
+        gaps = await self.recover(camera, at, at + 1, frames.append)
+        if (
+            gaps
+            or len(frames) != 1
+            or not self.current(sub)
+            or not self.current(frames[0])
+        ):
+            return None
+        return frames[0]
+
+    def _expire(self, camera: str, ring: PacketRing):
+        """Enforce the time cap even during a stall or after EOF."""
+        self._timers.pop(camera, None)
+        now = _now()
+        ring.expire(now)
+        deadline = ring.expires_ms
+        if deadline is not None:
+            self._timers[camera] = asyncio.get_running_loop().call_later(
+                (deadline - now) / 1000, self._expire, camera, ring
+            )
 
     async def next(self) -> Video | None:
         """Return None once every finite fixture is exhausted or stopped."""
@@ -305,7 +415,7 @@ class Supervisor:
                 self._order.rotate(-1)
                 if item := self.buffers[key].take(_now()):
                     return item
-            if all(t.done() for t in self._tasks.values()):
+            if all(k[0] in self._closed or t.done() for k, t in self._tasks.items()):
                 return None
             self._ready.clear()
             await self._ready.wait()
@@ -319,10 +429,13 @@ class Supervisor:
             sample = await asyncio.wait_for(
                 _read(pipe, buffer.stream), (deadline - _now()) / 1000
             )
-            if self._stopped or sample is None:
+            camera = buffer.stream.camera
+            if self._stopped or camera in self._closed or sample is None:
                 return
             if buffer.push(sample, _now()):
                 self._ready.set()
+            if buffer.ring and camera not in self._timers:
+                self._expire(camera, buffer.ring)
             del sample
             if buffer.last_ms is not None:
                 deadline = buffer.last_ms + buffer.limits.stall_ms
@@ -330,7 +443,7 @@ class Supervisor:
     async def _run(self, buffer: Buffer, origin: int):
         failures = 0
         try:
-            while not self._stopped:
+            while not self._stopped and buffer.stream.camera not in self._closed:
                 began = _now()
                 buffer.start_ms = began if buffer.epoch > 1 else origin
                 buffer.counts["opens"] += 1
@@ -347,7 +460,7 @@ class Supervisor:
                     reason = "jump"
                 except (OSError, ValueError, EOFError, OverflowError):
                     reason = "decoder_error"
-                if self._stopped:
+                if self._stopped or buffer.stream.camera in self._closed:
                     return
                 if buffer.last_ms is not None and buffer.last_ms - began >= 10000:
                     failures = 0

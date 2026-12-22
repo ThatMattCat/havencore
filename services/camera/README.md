@@ -1,8 +1,9 @@
 # HavenCore camera service
 
 The package supports local logic replay, versioned settings, supervised
-video ingest and a private FastAPI shell. The existing camera path stays
-in service. See the [design](../../docs/services/camera/design.md)
+video ingest, masked frame recovery and a private FastAPI shell.
+The existing camera path stays in service.
+See the [design](../../docs/services/camera/design.md)
 and [verification plan](../../docs/services/camera/verification.md).
 
 ## Offline smoke test
@@ -150,20 +151,22 @@ and checks recovery for both stream roles. Timing depends on the host.
 - [fixture_streams](haven_camera/video.py) accepts validated settings,
   inventory and a mapping from `(source_ref, role)` to local `Path`
   objects for `.mkv` or `.ts` files. It skips disabled cameras, uses
-  effective sample rates and requests main video for pre-roll. Settings
+  effective sample rates and binds the combined host and camera masks to
+  both roles. A positive pre-roll requests a buffered main stream. Settings
   v1 stays fixture-only. Separately, trusted host code can construct a
   `Stream` with a private RTSP endpoint in a `SecretStr`. Only literal
   private or loopback IPv4 addresses are accepted. Use a trusted network.
   The endpoint travels to the worker through stdin. Keep it out of logs,
   command arguments and portable configuration.
 - Each unique camera and role gets one [decoder process](haven_camera/decoder.py).
-  `sub` retains only the latest packed RGB24 frame, sampled at up to
+  `sub` retains only the latest masked RGB24 frame, sampled at up to
   five frames/s by default. `main` retains compressed packets in decode
   order, including PTS, DTS, time base, keyframe flag and codec parameters.
   Check parameter changes and verify decoded dimensions before mapping a
   crop. Container dimensions can lag in-band changes. Audio is discarded.
-  All pixels here are private and unmasked. Keep them inside capture.
-  Masking, compressed pre-roll and cross-stream alignment follow in CAM-04d.
+  Buffered main packets stay inside capture. Only the low-level, unbuffered
+  `Stream` diagnostic mode can return private compressed packets from
+  `next()`. This mode rejects masks and must never feed downstream consumers.
 - Default limits are 8 MiB per payload, 64 KiB of codec parameters and
   16 MiB per pending queue with at most 16 main packets. These bounds
   exclude native decoding, pipe buffers and items held by the dispatcher.
@@ -179,6 +182,75 @@ and checks recovery for both stream roles. Timing depends on the host.
   presentation relative to the first arrival in an epoch. They cannot
   measure delay upstream of the reader or prove the age of the first
   frame after an RTSP reconnect.
+
+### Masked recovery
+
+CAM-04d adds two internal reads to [Supervisor](haven_camera/ingest.py).
+Both use the existing reader. No recording, audio, HTTP endpoint or extra
+source connection is enabled.
+
+- `await capture.aligned(sub)` returns one masked main `Picture` or
+  `None`. Pass a live sub frame from `next()`. This checks the camera,
+  session, epochs, coverage and freshness again after decoding. The
+  absolute difference plus both timing uncertainties must fit within
+  `tolerance_ms` (default 80, maximum 250). Spatial calibration and
+  associating people with crops remain separate work.
+- `await capture.recover(camera, start_ms, end_ms, emit)` selects
+  presentation times in a half-open interval on the supervisor's
+  monotonic clock. Use the trigger's `observed_ms` minus pre-roll for
+  the start. Read the activity and post-roll as they arrive in subsequent
+  windows. This reads available packets immediately. It cannot wait for
+  future frames or recover overwritten history. It returns `Gap` intervals
+  for missing coverage, disabled buffering, busy workers, reset or stop.
+  An unknown packet duration establishes only the frame's millisecond.
+  A reset or stop invalidates the whole request.
+- The synchronous `emit(picture)` callback receives one packed, masked
+  RGB24 image at a time. Consume promptly or hand it to a bounded queue.
+  Keep callbacks nonblocking. Recheck `capture.current(picture)` before
+  using delayed results. The picture expires with its group of packets.
+  Never bridge gaps by repeating an image.
+- `await capture.stop(camera)` invalidates issued work, clears both
+  roles and cancels and reaps their workers. Peers continue.
+  `await capture.stop()` stops all cameras. Stops are idempotent.
+  Stop before applying stronger masks and create new readers with the
+  new settings. An earlier session's frames cannot be used in a new one.
+  Callers must discard their own copies.
+
+The [ring](haven_camera/ring.py) counts compressed bytes and codec
+parameters against `ring_mib`. Each camera is also limited to 4,096
+packets and `pre_roll_s + post_roll_s` seconds from arrival, including
+after file end. Eviction removes dependent pictures with their keyframe.
+Loss blocks new dependencies until another keyframe. A recovery plan
+holds sequence numbers and starts each needed group at its keyframe.
+The [worker](haven_camera/unpack.py) verifies the first decoded picture,
+timestamps and dimensions before releasing selected pixels. Defaults
+allow one job per camera, two concurrent jobs overall and ten seconds
+per job. Linux media children have a 1.5 GiB address-space ceiling each
+and core dumps disabled. Budget separately for indexes, pipes, native
+codecs, active RGB images and consumer queues.
+
+The compressed ring can hold **unmasked** video. Set `pre_roll_s: 0`
+to omit it. Keep capture off if the source must mask pixels before
+they enter the host. Both roles must use the same normalized image
+plane. [Masks](haven_camera/masking.py) black out polygon interiors
+and edges at each decoded resolution. Quiet zones have no effect on
+that exclusion.
+
+Paired fixture files must start at the same scene instant. Their first
+presentation timestamps share a monotonic origin even with reordered
+B-frames. For a private RTSP input, supply measured per-role
+`Timing(delay_ms=..., uncertainty_ms=...)` relative to the decode clock.
+The offset follows drift by up to 1 ms/s. Arrival jitter and timestamp
+rounding add to uncertainty. An uncalibrated role has unknown uncertainty
+and cannot provide an aligned pair. Physical timing remains unverified.
+
+Run the [packet tests](tests/test_ring.py) and
+[generated video tests](tests/test_recovery.py) with the video extra.
+
+```sh
+python -m unittest discover -s tests -p test_ring.py -v
+python -m unittest discover -s tests -p test_recovery.py -v
+```
 
 ## Scenario v1
 
@@ -241,6 +313,7 @@ vehicle and delayed motion at 500 ms. Compare `observed_at` with
 
 | Package | Adapter interface | Scenario and report | Settings | Models and live contracts |
 |---|---|---|---|---|
+| 0.4.0 | fixture v1, private PyAV stream v1 with buffered recovery | JSON v1 | YAML v1 | Local masked video only |
 | 0.3.0 | fixture v1, private PyAV stream v1 | JSON v1 | YAML v1 | Local video input only |
 | 0.2.0 | fixture v1 | JSON v1 | YAML v1 | None |
 | 0.1.0 | fixture v1 | JSON v1 | None | None |

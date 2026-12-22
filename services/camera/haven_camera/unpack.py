@@ -1,0 +1,83 @@
+"""On-demand PyAV worker. Decode only requested prefixes, return only masked RGB."""
+
+import json
+import sys
+from fractions import Fraction
+
+from .decoder import _rgb
+from .masking import Mask
+from .settings import Region
+from .video import MAX_PIXELS, Header
+from .worker import limit_memory
+
+
+def _run():
+    import av
+
+    source, output = sys.stdin.buffer, sys.stdout.buffer
+    mask = Mask(tuple(Region.model_validate(m) for m in json.loads(source.readline())))
+    codec = None
+    targets = {}
+
+    def decode(packet):
+        nonlocal codec, first
+        try:
+            for frame in codec.decode(packet):
+                if (
+                    frame.is_corrupt
+                    or frame.pts is None
+                    or (frame.width, frame.height) != dimensions
+                    or (first and (not frame.key_frame or frame.pts != key_pts))
+                ):
+                    raise ValueError("invalid decoded picture")
+                first = False
+                sequence = targets.pop(frame.pts, None)
+                if sequence is not None:
+                    rgb = mask.apply(_rgb(frame, MAX_PIXELS * 3), *dimensions)
+                    output.write(f"{sequence}\n".encode())
+                    output.write(rgb)
+        except (av.error.FFmpegError, ValueError):
+            # Never continue with concealed or mismapped references.
+            codec = None
+
+    for line in source:
+        if line == b"end\n":
+            if codec is not None:
+                decode(None)
+            output.write(b"ok\n")
+            output.flush()
+            return
+        seq, wanted, fields = json.loads(line)
+        header = Header.model_validate(fields)
+        parameters = source.read(header.parameters_size)
+        data = source.read(header.size)
+        if len(data) != header.size:
+            raise EOFError
+        if header.keyframe:
+            if codec is not None:
+                decode(None)
+            targets.clear()
+            dimensions = header.width, header.height
+            first = True
+            key_pts = header.pts
+            codec = av.CodecContext.create(header.codec, "r")
+            codec.thread_count = 1
+            codec.options = {"max_pixels": str(MAX_PIXELS), "err_detect": "explode"}
+            codec.width, codec.height = dimensions
+            if parameters:
+                codec.extradata = parameters
+        if codec is not None:
+            packet = av.Packet(data)
+            packet.pts, packet.dts = header.pts, header.dts
+            packet.time_base = Fraction(header.numerator, header.denominator)
+            if wanted:
+                targets[header.pts] = seq
+            decode(packet)
+        # Acknowledge every packet to keep both pipe directions bounded.
+        output.write(b"ok\n")
+        output.flush()
+
+
+if __name__ == "__main__":
+    limit_memory()
+    _run()

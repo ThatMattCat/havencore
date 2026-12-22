@@ -1,0 +1,137 @@
+"""A single stream epoch in RAM. Indexes and decode plans contain no pixel copies."""
+
+from collections import Counter, OrderedDict
+
+from .video import Gap, RingLimits, Video
+
+MAX_PACKETS = 4096
+
+
+class PacketRing:
+    """Keep complete decode prefixes. Never start in the middle of a GOP."""
+
+    def __init__(self, limits: RingLimits):
+        self.limits = limits
+        self._packets: OrderedDict[int, Video] = OrderedDict()
+        self.size = 0
+        self.counts: Counter[str] = Counter()
+        self._need_key = True
+        self._next_dts: int | None = None
+
+    def __len__(self):
+        return len(self._packets)
+
+    def clear(self):
+        self._packets.clear()
+        self.size = 0
+        self.discontinuity()
+
+    def discontinuity(self):
+        """Packets after a drop may depend on the missing reference."""
+        self._need_key = True
+        self._next_dts = None
+
+    def _evict_group(self, reason: str):
+        while self._packets:
+            _, old = self._packets.popitem(last=False)
+            self.size -= old.size
+            self.counts[reason] += 1
+            if (
+                self._packets
+                and next(iter(self._packets.values())).sample.header.keyframe
+            ):
+                return
+        self.discontinuity()
+
+    @property
+    def expires_ms(self) -> int | None:
+        if self._packets:
+            first = next(iter(self._packets.values()))
+            return first.sample.header.arrival_ms + self.limits.seconds * 1000
+        return None
+
+    def expire(self, now: int):
+        while self._packets and self.expires_ms <= now:
+            self._evict_group("expired")
+
+    def append(self, item: Video, now: int):
+        self.expire(now)
+        h = item.sample.header
+        if (
+            item.size > self.limits.bytes
+            or now - h.arrival_ms >= self.limits.seconds * 1000
+        ):
+            self.counts["rejected"] += 1
+            self.discontinuity()
+            return
+        order = h.millis(h.pts if h.dts is None else h.dts)
+        if self._next_dts is not None and abs(order - self._next_dts) > 2:
+            self.counts["gap"] += 1
+            self.discontinuity()
+        while self.size + item.size > self.limits.bytes or len(self) >= MAX_PACKETS:
+            self._evict_group("pressure")
+        if self._need_key and not h.keyframe:
+            self.counts["missing_key"] += 1
+            return
+        self._need_key = False
+        self._next_dts = order + h.duration_ms if h.duration_ms else None
+        self._packets[item.sequence] = item
+        self.size += item.size
+
+    def __contains__(self, sequence: int) -> bool:
+        return sequence in self._packets
+
+    def _packet(self, sequence: int) -> Video | None:
+        """Private input to the masked decoder only."""
+        return self._packets.get(sequence)
+
+    def nearest(self, at: int, tolerance: int) -> int | None:
+        """Return the closest presentation time, charging uncertainty to the budget."""
+        item = min(
+            self._packets.values(),
+            key=lambda p: (abs(p.observed_ms - at), p.observed_ms),
+            default=None,
+        )
+        if item is None or item.uncertainty_ms is None:
+            return None
+        if abs(item.observed_ms - at) + item.uncertainty_ms > tolerance:
+            return None
+        # A near frame on either side of an outage cannot fill the hole.
+        previous = max(
+            (p for p in self._packets.values() if p.observed_ms <= at),
+            key=lambda p: p.observed_ms,
+            default=None,
+        )
+        if previous is None:
+            return None
+        duration = previous.sample.header.duration_ms
+        if duration and at >= previous.observed_ms + duration:
+            return None
+        if sum(p.observed_ms == item.observed_ms for p in self._packets.values()) != 1:
+            return None
+        return item.observed_ms
+
+    def plan(self, start: int, end: int) -> list[tuple[int, bool]]:
+        """Select by PTS, then walk backwards in DTS order to each needed key."""
+        plan = []
+        decoding = False
+        for seq, item in reversed(self._packets.items()):
+            wanted = start <= item.observed_ms < end
+            if wanted or decoding:
+                plan.append((seq, wanted))
+                decoding = not item.sample.header.keyframe
+        plan.reverse()
+        return plan
+
+
+def missing(start: int, end: int, intervals: list[tuple[int, int]]) -> list[Gap]:
+    """Complement of actually decoded presentation intervals, including both ends."""
+    gaps = []
+    cursor = start
+    for left, right in sorted(intervals):
+        if left > cursor:
+            gaps.append(Gap("missing", cursor, left))
+        cursor = max(cursor, right)
+    if cursor < end:
+        gaps.append(Gap("missing", cursor, end))
+    return gaps

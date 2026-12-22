@@ -173,6 +173,11 @@ reference atomically. Keep deletion and revocation effective in both.
 
 ## Capture and timing
 
+The private [reader](../../../services/camera/README.md#reader-contract)
+and [masked recovery](../../../services/camera/README.md#masked-recovery)
+support synthetic checks of pre-roll, timing and stop controls. Hardware
+calibration, identity association and permanent evidence remain separate.
+
 - Give each physical camera a stable ID independent of an HA entity rename.
   Resolve the HA device, stream roles, binary sensors and settings
   explicitly. Preserve the existing camera registry and FOV mapping.

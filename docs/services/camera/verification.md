@@ -109,7 +109,20 @@ epoch, work counts and a redacted comparison with expected observations.
 The separate [video tests](../../../services/camera/README.md#concurrent-video-ingest)
 use generated MPEG-2 files and an opt-in loopback H.264 RTSP server.
 They exercise concurrent capture, reader recovery and epoch boundaries.
-Pre-roll, cross-stream alignment and hardware timing need separate checks.
+The [recovery tests](../../../services/camera/README.md#masked-recovery)
+pair H.264 in Matroska and MPEG-TS, check the brightness of aligned frames,
+verify both masks and compare missing intervals in generated MPEG-2.
+The fixture clock assumes each pair starts at the same instant. Check
+actual delay, drift, fields of view and hardware timing separately.
+
+The CAM-04d memory check simulated 120 seconds across three independent
+rings. Each received ten 100,000-byte packets per second, including four
+bytes of parameters per packet, with one keyframe per second. Limits were
+20 seconds and 20,000,000 bytes per ring. Combined payload stayed at
+60,000,000 bytes at 20, 60 and 120 seconds and fell to zero on stop.
+Peak Python process RSS was about 93 MiB with allocation tracing enabled.
+This measures the ring and indexes alone. Budget active decoders, RGB
+output and other services separately.
 
 As adapters ship, keep the command, fixture generator, seed and dependency
 versions in the service README. For integration tests use a disposable

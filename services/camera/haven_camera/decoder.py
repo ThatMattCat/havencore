@@ -5,14 +5,17 @@ import sys
 import time
 from pathlib import Path
 
-from .video import MAX_PAYLOAD, Header
+from .masking import Mask
+from .settings import Region
+from .video import MAX_PAYLOAD, MAX_PIXELS, Header
+from .worker import limit_memory
 
 
-def _rgb(frame) -> bytes:
+def _rgb(frame, limit=MAX_PAYLOAD) -> bytes:
     # PyAV planes can have padded rows. Never transfer the padding.
     row = frame.width * 3
-    if row * frame.height > MAX_PAYLOAD:
-        raise ValueError("oversized substream")
+    if row * frame.height > limit:
+        raise ValueError("oversized image")
     plane = frame.reformat(format="rgb24").planes[0]
     pixels = memoryview(plane)
     stride = plane.line_size
@@ -21,10 +24,33 @@ def _rgb(frame) -> bytes:
     return b"".join(pixels[i * stride : i * stride + row] for i in range(frame.height))
 
 
-def _run(source: str, role: str, origin_ms: int | None) -> None:
+def _leading_dts(packets):
+    """Matroska may omit the first few DTS values on a reordered stream."""
+    leading = []
+    for packet in packets:
+        if packet.dts is not None:
+            order = packet.dts
+            for previous in reversed(leading):
+                order -= previous.duration
+                previous.dts = order
+            yield from leading
+            leading.clear()
+            yield packet
+            yield from packets
+            return
+        if not packet.size or not packet.duration:
+            break
+        leading.append(packet)
+        if len(leading) > 16 or sum(p.size for p in leading) > MAX_PAYLOAD:
+            raise ValueError("missing decode timestamps")
+    raise ValueError("incomplete decode clock")
+
+
+def _run(source: str, role: str, origin_ms: int | None, masks: list) -> None:
     import av
 
-    pixels = MAX_PAYLOAD // 3 if role == "sub" else 8192 * 4320
+    mask = Mask(tuple(Region.model_validate(m) for m in masks))
+    pixels = MAX_PAYLOAD // 3 if role == "sub" else MAX_PIXELS
     options = {"threads": "1", "max_pixels": str(pixels)}
     if origin_ms is None:
         options.update(
@@ -57,7 +83,10 @@ def _run(source: str, role: str, origin_ms: int | None) -> None:
         base = None
         started = False
         output = sys.stdout.buffer
-        for packet in container.demux(stream):
+        packets = container.demux(stream)
+        if origin_ms is not None and role == "main" and codec.has_b_frames:
+            packets = _leading_dts(packets)
+        for packet in packets:
             if packet.is_corrupt:
                 raise ValueError("corrupt video")
             if role == "main" and not packet.size:
@@ -78,11 +107,16 @@ def _run(source: str, role: str, origin_ms: int | None) -> None:
                 dts = unit.dts if role == "main" else None
                 tick = unit.time_base
                 arrival = time.monotonic_ns() // 1_000_000
+                presentation = None
+                timestamp = unit.pts * tick
                 if origin_ms is not None:
                     # A reopened fixture continues on the same playback clock.
                     order = unit.pts if dts is None else dts
                     if base is None:
                         base = order * tick
+                        first_pts = unit.pts * tick
+                    timestamp -= first_pts
+                    presentation = origin_ms + int(timestamp * 1000)
                     due = origin_ms + int((order * tick - base) * 1000)
                     if due > arrival:
                         time.sleep((due - arrival) / 1000)
@@ -90,7 +124,7 @@ def _run(source: str, role: str, origin_ms: int | None) -> None:
                 if role == "sub":
                     width, height = unit.width, unit.height
                     pixel_format = unit.format.name
-                    data = _rgb(unit)
+                    data = mask.apply(_rgb(unit), width, height)
                 else:
                     width, height = codec.width, codec.height
                     pixel_format = codec.pix_fmt or ""
@@ -110,6 +144,10 @@ def _run(source: str, role: str, origin_ms: int | None) -> None:
                         unit.key_frame if role == "sub" else unit.is_keyframe
                     ),
                     arrival_ms=arrival,
+                    presentation_ms=presentation,
+                    # Difference of endpoints avoids fictitious gaps at 30 fps.
+                    duration_ms=int((timestamp + (unit.duration or 0) * tick) * 1000)
+                    - int(timestamp * 1000),
                     size=len(data),
                     parameters_size=len(parameters),
                 )
@@ -122,4 +160,5 @@ def _run(source: str, role: str, origin_ms: int | None) -> None:
 
 
 if __name__ == "__main__":
+    limit_memory()
     _run(**json.load(sys.stdin))

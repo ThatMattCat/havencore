@@ -1,7 +1,8 @@
-"""Internal, pre-mask video contract. No reader starts at import time."""
+"""Private compressed packets and masked video. No reader starts at import time."""
 
 from collections.abc import Mapping
 from dataclasses import dataclass, field
+from datetime import datetime
 from ipaddress import IPv4Address, IPv4Network
 from pathlib import Path
 from typing import Literal
@@ -9,16 +10,29 @@ from urllib.parse import urlsplit
 
 from pydantic import Field, SecretStr, model_validator
 
-from .settings import Id, Inventory, Model, Settings, resolve
+from .settings import Id, Inventory, Model, Region, Settings, resolve
 
 Role = Literal["sub", "main"]
 StreamKey = tuple[str, Role]
 MAX_PAYLOAD = 8 * 1024 * 1024
 MAX_PARAMETERS = 64 * 1024
+MAX_PIXELS = 8192 * 4320
 LOCAL_NETWORKS = tuple(
     IPv4Network(network)
     for network in ("127.0.0.0/8", "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16")
 )
+
+
+class Timing(Model, frozen=True):
+    """Operator calibration of this role's delay relative to its decode clock."""
+
+    delay_ms: int = Field(ge=0, le=10000)
+    uncertainty_ms: int = Field(ge=0, le=10000)
+
+
+class RingLimits(Model, frozen=True):
+    seconds: int = Field(ge=1, le=120)
+    bytes: int = Field(ge=1, le=256 * 1024 * 1024)
 
 
 class Stream(Model, frozen=True):
@@ -28,6 +42,9 @@ class Stream(Model, frozen=True):
     role: Role
     source: Path | SecretStr = Field(repr=False, exclude=True)
     detect_fps: int = Field(5, ge=1, le=30)
+    timing: Timing | None = None
+    ring: RingLimits | None = None
+    masks: tuple[Region, ...] = Field((), max_length=32, repr=False)
 
     @property
     def key(self) -> StreamKey:
@@ -35,6 +52,10 @@ class Stream(Model, frozen=True):
 
     @model_validator(mode="after")
     def local_source(self):
+        if self.role != "main" and self.ring:
+            raise ValueError("only compressed video can be buffered")
+        if self.role == "main" and self.masks and self.ring is None:
+            raise ValueError("raw packet delivery cannot apply masks")
         if isinstance(self.source, Path):
             if not self.source.is_file() or self.source.suffix not in {".mkv", ".ts"}:
                 raise ValueError("expected a local video fixture")
@@ -74,12 +95,20 @@ def fixture_streams(
             path = paths.get((camera.source.ref, role))
             if not isinstance(path, Path):
                 raise TypeError("missing local fixture binding")
+            capture = effective.capture
             streams.append(
                 Stream(
                     camera=camera.id,
                     role=role,
                     source=path,
-                    detect_fps=effective.capture.detect_fps,
+                    detect_fps=capture.detect_fps,
+                    masks=effective.masks,
+                    ring=RingLimits(
+                        seconds=capture.pre_roll_s + capture.post_roll_s,
+                        bytes=capture.ring_mib * 1024 * 1024,
+                    )
+                    if role == "main"
+                    else None,
                 )
             )
     return streams
@@ -98,6 +127,9 @@ class Header(Model, frozen=True):
     dts: int | None
     keyframe: bool
     arrival_ms: int
+    duration_ms: int = Field(0, ge=0, le=10000)
+    # Replay has a shared origin even when the two files have different DTS.
+    presentation_ms: int | None = None
     size: int = Field(ge=1, le=MAX_PAYLOAD)
     parameters_size: int = Field(ge=0, le=MAX_PARAMETERS)
 
@@ -125,3 +157,40 @@ class Sample:
             h.denominator,
             self.parameters,
         )
+
+
+@dataclass(frozen=True)
+class Timestamp:
+    stream: StreamKey
+    epoch: int
+    sequence: int
+    observed_ms: int
+    observed_at: datetime
+    received_at: datetime
+    uncertainty_ms: int | None
+    session: object = field(repr=False)
+
+
+@dataclass(frozen=True)
+class Video(Timestamp):
+    sample: Sample
+
+    @property
+    def size(self) -> int:
+        return len(self.sample.data) + len(self.sample.parameters)
+
+
+@dataclass(frozen=True)
+class Picture(Timestamp):
+    """One recovered, masked RGB24 image. No reference back to private packets."""
+
+    width: int
+    height: int
+    rgb: bytes = field(repr=False)
+
+
+@dataclass(frozen=True)
+class Gap:
+    reason: str
+    start_ms: int
+    end_ms: int | None = None
