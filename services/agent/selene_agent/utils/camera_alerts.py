@@ -13,6 +13,7 @@ from pydantic import UUID4, AwareDatetime, TypeAdapter
 
 from selene_agent.api import camera_visits
 from selene_agent.api.visit_models import Camera, Record, Revision
+from selene_agent.autonomy.camera_policy import PolicyFacts
 from selene_agent.services.camera_bridge import unique_fields
 from selene_agent.utils import config, reminders
 from selene_agent.utils.camera_ids import CAMERA_ENTITY
@@ -66,6 +67,7 @@ class Source(Record):
 
 class Worker(Source):
     status: str | None = None
+    policy_facts: PolicyFacts | None = None
 
 
 class Health(Record):
@@ -82,10 +84,11 @@ class Health(Record):
         if self.status != "ok" or self.paused is None:
             return {}
         return {
-            camera: binding
+            camera: {"source": binding, "fact_key": worker.policy_facts.key()}
             for camera, worker in self.cameras.items()
             if camera not in self.paused
             and worker.status == "running"
+            and worker.policy_facts
             and (binding := worker.binding(camera, self.mode, self.revision))
         }
 
@@ -112,16 +115,25 @@ class Authority:
         return json.dumps(enabled()), at, json.dumps(self.sources), self.control
 
 
-async def authority(engine):
-    if not engine or engine.is_paused() or engine._shutdown.is_set() or not enabled():
-        return
-    control = engine.control_revision
+async def current_health():
     try:
         async with asyncio.timeout(2):
             health = await camera_visits._read(Health, "/health")
     except (HTTPException, TimeoutError):
         return
-    if health.expires_at - health.observed_at > timedelta(seconds=5):
+    if (
+        health.observed_at <= now() < health.expires_at
+        and health.expires_at - health.observed_at <= timedelta(seconds=5)
+    ):
+        return health
+
+
+async def authority(engine):
+    if not engine or engine.is_paused() or engine._shutdown.is_set() or not enabled():
+        return
+    control = engine.control_revision
+    health = await current_health()
+    if not health:
         return
     result = Authority(
         engine, control, health.observed_at, health.expires_at, health.sources()
@@ -133,7 +145,7 @@ async def authority(engine):
 # Bind the decision to the current invitation, grant and assignment. The
 # revision advances on policy edits, recipient edits and phone consent.
 TARGETS = """
-    SELECT t.camera, t.pairing_id, t.assignment, p.revision, p.settings,
+    SELECT t.camera, t.pairing_id, t.assignment, p.revision, p.settings, p.fact_key,
            d.camera_alert_endpoint, d.people_access IN ('read','review') AS people,
            t.camera=ANY(d.sound_cameras) AS sound,
            t.preview_since,
@@ -144,7 +156,8 @@ TARGETS = """
     FROM camera_policy_targets t
     JOIN paired_devices d USING(pairing_id)
     JOIN camera_policies p USING(camera)
-    WHERE d.revoked_at IS NULL AND p.revision=($1::jsonb->>t.camera)::bigint
+    WHERE d.revoked_at IS NULL AND p.fact_key IS NOT NULL
+      AND p.revision=($1::jsonb->>t.camera)::bigint
       AND ((t.kind='phone' AND NOT d.display AND t.opted_in AND t.camera=ANY(d.visit_cameras))
         OR (t.kind='room' AND d.display AND t.assignment=d.assignment AND d.area_id IS NOT NULL
             AND (d.role_id IS NULL OR EXISTS (SELECT FROM permission_roles r
@@ -159,7 +172,8 @@ INBOX = f"""
     FROM camera_alerts a JOIN ({TARGETS}) t
       ON t.pairing_id=a.pairing_id AND t.camera=a.camera AND t.revision=a.policy_revision
       AND t.assignment IS NOT DISTINCT FROM a.assignment
-    JOIN camera_alert_visits v ON v.visit_id=a.visit_id AND v.source=($3::jsonb->a.camera)
+    JOIN camera_alert_visits v ON v.visit_id=a.visit_id AND v.source=($3::jsonb->a.camera->'source')
+      AND t.fact_key=($3::jsonb->a.camera->>'fact_key')
     WHERE a.control_revision=$4 AND a.expires_at>$2 AND (a.assignment IS NOT NULL OR
         ((NOT a.requires_people OR t.people) AND (NOT a.requires_sound OR t.sound)))
 """

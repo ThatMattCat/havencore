@@ -674,21 +674,34 @@ policy uses their service IDs and does not publish a camera revision.
 
 The [comparison](../../../services/agent/selene_agent/autonomy/camera_policy.py)
 generates an observation using the draft rule’s class, exact count, spatial
-condition, identity and contact. It assumes those inputs exist. A synthetic
-match cannot establish detector capability, sensor availability or a
-published dwell threshold. No previous alerts are supplied. Both policies
-use the same observation and instant with fresh home and away readings,
+condition, identity and contact. The [worker](../../../services/camera/haven_camera/shadow.py)
+reports its configured classes, recognition, lines and the actual tracker's
+timers for each zone and class through private health. Check the selected
+sample and both policies against that report. A three-second rule requires
+a three-second timer even when a higher threshold could eventually match.
+Known requires the matcher. Unresolved includes the absence of a decision.
+The production pilot has no HA visit inlet. Whole-house presence is a
+separate agent read. The check establishes configuration only. No
+previous alerts are supplied. Both policies use the same observation
+and instant with fresh home and away readings,
 a sleeping override, absent readings, disagreeing readings and an old
 reading. Sleep can change fresh home to sleeping. Quiet hours use the
 same local window logic as sleep, after priority resolution and cooldown.
-They reduce notify, priority and digest to history without falling through
-to another rule. Both outcomes remain visible.
+The autonomy default window also applies in the server time zone. Quiet
+hours and unavailable inputs reduce notify, priority and digest to
+history without falling through to another rule. Both outcomes remain
+visible. See the [preview fields](../../api-reference.md#camera-rules-and-recipients).
 
 The [agent](../../../services/agent/selene_agent/api/camera_rules.py)
 serializes edits per camera and locks relevant pairing rows during grant
 checks. A five-minute process-local proof binds a preview to the actor,
-revision, sample, policy and visible device choices. A write advances
-the revision, including a separate phone opt-in. Dashboard edits preserve
+revision, sample, policy, visible device choices and a fingerprint of
+the reported capabilities. The agent reads capabilities again before
+saving. Only a fully supported policy stores a non-null `fact_key`.
+An unsupported suppression rule can change the winning action, so it
+blocks the entire policy. Pre-upgrade saves have no key. Consent alone
+cannot supply one. A write advances the revision, including a separate
+phone opt-in. Dashboard edits preserve
 acceptance only for retained phone invitations. Grant removal clears
 that selection. Neither a setup grant alone nor a visit grant alone
 enables a target. A room selection binds the exact assignment and only
@@ -713,7 +726,13 @@ can issue the grant. The agent still requires independent policy pins.
   and an explicit paused list excluding this camera. The observation
   must be current with at most five seconds to expiry from observation.
   The camera must be running with `producer=rtsp`, a UUIDv4 `run_id`
-  and `delivery_authorized=true`. An adapter name alone grants nothing.
+  and `delivery_authorized=true`. Its capability fingerprint must match
+  the reviewed policy at decision, dispatch, hint, pickup, receipt and
+  public preview. A changed label, line or timer can therefore require a
+  new review even if no rule uses it. The fingerprint covers configured
+  facts. It excludes polygon coordinates and detection quality.
+  Check geometry and calibration separately. Degraded health, including
+  pilot silence or clipping, blocks all delivery while history can continue.
 - The exact current visit detail must independently carry its original
   `mode`, `producer`, `run_id`, `config_revision` and explicit
   `delivery_authorized=true`. Match the camera, writer and revision
@@ -734,7 +753,10 @@ can issue the grant. The agent still requires independent policy pins.
    processed revisions across restarts. Rebuild a rejected cursor from
    the beginning with the same age and duplicate checks.
 2. Evaluate new observations and new face decisions on current observations
-   less than 30 seconds old. Apply the saved mode, schedule and quiet
+   less than 30 seconds old. A new identification can also resolve a
+   fresh spatial condition on another sighting of that same member and
+   segment. Only a known-identity winner can use that recheck.
+   Apply the saved mode, schedule and quiet
    rules and autonomy default quiet hours. Bind each queued item to the
    engine control revision. Pause and restart invalidate pending and
    submitted items, including digests. Ignore observations before startup

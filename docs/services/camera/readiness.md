@@ -65,7 +65,7 @@ Shadow has no such routes. Production ownership and wiring remain open.
 evidence, review and erasure to the [face guard](../face-recognition/README.md#pilot-ownership).
 The [isolated check](verification.md#single-camera-ownership) covers
 switchback and withheld delivery. Normal Compose still starts neither
-a pilot nor the guard. Test policy activation separately in CAM-14h.
+a pilot nor the guard.
 
 **CAM-14g update.** Camera 0.32.0 adds an [optional audio session](../../../services/camera/README.md#pilot-sound)
 under the same guard. [Generated RTSP checks](verification.md#pilot-sound)
@@ -77,6 +77,11 @@ while video continues. The pilot still supports one camera only.
 now schedules selected scenes from retained evidence. The
 [verification](verification.md#selected-visit-analysis) used generated
 clips and a Glimmer stub. No client UI or automatic delivery was added.
+
+**CAM-14h update.** Camera 0.33.0 reports the installed worker’s rule
+inputs. [Generated policy checks](verification.md#policy-activation)
+connect preview, save, activation and paired pickup. Real recipients
+and device behavior remain outside this audit.
 
 ## Current capture and review
 
@@ -231,18 +236,27 @@ revision and targets. It does not publish thresholds to the camera.
 `camera_replay` is a separate fixture CLI. See `test_camera_rules`,
 `test_camera_policies` and `test_spatial`.
 
-**Reproduced mismatch.** Use `GeometryTests.setUp()` and
+**Original mismatch (CAM-13a).** Use `GeometryTests.setUp()` and
 `route([0.61] * 22)` from [test_spatial](../../../services/camera/tests/test_spatial.py)
 at the default 200 ms step. Compare a home-mode person rule in `path`
 with a three-second dwell and notify action. At noon UTC with fresh home
 presence, [the preview](../../../services/agent/selene_agent/autonomy/camera_policy.py)
-constructs a three-second fact and returns notify. Replacing that fact
+constructed a three-second fact and returned notify. Replacing that fact
 with each actual tracker fact gave history throughout. The worker emitted
 dwell at one and two seconds only. Changing `draft.rules[0].when.dwell_s`
 from one to three produced a three-second fact at 3,200 ms and the same
 agent evaluation returned notify. This checked the two functions with
-synthetic observations, without sending anything. CAM-14h needs to check
-fact availability and preview agreement before activation.
+synthetic observations, without sending anything.
+
+**Resolution (CAM-14h).** With one- and two-second timers the updated
+[preview](../../api-reference.md#camera-rules-and-recipients) identifies
+the unsupported dwell and shows effective History. A dry-run save in
+this state cannot deliver. After configuring three seconds, compare
+and save again. The [generated pilot](verification.md#policy-activation)
+confirmed agreement at home and away. The check covers configured facts.
+A particular visit still needs a reliable track, sufficient dwell, the
+requested identity evidence and any other matching conditions. A preview
+proves neither an activated policy nor receipt by a device.
 
 ### Delivery boundary
 
@@ -273,7 +287,7 @@ also report zero preview reads and zero deliveries at the digest hour
 for shadow, simulated replay and omitted mode. CAM-13d used a loopback double
 for production authority. The [pilot verification](verification.md#single-camera-ownership)
 now uses a guarded RTSP writer and retained origin fields.
-CAM-14h must verify policy activation against emitted facts.
+The [activation check](verification.md#policy-activation) uses these fields and the reviewed worker capabilities.
 
 ## Clients and controls
 

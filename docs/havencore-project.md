@@ -115,6 +115,15 @@ and never derive identity or alerts from them. [Synthetic checks](services/camer
 used a model stub. Android [wire notes](../../havencore-companion-app/docs/wire-protocol.md#paired-visit-history-cam-08a)
 only. Off by default, with no deployment, device change or real delivery.
 
+CAM-14h, 2026-12-22 UTC. [Policy activation](services/camera/verification.md#policy-activation)
+requires a supported review against the current worker’s configured
+facts. Old or unsupported policies need a fresh comparison and save.
+Phone opt-in and the exact server pin remain separate. Keep pins empty
+outside isolated tests. The dashboard and phone now distinguish missing
+inputs and quiet hours in examples. Preserve this in CAM-14i and identify
+recorded decisions separately. Generated RTSP and fake recipients only.
+No deployment, installation or physical trial.
+
 ### Completed camera development
 
 [HavenCore cameras](camera-plan.md) through CAM-12d, 2026-12-22.

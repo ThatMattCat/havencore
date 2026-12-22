@@ -1463,8 +1463,9 @@ test('rule review binds explicit recipients and clears stale drafts on conflict 
 		if (!body) return route.fulfill({json:data});
 		if (body.action === 'preview') {
 			last = body;
-			return route.fulfill({json:{...data,review:'fixture',cases:[
-				{case:'away',before:result,after:{...result,quiet:true,outcome:'priority',rule_id:'person_1'}}
+			const blocked = body.settings.rules[0].id === 'yard';
+			return route.fulfill({json:{...data,review:'fixture',unsupported:blocked ? {yard:'dwell'} : {},cases:[
+				{case:'away',before:result,after:{...result,quiet:!blocked,facts_blocked:blocked,outcome:'priority',rule_id:body.settings.rules[0].id}}
 			]}});
 		}
 		assert.deepEqual(body,{...last,action:'save',review:'fixture'});
@@ -1491,11 +1492,12 @@ test('rule review binds explicit recipients and clears stale drafts on conflict 
 	assert.equal(last.settings.rules[0].when.dwell_s,30);
 	assert.equal(last.settings.rules[0].action.priority,'high');
 	assert.equal(last.settings.quiet_hours.end,'07:00');
-	const away = page.getByText(/Away · History/);
+	const away = page.locator('summary').filter({hasText:/Away · History/});
 	await page.keyboard.press('Tab');
 	assert.ok(await away.evaluate(el => el === document.activeElement));
 	await page.keyboard.press('Enter');
-	await page.getByText(/Proposed · person_1 · Priority/).waitFor();
+	await page.getByText('Proposed · person_1 · History (Priority held by quiet hours)').waitFor();
+	await page.getByText('Example only · History (Priority held by quiet hours) · No alert sent').waitFor();
 	await cameraRender(page, 'rules', away);
 	await cameraRender(page, 'recipients', page.getByText('Selected access'));
 	for (const width of [320,390,768,1366]) {
@@ -1505,6 +1507,10 @@ test('rule review binds explicit recipients and clears stale drafts on conflict 
 	await page.getByLabel('Rule ID').fill('yard');
 	assert.equal(await page.getByText('Current → proposed').count(),0);
 	await button('Compare dry run');
+	await page.getByText('yard · Unsupported condition · porch · Dwell 30 s').waitFor();
+	await page.getByText(/Review and save again with verified inputs/).waitFor();
+	assert.match(await away.innerText(), /History \(camera inputs unverified\)/);
+	await cameraRender(page, "unsupported", page.getByText(/yard · Unsupported condition/));
 	await button('Confirm and save rules');
 	await page.getByText(/Saved and verified/).waitFor();
 	for (fail of ['conflict','lost']) {

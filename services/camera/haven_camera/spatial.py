@@ -230,15 +230,16 @@ class SpatialRules:
         self.minimum = config.min_score
         # Record facts at the configured class thresholds even when no mode
         # is known. Mode, schedule and action decisions belong to the agent.
-        thresholds = {}
+        thresholds = {
+            zone.id: {label: {self.options.dwell_s} for label in config.objects}
+            for zone in self.zones
+        }
         for rule in rules:
             if rule.camera == config.camera.id:
-                key = rule.zone, rule.when.label
-                thresholds.setdefault(key, {self.options.dwell_s}).add(
-                    rule.when.dwell_s
-                )
+                thresholds[rule.zone][rule.when.label].add(rule.when.dwell_s)
         self.thresholds = {
-            key: tuple(sorted(times)) for key, times in thresholds.items()
+            zone: {label: tuple(sorted(times)) for label, times in labels.items()}
+            for zone, labels in thresholds.items()
         }
 
     def masked(self, foot: Point) -> bool:
@@ -313,7 +314,7 @@ class SpatialRules:
         for z in self.zones:
             if z.min_score is not None and score < z.min_score:
                 continue
-            thresholds = self.thresholds.get((z.id, label), (options.dwell_s,))
+            thresholds = self.thresholds[z.id].get(label, (options.dwell_s,))
             path.zones[z.id] = _zone(z, options, old, path, thresholds, facts)
         for line in options.lines:
             path.lines[line.id] = _line(line, options, old, path, facts)

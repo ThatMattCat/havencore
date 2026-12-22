@@ -29,8 +29,16 @@
 	}
 
 	function summary(result) {
+		if (result.facts_blocked && result.outcome !== result.effective) return 'History (camera inputs unverified)';
 		return result.outcome === result.effective ? title(result.effective)
 			: title(result.effective)+' ('+title(result.outcome)+' held by quiet hours)';
+	}
+
+	function condition(item, reason) {
+		if (reason === 'dwell') return item.zone+' · Dwell '+item.when.dwell_s+' s';
+		if (reason === 'zone') return 'Zone '+item.zone;
+		if (reason === 'line') return 'Line '+item.when.line;
+		return title(reason)+' · '+title(item.when.class);
 	}
 
 	function spatial(kind) {
@@ -79,7 +87,7 @@
 				review = draft = state = null;
 				busy = false;
 				await send('load');
-				if (!signal.aborted && state?.revision === result.revision) message = 'Saved and verified · Delivery remains off.';
+				if (!signal.aborted && state?.revision === result.revision) message = 'Saved and verified · Server activation is separate.';
 				else throw new Error();
 			} else throw new Error();
 		} catch(e) {
@@ -239,7 +247,7 @@
 				</section>
 				<section>
 					<h3>Compare outcomes</h3>
-					<p>Test the selected rule’s activity and conditions in both revisions. Synthetic inputs assume the required sensors and shapes exist. The sleeping case uses a manual override. No previous alerts.</p>
+					<p>Both revisions use the same synthetic event with no prior alerts. The server checks the proposed rules against the camera settings. The sleeping case uses a manual override.</p>
 					<label>Example time (UTC)<input type="datetime-local" required bind:value={at} /></label>
 					<button class="primary" type="submit">Compare dry run</button>
 				</section>
@@ -248,11 +256,22 @@
 		{#if review}
 			<section class="review">
 				<h3 bind:this={heading} tabindex="-1">Current → proposed</h3>
+				{#if !review.unsupported}
+					<p>Camera inputs could not be verified. Review again when the camera service is available.</p>
+				{:else if Object.keys(review.unsupported).length}
+					<p>The camera cannot supply every condition. Check these rules before activation.</p>
+					{#each draft.rules as item}
+						{#if Object.hasOwn(review.unsupported, item.id)}
+							<p>{item.id} · Unsupported condition · {condition(item, review.unsupported[item.id])}</p>
+						{/if}
+					{/each}
+				{/if}
 				{#each review.cases as row}
 					<details>
 						<summary>{title(row.case)} · {summary(row.before)} → {summary(row.after)}</summary>
+						<p>Example only · {summary(row.after)} · No alert sent</p>
 						{#each [row.before,row.after] as result,i}
-							<h4>{i ? 'Proposed' : 'Current'} · {result.rule_id ?? 'Default'} · {title(result.outcome)}{result.quiet ? ' · Quiet hours' : ''}</h4>
+							<h4>{i ? 'Proposed' : 'Current'} · {result.rule_id ?? 'Default'} · {summary(result)}</h4>
 							<p>{result.household.local} · Mode {title(result.household.mode)} · Presence {title(result.household.presence)} · Source {title(result.household.source)}</p>
 							<p>{title(result.facts.label)} · {result.facts.count ?? 'Sensor'} · {result.facts.identity ?? 'No identity'} · Contact {result.facts.contact}</p>
 							{#each result.facts.spatial as f}<p>{title(f.kind)} · {f.zone ?? f.line} {f.direction ?? ''} {f.duration_ms ? f.duration_ms/1000+' s' : ''}</p>{/each}
@@ -267,6 +286,16 @@
 					<p>{describe[o.target.kind]} · {o.label} {o.area ?? ''} · {o.target.pairing_id}
 						{o.target.kind === 'phone' && !o.opted_in ? ' · Waiting for opt-in' : ''}</p>
 				{:else}<p>No recipients or phone editors selected.</p>{/each}
+				{#if !review.unsupported || Object.keys(review.unsupported).length}
+					<p>Example only · No alert sent. Review and save again with verified inputs before activation.</p>
+				{:else}
+					{#each review.cases as row}
+						{#if row.after.outcome !== row.after.effective}
+							<p>{title(row.case)} · {summary(row.after)}</p>
+						{/if}
+					{/each}
+					<p>Example only · No alert sent. Phone consent and server activation are separate.</p>
+				{/if}
 				<button class="primary" disabled={busy} onclick={() => send('save')}>Confirm and save rules</button>
 			</section>
 		{/if}

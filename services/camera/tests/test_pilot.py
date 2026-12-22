@@ -116,6 +116,13 @@ class PilotCase(PostgresCase):
     def start(self, **changes):
         return self.supervisor(**changes).supervise(self.root, self.root, self.client)
 
+    async def ticket(self):
+        reader, writer = await asyncio.open_unix_connection(self.root / "legacy.sock")
+        try:
+            return (await reader.readline()).decode().split()
+        finally:
+            writer.close()
+
     def api(self, supervisor):
         return httpx.AsyncClient(
             transport=httpx.ASGITransport(
@@ -190,13 +197,6 @@ class PilotTests(PilotCase):
                 self.assertFalse(await self.ticket())
 
         asyncio.run(run())
-
-    async def ticket(self):
-        reader, writer = await asyncio.open_unix_connection(self.root / "legacy.sock")
-        try:
-            return (await reader.readline()).decode().split()
-        finally:
-            writer.close()
 
     @unittest.skipUnless(
         os.getenv("HAVEN_CAMERA_TEST_LOOPBACK") == "1", "loopback RTSP"

@@ -17,6 +17,7 @@ from selene_agent.api.visit_models import Camera, Target
 from selene_agent.autonomy.camera_policy import Sample, Settings, compare
 from selene_agent.autonomy.camera_rules import Model
 from selene_agent.services.camera_bridge import unique_fields
+from selene_agent.utils import camera_alerts
 from selene_agent.utils.device_registry import device_registry
 
 # Stateless review bound to one agent process. The checked revision makes a save single use.
@@ -147,12 +148,13 @@ async def _options(conn, camera, uid):
     return result
 
 
-def _proof(item, uid, options, stamp):
+def _proof(item, uid, options, stamp, fact_key):
     payload = [
         stamp,
         str(uid),
         item.model_dump(mode="json", by_alias=True, exclude={"review", "action"}),
         list(options.values()),
+        fact_key,
     ]
     data = json.dumps(payload, sort_keys=True).encode()
     return stamp + "." + hmac.new(_KEY, data, hashlib.sha256).hexdigest()
@@ -181,6 +183,17 @@ async def policy(camera, uid=None, item=None):
             deny(404)
     elif item and item.targets is not None:
         deny(403)
+
+    # Never hold device locks across an upstream read. Recheck the editor
+    # grant in the transaction before returning any comparison or saving.
+    if item and item.settings:
+        if uid and camera not in (await access(uid))["edit"]:
+            deny(403)
+        health = await camera_alerts.current_health()
+        worker = health.cameras.get(camera) if health else None
+        facts = worker.policy_facts if worker else None
+        fact_key = facts.key() if facts else None
+        unsupported = facts.unsupported(item.settings) if facts else None
 
     async with device_registry.transaction() as conn:
         # Serialize the initial revision too, without creating rows on reads or previews.
@@ -231,23 +244,28 @@ async def policy(camera, uid=None, item=None):
         now = int(time.time())
         if item.action == "preview":
             try:
-                cases = compare(camera, settings, item.settings, item.sample)
+                cases = compare(camera, settings, item.settings, item.sample, facts)
             except (ValueError, OverflowError):
                 deny(422)
             return dict(
-                result, cases=cases, review=_proof(item, uid, options, str(now))
+                result,
+                cases=cases,
+                unsupported=unsupported,
+                review=_proof(item, uid, options, str(now), fact_key),
             )
         stamp = item.review.split(".")[0]
         if not 0 <= now - int(stamp) < 300 or not secrets.compare_digest(
-            item.review, _proof(item, uid, options, stamp)
+            item.review, _proof(item, uid, options, stamp, fact_key)
         ):
             deny(409)
         await conn.execute(
-            """INSERT INTO camera_policies(camera,revision,settings) VALUES ($1,$2,$3)
-               ON CONFLICT (camera) DO UPDATE SET revision=excluded.revision,settings=excluded.settings""",
+            """INSERT INTO camera_policies(camera,revision,settings,fact_key) VALUES ($1,$2,$3,$4)
+               ON CONFLICT (camera) DO UPDATE SET revision=excluded.revision,
+               settings=excluded.settings,fact_key=excluded.fact_key""",
             camera,
             revision + 1,
             item.settings.model_dump_json(by_alias=True),
+            fact_key if unsupported == {} else None,
         )
         if item.targets is not None:
             await _replace(conn, camera, item.targets, options)

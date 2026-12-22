@@ -534,10 +534,10 @@ The build needs the public artifacts or their build cache. The test runs
 offline without the USB overlay.
 
 ```sh
-docker build --target coral -t havencore-camera:0.32.0-coral services/camera
+docker build --target coral -t havencore-camera:0.33.0-coral services/camera
 HAVEN_CAMERA_TEST_MODEL=/absolute/path/to/ssd_mobilenet_v1_12.onnx \
 HAVEN_CAMERA_TEST_CORAL=/absolute/path/to/tflite-pair \
-  services/camera/test-shadow.sh havencore-camera:0.32.0-coral
+  services/camera/test-shadow.sh havencore-camera:0.33.0-coral
 ```
 
 The [image test](tests/coral_smoke.py) checks the model pair, the TFLite
@@ -1291,6 +1291,38 @@ available without review. For isolated fake recipients only, publishing
 The agent still requires the exact policy pin, current grants and consent.
 The worker sends no user notifications.
 
+### Policy verification
+
+Camera 0.33.0 reports the configured labels, recognition, line IDs and
+zone timers on [private health](../../docs/api-reference.md#private-camera-visits).
+The tracker emits the spatial default `dwell_s` for every supported class
+in every zone, plus each configured camera rule timer for its own class
+and zone. Enable spatial analysis before expecting zone or line events.
+The agent checks these inputs for every rule. It owns modes, schedules,
+recipients and actions. A policy save never publishes a camera timer.
+Review and save again if the reported capabilities change. See the
+[activation gates](../../docs/services/camera/design.md#deliver-camera-alerts).
+
+To repeat the [generated check](../../docs/services/camera/verification.md#policy-activation)
+use the disposable PostgreSQL and loopback environment from
+[pilot sound](#pilot-sound) with both pinned CPU models. From
+`services/camera`, write only synthetic private API responses to a
+new file in a temporary directory.
+
+```bash
+trial=$(mktemp -d)
+export HAVEN_CAMERA_TEST_FEED="$trial/feed.json"
+python -B -m unittest discover -s tests -p policy_feed.py -v
+```
+
+Mount that file read-only in a separate offline agent test environment,
+set `HAVEN_CAMERA_TEST_FEED` there to the mounted path and run
+`python -m pytest -q tests/test_camera_alerts.py` from the agent root
+with a disposable registry. The test uses a loopback HTTP feed, fake
+presence, recipients and simulated time. It needs no device, real topic,
+agent configuration change or shared broker. The optional generated
+cases skip when the variable is absent.
+
 ### Pilot sound
 
 Camera 0.32.0 can analyze one separately consented RTSP microphone on the
@@ -1427,7 +1459,7 @@ and the PostgreSQL and Mosquitto images from Compose cached locally, run
 
 ```sh
 HOST_IP_ADDRESS=127.0.0.1 docker compose --env-file /dev/null --profile kokoro --profile camera-shadow config --quiet
-docker build -t havencore-camera:0.32.0 services/camera
+docker build -t havencore-camera:0.33.0 services/camera
 HAVEN_CAMERA_TEST_MODEL=/absolute/path/to/ssd_mobilenet_v1_12.onnx services/camera/test-shadow.sh
 ```
 
@@ -1585,7 +1617,7 @@ sound and rollback checks, with their optional variables unset.
 ```sh
 HAVEN_CAMERA_TEST_MODEL=/absolute/path/to/ssd_mobilenet_v1_12.onnx \
 HAVEN_CAMERA_TEST_AGENT_IMAGE=agent:latest HAVEN_CAMERA_TEST_RTSP=1 \
-services/camera/test-shadow.sh havencore-camera:0.32.0
+services/camera/test-shadow.sh havencore-camera:0.33.0
 ```
 
 The script creates a disposable internal network and generated H.264
@@ -2137,6 +2169,7 @@ and [upgrade steps](EXTENDING.md#upgrade-or-revert).
 
 | Package | Adapter interface | Scenario and report | Settings | Models and live contracts |
 |---|---|---|---|---|
+| 0.33.0 | Private health reports configured policy facts | Replay unchanged | Settings and inventory unchanged | Agent checks exact zone and class timers before activation |
 | 0.32.0 | Optional RTSP audio reader for the guarded pilot | Replay unchanged | Optional inventory `rtsp.audio.endpoint_ref` and existing microphone consent | Same YAMNet pin, sound metadata and health fields |
 | 0.31.0 | Exclusive pilot guard and optional matcher run UUID | Replay unchanged | Explicit production owner and catalog pin | Nullable visit origin and private writer health, pilot command only |
 | 0.30.0 | Optional closed visit review and erasure | Replay command unchanged | Run init for review history and erased profiles | New review API and optional paired fields. Keep compatible readers after review |

@@ -2,13 +2,17 @@
 
 # ruff: noqa: F811
 import asyncio
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import httpx
 import pytest
 from fastapi import FastAPI
-
 from selene_agent.api import camera_rules, camera_setup, pairing
+from selene_agent.autonomy.camera_policy import PolicyFacts
+from selene_agent.utils import camera_alerts
 from selene_agent.utils.device_registry import device_registry as registry
+
 from tests.test_device_registry import pool  # noqa: F401
 from tests.test_displays import display
 from tests.test_rooms import pair
@@ -88,6 +92,22 @@ async def prepare(c):
     )
     targets = [o["target"] for o in options if o["target"]["pairing_id"] != str(other)]
     return uid, auth, guest, room, kiosk, dict(EDIT, targets=targets)
+
+
+@pytest.fixture(autouse=True)
+def available(monkeypatch):
+    facts = PolicyFacts(
+        objects=("person", "animal", "vehicle"),
+        zones={"yard": {"animal": (5,)}, "driveway": {"vehicle": (90,)}},
+        lines=("door",),
+        sounds=("knock",),
+        ha=("contact",),
+        recognition=True,
+    )
+    worker = SimpleNamespace(policy_facts=facts)
+    health = SimpleNamespace(cameras={"entry": worker, "other": worker})
+    monkeypatch.setattr(camera_alerts, "current_health", AsyncMock(return_value=health))
+    return worker
 
 
 async def test_compare_synthetic_conflicts_missing_and_quiet_boundary(client, pool):

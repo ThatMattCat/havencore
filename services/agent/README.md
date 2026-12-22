@@ -419,6 +419,8 @@ All configuration is via environment variables (loaded in `selene_agent/utils/co
 | `AUTONOMY_MQTT_ENABLED` | `false` | Enable the MQTT listener for reactive autonomy |
 | `AUTONOMY_MQTT_CLIENT_ID` | `selene-autonomy` | MQTT client id for the autonomy listener |
 | `AUTONOMY_MQTT_RECONNECT_MAX_SEC` | `60` | Max backoff for MQTT reconnect attempts |
+| `AUTONOMY_CAMERA_ALERTS` | `{}` | Exact [reviewed policy revisions](../../docs/companion-pairing.md#camera-alerts). Keep empty outside isolated tests. Delivery requires matching inputs and healthy production authority. |
+| `AUTONOMY_CAMERA_PRESENCE` | — | Optional HA binary sensor for whole-house occupancy. Independent of face decisions. |
 | `AUTONOMY_DEFAULT_QUIET_START` | — | Default quiet-hours start time (HH:MM) |
 | `AUTONOMY_DEFAULT_QUIET_END` | — | Default quiet-hours end time (HH:MM) |
 | `AUTONOMY_DEFAULT_QUIET_POLICY` | `defer` | Quiet-hours policy: `defer` or `drop` |

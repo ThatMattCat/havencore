@@ -53,6 +53,8 @@ CREATE TABLE IF NOT EXISTS camera_policies (
     revision BIGINT NOT NULL,
     settings JSONB NOT NULL
 );
+-- No old or unverified dry run can authorize an alert.
+ALTER TABLE camera_policies ADD COLUMN IF NOT EXISTS fact_key TEXT;
 CREATE TABLE IF NOT EXISTS camera_policy_targets (
     camera TEXT NOT NULL REFERENCES camera_policies,
     pairing_id UUID NOT NULL REFERENCES paired_devices,

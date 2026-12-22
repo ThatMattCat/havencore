@@ -1823,7 +1823,7 @@ separate opt-ins. Neither starts through the checked-in Compose files.
   were empty. Repeating with switchback after queuing but before
   dispatch produced no hint or pickup. Existing grant, revocation,
   digest, stale revision and restart cases passed. This did not test
-  the policy editor against emitted dwell facts. See [CAM-14h](../../next-steps.md#cam-14--production-integration).
+  the policy editor against emitted dwell facts. See [policy activation](#policy-activation).
 
 All 316 camera tests passed with pinned models, private MQTT and
 loopback RTSP. The face suite passed 253 tests with six existing
@@ -1939,6 +1939,61 @@ with synthetic settings verified the extra read-only profile directory
 only on the opted-in agent. No camera service change, live inference,
 physical calibration, Android build, installation, rollout or real delivery.
 The tests establish no model accuracy or GPU latency under chat load.
+
+### Policy activation
+
+CAM-14h, 2026-12-22 UTC. Camera 0.33.0. The [repeat command](../../../services/camera/README.md#policy-verification)
+runs [generated RTSP visits](../../../services/camera/tests/policy_feed.py)
+through the guarded worker, then replays its authenticated responses
+at the original clock through the [agent tests](../../../services/agent/tests/test_camera_alerts.py).
+The guard, matcher replies, broker acknowledgments, occupancy, devices
+and hint receiver were synthetic. The isolated agent and camera used
+separate disposable PostgreSQL 15 databases.
+
+- **Preview.** Repeated the [original route](readiness.md#what-a-preview-proves).
+  The tracker reported one and two seconds for people, two for vehicles.
+  The agent showed History for a proposed three-second notification.
+  Changing the person timer to three produced the fact at 3,200 ms
+  and invalidated the old proof. In separate tests a wrong class,
+  zone, line, sensor, contact, sound, unavailable matcher, missing
+  report or unsupported suppression rule blocked the whole pinned policy.
+  A schema upgrade left old saves unverified. A change after submission
+  blocked hints, inboxes, receipts and public JPEG reads.
+- **Positive control.** A generated person stood in the path for six
+  seconds. The pinned CPU detector, tracker and recorder produced a
+  three-second dwell. The socket double returned an identification
+  on another sighting in the same segment. The consenting phone editor
+  compared and saved a home-only rule. The old policy pin yielded no
+  items. At the reviewed revision, reading the cursor twice produced
+  one content-free hint, one private notification and one generic
+  “Camera activity” message with a separate ID. No public image was
+  authorized. A simulated delayed identification resolved the earlier
+  dwell. The compiled Android clients read the six example cases and
+  both distinct inbox responses through intercepted OkHttp calls.
+- **Withholding.** Away mode, an unresolved-only rule for the identified
+  person, policy quiet hours, default quiet hours and simulated replay
+  and shadow modes produced zero submissions. A second pilot visit
+  with a silent RTSP microphone still accumulated dwell. The audio flag
+  was `silence` and overall health was `degraded`. A video rule with no
+  identity condition also produced zero submissions. The initial combined
+  audio and recognition attempt lacked a match. The repeat disabled
+  recognition for this case to isolate the health check. Reassignment
+  and phone revocation denied old credentials or assignments. Returning
+  to the guarded legacy owner cleared current notices and hid both
+  inbox items before expiry.
+
+All 325 camera tests passed. The source archive, wheel and private API
+reference built. All ten agent scenarios also passed with new responses
+from the unpacked wheel. Camera checks logged an intermittent asyncio
+child exit warning and a Starlette test-client deprecation. The isolated
+agent passed 1,217 tests excluding live memory review, with two offline
+Qdrant version warnings. The dashboard built and passed 48 Chromium
+checks. The rule review had zero horizontal page overflow at 320 pixels
+with normal and doubled root text. [Android results](../../../../havencore-companion-app/docs/companion-roadmap.md#implementation-handoff)
+include simulated phone and display checks. Coverage passed for 20
+pages and 181 method and path references. CPU and Coral Compose files
+rendered with synthetic settings. No USB, household access, deployment,
+installation, device trial or real notifications.
 
 ### Required scenarios
 

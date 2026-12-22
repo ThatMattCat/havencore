@@ -343,6 +343,21 @@ class CameraWorker:
             "overwritten": reader["overwritten"],
         }
 
+    def policy_facts(self):
+        """Describe the installed evaluators, including the exact dwell timers."""
+        spatial = self.recorder.spatial if self.source is not None else None
+        audio = self.microphone.audio
+        return {
+            "objects": sorted(self.config.objects),
+            "sounds": sorted(audio.classes) if audio.enabled else [],
+            "ha": sorted(set(self.ha.labels.values()) - {"main", "sub"}),
+            "recognition": self.faces is not None,
+            "zones": spatial.thresholds if spatial else {},
+            "lines": sorted(line.id for line in spatial.options.lines)
+            if spatial
+            else [],
+        }
+
     def health(self, now):
         legacy = isinstance(self.source, LegacySource)
         status = self.status
@@ -411,6 +426,10 @@ class Shadow:
 
     async def checked_health(self):
         result = self.health()
+        # Only the authenticated read API needs this. Keep setup and public
+        # health projections independent of private policy capabilities.
+        for key, worker in self.cameras.items():
+            result["cameras"][key]["policy_facts"] = worker.policy_facts()
         if self.pilot and self.cameras and not self.stopping.is_set():
             try:
                 await asyncio.to_thread(self.pilot.current)

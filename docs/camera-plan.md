@@ -258,7 +258,9 @@ on the source visit and current writer. The opt-in [single-camera pilot](../serv
 can supply both after the face service fences MQTT and manual capture.
 [Generated tests](services/camera/verification.md#single-camera-ownership)
 covered switchback with the same corrections and erasure catalog.
-Production rollout and policy activation checks remain separate.
+[Policy activation](services/camera/verification.md#policy-activation)
+also requires a reviewed match to the current worker’s configured facts.
+Production rollout remains separate.
 
 | Activity | Home | Away | Sleeping |
 |---|---|---|---|

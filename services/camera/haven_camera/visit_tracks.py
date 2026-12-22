@@ -32,7 +32,7 @@ class TrackRecorder:
         self.recorded: dict[UUID, UUID] = {}
         self._saved: dict[UUID, tuple[Sighting, int | None]] = {}
         self._eligible: dict[IdentityKey, tuple[Sighting, ...]] = {}
-        self._spatial = (
+        self.spatial = (
             SpatialRules(store.spatial_config, store.rules)
             if store.spatial_config
             else None
@@ -123,8 +123,8 @@ class TrackRecorder:
                 raise StaleFrame
             matched.append(a)
         paths, events = {}, {}
-        if self._spatial:
-            matched, paths, events = self._spatial.advance(update, matched, self._paths)
+        if self.spatial:
+            matched, paths, events = self.spatial.advance(update, matched, self._paths)
         with store._write() as cur:
             if not store._epoch(cur, stamp.epoch, observed_at=stamp.observed_at):
                 raise StaleFrame

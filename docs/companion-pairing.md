@@ -649,9 +649,19 @@ UTC and no recipients. Set the time zone, sleep schedule and quiet hours.
 Add rules and choose the one to test. **Compare dry run** shows how the
 same sample fares under both revisions. Expand a case to see why.
 Read the summary for the effective result. If quiet hours hold Priority,
-the example stays in History. The example assumes that the camera
-supplies the required facts, including any dwell time. It sends nothing.
-Confirm to save this camera’s policy separately from capture settings.
+the example stays in History. The comparison sends nothing.
+
+**Check camera inputs before saving.** The agent uses the private
+[visit read](../services/camera/README.md#agent-visit-reads) to check every
+proposed rule against the current worker. If the worker emits dwell at
+one and two seconds, a three-second rule stays in History. Choose an
+available time or have the operator configure that exact timer for the
+zone and class. Saving a rule cannot change capture settings. A missing
+input can also change which rule wins, so one unsupported rule blocks
+delivery for the whole policy. You can still save choices, change
+recipients or withdraw consent. After correcting the inputs or restoring
+the read connection, compare and save again. A successful check says
+only that the worker is configured to produce those facts.
 
 | Selection | What it permits |
 |---|---|
@@ -681,16 +691,21 @@ accepting [camera rules](#camera-rules) alone never starts it.
 
 **Leave `AUTONOMY_CAMERA_ALERTS` at `{}` outside isolated tests.**
 The updated agent [blocks shadow and replay alerts](services/camera/readiness.md#delivery-boundary).
-Older agents could send them even with dry-run camera settings. No
-shipped camera can authorize production delivery. Existing face routines
-and household automation alerts remain separate. A [rule preview](services/camera/readiness.md#what-a-preview-proves)
-assumes the camera supplies the selected facts.
+Older agents could send them even with dry-run camera settings.
+Only the [guarded pilot](../services/camera/README.md#single-camera-pilot)
+can authorize a production writer. Existing face routines and household
+automation alerts remain separate. Updated agents require the
+[reviewed camera inputs](services/camera/readiness.md#what-a-preview-proves)
+and a healthy writer. A degraded microphone can block even video alerts.
 
 For an isolated rehearsal use [private visit reads](../services/camera/README.md#agent-visit-reads),
 synthetic cameras and fake recipients. Keep legacy mirror inputs on the
-existing alert path. To test delivery, use the [loopback tests](services/camera/verification.md#shadow-and-replay-isolation)
-with a simulated production writer. The operator can select an exact
-reviewed policy revision in the agent environment. For example,
+existing alert path. In the [generated pilot test](services/camera/verification.md#policy-activation),
+the dashboard selects recipients and an editor before pilot review.
+Pilot mode has no setup catalog. An invited phone editor can review
+against its private health report without changing the recipients.
+The operator can select an exact reviewed policy revision in the agent
+environment. For example,
 `AUTONOMY_CAMERA_ALERTS='{"demo_entry":2}'` selects only revision 2 of
 that camera, including its recipient choices. Review the policy **after**
 consent. Every save or consent change advances the revision and stops

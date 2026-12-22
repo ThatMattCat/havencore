@@ -167,8 +167,10 @@ zero active capture paths. Confirm the guard and lock state separately.
   action counts as a potential independent sender. Review targets, presence,
   schedules, quiet hours, pending digests and pickup separately. The
   [updated agent](../../../services/agent/selene_agent/utils/camera_alerts.py) also
-  requires [production authority](design.md#deliver-camera-alerts). Keep the
-  preflight conservative across old versions and rollback.
+  requires [production authority](design.md#deliver-camera-alerts) and a
+  reviewed `fact_key` matching the current worker. Confirm the actual
+  zone and class timers, recognition and sensor inputs separately.
+  Keep the preflight conservative across old versions and rollback.
 
 ## Recovery evidence
 

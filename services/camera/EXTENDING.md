@@ -124,6 +124,13 @@ missing observation require different fixes. See [scenario v1](README.md#scenari
 
 ## Upgrade or revert
 
+Camera 0.33.0 adds [private policy capabilities](README.md#policy-verification).
+Keep the agent alert map empty during upgrade or rollback. The agent
+adds a nullable `camera_policies.fact_key`. Older saves need a fresh
+review and save. Older workers omit capabilities and cannot deliver
+through the updated agent. Older agents can ignore these checks. No
+camera SQL, inventory or model change.
+
 Camera 0.32.0 adds optional [pilot sound](README.md#pilot-sound).
 Existing inventories keep their digest when the audio endpoint is absent.
 The pinned models, SQL and client contracts are unchanged. To revert to

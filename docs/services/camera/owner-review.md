@@ -116,6 +116,12 @@ result, dry-run warning and save action can be screens apart. A preview
 assumes matching input facts. It cannot establish a supported dwell
 threshold, activation or delivery.
 
+**CAM-14h follow-up.** The [updated comparison](verification.md#policy-activation)
+checks the proposed rules against the worker’s configured inputs and
+shows the effective result in expanded examples. The dashboard and
+phone flag missing timers and an unavailable check before saving.
+Keep recorded visit decisions and source or pause wording in CAM-14i.
+
 ## Priority fixes
 
 Use these checks in the [queue](../../next-steps.md). CAM-13b changes
@@ -133,13 +139,12 @@ tests and documentation only.
    guards both legacy triggers. Its operator pause and switchback
    remain outside dashboard and phone setup.
 2. **P1 · Explain the decision at the point of action.** CAM-14h and
-   CAM-14i should put “Example only · History because quiet hours held
-   Priority · No alert sent” beside the expanded result and save action
-   for this case. Distinguish saving a policy, phone consent and server
-   activation. Replay the [missing dwell fact](readiness.md#what-a-preview-proves).
-   Flag unsupported conditions before activation. In visit detail, show
-   a recorded decision or say it is unavailable. Never infer delivery
-   from a preview, visit end reason or empty inbox.
+   CAM-14i cover the example and the actual visit. Keep the effective
+   outcome, cause and “No alert sent” beside the expanded example and
+   save action. Distinguish saving a policy, phone consent and server
+   activation. Preserve the [unsupported timer warning](readiness.md#what-a-preview-proves).
+   In visit detail, show a recorded decision or say it is unavailable.
+   Never infer delivery from a preview, visit end reason or empty inbox.
 3. **P1 · Identify the source of review.** CAM-14e2 and CAM-14i should
    distinguish visit history from face events in navigation and detail.
    State whether a review is available and why. Try a poor view, a

@@ -274,15 +274,26 @@ Keep new behavior off by default.
     [API](api-reference.md#private-visit-analysis), pairing, design, plan,
     audit, preflight, board and companion wire and handoff notes. Off by
     default. Model stub only. No Android UI, deployment or device trial.
-- [ ] **CAM-14h — Connect policies to delivery.**
+- [x] **CAM-14h — Connect policies to delivery.**
   Both. Resolve the [preview mismatch](services/camera/readiness.md#what-a-preview-proves).
   Test zones, dwell, mode and identity against generated facts. Verify
   activation, quiet hours, deduplication, fake phone pickup, public display
   limits, revocation, switchback and zero sends from replay or shadow.
   Include degraded [pilot sound](services/camera/verification.md#pilot-sound)
   when checking the agent's requirement for healthy sources.
+  - 2026-12-22 UTC. [Generated pilot checks](services/camera/verification.md#policy-activation)
+    passed with the checkout and wheel, including delayed identity,
+    degraded sound and switchback. 325 camera, 1,217 isolated agent,
+    48 Chromium and 468 [Android tests](../../havencore-companion-app/docs/companion-roadmap.md#implementation-handoff)
+    passed. The wall stop test needed a rerun. Builds, lint, Compose,
+    Ruff, links and coverage passed. Updated [setup](../services/camera/README.md#policy-verification),
+    [API](api-reference.md#camera-rules-and-recipients), pairing, design,
+    plan, audit, preflight, board and companion guides. Old policies
+    need review. Delivery remains off. No rollout, devices or real alerts.
 - [ ] **CAM-14i — Close the priority usability gaps.**
   Both. Apply the [owner review](services/camera/owner-review.md#priority-fixes).
+  Preserve [verified rule previews](services/camera/verification.md#policy-activation)
+  and the distinction between configured inputs and recorded decisions.
   Show source, pause scope, coverage gaps, review eligibility and
   simulated versus recorded outcomes. Verify setup, visits, health,
   review and rule previews including empty, offline and denied states.

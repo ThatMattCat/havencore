@@ -4,14 +4,12 @@ import asyncio
 import json
 from datetime import timedelta
 from uuid import uuid4
-from zoneinfo import ZoneInfo
 
 import aiohttp
 
 from selene_agent.api import camera_visits
 from selene_agent.api.visit_models import Access
-from selene_agent.autonomy import quiet_hours
-from selene_agent.autonomy.camera_policy import Settings
+from selene_agent.autonomy.camera_policy import Settings, is_quiet
 from selene_agent.autonomy.camera_rules import URGENCY, Context, simulate
 from selene_agent.autonomy.event_rate_limit import limiter
 from selene_agent.utils import camera_alerts as inbox
@@ -22,26 +20,30 @@ FRESH = timedelta(seconds=30)
 HOUR = timedelta(hours=1)
 
 
-def _quiet(policy, at):
-    if policy.quiet_hours and policy.quiet_hours.includes(
-        at.astimezone(ZoneInfo(policy.timezone))
-    ):
-        return True
-    return quiet_hours.is_quiet(
-        at,
-        {
-            "start": config.AUTONOMY_DEFAULT_QUIET_START,
-            "end": config.AUTONOMY_DEFAULT_QUIET_END,
-        },
-    )
-
-
 def _winners(visit, policy, context, seen, since):
     """Evaluate new facts, including a new face decision on an existing sighting."""
     winners = {}
     rules = {r.id: r for r in policy.rules}
+    # The matcher can finish after a transition and attach its decision to
+    # a different sighting. Only reopen spatial checks for that segment.
+    identified = {
+        (row.member_id, row.segment)
+        for row in visit.observations
+        if row.segment is not None
+        and row.validity == "current"
+        and row.decision_id
+        and row.decision_id not in seen
+        and row.decision
+        and row.decision.outcome == "identified"
+        and row.decision.person_id
+        and row.observed_at >= since
+        and timedelta(0) <= context.at - row.observed_at < FRESH
+    }
     for row in visit.observations:
-        if row.id in seen and (not row.decision_id or row.decision_id in seen):
+        revisit = row.id in seen and (not row.decision_id or row.decision_id in seen)
+        if revisit and (
+            not row.spatial or (row.member_id, row.segment) not in identified
+        ):
             continue
         if (
             row.observed_at < since
@@ -52,6 +54,8 @@ def _winners(visit, policy, context, seen, since):
         if result.outcome not in ("digest", "notify", "priority"):
             continue
         rule = rules[result.rule_id]
+        if revisit and rule.when.identity != "known":
+            continue
         previous = winners.get(row.member_id)
         if previous is None or URGENCY.index(result.outcome) > URGENCY.index(
             previous[1].action.outcome
@@ -186,11 +190,8 @@ async def _queue(conn, target, visit, row, rule, prior, at, control):
 async def record(visit, presence, allowed):
     """Commit the revision fence and its recipients together, before advancing the cursor."""
     source = visit.binding(visit.camera, visit.mode, visit.config_revision)
-    if (
-        not source
-        or source != allowed.sources.get(visit.camera)
-        or not allowed.current()
-    ):
+    worker = allowed.sources.get(visit.camera)
+    if not worker or source != worker["source"] or not allowed.current():
         return
     async with registry.transaction() as conn:
         await conn.execute("SELECT pg_advisory_xact_lock(7103)")
@@ -209,9 +210,11 @@ async def record(visit, presence, allowed):
             return
         pins = json.dumps(inbox.enabled())
         targets = await conn.fetch(
-            inbox.TARGETS + " AND t.camera=$2 ORDER BY d.pairing_id FOR SHARE OF d,p",
+            inbox.TARGETS
+            + " AND t.camera=$2 AND p.fact_key=$3 ORDER BY d.pairing_id FOR SHARE OF d,p",
             pins,
             visit.camera,
+            worker["fact_key"],
         )
         at = inbox.now()
         if (
@@ -241,7 +244,7 @@ async def record(visit, presence, allowed):
             at,
             json.dumps(source),
         )
-        if _quiet(policy, at):
+        if is_quiet(policy, at):
             return
         context = Context(at=at, presence=presence)
         winners = _winners(
@@ -302,7 +305,7 @@ async def _submit(engine):
             if (
                 live["observed_at"] < engine.camera_resume_at
                 or not timedelta(0) <= at - deadline < FRESH
-                or _quiet(policy, at)
+                or is_quiet(policy, at)
                 or count >= config.AUTONOMY_MAX_RUNS_PER_HOUR
                 or not limiter.try_consume(
                     f"camera/{uid}", config.AUTONOMY_DEFAULT_EVENT_RATE_LIMIT

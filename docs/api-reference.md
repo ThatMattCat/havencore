@@ -715,6 +715,13 @@ pilot can report a production RTSP writer. Private health adds
 Check the top-level `mode`, `revision`, expiry, status and `paused` too.
 A lost writer returns 503. Paused and legacy runs have no pilot writer.
 
+Camera 0.33.0 adds `cameras[id].policy_facts` on private health. Its
+`objects`, `sounds`, `ha` and `lines` arrays list configured labels or IDs.
+`recognition` is a boolean. `zones[zone][object]` lists the exact positive
+integer dwell timers in seconds. A zone supports entry, exit and stop.
+The public and paired health projections omit this inventory. It carries
+no geometry, media, identity, source address or authority.
+
 Pilot visit detail adds the original `mode`, `producer`, `run_id`
 and `delivery_authorized` alongside `config_revision`. A history-only
 pilot records false. Older visits lack the binding. A restart can
@@ -1389,7 +1396,24 @@ draft rule ID. Without one, compare a lone unresolved person. The response
 includes version, camera, revision, a short-lived `review` and six `cases`.
 Each contains `case`, `before` and `after`. Each side includes household
 context, facts, winning rule if any, outcome, ordered checks, active
-`quiet` flag and `effective` outcome after quiet hours.
+`quiet` flag and `effective` outcome. Quiet hours include the autonomy
+default and the policy window. CAM-14h adds two read-only checks.
+
+- Top-level `unsupported` maps each affected proposed rule ID to its first
+  unavailable condition (`object`, `sound`, `sensor`, `contact`, `identity`,
+  `zone`, `dwell` or `line`). An empty object means all rule inputs are
+  configured. Null means no current capability report. Older responses
+  can omit the field. Never infer delivery from a successful check.
+- Each result includes `facts_blocked`. When the sample or that policy
+  needs unavailable inputs, or the check is unavailable, it is true.
+  Either this flag or quiet hours reduces a synthetic notification,
+  priority or digest to effective history. The raw `outcome` remains
+  visible for explanation.
+
+A save rechecks the capabilities bound to the proof. Changes return
+409. Unverified and unsupported saves can retain targets and preferences
+but require a new successful comparison and save before activation.
+No client sends the check results back.
 
 For `save`, repeat the reviewed fields with the changed action and the
 returned proof within five minutes. For phone consent send only

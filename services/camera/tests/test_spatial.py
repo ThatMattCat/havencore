@@ -131,6 +131,21 @@ class GeometryTests(unittest.TestCase):
                 self.assertFalse(self.route(route, bottom=y))
         self.assertFalse(self.route([0.5] * 20))
 
+    def test_policy_timers_are_the_emitted_timers_per_class(self):
+        for seconds in (1, 3):
+            self.draft.rules[0].when.dwell_s = seconds
+            config = resolve(self.draft, self.host)[ENTRY]
+            timers = SpatialRules(config, self.draft.rules).thresholds["path"]
+            for label in ("person", "vehicle"):
+                facts = self.route([0.61] * 22, label=label)
+                dwell = [f for f in facts if f["kind"] == "dwell"]
+                expected = sorted([seconds, 2]) if label == "person" else [2]
+                self.assertEqual([f["threshold_s"] for f in dwell], expected)
+                self.assertEqual(timers[label], tuple(expected))
+                self.assertEqual(
+                    [f["at_ms"] for f in dwell], [200 + 1000 * s for s in expected]
+                )
+
     def test_jitter_aborted_transitions_and_confirmed_return(self):
         facts = self.route(
             [

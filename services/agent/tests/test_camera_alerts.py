@@ -3,8 +3,10 @@
 # ruff: noqa: F811
 import asyncio
 import json
+import os
 from argparse import Namespace
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from types import SimpleNamespace
 from uuid import UUID, uuid4
 
@@ -111,10 +113,6 @@ async def fake(client, monkeypatch, tmp_path):
     client._transport.app.state.autonomy_engine = engine
     uid, auth, guest, room, kiosk, edit = await prepare(client)
     edit["settings"] = dict(SETTINGS, rules=[ENTRY, URGENT, DIGEST, SOUND])
-    saved = await reviewed(client, edit)
-    assert (await client.post(WEB, headers=ADMIN, json=saved)).status_code == 200
-    consent = dict(BASE, expected=1, action="consent", opted_in=True)
-    assert (await client.post(APP, headers=auth, json=consent)).status_code == 200
     assignment = next(t["assignment"] for t in edit["targets"] if t["kind"] == "room")
     f = SimpleNamespace(
         now=START,
@@ -129,14 +127,23 @@ async def fake(client, monkeypatch, tmp_path):
         events=[],
         details={},
         hints=[],
-        # Only this loopback double asserts production ownership.
+        # The optional generated pilot check replaces these loopback defaults.
         producer="rtsp",
         mode="production",
         revision=1,
         runs={camera: key() for camera in ("entry", "back", "demo_entry", "unknown")},
         health={},
         health_status=200,
-        worker={},
+        worker={
+            "policy_facts": {
+                "objects": ["person", "animal"],
+                "zones": {"porch": {"person": [10]}, "path": {"person": [1, 2]}},
+                "lines": ["gate"],
+                "sounds": ["knock"],
+                "ha": [],
+                "recognition": True,
+            }
+        },
         status=200,
         lost=False,
         public=f"/api/companion/pairing/display/{assignment}/camera-alerts",
@@ -209,6 +216,11 @@ async def fake(client, monkeypatch, tmp_path):
         origin = f"http://127.0.0.1:{runner.addresses[0][1]}"
         monkeypatch.setattr(camera_visits, "_ROOT", origin)
         monkeypatch.setenv("REMINDER_NTFY_ORIGIN", origin)
+        saved = await reviewed(client, edit)
+        assert (await client.post(WEB, headers=ADMIN, json=saved)).status_code == 200
+        consent = dict(BASE, expected=1, action="consent", opted_in=True)
+        assert (await client.post(APP, headers=auth, json=consent)).status_code == 200
+        f.calls.clear()
         f.endpoint = {"endpoint": origin + "/topic"}
         assert (
             await client.post(PHONE, headers=auth, json=f.endpoint)
@@ -501,7 +513,9 @@ async def test_two_cameras_corroborated_link_and_sound_group(
     await registry.set_visits(f.uid, ["entry", "back"], [], ["entry", "back"])
     policy = dict(SETTINGS, rules=[dict(r, camera="back") for r in [ENTRY, SOUND]])
     await pool.execute(
-        "INSERT INTO camera_policies VALUES ('back',1,$1)", json.dumps(policy)
+        """INSERT INTO camera_policies SELECT 'back',1,$1,fact_key
+           FROM camera_policies WHERE camera='entry'""",
+        json.dumps(policy),
     )
     await pool.execute(
         "INSERT INTO camera_policy_targets VALUES ('back',$1,'phone',null,true)", f.uid
@@ -1025,6 +1039,10 @@ async def test_production_health_cannot_authorize_a_different_visit_source(
         "replay",
         "missing_mode",
         "unknown_mode",
+        "facts",
+        "old_worker",
+        "microphone",
+        "old_policy",
         "paused",
         "missing_pauses",
         "stalled",
@@ -1068,6 +1086,17 @@ async def test_authority_loss_blocks_claimed_pending_and_digest(
 
     if loss in ("shadow", "replay", "unknown_mode"):
         f.mode = loss
+    elif loss == "facts":
+        f.worker["policy_facts"]["zones"]["porch"]["person"] = [11]
+    elif loss == "old_worker":
+        del f.worker["policy_facts"]
+    elif loss == "microphone":
+        f.health["status"] = "degraded"
+        f.worker["audio"] = {"status": "unavailable"}
+    elif loss == "old_policy":
+        await pool.execute("ALTER TABLE camera_policies DROP COLUMN fact_key")
+        await registry.ensure_schema()
+        await registry.ensure_schema()
     elif loss == "missing_mode":
         f.mode = None
     elif loss == "paused":
@@ -1146,3 +1175,247 @@ async def test_replacement_cannot_adopt_old_visit_or_mix_digest_members(
         )
         == 1
     )
+
+
+def proposal(f, *rules, quiet=None):
+    return dict(
+        BASE,
+        expected=2,
+        action="preview",
+        settings=dict(SETTINGS, rules=rules, quiet_hours=quiet),
+        sample={"at": f.now.isoformat(), "rule": rules[0]["id"]},
+    )
+
+
+async def save_preview(client, f, edit):
+    preview = await client.post(APP, headers=f.auth, json=edit)
+    assert preview.status_code == 200, preview.text
+    result = preview.json()
+    save = dict(edit, action="save", review=result["review"])
+    assert (await client.post(APP, headers=f.auth, json=save)).status_code == 200
+    return result
+
+
+@pytest.mark.parametrize(
+    "missing",
+    [
+        "zone",
+        "line",
+        "dwell",
+        "identity",
+        "sensor",
+        "sound",
+        "object",
+        "contact",
+        "offline",
+    ],
+)
+async def test_unavailable_fact_in_other_rule_blocks_entire_pin(
+    client, fake, pool, monkeypatch, missing
+):
+    f = fake
+    f.worker["policy_facts"]["recognition"] = False
+    # A timer for a different class or zone cannot verify the requested one.
+    f.worker["policy_facts"]["zones"]["path"]["animal"] = [3]
+    f.worker["policy_facts"]["zones"]["porch"]["person"] = [3, 10]
+    condition = {
+        "zone": {"event": "entry"},
+        "line": {"line": "walk"},
+        "dwell": {"dwell_s": 3},
+        "identity": {"identity": "known"},
+        "sensor": {"class": "doorbell"},
+        "sound": {"class": "bark"},
+        "object": {"class": "package"},
+        "contact": {"contact": "on"},
+        "offline": {},
+    }[missing]
+    zone = {"zone": "unknown", "dwell": "path"}.get(missing)
+    guard = dict(
+        RULE,
+        id="hold",
+        rank=10,
+        zone=zone,
+        action={"kind": "ignore"},
+        when=ENTRY["when"] | condition,
+    )
+    if missing == "offline":
+        f.health_status = 503
+    result = await save_preview(client, f, proposal(f, ENTRY, guard))
+    assert result["unsupported"] == (
+        None if missing == "offline" else {"hold": missing}
+    )
+    assert "policy_facts" not in str(result) and "porch" not in str(result)
+    assert await pool.fetchval("SELECT fact_key IS NULL FROM camera_policies")
+    f.health_status = 200
+    monkeypatch.setattr(config, "AUTONOMY_CAMERA_ALERTS", '{"entry":3}')
+    change(f, object_row(f.now))
+    await poll(f)
+    await dispatch(f)
+    assert not await pool.fetchval("SELECT count(*) FROM camera_alerts")
+    assert (
+        not f.hints and not await items(client, f) and not await items(client, f, True)
+    )
+
+
+async def test_exact_timer_preview_and_changed_worker_before_save(client, fake, pool):
+    f = fake
+    rule = dict(
+        RULE, zone="path", when={"class": "person", "modes": ["home"], "dwell_s": 3}
+    )
+    edit = proposal(f, rule)
+    before = (await client.post(APP, headers=f.auth, json=edit)).json()
+    assert before["unsupported"] == {"door": "dwell"}
+    home = before["cases"][0]["after"]
+    assert (
+        home["outcome"] == "notify"
+        and home["effective"] == "history"
+        and home["facts_blocked"]
+    )
+    f.worker["policy_facts"]["zones"]["path"]["person"] = [2, 3]
+    stale = dict(edit, action="save", review=before["review"])
+    assert (await client.post(APP, headers=f.auth, json=stale)).status_code == 409
+    after = (await client.post(APP, headers=f.auth, json=edit)).json()
+    assert after["unsupported"] == {}
+    assert after["cases"][0]["after"]["effective"] == "notify"
+    assert after["cases"][1]["after"]["effective"] == "history"
+    f.health_status = 503
+    stale["review"] = after["review"]
+    assert (await client.post(APP, headers=f.auth, json=stale)).status_code == 409
+    assert await pool.fetchval("SELECT revision FROM camera_policies") == 2
+
+
+@pytest.mark.skipif(
+    not os.getenv("HAVEN_CAMERA_TEST_FEED"), reason="requires generated pilot feed"
+)
+@pytest.mark.parametrize(
+    "case",
+    [
+        "home",
+        "away",
+        "unresolved",
+        "quiet",
+        "default_quiet",
+        "degraded",
+        "revoke",
+        "shadow",
+        "replay",
+        "late_identity",
+    ],
+)
+async def test_generated_pilot_policy(client, fake, pool, ha, monkeypatch, case):
+    """Replay private API responses from camera/tests/policy_feed.py at their original clock."""
+    f = fake
+    feeds = json.loads(Path(os.environ["HAVEN_CAMERA_TEST_FEED"]).read_text())
+    run = feeds["degraded" if case == "degraded" else "healthy"]
+    f.health = run["health"]
+    f.now = datetime.fromisoformat(f.health["observed_at"])
+    f.engine.camera_resume_at = f.now - timedelta(seconds=20)
+    detail = run["detail"]
+    vid = detail["visit_id"]
+    f.details[vid] = detail
+    f.events = [e for e in run["changes"]["items"] if e["visit_id"] == vid]
+    assert f.events[-1] == detail["notice"]
+    assert any(
+        fact["kind"] == "dwell" and fact["zone"] == "path" and fact["threshold_s"] == 3
+        for row in detail["observations"]
+        for fact in row["spatial"]
+    )
+    assert f.health["cameras"]["entry"]["status"] == "running"
+    if case in ("shadow", "replay"):
+        f.health["mode"] = case
+    if case == "degraded":
+        assert f.health["status"] == "degraded"
+        assert f.health["cameras"]["entry"]["audio"]["flag"] == "silence"
+    entity = "binary_sensor.occupied"
+    monkeypatch.setattr(config, "AUTONOMY_CAMERA_PRESENCE", entity)
+    ha.states[entity] = {
+        "entity_id": entity,
+        "state": "off" if case == "away" else "on",
+        "last_reported": f.now.isoformat(),
+    }
+    await registry.set_people(f.uid, "read")
+    when = {"class": "person", "modes": ["home"], "dwell_s": 3}
+    if case != "degraded":
+        when["identity"] = "unresolved" if case == "unresolved" else "known"
+    window = {
+        "start": f.now.strftime("%H:%M"),
+        "end": (f.now + timedelta(hours=1)).strftime("%H:%M"),
+    }
+    if case == "default_quiet":
+        monkeypatch.setattr(config, "AUTONOMY_DEFAULT_QUIET_START", window["start"])
+        monkeypatch.setattr(config, "AUTONOMY_DEFAULT_QUIET_END", window["end"])
+    edit = proposal(
+        f, dict(RULE, zone="path", when=when), quiet=window if case == "quiet" else None
+    )
+    preview = await save_preview(client, f, edit)
+    assert preview["unsupported"] == {}
+    home, away = (row["after"] for row in preview["cases"][:2])
+    assert away["effective"] == "history"
+    assert home["effective"] == (
+        "history" if case in ("quiet", "default_quiet") else "notify"
+    )
+    # Consent is retained but the old pin cannot activate this reviewed save.
+    await poll(f)
+    await dispatch(f)
+    assert not f.hints and not await pool.fetchval("SELECT count(*) FROM camera_alerts")
+    monkeypatch.setattr(config, "AUTONOMY_CAMERA_ALERTS", '{"entry":3}')
+    if case == "late_identity":
+        # Simulate one earlier poll before the scripted matcher returned.
+        prior = f.events[-2]
+        rows = [
+            dict(row, decision_id=None, decision=None)
+            for row in detail["observations"]
+            if row["observed_at"] <= prior["observed_at"]
+        ]
+        assert any(row["spatial"] for row in rows)
+        f.details[vid] = dict(
+            detail, notice=prior, observations=rows, revision=prior["revision"]
+        )
+        last = f.events.pop()
+        await pool.execute("UPDATE camera_alert_cursor SET event_id=NULL")
+        await poll(f)
+        assert (
+            await pool.fetchval("SELECT revision FROM camera_alert_visits")
+            == prior["revision"]
+        )
+        assert not await pool.fetchval("SELECT count(*) FROM camera_alerts")
+        f.details[vid] = detail
+        f.events.append(last)
+    for _ in range(2):
+        await pool.execute("UPDATE camera_alert_cursor SET event_id=NULL")
+        await poll(f)
+        await dispatch(f)
+    if case not in ("home", "revoke", "late_identity"):
+        assert (
+            not f.hints
+            and not await items(client, f)
+            and not await items(client, f, True)
+        )
+        assert not await pool.fetchval("SELECT count(*) FROM camera_alerts")
+        assert not await pool.fetchval("SELECT count(*) FROM camera_alert_submissions")
+        return
+    (phone,) = await items(client, f)
+    (room,) = await items(client, f, True)
+    assert phone["visit_id"] == vid and phone["outcome"] == home["effective"]
+    assert "person_id" not in phone and "decision" not in phone
+    assert room["message"] == "Camera activity"
+    assert set(room) == {"message", "observed_at", "expires_at", "delivery_id", "id"}
+    assert (
+        await client.get(
+            f.public + "/" + room["delivery_id"] + "/frame", headers=f.kiosk
+        )
+    ).status_code == 410
+    assert f.hints == [{"type": "camera_hint"}]
+    assert await pool.fetchval("SELECT count(*) FROM camera_alert_submissions") == 2
+    if case == "revoke":
+        await registry.revoke(f.uid)
+        assert (await client.get(PHONE, headers=f.auth)).status_code == 401
+        await registry.assign_display(f.room, "hall", [], [])
+        assert (await client.get(f.public, headers=f.kiosk)).status_code == 409
+    else:
+        f.health = feeds["legacy"]
+        f.now = datetime.fromisoformat(f.health["observed_at"])
+        assert f.now < datetime.fromisoformat(room["expires_at"])
+        assert not await items(client, f) and not await items(client, f, True)
+    await dispatch(f)
+    assert len(f.hints) == 1
