@@ -185,10 +185,10 @@ def _utc(at: datetime) -> datetime:
     return at.astimezone(UTC)
 
 
-def resolve(policy: Policy, context: Context) -> Household:
+def presence_readings(policy: Policy, context: Context):
+    """Separate usable whole-house estimates while preserving their source times."""
     now = _utc(context.at)
-    local = now.astimezone(ZoneInfo(policy.timezone))
-    fresh, ignored = set(), []
+    fresh, ignored = [], []
     for reading in context.presence:
         age = (now - _utc(reading.at)).total_seconds()
         if age < 0:
@@ -198,7 +198,14 @@ def resolve(policy: Policy, context: Context) -> Household:
         elif reading.state == "unavailable":
             ignored.append("unavailable")
         else:
-            fresh.add(reading.state)
+            fresh.append(reading)
+    return fresh, ignored
+
+
+def resolve(policy: Policy, context: Context) -> Household:
+    local = _utc(context.at).astimezone(ZoneInfo(policy.timezone))
+    readings, ignored = presence_readings(policy, context)
+    fresh = {reading.state for reading in readings}
     if not fresh:
         state = next(
             (s for s in ("stale", "future", "unavailable") if s in ignored), "missing"

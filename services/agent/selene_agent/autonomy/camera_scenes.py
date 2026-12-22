@@ -37,6 +37,7 @@ class _Observation(wire.SourceObservation):
 
 
 class _Visit(wire.Visit):
+    config_revision: wire.Revision | None = None
     observations: list[_Observation] = Field(max_length=512)
     sound_context: list[_Association] = Field(default_factory=list, max_length=512)
     clips: list[wire.Clip] = Field(max_length=512)
@@ -61,6 +62,7 @@ class Moment:
     zone: str | None = None
     line: str | None = None
     direction: wire.Direction | None = None
+    duration_ms: int | None = None
 
 
 @dataclass(frozen=True)
@@ -70,6 +72,17 @@ class Scene:
     revision: int
     moments: tuple[Moment, ...]
     gaps: tuple[datetime, ...]
+
+
+@dataclass(frozen=True)
+class Snapshot:
+    """One authorized read. Only scene may enter the description queue."""
+
+    scene: Scene
+    detail: wire.Detail
+    config_revision: int | None
+    segments: dict[UUID, int]
+    decisions: frozenset[UUID]
 
 
 def _plan(detail: wire.Detail, raw: _Visit) -> Scene:
@@ -125,6 +138,7 @@ def _plan(detail: wire.Detail, raw: _Visit) -> Scene:
                 fact.zone if fact else None,
                 fact.line if fact else None,
                 fact.direction if fact else None,
+                fact.duration_ms if fact else None,
             )
         )
 
@@ -162,15 +176,30 @@ def _plan(detail: wire.Detail, raw: _Visit) -> Scene:
     )
 
 
-async def read_scene(reader: visits.Reader, camera: str, visit_id: UUID) -> Scene:
-    """No identity, text, face images or links enter the scene pipeline."""
+async def read_snapshot(reader: visits.Reader, camera: str, visit_id: UUID) -> Snapshot:
     reader.require(camera)
     raw = await visits._read(_Visit, f"/visits/{visit_id}")
     if raw.camera != camera or raw.visit_id != visit_id:
         visits.deny()
     detail = visits._project(raw, reader)
     await reader.check()
-    return _plan(detail, raw)
+    people = [
+        r
+        for r in raw.observations
+        if reader.access.people and r.kind == "object" and r.label == "person"
+    ]
+    return Snapshot(
+        _plan(detail, raw),
+        detail,
+        raw.config_revision,
+        {r.id: r.segment for r in people if r.segment is not None},
+        frozenset(r.id for r in people if r.decision_id),
+    )
+
+
+async def read_scene(reader: visits.Reader, camera: str, visit_id: UUID) -> Scene:
+    """No identity, text, face images or links enter the scene pipeline."""
+    return (await read_snapshot(reader, camera, visit_id)).scene
 
 
 @dataclass(frozen=True)

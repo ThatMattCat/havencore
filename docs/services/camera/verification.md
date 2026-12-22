@@ -995,6 +995,41 @@ This verifies sample selection and response handling. Model interpretation,
 host contention, live capture, deployment and hardware trials remain
 separate. No household media or real recipients were used.
 
+### Movement summaries
+
+CAM-11b, 2026-12-22. The [movement tests](../../../services/agent/tests/test_camera_movement.py)
+use synthetic private visits. The [scene tests](../../../services/agent/tests/test_camera_scenes.py)
+exercise the optional description path with generated video and fake local
+replies. Repeat both from the agent test container in `/app` with
+`python -m pytest -q tests/test_camera_movement.py tests/test_camera_scenes.py`.
+
+- A known person and a second person crossed inward together. Only the
+  matching segment carried an identity. Reversing the line mapping
+  reversed the interpretation. The local after-hours boundary used the
+  crossing time even when confirmation came later.
+- A reported change in household presence remained separate from the
+  contact and direction. Conflicting estimates and simultaneous opposite
+  contact edges stayed explicit. Stale, future and unavailable readings
+  could not explain a crossing. A quiet timeout gave no departure.
+- A gap broke recognition continuity, repeated approaches, delayed
+  confirmation, occupancy changes and dwell comparisons. Two approaches
+  30 seconds apart gave one repeat. A close group alone gave none.
+- A three-second vehicle stop overlapped 12 seconds of measured person
+  dwell in the same parking zone. Moving the stop to another zone or
+  ending it before the dwell prevented the association. Multiple dwell
+  thresholds kept the longest measurement per member for that stop.
+- The optional hint referred to a real sample at 2700 ms. A claim at
+  2701 ms fell back to the same findings as a busy queue or missing
+  clip grant. Revocation, an edited visit and withdrawn evidence after
+  analysis each prevented the result from being returned.
+
+All 1,011 agent tests passed with disposable PostgreSQL 15 and live
+memory review excluded. Two origin tests warned about Qdrant version
+discovery. Ruff, the 14 host runner tests and mobile inventory passed.
+These checks cover the [agent summary](design.md#summarize-movement).
+Live model quality, household capture, deployment and device trials
+remain separate. No real notifications were sent.
+
 ### Required scenarios
 
 | Replay | Evidence to assert |

@@ -14,7 +14,9 @@ import pytest
 from fastapi import HTTPException
 from selene_agent.api import camera_visits as visits
 from selene_agent.api import visit_models as wire
+from selene_agent.autonomy import camera_movement as movement
 from selene_agent.autonomy import camera_scenes as scenes
+from selene_agent.autonomy.camera_rules import Context, Policy
 from selene_agent.services.scene_media import select
 
 START = datetime(2030, 1, 1, tzinfo=UTC)
@@ -150,6 +152,7 @@ def source(monkeypatch):
             raw = {
                 "schema_version": 1,
                 "camera": "demo",
+                "config_revision": 7,
                 "visit_id": VISIT,
                 "revision": state.revision,
                 "state": "closed",
@@ -326,6 +329,73 @@ async def test_invalid_hint_is_factual_only(local, fast, bad):
         local.reader, scene, scene.moments[0], policy_revision=1
     )
     assert result == scenes.Result(scene.moments[0], "unavailable")
+
+
+async def movement_summary(state, queue=None):
+    return await movement.summarize(
+        state.reader,
+        VISIT,
+        movement.Profile(
+            camera="demo",
+            config_revision=7,
+            policy_revision=3,
+            boundary="private",
+            inward="positive_to_negative",
+        ),
+        Policy(schema_version=1, delivery="dry_run", timezone="UTC", rules=()),
+        Context(at=stamp(6000)),
+        queue=queue,
+    )
+
+
+async def test_movement_uses_one_validated_appearance_or_facts_only(local):
+    baseline = await movement_summary(local)
+    assert [f.kind for f in baseline.findings] == ["arrival"]
+    assert baseline.description is None and not local.reads
+    assert (
+        await movement_summary(local, scenes.SceneQueue(busy=lambda: True)) == baseline
+    )
+    assert not local.reads
+    local.reply = reply("carrying", ms=2700)
+    summary = await movement_summary(local, scenes.SceneQueue(busy=lambda: False))
+    assert len(local.requests) == 1 and summary.findings == baseline.findings
+    assert summary.description.at == stamp(2700)
+    assert summary.description.observation_id == UUID(int=10)
+    assert summary.description.evidence_id == CLIP
+    assert "may be carrying" in summary.text and "delivery" not in summary.text
+    local.reply = reply("carrying", ms=2701)
+    assert (
+        await movement_summary(local, scenes.SceneQueue(busy=lambda: False)) == baseline
+    )
+    assert len(local.requests) == 2
+    local.reader.access.clip_cameras.clear()
+    assert (
+        await movement_summary(local, scenes.SceneQueue(busy=lambda: False)) == baseline
+    )
+    assert len(local.requests) == 2
+
+
+@pytest.mark.parametrize("change", ["access", "revision", "evidence"])
+async def test_movement_rechecks_after_description(local, fast, change):
+    queue = scenes.SceneQueue(busy=lambda: False)
+    describe = queue.describe
+    local.reply = reply("carrying")
+
+    async def changed(*args, **kwargs):
+        assert kwargs == {"policy_revision": 3}
+        result = await describe(*args, **kwargs)
+        assert result.hint
+        if change == "access":
+            local.allowed = False
+        elif change == "revision":
+            local.revision += 1
+        else:
+            local.clips.clear()
+        return result
+
+    queue.describe = changed
+    with pytest.raises(HTTPException):
+        await movement_summary(local, queue)
 
 
 async def test_budget_and_live_checks_before_cache_hits(local, fast):

@@ -736,6 +736,57 @@ media, overload, timeout, malformed output or unsupported claims, use
 the fact alone. Hints cannot establish identity, change settings,
 authorize actions or trigger alerts.
 
+### Summarize movement
+
+CAM-11b adds an internal [movement summary](../../../services/agent/selene_agent/autonomy/camera_movement.py)
+for one visit. For example, two independent entries can yield
+“A person entered the approach zone. The approach zone was entered
+again after 30 seconds.” Both observations remain available to the
+caller. The summary makes no claim about who returned.
+
+Call `await summarize(reader, visit_id, profile, policy, context)` with an
+authorized visit reader and the household policy and context for that
+time. The server supplies a `Profile` with the camera, camera settings
+revision, policy revision, boundary line and its inward direction.
+Match the camera settings to the recorded visit and have the reader
+recheck the grants and policy revision. The result provides plain
+`text`, ordered `findings` with source times and observation IDs, and an
+optional `description`. Keep the whole result private to that read.
+
+- A confirmed crossing of the mapped line suggests arrival or departure.
+  Apply an optional after-hours window to the inward crossing time in
+  the policy timezone. A last sighting, zone exit or contact alone says
+  nothing about departure. Contacts report the observed on or off edge
+  because physical polarity varies.
+- Supply optional whole-house readings taken before the crossing in
+  `previous` and those taken afterward in `context.presence`. Only use
+  authorized observations from the time of the visit. Apply the
+  [rule freshness checks](#replay-household-rules) to both sets. Show
+  disagreement explicitly. Report a change only when consistent sets
+  bracket a person crossing without a gap. Presence never identifies
+  someone. A face match needs people access and one unambiguous ID on
+  the same member and uninterrupted segment. A projected route remains
+  a suggestion with independent endpoints.
+- Map an optional approach zone. Count separate entries at least five
+  seconds apart within `repeat_s` (default 120). A coverage break starts
+  a new sequence. In an optional parking zone, compare a recorded vehicle
+  stop with measured person dwell of at least `dwell_s` (default 10).
+  Require overlapping intervals without gaps. Keep the longest qualifying
+  dwell per member and stop. Shared zone and timing establish neither
+  distance nor intent. A later sighting cannot extend a stop.
+- Pass the shared `queue` explicitly to describe at most one person
+  crossing or approach with an authorized clip. Only the identity-free
+  scene enters the queue. Link the validated appearance to its exact
+  sample time and evidence ID. Rebuild the findings after analysis
+  because peer links can change independently. Deny a changed visit,
+  lost access or withdrawn evidence, even on a cache hit.
+
+The [fixture checks](verification.md#movement-summaries) run without
+capture, automatic model requests, a presence log or alert delivery.
+This step adds no client routes.
+
+### Answer history questions
+
 Resolve natural-language history questions into bounded time, person,
 class and zone queries. Search authorized structured data first. Return
 source times, useful visit links and coverage gaps. Resolve relative times

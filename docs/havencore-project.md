@@ -46,8 +46,9 @@ CAM-10b adds reviewed policies, quiet hours and per-camera opt-ins.
 CAM-10c adds deduplicated server alerts and separate paired inboxes.
 CAM-10d opens private visits on phones and optional public snapshots on shared displays.
 CAM-11a selects timed evidence for optional local Glimmer analysis.
+CAM-11b summarizes arrivals, departures and unusual movement within one authorized visit.
 Verified locally, awaiting rollout. Next in the [camera queue](#camera-work),
-CAM-11b summarizes arrivals, departures and unusual movement.
+CAM-11c tracks possible deliveries and removals.
 HC-01 through HC-38 remain complete and deployed.
 For each `next` or `fresh next`, follow [Next steps](#next-steps)
 and the [handoff instructions](#working-across-checkouts).
@@ -1364,9 +1365,16 @@ household media, real notifications and deployment remain separate.
     passed. CAM-11b can use the [internal queue](services/camera/design.md#select-the-moments-that-matter)
     with a scoped reader and a chat and speech activity check. Model replies
     were simulated. No automatic submissions, deployment or device changes.
-- [ ] **CAM-11b — Summarize arrivals, departures and unusual movement.**
+- [x] **CAM-11b — Summarize arrivals, departures and unusual movement.**
   Server. Combine structured context and optional validated descriptions.
   Test conflicting presence, gaps, repeated approaches and a parked vehicle.
+  - Verified in havencore, 2026-12-22. All 1,011 isolated agent tests
+    passed. [Synthetic visits](services/camera/verification.md#movement-summaries)
+    covered all four cases, independent face matches, simulated Glimmer
+    replies and revocation. CAM-11c can reuse `read_snapshot` and the
+    [scoped findings](services/camera/design.md#summarize-movement).
+    A carrying hint alone establishes no delivery. No deployment, live
+    capture, device changes or real notifications.
 - [ ] **CAM-11c — Track possible deliveries and removals.**
   Server. Check before and after scenes, obstruction, weather reminders
   and single-item follow-ups with synthetic visits.
