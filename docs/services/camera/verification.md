@@ -583,7 +583,7 @@ policy changes on a read-only connection.
   Nginx syntax with a temporary certificate and 143 mobile route references.
 
 No deployment, real notifications, household capture or physical device
-checks. Native visit playback remains scheduled for CAM-08c.
+checks. See [phone verification](#personal-phone-visits) for CAM-08c.
 
 ### Activity timeline
 
@@ -614,9 +614,29 @@ uses the [visit contract](../../api-reference.md#dashboard-activity).
   both edits and reflowed at up to 200% text size.
 
 No deployment, household capture, physical device, real notification or
-screen reader checks. Recording remains off in shadow mode. Android and
-other browsers still need playback checks with the generated RGB MP4.
+screen reader checks. Recording remains off in shadow mode. Other browsers
+still need playback checks with the generated RGB MP4.
 Rule and delivery history depend on later camera work.
+
+### Personal phone visits
+
+CAM-08c, 2026-12-22. The [Android tests](../../../../havencore-companion-app/app/src/test/kotlin/ai/havencore/companion/VisitHistoryTest.kt)
+use a loopback HTTPS server, generated PNG and a byte-for-byte copy of
+the [silent MP4](../../../services/agent/frontend/tests/synthetic.mp4).
+Check the [phone review](../../../../havencore-companion-app/docs/mobile-design.md#camera-visits)
+for reproduction steps.
+
+- Tested separate camera, sound, clip and people access, stale cursors,
+  interrupted transfers, withdrawn links, keyguard and revocation with a
+  still on screen. No dashboard fallback or display access.
+- PyAV decoded ten frames on the host. Media3 read one 240 × 128 AVC
+  track, codec `avc1.F4000B`, duration two seconds, with audio disabled.
+  The simulated Android 35 device lacked a compatible decoder. The app
+  reported this and kept the ordered text sequence. A simulated first
+  frame exercises playback controls independently of codec availability.
+- Real Android decoding of High 4:4:4 Predictive RGB, color fidelity,
+  secure windows, TalkBack and interruption on hardware remain unverified.
+  No deployment, installation, household capture or real notifications.
 
 ### Required scenarios
 

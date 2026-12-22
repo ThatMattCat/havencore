@@ -796,6 +796,8 @@ visits and available evidence when this integration is enabled.
 - A personal phone uses `/api/companion/pairing/visits` with its own HTTPS
   bearer. The [phone grants](companion-pairing.md#visit-history-and-evidence-cam-08a)
   are independent of HA snapshots and kiosk playback. Displays have no access.
+  The [Android reader](../../havencore-companion-app/docs/wire-protocol.md#paired-visit-history-cam-08a)
+  uses full GETs for in-memory playback and checks both ends of a link.
 - The dashboard uses `/api/camera-visits` with
   `X-HavenCore-Dashboard: camera-visits` and same-origin requests. It has
   no login. The agent rejects Authorization headers. Fetch protected media

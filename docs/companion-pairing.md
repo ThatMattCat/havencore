@@ -573,8 +573,14 @@ Revocation cannot recall a dispatched action or a photo already received.
 only on a trusted network. The dashboard has no login. Enabling reads
 makes all available history, including identities, sound labels and media,
 accessible to dashboard users. The phone grants below apply only to the
-[paired visit routes](api-reference.md#authorized-camera-visits). Native
-playback and history are scheduled for CAM-08c.
+[paired visit routes](api-reference.md#authorized-camera-visits).
+
+On an unlocked personal phone, open **More → Camera visits** or select
+**Visits** beside **Cameras**. Choose a camera, then a visit. Tap a still
+or silent clip to load it. The [sequence](../../havencore-companion-app/docs/mobile-design.md#camera-visits)
+remains available if the phone cannot play the recording. Leaving the
+app closes the private view. The phone checks grants during use and
+discards the page when access changes. Use **Refresh** to check again.
 
 For the dashboard, use **Activity** to filter and expand camera visits.
 [Split and merge](../services/camera/README.md#dashboard-visit-edits)
