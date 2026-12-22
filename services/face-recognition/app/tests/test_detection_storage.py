@@ -334,3 +334,40 @@ async def test_no_frames_is_not_a_detection(pool, tmp_path, monkeypatch):
     bridge = mqtt_bridge.FaceMqttBridge()
     monkeypatch.setattr(bridge, "_publish", lambda *args: pytest.fail("unexpected result"))
     await bridge._publish_result(result)
+
+
+async def test_visit_erasure_required_before_profile_delete(pool, tmp_path, monkeypatch):
+    from aiohttp import web
+    import visit_erasure
+
+    await pool.execute(INIT_SQL.read_text())
+    person = (await db.create_person("Example", "guest", None))["id"]
+    token = tmp_path / "erase"
+    monkeypatch.setattr(visit_erasure, "_TOKEN", str(token))
+    with pytest.raises(HTTPException) as unavailable:
+        await db.delete_person(person)
+    assert unavailable.value.status_code == 503
+    token.write_text("z" * 48)
+    replies = [str(uuid4()), str(person)]
+
+    async def erase(request):
+        assert await request.json() == {"person_id": str(person)}
+        assert request.headers["Authorization"] == "Bearer " + "z" * 48
+        return web.json_response({"erased": replies.pop(0)})
+
+    app = web.Application()
+    app.router.add_post("/erase", erase)
+    runner = web.AppRunner(app, access_log=None)
+    await runner.setup()
+    try:
+        await web.TCPSite(runner, "127.0.0.1", 0).start()
+        monkeypatch.setattr(visit_erasure, "_URL", f"http://127.0.0.1:{runner.addresses[0][1]}/erase")
+        with pytest.raises(HTTPException) as mismatch:
+            await db.delete_person(person)
+        assert mismatch.value.status_code == 503
+        assert await db.get_person_name(person) == "Example"
+        assert await db.delete_person(person) == []
+        assert not await db.get_person_name(person)
+        assert not replies
+    finally:
+        await runner.cleanup()

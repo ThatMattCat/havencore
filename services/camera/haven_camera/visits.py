@@ -65,6 +65,54 @@ def revision_label(value: str):
     return value
 
 
+def emit_revision(
+    cur,
+    visit,
+    change: Change,
+    *,
+    history=False,
+    notice_s=0,
+    clock=utcnow,
+    next_id=uuid4,
+):
+    """Persist the projection and exactly one outgoing row in the same commit."""
+    visit["revision"] += 1
+    cur.execute(
+        """UPDATE camera_visits SET revision=%(revision)s, started_at=%(started_at)s,
+                  last_at=%(last_at)s, state=%(state)s, end_reason=%(end_reason)s
+           WHERE id=%(id)s""",
+        visit,
+    )
+    cur.execute(
+        """UPDATE camera_visit_outbox SET status='superseded'
+           WHERE visit_id=%s AND status='pending'""",
+        (visit["id"],),
+    )
+    expires = visit["last_at"] + timedelta(seconds=notice_s)
+    status = "history" if history or change in HISTORY else "pending"
+    if status == "pending" and expires <= clock():
+        status = "expired"
+    cur.execute(
+        """WITH next AS (
+               UPDATE camera_visit_cursor SET position=position+1 WHERE singleton
+               RETURNING position
+           )
+           INSERT INTO camera_visit_outbox
+           (position,event_id,visit_id,revision,change,observed_at,expires_at,status)
+           VALUES ((SELECT position FROM next),%s,%s,%s,%s,%s,%s,%s)""",
+        (
+            next_id(),
+            visit["id"],
+            visit["revision"],
+            change,
+            visit["last_at"],
+            expires,
+            status,
+        ),
+    )
+    return visit["id"]
+
+
 class VisitStore:
     """One synchronous worker per camera, outside the capture loop."""
 
@@ -180,42 +228,15 @@ class VisitStore:
         ).fetchone()
 
     def _emit(self, cur, visit, change: Change, *, history=False):
-        """Persist the projection and exactly one outgoing row in the same commit."""
-        visit["revision"] += 1
-        cur.execute(
-            """UPDATE camera_visits SET revision=%(revision)s, started_at=%(started_at)s,
-                      last_at=%(last_at)s, state=%(state)s, end_reason=%(end_reason)s
-               WHERE id=%(id)s""",
+        return emit_revision(
+            cur,
             visit,
+            change,
+            history=history,
+            notice_s=self.policy.notice_s,
+            clock=self.clock,
+            next_id=self.next_id,
         )
-        cur.execute(
-            """UPDATE camera_visit_outbox SET status='superseded'
-               WHERE visit_id=%s AND status='pending'""",
-            (visit["id"],),
-        )
-        expires = visit["last_at"] + timedelta(seconds=self.policy.notice_s)
-        status = "history" if history or change in HISTORY else "pending"
-        if status == "pending" and expires <= self.clock():
-            status = "expired"
-        cur.execute(
-            """WITH next AS (
-                   UPDATE camera_visit_cursor SET position=position+1 WHERE singleton
-                   RETURNING position
-               )
-               INSERT INTO camera_visit_outbox
-               (position,event_id,visit_id,revision,change,observed_at,expires_at,status)
-               VALUES ((SELECT position FROM next),%s,%s,%s,%s,%s,%s,%s)""",
-            (
-                self.next_id(),
-                visit["id"],
-                visit["revision"],
-                change,
-                visit["last_at"],
-                expires,
-                status,
-            ),
-        )
-        return visit["id"]
 
     def _close(self, cur, visit, reason):
         cur.execute(

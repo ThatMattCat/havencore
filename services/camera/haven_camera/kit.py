@@ -14,7 +14,7 @@ from .settings_cli import Parser
 
 def reference() -> dict:
     from .ha import Report
-    from .service import application
+    from .service import application, review_application
     from .setup import Request
     from .visit_feed import Notice
 
@@ -28,10 +28,19 @@ def reference() -> dict:
         edit_token="e" * 43,
         setup_token="s" * 43,
     )
-    app.version = __version__
+    reviews = review_application(
+        None,
+        "r" * 43,
+        review_token="v" * 43,
+        erase_token="d" * 43,
+        media_root=None,
+        inventory=None,
+    )
+    reviews.version = app.version = __version__
     return {
         "schema_version": 1,
         "private_api": app.openapi(),
+        "review_api": reviews.openapi(),
         # These bounded bodies are parsed directly from the request stream.
         "setup_request": Request.model_json_schema(),
         "ha_report": Report.model_json_schema(),

@@ -445,6 +445,9 @@ class EvidenceStore:
         """Detach a visit everywhere. The last release also destroys the bytes."""
         return self._cleanup(("owner", owner))
 
+    def erase_profile(self, person: UUID) -> Cleanup:
+        return self._cleanup(profile=person)
+
     def sweep(self) -> Cleanup:
         """Periodic expiry and retry of unfinished work."""
         return self._cleanup()
@@ -457,9 +460,11 @@ class EvidenceStore:
         """Offline recovery of a private database and its matching volume."""
         return self._cleanup(verify=True, checkpoint=checkpoint)
 
-    def _cleanup(self, erase=None, *, verify=False, checkpoint=None) -> Cleanup:
+    def _cleanup(
+        self, erase=None, *, verify=False, checkpoint=None, profile=None
+    ) -> Cleanup:
         damaged = []
-        history = None if erase else self._inventory.visit_history
+        history = None if erase or profile else self._inventory.visit_history
         with locked_volume(self._root) as volume:
             if verify:
                 rows = self.db.execute(
@@ -471,9 +476,13 @@ class EvidenceStore:
                     except MissingMedia:
                         damaged.append(key)
             # Drain visit writers and grouping edits after file readers.
-            with self._active(exclusive=bool(history or checkpoint)):
+            with self._active(exclusive=bool(history or checkpoint or profile)):
                 with self.db.cursor(row_factory=dict_row) as cur:
-                    if checkpoint:
+                    if profile:
+                        from .visit_review import erase_profile
+
+                        erase_profile(cur, profile)
+                    elif checkpoint:
                         visit_history.restore(cur, checkpoint, history, self.clock())
                     elif history:
                         visit_history.sweep(cur, history, self.clock())
@@ -483,7 +492,7 @@ class EvidenceStore:
                            VALUES (%s,%s) ON CONFLICT DO NOTHING""",
                         erase,
                     )
-                if erase or verify or history:
+                if erase or verify or history or profile:
                     self._apply_erasures()
                 self.db.execute(
                     """UPDATE camera_evidence SET state='deleting'

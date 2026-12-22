@@ -159,6 +159,7 @@ _CHECKPOINT = """
             FROM camera_settings_state CROSS JOIN camera_visit_cursor
         UNION ALL SELECT 'visit',v.id::text,o.event_id::text FROM camera_visits v
             JOIN camera_visit_outbox o ON o.visit_id=v.id AND o.revision=v.revision
+        UNION ALL SELECT 'profile',encode(fingerprint,'hex'),'' FROM camera_erased_profiles
         UNION ALL SELECT 'incomplete',observation_id::text,route_id
             FROM camera_route_passages WHERE incomplete
         UNION ALL SELECT 'stream',camera,erased_through::text
@@ -208,6 +209,8 @@ def restore(cur, path, policy: VisitHistory | None, now):
     # The previous supervisor must never resume a restored run. A later
     # restart closes interrupted visits as history through the normal writer.
     cur.execute("""
+        INSERT INTO camera_erased_profiles(fingerprint)
+            SELECT decode(key,'hex') FROM recovery WHERE kind='profile' ON CONFLICT DO NOTHING;
         UPDATE camera_visit_streams SET run_id=gen_random_uuid(),epoch=0;
         INSERT INTO camera_visit_erased(camera,erased_through)
             SELECT key,value::timestamptz FROM recovery WHERE kind='stream'

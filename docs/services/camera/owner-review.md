@@ -84,6 +84,12 @@ face service supplies the queue today. The phone list gives time and camera
 before inspection, with no crop until requested. A visit score alone cannot
 establish review eligibility.
 
+**CAM-14e2 follow-up.** In [isolated replay](verification.md#visit-owner-review)
+choose **Review face** for a full crop in a closed visit. Check the current
+name, select a profile and save, or confirm dismissal. Both clients
+reload that visit. Camera activity and Needs review keep their own events.
+CAM-14i still covers navigation and explanations for unavailable reviews.
+
 ### Diagnose coverage
 
 Open **Cameras → Health** or **Camera visits → Camera health** (`health`,

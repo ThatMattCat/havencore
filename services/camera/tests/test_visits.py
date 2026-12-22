@@ -642,6 +642,338 @@ class TrackVisitTests(VisitCase):
             decision, model_revision="demo-model", gallery_revision="gallery-v2"
         )
 
+    def review_scene(self, *answers):
+        from haven_camera.evidence import EvidenceStore
+        from haven_camera.settings import Media
+
+        self.draft.cameras[0].media = Media(save_stills=True, save_clips=True)
+        self.inventory.sources[0].allow_stills = True
+        self.inventory.sources[0].allow_clips = True
+        self.inventory.reserve_bytes = 8192
+        self.publish(1)
+        self.writer = VisitStore(self.db, ENTRY, 2, clock=self.now)
+        self.writer.recover()
+        self.record = TrackRecorder(self.writer, self.plane)
+        root = tempfile.TemporaryDirectory()
+        self.addCleanup(root.cleanup)
+        self.root = Path(root.name)
+        self.files = EvidenceStore(
+            self.db,
+            self.root,
+            self.inventory,
+            2,
+            clock=self.now,
+            visit_run=self.writer.run_id,
+        )
+        self.scan(0, SEAM)
+        self.photos = []
+        for i, answer in enumerate(answers, 1):
+            if i > 1 and answer == KNOWN:
+                self.scan(200 * i, gap=True)
+                self.scan(200 * i + 50, SEAM)
+            self.visit = self.scan(200 * i + 100, SEAM)
+            (decision,) = self.decisions(answer)
+            owner = self.save(decision)
+            if decision.crop:
+                frame = asyncio.run(self.capture.aligned(decision.sub, tolerance_ms=80))
+                args = {"current": self.capture.current, "track_id": decision.key[0]}
+                self.photos.append(
+                    self.files.save_still(
+                        frame,
+                        (owner,),
+                        crop=decision.crop,
+                        thumbnail=True,
+                        known=answer == KNOWN,
+                        **args,
+                    )
+                )
+                if len(self.photos) == 1:
+                    first = replace(
+                        frame, epoch=1, observed_at=self.now(), duration_ms=100
+                    )
+                    second = replace(
+                        first,
+                        observed_ms=first.observed_ms + 100,
+                        observed_at=self.now() + timedelta(milliseconds=100),
+                    )
+                    member = self.feed.detail(self.visit)["members"][0]["member_id"]
+                    self.files.save_clip((first, second), (member,), **args)
+        self.assertFalse(self.offers())
+        self.writer.finish_replay()
+
+    def offers(self):
+        from haven_camera import visit_review
+
+        return visit_review.offers(
+            self.feed,
+            self.root,
+            ENTRY,
+            self.visit,
+            self.feed.detail(self.visit)["revision"],
+        )
+
+    def review(self, offer, action, person=None, request=None, **kwargs):
+        from haven_camera import visit_review
+
+        body = visit_review.Command(
+            camera=ENTRY,
+            action=action,
+            person_id=person,
+            request_id=request or uuid4(),
+            expected_revision=offer["revision"],
+            evidence_id=offer["proof"],
+            **kwargs,
+        )
+        return visit_review.apply(
+            self.feed, self.root, self.visit, offer["evidence_id"], body
+        )
+
+    @unittest.skipUnless(find_spec("av"), "requires video extra")
+    def test_review_best_available_once_and_dismissal_survives_restart(self):
+        self.review_scene(
+            {"outcome": "no_face", "reason": "too_small"},
+            {**MISS, "passes_review_floor": False, "quality": 0.5},
+            MISS,
+            {**MISS, "quality": 0.91},
+        )
+        (best,) = self.offers()
+        self.assertEqual(best["evidence_id"], self.photos[-1].id)
+        blob = next(self.root.rglob(best["evidence_id"].hex + ".blob"))
+        blob.write_bytes(b"broken")
+        with self.assertRaises(RevisionConflict):
+            self.review(best, "label", uuid4())
+        (second,) = self.offers()
+        self.assertEqual(second["evidence_id"], self.photos[1].id)
+        self.review(second, "dismiss")
+        self.store.initialize()
+        self.assertFalse(self.offers())
+        self.assertIn("dismissed", str(self.feed.detail(self.visit)))
+        self.assertFalse(self.feed.detail(self.visit)["notice"])
+        with self.assertRaises(RevisionConflict):
+            self.review(second, "label", uuid4())
+
+    @unittest.skipUnless(find_spec("av"), "requires video extra")
+    def test_review_poor_missing_expired_and_erased(self):
+        self.review_scene({**MISS, "quality": 0.5, "passes_review_floor": False}, MISS)
+        (item,) = self.offers()
+        forgotten = uuid4()
+        self.files.erase_profile(forgotten)
+        with self.assertRaises(RevisionConflict):
+            self.review(item, "label", forgotten)
+        self.files.erase(item["evidence_id"])
+        self.assertFalse(self.offers())
+        with self.assertRaises(RevisionConflict):
+            self.review(item, "dismiss")
+        self.at(1000 * 86400 * 90)
+        self.assertFalse(self.offers())
+
+    @unittest.skipUnless(find_spec("av"), "requires video extra")
+    def test_later_identification_correction_and_erasure_over_backup(self):
+        from haven_camera import visit_history
+
+        self.review_scene(MISS, KNOWN)
+        (item,) = self.offers()
+        self.assertEqual(item["evidence_id"], self.photos[-1].id)
+        person = uuid4()
+        with self.assertRaises(RevisionConflict):
+            self.review(item, "label", person)
+        self.review(item, "correct", person)
+        self.assertNotIn(str(KNOWN["person_id"]), str(self.feed.detail(self.visit)))
+        self.assertFalse(
+            self.feed.activity(ENTRY, True, person_id=KNOWN["person_id"])["items"]
+        )
+        self.assertTrue(self.feed.activity(ENTRY, True, person_id=person)["items"])
+        self.files.erase_profile(KNOWN["person_id"])
+        self.assertTrue(self.feed.activity(ENTRY, True, person_id=person)["items"])
+        tables = (
+            "visit_cursor",
+            "visits",
+            "visit_faces",
+            "visit_reviews",
+            "visit_outbox",
+            "evidence",
+            "evidence_erased",
+            "erased_profiles",
+        )
+        for table in tables:
+            self.db.execute(f"CREATE TEMP TABLE backup_{table} AS TABLE camera_{table}")
+        blobs = {file: file.read_bytes() for file in self.root.rglob("*.blob")}
+        self.assertEqual(len(blobs), 5)
+        self.files.erase_profile(person)
+        self.files.erase_profile(person)
+        self.assertFalse(self.offers())
+        self.assertFalse(list(self.root.rglob("*.blob")))
+        self.assertNotIn(str(person), str(self.feed.detail(self.visit)))
+        point = self.root / "history.gz"
+        visit_history.checkpoint(self.db, point)
+        for table in reversed(tables):
+            if table != "visits":
+                self.db.execute(f"DELETE FROM camera_{table}")
+        for table in tables:
+            if table == "visits":
+                self.db.execute(
+                    "UPDATE camera_visits SET revision=(SELECT revision FROM backup_visits)"
+                )
+            else:
+                self.db.execute(f"INSERT INTO camera_{table} TABLE backup_{table}")
+        for file, data in blobs.items():
+            file.write_bytes(data)
+            file.chmod(0o600)
+        self.files.restore_history(point)
+        self.assertIsNone(self.feed.detail(self.visit))
+        self.assertFalse(list(self.root.rglob("*.blob")))
+        self.assertEqual(
+            self.db.execute("SELECT count(*) FROM camera_visit_reviews").fetchone(),
+            (0,),
+        )
+        self.assertEqual(
+            self.db.execute("SELECT count(*) FROM camera_erased_profiles").fetchone(),
+            (2,),
+        )
+
+    @unittest.skipUnless(
+        find_spec("av") and find_spec("fastapi"), "requires video and api extras"
+    )
+    def test_private_owner_review_authorities_and_stale_request(self):
+        from fastapi.testclient import TestClient
+
+        from haven_camera.service import reads, review_application
+
+        self.review_scene(MISS)
+        read, review, erase = ("a" * 48, "b" * 48, "c" * 48)
+        path = f"/v1/visits/{self.visit}/reviews"
+        self.assertEqual(TestClient(reads(self.dsn, read)).get(path).status_code, 404)
+        with self.assertRaises(ValueError):
+            review_application(
+                self.dsn,
+                read,
+                review_token=read,
+                erase_token=erase,
+                media_root=self.root,
+                inventory=self.inventory,
+            )
+        client = TestClient(
+            review_application(
+                self.dsn,
+                read,
+                review_token=review,
+                erase_token=erase,
+                media_root=self.root,
+                inventory=self.inventory,
+            )
+        )
+        headers = {"Authorization": "Bearer " + review}
+        params = {"camera": ENTRY, "revision": self.feed.detail(self.visit)["revision"]}
+        self.assertEqual(
+            client.get(
+                path, params=params, headers={"Authorization": "Bearer " + read}
+            ).status_code,
+            401,
+        )
+        (item,) = client.get(path, params=params, headers=headers).json()
+        url = path + "/" + item["evidence_id"]
+        body = {
+            "camera": ENTRY,
+            "action": "label",
+            "person_id": str(uuid4()),
+            "expected_revision": 0,
+            "evidence_id": item["proof"],
+            "request_id": str(uuid4()),
+        }
+        self.assertEqual(
+            client.post(
+                url, headers=headers, json=body | {"action": "add_reference"}
+            ).status_code,
+            422,
+        )
+        receipt = client.post(url, headers=headers, json=body)
+        self.assertEqual(receipt.status_code, 200)
+        self.assertEqual(
+            client.post(url, headers=headers, json=body).json(), receipt.json()
+        )
+        for change in (
+            {"phone": str(uuid4())},
+            {"request_id": str(uuid4())},
+            {"camera": DRIVE},
+        ):
+            self.assertEqual(
+                client.post(url, headers=headers, json=body | change).status_code, 409
+            )
+        self.assertEqual(self.offers()[0]["revision"], 1)
+        target = {"person_id": body["person_id"]}
+        self.assertEqual(
+            client.post("/v1/erase-profile", headers=headers, json=target).status_code,
+            401,
+        )
+        erased = client.post(
+            "/v1/erase-profile",
+            headers={"Authorization": "Bearer " + erase},
+            json=target,
+        )
+        self.assertEqual(erased.json(), {"erased": body["person_id"]})
+        self.assertFalse(self.offers())
+        self.assertEqual(client.post(url, headers=headers, json=body).status_code, 409)
+
+    @unittest.skipUnless(find_spec("av"), "requires video extra")
+    def test_competing_reviews_and_expired_correction(self):
+        from haven_camera import visit_review
+
+        self.review_scene(MISS)
+        (item,) = self.offers()
+        ready = Barrier(2)
+
+        def choose(person):
+            command = visit_review.Command(
+                camera=ENTRY,
+                request_id=uuid4(),
+                action="label",
+                person_id=person,
+                expected_revision=0,
+                evidence_id=item["proof"],
+            )
+            with psycopg.connect(self.dsn, autocommit=True) as db:
+                ready.wait(timeout=5)
+                try:
+                    visit_review.apply(
+                        VisitFeed(db, clock=self.now),
+                        self.root,
+                        self.visit,
+                        item["evidence_id"],
+                        command,
+                    )
+                    return True
+                except RevisionConflict:
+                    return False
+
+        with ThreadPoolExecutor(max_workers=2) as workers:
+            self.assertEqual(sum(workers.map(choose, [uuid4(), uuid4()])), 1)
+        (latest,) = self.offers()
+        self.assertEqual(latest["revision"], 1)
+        self.at(1000 * 86400 * 90)
+        self.assertFalse(self.offers())
+        with self.assertRaises(RevisionConflict):
+            self.review(latest, "correct", uuid4())
+
+    @unittest.skipUnless(find_spec("av"), "requires video extra")
+    def test_conflicting_views_do_not_prompt_for_an_earlier_miss(self):
+        self.review_scene(MISS, {"outcome": "uncertain", "reason": "conflicting_views"})
+        self.assertFalse(self.offers())
+
+    def test_forgotten_person_cannot_return_in_a_late_match(self):
+        from haven_camera.evidence import EvidenceStore
+
+        self.scan(0, SEAM)
+        visit = self.scan(200, SEAM)
+        (known,) = self.decisions(KNOWN)
+        with tempfile.TemporaryDirectory() as root:
+            files = EvidenceStore(
+                self.db, Path(root), self.inventory, 1, clock=self.now
+            )
+            files.erase_profile(known.result.person_id)
+            with self.assertRaises(StaleFrame):
+                self.save(known)
+        self.assertNotIn(str(known.result.person_id), str(self.feed.detail(visit)))
+
     def test_two_people_selected_timestamps_and_reversible_grouping(self):
         self.assertIsNone(self.scan(0, SEAM, RIGHT))
         visit = self.scan(200, SEAM, RIGHT)

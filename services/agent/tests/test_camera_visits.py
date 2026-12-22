@@ -204,6 +204,32 @@ async def source(monkeypatch, tmp_path, client):
         )
 
     app = web.Application()
+
+    async def review(request):
+        assert request.headers.getall("Authorization") == ["Bearer " + "r" * 48]
+        if request.method == "GET":
+            assert dict(request.query) == {"camera": "entry", "revision": "3"}
+            if s.hook:
+                await s.hook(request.path)
+            return web.json_response([{"evidence_id": s.face, "revision": 0, "proof": "f" * 64}])
+        body = await request.json()
+        s.edits.append(body)
+        if s.edit_fail:
+            return s.edit_fail()
+        return web.json_response(
+            {
+                "id": s.face,
+                "revision": 1,
+                "action": body["action"],
+                "request_id": body["request_id"],
+                "person_id": body.get("person_id"),
+            }
+        )
+
+    reviews = "/visits/" + s.visit + "/reviews"
+    app.router.add_get(reviews, review)
+    app.router.add_post(reviews + "/" + s.face, review)
+    monkeypatch.setattr(camera_visits, "_REVIEW", tmp_path / "review")
     app.router.add_get("/{path:.*}", handle)
     app.router.add_post("/visits/" + s.visit + "/move", move)
     # Match the private camera service, which suppresses access logs.
@@ -583,3 +609,81 @@ async def test_wildlife_preview_needs_same_current_animal_clip_and_grant(client,
 
     source.hook = revoke
     await get(client, path, auth, 403)
+
+
+async def test_visit_owner_review_authority_and_receipts(client, pool, source):
+    uid, auth = await pair(client)
+    _, screen = await display(client)
+    await registry.set_visits(uid, ["entry"], [], [])
+    await registry.set_people(uid, "review")
+    s = source
+    target = uuid4()
+    await pool.execute("CREATE TABLE people (id uuid PRIMARY KEY,name text)")
+    await pool.execute("INSERT INTO people VALUES ($1,'Example')", target)
+    command = {
+        "request_id": key(),
+        "expected_revision": 0,
+        "action": "correct",
+        "person_id": str(target),
+        "evidence_id": "f" * 64,
+    }
+
+    async def submit(headers, status, body=command, camera="entry", root=PHONE):
+        response = await client.post(
+            f"{root}/{s.visit}/reviews/{s.face}",
+            params={"camera": camera},
+            headers=headers,
+            json=body,
+        )
+        assert response.status_code == status, response.text
+        assert "no-store" in response.headers["cache-control"]
+        return response
+
+    assert "review" not in (await get(client, s.path, auth)).text
+    await submit(auth, 503)
+    camera_visits._REVIEW.write_text("r" * 48)
+    await submit(screen, 403)
+    await submit(auth, 403, camera="drive")
+    await submit(auth | DASH, 403)
+    await submit(DASH | auth, 403, root=WEB)
+    await submit({"X-HavenCore-Dashboard": "camera-visits"}, 403, root=WEB)
+    await submit(auth, 422, command | {"action": "add_reference"})
+    await submit(auth, 422, command | {"person_id": None, "name": "Example"})
+    await submit(auth, 409, command | {"person_id": key()})
+    assert not s.edits
+    for path, headers in ((s.path, auth), (WEB + "/" + s.visit, DASH)):
+        detail = (await get(client, path, headers)).json()
+        assert [(e["kind"], e["review"]) for e in detail["evidence"] if "review" in e] == [
+            ("face", {"revision": 0, "proof": "f" * 64})
+        ]
+    receipt = (await submit(auth, 200)).json()
+    assert receipt["person_name"] == "Example" and not receipt["embedding_contributed"]
+    assert s.edits[-1] == command | {"camera": "entry", "phone": str(uid)}
+    dismiss = dict(command, action="dismiss", request_id=key(), person_id=None)
+    assert (await submit(DASH, 200, dismiss, root=WEB)).json()["review_state"] == "rejected"
+    assert "phone" not in s.edits[-1]
+    s.edit_fail = lambda: web.json_response(
+        {
+            "id": s.face,
+            "revision": 1,
+            "action": "correct",
+            "request_id": key(),
+            "person_id": str(target),
+        }
+    )
+    await submit(auth, 502)
+    s.edit_fail = lambda: web.Response(status=409)
+    await submit(auth, 409)
+
+    async def revoke(path):
+        if path.endswith("/reviews"):
+            await registry.set_people(uid, "read")
+
+    s.hook = revoke
+    await get(client, s.path, auth, 403)
+    assert "review" not in (await get(client, s.path, auth)).text
+    await submit(auth, 403)
+    await registry.set_people(uid, "review")
+    await registry.set_visits(uid, [], [], [])
+    await submit(auth, 403)
+    assert len(s.edits) == 4

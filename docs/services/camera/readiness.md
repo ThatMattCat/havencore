@@ -55,6 +55,11 @@ and review are still open.
 in generated replay only. The phone rechecks selected evidence after
 download and while open. Production ownership and review are still open.
 
+**CAM-14e2 update.** Camera 0.30.0 adds [isolated visit review](verification.md#visit-owner-review)
+inside Activity and Camera visits. The original face inbox stays separate.
+The optional face-service deletion hook targets a single private catalog.
+Shadow has no such routes. Production ownership and wiring remain open.
+
 ## Current capture and review
 
 1. [Face startup](../../../services/face-recognition/app/main.py) loads
@@ -173,7 +178,7 @@ unless another suite is named.
   and [TrackMatcher](../../../services/face-recognition/app/track_matcher.py)
   operate on a single uninterrupted segment per request. The recorder
   checks the selected sighting and revisions. Shadow receives no socket.
-  A review-floor flag creates no case.
+  A review-floor flag alone creates no case.
 - **Recording is opt-in for generated replay.** Shadow only maintains
   [EvidenceStore](../../../services/camera/haven_camera/evidence.py).
   The [replay recorder](../../../services/camera/haven_camera/replay_evidence.py)
@@ -188,8 +193,9 @@ unless another suite is named.
   writes, erasure and byte access. CAM-14c2 adds [operator limits](../../../services/camera/README.md#bound-visit-history)
   and [isolated recovery](verification.md#bounded-visit-history) for
   visits, links, edits and outbox changes. Expiry defaults off. Keep
-  current erasure records separately. There is no production erasure link from person deletion
-  or correction to visit decisions, derivatives and pending reviews.
+  current erasure records separately. [Visit review](../../../services/camera/haven_camera/visit_review.py)
+  now handles corrections and erasures in isolation. Production wiring
+  must preserve this path alongside the single capture owner.
 
 ## Rules and delivery
 

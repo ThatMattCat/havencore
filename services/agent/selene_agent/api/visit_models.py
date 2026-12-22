@@ -95,6 +95,7 @@ class Access(Record):
     clip_cameras: list[Camera]
     sound_cameras: list[Camera]
     people: bool
+    review: StrictBool | None = None
     edit_cameras: list[Camera] | None = None
 
 
@@ -167,7 +168,26 @@ class Link(Record):
     uncertainty_ms: int
 
 
+class Review(Record):
+    revision: int = Field(strict=True, ge=0)
+    proof: str = Field(pattern="^[0-9a-f]{64}$")
+
+
+class Offer(Review):
+    evidence_id: UUID
+
+
+class SavedReview(Record):
+    model_config = ConfigDict(extra="forbid")
+    id: UUID
+    request_id: UUID
+    action: Literal["label", "correct", "dismiss"]
+    person_id: UUID | None
+    revision: Revision
+
+
 class Evidence(Record):
+    review: Review | None = None
     evidence_id: UUID
     kind: Literal["face", "thumbnail", "clip"]
     member_id: UUID

@@ -13,14 +13,17 @@ import aiohttp
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.routing import APIRoute
+from pydantic import TypeAdapter
 
-from selene_agent.api import camera_health, visit_recap
+from selene_agent.api import camera_health, face_review, visit_recap
 from selene_agent.api import visit_models as wire
+from selene_agent.utils.conversation_db import conversation_db
 from selene_agent.utils.device_registry import Device
 from selene_agent.utils.origins import is_same_host_origin
 
 _ROOT = "http://camera-shadow:6070/v1"
 _TOKEN = Path("/run/camera-visits/read")
+_REVIEW = Path("/run/camera-visits/review")
 _EDIT = Path("/run/camera-visits/edit")
 _HEADERS = {"Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff"}
 
@@ -70,7 +73,7 @@ async def _request(path, params, *, media_type="application/json", edit=None, cr
                 allow_redirects=False,
             ) as reply,
         ):
-            if credential and reply.status == 422 and 0 < (reply.content_length or 0) <= 512:
+            if credential and credential != _REVIEW and reply.status == 422 and 0 < (reply.content_length or 0) <= 512:
                 # Only the setup validator emits field-level, non-echoing errors.
                 issue = (await reply.json()).get("detail")
                 if isinstance(issue, str) and re.fullmatch(r"[a-zA-Z0-9 .,_()-]{1,160}", issue):
@@ -112,6 +115,7 @@ def phone_access(device: Device) -> wire.Access:
         clip_cameras=sorted(history.intersection(device.clip_cameras)),
         sound_cameras=sorted(history.intersection(device.sound_cameras)),
         people=device.people_access in ("read", "review"),
+        review=True if device.people_access == "review" else None,
     )
 
 
@@ -120,6 +124,7 @@ class Reader:
     access: wire.Access
     check: Callable[[], Awaitable[None]]
     dashboard: bool = False
+    device: Device | None = None
 
     def require(self, camera):
         if camera not in self.access.visit_cameras:
@@ -157,6 +162,7 @@ async def _dashboard(request: Request):
             clip_cameras=catalog.cameras,
             sound_cameras=catalog.cameras,
             people=True,
+            review=True,
             edit_cameras=editable,
         ),
         trusted,
@@ -310,6 +316,93 @@ def _media(data, media_type, ranges):
     return Response(status_code=416, headers=headers)
 
 
+async def _offers(reader, result, revision):
+    if not reader.access.review or not await asyncio.to_thread(_REVIEW.is_file):
+        return
+    crops = {e.evidence_id: e for e in result.evidence if e.kind == "face"}
+    if not crops:
+        return
+    await reader.check()
+    raw = await _request(
+        f"/visits/{result.visit_id}/reviews",
+        {"camera": result.camera, "revision": revision},
+        credential=_REVIEW,
+    )
+    try:
+        offers = TypeAdapter(list[wire.Offer]).validate_json(raw, strict=True)
+    except ValueError:
+        deny(502)
+    for offer in offers:
+        item = crops.get(offer.evidence_id)
+        if item is None or item.review:
+            deny(502)
+        if item.expires_at > datetime.now(UTC):
+            item.review = wire.Review(revision=offer.revision, proof=offer.proof)
+
+
+async def _review(reader, camera, visit_id, evidence_id, command):
+    reader.require(camera)
+    if not reader.access.review or (not reader.dashboard and not reader.device):
+        deny(403)
+    if command.name or command.action not in ("label", "correct", "dismiss"):
+        deny(422)
+    await face_review._authorized(reader.device)
+    await reader.check()
+    phone = reader.device.pairing_id if reader.device else None
+    # Serialize the authorization point with revocation and profile deletion.
+    # The camera checks membership, proof, current decision and bytes under
+    # its own locks. No phone credential or profile name crosses that boundary.
+    async with conversation_db.pool.acquire() as conn, conn.transaction():
+        if phone and not await conn.fetchval(
+            """
+            SELECT true FROM paired_devices WHERE pairing_id=$1 AND NOT display
+            AND revoked_at IS NULL AND people_access='review' AND $2=ANY(visit_cameras)
+            FOR SHARE
+        """,
+            phone,
+            camera,
+        ):
+            deny(403)
+        name = None
+        if command.person_id:
+            name = await conn.fetchval("SELECT name FROM people WHERE id=$1 FOR SHARE", command.person_id)
+            if not name:
+                deny(409)
+        body = command.model_dump(mode="json", exclude_none=True)
+        body["camera"] = camera
+        if phone:
+            body["phone"] = str(phone)
+        raw = await _request(
+            f"/visits/{visit_id}/reviews/{evidence_id}",
+            {},
+            edit=body,
+            credential=_REVIEW,
+        )
+        try:
+            saved = wire.SavedReview.model_validate_json(raw, strict=True)
+        except ValueError:
+            deny(502)
+        if (
+            saved.id != evidence_id
+            or saved.action != command.action
+            or saved.request_id != command.request_id
+            or saved.person_id != command.person_id
+            or saved.revision != command.expected_revision + 1
+        ):
+            deny(502)
+    await reader.check()
+    return dict(
+        schema_version=1,
+        **saved.model_dump(),
+        person_name=name,
+        review_state="confirmed" if name else "rejected",
+        embedding_contributed=False,
+        reference_id=None,
+        removed=0,
+        undo_request_id=None,
+    )
+
+
 def routes(prefix, authorize, filters=wire.Filters):
     router = APIRouter(prefix=prefix, route_class=PrivateRoute)
     Current = Annotated[Reader, Depends(authorize)]
@@ -359,9 +452,23 @@ def routes(prefix, authorize, filters=wire.Filters):
 
     @router.get("/{visit_id}", response_model_exclude_none=True)
     async def detail(visit_id: UUID, target: Annotated[wire.Target, Query()], reader: Current) -> wire.Detail:
-        result, _ = await _detail(reader, target.camera, visit_id)
+        result, revision = await _detail(reader, target.camera, visit_id)
+        await _offers(reader, result, revision)
         await reader.check()
         return result
+
+    @router.post("/{visit_id}/reviews/{evidence_id}")
+    async def review(
+        request: Request,
+        visit_id: UUID,
+        evidence_id: UUID,
+        target: Annotated[wire.Target, Query()],
+        body: face_review.Action,
+        reader: Current,
+    ):
+        if not reader.dashboard and "x-havencore-dashboard" in request.headers:
+            deny(403)
+        return await _review(reader, target.camera, visit_id, evidence_id, body)
 
     @router.get(
         "/{visit_id}/evidence/{evidence_id}",

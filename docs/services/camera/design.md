@@ -455,6 +455,21 @@ region and image digest. If the subject is ambiguous, request selection
 or decline. Preserve the separate, non-persisting phone `/api/identify`
 path. Do not use estimated age or sex for identity or policy.
 
+### Visit corrections
+
+CAM-14e2 keeps [visit reviews](../../../services/camera/README.md#review-generated-visits)
+with the camera catalog that owns the bytes. Copying them to household
+detections would bypass per-camera history grants. Reuse the existing
+action and receipt checks with the [visit route](../../api-reference.md#visit-face-review).
+The agent locks the paired grant and selected profile during a write.
+The camera locks the volume before the settings row and appends a decision
+and a history-only visit revision together. Detail, person filters and
+route checks use the effective decision. Owner labels never transfer
+between sightings. A profile deletion locks the profile first and
+requires camera erasure before the face transaction commits. Retry after
+a lost acknowledgement. Superseded identities and the associated review
+records remain subject to erasure and history expiry.
+
 ### Human review
 
 Serialize changes in the face service with an expected revision and

@@ -184,6 +184,20 @@ identify the same person, the weakest winning similarity controls
 automatic learning. When all miss, history keeps the highest available
 similarity. The `confidence` field represents cosine similarity.
 
+### Visit erasure
+
+For [isolated visit review](../../../services/camera/README.md#review-generated-visits)
+only, set `HAVEN_VISIT_ERASURE_TOKEN_FILE` to the private file holding the
+separate erasure token. Leave it unset in normal operation. With the
+setting present [profile deletion](../../../services/face-recognition/app/db.py)
+locks the profile and requires [camera confirmation](../../../services/face-recognition/app/visit_erasure.py)
+at `http://camera-shadow:6070/v1/erase-profile` before committing the
+gallery deletion. A missing credential, timeout or mismatched reply
+returns 503. Retry deletion while keeping access restricted. The camera
+can already have completed its part, which is idempotent. Do not bypass
+this path with SQL or remove the setting while linked history survives.
+The matcher remains read-only. Review adds no gallery image or vector.
+
 ### Private track matcher
 
 CAM-05d adds [TrackMatcher](../../../services/face-recognition/app/track_matcher.py)

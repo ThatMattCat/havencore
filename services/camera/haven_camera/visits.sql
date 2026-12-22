@@ -167,3 +167,32 @@ CREATE INDEX IF NOT EXISTS camera_visit_expiry ON camera_visits (camera,last_at 
 CREATE INDEX IF NOT EXISTS camera_continuations ON camera_visits (previous_id);
 CREATE INDEX IF NOT EXISTS camera_arrival_edits ON camera_link_edits (arrival_id);
 CREATE INDEX IF NOT EXISTS camera_moved_members ON camera_visit_moves (member_id);
+
+-- Keep matcher scores intact. Owner decisions are history, never gallery inputs.
+CREATE TABLE IF NOT EXISTS camera_visit_reviews (
+    decision_id uuid NOT NULL REFERENCES camera_visit_faces ON DELETE CASCADE,
+    revision bigint NOT NULL CHECK (revision > 0),
+    request_id uuid NOT NULL UNIQUE,
+    request_hash bytea NOT NULL,
+    action text NOT NULL CHECK (action IN ('label','correct','dismiss')),
+    person_id uuid,
+    reviewed_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+    PRIMARY KEY (decision_id,revision)
+);
+CREATE INDEX IF NOT EXISTS camera_review_track ON camera_visit_members (track_id);
+CREATE TABLE IF NOT EXISTS camera_erased_profiles (
+    fingerprint bytea PRIMARY KEY CHECK (octet_length(fingerprint)=32)
+);
+
+CREATE OR REPLACE VIEW camera_reviewed_faces AS
+    SELECT f.id,f.observation_id,f.model_revision,f.gallery_revision,f.main_timing,f.crop,
+           coalesce(r.revision,0) AS review_revision,
+           CASE WHEN r.action IS NULL THEN f.result
+                WHEN r.person_id IS NULL THEN jsonb_build_object('outcome','uncertain','reason','dismissed')
+                ELSE jsonb_build_object('outcome','identified','person_id',r.person_id,
+                                        'reason','owner_label','quality',f.result->'quality')
+           END AS result
+    FROM camera_visit_faces f LEFT JOIN LATERAL (
+        SELECT revision,action,person_id FROM camera_visit_reviews
+        WHERE decision_id=f.id ORDER BY revision DESC LIMIT 1
+    ) r ON true;

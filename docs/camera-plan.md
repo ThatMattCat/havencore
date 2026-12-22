@@ -14,7 +14,9 @@ supports offline replay, versioned fixture settings and concurrent
 tested with generated streams. [Private event storage](../services/camera/README.md#private-event-evidence)
 supports masked stills and silent clips with recording off by default.
 [Private replay](services/camera/verification.md#private-evidence-and-playback)
-connects generated inputs to authorized playback. Shadow has no recorder.
+connects generated inputs to authorized playback and optional
+[owner review](services/camera/verification.md#visit-owner-review).
+Shadow has no recorder or visit review endpoint.
 The [CPU detector](../services/camera/README.md#motion-and-cpu-detection)
 has a [synthetic baseline](services/camera/verification.md#cpu-detection-baseline)
 for whole frames, overlapping tiles and periodic scans. A separate

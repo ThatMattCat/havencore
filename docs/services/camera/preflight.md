@@ -183,8 +183,10 @@ when there is no worker or prior worker state.
    separately recoverable under the same erasure check. Confirm that
    erased or regrouped facts cannot reappear from an earlier backup
    and that old change cursors, claims and notices no longer work.
-   Check linked history and derivatives separately. The [audit](readiness.md)
-   records the missing production erasure link.
+   Check linked history and derivatives separately. Require the latest
+   erased profile fingerprints, effective review revisions and media
+   ledger. Test [profile erasure](../face-recognition/README.md#visit-erasure)
+   before releasing any linked history. Production integration is pending.
 3. **Revocations, pauses and masks.** Verify current grants, removed
    pairings, display assignments, consents, stronger exclusions and stopped
    inputs survive recovery. A stale seed or old gallery cannot override them.

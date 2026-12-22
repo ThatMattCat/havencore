@@ -1,6 +1,7 @@
 <script>
 	import { onMount, tick } from 'svelte';
 	import { AudioLines, Cctv, ChevronDown, CircleAlert, PawPrint, RefreshCw, Settings2, UserRound } from '$lib/icons';
+	import { reviewCommand, verifiedReceipt } from '$lib/faceReview';
 	import { listPeople } from '$lib/api';
 	import { day, time, span, sounds, title, label, request } from './visits';
 	import Visit from './Visit.svelte';
@@ -171,7 +172,7 @@
 			} else {
 				rows = gallery ? [summary] : rows.map(item => item.visit_id === selected ? summary : item);
 			}
-			if (!people.length && observations.some(row => row.face?.person_id)) names();
+			if (!people.length && (observations.some(row => row.face?.person_id) || evidence.some(e => e.review))) names();
 			detail = visit;
 			busy = '';
 			await tick();
@@ -182,6 +183,45 @@
 			error = 'Visit or route unavailable. Refresh for current activity.';
 			focusHeading();
 		}
+	}
+
+	async function reviewFace(item, person) {
+		const source = detail;
+		const face = source.observations.find(o => o.id === item.observation_id)?.face;
+		if (!face || !item.review || !source.evidence.includes(item)) return;
+		const action = person ? (face.person_id ? 'correct' : 'label') : 'dismiss';
+		const before = {id:item.evidence_id, revision:item.review.revision, evidence_id:item.review.proof,
+			person_id:face.person_id ?? null, actions:[action], embedding_contributed:false};
+		gallery = false;
+		const signal = begin('save');
+		rows = [];
+		next = null;
+		try {
+			const command = reviewCommand(before, action, person);
+			const path = '/' + source.visit_id + '/reviews/' + item.evidence_id + '?camera=' + source.camera;
+			const receipt = await request(path, signal, command);
+			if (signal.aborted) return;
+			if (!verifiedReceipt(before, command, person?.name ?? null, receipt)) throw new Error();
+			const fresh = await request('/' + source.visit_id + '?camera=' + source.camera, signal);
+			if (signal.aborted) return;
+			const saved = fresh.observations.find(o => o.id === item.observation_id)?.face;
+			if (fresh.visit_id !== source.visit_id || fresh.camera !== source.camera ||
+				saved?.reason !== (person ? 'owner_label' : 'dismissed') || saved.person_id !== person?.id) throw new Error();
+			camera = source.camera;
+			filters = {...defaults};
+			const {observations, moves, evidence, links, ...summary} = fresh;
+			rows = [summary];
+			detail = fresh;
+			selected = fresh.visit_id;
+			busy = '';
+			note = person ? 'Label saved. No reference photo added.' : 'Face dismissed. History refreshed.';
+		} catch (e) {
+			if (signal.aborted) return;
+			clear();
+			error = e.status === 409 ? 'This review changed. Refresh and check the current photo.'
+				: 'Review could not be confirmed. Refresh and check history before trying again.';
+		}
+		focusHeading();
 	}
 
 	async function save(change) {
@@ -327,7 +367,7 @@
 					<ChevronDown size={18}/>
 				</button>
 				{#if expanded && detail}
-					<Visit visit={detail} {rows} {people} canEdit={access.edit_cameras?.includes(detail.camera)} {save}
+					<Visit visit={detail} {rows} {people} {reviewFace} canEdit={access.edit_cameras?.includes(detail.camera)} {save}
 						follow={(peer, link) => open(peer, {...link, from:'/' + detail.visit_id + '?camera=' + detail.camera})}/>
 				{/if}
 			</article>

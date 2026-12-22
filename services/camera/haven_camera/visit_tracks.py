@@ -278,9 +278,19 @@ class TrackRecorder:
                 > timedelta(seconds=store.policy.reorder_s)
             ):
                 raise StaleFrame
+            if (
+                reply.person_id
+                and cur.execute(
+                    "SELECT 1 FROM camera_erased_profiles WHERE fingerprint=sha256(%s)",
+                    (reply.person_id.bytes,),
+                ).fetchone()
+            ):
+                raise StaleFrame
             member = cur.execute(
                 """SELECT id FROM camera_visit_members WHERE visit_id=%s AND track_id=%s
-                   AND state='active'""",
+                   AND state='active' AND NOT EXISTS (
+                       SELECT FROM camera_evidence_erased e
+                       WHERE e.scope='owner' AND e.id=camera_visit_members.id)""",
                 (self._visit, track_id),
             ).fetchone()
             if not member:

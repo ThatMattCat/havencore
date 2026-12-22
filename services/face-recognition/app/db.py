@@ -18,6 +18,7 @@ import asyncpg
 
 import config
 import snapshots
+import visit_erasure
 
 
 logger = logging.getLogger("face-recognition.db")
@@ -531,6 +532,11 @@ class Database:
         assert self.pool is not None
         async with self.pool.acquire() as conn:
             async with conn.transaction():
+                # Block new owner labels while the camera retires this ID.
+                # Retry safely if the erasure succeeded but the reply was lost.
+                if not await conn.fetchval("SELECT id FROM people WHERE id=$1 FOR UPDATE", person_id):
+                    return None
+                await visit_erasure.forget(person_id)
                 images = await conn.fetch(
                     "SELECT path, qdrant_point_id FROM face_images WHERE person_id = $1",
                     person_id,

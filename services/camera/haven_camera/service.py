@@ -16,12 +16,14 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
+from . import visit_review
 from .api import create_app
+from .evidence import EvidenceStore
 from .ha import Report
 from .legacy import MAX_RGB
 from .settings import Id, Inventory, Settings
 from .settings_io import SettingsError, load
-from .settings_store import RevisionConflict
+from .settings_store import RevisionConflict, SettingsStore
 from .setup import Request as SetupRequest
 from .setup import Setup
 from .shadow import Shadow, connect
@@ -96,6 +98,54 @@ def reads(dsn, token, *, media_root=None, editable=None):
         return JSONResponse({"detail": "invalid request"}, 422)
 
     return app
+
+
+def review_application(
+    dsn, read_token, *, review_token, erase_token, media_root, inventory
+):
+    """Explicit isolated replay host. Never enabled on a read replica or shadow."""
+    review, erase = credential(review_token), credential(erase_token)
+    if len({credential(read_token), review, erase}) != 3:
+        raise ValueError("separate credentials required")
+    app = reads(dsn, read_token, media_root=media_root)
+
+    @app.get("/v1/visits/{visit_id}/reviews")
+    def offers(visit_id: UUID, camera: Id, revision: int, request: Request):
+        authorize(request, review)
+        with connect(dsn, readonly=True) as db:
+            return visit_review.offers(
+                VisitFeed(db), media_root, camera, visit_id, revision
+            )
+
+    @app.post("/v1/visits/{visit_id}/reviews/{evidence_id}")
+    def apply(
+        visit_id: UUID, evidence_id: UUID, body: visit_review.Command, request: Request
+    ):
+        authorize(request, review)
+        try:
+            with connect(dsn) as db:
+                return visit_review.apply(
+                    VisitFeed(db), media_root, visit_id, evidence_id, body
+                )
+        except RevisionConflict:
+            raise HTTPException(409, "review changed") from None
+
+    @app.post("/v1/erase-profile")
+    def forget(body: EraseProfile, request: Request):
+        authorize(request, erase)
+        with connect(dsn) as db:
+            revision = SettingsStore(db).status().active
+            EvidenceStore(db, media_root, inventory, revision).erase_profile(
+                body.person_id
+            )
+        return {"erased": body.person_id}
+
+    return app
+
+
+class EraseProfile(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    person_id: UUID
 
 
 def application(

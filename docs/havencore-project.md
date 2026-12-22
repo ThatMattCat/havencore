@@ -85,6 +85,15 @@ withdrawal during use. Keep review separate and recheck decision,
 evidence and owner authority for CAM-14e2. Recording defaults off.
 No shadow recording, live trial, delivery or installation.
 
+CAM-14e2, 2026-12-22 UTC. [Visit review](services/camera/verification.md#visit-owner-review)
+uses one available full crop for an unmatched track in closed history.
+Dashboard Activity and paired Camera visits can label, correct or dismiss.
+Keep the existing face inbox separate. Use only existing profiles and
+never learn from a label. CAM-14f must bind [review and erasure](../services/camera/README.md#review-generated-visits)
+to the same catalog as the capture owner. Preserve erasure and corrected
+reads on switchback. Isolated tests only. Shadow and Compose leave review
+off. No installation, deployment, hardware checks or real delivery.
+
 ### Completed camera development
 
 [HavenCore cameras](camera-plan.md) through CAM-12d, 2026-12-22.
@@ -169,13 +178,13 @@ is checked out alongside this repository.
 ### Dashboard coverage
 
 The [Android inventory](../../havencore-companion-app/docs/mobile-coverage.md)
-covers 20 dashboard pages and 132 action groups as of 2026-12-22.
-The phone comparison includes 87 native, 15 partial and 20 open groups.
+covers 20 dashboard pages and 133 action groups as of 2026-12-22.
+The phone comparison includes 88 native, 15 partial and 20 open groups.
 Ten dashboard-only groups cover Permissions, visit grouping, camera
 recipient selection, HA discovery and the calibration simulator.
 Phones filter visits by camera. Other search filters remain on the dashboard.
 The original milestone counts below are historical.
-The coverage script checked 179 method and path references against the agent.
+The coverage script checked 181 method and path references against the agent.
 Eight Android extras include opening private camera alerts and digests.
 Device trials remain separate.
 

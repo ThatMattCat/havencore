@@ -10,7 +10,8 @@ The [shadow service](#shadow-service) compares object tracks with coarse
 legacy burst outcomes. A separate [private RTSP source](#private-rtsp-inputs)
 can now feed the same shadow scanner. The [production path audit](../../docs/services/camera/readiness.md)
 distinguishes worker behavior from library tests. The existing face
-service still owns capture, recognition and review.
+service still owns normal capture, recognition and review. Generated
+visits support a separate [opt-in owner review](#review-generated-visits).
 The [private preflight](../../docs/services/camera/preflight.md) compares
 a local worksheet with settings and inventory. Run the synthetic example
 from the checkout or source archive. The checker stays outside the
@@ -527,10 +528,10 @@ The build needs the public artifacts or their build cache. The test runs
 offline without the USB overlay.
 
 ```sh
-docker build --target coral -t havencore-camera:0.29.0-coral services/camera
+docker build --target coral -t havencore-camera:0.30.0-coral services/camera
 HAVEN_CAMERA_TEST_MODEL=/absolute/path/to/ssd_mobilenet_v1_12.onnx \
 HAVEN_CAMERA_TEST_CORAL=/absolute/path/to/tflite-pair \
-  services/camera/test-shadow.sh havencore-camera:0.29.0-coral
+  services/camera/test-shadow.sh havencore-camera:0.30.0-coral
 ```
 
 The [image test](tests/coral_smoke.py) checks the model pair, the TFLite
@@ -911,7 +912,7 @@ active run, revision and ownership before reservation and publication.
   PNG and its thumbnail. The worker recovers the selected main instant
   again and compares the entire timestamp, including the session and
   packet number. Missing, uncertain and no-face results save no still.
-  A file creates no review case and cannot add a reference.
+  A file alone cannot open review or add a reference.
 - A committed object sighting requests a silent clip for that member.
   More sightings extend the window through post-roll. Each window uses
   at most 30 seconds and three quarters of the ring duration. Pre-roll
@@ -933,10 +934,62 @@ and closes remaining recorded activity as history with `end_reason=reset`.
 There is no background service after exit. Reads enforce file deadlines.
 Continue [maintenance](#worker-contract-and-recovery) on a retained test
 catalog, including visit sweeps, or dispose of the catalog and volume
-together. Use only the [existing authorized reads](#agent-visit-reads)
-in isolation. The command starts no network listener. See the
+together. Use [authorized reads](#agent-visit-reads) and optionally
+[owner review](#review-generated-visits) in isolation. The command starts
+no network listener. See the
 [generated playback checks](../../docs/services/camera/verification.md#private-evidence-and-playback)
 for the tested clients and decoder limits.
+
+### Review generated visits
+
+Camera 0.30.0 supports review of **closed, synthetic visits**. Normal
+shadow, replay and read-only replicas start no review service. Run
+`haven-camera-settings init` against the disposable camera database first.
+Use the [recording procedure](#record-replay-evidence) with stills.
+The [isolated ASGI factory](haven_camera/service.py) needs the same catalog,
+private volume and validated inventory. It starts no capture or delivery.
+
+```python
+from haven_camera.service import review_application
+
+app = review_application(
+    dsn, read_token, review_token=review_token, erase_token=erase_token,
+    media_root=media_path, inventory=inventory,
+)
+```
+
+Use a private test network or socket and disable access logs. Supply
+three different random URL-safe tokens of 43–128 characters. Keep the
+[read token](#agent-visit-reads) and `/run/camera-visits/review` on the
+isolated agent. Give only the isolated face service the erasure credential
+through [its file setting](../../docs/services/face-recognition/README.md#visit-erasure).
+Use the fixed private camera origin for both services. Verify erasure
+before enabling reviews. All participants must use the same test profiles.
+No Compose overlay enables these writes. **Anyone with dashboard access
+can review when enabled.** Keep the dashboard private.
+
+- [Visit review](haven_camera/visit_review.py) offers the highest-quality
+  available full crop that passed the unmatched review floor, once per
+  camera track across retained segments and continuations. It checks the
+  owner, frame, crop, current mask restrictions, expiry and file digest.
+  Missing bytes can fall back to the next useful crop. A later identity,
+  conflicting views, dismissal or erasure retires the unmatched offer.
+  A named observation with its own available crop permits correction.
+- [Phone and dashboard requests](../../docs/api-reference.md#visit-face-review)
+  bind one crop, visit revision and current decision to an existing profile
+  or dismissal. A review appends a decision and a history-only revision.
+  Dismissal removes the name and hides the crop and thumbnail. It leaves
+  the observation in history. Ordinary media retention continues.
+  Dismissal is final. Reviews never enroll anyone, trigger an alert or
+  train recognition.
+- Profile deletion retires linked tracks in all cameras, including their
+  earlier views, thumbnails and member clips. A corrected sighting keeps
+  its new label when a superseded profile is deleted. Unrelated tracks
+  keep their media. Always take a fresh [checkpoint](#recover-a-history-backup)
+  after a change. To stop review, remove the agent review credential.
+  Keep erasure and corrected reads active for retained history.
+
+See [synthetic verification](../../docs/services/camera/verification.md#visit-owner-review).
 
 ## Visit history v1
 
@@ -970,7 +1023,7 @@ psycopg connection with `autocommit=True` to each worker or request.
    track UUID and uninterrupted segment, with the exact substream sighting,
    main timestamp and absolute crop. Read decisions in source order within
    that key. Missing, uncertain and no-face outcomes stay distinct from
-   unmatched. No decision opens a review, trains a gallery or grants access.
+   unmatched. A decision alone cannot open review, train a gallery or grant access.
    For a separately permitted still, verify the selected main picture
    again and pass its exact crop, track UUID and the committed
    `decision_id` returned by `face()` as owner to the [evidence store](#worker-contract-and-recovery).
@@ -1140,9 +1193,11 @@ Switch the private DSN between environments. Keep readers, capture and
 delivery stopped. Supply the inventory matching the restored publication
 and the media parent directory containing the catalog's volume UUID.
 The checkpoint holds opaque visit and current event IDs, replay cutoffs,
-incomplete route markers, the change position, volume ID and all media
-erasure records. Protect it like the database. A valid file and matching
-volume cannot prove this is the latest checkpoint.
+incomplete route markers, the change position, volume ID, erased profile
+fingerprints and all media erasure records. These fingerprints fence late
+matcher replies and label attempts. The checkpoint holds no profile names.
+Protect it like the database. A valid file and matching volume cannot
+prove this is the latest checkpoint.
 
 Recovery keeps only exact visit revisions present in both copies. It
 discards an entire older revision if a later edit moved or erased a
@@ -1217,7 +1272,7 @@ and the PostgreSQL and Mosquitto images from Compose cached locally, run
 
 ```sh
 HOST_IP_ADDRESS=127.0.0.1 docker compose --env-file /dev/null --profile kokoro --profile camera-shadow config --quiet
-docker build -t havencore-camera:0.29.0 services/camera
+docker build -t havencore-camera:0.30.0 services/camera
 HAVEN_CAMERA_TEST_MODEL=/absolute/path/to/ssd_mobilenet_v1_12.onnx services/camera/test-shadow.sh
 ```
 
@@ -1375,7 +1430,7 @@ sound and rollback checks, with their optional variables unset.
 ```sh
 HAVEN_CAMERA_TEST_MODEL=/absolute/path/to/ssd_mobilenet_v1_12.onnx \
 HAVEN_CAMERA_TEST_AGENT_IMAGE=agent:latest HAVEN_CAMERA_TEST_RTSP=1 \
-services/camera/test-shadow.sh havencore-camera:0.29.0
+services/camera/test-shadow.sh havencore-camera:0.30.0
 ```
 
 The script creates a disposable internal network and generated H.264
@@ -1863,6 +1918,7 @@ and [upgrade steps](EXTENDING.md#upgrade-or-revert).
 
 | Package | Adapter interface | Scenario and report | Settings | Models and live contracts |
 |---|---|---|---|---|
+| 0.30.0 | Optional closed visit review and erasure | Replay command unchanged | Run init for review history and erased profiles | New review API and optional paired fields. Keep compatible readers after review |
 | 0.29.0 | Async recovery sink and committed decision IDs | Optional replay evidence counters | Same opt-in media fields | Same private and paired visit reads |
 | 0.28.0 | Private matcher socket v1 | Paired MKV replay | Optional replay recognition dimensions and synthetic HA labels | Revisioned face decisions in replay only |
 | 0.27.0 | Unchanged capture | Unchanged scenario v1 | Optional inventory `visit_history` | Bounded private history and recovery, same visit and notice formats |

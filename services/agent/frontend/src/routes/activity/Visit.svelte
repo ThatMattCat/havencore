@@ -3,7 +3,7 @@
 	import { day, time, groupMembers, label, title, words } from './visits';
 	import Evidence from './Evidence.svelte';
 
-	let {visit, people, rows, canEdit, save, follow} = $props();
+	let {visit, people, reviewFace, rows, canEdit, save, follow} = $props();
 	let members = $derived(groupMembers(visit.observations));
 	let targets = $derived(rows.filter(r => r.visit_id !== visit.visit_id && r.state === 'closed' && r.camera === visit.camera));
 	let memberId = $state('');
@@ -29,7 +29,7 @@
 
 <div class="detail">
 	<aside aria-label="Visit evidence and actions">
-		<Evidence {visit} {members}/>
+		<Evidence {visit} {members} {people} {reviewFace}/>
 		{#if visit.links.length}
 			<h3><MapPin size={17}/> Possible routes</h3>
 			{#each visit.links as link}

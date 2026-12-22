@@ -3,8 +3,11 @@
 	import { Clapperboard } from '$lib/icons';
 	import { request, time } from './visits';
 
-	let {visit, members} = $props();
+	let {visit, members, people, reviewFace} = $props();
 	let selected = $state('');
+	let decoded = $state(false);
+	let target = $state('');
+	let dismissing = $state(false);
 	let url = $state('');
 	let status = $state('');
 	let current = $derived(visit.evidence.find(item => item.evidence_id === selected));
@@ -17,14 +20,15 @@
 		const member = members.get(item.member_id).name;
 		if (item.kind === 'clip') return member + ' · ' + time(item.start_at) + ' – ' + time(item.end_at);
 		const row = visit.observations.find(o => o.id === item.observation_id);
-		return (item.kind === 'face' ? 'Crop' : 'Thumbnail') + ' · ' + member + ' · ' + time(row.observed_at);
+		return (item.review ? 'Review face' : item.kind === 'face' ? 'Crop' : 'Thumbnail') + ' · ' + member + ' · ' + time(row.observed_at);
 	}
 
 	function clear(message = '') {
 		active?.abort();
 		clearTimeout(expiry);
 		if (url) URL.revokeObjectURL(url);
-		url = selected = '';
+		url = selected = target = '';
+		decoded = dismissing = false;
 		status = message;
 	}
 
@@ -80,15 +84,46 @@
 			<video src={url} controls muted playsinline aria-label={'Silent clip · ' + caption(current)}
 				onerror={() => clear('This clip could not be played.')}></video>
 		{:else}
-			<img src={url} alt={caption(current)} onerror={() => clear('This image could not be shown.')}/>
+			{#key url}
+				<img src={url} alt={caption(current)} onload={() => decoded = true}
+					onerror={() => clear('This image could not be shown.')}/>
+			{/key}
 		{/if}
 		<figcaption>{caption(current)}</figcaption>
 	</figure>
+	{#if decoded && current.review}
+		{@const face = visit.observations.find(o => o.id === current.observation_id).face}
+		{@const previous = people.find(p => p.id === face.person_id)}
+		{@const person = people.find(p => p.id === target)}
+		<div class="review">
+			<strong>{face.person_id ? 'Current name · ' + (previous?.name || face.person_id.slice(0,8)) : 'Unmatched face'}</strong>
+			{#if dismissing}
+				<p>Remove any name and hide this crop? Dismissal cannot be undone.</p>
+				<button class="control apply" onclick={() => reviewFace(current, null)}>Confirm dismissal</button>
+				<button class="control" onclick={() => dismissing = false}>Cancel</button>
+			{:else}
+				<label>{face.person_id ? 'Correct name' : 'Identify person'}
+					<select bind:value={target}>
+						<option value="">Choose a profile</option>
+						{#each people.filter(p => p.id !== face.person_id) as profile}
+							<option value={profile.id}>{profile.name} · {profile.id.slice(0,8)}</option>
+						{/each}
+					</select>
+				</label>
+				{#if person}<p>Selected profile · {person.name} · {person.id.slice(0,8)}</p>{/if}
+				<p>Only this sighting changes. No reference photo is added.</p>
+				<button class="control apply" disabled={!person} onclick={() => reviewFace(current, person)}>Save label</button>
+				<button class="control" onclick={() => { target = ''; dismissing = true; }}>Dismiss face</button>
+			{/if}
+		</div>
+	{/if}
 	<button class="control" onclick={() => clear()}>Close media</button>
 {/if}
 <p role="status">{status}</p>
 
 <style>
+	.review { border-block:1px solid var(--edge); padding-block:1rem; margin-block:.75rem; overflow-wrap:anywhere; }
+	.review label { margin-top:.6rem; }
 	h3 { font-size:1.04rem; margin-bottom:.6rem; }
 	p, figcaption { color:var(--secondary); font-size:.9rem; line-height:1.5; margin:.45rem 0; }
 	button { max-width:100%; margin:.6rem .25rem 0 0; }

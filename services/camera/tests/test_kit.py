@@ -92,6 +92,8 @@ class KitTests(unittest.TestCase):
             result = kit.reference()
         self.assertIn("/v1/setup", result["private_api"]["paths"])
         self.assertIn("/v1/ha/{camera}", result["private_api"]["paths"])
+        self.assertIn("/v1/erase-profile", result["review_api"]["paths"])
+        self.assertNotIn("/v1/erase-profile", result["private_api"]["paths"])
         self.assertIn("revision", result["notice"]["required"])
         self.assertNotIn("r" * 43, json.dumps(result))
         self.assertEqual(json.loads(cli("reference").stdout), result)

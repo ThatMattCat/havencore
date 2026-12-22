@@ -7,21 +7,22 @@ from .media_volume import MissingMedia, locked_volume
 # Owner IDs alone are insufficient. Bind a face to the chosen main frame
 # and crop, or a silent clip to a member with a sighting inside the interval.
 # Exclude shared files and derivatives with a different or unavailable parent.
-_MEDIA = """
+VISIBLE_MEDIA = """
 SELECT DISTINCT ON (e.start_at,e.id) e.id AS evidence_id, e.kind, e.expires_at, m.id AS member_id,
        f.id AS decision_id, e.start_at, e.end_at, e.size_bytes, e.digest
 FROM camera_visits v
 JOIN camera_visit_members m ON m.visit_id=v.id
 JOIN camera_observations o ON o.member_id=m.id AND o.camera=v.camera
-LEFT JOIN camera_visit_faces f ON f.observation_id=o.id
+LEFT JOIN camera_reviewed_faces f ON f.observation_id=o.id
 JOIN camera_evidence e ON e.camera=v.camera AND e.revision=v.config_revision
   AND e.track_id=m.track_id AND e.owners && ARRAY[m.id,f.id] AND (
       (e.kind='clip' AND e.owners=ARRAY[m.id] AND e.epoch=o.epoch
        AND o.observed_at>=e.start_at AND o.observed_at<e.end_at)
-   OR (e.kind<>'clip' AND e.owners=ARRAY[f.id] AND e.crop=f.crop
+   OR (e.kind<>'clip' AND f.result->>'outcome' IN ('identified','unmatched')
+       AND e.owners=ARRAY[f.id] AND e.crop=f.crop
        AND e.epoch=(f.main_timing->>'epoch')::bigint
        AND e.start_at=(f.main_timing->>'observed_at')::timestamptz))
-WHERE v.id=%(visit)s AND v.camera=%(camera)s AND v.revision=%(revision)s
+WHERE v.camera=%(camera)s
   AND o.kind='object' AND e.state='ready' AND NOT e.blocked AND e.expires_at>%(now)s
   AND (e.parent_id IS NULL OR EXISTS (
        SELECT FROM camera_evidence p WHERE p.id=e.parent_id AND p.owners=e.owners
@@ -32,6 +33,9 @@ WHERE v.id=%(visit)s AND v.camera=%(camera)s AND v.revision=%(revision)s
        WHERE (d.scope='owner' AND d.id=ANY(e.owners))
           OR (d.scope='evidence' AND d.id IN (e.id,e.parent_id)))
 """
+
+
+_MEDIA = VISIBLE_MEDIA + " AND v.id=%(visit)s AND v.revision=%(revision)s"
 
 
 def references(cur, visit, now):

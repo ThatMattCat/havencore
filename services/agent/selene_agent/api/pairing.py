@@ -450,7 +450,7 @@ async def visit_reader(device: Paired, credential: Secret):
         if current.pairing_id != device.pairing_id or camera_visits.phone_access(current) != access:
             camera_visits.deny(403)
 
-    return camera_visits.Reader(access, check)
+    return camera_visits.Reader(access, check, device=device)
 
 
 router.include_router(camera_visits.routes("/visits", visit_reader))

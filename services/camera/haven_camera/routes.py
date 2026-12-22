@@ -123,15 +123,16 @@ def _evidence(cur, ids):
     segments = defaultdict(_Segment)
     for row in cur.execute(
         """SELECT o.member_id, o.segment, o.spatial, f.result->>'outcome' AS outcome,
-                  f.result->>'person_id' AS person, f.gallery_revision
-           FROM camera_observations o LEFT JOIN camera_visit_faces f ON f.observation_id=o.id
+                  f.result->>'person_id' AS person, f.gallery_revision, f.review_revision
+           FROM camera_observations o LEFT JOIN camera_reviewed_faces f ON f.observation_id=o.id
            WHERE o.member_id=ANY(%s) AND (f.id IS NOT NULL OR o.spatial<>'[]')""",
         (list(members),),
     ):
         item = segments[row["member_id"], row["segment"]]
         if row["segment"] is not None and row["outcome"] == "identified":
             item.people.add((row["person"], row["gallery_revision"]))
-        if row["outcome"] == "uncertain":
+        # A manual label cannot serve as an independent gallery match.
+        if row["outcome"] == "uncertain" or row["review_revision"]:
             item.uncertain = True
         item.crossings.extend(f for f in row["spatial"] if f["kind"] == "crossing")
     for anchor in anchors.values():

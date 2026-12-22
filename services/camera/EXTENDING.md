@@ -124,6 +124,15 @@ missing observation require different fixes. See [scenario v1](README.md#scenari
 
 ## Upgrade or revert
 
+Camera 0.30.0 adds [visit review](README.md#review-generated-visits).
+Run `haven-camera-settings init` to add the review table, effective
+decision view and erased profile fingerprints. The kit emits a separate
+`review_api` reference. Existing shadow and read-only mounts stay unchanged.
+To stop new reviews, remove the agent review credential. Retain current
+erasure processing, history checkpoints and readers. Earlier versions
+read the original matcher result and can expose a superseded identity.
+Never serve reviewed history with an older reader.
+
 Camera 0.29.0 adds [opt-in replay evidence](README.md#record-replay-evidence).
 `TrackRecorder.face` returns a new decision UUID or `None`. Recovery
 accepts async sinks as well as synchronous callbacks. No schema change.

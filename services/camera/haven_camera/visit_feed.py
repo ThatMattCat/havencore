@@ -261,7 +261,7 @@ class VisitFeed:
                        SELECT min(o.observed_at) AS started_at, max(o.observed_at) AS last_at,
                               array_agg(DISTINCT o.label ORDER BY o.label) AS labels
                        FROM camera_visit_members m JOIN camera_observations o ON o.member_id=m.id
-                       LEFT JOIN camera_visit_faces f ON f.observation_id=o.id
+                       LEFT JOIN camera_reviewed_faces f ON f.observation_id=o.id
                        WHERE m.visit_id=v.id AND (o.kind<>'sound' OR %(sound)s)
                        HAVING bool_and(o.camera=v.camera) AND bool_or(o.kind<>'gap')
                          AND (%(since)s::timestamptz IS NULL OR min(o.observed_at)>=%(since)s)
@@ -342,7 +342,7 @@ class VisitFeed:
                           f.id AS decision_id, f.model_revision, f.gallery_revision,
                           f.main_timing, f.crop, f.result AS decision
                    FROM camera_observations o JOIN camera_visit_members m ON m.id=o.member_id
-                   LEFT JOIN camera_visit_faces f ON f.observation_id=o.id
+                   LEFT JOIN camera_reviewed_faces f ON f.observation_id=o.id
                    WHERE m.visit_id=%s ORDER BY o.observed_at,o.sequence,o.id""",
                 (visit_id,),
             ).fetchall()

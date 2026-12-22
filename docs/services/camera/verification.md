@@ -1719,6 +1719,65 @@ tests passed. The final Android run passed all 463 tests, including
 Recording remains off by default. No shadow recording, hardware decoding
 trial, household input, installation, deployment or real notification.
 
+### Visit owner review
+
+CAM-14e2, 2026-12-22 UTC. Camera 0.30.0, synthetic inputs only.
+[Review generated visits](../../../services/camera/README.md#review-generated-visits)
+describes the isolated service, credentials and deletion prerequisite.
+
+- **Selection.** [Visit tests](../../../services/camera/tests/test_visits.py)
+  withheld open visits, no-face results and poor views. Two useful misses
+  produced one offer. Corrupting the best file invalidated its proof and
+  exposed the next useful crop. Removal, expiry, conflicting views and a
+  later identification suppressed stale offers. The [replay test](../../../services/camera/tests/test_face_replay.py)
+  selected the full PNG over its thumbnail.
+- **Decisions.** Two simultaneous labels produced one winner. Dismissal
+  survived initialization. A correction changed detail and person search.
+  Reusing a request with another actor or camera failed. Separate read,
+  review and erasure credentials were required. The [agent tests](../../../services/agent/tests/test_camera_visits.py)
+  rejected displays, mixed credentials, missing origins, enrollment,
+  missing people, mismatched receipts and revoked grants. Revoking review
+  during detail lookup withheld the response.
+- **Forgetting.** Erasing a superseded profile preserved the correction.
+  Erasing its replacement removed both views, both thumbnails and the
+  member clip. [Route tests](../../../services/camera/tests/test_routes.py)
+  lost the independent match at both ends. Reinstalling the older catalog
+  and five files, then applying a separate current [checkpoint](../../../services/camera/README.md#recover-a-history-backup),
+  discarded the superseded visit, its reviews and restored files.
+  An initial delayed-match test caught a zero-column SQL row that evaluated
+  as false. Returning a value now fences delayed identification and new
+  owner labels for a forgotten ID. The [face hook](../../../services/face-recognition/app/tests/test_detection_storage.py)
+  held deletion on missing credentials and mismatched acknowledgement.
+- **Separate processes.** Repeated the [generated replay](#private-evidence-and-playback)
+  with the packaged wheel, disposable PostgreSQL, pinned CPU detector,
+  synthetic face inference and a private socket. One no-face result then
+  one identification produced a crop, thumbnail and clip. The agent used
+  fixture authentication and a stored phone grant. Both clients' routes
+  returned matching full files and 24-byte ranges. The paired correction
+  returned the same receipt on retry. Fresh detail showed the owner label.
+  The dashboard could not reuse the phone command (409). Deleting the
+  selected profile through the face database hook removed the media.
+  The original gallery still had one reference and no detection was added.
+- **Clients.** Chromium fixtures exercised correction, cancellation,
+  dismissal and a bad receipt. Inspected the dashboard at 1366 and 320
+  pixels, including 200% text. The selected profile is repeated below
+  the narrow selector. [Android tests](../../../../havencore-companion-app/docs/companion-roadmap.md#implementation-handoff)
+  used loopback HTTPS and API 35 simulation, including 150% text, a lost
+  receipt and withdrawal before confirmation.
+
+All 309 camera tests passed with PostgreSQL 15, private MQTT, loopback
+RTSP and pinned models. Built the source distribution, wheel and API
+reference. Ruff and default, shadow, Coral and combined Compose checks
+passed. The isolated agent suite passed 1,161 tests excluding the live
+memory test (two offline Qdrant warnings). The face service passed 250
+tests with six Pydantic warnings. Dashboard build and 48 tests passed.
+Android debug assembly, lint (11 existing warnings) and 467 tests passed.
+Mobile coverage checked 20 pages, 133 action groups and 181 route references.
+
+Review stays off by default. No automatic learning, shadow capture changes,
+live services, hardware trial, TalkBack, installation, deployment or real
+notifications. Production ownership and switchback remain open.
+
 ### Required scenarios
 
 | Replay | Evidence to assert |

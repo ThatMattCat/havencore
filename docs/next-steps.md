@@ -210,20 +210,29 @@ Keep new behavior off by default.
     coverage, links and three queue tests. Updated [recording](../services/camera/README.md#record-replay-evidence),
     API, pairing, design, audit, plan, board and [phone guides](../../havencore-companion-app/docs/companion-roadmap.md#implementation-handoff).
     Simulated Android controls only. No device decoding or rollout.
-- [ ] **CAM-14e2 — Connect visit decisions to owner review.**
+- [x] **CAM-14e2 — Connect visit decisions to owner review.**
   Both. Reuse review authority and correction flows. Require
   [available evidence](../services/camera/README.md#record-replay-evidence)
   and at most one useful unmatched review per track. Test poor views,
   later identification, wrong names, dismissal, revocation and
   deletion across linked history, derivatives and [restore](../services/camera/README.md#recover-a-history-backup).
   No auto-learning.
+  - 2026-12-22 UTC. [Isolated review and restore](services/camera/verification.md#visit-owner-review)
+    passed with the packaged replay, correction, revocation and erasure.
+    Passed 309 camera, 1,161 agent, 250 face, 48 dashboard and 467 Android
+    tests plus builds, lint, Compose, coverage, links and three queue
+    tests. Updated service guides,
+    design, audit, plan, pairing, board, [API](api-reference.md#visit-face-review)
+    and [Android docs](../../havencore-companion-app/docs/companion-roadmap.md#implementation-handoff).
+    Existing profiles only. Off by default. No hardware or rollout.
 - [ ] **CAM-14f — Enforce one producer per camera.**
   Server. Bind delivery to explicit pilot ownership and safe switchback.
   Gate the [matcher and evidence](services/camera/verification.md#private-evidence-and-playback)
   behind the same ownership check. Keep shadow free of face decisions.
   Fence MQTT and manual triggers as well as the supervisor. Test a
   competing worker, restart, stale revision and queued work.
-  Verify a single capture, review and delivery path with fake recipients.
+  Verify one capture, [review and erasure](../services/camera/README.md#review-generated-visits)
+  and delivery path with fake recipients.
   Preserve pauses, masks, deletions and grants.
 - [ ] **CAM-14g — Connect optional sound.**
   Server. Bind a consented private source to the local audio reader.

@@ -385,6 +385,25 @@ class RouteTests(PostgresCase):
         self.assertNotIn(str(PERSON), str(link))
         self.assertEqual(self.links(a), self.links(b))
 
+    def test_profile_erasure_withdraws_both_ends_of_a_journey(self):
+        self.draft.mode = "replay"
+        self.route.arrival_input = None
+        self.start()
+        a = self.cross(DRIVE, 0, person=PERSON)
+        b = self.cross(ENTRY, 1500, person=PERSON)
+        self.assertTrue(self.links(a))
+        with tempfile.TemporaryDirectory() as root:
+            files = EvidenceStore(
+                self.db, Path(root), self.inventory, 1, clock=self.clock.now
+            )
+            files.erase_profile(PERSON)
+        for visit in (a, b):
+            data = self.feed.detail(visit)
+            self.assertFalse(data["links"])
+            self.assertIsNone(data["notice"])
+            self.assertNotIn(str(PERSON), str(data))
+            self.assertIn("identity_removed", str(data))
+
     def test_one_face_cannot_corroborate(self):
         self.route.arrival_input = None
         a, b = self.journey()

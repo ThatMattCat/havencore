@@ -807,6 +807,74 @@ async function activity(t, width = 1366) {
 	return {page, state, first};
 }
 
+test('visit reviews require a displayed crop, bind the action and reject stale receipts', async t => {
+	const {page, first, state} = await activity(t);
+	const id = '263a5b18-88ad-4f33-a2a2-31e145820e55';
+	const profile = 'cca748c7-ccef-4614-bc55-6cfaa85d85af';
+	const crop = {...entry.evidence[1], evidence_id:id, review:{revision:0, proof:'f'.repeat(64)}};
+	const row = {...entry, evidence:[entry.evidence[0], crop]};
+	let updated;
+	await page.route(origin + '/api/face/people', route => route.fulfill({json:[
+		{id:'sample',name:'Robin'}, {id:profile,name:'Taylor'}
+	]}));
+	await page.route(origin + '/api/camera-visits/entry?*', route => route.fulfill({json:updated || row}));
+	await page.route(origin + '/api/camera-visits/entry/reviews/**', route => {
+		const request = route.request();
+		assert.equal(request.method(), 'POST');
+		assert.equal(request.headers()['x-havencore-dashboard'], 'camera-visits');
+		assert.equal(request.headers().authorization, undefined);
+		assert.ok(request.url().endsWith('/reviews/' + id + '?camera=demo_entry'));
+		const command = request.postDataJSON();
+		state.writes.push(command);
+		const face = command.person_id ? {outcome:'identified',person_id:profile,reason:'owner_label'}
+			: {outcome:'uncertain',reason:'dismissed'};
+		updated = {...entry, observations:[{...entry.observations[0],face}], evidence:[]};
+		return route.fulfill({json:{
+			schema_version:1, id, revision:1, action:command.action,
+			request_id:state.stale ? 'changed' : command.request_id, removed:0,
+			review_state:command.person_id ? 'confirmed' : 'rejected', reference_id:null,
+			embedding_contributed:false, undo_request_id:null,
+			person_id:command.person_id ?? null, person_name:command.person_id ? 'Taylor' : null
+		}});
+	});
+	const button = name => page.getByRole('button',{name,exact:true});
+	async function show() {
+		if (updated) {
+			await first.click();
+			updated = null;
+		}
+		await first.click();
+		await page.getByAltText(/Thumbnail/).waitFor();
+		assert.equal(await button('Dismiss face').count(),0);
+		await page.getByLabel('Still image').selectOption(id);
+		await button('Dismiss face').waitFor();
+	}
+	await show();
+	await page.getByLabel('Correct name').selectOption(profile);
+	await cameraRender(page, 'visit-review', button('Save label'));
+	await button('Save label').press('Enter');
+	await page.getByText(/Label saved/).waitFor();
+	assert.equal(state.writes[0].action,'correct');
+	assert.equal(state.writes[0].person_id,profile);
+	assert.equal(state.writes[0].evidence_id,crop.review.proof);
+	await show();
+	await button('Dismiss face').click();
+	await button('Cancel').click();
+	assert.equal(state.writes.length,1);
+	await button('Dismiss face').click();
+	await button('Confirm dismissal').click();
+	await page.getByText(/Face dismissed/).waitFor();
+	assert.equal(state.writes[1].action,'dismiss');
+	row.observations = [{...entry.observations[0],face:{outcome:'unmatched', quality:0.9}}, ...entry.observations.slice(1)];
+	state.stale = true;
+	await show();
+	await page.getByLabel('Identify person').selectOption(profile);
+	await button('Save label').click();
+	await page.getByText(/Review could not be confirmed/).waitFor();
+	assert.equal(state.writes[2].action,'label');
+	assert.equal(state.writes.length,3);
+});
+
 test('visit filters use browser time, preserve the cursor and recheck both ends of a route', async t => {
 	const {page, state, first} = await activity(t, 390);
 	await page.getByRole('button',{name:'Filters'}).click();

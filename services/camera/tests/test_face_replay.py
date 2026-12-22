@@ -429,6 +429,16 @@ class FaceReplayTests(PostgresCase):
         self.assertEqual({r["kind"] for r in refs}, {"unidentified", "thumbnail"})
         self.assertEqual({r["decision_id"] for r in refs}, {face["decision_id"]})
         self.assertEqual(len(list(self.media.rglob("*.blob"))), 2)
+        from haven_camera import visit_review
+
+        (item,) = visit_review.offers(
+            self.feed, self.media, ENTRY, visit["visit_id"], visit["revision"]
+        )
+        self.assertEqual(
+            item["evidence_id"],
+            next(r["evidence_id"] for r in refs if r["kind"] == "unidentified"),
+        )
+        self.assertEqual(item["revision"], 0)
 
     @unittest.skipUnless(MODEL, "requires pinned SSD")
     def test_replay_evidence_private_reads_mask_change_and_erasure(self):

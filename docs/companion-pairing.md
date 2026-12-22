@@ -800,9 +800,19 @@ For the dashboard, use **Activity** to filter and expand camera visits.
 require a separate opt-in. This lets anyone with dashboard access change
 visit grouping. Phone and display permissions cannot enable these edits.
 **People → Activity** and the phone’s **Camera activity** show individual
-face service events. That service supplies **Needs review**. Seeing
-“Unmatched face” in a visit does not open a review. The visit end reason
-“quiet” describes a lull in activity, independent of alert quiet hours.
+face service events. That service still supplies **Needs review**. The
+visit end reason “quiet” describes a lull in activity, independent of
+alert quiet hours.
+
+With [isolated visit review](../services/camera/README.md#review-generated-visits)
+enabled, open a closed visit and choose **Review face** in the evidence
+list or the dashboard still selector. On a personal phone grant both
+visit history for that camera and people review. Anyone who can reach the
+trusted dashboard can review. Only available full crops qualify. A poor
+view or an unmatched score alone gives no action. Choose an existing
+profile to identify or correct this sighting, or confirm dismissal to
+clear its name and hide the crop. Dismissal is final. Check the updated
+visit before making another change. This flow never trains recognition.
 
 In **Permissions**, select the exact personal phone. Use individual
 permissions or edit its role under **Camera activity**, then set the

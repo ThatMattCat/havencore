@@ -918,6 +918,47 @@ return 404. A stale cursor returns 400, malformed parameters 422 and
 service failures 502 or 503. Always clear stale content. Never fall back
 to the dashboard after a paired denial.
 
+### Visit face review
+
+CAM-14e2 uses [optional camera 0.30.0 review](../services/camera/README.md#review-generated-visits).
+Both [visit prefixes](#authorized-camera-visits) accept
+`POST /{visit_id}/reviews/{evidence_id}?camera={id}`. Keep the dashboard
+marker and same-origin check separate from phone HTTPS credentials.
+A phone needs that camera's history and household people review. Display,
+people read, clip, setup and enrollment permissions alone cannot review.
+
+1. `GET /access` can include `review: true` for a reviewer. This indicates
+   authority only. In fresh detail, look for `review` on a full `face`
+   evidence item. It contains an integer `revision` starting at zero and
+   a 64-character lowercase hex `proof`. Absence means no action. Display
+   that exact PNG using the normal evidence GET. The URL uses its UUID.
+2. Reuse the face v2 action body. Send a fresh UUID `request_id`,
+   `expected_revision` from the offer, `evidence_id` set to its **proof**
+   and `action`. Send one existing `person_id` for `label` on an unmatched
+   sighting or `correct` on a named sighting. Omit it for `dismiss`.
+   No new name, reference or undo. Check grants and the current profile
+   under lock. Camera verifies the current offer and stored bytes again.
+3. Expect a version 1 JSON receipt with `id` equal to the crop UUID,
+   `request_id`, `action`, incremented `revision`, `person_id`, `person_name`
+   and `review_state` (`confirmed`, or `rejected` with both identity fields
+   null for dismissal). `embedding_contributed` is false, `removed` is zero
+   and `reference_id` and `undo_request_id` are null. Verify the receipt
+   and reload the visit. A label yields `identified` with reason
+   `owner_label` and no matcher similarity. Dismissal and erasure yield
+   `uncertain` with reason `dismissed` or `identity_removed`. A human
+   decision cannot independently corroborate a route.
+4. Identical current retries from the same actor are idempotent. Conflicts,
+   stale evidence or removed targets return 409. On an unconfirmed write,
+   refresh before another action. The clients never retry automatically.
+
+Private `review_api` mounts use a separate review bearer for
+`GET /v1/visits/{visit_id}/reviews?camera={id}&revision={visit_revision}`
+and `POST /v1/visits/{visit_id}/reviews/{evidence_id}`. The agent adds
+`camera` and the verified phone pairing UUID as `phone` for paired writes.
+Only the independent erasure bearer can call `POST /v1/erase-profile`
+with a `person_id`. Expect `erased` with the same UUID. The normal shadow
+application has none of these mounts.
+
 ### Camera health
 
 CAM-12a uses the [two visit prefixes](#authorized-camera-visits) and
