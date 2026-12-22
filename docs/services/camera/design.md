@@ -122,6 +122,12 @@ and projection. Exclusion names are metadata. A changed polygon replaces
 the readers, and evidence reads and encoders keep the revision they
 started with through their final database check.
 
+CAM-08g adds a [paired phone editor](../../api-reference.md#paired-camera-setup).
+The agent projects one camera from the same private supervisor and
+rechecks the independent setup grant before dispatch and after each
+response. A short-lived review binds one phone to the proposed change.
+The kiosk has no configuration grant.
+
 The [settings CLI](../../../services/camera/README.md#camera-settings-v1)
 implements v1 validation and publication for replay and passive shadow sources. Validate
 this example with the [fixture inventory](../../../services/camera/fixtures/inventory.yaml).

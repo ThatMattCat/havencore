@@ -46,6 +46,7 @@ ALTER TABLE paired_devices ADD COLUMN IF NOT EXISTS cameras TEXT[] NOT NULL DEFA
 ALTER TABLE paired_devices ADD COLUMN IF NOT EXISTS visit_cameras TEXT[] NOT NULL DEFAULT '{}';
 ALTER TABLE paired_devices ADD COLUMN IF NOT EXISTS clip_cameras TEXT[] NOT NULL DEFAULT '{}';
 ALTER TABLE paired_devices ADD COLUMN IF NOT EXISTS sound_cameras TEXT[] NOT NULL DEFAULT '{}';
+ALTER TABLE paired_devices ADD COLUMN IF NOT EXISTS config_cameras TEXT[] NOT NULL DEFAULT '{}';
 ALTER TABLE paired_devices ADD COLUMN IF NOT EXISTS people_access TEXT NOT NULL DEFAULT 'off'
     CHECK (people_access IN ('off', 'read', 'review'));
 CREATE TABLE IF NOT EXISTS companion_detection_claims (
@@ -161,6 +162,7 @@ class Device:
     visit_cameras: list[str] = field(default_factory=list)
     clip_cameras: list[str] = field(default_factory=list)
     sound_cameras: list[str] = field(default_factory=list)
+    config_cameras: list[str] = field(default_factory=list)
 
     @property
     def outputs(self) -> dict[str, str]:
@@ -181,7 +183,7 @@ _DEVICE_FIELDS = """pairing_id, label, paired_at, revoked_at, reminders, home_en
                     memory_access, automation_scopes, cameras, people_access, operations_read,
                     display, assignment, area_id, display_reads, display_controls,
                     audio_receive, audio_targets, audio_revision, dashboard_revision,
-                    visit_cameras, clip_cameras, sound_cameras"""
+                    visit_cameras, clip_cameras, sound_cameras, config_cameras"""
 
 
 class DeviceRegistry:
@@ -562,6 +564,17 @@ class DeviceRegistry:
             """UPDATE paired_devices SET role_id=NULL, cameras=$2
                WHERE pairing_id=$1 AND NOT display AND revoked_at IS NULL""",
             pairing_id, sorted(set(cameras)),
+        )
+        return status == "UPDATE 1"
+
+    async def set_camera_config(self, pairing_id: UUID, cameras: list[str]) -> bool:
+        if (len(cameras) > 64 or len(cameras) != len(set(cameras))
+                or any(not re.fullmatch(VISIT_CAMERA, key) for key in cameras)):
+            raise ValueError("Choose up to 64 distinct camera service IDs.")
+        status = await self._pool.execute(
+            """UPDATE paired_devices SET role_id=NULL, config_cameras=$2
+               WHERE pairing_id=$1 AND NOT display AND revoked_at IS NULL""",
+            pairing_id, sorted(cameras),
         )
         return status == "UPDATE 1"
 

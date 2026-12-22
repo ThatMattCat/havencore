@@ -671,6 +671,25 @@ test('lost rescan reply recovers with a read and polling stops on exit', async t
 	assert.equal(reads, 2);
 });
 
+test('camera setup grants are independent and require an exact service ID', async t => {
+	const {page} = await dashboard(t, 320);
+	await page.goto(origin + '/permissions');
+	await page.getByRole('switch', {name:'Camera setup'}).check();
+	assert.equal(await page.getByRole('switch', {name:'Visit history'}).isChecked(), false);
+	const camera = page.getByLabel('Setup cameras', {exact:true});
+	await camera.fill('*');
+	await camera.press('Enter');
+	await page.getByText(/Enter a camera service ID/).waitFor();
+	await camera.fill('demo_entry');
+	await camera.press('Enter');
+	await page.getByRole('button', {name:'Review changes'}).click();
+	const dialog = page.getByRole('dialog');
+	await dialog.getByText('Add Camera setup · demo_entry').waitFor();
+	await dialog.getByRole('button', {name:'Cancel'}).click();
+	await page.getByRole('button', {name:'Remove setup for demo_entry'}).click();
+	assert.equal(await page.locator('#camera_configure .target').count(), 0);
+});
+
 test('visit targets use service IDs and removing history clears dependent selections', async t => {
 	const {page} = await dashboard(t, 390);
 	await page.goto(origin + '/permissions');

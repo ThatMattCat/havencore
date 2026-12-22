@@ -7,6 +7,7 @@ export const permissions = {
 	camera_read: ['Camera snapshots', 'Request still images from selected cameras.'],
 	visit_read: ['Visit history', 'See activity on selected cameras. People access also reveals identities and face crops.'],
 	clip_read: ['Visit clips', 'Play silent video on selected history cameras.'],
+	camera_configure: ['Camera setup', 'Start or pause selected cameras, change privacy exclusions, microphone analysis and retention, and save profiles.'],
 	sound_read: ['Sound labels', 'See sound types, times and scores on selected history cameras.'],
 	memory_read: ['Read memory', 'Search all household memories and their sources.'],
 	memory_manage: ['Manage memory', 'Add, edit, approve and permanently delete memories.'],
@@ -33,7 +34,7 @@ export const permissions = {
 	remote_management: ['Owner phone', 'Allow one phone to monitor and adjust screen settings after local opt-in.']
 };
 
-export const visitTargets = { visit_read: 'visit_cameras', clip_read: 'clip_cameras', sound_read: 'sound_cameras' };
+export const visitTargets = { visit_read: 'visit_cameras', clip_read: 'clip_cameras', sound_read: 'sound_cameras', camera_configure: 'config_cameras' };
 export const targets = { home_control: 'home_entities', speakers: 'speakers', camera_read: 'cameras', audio_send: 'audio_targets', ...visitTargets };
 
 export const phoneGroups = [

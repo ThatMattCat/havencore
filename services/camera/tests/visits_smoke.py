@@ -23,6 +23,7 @@ async def main():
         None,
         False,
         visit_cameras=["demo_entry"],
+        config_cameras=["demo_entry"],
     )
 
     async def authenticate(secret):
@@ -143,7 +144,42 @@ async def main():
         pause = dict(query, action="pause", expected=2, schema_version=1)
         assert (await client.post(setup, json=pause)).json()["revision"] == 3
         assert (await client.get(setup)).json()["cameras"][0]["health"] is None
-    print("Dashboard setup, pause and paired visit projections verified.")
+
+        client.headers = {"Authorization": "Bearer fixture"}
+        setup = "/companion/pairing/camera-setup"
+        catalog = (await client.get(setup, params=query)).json()
+        assert catalog["history"] == [2, 1] and catalog["revision"] == 3
+        assert catalog["camera"]["draft"] == draft
+        assert "health" not in catalog["camera"]
+        request.update(action="preview", expected=3, name="phone")
+        del request["review"]
+        request["replay"] = {"axis": "x", "offset": 0.5, "reverse": True}
+        request["draft"]["capture"]["detect_fps"] = 3
+        preview = (await client.post(setup, json=request)).json()
+        assert preview["after"]["detect_fps"] == 3
+        assert preview["replay"]["after"]["masked"] == 9
+        assert "usage" not in preview and "fps" not in preview
+        request.update(action="publish", review=preview["review"])
+        assert (await client.post(setup, json=request)).json()["revision"] == 4
+        assert (await client.post(setup, json=request)).status_code == 409
+        restore = dict(
+            query,
+            action="preview",
+            expected=4,
+            schema_version=1,
+            name="previous",
+            restore=2,
+        )
+        preview = (await client.post(setup, json=restore)).json()
+        restore.update(action="publish", review=preview["review"])
+        assert (await client.post(setup, json=restore)).json()["revision"] == 5
+        assert (await client.post(setup, json=pause | {"expected": 5})).json()[
+            "revision"
+        ] == 6
+        final = (await client.get(setup, params=query)).json()["camera"]
+        assert not final["effective"]["enabled"]
+        assert final["draft"]["geometry"] == draft["geometry"]
+    print("Dashboard setup, paired visits, phone setup, restore and pause verified.")
 
 
 asyncio.run(main())

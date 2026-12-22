@@ -61,7 +61,7 @@ CLI display assignment switches it to individual access.
 
 | Starter | Initial access |
 |---|---|
-| Owner | All original phone permissions, including display management eligibility. Visit, clip and sound grants start off |
+| Owner | All original phone permissions, including display management eligibility. Visit, clip, sound and camera setup grants start off |
 | Administrator | Owner permissions except memory changes and face review |
 | Adult | Reminders, home inventory, selected controls, speakers and Android audio |
 | Child | Reminders and receiving room audio |
@@ -485,8 +485,8 @@ separate from these grants.
 
 [Camera setup](../services/camera/README.md#dashboard-camera-setup),
 profiles and [geometry edits](api-reference.md#camera-geometry-and-replay)
-are trusted dashboard administration. The dashboard has no login. Keep
-setup on a restricted operator network. Pairing, visit history, live
+use trusted dashboard administration or a separate [phone setup grant](#phone-camera-setup).
+The dashboard has no login. Keep it on a restricted operator network. Pairing, visit history, live
 tiles and people review grant no setup authority. Pausing the shadow
 worker leaves separately configured HA and kiosk playback in place.
 
@@ -585,6 +585,37 @@ including events outside Needs review. The phone receives no deletion token.
 A [dashboard rescan](services/face-recognition/README.md#managing-the-review-queue)
 skips newer review decisions. Phones cannot start, control or apply rescans.
 Revocation cannot recall a dispatched action or a photo already received.
+
+## Phone camera setup
+
+CAM-08g requires the [private setup integration](../services/camera/README.md#dashboard-camera-setup).
+Only grant it to a trusted personal phone. It can start and pause shadow
+processing, change exclusions, opt into bound microphone analysis, shorten
+retention and add reusable profiles. It cannot change host exclusions,
+physical devices, source references or recording permissions.
+Use a fresh service ID when replacing a camera. Revoke the retired ID.
+
+Under **Permissions → Camera activity**, enable **Camera setup**
+(`camera_configure`) for this phone or its role. Add each exact camera
+service ID under **Setup cameras** on the phone pairing (`config_cameras`).
+Review the list and save. No starter role grants this. Removing the
+permission clears its targets. The local owner command replaces the
+list for an individual phone. Omit targets to clear it.
+
+```sh
+docker compose exec agent python -m selene_agent.devices camera-setup PAIRING_UUID demo_entry
+docker compose exec agent python -m selene_agent.devices camera-setup PAIRING_UUID
+```
+
+On an unlocked phone, open **More → Camera setup**. Select a camera,
+edit its [settings and shapes](../../havencore-companion-app/docs/mobile-design.md#camera-setup),
+name the revision and preview it. Review any exposed areas before
+publishing. **Compare and restore** keeps the current geometry.
+**Pause this camera** needs a separate confirmation. If the result is
+uncertain, refresh and inspect the active revision before taking further
+action. Revoking a grant cannot cancel a write already dispatched.
+The [paired API](api-reference.md#paired-camera-setup) never returns
+camera media or household discovery results.
 
 ## Visit history and evidence (CAM-08a)
 

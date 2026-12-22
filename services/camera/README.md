@@ -941,6 +941,9 @@ Camera 0.20.0 offers optional [setup administration](../../docs/api-reference.md
 under **Cameras → Setup & profiles**. The dashboard has no login. Restrict
 access to trusted operators before enabling it. Keep the ordinary profile
 and [agent visit reads](#agent-visit-reads) independent of setup.
+The agent also supports [phone configuration](../../docs/companion-pairing.md#phone-camera-setup)
+with a separate grant per camera. The private setup credential stays
+on the server. Kiosks cannot use these controls.
 
 1. Start with the [operator configuration](#operator-configuration).
    Use a fresh camera ID for a replacement. Review the new masks and

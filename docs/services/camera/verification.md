@@ -746,6 +746,41 @@ No deployment, installation, live camera use, device changes or real
 notifications. Screen readers, physical controls and alignment still
 need separate trials.
 
+### Personal phone camera setup
+
+CAM-08g, 2026-12-22. The agent and phone use the existing private
+setup service. Camera runtime and settings schema unchanged.
+
+- All 874 isolated agent tests passed with disposable PostgreSQL.
+  Live memory review was excluded. Two offline Qdrant compatibility
+  warnings. [Setup tests](../../../services/agent/tests/test_phone_setup.py)
+  exercised exact grants, default-off roles, kiosk denial, role removal,
+  revocation during catalog access, hidden fields, inconsistent previews,
+  blocked restores, expired and transferred proofs and attempted reuse.
+- The production dashboard built and all 37 Chromium tests passed.
+  At 320 pixels the permission editor rejected a wildcard and reviewed
+  one exact setup ID independently of visit history.
+- The [isolated rehearsal](../../../services/camera/tests/visits_smoke.py)
+  used the cached camera 0.20.0 test image with synthetic media and
+  loopback-only agent requests. The phone read the authorized draft,
+  reversed the walk, published a changed detection rate, received a
+  conflict on reuse, restored one camera, paused it and read back the
+  retained geometry at revision 6.
+- [Android setup checks](../../../../havencore-companion-app/docs/companion-roadmap.md#implementation-handoff)
+  passed with 413 simulated tests. The 14 setup tests covered profiles,
+  geometry, an uncertain write after commit, stale revision, mismatched
+  readback, revocation, lock, rotation and wall mode. After two label
+  edits, debug assembly, lint (11 existing warnings, no errors) and the
+  setup tests passed again. Reviewed 390 dp light and 320 dp dark
+  Robolectric captures, the latter at 150% text size.
+- The [coverage inventory](../../../../havencore-companion-app/docs/mobile-coverage.md)
+  verified 155 method and path references. The standalone offline guide
+  loaded all nine synthetic captures at 320 and 1366 pixels.
+
+No deployment, installation, live input or real notifications. Physical
+alignment, keyboard handling with an on-screen keyboard and TalkBack
+remain hardware checks.
+
 ### Required scenarios
 
 | Replay | Evidence to assert |

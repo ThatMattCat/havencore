@@ -881,9 +881,9 @@ without Authorization. Only same-origin browser requests are accepted.
 POST requires a matching Origin. Replies use private no-store caching.
 The agent calls `GET` or `POST /v1/setup` with the [dedicated setup
 credential](../services/camera/README.md#dashboard-camera-setup).
-Only the supervisor mounts those private handlers. Neither phone nor
-display grants authorize setup. This leaves [camera locations](#cameras-zone-mapping)
-and the existing face service independent.
+Only the supervisor mounts those private handlers. Authorize phones
+separately through [paired camera setup](#paired-camera-setup).
+[Camera locations](#cameras-zone-mapping) and the face service stay independent.
 
 GET returns `schema_version: 1`, active `revision`, the latest 50 revision
 numbers and names in `history`, `profiles`, host `limits`, `backend`, `storage`
@@ -956,6 +956,44 @@ A 422 indicates invalid settings or failed preparation. On 409, missing
 reply or service failure, refresh and inspect history before starting a
 new preview. Never automatically repeat a write.
 
+### Paired camera setup
+
+CAM-08g adds the following HTTPS routes under
+`/api/companion/pairing/camera-setup`. Send the personal phone bearer,
+omit the dashboard marker and use `schema_version: 1`. Responses are
+private and non-cacheable. Shared displays are denied. Grant
+[Camera setup](companion-pairing.md#phone-camera-setup) independently
+of visits, people, sound, snapshots and live streams. The `/me` scope
+list is unchanged.
+
+| Request | Projection |
+|---|---|
+| `GET /access` | `config_cameras` lists granted camera service IDs even when the supervisor is offline. Empty access returns 403. |
+| `GET ?camera={id}` | Active `revision`, earlier revision numbers in `history` from the latest 50 entries, `profiles` containing built-in and current IDs, and one `camera` with its draft, effective values, approved input choices, video and sound capabilities, projection flag and fixed masks. No HA discovery, health, storage totals, other cameras or revision names. |
+| `POST` | Use the [dashboard action fields](#dashboard-camera-setup) and [geometry](#camera-geometry-and-replay) with the exact `camera` ID and `expected` revision. Maximum 64 KiB. Each result includes that camera ID. |
+
+`test` returns role and dimensions only. A named `preview` compares
+either a draft or a single-camera restore. Choose a listed profile as
+the base. A new `save_profile` creates a reusable profile without editing
+an existing one. Preview returns `before` (null for an unused binding),
+`after`, sample lists, reader and mask flags, replay, a boolean `blocked`
+and an opaque `review`. No aggregate costs or evidence counts. A blocked
+restore has no proof. The agent holds one review per phone for up to
+120 seconds in memory. It binds the exact body except action and proof
+to the private supervisor review. A restart or worker change requires
+a fresh preview.
+
+Repeat the reviewed body with action `publish` and the returned proof
+once. A confirmed `pause` uses just version, camera, expected revision
+and action. The agent rechecks grants after loading the setup catalog,
+before dispatch and after the supervisor replies. Both writes return
+the new `revision`. Re-read that revision and verify the effective
+settings and geometry. On 401 or 403 discard private state. On 409,
+interruption or uncertain outcome, reload before a new review. Never
+retry a write automatically. A 422 indicates invalid settings or failed
+preparation. Older servers may lack these routes. Do not fall back to
+the dashboard.
+
 ### Cameras (zone mapping)
 
 `/api/cameras/*` manages the camera-to-zone map the autonomy engine reads
@@ -1018,6 +1056,7 @@ Keep credentials, playback paths and payloads out of logs.
 | `GET /automations`, `GET /automations/runs`, `POST /automations/forecast`, `POST /automations/change` | [Schedules, traces, management and household pause](companion-pairing.md#automation-access-hc-15) |
 | `POST /automations/runs/{run_id}/review`, `POST /automations/runs/{run_id}/decide` | [Time-limited review proof and one decision](companion-pairing.md#paired-requests) |
 | `GET /visits/access`, `GET /visits`, `GET /visits/{visit_id}`, `GET /visits/{visit_id}/evidence/{evidence_id}` | [Scoped history and evidence](#authorized-camera-visits) for personal phones |
+| `GET /camera-setup/access`, `GET /camera-setup`, `POST /camera-setup` | [Camera setup](#paired-camera-setup) for individually authorized personal phones |
 | `GET /cameras`, `GET /cameras/{entity}/snapshot` | [Owner-selected cameras](companion-pairing.md#camera-and-people-access-hc-16) |
 | `GET /people`, `GET /people/{person_id}`, `GET /people/{person_id}/images/{image_id}`, `GET /detections`, `GET /detections/{event}/snapshot`, `POST /detections/{event}/review` | [Household profiles and detections with separate review permission](companion-pairing.md#private-images-and-review) |
 | `GET /detections?unknowns=true&grouped=true&limit=100` | [Grouped history](companion-pairing.md#private-images-and-review) uses household people read. No camera or state filters in this mode. |

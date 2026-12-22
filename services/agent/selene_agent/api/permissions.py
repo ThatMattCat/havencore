@@ -68,6 +68,7 @@ class Phone(Access):
     visit_cameras: list[str] = Field(default_factory=list, max_length=64)
     clip_cameras: list[str] = Field(default_factory=list, max_length=64)
     sound_cameras: list[str] = Field(default_factory=list, max_length=64)
+    config_cameras: list[str] = Field(default_factory=list, max_length=64)
     audio_targets: list[UUID] = Field(max_length=64)
 
     def restricted(self, grants):
@@ -79,6 +80,7 @@ class Phone(Access):
             visit_cameras=self.visit_cameras if "visit_read" in grants else [],
             clip_cameras=self.clip_cameras if "clip_read" in grants else [],
             sound_cameras=self.sound_cameras if "sound_read" in grants else [],
+            config_cameras=self.config_cameras if "camera_configure" in grants else [],
             audio_targets=self.audio_targets if "audio_send" in grants else [],
         ))
 
@@ -198,6 +200,8 @@ async def _snapshot(conn):
                 grants.append("clip_read")
             if d.sound_cameras:
                 grants.append("sound_read")
+            if d.config_cameras:
+                grants.append("camera_configure")
             if d.audio_receive:
                 grants.append("audio_receive")
             if d.audio_targets:
@@ -207,7 +211,7 @@ async def _snapshot(conn):
                                 home_entities=d.home_entities or [], speakers=d.speakers,
                                 cameras=d.cameras, audio_targets=d.audio_targets,
                                 visit_cameras=d.visit_cameras, clip_cameras=d.clip_cameras,
-                                sound_cameras=d.sound_cameras)
+                                sound_cameras=d.sound_cameras, config_cameras=d.config_cameras)
         row.update(scopes=scopes, access=access[uid])
     data = jsonable_encoder(dict(roles=list(roles.values()), devices=rows, requires=REQUIRES,
                                  kiosk_grants=KIOSK))
@@ -249,6 +253,7 @@ async def _phone(conn, d, access):
     uid, grants = d.pairing_id, access.grants
     await repo.set_home(uid, access.home_entities if "home_read" in grants else None)
     await repo.set_cameras(uid, access.cameras)
+    await repo.set_camera_config(uid, access.config_cameras)
     await repo.set_visits(uid, access.visit_cameras, access.clip_cameras, access.sound_cameras)
     await repo.set_speakers(uid, access.speakers)
     await repo.set_operations(uid, "operations_read" in grants)

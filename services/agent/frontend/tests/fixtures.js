@@ -83,7 +83,7 @@ export const fixtures = {
 		roles: [{id: 'guest', name: 'Guest', display: false, grants: ['home_read']}],
 		devices: [{id: 'sample-phone', label: 'Test phone', display: false, scopes: ['home_read'],
 			access: {role_id: null, display: false, grants: ['home_read'], home_entities: [], speakers: [], cameras: [],
-				visit_cameras: [], clip_cameras: [], sound_cameras: [], audio_targets: []}}]
+				visit_cameras: [], clip_cameras: [], sound_cameras: [], config_cameras: [], audio_targets: []}}]
 	}, '/permissions/catalog': {entities: [],areas:{}},
 	'/tts/voices': { voices: [{id: 'test', label: 'Sample',kind: 'bundled'}], formats: ['wav'], default: 'test' },
 	...Object.fromEntries(['stt','tts','comfy','vision'].map(key => ['/'+key+'/health', {status:'healthy'}]))

@@ -4,7 +4,7 @@ from uuid import UUID
 
 from selene_agent.api import (
     automation_decisions, automations, autonomy, companion_memory, display_alerts, display_streams, displays,
-    camera_visits, face, face_review, review_groups, operations, room_audio, rooms, speakers, visitors,
+    camera_visits, phone_setup, face, face_review, review_groups, operations, room_audio, rooms, speakers, visitors,
 )
 from selene_agent.utils import reminders
 
@@ -319,6 +319,22 @@ async def dashboard(device: Paired, credential: Secret):
 @router.post("/display")
 async def adjust_display(body: displays.Adjustment, device: Paired, credential: Secret):
     return await displays.adjust(device, credential, body)
+
+
+async def camera_editor(request: Request, device: Paired, credential: Secret):
+    if "x-havencore-dashboard" in request.headers or device.display or not device.config_cameras:
+        camera_visits.deny(403)
+
+    async def check():
+        current = await authenticated_device(credential)
+        if (current.display or current.pairing_id != device.pairing_id
+                or current.config_cameras != device.config_cameras):
+            camera_visits.deny(403)
+
+    return phone_setup.Editor(device.pairing_id, device.config_cameras, check)
+
+
+router.include_router(phone_setup.routes(camera_editor))
 
 
 async def visit_reader(device: Paired, credential: Secret):

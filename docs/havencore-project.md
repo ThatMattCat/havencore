@@ -38,8 +38,9 @@ CAM-08c brings visit history and private evidence to personal phones.
 CAM-08d groups Needs review and adds optional batch review and cleanup previews.
 CAM-08e adds camera setup and profile management.
 CAM-08f adds named zones, exclusions and lines with a synthetic walk preview.
-Verified locally, awaiting rollout. Next in the [camera queue](#camera-work),
 CAM-08g adds authorized personal phone configuration.
+Verified locally, awaiting rollout. Next in the [camera queue](#camera-work),
+CAM-09a curates a diverse face gallery.
 HC-01 through HC-38 remain complete and deployed.
 For each `next` or `fresh next`, follow [Next steps](#next-steps)
 and the [handoff instructions](#working-across-checkouts).
@@ -76,11 +77,11 @@ is checked out alongside this repository.
 
 The [Android inventory](../../havencore-companion-app/docs/mobile-coverage.md)
 covers 20 dashboard pages and 124 action groups as of 2026-12-22.
-The phone comparison includes 79 native, 15 partial and 22 open groups.
+The phone comparison includes 81 native, 15 partial and 20 open groups.
 Eight dashboard-only groups cover Permissions, visit grouping and
 HA discovery. Phones filter visits by camera. Other search filters remain on the dashboard.
 The original milestone counts below are historical.
-The coverage script checked 152 method and path references against the agent.
+The coverage script checked 155 method and path references against the agent.
 Device trials remain separate.
 
 **[Web UI deployed](#deployment-and-hardware-evidence), 2026-12-21 UTC.**
@@ -1276,9 +1277,16 @@ household media, real notifications and deployment remain separate.
     with exact camera grants. Keep host exclusions read-only. No deployment,
     device changes or real notifications. Screen readers and optical
     alignment still need separate trials.
-- [ ] **CAM-08g — Support authorized phone configuration.**
+- [x] **CAM-08g — Support authorized phone configuration.**
   Both. Add exact configuration grants and a native editor with preview,
   revision checks and recovery. Keep administration out of kiosk mode.
+  - Server and Android `2864df3`, 2026-12-22. [Exact setup grants](companion-pairing.md#phone-camera-setup)
+    enable the native editor and synthetic comparison on personal phones.
+    [Local checks](services/camera/verification.md#personal-phone-camera-setup)
+    passed with 874 agent tests, 37 Chromium tests, 413 simulated Android
+    tests and an isolated publish, restore and pause rehearsal. No deployment,
+    installation, device changes or real notifications. TalkBack, physical
+    input and alignment remain separate checks.
 - [ ] **CAM-09a — Curate a diverse gallery.**
   Server. Measure coverage, limit duplicates, protect approved photos,
   quarantine uncertain additions and reconcile corrections with the index.
@@ -1367,7 +1375,7 @@ remains open for the configurable kiosk builds.
 
 | Project | Owner | Next decision |
 |---|---|---|
-| [Dashboard follow-ups](../../havencore-companion-app/docs/mobile-coverage.md#remaining-work) | Both | Track the 37 partial or open groups separately from HC-18–25. CAM-08g covers scoped camera configuration and geometry. Android owns chat rendering, clear and paging. Both need extended paired visit filters. Server grants are needed for saved history, voice administration, Music Assistant, memory jobs, advanced routines, camera zones, profile changes, cleanup, provider switching and redacted logs. |
+| [Dashboard follow-ups](../../havencore-companion-app/docs/mobile-coverage.md#remaining-work) | Both | Track the 35 partial or open groups separately from HC-18–25. Android owns chat rendering, clear and paging. Both need extended paired visit filters. Server grants are needed for saved history, voice administration, Music Assistant, memory jobs, advanced routines, camera zones, profile changes, cleanup, provider switching and redacted logs. |
 | Shared tasks and shopping | Both | Check available HA to-do lists. Choose stable item IDs and completion semantics before exposing tools and UI. See [server backlog](todo.md#agent-tool-surface--additions). |
 | Calendar | Both | Choose one source of truth for edits. Existing HA read/create and deferred CalDAV work are in [todo.md](todo.md). |
 | Phone capabilities | Both | Add a typed result path for cancellation, denial, launch and completion. Decide which capabilities each paired device offers. |

@@ -1,4 +1,4 @@
-"""Trusted dashboard only. No paired authority or HA device writes."""
+"""Trusted dashboard setup and private supervisor transport. No HA device writes."""
 
 import asyncio
 import json
@@ -131,8 +131,7 @@ async def catalog():
     return result
 
 
-@router.post("")
-async def change(request: Request):
+async def read_change(request: Request):
     raw = bytearray()
     async for chunk in request.stream():
         if len(chunk) + len(raw) > 65536:
@@ -149,4 +148,9 @@ async def change(request: Request):
         "publish",
     ):
         deny(422)
-    return await setup_request(body)
+    return body
+
+
+@router.post("")
+async def change(request: Request):
+    return await setup_request(await read_change(request))

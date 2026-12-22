@@ -16,7 +16,7 @@
 	function choose(field) {
 		const id = fields[field]?.trim();
 		issue = '';
-		if (field === 'visit_cameras' && !/^[a-z][a-z0-9_]{0,47}$/.test(id || '')) {
+		if (['visit_cameras', 'config_cameras'].includes(field) && !/^[a-z][a-z0-9_]{0,47}$/.test(id || '')) {
 			issue = 'Enter a camera service ID such as demo_entry.';
 			return;
 		}
@@ -117,6 +117,21 @@
 			</section>
 		{/if}
 	{/each}
+	{#if permitted('camera_configure')}
+		<section class="section" id="camera_configure">
+			<h3>Setup cameras · {draft.config_cameras.length}</h3>
+			<small>Use exact camera service IDs. This allows changes to exclusions and listening. History access stays separate.</small>
+			{#each draft.config_cameras as camera}
+				<div class="line target">
+					<span>{camera}</span>
+					<button type="button" aria-label={'Remove setup for ' + camera} onclick={() => draft.config_cameras = draft.config_cameras.filter(item => item !== camera)}><Icon name="close" size={15} /></button>
+				</div>
+			{/each}
+			{#if draft.config_cameras.length < 64}
+				{@render picker('config_cameras', 'Setup cameras', 'demo_entry')}
+			{/if}
+		</section>
+	{/if}
 	{#if permitted('visit_read')}
 		<section class="section" id="visit_read">
 			<h3>History cameras · {draft.visit_cameras.length}</h3>
