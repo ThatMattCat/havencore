@@ -14,8 +14,11 @@ working from the local contracts and record any unverified assumptions.
 
 - The [shared board](docs/havencore-project.md) owns the coding queue,
   deployment record, device checks and cross-repository backlog. HC-01
-  through HC-38 are checked off. Read the current queue before starting.
-  If it is empty, report that. Hardware trials and dashboard gaps remain
+  through HC-38 are checked off. For `next` and `fresh next`, run
+  `python3 scripts/next-step.py` to read the current item and section
+  guidance. Read the board selectively. Skip completed steps and
+  deployment history unless needed.
+  If the queue is empty, report that. Hardware trials and dashboard gaps remain
   separate until explicitly scheduled.
 - See [development](docs/development.md#companion-development) for test
   commands. Use the companion's `docs/companion-roadmap.md` for Android
@@ -40,4 +43,5 @@ When the user says `next` or asks for the next HavenCore step, follow
 the board's **Next steps** instructions. Implement and verify one item
 in this conversation, then update the board. The user can also say
 `fresh next` to explicitly request a new chat for that step. Follow
-the board's handoff instructions for that request.
+the board's **Working across checkouts** instructions. Pass the full
+freshly generated request to the new chat.

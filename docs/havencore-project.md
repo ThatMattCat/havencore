@@ -1148,18 +1148,13 @@ other input is genuinely needed. Resolve routine issues in the current
 chat. Keep a blocked item open and record what is needed. Deployment,
 device checks and real notifications remain separate.
 
-For each `fresh next`, save any pending handoff here. Use the new-thread
-action exactly once in this checkout and leave execution to the new chat.
-Pass the following request along each time.
-
-> Perform the next step in the shared HavenCore plan in this chat. Read the
-> shared project board, verify the work and update the board. The user
-> explicitly requests a fresh chat for every subsequent camera coding step.
-> After committing the verified step, automatically use `fresh next` once
-> for the next unchecked step and pass this entire request along. Stop when
-> the queue is complete, the user pauses the run or you genuinely need user
-> input. Use synthetic fixtures. No deployment, live device changes or real
-> notifications.
+For each `fresh next`, save any pending handoff under its queue item.
+Run `python3 scripts/next-step.py` in the server checkout after updating
+the board. If it succeeds with empty output, report completion and stop.
+Otherwise pass the full generated request to the new-thread action
+exactly once in this checkout. Leave execution to the new chat.
+Regenerate the request at every handoff so the ID, description and
+section links always come from the first unchecked coding item.
 
 If the new-thread action is unavailable, point to `haven-next` in the terminal.
 
