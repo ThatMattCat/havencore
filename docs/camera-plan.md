@@ -35,7 +35,9 @@ answers short English questions for a verified phone through a separate
 server API. It can cite visits and recorded gaps without opening chat.
 [Camera health](api-reference.md#camera-health) shows per-camera coverage,
 processing pressure, fallback and available recognition outcomes on both
-clients. Calibration and physical trials remain separate.
+clients. The dashboard [calibration simulator](api-reference.md#camera-calibration-simulator)
+compares synthetic examples and rehearses change and restore with fake
+Home Assistant devices. Physical calibration and trials remain separate.
 The [setup editor](../services/camera/README.md#dashboard-camera-setup)
 can configure and pause individual shadow cameras using preapproved inputs.
 Owners can [draw or enter vertices](../services/camera/README.md#edit-zones-exclusions-and-lines)

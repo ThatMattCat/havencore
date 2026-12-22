@@ -1482,3 +1482,94 @@ test('camera health isolates readings, distinguishes missing metrics and expires
 	assert.equal(await page.getByText('Blurred image').count(),0);
 	assert.deepEqual(reads,['entry',long,'drive','entry','entry','entry']);
 });
+
+test('calibration requires separate reviews and reads back after a lost reply', async t => {
+	const {page} = await dashboard(t);
+	const actions = [];
+	const before = {detected:3, visitors:5, false_triggers:0, distractions:4};
+	const after = {...before, detected:5};
+	let revision = 1;
+	let approved = 0;
+	let conflict = false;
+	await page.route(origin + '/api/camera-calibration', route => {
+		const req = route.request();
+		assert.equal(req.method(), 'POST');
+		assert.equal(req.headers()['x-havencore-dashboard'], 'camera-calibration');
+		assert.ok(!req.headers().authorization);
+		const body = req.postDataJSON();
+		const {action} = body;
+		assert.equal(body.schema_version,1);
+		actions.push(action);
+		if (action === 'start') {
+			assert.equal(body.example,'path');
+			revision = 1;
+		} else assert.equal(body.run,'run');
+		const json = {simulation:true,schema_version:1,run:'run'};
+		if (action === 'review') {
+			assert.equal(body.expected,revision);
+			assert.equal(body.operation,revision === 2 ? 'restore' : 'apply');
+			json.review = 'proof' + revision;
+			json.mode = body.mode;
+		} else if (action === 'confirm') {
+			assert.deepEqual(body,{schema_version:1,action,run:'run',review:'proof'+revision,approved:true});
+			approved++;
+			if (conflict) return route.fulfill({status:409,json:{}});
+			revision++;
+			if (revision === 2) return route.abort();
+		}
+		const saved = revision === 2;
+		json.status = ['ready','applied','restored'][revision-1];
+		json.preview = {
+			current:{camera:'demo_path',entity:'number.demo_path_delay',control:'delay',revision,
+				value:saved ? 500 : 750,minimum:0, maximum:3000, step:250, automations:['Path light','Gate alert']},
+			baseline:saved ? after : before,
+			change:{operation:saved ? 'restore':'apply',target:saved ? 750 : 500,projected:saved ? before : after}
+		};
+		return route.fulfill({json});
+	});
+	await page.goto(origin+'/cameras');
+	const button = name => page.getByRole('button',{name,exact:true});
+	// An unexpected example in the reply must never open a review.
+	await page.route(origin+'/api/camera-calibration', route => route.fulfill({
+		json:{schema_version:1,run:'test',simulation:true,preview:{current:{camera:'demo_garden'}}}
+	}),{times:1});
+	await button('Calibration').press('Enter');
+	await page.getByText(/Simulation unavailable/).waitFor();
+	assert.equal(await button('Review change').count(),0);
+	await page.getByRole('combobox',{name:'Example'}).selectOption('path');
+	await button('Review change').press('Enter');
+	await page.getByText('Owner review').waitFor();
+	assert.equal(await page.evaluate(() => document.activeElement.tagName),'H3');
+	await page.getByText(/Path light · Gate alert/).waitFor();
+	await page.getByText(/750 ms to 500 ms/).waitFor();
+	for (const width of [1366,768,390,320]) {
+		await page.setViewportSize({width,height:850});
+		assert.ok(await page.locator('main').evaluate(el => el.scrollWidth <= el.clientWidth));
+	}
+	await button('Cancel').press('Enter');
+	await button('Review change').press('Enter');
+	assert.equal(approved,0);
+	await button('Confirm simulated change').press('Enter');
+	await page.getByText(/No verified reply/).waitFor();
+	assert.equal(await button('Confirm simulated change').count(),0);
+	await button('Check setting').press('Enter');
+	await page.getByText(/Change verified · Read back 500 ms/).waitFor();
+	assert.equal(approved,1);
+	await button('Review restore').press('Enter');
+	await page.getByText(/500 ms to 750 ms/).waitFor();
+	await button('Confirm simulated restore').press('Enter');
+	await page.getByText(/Restore verified · Read back 750 ms/).waitFor();
+	conflict = true;
+	await page.getByRole('combobox',{name:'Simulated response'}).selectOption('conflict');
+	await button('Review change').press('Enter');
+	await page.getByText(/Simulated response · Another editor/).waitFor();
+	await button('Confirm simulated change').press('Enter');
+	await page.getByText(/review expired or the setting changed/).waitFor();
+	await button('Check setting').press('Enter');
+	await button('Review change').press('Enter');
+	await button('Confirm simulated change').waitFor();
+	await page.evaluate(() => window.dispatchEvent(new Event('pagehide')));
+	await page.getByText(/Simulation hidden/).waitFor();
+	assert.equal(await button('Confirm simulated change').count(),0);
+	assert.deepEqual(actions,['start','review','read','review','confirm','read','review','confirm','review','confirm','read','review']);
+});

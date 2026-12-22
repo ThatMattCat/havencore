@@ -752,6 +752,11 @@ copied recognition bursts. Sound access adds microphone diagnostics.
 The dashboard also shows storage and message delivery service status.
 This read starts no recording or analysis and gives no setup access.
 
+**Cameras → Calibration** on the trusted dashboard runs a [simulation](api-reference.md#camera-calibration-simulator)
+with example devices only. The dashboard has no login. The owner review
+is a rehearsal and grants no authority to control a physical camera.
+Neither phone nor kiosk has a calibration route.
+
 Choose **Wildlife and activity recap** in **Camera visits** on a personal
 phone or in **Activity** on the dashboard. Browse the last 24 hours for
 one camera or choose **Earlier activity**. Open the source visits to check

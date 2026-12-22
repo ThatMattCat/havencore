@@ -51,8 +51,9 @@ CAM-11c tracks possible deliveries and removals in synthetic doorstep visits.
 CAM-11d groups wildlife sightings in a browsable activity recap on the dashboard and phone.
 CAM-11e answers private camera history questions through a paired phone API.
 CAM-12a surfaces camera health and performance on the dashboard and phone.
+CAM-12b rehearses bounded sensitivity and delay changes with fake Home Assistant devices.
 Verified locally, awaiting rollout. Next in the [camera queue](#camera-work),
-CAM-12b previews calibration and reversible settings with fake Home Assistant devices.
+CAM-12c packages the benchmark and extension kit.
 HC-01 through HC-38 remain complete and deployed.
 For each `next` or `fresh next`, follow [Next steps](#next-steps)
 and the [handoff instructions](#working-across-checkouts).
@@ -88,12 +89,13 @@ is checked out alongside this repository.
 ### Dashboard coverage
 
 The [Android inventory](../../havencore-companion-app/docs/mobile-coverage.md)
-covers 20 dashboard pages and 131 action groups as of 2026-12-22.
+covers 20 dashboard pages and 132 action groups as of 2026-12-22.
 The phone comparison includes 87 native, 15 partial and 20 open groups.
-Nine dashboard-only groups cover Permissions, visit grouping, camera
-recipient selection and HA discovery. Phones filter visits by camera. Other search filters remain on the dashboard.
+Ten dashboard-only groups cover Permissions, visit grouping, camera
+recipient selection, HA discovery and the calibration simulator.
+Phones filter visits by camera. Other search filters remain on the dashboard.
 The original milestone counts below are historical.
-The coverage script checked 178 method and path references against the agent.
+The coverage script checked 179 method and path references against the agent.
 Eight Android extras include opening private camera alerts and digests.
 Device trials remain separate.
 
@@ -1424,9 +1426,16 @@ household media, real notifications and deployment remain separate.
     tests plus isolated replay, builds, Android lint and mobile coverage.
     CAM-12b can use these readings for simulated advice with fake HA.
     No deployment, household capture, device changes or real notifications.
-- [ ] **CAM-12b — Preview calibration and reversible HA setting changes.**
+- [x] **CAM-12b — Preview calibration and reversible HA setting changes.**
   Server. Simulate sensitivity and delay advice, capability bounds,
   owner-reviewed write, readback, conflicts and restore using fake HA.
+  - Verified in havencore, 2026-12-22. The dashboard [simulator](api-reference.md#camera-calibration-simulator)
+    uses labeled examples and separate change and restore reviews.
+    [Synthetic checks](services/camera/verification.md#camera-calibration-simulator)
+    passed 1,120 agent tests, the dashboard build, 46 browser tests and
+    mobile coverage. Companion docs only. Physical calibration remains
+    separate. No deployment, household capture, device changes or real
+    notifications. CAM-12c can reuse the deterministic replay examples.
 - [ ] **CAM-12c — Package the benchmark and extension kit.**
   Server. Include a sample adapter, contract tests, dependency and model
   manifests, repeatable resource and video comparison reports and upgrade guide.

@@ -1,4 +1,5 @@
 <script>
+	import Calibration from './Calibration.svelte';
 	import Health from './Health.svelte';
 	import Setup from './Setup.svelte';
 	import { onMount } from 'svelte';
@@ -7,6 +8,7 @@
 	const descriptions = {
 		locations: 'Group cameras by location so routines can recognize where an event happened.',
 		setup: 'Manage local processing, rules and alert recipients. Review changes before saving.',
+		calibration: 'Try a camera setting on labeled examples. Each example starts a new simulation.',
 		health: 'Check coverage and processing for one camera at a time.'
 	};
 	let tab = $state('locations');
@@ -96,10 +98,13 @@
 		<button aria-pressed={tab === 'locations'} onclick={() => tab = 'locations'}>Locations</button>
 		<button aria-pressed={tab === 'setup'} onclick={() => tab = 'setup'}>Setup &amp; profiles</button>
 		<button aria-pressed={tab === 'health'} onclick={() => tab = 'health'}>Health</button>
+		<button aria-pressed={tab === 'calibration'} onclick={() => tab = 'calibration'}>Calibration</button>
 	</nav>
 
 	{#if tab === 'health'}
 		<Health />
+	{:else if tab === 'calibration'}
+		<Calibration />
 	{:else if tab === 'setup'}
 		<Setup />
 	{:else}
@@ -176,6 +181,9 @@
 	.sub-nav { flex-wrap: wrap; width: fit-content; max-width: 100%; margin-bottom: 18px; }
 	.sub-nav button { padding: .5rem clamp(.42rem, 1.5vw, .85rem); font-size: .875rem; border-radius: 10px; border: none; background: transparent; min-height: 44px; color: var(--secondary); font-weight: 600; }
 	.sub-nav button[aria-pressed=true] { color: var(--accent); background: var(--selected); }
+	@media(max-width: 460px) {
+		.sub-nav { display:grid; grid-template-columns:1fr 1.4fr; width:100%; }
+	}
 	.page {
 		max-width: 1100px;
 		margin: 0 auto;

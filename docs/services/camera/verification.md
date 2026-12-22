@@ -1160,6 +1160,41 @@ latency and resource use in a household still requires a separate trial.
   for simulated layouts and remaining device checks. No deployment,
   installation, household capture, device changes or real notifications.
 
+### Camera calibration simulator
+
+CAM-12b, 2026-12-22. The [dashboard simulator](../../api-reference.md#camera-calibration-simulator)
+uses a separate fake Home Assistant number for each example. The labels
+include missed visitors independently of the simulated camera. These
+counts illustrate the decision rule only.
+
+| Example | Current and proposed setting | Visitors detected | False triggers |
+|---|---|---|---|
+| Entry | Sensitivity 60 to 65 | 4 to 6 of 6 | 0 of 4 |
+| Garden | Sensitivity 70 to 65 | 4 of 4 | 3 to 0 of 5 |
+| Path | Delay 750 to 500 ms | 3 to 5 of 5 | 0 of 4 |
+| Drive | Delay 500 to 750 ms | 4 of 4 | 3 to 0 of 4 |
+| Gate | Sensitivity 80, already at maximum | 3 of 4 | 0 of 2 |
+
+- All 1,120 agent tests passed in isolation with disposable PostgreSQL 15,
+  excluding live memory review. Two Qdrant discovery warnings remained.
+  The 33 [calibration tests](../../../services/agent/tests/test_camera_calibration.py)
+  covered bounds, tradeoffs, changed capabilities and automations,
+  separate restore approval, invalid or expired reviews, readback and
+  revision conflicts even when the value matched. Five simultaneous
+  confirmations advanced one revision. A lost acknowledgement or first
+  readback never caused a repeated write. Ruff passed on the new files.
+  The agent entry point retained the same 29 existing findings.
+- The dashboard production build and all 46 browser tests passed.
+  Checked keyboard review and cancellation, hidden pages, lost replies
+  and recovery. Routed Chromium requests from the compiled dashboard to
+  the isolated agent handler for all five examples. Inspected the review,
+  verified change, restore and failure layouts from 320 to 1366 pixels.
+  The companion coverage check passed for 20 pages, 132 groups and 179
+  route references. Companion changes were documentation only.
+- No deployment, household capture, device changes or real notifications.
+  Measuring physical sensitivity, timing and missed events requires a
+  separate controlled trial with independent labels.
+
 ### Required scenarios
 
 | Replay | Evidence to assert |

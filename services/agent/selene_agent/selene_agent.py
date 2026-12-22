@@ -52,6 +52,7 @@ from selene_agent.api.logs import ws_router as logs_ws_router
 from selene_agent.api.pairing import router as pairing_router
 from selene_agent.api.camera_visits import dashboard as camera_visit_router
 from selene_agent.api.camera_rules import router as camera_rules_router
+from selene_agent.api.camera_calibration import router as camera_calibration_router
 from selene_agent.api.camera_setup import router as camera_setup_router
 from selene_agent.api.permissions import router as permissions_router
 from selene_agent.api.push import router as push_router
@@ -408,6 +409,7 @@ app.include_router(cameras_router, prefix="/api")
 app.include_router(agent_router, prefix="/api")
 app.include_router(pairing_router, prefix="/api")
 app.include_router(camera_visit_router, prefix="/api")
+app.include_router(camera_calibration_router, prefix="/api")
 app.include_router(camera_setup_router, prefix="/api")
 app.include_router(camera_rules_router, prefix="/api")
 app.include_router(permissions_router, prefix="/api")

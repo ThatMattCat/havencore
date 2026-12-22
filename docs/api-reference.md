@@ -1046,6 +1046,52 @@ and 422 for invalid input, duplicate tracks or incompatible groups.
 After an edit, conflict or lost reply, discard any open media and reload
 history. Never resubmit a write automatically.
 
+### Camera calibration simulator
+
+CAM-12b adds `POST /api/camera-calibration` to the trusted dashboard.
+The [agent](../services/agent/selene_agent/api/camera_calibration.py)
+creates a separate fake Home Assistant number entity for each run. The
+simulator has no HA connection, device selection, setup credential or
+paired equivalent. Keep it separate from [camera health](#camera-health)
+and [profile edits](#dashboard-camera-setup).
+
+Send `X-HavenCore-Dashboard: camera-calibration`, matching Origin and
+no Authorization header. Use at most 2 KiB of JSON with `schema_version: 1`
+and one `action`. Keep run and review tokens in memory and out of URLs.
+Replies are private and never cached.
+
+| Action | Additional fields | Result |
+|---|---|---|
+| `start` | `example` from `entry`, `garden`, `path`, `drive` or `gate` | New run with advice for one synthetic camera. No write. |
+| `read` | `run` | Cancel any review and read the setting again. Reconcile an uncertain write. |
+| `review` | `run`, `expected` revision, proposed `operation` (`apply` or `restore`) and `mode` | Fresh preview and one-use `review` bound to the complete setting, change and simulated response. Valid for up to 90 seconds. |
+| `confirm` | `run`, `review`, `approved: true` | Consume the review, recheck the setting and attempt one step. Verify the value and revision by reading back. |
+
+Every successful response includes `schema_version: 1`, `simulation: true`,
+`run`, `status`, `timed_out` and `preview`. The preview contains `current`
+(camera, entity, control, value, minimum, maximum, step, revision,
+writable and affected automations), `baseline` and nullable `change`
+(operation, target and projected counts). Delay uses milliseconds.
+Sensitivity uses device levels. Compare `detected` out of `visitors`
+and `false_triggers` out of `distractions` on the same synthetic samples.
+Clients cannot supply control values, entities or automation IDs.
+
+- In `normal` mode, status starts at `ready`. Only verified `applied`
+  changes offer a restore. A restore requires a new review against
+  that revision and returns `restored` after verification.
+- `timeout` loses the acknowledgement. The agent sets `timed_out` and
+  checks the device once. `offline` loses the first readback and returns
+  `unavailable` with a null preview. After a lost reply, use `read` only.
+- `conflict` simulates a competing edit before the write. `mismatch`
+  simulates a different readback. Either status blocks further changes
+  to this example. Start a new run to rehearse again.
+
+A read, a new review or a confirmation invalidates the previous review.
+Return 403 for dashboard violations, 413 for oversized bodies and 422
+for invalid commands. On 409 discard the review and read again. On
+410 restart the example. Each process keeps up to 128 runs in memory.
+A run expires after 15 minutes or earlier on eviction or restart.
+
 ### Dashboard camera setup
 
 CAM-08e adds `GET /api/camera-setup` and `POST /api/camera-setup`. Keep

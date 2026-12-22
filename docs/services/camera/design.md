@@ -182,7 +182,16 @@ Apply revoked grants, stronger masks and stop requests immediately,
 including to queued jobs and existing evidence. Invalidate old derivatives
 until safely remasked or expired.
 
-Physical camera sensitivity and delay changes go through a separate
+CAM-12b rehearses the [review and restore contract](../../api-reference.md#camera-calibration-simulator)
+on an isolated [fake HA number](../../../services/agent/selene_agent/services/camera_calibration.py)
+in the agent. Labeled examples specify the minimum sensitivity or
+visible duration of each visitor and distraction. Try one step either
+way within bounds. Offer a change only if it catches more visitors or
+reduces false triggers without worsening the other count. The separate
+restore option shows the original results, including any regression.
+The simulator never reads a household device, health report or visit.
+
+Physical camera sensitivity and delay changes would require a separate
 owner-reviewed HA action. Read capabilities, current value, range and
 step afresh. Show the target, exact difference and affected automations.
 Apply one bounded change, read it back, and keep the previous value for
