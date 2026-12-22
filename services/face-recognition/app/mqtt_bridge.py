@@ -1,9 +1,8 @@
 """MQTT bridge for the face-recognition service.
 
 Subscribes to ``haven/face/trigger/+`` and runs ``pipeline.process_event``
-for each message. Publishes the result to ``haven/face/identified`` or
-``haven/face/unknown`` (no-face / no-frames events are intentionally not
-published — nothing actionable for downstream subscribers). Lifecycle
+for each message. Publishes identified, unknown and no_face results.
+No result is published when capture returns no frames. Lifecycle
 status (capturing → matching → idle) is published to ``haven/face/status``
 via the pipeline's ``status_emitter`` callback.
 
@@ -46,8 +45,8 @@ is a one-line append to the entity_id list.
                  "event_id":"{{ now().timestamp() | string }}",
                  "captured_at":"{{ now().isoformat() }}"}
 
-The bridge mints a real UUID when ``event_id`` isn't a parseable UUID,
-so the HA-side ``now().timestamp()`` value above works as-is.
+The original event ID is kept as text in the detection row. Snapshots
+and result topics use the supplied UUID or a fresh UUID for other IDs.
 """
 
 from __future__ import annotations
@@ -56,6 +55,7 @@ import asyncio
 import json
 import logging
 import random
+import re
 import uuid
 from datetime import datetime, timezone
 from typing import Any, Optional
@@ -268,7 +268,8 @@ class FaceMqttBridge:
 
         payload: dict[str, Any] = {}
         try:
-            decoded = json.loads(raw.decode("utf-8"))
+            # Keep numeric source IDs exact, including fractional timestamps.
+            decoded = json.loads(raw.decode("utf-8"), parse_float=str, parse_int=str)
             if isinstance(decoded, dict):
                 payload = decoded
         except Exception:
@@ -276,7 +277,12 @@ class FaceMqttBridge:
             # carries the only required field (camera).
             pass
 
-        event_id = _coerce_uuid(payload.get("event_id")) or uuid.uuid4()
+        source_event_id = payload.get("event_id")
+        # PostgreSQL text cannot hold NULs or unpaired JSON surrogates.
+        # A malformed optional ID must not prevent storing the detection.
+        if not isinstance(source_event_id, str) or re.search(r"[\x00\ud800-\udfff]", source_event_id):
+            source_event_id = None
+        event_id = _coerce_uuid(source_event_id) or uuid.uuid4()
         captured_at = _coerce_iso_dt(payload.get("captured_at")) or datetime.now(
             timezone.utc
         )
@@ -291,6 +297,7 @@ class FaceMqttBridge:
             result = await pipeline.process_event(
                 camera=camera,
                 event_id=event_id,
+                source_event_id=source_event_id,
                 captured_at=captured_at,
                 status_emitter=self._publish_status,
             )

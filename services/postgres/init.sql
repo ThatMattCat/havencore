@@ -75,7 +75,19 @@ CREATE TABLE IF NOT EXISTS face_detections (
     embedding_contributed BOOLEAN DEFAULT false,
     -- InsightFace genderage outputs (read-only display; not used in matching).
     age SMALLINT,
-    sex CHAR(1)
+    sex CHAR(1),
+    source_event_id TEXT,
+    outcome TEXT NOT NULL DEFAULT 'uncertain'
+        CHECK (outcome IN ('identified', 'unknown', 'no_face', 'uncertain')),
+    quality_reason TEXT NOT NULL DEFAULT 'unrecorded',
+    review_eligible BOOLEAN GENERATED ALWAYS AS (
+        outcome = 'unknown' AND person_id IS NULL
+        AND quality_reason IN ('passed_quality_floor', 'legacy_usable_face')
+        AND review_state IN ('auto', 'pending') AND embedding_contributed IS FALSE
+        AND quality_score IS NOT NULL AND quality_score > 0 AND quality_score <= 1
+        AND (confidence IS NULL OR confidence BETWEEN -1 AND 1)
+        AND btrim(snapshot_path) <> ''
+    ) STORED NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_face_detections_captured ON face_detections(captured_at DESC);
 CREATE INDEX IF NOT EXISTS idx_face_detections_unknown

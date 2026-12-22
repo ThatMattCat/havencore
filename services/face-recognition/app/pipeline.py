@@ -415,8 +415,8 @@ def select_best_face(
 
 def _detect_and_score_sync(
     frames: list[np.ndarray], fov_type: str
-) -> list[_Candidate]:
-    """Detect + quality-score every face in every frame. Filters by floor.
+) -> tuple[list[_Candidate], int]:
+    """Return candidates above the floor and the count before filtering.
 
     For ``fov_type='panoramic_dual_lens'``, each frame is split into two
     horizontally overlapping halves and detection runs per tile, with
@@ -429,13 +429,15 @@ def _detect_and_score_sync(
     inference is blocking C/CUDA work).
     """
     candidates: list[_Candidate] = []
+    detected = 0
     for idx, frame in enumerate(frames):
         faces = detect_faces_for_fov(frame, fov_type)
+        detected += len(faces)
         for face in faces:
             q = score_face(frame, face)
             if q >= config.QUALITY_FLOOR:
                 candidates.append(_Candidate(frame_idx=idx, face=face, quality=q))
-    return candidates
+    return candidates, detected
 
 
 async def process_event(
@@ -443,6 +445,7 @@ async def process_event(
     event_id: uuid.UUID,
     captured_at: datetime,
     *,
+    source_event_id: Optional[str] = None,
     status_emitter: Optional[StatusEmitter] = None,
 ) -> PipelineResult:
     """Run one trigger end-to-end. Capture failures raise; expected outcomes
@@ -490,7 +493,7 @@ async def process_event(
         await _emit("matching")
         # insightface inference is CPU-blocking from asyncio's perspective;
         # offload so the FastAPI event loop stays responsive.
-        candidates = await asyncio.to_thread(
+        candidates, detected = await asyncio.to_thread(
             _detect_and_score_sync, frames, fov_type
         )
 
@@ -508,6 +511,9 @@ async def process_event(
             no_face_snapshot = _save_snapshot(mid_frame, captured_at, event_id)
             no_face_detection = await db.insert_face_detection(
                 event_id=event_id,
+                source_event_id=source_event_id,
+                outcome="no_face",
+                quality_reason="below_quality_floor" if detected else "not_detected",
                 camera=camera,
                 captured_at=captured_at,
                 person_id=None,
@@ -550,7 +556,7 @@ async def process_event(
                 if raw_pid:
                     try:
                         person_id = uuid.UUID(raw_pid)
-                    except ValueError:
+                    except (ValueError, TypeError, AttributeError):
                         logger.warning(
                             "Qdrant payload has invalid person_id=%r on point %s",
                             raw_pid, top_hit.id,
@@ -580,8 +586,18 @@ async def process_event(
         if best_age is not None:
             best_age = int(best_age)
 
+        outcome = "identified" if person_id is not None else "unknown"
+        # Keep the legacy result on HTTP and MQTT. A strong hit without a
+        # resolvable profile is unsafe to treat as a new face for review.
+        unresolved = (
+            person_id is None and confidence is not None
+            and confidence > config.MATCH_THRESHOLD
+        )
         detection = await db.insert_face_detection(
             event_id=event_id,
+            source_event_id=source_event_id,
+            outcome="uncertain" if unresolved else outcome,
+            quality_reason="passed_quality_floor",
             camera=camera,
             captured_at=captured_at,
             person_id=person_id,
@@ -604,7 +620,6 @@ async def process_event(
                 confidence=confidence,
             )
 
-        outcome = "identified" if person_id is not None else "unknown"
         logger.info(
             "event %s on %s: outcome=%s person=%s conf=%s quality=%.2f frames=%d kept=%d contributed=%s",
             event_id, camera, outcome, person_name,

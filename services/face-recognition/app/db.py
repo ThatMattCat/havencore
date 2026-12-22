@@ -65,6 +65,58 @@ CREATE TABLE IF NOT EXISTS face_detections (
 );
 ALTER TABLE face_detections ADD COLUMN IF NOT EXISTS age SMALLINT;
 ALTER TABLE face_detections ADD COLUMN IF NOT EXISTS sex CHAR(1);
+ALTER TABLE face_detections ADD COLUMN IF NOT EXISTS source_event_id TEXT;
+
+-- Add and classify in the same transaction. Never rescan history or infer
+-- a different outcome after a review, deletion or threshold change.
+DO $$
+BEGIN
+  IF EXISTS (SELECT FROM pg_attribute WHERE attrelid = 'face_detections'::regclass
+             AND attname = 'outcome' AND NOT attisdropped) THEN
+    RETURN;
+  END IF;
+
+  -- Older writers can still insert during rollback. Fail closed for review.
+  ALTER TABLE face_detections
+    ADD COLUMN outcome TEXT NOT NULL DEFAULT 'uncertain'
+      CHECK (outcome IN ('identified', 'unknown', 'no_face', 'uncertain')),
+    ADD COLUMN quality_reason TEXT NOT NULL DEFAULT 'unrecorded';
+
+  -- ON DELETE SET NULL left no tombstone. Even a low score can belong to
+  -- a deleted match because the original threshold wasn't recorded.
+  -- The old event UUID might be local, so leave the source ID NULL.
+  UPDATE face_detections
+  SET outcome = CASE
+        WHEN person_id IS NOT NULL AND (
+          review_state = 'confirmed' OR
+          (quality_score > 0 AND quality_score <= 1 AND confidence BETWEEN -1 AND 1)
+        ) THEN 'identified'
+        WHEN person_id IS NOT NULL OR review_state NOT IN ('auto', 'pending', 'rejected')
+          OR embedding_contributed IS NOT FALSE OR confidence IS NOT NULL THEN 'uncertain'
+        WHEN quality_score = 0 THEN 'no_face'
+        WHEN quality_score > 0 AND quality_score <= 1 THEN 'unknown'
+        ELSE 'uncertain'
+      END,
+      quality_reason = CASE
+        WHEN quality_score = 0 AND confidence IS NULL AND person_id IS NULL
+          AND review_state IN ('auto', 'pending', 'rejected')
+          AND embedding_contributed IS FALSE THEN 'legacy_no_usable_face'
+        WHEN quality_score > 0 AND quality_score <= 1 THEN 'legacy_usable_face'
+        ELSE 'unrecorded'
+      END;
+END $$;
+
+-- One predicate for the face service and paired SQL reader. This checks the
+-- recorded evidence. The face service must also verify the file at use time.
+ALTER TABLE face_detections ADD COLUMN IF NOT EXISTS review_eligible BOOLEAN
+  GENERATED ALWAYS AS (
+    outcome = 'unknown' AND person_id IS NULL
+    AND quality_reason IN ('passed_quality_floor', 'legacy_usable_face')
+    AND review_state IN ('auto', 'pending') AND embedding_contributed IS FALSE
+    AND quality_score IS NOT NULL AND quality_score > 0 AND quality_score <= 1
+    AND (confidence IS NULL OR confidence BETWEEN -1 AND 1)
+    AND btrim(snapshot_path) <> ''
+  ) STORED NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_face_detections_captured ON face_detections(captured_at DESC);
 CREATE INDEX IF NOT EXISTS idx_face_detections_unknown
   ON face_detections(review_state) WHERE person_id IS NULL;
@@ -497,6 +549,10 @@ class Database:
         snapshot_path: str,
         age: Optional[int] = None,
         sex: Optional[str] = None,
+        *,
+        outcome: str,
+        quality_reason: str,
+        source_event_id: Optional[str],
     ) -> dict[str, Any]:
         assert self.pool is not None
         async with self.pool.acquire() as conn:
@@ -504,14 +560,17 @@ class Database:
                 """
                 INSERT INTO face_detections
                     (event_id, camera, captured_at, person_id, confidence,
-                     quality_score, snapshot_path, age, sex)
-                VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+                     quality_score, snapshot_path, age, sex,
+                     outcome, quality_reason, source_event_id)
+                VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
                 RETURNING id, event_id, camera, captured_at, person_id,
                           confidence, quality_score, snapshot_path,
-                          review_state, embedding_contributed, age, sex
+                          review_state, embedding_contributed, age, sex,
+                          outcome, quality_reason, source_event_id, review_eligible
                 """,
                 event_id, camera, captured_at, person_id, confidence,
                 quality_score, snapshot_path, age, sex,
+                outcome, quality_reason, source_event_id,
             )
         return dict(row)
 

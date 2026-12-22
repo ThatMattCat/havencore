@@ -188,6 +188,15 @@ the GPU appears as `cuda:0`, so `FACE_REC_CTX_ID=0`. To move to a different
 host GPU, change `CUDA_VISIBLE_DEVICES` in the compose block — `ctx_id` does
 not change.
 
+## Isolated tests
+
+Run `services/face-recognition/test.sh` from the repository root with
+`face-recognition:latest` and `postgres:15-alpine` cached locally. The
+runner mounts the checkout read-only and shares a private loopback with
+a disposable PostgreSQL instance. Tests use temporary images and fake
+capture, detection, gallery search and MQTT. No camera, GPU, production
+database or service restart is needed. See the [detection migration](../../docs/services/face-recognition/README.md#detection-outcomes-and-review-eligibility).
+
 ## Smoke test
 
 ```bash

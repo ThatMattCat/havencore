@@ -1,0 +1,279 @@
+"""Run with services/face-recognition/test.sh against disposable PostgreSQL."""
+
+import os
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
+from uuid import UUID, uuid4
+
+import asyncpg
+import numpy as np
+import pytest
+import pytest_asyncio
+from fastapi import HTTPException
+
+import config
+import mqtt_bridge
+import pipeline
+from api import detections
+from db import db
+from models import DetectionOut
+
+
+pytestmark = pytest.mark.asyncio
+INIT_SQL = (Path(__file__).parent / "../../../postgres/init.sql").resolve()
+
+
+@pytest_asyncio.fixture
+async def pool(monkeypatch):
+    dsn = os.getenv("FACE_TEST_DSN")
+    if not dsn:
+        pytest.skip("Use face-recognition/test.sh to start disposable PostgreSQL")
+    schema = f"test_face_{uuid4().hex}"
+    async with asyncpg.create_pool(
+        dsn, min_size=1, max_size=2, server_settings={"search_path": schema},
+    ) as pool:
+        await pool.execute(f"CREATE SCHEMA {schema}")
+        try:
+            monkeypatch.setattr(db, "pool", pool)
+            yield pool
+        finally:
+            await pool.execute(f"DROP SCHEMA {schema} CASCADE")
+
+
+async def _schema(pool):
+    columns = await pool.fetch("""
+        SELECT column_name, data_type, column_default, is_nullable,
+               is_generated, generation_expression
+        FROM information_schema.columns
+        WHERE table_schema = current_schema() AND table_name = 'face_detections'
+        ORDER BY ordinal_position
+    """)
+    constraints = await pool.fetch("""
+        SELECT pg_get_constraintdef(oid) FROM pg_constraint
+        WHERE conrelid = 'face_detections'::regclass ORDER BY 1
+    """)
+    return columns, constraints
+
+
+async def _legacy_schema(pool, has_estimates):
+    await pool.execute(INIT_SQL.read_text())
+    fresh = await _schema(pool)
+    # Exercise both versions of the legacy detection table.
+    await pool.execute("""
+        ALTER TABLE face_detections DROP COLUMN review_eligible,
+            DROP COLUMN outcome, DROP COLUMN quality_reason,
+            DROP COLUMN source_event_id
+    """)
+    if not has_estimates:
+        await pool.execute("ALTER TABLE face_detections DROP COLUMN age, DROP COLUMN sex")
+    return fresh
+
+
+@pytest.mark.parametrize("has_estimates", [True, False])
+async def test_upgrade_preserves_history_and_cleanup_scopes(pool, has_estimates):
+    fresh = await _legacy_schema(pool, has_estimates)
+    known = (await db.create_person("Example", "guest", None))["id"]
+    removed = (await db.create_person("Removed", "guest", None))["id"]
+    # camera, quality, similarity, person, state, contribution, expected outcome
+    cases = [
+        ("none", 0, None, None, "auto", False, "no_face"),
+        ("empty", .7, None, None, "auto", False, "unknown"),
+        ("pending", .7, None, None, "pending", False, "unknown"),
+        ("unscored", None, None, None, "auto", False, "uncertain"),
+        ("contradiction", 0, .3, None, "auto", False, "uncertain"),
+        ("contributed", .9, None, None, "auto", True, "uncertain"),
+        ("scored", .7, .2, None, "auto", False, "uncertain"),
+        ("deleted", .7, .9, removed, "auto", False, "uncertain"),
+        ("deleted_confirmed", .7, None, removed, "confirmed", False, "uncertain"),
+        ("rejected", .7, None, None, "rejected", False, "unknown"),
+        ("dismissed", 0, None, None, "rejected", False, "no_face"),
+        ("confirmed", .7, None, known, "confirmed", True, "identified"),
+        ("labeled", .7, .8, known, "auto", False, "identified"),
+        ("conflicting_label", 0, None, known, "auto", False, "uncertain"),
+        ("missing_path", .7, None, None, "auto", False, "unknown"),
+    ]
+    await pool.executemany("""
+        INSERT INTO face_detections
+          (camera, quality_score, confidence, person_id, review_state,
+           embedding_contributed, event_id, snapshot_path, captured_at)
+        VALUES ($1, $2, $3, $4, $5, $6, gen_random_uuid(),
+                CASE WHEN $1 = 'missing_path' THEN ' ' ELSE $1 || '.jpg' END,
+                now() - interval '40 days')
+    """, [row[:-1] for row in cases])
+    await db.delete_person(removed)
+
+    if has_estimates:
+        await pool.execute("UPDATE face_detections SET age=35, sex='F' WHERE camera='labeled'")
+    history = """SELECT id, event_id, camera, captured_at, person_id, confidence,
+                        quality_score, snapshot_path, review_state, embedding_contributed"""
+    if has_estimates:
+        history += ", age, sex"
+    history += " FROM face_detections ORDER BY camera"
+    before = await pool.fetch(history)
+    await db.migrate()
+    assert await _schema(pool) == fresh
+    assert await pool.fetch(history) == before
+    rows = await pool.fetch("SELECT * FROM face_detections ORDER BY camera")
+    assert {r["camera"]: r["outcome"] for r in rows} == {c[0]: c[-1] for c in cases}
+    assert all(r["source_event_id"] is None for r in rows)
+    assert {r["camera"] for r in rows if r["review_eligible"]} == {"empty", "pending"}
+    assert {r["camera"] for r in rows if r["quality_reason"] == "legacy_no_usable_face"} == {
+        "none", "dismissed",
+    }
+    await db.migrate()
+    assert await pool.fetch("SELECT * FROM face_detections ORDER BY camera") == rows
+
+    # Eligibility must never narrow or expand either deletion bucket.
+    unlinked = {r["id"] for r in before if r["person_id"] is None}
+    linked = {r["id"] for r in before} - unlinked
+    assert {r["id"] for r in await db.list_aged_detections(30, 0)} == unlinked
+    assert {r["id"] for r in await db.list_aged_detections(0, 7)} == linked
+    assert {r["id"] for r in await db.list_unknown_detection_paths(only_rejected=False)} == unlinked
+    assert {r["id"] for r in await db.list_unknown_detection_paths(only_rejected=True)} == {
+        r["id"] for r in before if r["review_state"] == "rejected"
+    }
+
+
+async def test_fresh_schema_and_review_transitions(pool):
+    await pool.execute(INIT_SQL.read_text())
+    fresh = await _schema(pool)
+    person = (await db.create_person("Sample", "guest", None))["id"]
+    # An old writer during rollback cannot accidentally create a review.
+    old = await pool.fetchrow("""
+        INSERT INTO face_detections (camera, event_id, quality_score, snapshot_path)
+        VALUES ('old', gen_random_uuid(), .8, 'old.jpg') RETURNING *
+    """)
+    assert old["outcome"] == "uncertain" and not old["review_eligible"]
+    await db.migrate()
+    assert await _schema(pool) == fresh
+
+    async def add(outcome, person_id=None):
+        return await db.insert_face_detection(
+            event_id=uuid4(), camera="sample", captured_at=old["captured_at"],
+            person_id=person_id, confidence=.8 if person_id else .2,
+            quality_score=.7, snapshot_path="sample.jpg", source_event_id="opaque",
+            outcome=outcome, quality_reason="passed_quality_floor",
+        )
+
+    match = await add("identified", person)
+    reject = await add("unknown")
+    confirm = await add("unknown")
+    assert not match["review_eligible"]
+    assert reject["review_eligible"] and confirm["review_eligible"]
+    await db.reject_detection(reject["id"])
+    await db.confirm_detection(confirm["id"], person, embedding_contributed=False)
+    await db.delete_person(person)
+    await db.migrate()
+    assert not await pool.fetchval("SELECT count(*) FROM face_detections WHERE review_eligible")
+    rows = await pool.fetch("SELECT * FROM face_detections")
+    assert {r["id"]: r["outcome"] for r in rows} == {
+        old["id"]: "uncertain", match["id"]: "identified",
+        reject["id"]: "unknown", confirm["id"]: "unknown",
+    }
+    assert all(r["person_id"] is None for r in rows)
+    assert {r["source_event_id"] for r in rows} == {None, "opaque"}
+
+
+@pytest.mark.parametrize("raw, expected", [
+    (b'{"event_id":"ABCDEF00-1111-2222-3333-444444444444"}', "ABCDEF00-1111-2222-3333-444444444444"),
+    (b'{"event_id":1893456000.1234567890}', "1893456000.1234567890"),
+    (b'{"event_id":"demo/camera:0001"}', "demo/camera:0001"),
+    (b'{"event_id":{}}', None),
+    (br'{"event_id":"bad\u0000id"}', None),
+    (br'{"event_id":"bad\ud800id"}', None),
+    (b'{}', None),
+])
+async def test_mqtt_source_id_is_separate_from_event_uuid(monkeypatch, raw, expected):
+    process = AsyncMock()
+    bridge = mqtt_bridge.FaceMqttBridge()
+    monkeypatch.setattr(pipeline, "process_event", process)
+    monkeypatch.setattr(bridge, "_publish_result", AsyncMock())
+    await bridge._dispatch("haven/face/trigger/camera.demo", raw)
+    kwargs = process.await_args.kwargs
+    assert kwargs["source_event_id"] == expected
+    assert isinstance(kwargs["event_id"], UUID)
+    if expected and expected.startswith("ABCDEF00"):
+        assert kwargs["event_id"] == UUID(expected)
+
+
+@pytest.mark.parametrize("quality, hit, outcome, reason, eligible", [
+    (None, None, "no_face", "not_detected", False),
+    (.1, None, "no_face", "below_quality_floor", False),
+    (.8, None, "unknown", "passed_quality_floor", True),
+    (.8, "below", "unknown", "passed_quality_floor", True),
+    (.8, "stale", "uncertain", "passed_quality_floor", False),
+    (.8, "matched", "identified", "passed_quality_floor", False),
+])
+async def test_trigger_storage_and_wire_contract(
+    pool, tmp_path, monkeypatch, quality, hit, outcome, reason, eligible,
+):
+    await db.migrate()
+    monkeypatch.setattr(pipeline, "SNAPSHOT_DIR", tmp_path)
+    monkeypatch.setattr(config, "SNAPSHOT_DIR", str(tmp_path))
+    monkeypatch.setattr(config, "QUALITY_FLOOR", .4)
+    monkeypatch.setattr(config, "MATCH_THRESHOLD", .5)
+    monkeypatch.setattr(config, "IMPROVEMENT_THRESHOLD", .9)
+    image = np.zeros((48, 48, 3), dtype=np.uint8)
+    monkeypatch.setattr(pipeline.ha_snapshot, "capture_burst", AsyncMock(return_value=[image]))
+    face = SimpleNamespace(normed_embedding=np.array([1., 0.]))
+    monkeypatch.setattr(pipeline.embedder, "detect_and_embed", lambda f: [] if quality is None else [face])
+    monkeypatch.setattr(pipeline, "score_face", lambda f, candidate: quality)
+    person_id = (await db.create_person("Synthetic", "guest", None))["id"]
+    top = SimpleNamespace(
+        id=uuid4(), score=.3 if hit == "below" else .7,
+        payload={"person_id": str(uuid4() if hit == "stale" else person_id)},
+    )
+    monkeypatch.setattr(pipeline.vector_store, "query", lambda v, limit: [top] if hit else [])
+    bridge = mqtt_bridge.FaceMqttBridge()
+    sent = []
+    monkeypatch.setattr(bridge, "_publish", lambda topic, body: sent.append((topic, body)))
+    await bridge._dispatch(
+        "haven/face/trigger/camera.demo",
+        b'{"event_id":"1893456000.123400","captured_at":"2030-01-01T00:00:00Z"}',
+    )
+    row, = await pool.fetch("SELECT * FROM face_detections")
+    assert (row["outcome"], row["quality_reason"], row["review_eligible"]) == (
+        outcome, reason, eligible,
+    )
+    assert row["source_event_id"] == "1893456000.123400"
+    assert row["quality_score"] == pytest.approx(0 if outcome == "no_face" else quality)
+    assert row["person_id"] == (person_id if hit == "matched" else None)
+    assert row["snapshot_path"] == f"2030/01/01/{row['event_id']}.jpg"
+    assert (tmp_path / row["snapshot_path"]).is_file()
+
+    (topic, payload), = [(t, p) for t, p in sent if t != mqtt_bridge.TOPIC_STATUS]
+    wire_outcome = "unknown" if hit == "stale" else outcome
+    assert topic == f"haven/face/{wire_outcome}"
+    assert UUID(payload["event_id"]) == row["event_id"]
+    assert UUID(payload["detection_id"]) == row["id"]
+    keys = {"event_id", "detection_id", "camera", "snapshot_path", "captured_at"}
+    keys.add("frames_processed" if outcome == "no_face" else "quality_score")
+    if hit == "matched":
+        keys.update({"person_id", "person_name", "confidence"})
+    assert payload.keys() == keys
+    # The existing HTTP history projection must not leak internal metadata.
+    event, = await detections.list_detections(None, None, None, None, False, 20)
+    assert isinstance(event, DetectionOut) and event.id == row["id"]
+    private = {"outcome", "quality_reason", "review_eligible", "source_event_id"}
+    assert private.isdisjoint(event.model_dump())
+
+    # A stored path cannot guarantee that a snapshot still exists.
+    (tmp_path / row["snapshot_path"]).unlink()
+    with pytest.raises(HTTPException) as missing:
+        await detections.stream_detection_snapshot(row["id"])
+    assert missing.value.status_code == 410
+    assert await db.get_detection(row["id"]) is not None
+
+
+async def test_no_frames_is_not_a_detection(pool, tmp_path, monkeypatch):
+    await db.migrate()
+    monkeypatch.setattr(pipeline, "SNAPSHOT_DIR", tmp_path)
+    monkeypatch.setattr(pipeline.ha_snapshot, "capture_burst", AsyncMock(return_value=[]))
+    result = await detections.trigger("camera.demo")
+    assert result.outcome == "no_frames" and result.detection_id is None
+    assert not list(tmp_path.iterdir())
+    assert not await pool.fetchval("SELECT count(*) FROM face_detections")
+    bridge = mqtt_bridge.FaceMqttBridge()
+    monkeypatch.setattr(bridge, "_publish", lambda *args: pytest.fail("unexpected result"))
+    await bridge._publish_result(result)

@@ -74,13 +74,46 @@ The full env reference lives in [`docs/configuration.md` → Face recognition](.
 |---|---|
 | `people` | Identity records — name (unique), `access_level` (`unknown\|resident\|guest\|blocked`), notes |
 | `face_images` | Per-person gallery — JPEG path, Qdrant point id, source (`upload\|detection_confirmed\|detection_auto\|agent_enroll`), is_primary, quality_score |
-| `face_detections` | Every event seen — camera, captured_at, person_id (NULL for unknowns), confidence, quality_score, snapshot_path, review_state (`auto\|confirmed\|rejected\|pending`), embedding_contributed, plus InsightFace genderage estimates (`age`, `sex`) for display only — never used in matching, gating, or autonomy |
+| `face_detections` | One snapshot per captured burst, including bursts with no usable face. Stores the outcome, scores, current person link, review state and whether the detection contributed a gallery image. Age and sex estimates are for display only. |
 
 `face_images.path` and `face_detections.snapshot_path` are stored relative to `SNAPSHOT_DIR` so rows survive container or mount-point moves.
 
+### Detection outcomes and review eligibility
+
+[CAM-01a](../../havencore-project.md#camera-work) adds internal fields to
+`face_detections`. The HTTP and MQTT payloads and the existing queue filters
+are unchanged. New rows preserve the capture outcome through later reviews
+and profile deletion.
+
+| Stored `outcome` | Evidence at capture |
+|---|---|
+| `no_face` | The detector found no face (`quality_reason = not_detected`) or all candidates fell below the floor (`below_quality_floor`). |
+| `unknown` | A face passed the quality floor but had no match. An empty gallery leaves confidence null. |
+| `identified` | A match resolved to an existing person. |
+| `uncertain` | A strong match had no resolvable profile. The legacy trigger result remains `unknown`. |
+
+The last three cases use `passed_quality_floor`. A burst with no decoded
+frames returns `no_frames` and creates no detection or snapshot.
+
+The one-time upgrade keeps existing labels, review states, scores, UUIDs
+and paths. It leaves `source_event_id` null where the original trigger ID
+is unavailable. A linked legacy row retains its label. For unlinked rows
+with null confidence, zero quality indicates no usable face and positive
+quality can indicate an empty gallery. Missing quality, conflicting
+evidence and orphaned confirmations stay uncertain. A scored row without
+a person could be a deleted match even at a low score. The historical
+threshold was never stored, so these rows also stay uncertain. Older
+writers that omit the new fields default to uncertain.
+
+PostgreSQL computes `review_eligible` for usable, unmatched faces with
+valid scores, a snapshot path, no gallery contribution and an open
+review state (`auto` or `pending`). The face service still needs to check
+that the photo is available and unexpired when used. Retention and bulk
+deletion keep their existing person and review-state rules.
+
 ## Pipeline (per trigger event)
 
-1. Mint an `event_id` (UUID); publish `capturing` to `haven/face/status`.
+1. Use a supplied UUID or mint an `event_id`. Publish `capturing` to `haven/face/status`.
 2. Burst-capture `FACE_REC_BURST_FRAMES` frames via HA `camera_proxy` REST (default 6 frames at 500 ms).
 3. Run RetinaFace on each frame; quality-score every face (4 factors: bbox area, Laplacian sharpness, pose alignment, brightness).
 4. Drop anything below `FACE_REC_QUALITY_FLOOR`; keep top-3 by quality across all frames.
@@ -98,7 +131,7 @@ InsightFace inference runs in a worker thread (`asyncio.to_thread`) so a burst d
 
 | Topic | Direction | Payload |
 |---|---|---|
-| `haven/face/trigger/{camera}` | HA → face-rec | `{source, event_id, captured_at}`. The topic suffix supplies the camera. The bridge replaces a non-UUID source ID with a new UUID. [CAM-01a](../../havencore-project.md#camera-work) will preserve the original ID. |
+| `haven/face/trigger/{camera}` | HA → face-rec | `{source, event_id, captured_at}`. The topic suffix supplies the camera. The bridge keeps the original ID as `source_event_id` text, including HA timestamps. Snapshot paths and result topics use the supplied UUID or a fresh UUID. |
 | `haven/face/identified` | face-rec → world | `{event_id, detection_id, camera, person_id, person_name, confidence, quality_score, snapshot_path, captured_at}` |
 | `haven/face/unknown` | face-rec → world | `{event_id, detection_id, camera, snapshot_path, quality_score, captured_at}` |
 | `haven/face/no_face` | face-rec → world | `{event_id, detection_id, camera, snapshot_path, frames_processed, captured_at}` — person sensor tripped + frames captured, but no face cleared `FACE_REC_QUALITY_FLOOR`. Middle frame is saved so a vision-LLM gather step can still inspect it. |

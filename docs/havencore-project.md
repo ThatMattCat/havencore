@@ -8,11 +8,12 @@ transcripts, private server details and credentials stay out of Git.
 
 ## Current project
 
-**Planned next project — [HavenCore cameras](camera-plan.md).**
-The [camera queue](#camera-work) starts with separating activity from
-face review. HC-01 through HC-38 remain complete and deployed.
-For each `next` or
-`fresh next`, follow [Next steps](#next-steps) and the [handoff instructions](#working-across-checkouts).
+**In progress — [HavenCore cameras](camera-plan.md).**
+CAM-01a records which detections qualify for review. Next in the
+[camera queue](#camera-work), CAM-01b applies that decision to history,
+tools and review actions. HC-01 through HC-38 remain complete and deployed.
+For each `next` or `fresh next`, follow [Next steps](#next-steps)
+and the [handoff instructions](#working-across-checkouts).
 
 The [HC-38 rollout](#deployment-and-hardware-evidence) includes the
 server, phone and tablet. Manage paired devices and roles on the
@@ -25,8 +26,8 @@ The dated notes under each milestone describe that step when verified.
 tracking, visits, sound and evidence on the HavenCore host. Use the
 existing USB Coral directly on that host with a CPU fallback. Keep
 Glimmer for selected scenes. See the [design](services/camera/design.md)
-and [trial plan](services/camera/verification.md). Planning only.
-No camera code, hardware trial, deployment or installation in this handoff.
+and [trial plan](services/camera/verification.md). The new camera service
+and hardware trials remain planned.
 
 | Milestones | What is available | Where to look |
 |---|---|---|
@@ -868,11 +869,20 @@ household media, real notifications and deployment remain separate.
 
 #### Improve the existing recognition path
 
-- [ ] **CAM-01a — Persist explicit face outcomes and review eligibility.**
+- [x] **CAM-01a — Persist explicit face outcomes and review eligibility.**
   Server. Follow the [first migration](services/camera/design.md#first-migration).
   Align fresh and upgraded schemas, preserve source IDs and history, and
   test legacy no-face, null scores, deleted people, rejected and confirmed
   rows. Keep retention, cleanup and current public contracts unchanged.
+  - Server, 2026-12-22. The [face service](services/face-recognition/README.md#detection-outcomes-and-review-eligibility)
+    stores outcomes, quality reasons and original trigger IDs. PostgreSQL
+    computes `review_eligible`. Scored legacy rows without a person stay
+    uncertain because the original match threshold is unknown.
+    Passed [46 isolated face tests](../services/face-recognition/README.md#isolated-tests)
+    covering fresh and upgraded schemas, migration reruns, history, cleanup
+    and synthetic triggers. All 840 isolated agent tests passed on rerun
+    (live memory review excluded). CAM-01b must also check photo availability
+    and expiry. No deployment, installation, hardware trial or real notification.
 - [ ] **CAM-01b — Apply eligibility to history, tools and review writes.**
   Server. Filter before limits in face and paired SQL. Recheck eligibility
   on review. Preserve old reads, receipts and MQTT distinctions. Verify
