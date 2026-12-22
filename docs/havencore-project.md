@@ -29,8 +29,9 @@ CAM-05e persists camera-local visits and publishes private revision notices.
 CAM-05f adds opt-in shadow comparisons from copies of legacy bursts.
 CAM-06a adds explicitly mapped Home Assistant observations with or without video.
 CAM-06b adds opt-in local sound classification and relative level changes.
+CAM-06c groups overlapping microphone reports and shows nearby video when timing permits.
 Verified locally, awaiting rollout. Next in the [camera queue](#camera-work),
-CAM-06c correlates sound and video.
+CAM-07a evaluates spatial rules.
 HC-01 through HC-38 remain complete and deployed.
 For each `next` or `fresh next`, follow [Next steps](#next-steps)
 and the [handoff instructions](#working-across-checkouts).
@@ -1154,16 +1155,26 @@ household media, real notifications and deployment remain separate.
     Verified CPU inference, independent level triggers, interference gates,
     opt-out, buffer clearing and a blocked reader stop. Field accuracy
     remains unverified. No deployment, live capture or real notifications.
-- [ ] **CAM-06c — Correlate sound and video.**
+- [x] **CAM-06c — Correlate sound and video.**
   Server. Test multiple microphones, a knock off screen, an impact near a
   vehicle, uncertain timing and sound-only history without retaining speech.
   - [Local sound](../services/camera/README.md#local-sound) reports the
     midpoint of a 975 ms window with 480 ms hops. Allow for placement
     uncertainty and unknown upstream delay. Keep the supervisor's existing
     camera writers, preserve source observations and avoid inferring a cause.
+  - Server, 2026-12-22. Passed 188 camera tests and two
+    [isolated image checks](services/camera/verification.md#sound-and-video-timing).
+    Two microphones shared a group ID while keeping separate observations.
+    Verified an off-screen knock, an impact near a vehicle, gaps, split
+    and merge, and no sighting link for uncertain legacy timing. No audio
+    retention, deployment, live capture or real notifications.
 - [ ] **CAM-07a — Evaluate spatial rules.**
   Server. Add polygon entry, exit, line direction, dwell and stopping.
   Check jitter, masked areas, missing intervals and calibrated coordinates.
+  - [Region.contains](../services/camera/haven_camera/settings.py) excludes
+    polygon edges. The [tracker](../services/camera/haven_camera/tracking.py)
+    exposes bottom-center points and gaps. Visit history saves sparse
+    sightings, so evaluate motion on ordered updates before compaction.
 - [ ] **CAM-07b — Link related activity across cameras.**
   Server. Use adjacency, direction and corroboration. Test conflicting
   evidence, simultaneous arrivals, reversible links and no identity transfer.

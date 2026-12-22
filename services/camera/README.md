@@ -764,7 +764,7 @@ and the PostgreSQL and Mosquitto images from Compose cached locally, run
 
 ```sh
 docker compose --profile kokoro --profile camera-shadow config --quiet
-docker build -t havencore-camera:0.13.0 services/camera
+docker build -t havencore-camera:0.14.0 services/camera
 HAVEN_CAMERA_TEST_MODEL=/absolute/path/to/ssd_mobilenet_v1_12.onnx services/camera/test-shadow.sh
 ```
 
@@ -990,6 +990,42 @@ artifact. Its source is unknown.
   takes precedence. Optionally limit level observations with
   `loud_hours_utc: [22, 23, 0, 1]`. By default all hours qualify.
 
+### Sound and video timing
+
+CAM-06c adds [sound context](haven_camera/sound_context.py) to private
+[visit detail](../../docs/api-reference.md#private-camera-visits). Each
+microphone still reports to its own camera writer. Two optional settings
+control which observations can be compared.
+
+| Setting | Example | Behavior when omitted |
+|---|---|---|
+| `audio.area` | Set `porch` on two microphones that cover the same space. | Each sound gets its own group ID. |
+| `audio.zone` | Set `path` on a video camera with a local polygon named `path`. | Consider sightings anywhere in this camera's masked view. |
+
+An area is a shared label. A zone restricts this camera's video candidates
+to boxes whose bottom center falls strictly inside the polygon. Neither
+locates the sound. Portable templates omit both fields. Changing either
+on an active input requires an explicit settings revision on restore.
+
+Within one supervisor run, count equal `sound_group_id` values once for
+a possible shared sound. Grouping requires different microphones, the
+same explicit area and class, and a positive overlap common to **all**
+975 ms windows. A report matching two groups stays separate. The
+supervisor expires candidates after allowing for the reader's one-second
+report lag and clears them on stop. Original visits, scores, timestamps
+and source IDs remain separate. Grouping never creates another notice.
+
+The midpoint has ±487.5 ms placement uncertainty. Upstream delay is
+unknown. Only paired fixtures that share the host playback clock for the
+entire window can yield a nearby sighting. A saved tracker sample and
+its full timing uncertainty must fit inside that window. With one eligible
+track, show its closest saved sighting. An overlapping coverage gap,
+competing tracks, uncertain timing or a legacy proxy timestamp withhold
+the link. Sparse video can miss a sound. A knock can stand alone. An
+impact and vehicle in the same interval establish no cause or collision.
+The projection uses the visit's own settings revision and current members,
+so a split or merge takes effect on the next read. It stores no new media.
+
 ## Scenario v1
 
 Use only synthetic data. Supply one UTF-8 JSON file up to 1 MiB. Duplicate
@@ -1051,6 +1087,7 @@ vehicle and delayed motion at 500 ms. Compare `observed_at` with
 
 | Package | Adapter interface | Scenario and report | Settings | Models and live contracts |
 |---|---|---|---|---|
+| 0.14.0 | Sound grouping and local sighting context | Replay unchanged | YAML v1 adds optional audio area and zone | Private group IDs, window timing and sighting references, unchanged notices |
 | 0.13.0 | CPU YAMNet and relative level triggers v1 | Adds horn and glass_break | YAML v1 adds explicit microphone binding and tuning | Private audio health and sound observations, unchanged notices |
 | 0.12.0 | Agent HA observer and private inlet v1 | Replay unchanged | YAML v1 adds logical HA inputs and sensor-only source | Separate HA report credential, input health and optional observation state |
 | 0.11.0 | Passive legacy adapter v1 and shared scanner pool | JSON v1, panorama v1, tracking fixture v1 | YAML v1 adds shadow and legacy | Authenticated private health and reads, isolated notices, unchanged legacy MQTT |

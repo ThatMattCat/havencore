@@ -10,7 +10,7 @@ from unittest.mock import Mock, patch
 
 from test_settings import ROOT
 from test_settings_store import PostgresCase
-from test_shadow import EXTRAS, until
+from test_shadow import EXTRAS, Detector, until
 from test_sound import YAMNET
 
 from haven_camera.domain import Signal
@@ -22,6 +22,7 @@ from haven_camera.visit_feed import Notice, VisitFeed, utcnow
 
 if EXTRAS:
     from synthetic_sound import generate
+    from test_ingest import generate as video
 
     from haven_camera.shadow import Shadow
 
@@ -238,7 +239,11 @@ class MicrophoneTests(PostgresCase):
             self.assertEqual(row["producer"], {"revision": producer})
             self.assertGreater(row["score"], 0.5)
             self.assertIsNone(row["box"])
-            self.assertIsNone(row["timing"])
+            self.assertEqual(row["timing"]["placement_ms"], 487.5)
+            self.assertIsNone(row["timing"]["upstream_delay_ms"])
+            self.assertFalse(row["timing"]["shared_playback"])
+            self.assertIsNotNone(row["sound_group_id"])
+            self.assertEqual(detail["sound_context"][0]["status"], "sound_only")
             self.assertIsNone(row["source_event_id"])
             self.assertIsNone(detail["members"][0]["track_id"])
             self.assertFalse(detail["face_evidence"])
@@ -249,6 +254,66 @@ class MicrophoneTests(PostgresCase):
             self.assertEqual(camera.microphone.windows, 4)
             self.client.publish.assert_not_called()
         self.assertIsNone(camera.microphone.process)
+
+    @unittest.skipUnless(YAMNET, "set HAVEN_CAMERA_TEST_YAMNET")
+    def test_two_microphones_one_group_separate_visits_and_local_video_only(self):
+        (self.root / "yamnet.onnx").symlink_to(YAMNET)
+        generate(str(self.source))
+        generate(str(self.root / "side_mic.audio.mkv"))
+        first = self.draft.cameras[0]
+        first.audio.area = "porch"
+        other = first.model_copy(deep=True)
+        binding = self.inventory.sources[0].model_copy(deep=True)
+        binding.camera = other.id = "demo_side"
+        binding.ref = other.source.ref = "side_view"
+        binding.adapter = other.source.adapter = "fixture"
+        binding.microphone = other.audio.microphone = "side_mic"
+        other.detector = other.detector.model_copy(
+            update={"preferred": "cpu", "motion": False}
+        )
+        self.draft.cameras.append(other)
+        self.inventory.sources.append(binding)
+        video(self.root / "side_view.sub.mkv", [(96, range(28))])
+        with patch("haven_camera.shadow.CpuDetector", Detector):
+            asyncio.run(self.paired())
+
+    async def paired(self):
+        feed = VisitFeed(self.db)
+        async with self.start() as shadow:
+            await until(
+                lambda: all(
+                    c.microphone.status == "ended" and not c.microphone.pending
+                    for c in shadow.cameras.values()
+                )
+            )
+            self.assertEqual(len(shadow.cameras), 2)
+            self.assertIsNone(shadow.failure)
+        self.assertFalse(shadow.sound_groups.recent)
+
+        def detail(camera):
+            (visit,) = feed.visits(camera)["items"]
+            return feed.detail(visit["visit_id"])
+
+        entry = detail(CAMERA)
+        side = detail("demo_side")
+        (left,) = entry["observations"]
+        (right,) = [o for o in side["observations"] if o["kind"] == "sound"]
+        self.assertEqual((left["label"], right["label"]), ("alarm", "alarm"))
+        self.assertNotEqual(left["id"], right["id"])
+        self.assertNotEqual(left["source"], right["source"])
+        self.assertIsNotNone(left["sound_group_id"])
+        self.assertEqual(left["sound_group_id"], right["sound_group_id"])
+        self.assertEqual(entry["sound_context"][0]["status"], "sound_only")
+        self.assertNotIn("demo_side", repr(entry))
+        (context,) = side["sound_context"]
+        self.assertEqual(context["status"], "nearby")
+        self.assertIn(
+            context["sighting_id"],
+            {o["id"] for o in side["observations"] if o["kind"] == "object"},
+        )
+        self.assertNotIn(str(left["sound_group_id"]), repr(feed.changes()))
+        self.assertFalse(any(p.is_file() for p in (self.root / "media").rglob("*")))
+        self.client.publish.assert_not_called()
 
     @unittest.skipUnless(YAMNET, "set HAVEN_CAMERA_TEST_YAMNET")
     def test_revision_change_stops_a_blocked_reader_before_supervisor_exit(self):

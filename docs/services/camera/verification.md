@@ -470,6 +470,34 @@ the source of an echo. Check drift, latency, interference and per-class
 false alarms separately on authorized hardware. No deployment, household
 capture, device changes or real notifications.
 
+### Sound and video timing
+
+CAM-06c, 2026-12-22. All 188 camera tests passed from the 0.14.0 wheel
+using disposable PostgreSQL and Mosquitto, loopback video and the two
+CPU models. Ruff, formatting, offline replay and Compose validation passed.
+
+- The [two-microphone test](../../../services/camera/tests/test_microphone.py)
+  used generated stereo tones, generated video and a stub object detector.
+  Two distinct alarm observations in separate visits shared one group
+  ID. Only the camera with video reported a nearby sighting. No files
+  appeared in the media directory and no group ID entered the notices.
+- [Synthetic window and track tests](../../../services/camera/tests/test_sound_context.py)
+  kept an off-screen knock separate from an HA person report and later
+  vehicle sighting. A vehicle in the selected polygon appeared 87.5 ms
+  before an impact window midpoint. The link disappeared on split and
+  returned on merge with both original observations intact. Checks also
+  covered reordered reports, non-transitive overlap, different listening
+  areas, delayed video, unknown timing, ambiguous tracks, gaps and epoch
+  changes. The measurement describes fixture playback only.
+- The [isolated image check](../../../services/camera/README.md#isolated-image-check)
+  read one alarm, six HA and four video observations through the private
+  API. The legacy burst had unknown capture delay, so the alarm showed
+  `uncertain` and no sighting ID. Without HA or audio, four video
+  observations remained and the audio window count was zero.
+
+Hardware timing, actual acoustic overlap and field accuracy remain
+unverified. No deployment, live capture, device changes or real notifications.
+
 ### Required scenarios
 
 | Replay | Evidence to assert |

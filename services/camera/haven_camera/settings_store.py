@@ -53,6 +53,8 @@ def _check_restore(current: Settings, target: Settings) -> None:
                 and (
                     not now.audio.enabled
                     or now.audio.microphone != camera.audio.microphone
+                    or now.audio.area != camera.audio.area
+                    or now.audio.zone != camera.audio.zone
                     or not set(camera.audio.classes) <= set(now.audio.classes)
                     or (
                         "loud_change" in camera.audio.classes

@@ -426,8 +426,17 @@ the microphone and substream use the same monotonic playback origin.
 The estimated observation time is the 975 ms window midpoint, with
 up to 487.5 ms of placement uncertainty plus unknown upstream delay.
 Echo suppression uses a model score. No playback session data crosses
-into this service. Cross-camera and sound-to-track associations remain
-separate work.
+into this service.
+
+CAM-06c adds [window grouping and sighting context](../../../services/camera/README.md#sound-and-video-timing).
+The supervisor assigns a common opaque ID to same-class reports from
+distinct microphones in one configured listening area when their windows
+share an interval. Each existing writer persists its source observation
+independently. The private read derives nearby video from the same visit
+and epoch, using its saved settings, optional local zone and tracker
+timestamps. It withholds a link for gaps and ambiguous or uncalibrated
+timing. A sound group carries no location, identity or causal claim.
+Cross-camera visit links remain separate work.
 
 Use one opted-in microphone input per camera. If a stream carries audio
 by default, drop it before analysis or storage unless authorized. Bind

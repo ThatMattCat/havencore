@@ -84,10 +84,20 @@ if Path("/models/yamnet.onnx").is_file():
     (alarm,) = sounds
     assert alarm["label"] == "alarm" and alarm["score"] > 0.5
     assert alarm["source"] == "sound/entry_mic" and alarm["box"] is None
+    assert alarm["sound_group_id"] and not alarm["timing"]["shared_playback"]
+    assert alarm["timing"]["upstream_delay_ms"] is None
+    assert detail["sound_context"] == [
+        {
+            "sound_id": alarm["id"],
+            "status": "uncertain",
+            "sighting_id": None,
+            "offset_ms": None,
+        }
+    ]
     assert audio["windows"] == 4 and audio["status"] == "ended"
-    print("One alarm observation from four overlapping windows.")
+    print("One alarm from four windows. Unknown legacy timing withheld the link.")
 else:
-    assert not sounds and audio["status"] == "off"
+    assert not sounds and not detail["sound_context"] and audio["status"] == "off"
 assert health["status"] == "ok" and health["backend"] == "cpu"
 assert health["cameras"]["demo_entry"]["comparison"].get("no_face/person") == 1
 print(health["cameras"]["demo_entry"], len(detail["observations"]), "observations")

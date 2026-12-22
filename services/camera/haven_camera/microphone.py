@@ -11,11 +11,11 @@ from .domain import Signal
 from .legacy import millis
 from .scenario import SoundClass
 from .settings import Audio, Model, Unit
+from .sound_context import MAX_REPORT_LAG_MS, WINDOW_MS, SoundGroups, SoundStamp
 from .visit_feed import utcnow
 from .visits import DEFAULT_POLICY
 from .worker import worker
 
-WINDOW_MS = 975
 HOP_MS = 480
 MAX_AGE = timedelta(seconds=DEFAULT_POLICY.reorder_s)
 
@@ -29,8 +29,9 @@ class Window(Model):
 class Microphone:
     """The supervisor sees only selected onsets and bounded health metadata."""
 
-    def __init__(self, audio: Audio):
+    def __init__(self, audio: Audio, groups: SoundGroups | None = None):
         self.audio = audio.model_copy(deep=True)
+        self.groups = groups or SoundGroups()
         self.status = "starting" if audio.enabled else "off"
         self.flag = self.process = None
         self.windows = self.dropped = 0
@@ -62,7 +63,7 @@ class Microphone:
         request = {
             "model": str(models / "yamnet.onnx"),
             "source": str(fixtures / f"{self.audio.microphone}.audio.mkv"),
-            "audio": self.audio.model_dump(),
+            "audio": self.audio.model_dump(exclude={"area", "zone"}),
             "origin": origin,
         }
         try:
@@ -84,7 +85,7 @@ class Microphone:
                     window = Window.model_validate_json(line)
                     if window.end_ms != origin + WINDOW_MS + self.windows * HOP_MS:
                         raise ValueError("invalid microphone clock")
-                    self._accept(window, camera.epoch)
+                    self._accept(window, camera.epoch, camera.video_start_ms)
         except (ValueError, OSError, asyncio.TimeoutError):
             if self.status != "stopped":
                 self.status = "unavailable"
@@ -92,11 +93,11 @@ class Microphone:
         finally:
             self.process = None
 
-    def _accept(self, window, epoch):
+    def _accept(self, window, epoch, video_start_ms=None):
         age = millis() - window.end_ms
         if (
             self.status not in ("starting", "running")
-            or not 0 <= age <= 1000
+            or not 0 <= age <= MAX_REPORT_LAG_MS
             or not window.scores.keys() <= set(self.audio.classes)
             or (window.flag != "clear" and window.scores)
         ):
@@ -111,8 +112,14 @@ class Microphone:
                 continue
             if len(self.pending) == self.pending.maxlen:
                 self.dropped += 1
+            stamp = SoundStamp(
+                end_ms=window.end_ms,
+                group_id=self.groups.assign(self.audio, label, window.end_ms),
+                shared_playback=video_start_ms is not None
+                and window.end_ms - WINDOW_MS >= video_start_ms,
+            )
             self.pending.append(
-                (epoch, Signal("sound", label, score), observed, received)
+                (epoch, Signal("sound", label, score), observed, received, stamp)
             )
 
     async def drain(self, store):
@@ -121,7 +128,7 @@ class Microphone:
         for _ in range(8):
             if not self.pending:
                 break
-            epoch, signal, observed, received = self.pending.popleft()
+            epoch, signal, observed, received, stamp = self.pending.popleft()
             now = utcnow()
             if received > now or now - observed > MAX_AGE:
                 self.dropped += 1
@@ -132,6 +139,7 @@ class Microphone:
                 signal,
                 observed,
                 received_at=received,
+                sound_stamp=stamp,
                 source=self.audio.microphone,
                 producer="level/v1" if signal.label == "loud_change" else "yamnet/v1",
             )

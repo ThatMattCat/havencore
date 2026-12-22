@@ -19,6 +19,7 @@ from .media_volume import StoragePressure, locked_volume
 from .microphone import Microphone
 from .settings import Inventory, Settings, resolve
 from .settings_store import RevisionConflict, SettingsStore
+from .sound_context import SoundGroups
 from .tracking import Tracker
 from .video import fixture_streams
 from .visit_feed import VisitFeed, mqtt_publisher, utcnow
@@ -67,7 +68,7 @@ def maintain(evidence, root, reserve, *, startup=False):
 class CameraWorker:
     """One serialized scanner, tracker and SQL writer. Ticks continue in silence."""
 
-    def __init__(self, config, source, pool, store):
+    def __init__(self, config, source, pool, store, sound_groups):
         self.source, self.store = source, store
         self.producer = config.binding.adapter
         if source is not None:
@@ -75,10 +76,16 @@ class CameraWorker:
             self.tracker = Tracker(store.camera)
             self.recorder = TrackRecorder(store)
         self.ha = HAInbox(config.camera.ha_inputs)
-        self.microphone = Microphone(config.camera.audio)
+        self.microphone = Microphone(config.camera.audio, sound_groups)
         self.counts = Counter()
         self.status = "waiting" if source is not None else "sensor_only"
         self.last_sample = self.last_scan = None
+
+    @property
+    def video_start_ms(self):
+        if isinstance(self.source, Supervisor):
+            return self.source.buffers[self.store.camera, "sub"].start_ms
+        return None
 
     @property
     def epoch(self):
@@ -184,6 +191,7 @@ class Shadow:
         )
         self.stopping = asyncio.Event()
         self.cameras = {}
+        self.sound_groups = SoundGroups()
         self.sources = {}
         self.tasks = []
         self.failure = None
@@ -244,6 +252,7 @@ class Shadow:
         loop = asyncio.get_running_loop()
         sweep = loop.time() + SWEEP_S
         while not self.stopping.is_set():
+            self.sound_groups.expire(millis())
             state = await asyncio.to_thread(SettingsStore(leader).status)
             if state.active != self.revision:
                 raise RevisionConflict("shadow revision changed")
@@ -260,6 +269,7 @@ class Shadow:
         await self.stopping.wait()
         for camera in self.cameras.values():
             camera.microphone.stop()
+        self.sound_groups.recent.clear()
 
     async def _publish(self, feed, client):
         publish = mqtt_publisher(client)
@@ -353,7 +363,9 @@ class Shadow:
                     self.sources[config.binding.ref] = source
                 else:
                     source = Supervisor([s for s in streams if s.camera == key])
-                self.cameras[key] = CameraWorker(config, source, self.pool, writer)
+                self.cameras[key] = CameraWorker(
+                    config, source, self.pool, writer, self.sound_groups
+                )
 
             for camera in self.cameras.values():
                 if isinstance(camera.source, Supervisor):
@@ -366,11 +378,7 @@ class Shadow:
             ]
             for camera in self.cameras.values():
                 if camera.microphone.audio.enabled:
-                    origin = (
-                        camera.source.buffers[camera.store.camera, "sub"].start_ms
-                        if isinstance(camera.source, Supervisor)
-                        else millis()
-                    )
+                    origin = camera.video_start_ms or millis()
                     operations.append(
                         camera.microphone.run(models, fixtures, camera, origin)
                     )

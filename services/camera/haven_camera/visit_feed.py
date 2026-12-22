@@ -12,6 +12,8 @@ from psycopg.rows import dict_row
 from pydantic import AwareDatetime, Field
 
 from .settings import Id, Model, Version
+from .settings_store import SettingsStore
+from .sound_context import sound_context
 
 TOPIC = "haven/camera/visit"
 Change = Literal[
@@ -156,7 +158,7 @@ class VisitFeed:
                 """SELECT o.id, o.schema_version, o.member_id, o.camera, o.epoch,
                           o.source, o.source_event_id, o.observed_at, o.received_at,
                           o.kind, o.label, o.ha_state, o.score, o.producer, o.validity, o.box,
-                          o.overlap, o.sequence, o.segment, o.timing,
+                          o.overlap, o.sequence, o.segment, o.timing, o.sound_group_id,
                           f.id AS decision_id, f.model_revision, f.gallery_revision,
                           f.main_timing, f.crop, f.result AS decision
                    FROM camera_observations o JOIN camera_visit_members m ON m.id=o.member_id
@@ -164,6 +166,11 @@ class VisitFeed:
                    WHERE m.visit_id=%s ORDER BY o.observed_at,o.sequence,o.id""",
                 (visit_id,),
             ).fetchall()
+            visit["sound_context"] = []
+            if any(o["kind"] == "sound" for o in visit["observations"]):
+                settings = SettingsStore(self.db).read(visit["config_revision"])
+                camera = next(c for c in settings.cameras if c.id == visit["camera"])
+                visit["sound_context"] = sound_context(visit["observations"], camera)
             # A decision owns only its exact retained crop. Keep bytes, storage
             # keys, owner lists and file digests outside the visit projection.
             visit["face_evidence"] = cur.execute(

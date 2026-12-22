@@ -49,6 +49,21 @@ def _intersects(a: Point, b: Point, c: Point, d: Point) -> bool:
 class Region(Model):
     polygon: list[Point] = Field(min_length=3, max_length=32)
 
+    def contains(self, x: float, y: float) -> bool:
+        """Ray crossing in normalized coordinates. Exclude the boundary."""
+        inside = False
+        for i, (u, v) in enumerate(self.polygon):
+            a, b = self.polygon[i - 1]
+            if (
+                min(a, u) <= x <= max(a, u)
+                and min(b, v) <= y <= max(b, v)
+                and isclose((x - a) * (v - b), (y - b) * (u - a), abs_tol=1e-10)
+            ):
+                return False
+            if (b > y) != (v > y) and x < a + (y - b) * (u - a) / (v - b):
+                inside = not inside
+        return inside
+
     @field_validator("polygon")
     @classmethod
     def simple_polygon(cls, points):
@@ -164,6 +179,10 @@ class Inventory(Model):
 class Audio(Model):
     enabled: bool = False
     microphone: Id | None = None
+    area: Id | None = Field(
+        None, description="Shared listening area across microphones"
+    )
+    zone: Id | None = Field(None, description="Local video zone for nearby sightings")
     classes: list[SoundClass] = Field(default_factory=list, max_length=len(SOUNDS))
     min_score: float = Field(0.5, gt=0, le=1)
     rise_db: int = Field(6, ge=3, le=60, description="Minimum rise over ambient RMS")
@@ -380,6 +399,10 @@ def _camera(
         raise SettingsError(f"{path}.audio.classes missing, duplicate or unavailable")
     if len({z.id for z in camera.zones}) != len(camera.zones):
         raise SettingsError(f"{path}.zones duplicate id")
+    if camera.audio.zone and (
+        not binding.video or camera.audio.zone not in {z.id for z in camera.zones}
+    ):
+        raise SettingsError(f"{path}.audio.zone requires a local video zone")
     if len({m.mode for m in camera.modes}) != len(camera.modes):
         raise SettingsError(f"{path}.modes duplicate mode")
     return EffectiveCamera(

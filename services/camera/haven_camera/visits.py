@@ -13,6 +13,7 @@ from .domain import Signal
 from .scenario import HA_CLASSES, SOUNDS
 from .settings import Id, Model, Unit
 from .settings_store import RevisionConflict, SettingsStore
+from .sound_context import SoundStamp
 from .visit_feed import Change, transaction, utcnow
 
 MAX_OBSERVATIONS = 512
@@ -300,12 +301,17 @@ class VisitStore:
         source: str,
         producer: str,
         received_at: datetime | None = None,
+        sound_stamp: SoundStamp | None = None,
     ) -> UUID:
         """One HA binding or opted-in sound classifier. No free-form payloads."""
         if type(epoch) is not int or not 1 <= epoch < 2**63:
             raise ValueError("invalid epoch")
         identifier(source)
         revision_label(producer)
+        if sound_stamp is not None and (
+            type(sound_stamp) is not SoundStamp or signal.kind != "sound"
+        ):
+            raise ValueError("invalid sound timing")
         if signal.kind == "sound":
             if (
                 signal.label not in SOUNDS
@@ -364,8 +370,8 @@ class VisitStore:
             cur.execute(
                 """INSERT INTO camera_observations
                    (id,member_id,camera,epoch,source,source_event_id,observed_at,received_at,
-                    kind,label,ha_state,score,producer,validity)
-                   VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
+                    kind,label,ha_state,score,producer,validity,timing,sound_group_id)
+                   VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
                 (
                     self.next_id(),
                     member,
@@ -381,6 +387,8 @@ class VisitStore:
                     signal.score,
                     Jsonb({"revision": producer}),
                     "late" if change == "amended" else "current",
+                    Jsonb(sound_stamp.timing()) if sound_stamp else None,
+                    sound_stamp.group_id if sound_stamp else None,
                 ),
             )
             return self._emit(cur, visit, change)

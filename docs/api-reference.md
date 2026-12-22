@@ -629,7 +629,7 @@ serve the three history reads without starting workers.
 |---|---|
 | `/v1/health` | Supervisor only. Status, revision, observed and expiry times, active backend and reason, pool counters, storage and broker state, per-camera producer, timestamps, counts and comparison totals. |
 | `/v1/visits?camera={id}` | Visit IDs, revisions, state, source time range and end reason for one camera, newest creation first. Merged empty entries are omitted. |
-| `/v1/visits/{visit_id}` | Current revision and settings revision, previous segment, members, ordered observations, decisions with timing and crop, available face evidence IDs, latest 100 moves and nullable current notice. Unknown IDs return 404. |
+| `/v1/visits/{visit_id}` | Current revision and settings revision, previous segment, members, ordered observations, sound context, decisions with timing and crop, available face evidence IDs, latest 100 moves and nullable current notice. Unknown IDs return 404. |
 | `/v1/changes` | [Revision notices](services/camera/design.md#transport-and-recovery) in commit order across cameras, including history-only changes. |
 
 Both lists return `{schema_version, items, next}`. Supply `limit` (1–100,
@@ -711,6 +711,25 @@ and the score is a normalized rise over ambient. The observation time
 estimates the window midpoint. The receiver supplies `received_at`.
 There is no sound payload in revision notices, media, dashboard or
 paired responses. Existing playback grants confer no analysis rights.
+
+From camera 0.14.0, local sound observations include an opaque
+`sound_group_id` UUID and `timing`. Both can be null on older rows.
+Equal group IDs mark a possible repeated observation across opted-in
+microphones. Count the group once and keep each source row. Never use
+this key to grant access or infer a shared visit. Timing includes
+`observed_ms` on the host monotonic clock, `placement_ms` (487.5),
+`upstream_delay_ms` (null for unknown) and `shared_playback` (whether
+the entire window shares the video fixture's playback clock and epoch).
+
+Visit detail includes a `sound_context` array with one entry per sound.
+Each entry names the observation by `sound_id`. Only `status: nearby`
+includes a non-null local `sighting_id` and signed `offset_ms` (video
+sample minus window midpoint). Other statuses are `sound_only` for no
+eligible sighting, `uncertain` for inadequate timing, `gap` for lost
+coverage and `ambiguous` for multiple plausible tracks. The
+[timing rules](../services/camera/README.md#sound-and-video-timing)
+describe coincidence only. These references and group IDs are private
+sound metadata. No other camera's observations appear in the response.
 
 ### Cameras (zone mapping)
 
