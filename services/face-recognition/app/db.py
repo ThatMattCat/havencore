@@ -132,6 +132,64 @@ CREATE INDEX IF NOT EXISTS idx_face_detections_captured ON face_detections(captu
 CREATE INDEX IF NOT EXISTS idx_face_detections_unknown
   ON face_detections(review_state) WHERE person_id IS NULL;
 
+-- Review revisions also cover older writers, rescans and FK actions.
+ALTER TABLE face_detections ADD COLUMN IF NOT EXISTS revision BIGINT NOT NULL DEFAULT 0;
+ALTER TABLE face_detections ADD COLUMN IF NOT EXISTS matched_images UUID[];
+CREATE INDEX IF NOT EXISTS idx_face_matches ON face_detections USING gin(matched_images);
+CREATE OR REPLACE FUNCTION bump_face_revision() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    NEW.revision := OLD.revision + 1;
+    RETURN NEW;
+END $$;
+CREATE OR REPLACE TRIGGER face_revision BEFORE UPDATE ON face_detections
+    FOR EACH ROW EXECUTE FUNCTION bump_face_revision();
+
+-- Only the current revision may be undone or replayed. No copied names,
+-- photos, paths or vectors. Erase history with either profile or the event.
+CREATE TABLE IF NOT EXISTS face_reviews (
+    request_id UUID PRIMARY KEY,
+    detection_id UUID NOT NULL REFERENCES face_detections ON DELETE CASCADE,
+    revision BIGINT NOT NULL,
+    action TEXT NOT NULL,
+    phone_id UUID,
+    request_hash BYTEA NOT NULL,
+    previous_state TEXT NOT NULL,
+    previous_person UUID REFERENCES people ON DELETE CASCADE,
+    review_state TEXT NOT NULL,
+    person_id UUID REFERENCES people ON DELETE CASCADE,
+    reference_id UUID,
+    removed INTEGER NOT NULL,
+    undo_request_id UUID,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    UNIQUE (detection_id, revision)
+);
+CREATE TABLE IF NOT EXISTS face_rechecks (
+    detection_id UUID PRIMARY KEY REFERENCES face_detections ON DELETE CASCADE,
+    revision BIGINT NOT NULL,
+    queued_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+-- A staged addition leaves this record behind on rollback or crash.
+-- Retractions enqueue the same cleanup in the transaction removing the row.
+CREATE TABLE IF NOT EXISTS face_cleanup (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    path TEXT NOT NULL,
+    point_id UUID UNIQUE,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE INDEX IF NOT EXISTS idx_face_images_path ON face_images(path);
+CREATE INDEX IF NOT EXISTS idx_face_snapshot_path ON face_detections(snapshot_path);
+
+CREATE OR REPLACE FUNCTION queue_face_cleanup() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    INSERT INTO face_cleanup(path, point_id) VALUES (OLD.path, OLD.qdrant_point_id)
+        ON CONFLICT (point_id) DO NOTHING;
+    RETURN OLD;
+END $$;
+CREATE OR REPLACE TRIGGER cleanup_face_image AFTER DELETE ON face_images
+    FOR EACH ROW EXECUTE FUNCTION queue_face_cleanup();
+
 -- One resumable face-service scan. Keep only keys, row versions and
 -- preview checks here. Never copy photos or embeddings into a job.
 CREATE TABLE IF NOT EXISTS face_rescan (
@@ -191,7 +249,7 @@ _DETECTION_SELECT = """
            d.confidence, d.quality_score, d.snapshot_path,
            d.review_state, d.embedding_contributed,
            d.age, d.sex, d.outcome, d.quality_reason, d.review_eligible, d.subject,
-           d.xmin::text AS detection_version
+           d.revision, d.matched_images, d.xmin::text AS detection_version
     FROM face_detections d
     LEFT JOIN people p ON d.person_id = p.id
 """
@@ -238,8 +296,7 @@ class Database:
         # One-shot data migration: rewrite absolute face_images.path entries
         # to be relative-under-SNAPSHOT_DIR so postgres rows are container-
         # mount-agnostic. Idempotent — only matches paths with the prefix;
-        # new writers (people._persist_enrollment, pipeline._save_auto_
-        # improvement_image) write relative directly so re-running on a
+        # new writers use relative paths directly so re-running on a
         # fresh DB is a no-op.
         await self._normalize_face_image_paths()
 
@@ -501,9 +558,15 @@ class Database:
         async with self.pool.acquire() as conn:
             row = await conn.fetchrow(
                 """
-                DELETE FROM face_images
-                WHERE id = $1 AND person_id = $2 AND is_primary = false
-                RETURNING id, path, qdrant_point_id
+                WITH removed AS (
+                    DELETE FROM face_images
+                    WHERE id = $1 AND person_id = $2 AND is_primary = false
+                    RETURNING id, path, qdrant_point_id, detection_id
+                ), changed AS (
+                    UPDATE face_detections SET embedding_contributed=false
+                    FROM removed WHERE face_detections.id=removed.detection_id
+                )
+                SELECT id, path, qdrant_point_id FROM removed
                 """,
                 face_image_id, person_id,
             )
@@ -574,6 +637,17 @@ class Database:
 
     # --- detections ----------------------------------------------------
 
+    async def references_current(self, person_id, images, *, conn=None):
+        # Pre-provenance hits have no image IDs. A stale or staged reference
+        # from a new writer must never be used even if Qdrant is behind.
+        if not images:
+            return True
+        rows = await (conn or self.pool).fetch(
+            "SELECT id FROM face_images WHERE id=ANY($1::uuid[]) AND person_id=$2 FOR KEY SHARE",
+            images, person_id,
+        )
+        return len(rows) == len(images)
+
     async def insert_face_detection(
         self,
         event_id: UUID,
@@ -590,6 +664,7 @@ class Database:
         quality_reason: str,
         source_event_id: Optional[str],
         subject: Optional[str] = None,
+        matched_images=(),
     ) -> dict[str, Any]:
         assert self.pool is not None
         async with self.pool.acquire() as conn:
@@ -598,16 +673,16 @@ class Database:
                 INSERT INTO face_detections
                     (event_id, camera, captured_at, person_id, confidence,
                      quality_score, snapshot_path, age, sex,
-                     outcome, quality_reason, source_event_id, subject)
-                VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
+                     outcome, quality_reason, source_event_id, subject, matched_images)
+                VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
                 RETURNING id, event_id, camera, captured_at, person_id,
                           confidence, quality_score, snapshot_path,
                           review_state, embedding_contributed, age, sex,
-                          outcome, quality_reason, source_event_id, review_eligible
+                          outcome, quality_reason, source_event_id, review_eligible, revision
                 """,
                 event_id, camera, captured_at, person_id, confidence,
                 quality_score, snapshot_path, age, sex,
-                outcome, quality_reason, source_event_id, subject,
+                outcome, quality_reason, source_event_id, subject, matched_images or None,
             )
         return dict(row)
 
@@ -679,10 +754,21 @@ class Database:
         rows = await self.pool.fetch(_DETECTION_SELECT + " WHERE d.id = $1", detection_id)
         return (await snapshots.with_availability(rows))[0] if rows else None
 
-    async def review_person(self, conn, person_id: Optional[UUID], name: Optional[str]):
+    async def lock_detection(self, conn, detection_id):
+        return await conn.fetchrow(
+            _DETECTION_SELECT + " WHERE d.id=$1 FOR UPDATE OF d", detection_id,
+        )
+
+    async def review_person(self, conn, person_id: Optional[UUID], name: Optional[str], *, create_only=False):
         """Resolve the target inside the review transaction, including new names."""
         if person_id is not None:
-            return await conn.fetchrow("SELECT id, name FROM people WHERE id=$1", person_id)
+            return await conn.fetchrow("SELECT id, name FROM people WHERE id=$1 FOR KEY SHARE", person_id)
+        if create_only:
+            return await conn.fetchrow("""
+                INSERT INTO people (name) SELECT $1 WHERE NOT EXISTS (
+                    SELECT FROM people WHERE lower(name)=lower($1))
+                ON CONFLICT DO NOTHING RETURNING id, name
+            """, name)
         await conn.execute("INSERT INTO people (name) VALUES ($1) ON CONFLICT (name) DO NOTHING", name)
         return await conn.fetchrow("SELECT id, name FROM people WHERE name=$1", name)
 
@@ -696,6 +782,7 @@ class Database:
         conn: Optional[asyncpg.Connection] = None,
         expected_version: Optional[str] = None,
         subject: Optional[str] = None,
+        matched_images=(),
     ) -> Optional[dict[str, Any]]:
         """Claim the still-open row before adding any gallery reference."""
         assert self.pool is not None
@@ -703,14 +790,14 @@ class Database:
             """
             UPDATE face_detections
             SET person_id = $2, review_state = 'confirmed', embedding_contributed = $3,
-                subject = COALESCE(subject, $7::jsonb)
+                subject = COALESCE(subject, $7::jsonb), matched_images = $8
             WHERE id = $1 AND review_eligible AND snapshot_path = $4
               AND ($6::text IS NULL OR xmin::text = $6)
               AND ($5::int <= 0 OR captured_at >= statement_timestamp() - make_interval(days => $5))
-            RETURNING id
+            RETURNING id, revision
             """,
             detection_id, person_id, embedding_contributed, snapshot_path,
-            config.RETENTION_UNKNOWN_DAYS, expected_version, subject,
+            config.RETENTION_UNKNOWN_DAYS, expected_version, subject, matched_images or None,
         )
         return dict(row) if row else None
 
@@ -760,7 +847,7 @@ class Database:
         async with self.pool.acquire() as conn:
             rows = await conn.fetch(
                 """
-                SELECT id, snapshot_path, person_id, captured_at
+                SELECT id, revision, snapshot_path, person_id, captured_at
                 FROM face_detections
                 WHERE
                   ($1::int > 0
@@ -783,18 +870,17 @@ class Database:
         """Return [{id, snapshot_path}, ...] for unknown (`person_id IS NULL`)
         detections. `only_rejected=True` narrows to `review_state='rejected'`.
 
-        Used by the bulk-delete endpoint; mirrors the retention sweeper's
-        list-then-unlink-then-delete pattern.
+        Bulk deletion and retention recheck the revision before deleting.
         """
         assert self.pool is not None
         if only_rejected:
             sql = (
-                "SELECT id, snapshot_path FROM face_detections "
+                "SELECT id, revision, snapshot_path FROM face_detections "
                 "WHERE person_id IS NULL AND review_state = 'rejected'"
             )
         else:
             sql = (
-                "SELECT id, snapshot_path FROM face_detections "
+                "SELECT id, revision, snapshot_path FROM face_detections "
                 "WHERE person_id IS NULL"
             )
         async with self.pool.acquire() as conn:
@@ -814,16 +900,18 @@ class Database:
         except (ValueError, IndexError):
             return 0
 
-    async def reject_detection(self, detection_id: UUID, *, snapshot_path: str) -> bool:
+    async def reject_detection(self, detection_id: UUID, *, snapshot_path: str,
+                               expected_version=None, conn=None) -> bool:
         assert self.pool is not None
-        return await self.pool.fetchval(
+        return await (conn or self.pool).fetchval(
             """
             UPDATE face_detections SET review_state = 'rejected'
             WHERE id = $1 AND review_eligible AND snapshot_path = $2
+              AND ($4::text IS NULL OR xmin::text=$4)
               AND ($3::int <= 0 OR captured_at >= statement_timestamp() - make_interval(days => $3))
             RETURNING true
             """,
-            detection_id, snapshot_path, config.RETENTION_UNKNOWN_DAYS,
+            detection_id, snapshot_path, config.RETENTION_UNKNOWN_DAYS, expected_version,
         ) is True
 
     # --- cameras ------------------------------------------------------
@@ -865,72 +953,18 @@ class Database:
 
     # --- continuous improvement ---------------------------------------
 
-    async def count_face_images_for_person(self, person_id: UUID) -> int:
-        assert self.pool is not None
-        async with self.pool.acquire() as conn:
-            return int(
-                await conn.fetchval(
-                    "SELECT COUNT(*) FROM face_images WHERE person_id = $1",
-                    person_id,
-                )
-            )
-
-    async def evict_oldest_non_primary_face_image(
-        self, person_id: UUID
-    ) -> Optional[dict[str, Any]]:
-        """Delete the oldest non-primary face_images row for `person_id`.
-
-        Returns the deleted row's `path` and `qdrant_point_id` so the caller
-        can clean up the file and Qdrant point. Returns None when every
-        face_image for this person is marked primary (caller should skip
-        improvement in that case).
-        """
-        assert self.pool is not None
-        async with self.pool.acquire() as conn:
-            row = await conn.fetchrow(
-                """
-                DELETE FROM face_images
-                WHERE id = (
-                    SELECT id FROM face_images
-                    WHERE person_id = $1 AND is_primary = false
-                    ORDER BY created_at ASC
-                    LIMIT 1
-                )
-                RETURNING id, path, qdrant_point_id
-                """,
-                person_id,
-            )
-        return dict(row) if row else None
-
-    async def insert_face_image_for_detection(
-        self,
-        face_image_id: UUID,
-        person_id: UUID,
-        path: str,
-        qdrant_point_id: UUID,
-        source: str,
-        quality_score: float,
-        detection_id: UUID,
-        subject: str,
-    ) -> dict[str, Any]:
-        """Insert auto-improvement face_images row + flag the detection.
-
-        Both writes happen in one transaction so a detection is never
-        marked `embedding_contributed=true` without a corresponding
-        face_images row landing.
-        """
-        assert self.pool is not None
-        async with self.pool.acquire() as conn:
-            async with conn.transaction():
-                row = await self.insert_face_image(
-                    face_image_id, person_id, path, qdrant_point_id, source, quality_score,
-                    is_primary=False, subject=subject, detection_id=detection_id, conn=conn,
-                )
-                await conn.execute(
-                    "UPDATE face_detections SET embedding_contributed = true WHERE id = $1",
-                    detection_id,
-                )
-        return dict(row)
+    async def evict_oldest_non_primary_face_image(self, conn, person_id: UUID) -> bool:
+        """Only evict automatic additions. Roll back eviction if replacement fails."""
+        row = await conn.fetchrow("""
+            DELETE FROM face_images WHERE id = (
+                SELECT id FROM face_images WHERE person_id=$1 AND NOT is_primary
+                  AND source='detection_auto' ORDER BY created_at, id LIMIT 1 FOR UPDATE
+            ) RETURNING detection_id
+        """, person_id)
+        if row and row["detection_id"]:
+            await conn.execute("UPDATE face_detections SET embedding_contributed=false WHERE id=$1",
+                               row["detection_id"])
+        return row is not None
 
 
 db = Database()

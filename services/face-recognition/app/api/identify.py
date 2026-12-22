@@ -44,7 +44,7 @@ async def identify(file: UploadFile = File(...)) -> dict:
     match = await asyncio.to_thread(matching.match_views, best.views)
     if match.score is not None:
         result["confidence"] = match.score
-    if match.person is not None:
+    if match.person is not None and await db.references_current(match.person, match.images):
         name = await db.get_person_name(match.person)
         if name is not None:
             result.update(found=True, name=name, person_id=str(match.person))

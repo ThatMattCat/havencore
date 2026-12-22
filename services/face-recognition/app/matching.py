@@ -16,6 +16,7 @@ class Match:
     score: float | None = None
     # None with no person means a clean miss (including an empty gallery).
     reason: str | None = None
+    images: tuple[UUID, ...] = ()
 
 
 def valid_embedding(face) -> bool:
@@ -38,6 +39,7 @@ def _rank(face) -> Match:
     while True:
         hits = vector_store.query(face.normed_embedding, limit)
         scores = {}
+        images = {}
         for hit in hits:
             try:
                 score = float(hit.score)
@@ -49,7 +51,13 @@ def _rank(face) -> Match:
                 person = UUID(str(hit.payload.get("person_id")))
             except (AttributeError, ValueError):
                 return Match(reason="invalid_person_id_in_payload")
-            scores[person] = max(score, scores.get(person, -1.))
+            if person not in scores or score > scores[person]:
+                scores[person] = score
+                raw = hit.payload.get("face_image_id")
+                try:
+                    images[person] = (UUID(str(raw)),) if raw is not None else ()
+                except ValueError:
+                    return Match(reason="invalid_reference")
         if len(scores) >= 2 or len(hits) < limit:
             break
         if limit >= 1024:
@@ -64,7 +72,7 @@ def _rank(face) -> Match:
         return Match(score=score)
     if len(ranked) > 1 and score - ranked[1][1] < config.MATCH_MARGIN:
         return Match(score=score, reason="ambiguous_identity")
-    return Match(winner, score)
+    return Match(winner, score, images=images[winner])
 
 
 def match_views(faces) -> Match:
@@ -80,4 +88,5 @@ def match_views(faces) -> Match:
     if not matches or matches[0].person is None:
         return Match(score=max((m.score for m in matches if m.score is not None), default=None))
     # The weakest agreeing view also has to pass any improvement threshold.
-    return Match(matches[0].person, min(m.score for m in matches))
+    images = tuple(dict.fromkeys(image for match in matches for image in match.images))
+    return Match(matches[0].person, min(m.score for m in matches), images=images)

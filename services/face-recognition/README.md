@@ -86,7 +86,8 @@ for downstream policy use; the service itself does not gate on it).
 | `GET` | `/api/detections` | List activity with `camera`, `since_seconds_ago`, `person_id`, `review_state`, `unknowns_only`, `visitors_only` and `limit`. See [eligibility and expiry](../../docs/services/face-recognition/README.md#detection-outcomes-and-review-eligibility). |
 | `POST` | `/api/detections/availability` | Internal batch check for paired history. Maps available detection IDs to review eligibility. |
 | `GET` | `/api/detections/{id}/snapshot` | Stream the captured JPEG |
-| `POST` | `/api/detections/{id}/confirm` | Confirm an unknown detection — re-embeds from disk and attaches to a person (`person_id` or `name`) |
+| `GET`, `POST` | `/api/detections/{id}/review/v2` | [Preview and submit a versioned review](../../docs/services/face-recognition/README.md#versioned-detection-review). Label, correct, dismiss, add a reference or undo. |
+| `POST` | `/api/detections/{id}/confirm` | Legacy confirmation with `person_id` or `name` may add a reference. Check `embedding_contributed`. |
 | `POST` | `/api/detections/{id}/reject` | Mark an unknown detection rejected so it stops showing up in the queue |
 | `POST` | `/api/detections/bulk-delete` | Mass-delete unknowns by scope |
 

@@ -42,7 +42,9 @@ async def _legacy_schema(pool, has_estimates):
     fresh = await _schema(pool)
     # Exercise both versions of the legacy detection table.
     await pool.execute("""
-        ALTER TABLE face_detections DROP COLUMN review_eligible,
+        DROP TRIGGER face_revision ON face_detections;
+        ALTER TABLE face_detections DROP COLUMN revision, DROP COLUMN matched_images,
+            DROP COLUMN review_eligible,
             DROP COLUMN outcome, DROP COLUMN quality_reason,
             DROP COLUMN source_event_id, DROP COLUMN subject;
         ALTER TABLE face_images DROP COLUMN subject, DROP COLUMN detection_id

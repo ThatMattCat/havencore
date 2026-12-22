@@ -10,12 +10,14 @@ import asyncio
 import logging
 import uuid
 from datetime import datetime, timezone
-from typing import Optional
+from typing import Annotated, Optional
 
-from fastapi import APIRouter, Body, HTTPException, Path as PathParam, Query
+from fastapi import APIRouter, Body, Header, HTTPException, Path as PathParam, Query
 from fastapi.responses import Response
 
+import gallery
 import pipeline
+import review
 import snapshots
 from api.people import _persist_enrollment
 from db import db
@@ -116,6 +118,23 @@ async def _read_photo(detection):
     return photo
 
 
+Phone = Annotated[uuid.UUID | None, Header(alias="X-Haven-Review-Phone")]
+
+
+@router.get("/detections/{detection_id}/review/v2")
+async def preview_review(detection_id: uuid.UUID, response: Response, phone: Phone = None):
+    response.headers["Cache-Control"] = "private, no-store"
+    await review.check_phone(db.pool, phone)
+    return await review.preview(detection_id)
+
+
+@router.post("/detections/{detection_id}/review/v2")
+async def apply_review(detection_id: uuid.UUID, payload: review.Action, response: Response,
+                       phone: Phone = None):
+    response.headers["Cache-Control"] = "private, no-store"
+    return await review.apply(detection_id, payload, phone)
+
+
 @router.post(
     "/detections/{detection_id}/confirm",
     response_model=ConfirmDetectionResult,
@@ -123,6 +142,7 @@ async def _read_photo(detection):
 async def confirm_detection(
     payload: ConfirmDetectionRequest,
     detection_id: uuid.UUID = PathParam(...),
+    phone: Phone = None,
 ) -> ConfirmDetectionResult:
     """Confirm a reviewable face, contributing a reference if re-detection succeeds."""
     if (payload.person_id is None) == (payload.name is None):
@@ -146,8 +166,14 @@ async def confirm_detection(
     # Claim before enrollment. Roll back any new profile on a stale claim.
     if await _read_photo(detection) != photo:
         raise HTTPException(status_code=409, detail="snapshot changed")
-    async with db.pool.acquire() as conn, conn.transaction():
-        person = await db.review_person(conn, payload.person_id, payload.name)
+    async with gallery.write() as conn:
+        current = await db.lock_detection(conn, detection_id)
+        if not current or current["detection_version"] != detection["detection_version"]:
+            review.conflict()
+        await review.check_phone(conn, phone)
+        if await _read_photo(current) != photo:
+            review.conflict()
+        person = await db.review_person(conn, payload.person_id, payload.name, create_only=bool(phone))
         if person is None:
             raise HTTPException(status_code=404, detail="person not found")
         updated = await db.confirm_detection(
@@ -170,6 +196,9 @@ async def confirm_detection(
                 conn=conn,
             )
 
+        if await _read_photo(current) != photo:
+            review.conflict()
+
     return ConfirmDetectionResult(
         detection_id=detection_id,
         person_id=person["id"],
@@ -182,38 +211,9 @@ async def confirm_detection(
 
 @router.post("/detections/bulk-delete", response_model=BulkDeleteResult)
 async def bulk_delete_unknowns(payload: BulkDeleteUnknownsRequest) -> BulkDeleteResult:
-    """Mass-delete unknown detections (file + DB row) by scope.
-
-    Mirrors the retention sweeper's list → unlink → batch-delete pattern
-    (`app/retention.py`): file unlinks are best-effort and counted; the DB
-    DELETE is the source of truth. Caller surfaces the totals.
-    """
-    rows = await db.list_unknown_detection_paths(
-        only_rejected=(payload.scope == "rejected"),
-    )
-    if not rows:
-        return BulkDeleteResult(rows_deleted=0, files_unlinked=0, scope=payload.scope)
-
-    files_unlinked = 0
-    ids: list[uuid.UUID] = []
-    for row in rows:
-        ids.append(row["id"])
-        abs_path = snapshots.resolve(row["snapshot_path"])
-        try:
-            if abs_path.exists():
-                abs_path.unlink()
-                files_unlinked += 1
-        except Exception as e:
-            logger.warning(
-                "bulk-delete: failed to unlink %s for detection %s: %s",
-                abs_path, row["id"], e,
-            )
-
-    rows_deleted = await db.delete_detections_by_ids(ids)
-    logger.info(
-        "bulk-delete scope=%s: %d rows deleted, %d files unlinked",
-        payload.scope, rows_deleted, files_unlinked,
-    )
+    """Delete only unchanged rows and queue cleanup in the same transaction."""
+    rows = await db.list_unknown_detection_paths(only_rejected=payload.scope == "rejected")
+    rows_deleted, files_unlinked = await gallery.remove_detections(rows)
     return BulkDeleteResult(
         rows_deleted=rows_deleted,
         files_unlinked=files_unlinked,
@@ -222,15 +222,14 @@ async def bulk_delete_unknowns(payload: BulkDeleteUnknownsRequest) -> BulkDelete
 
 
 @router.post("/detections/{detection_id}/reject", response_model=DetectionOut)
-async def reject_detection(
-    detection_id: uuid.UUID = PathParam(...),
-) -> DetectionOut:
-    """Mark an unknown detection rejected so it stops appearing in the queue.
-
-    Doesn't touch person_id or the snapshot file — retention sweeps still
-    age it out per RETENTION_UNKNOWN_DAYS.
-    """
+async def reject_detection(detection_id: uuid.UUID = PathParam(...), phone: Phone = None) -> DetectionOut:
     detection = await _with_photo(detection_id, review=True)
-    if not await db.reject_detection(detection_id, snapshot_path=detection["snapshot_path"]):
-        raise HTTPException(status_code=409, detail="detection is no longer reviewable")
+    photo = await _read_photo(detection)
+    async with db.pool.acquire() as conn, conn.transaction():
+        await review.check_phone(conn, phone)
+        if not await db.reject_detection(
+            detection_id, snapshot_path=detection["snapshot_path"],
+            expected_version=detection["detection_version"], conn=conn,
+        ) or await _read_photo(detection) != photo:
+            review.conflict()
     return DetectionOut(**dict(detection, review_state="rejected", review_eligible=False))

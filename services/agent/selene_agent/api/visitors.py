@@ -12,7 +12,7 @@ import asyncpg
 from fastapi import HTTPException, Response
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from selene_agent.api import cameras, face, rooms
+from selene_agent.api import cameras, face, face_review, rooms
 from selene_agent.utils import config
 from selene_agent.utils.conversation_db import conversation_db
 from selene_agent.utils.device_registry import CAMERA_ENTITY, Device
@@ -270,7 +270,10 @@ async def review_unknown(device, event, review):
     body = review.model_dump(mode="json", exclude={"action"}, exclude_none=True)
     try:
         async with aiohttp.ClientSession(timeout=face.CONFIRM_TIMEOUT) as client:
-            async with client.post(url, json=body or None, allow_redirects=False) as response:
+            async with client.post(url, json=body or None, allow_redirects=False,
+                                   headers={"X-Haven-Review-Phone": str(device.pairing_id)}) as response:
+                if response.status == 403:
+                    fail(403)
                 if response.status in (404, 409, 410, 422):
                     fail(409)
                 if response.status != 200:
@@ -278,27 +281,4 @@ async def review_unknown(device, event, review):
                 receipt = await response.json()
     except (aiohttp.ClientError, TimeoutError, ValueError):
         fail()
-    # Check the recorded outcome, including low quality confirmations with no enrollment.
-    rows = await _rows(
-        """SELECT d.id, d.review_state, d.person_id, p.name AS person_name, d.embedding_contributed
-           FROM face_detections d LEFT JOIN people p ON p.id=d.person_id WHERE d.id=$1""", event,
-    )
-    if not rows or not isinstance(receipt, dict):
-        fail()
-    if not await conversation_db.pool.fetchval(
-        """SELECT people_access IN ('read','review') FROM paired_devices
-           WHERE pairing_id=$1 AND revoked_at IS NULL""", device.pairing_id,
-    ):
-        fail(403)
-    row = rows[0]
-    if review.action == "reject":
-        if receipt.get("id") != str(event) or row["review_state"] != "rejected" or row["person_id"]:
-            fail()
-    elif (receipt.get("detection_id") != str(event) or row["review_state"] != "confirmed"
-          or not row["person_id"] or receipt.get("person_id") != str(row["person_id"])
-          or receipt.get("person_name") != row["person_name"]
-          or (review.person_id and row["person_id"] != review.person_id)
-          or (review.name and row["person_name"] != review.name)
-          or receipt.get("embedding_contributed") is not row["embedding_contributed"]):
-        fail()
-    return row
+    return await face_review.verify_legacy(event, receipt, body or None, device=device)

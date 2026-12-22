@@ -26,7 +26,7 @@ import asyncio
 import uuid
 from datetime import datetime, timezone
 from types import SimpleNamespace
-from unittest.mock import MagicMock
+from unittest.mock import AsyncMock, MagicMock
 
 import cv2
 import numpy as np
@@ -124,19 +124,24 @@ def _confirm_fixture(monkeypatch, tmp_path, rel):
     detection_id = uuid.uuid4()
 
     async def _get_detection(_id):
-        return {"id": detection_id, "snapshot_path": rel, "camera": PANO_CAMERA,
+        return {"id": detection_id, "detection_version": "1", "snapshot_path": rel, "camera": PANO_CAMERA,
                 "review_eligible": True, "snapshot_available": True, "person_id": None,
                 "captured_at": datetime.now(timezone.utc)}
 
-    async def _review_person(conn, _id, name):
+    async def _review_person(conn, _id, name, **kwargs):
         return {"id": person_id, "name": "Ada"}
 
     async def _confirm(**kwargs):
         return {"id": detection_id}
 
     monkeypatch.setattr(detections.db, "get_detection", _get_detection)
+    async def _lock(conn, _id):
+        return await _get_detection(_id)
+
+    monkeypatch.setattr(detections.db, "lock_detection", _lock)
     pool = MagicMock()
-    pool.acquire.return_value.__aenter__.return_value = MagicMock()
+    pool.fetch = AsyncMock(return_value=[])
+    pool.acquire.return_value.__aenter__.return_value = MagicMock(fetchval=AsyncMock())
     monkeypatch.setattr(detections.db, "pool", pool)
     monkeypatch.setattr(detections.db, "review_person", _review_person)
     monkeypatch.setattr(detections.db, "confirm_detection", _confirm)

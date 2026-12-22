@@ -98,6 +98,64 @@ CREATE INDEX IF NOT EXISTS idx_face_detections_captured ON face_detections(captu
 CREATE INDEX IF NOT EXISTS idx_face_detections_unknown
     ON face_detections(review_state) WHERE person_id IS NULL;
 
+-- Review revisions also cover older writers, rescans and FK actions.
+ALTER TABLE face_detections ADD COLUMN IF NOT EXISTS revision BIGINT NOT NULL DEFAULT 0;
+ALTER TABLE face_detections ADD COLUMN IF NOT EXISTS matched_images UUID[];
+CREATE INDEX IF NOT EXISTS idx_face_matches ON face_detections USING gin(matched_images);
+CREATE OR REPLACE FUNCTION bump_face_revision() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    NEW.revision := OLD.revision + 1;
+    RETURN NEW;
+END $$;
+CREATE OR REPLACE TRIGGER face_revision BEFORE UPDATE ON face_detections
+    FOR EACH ROW EXECUTE FUNCTION bump_face_revision();
+
+-- Only the current revision may be undone or replayed. No copied names,
+-- photos, paths or vectors. Erase history with either profile or the event.
+CREATE TABLE IF NOT EXISTS face_reviews (
+    request_id UUID PRIMARY KEY,
+    detection_id UUID NOT NULL REFERENCES face_detections ON DELETE CASCADE,
+    revision BIGINT NOT NULL,
+    action TEXT NOT NULL,
+    phone_id UUID,
+    request_hash BYTEA NOT NULL,
+    previous_state TEXT NOT NULL,
+    previous_person UUID REFERENCES people ON DELETE CASCADE,
+    review_state TEXT NOT NULL,
+    person_id UUID REFERENCES people ON DELETE CASCADE,
+    reference_id UUID,
+    removed INTEGER NOT NULL,
+    undo_request_id UUID,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    UNIQUE (detection_id, revision)
+);
+CREATE TABLE IF NOT EXISTS face_rechecks (
+    detection_id UUID PRIMARY KEY REFERENCES face_detections ON DELETE CASCADE,
+    revision BIGINT NOT NULL,
+    queued_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+-- A staged addition leaves this record behind on rollback or crash.
+-- Retractions enqueue the same cleanup in the transaction removing the row.
+CREATE TABLE IF NOT EXISTS face_cleanup (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    path TEXT NOT NULL,
+    point_id UUID UNIQUE,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE INDEX IF NOT EXISTS idx_face_images_path ON face_images(path);
+CREATE INDEX IF NOT EXISTS idx_face_snapshot_path ON face_detections(snapshot_path);
+
+CREATE OR REPLACE FUNCTION queue_face_cleanup() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    INSERT INTO face_cleanup(path, point_id) VALUES (OLD.path, OLD.qdrant_point_id)
+        ON CONFLICT (point_id) DO NOTHING;
+    RETURN OLD;
+END $$;
+CREATE OR REPLACE TRIGGER cleanup_face_image AFTER DELETE ON face_images
+    FOR EACH ROW EXECUTE FUNCTION queue_face_cleanup();
+
 -- One resumable face-service scan. Keep only keys, row versions and
 -- preview checks here. Never copy photos or embeddings into a job.
 CREATE TABLE IF NOT EXISTS face_rescan (

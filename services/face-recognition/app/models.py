@@ -4,7 +4,7 @@ from datetime import datetime
 from typing import Literal, Optional
 from uuid import UUID
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 
 # Mirrors the access_level values the plan calls out. Schema doesn't enforce
@@ -95,6 +95,7 @@ class ConfirmDetectionRequest(BaseModel):
     used, a new `people` row is created (or the existing one with that name
     is reused) and the embedding is contributed to it.
     """
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
     person_id: Optional[UUID] = None
     name: Optional[str] = Field(None, min_length=1, max_length=200)
 

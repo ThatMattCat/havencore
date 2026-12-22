@@ -94,6 +94,8 @@ class Result:
     best: pipeline.BestFace | None = None
     evidence: Evidence | None = None
     confidence: float = 0.
+    images: tuple = ()
+    revision: int | None = None
 
 
 async def match(row) -> Result:
@@ -130,12 +132,16 @@ async def match(row) -> Result:
         return Result("skipped_missing_snapshot")
     if current != photo:
         return Result("conflicts")
-    return Result("matched", person, proposal, best, evidence, result.score)
+    return Result("matched", person, proposal, best, evidence, result.score, result.images)
 
 
 async def _claim(conn, row, result, dry_run):
     # A stale vector or profile deletion is a conflict, not a fatal FK error.
     if not await conn.fetchval("SELECT 1 FROM people WHERE id=$1 FOR KEY SHARE", result.person):
+        return False
+    if not await db.references_current(result.person, result.images, conn=conn):
+        return False
+    if await asyncio.to_thread(snapshots.read, row) != result.evidence.photo:
         return False
     if dry_run:
         # Store proposal metadata only, never claim the detection or train.
@@ -147,11 +153,14 @@ async def _claim(conn, row, result, dry_run):
               AND ($3::int <= 0 OR d.captured_at >= statement_timestamp() - make_interval(days => $3))
             RETURNING i.position
         """, row["position"], result.digest, config.RETENTION_UNKNOWN_DAYS)
-    return await db.confirm_detection(
+    claimed = await db.confirm_detection(
         detection_id=row["id"], person_id=result.person, embedding_contributed=False,
         snapshot_path=row["snapshot_path"], expected_version=row["detection_version"], conn=conn,
-        subject=result.evidence.subject.model_dump_json(),
+        subject=result.evidence.subject.model_dump_json(), matched_images=result.images,
     )
+    if claimed:
+        result.revision = claimed["revision"]
+    return claimed
 
 
 def _error(progress, row, reason):
@@ -191,7 +200,7 @@ async def checkpoint(job, row, result):
             if await pipeline.contribute_embedding_for_detection(
                 person_id=result.person, detection_id=row["id"], face=result.best.face,
                 evidence=result.evidence, limits=result.best.limits, quality=result.best.quality,
-                confidence=result.confidence,
+                confidence=result.confidence, expected_revision=result.revision,
             ):
                 totals["contributed"] += 1
         except Exception:
@@ -227,3 +236,37 @@ async def run(job):
         # The last committed checkpoint remains resumable even if SQL is down.
         logger.exception("Rescan %s interrupted", job["job_id"])
         job.update(status="error", phase="error", finished_at=time.time())
+
+
+async def recheck_dependents():
+    """Only automatic decisions invalidated by a withdrawn reference.
+    Never call live capture, train, send alerts or overwrite a human edit.
+    """
+    work = await db.pool.fetch("""
+        WITH batch AS (
+            UPDATE face_rechecks SET queued_at=now() WHERE detection_id IN (
+                SELECT detection_id FROM face_rechecks ORDER BY queued_at, detection_id LIMIT 50
+            ) RETURNING detection_id, revision
+        )
+        SELECT d.*, q.revision AS queued, NULL::bytea AS proposal_digest
+          FROM batch q JOIN face_detections d ON d.id=q.detection_id
+    """)
+    for row in work:
+        revision = row["queued"]
+        result = None
+        if revision == row["revision"]:
+            result = await match(row)
+            if result.reason not in ("matched", "no_match", "skipped_missing_snapshot"):
+                continue
+        async with db.pool.acquire() as conn, conn.transaction():
+            current = await db.lock_detection(conn, row["id"])
+            if current and revision == current["revision"] and result and result.person:
+                if not await db.references_current(result.person, result.images, conn=conn):
+                    continue
+                if await asyncio.to_thread(snapshots.read, current) == result.evidence.photo:
+                    await conn.execute("""
+                        UPDATE face_detections SET person_id=$2, review_state='confirmed',
+                            matched_images=$3 WHERE id=$1
+                    """, row["id"], result.person, result.images)
+            await conn.execute("DELETE FROM face_rechecks WHERE detection_id=$1 AND revision=$2",
+                               row["id"], revision)

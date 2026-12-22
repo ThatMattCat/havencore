@@ -1,45 +1,21 @@
-"""Periodic retention sweeper for detection snapshots.
-
-Runs as a single asyncio task started by the FastAPI lifespan. Each sweep:
-  1. Asks the DB for detections older than the per-bucket retention window
-     (unknowns vs identified — typically kept different lengths).
-  2. Unlinks each snapshot file (relative-under-SNAPSHOT_DIR, with a
-     defensive absolute-path branch for any pre-step-8 rows still around).
-  3. Deletes the rows in a single batch so the UI's review queue and
-     detection timeline don't surface "snapshot missing" rows.
-
-Auto-improvement face_images are intentionally NOT touched here — those
-are part of the gallery and only get evicted by the FIFO cap in the
-pipeline. Enrollment images are similarly persistent.
-
-Idempotent: a sweep with nothing to do is a single SQL fetch.
-"""
+"""Sweep expired detections by revision, then reclaim unshared snapshots."""
 
 import asyncio
 import logging
 from datetime import datetime, timezone
-from pathlib import Path
 from typing import Optional
 
 import config
+import gallery
 from db import db
 
 
 logger = logging.getLogger("face-recognition.retention")
 
 
-SNAPSHOT_DIR = Path(config.SNAPSHOT_DIR)
 # Cap per-sweep work so a long backlog doesn't monopolize the event loop.
 # Subsequent sweeps continue draining on the configured cadence.
 SWEEP_BATCH_LIMIT = 1000
-
-
-def _resolve(path: str) -> Path:
-    """Match the resolver in api/people.py — handle both relative + absolute."""
-    p = Path(path)
-    if p.is_absolute():
-        return p
-    return SNAPSHOT_DIR / p
 
 
 async def run_once() -> dict:
@@ -49,28 +25,7 @@ async def run_once() -> dict:
         known_max_age_days=config.RETENTION_KNOWN_DAYS,
         limit=SWEEP_BATCH_LIMIT,
     )
-    if not rows:
-        return {
-            "swept_at": datetime.now(timezone.utc).isoformat(),
-            "rows_examined": 0,
-            "files_unlinked": 0,
-            "rows_deleted": 0,
-        }
-
-    files_unlinked = 0
-    for row in rows:
-        try:
-            path = _resolve(row["snapshot_path"])
-            if path.exists():
-                path.unlink()
-                files_unlinked += 1
-        except Exception as e:
-            logger.warning(
-                "Failed to unlink snapshot for detection %s (%s): %s",
-                row["id"], row["snapshot_path"], e,
-            )
-
-    deleted = await db.delete_detections_by_ids([r["id"] for r in rows])
+    deleted, files_unlinked = await gallery.remove_detections(rows)
     logger.info(
         "Retention sweep: %d rows examined, %d files unlinked, %d rows deleted",
         len(rows), files_unlinked, deleted,

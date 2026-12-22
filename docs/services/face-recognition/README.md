@@ -146,7 +146,7 @@ the migrated columns and uses the private batch lookup below for
 4. Check for multiple subjects and apply `FACE_REC_QUALITY_FLOOR` and any [camera quality profile](#camera-quality-profiles). A later clear view can pass after earlier weak ones.
 5. [Match each distinct usable view](#matching-one-subject) separately. Pick the best quality frame for the snapshot.
 6. Persist one `face_detections` row and a full JPEG at `{SNAPSHOT_DIR}/{yyyy/mm/dd}/{event_id}.jpg`. A repeated ID gets a unique filename suffix to preserve the first photo.
-7. For an identification, check automatic learning permission, quality, `FACE_REC_IMPROVEMENT_QUALITY_FLOOR` and `FACE_REC_IMPROVEMENT_THRESHOLD` before adding a gallery image. At the `FACE_REC_MAX_EMBEDDINGS_PER_PERSON` cap the oldest non-primary image is evicted first.
+7. For an identification, check automatic learning permission, quality, `FACE_REC_IMPROVEMENT_QUALITY_FLOOR` and `FACE_REC_IMPROVEMENT_THRESHOLD` before adding a gallery image. At the `FACE_REC_MAX_EMBEDDINGS_PER_PERSON` cap only the oldest non-primary automatic addition may be evicted. Failed replacements preserve the previous gallery.
 8. Publish the result and return to `idle`. The manual HTTP trigger skips publication.
 
 If no usable subject remains, the middle frame provides context for
@@ -212,6 +212,82 @@ legacy upload. Other old gallery sources lack reliable framing, including
 Inspect skipped entries before relying on a rebuilt gallery after a
 model change.
 
+### Versioned detection review
+
+CAM-03c adds a server contract for the CAM-03d clients. Keep the private
+face service and the unauthenticated dashboard on trusted networks. Use
+`/api/face/detections/{id}/review/v2` on the dashboard and the separate
+[paired route](../../companion-pairing.md#private-images-and-review) on a
+personal phone. Both use `/api/detections/{id}/review/v2` internally.
+Never fall back from a label to legacy confirm. Legacy confirm can enroll
+the face immediately.
+
+1. GET a fresh preview. Check `id`, `revision`, `review_state`, `person_id`,
+   `person_name` and `embedding_contributed`. Display the selected
+   `crop_jpeg` (base64 JPEG, longest edge at most 512 pixels) and offer
+   only the listed `actions`. Keep the preview in memory. The opaque
+   `evidence_id` binds the detection, photo and re-detected region. The
+   service repeats selection and checks the bytes again on submission.
+2. POST one JSON object with a new UUID `request_id`, integer
+   `expected_revision` from the preview, `action` and the fields below.
+   A name creates a new profile and must be unused. Select existing people
+   by ID. Check the target before requesting a gallery change.
+3. Verify the response against the request. It includes `id`, `request_id`,
+   `action`, the next `revision`, `review_state`, `person_id`, `person_name`,
+   `embedding_contributed`, `reference_id`, `removed` (number of withdrawn
+   gallery rows) and `undo_request_id`. The agent checks the committed
+   action, caller, current detection and reference ownership independently.
+
+| Action | Additional fields | Effect |
+|---|---|---|
+| `label` | `evidence_id` and either `person_id` or `name` | Confirm an open review without training. |
+| `correct` | Same as label | Replace a named identity, retract its derived reference and leave the gallery untrained for the new label. |
+| `dismiss` | `evidence_id` | Remove a wrong name or dismiss an open review. Retract its derived reference and keep the event as rejected. |
+| `add_reference` | `evidence_id` and the current `person_id` | Add one verified reference to the named person when both quality checks allow it. |
+| `undo` | `undo_request_id` only | Reverse the most recent v2 action at this revision. Undoing a reference removes it. Restoring a label never retrains or deletes a created profile. |
+
+A non-null preview `undo` carries the original `request_id`, `action` and
+previous `review_state`, `person_id` and `person_name`. Undo remains possible
+without a crop while the reviewed row and both identities still exist.
+There is no redo. Deleting a profile erases linked review records. Deleting
+a detection erases its reviews while its gallery photos remain independent.
+
+After an interrupted POST, refresh first. To recover the result, submit
+the identical request with its original ID from the same phone or dashboard.
+The current receipt can be returned without inference. A changed request,
+superseded decision, ambiguous subject, primary reference or contribution
+without a reliable detection link can return 409. Resolve primary status
+or inspect legacy gallery entries directly before retrying. A missing or
+expired photo returns 410 when no undo is available. A storage outage can
+interrupt an operation. Check state before taking any further action.
+
+#### Repair after a correction or interruption
+
+Each detection update increments its revision, including older writers,
+automatic contributions, profile removal and rescan decisions. A row lock
+or conditional update protects the final write. Legacy direct rescans
+recheck the claimed revision before learning. Rebuild checks ownership
+after inference. Keep one face-service process, as required for the
+maintenance job registry and the gallery writer lock.
+
+New automatic matches record the winning image IDs when present in the
+vector payload. Withdrawing a derived reference clears affected automatic
+labels and their dependent automatic references in the same transaction.
+The service retries matching those decisions against remaining references
+without learning or publishing. A newer human edit wins. Old decisions
+without this provenance cannot be traced automatically. Original capture
+outcomes and similarity scores remain historical.
+
+PostgreSQL tracks cleanup before a reference write. Commit cancels that
+cleanup alongside the reference insert. Removing a gallery row queues
+cleanup in the deleting transaction. Snapshot purges check revisions and
+remove only unshared files after committing. The service retries pending
+cleanup and rechecks at startup and every 30 seconds. A withdrawn or
+uncommitted image ID cannot substantiate a match even if its vector
+remains in Qdrant. Check `face_cleanup` and `face_rechecks` counts if
+storage or inference remains unavailable. Rebuild can also remove older
+orphan points.
+
 ## MQTT contract
 
 | Topic | Direction | Payload |
@@ -271,9 +347,10 @@ All paths below are served on port 6006 directly. The agent at port 6002 mirrors
 | `GET` | `/api/detections` | Supports `camera`, `person_id`, `since_seconds_ago`, `review_state`, `unknowns_only`, `visitors_only`, `limit` (1–200, default 20) |
 | `POST` | `/api/detections/availability` | Internal lookup. Send 1–200 detection UUIDs as a JSON array. Returns a map from available IDs to review eligibility. Unavailable IDs are absent. |
 | `GET` | `/api/detections/{id}/snapshot` | Streams the snapshot JPEG |
+| `GET`, `POST` | `/api/detections/{id}/review/v2` | [Preview, label, correct, dismiss, add reference or undo](#versioned-detection-review). |
 | `POST` | `/api/detections/{id}/confirm` | Supply exactly one of `{person_id}` or `{name}` (get or create). A lost or ambiguous subject returns 409. Check `embedding_contributed` separately from label success. |
 | `POST` | `/api/detections/{id}/reject` | Marks `review_state='rejected'` so it leaves Needs review and remains in Activity |
-| `POST` | `/api/detections/bulk-delete` | Body `{scope: "rejected"\|"all_unknowns"}`. Mass-deletes unknown (`person_id IS NULL`) detection rows + their snapshot files. `rejected` narrows to `review_state='rejected'`; `all_unknowns` is the heavy hammer. Mirrors the retention sweeper's list → unlink → batch-delete pattern; file unlinks are best-effort. Returns `{rows_deleted, files_unlinked, scope}` |
+| `POST` | `/api/detections/bulk-delete` | Body `{scope: "rejected"\|"all_unknowns"}`. Mass-deletes unknown (`person_id IS NULL`) detection rows + their snapshot files. `rejected` narrows to `review_state='rejected'`; `all_unknowns` is the heavy hammer. Skips changed rows and queues unshared files for removal. Returns `{rows_deleted, files_unlinked, scope}` |
 
 ### Cameras
 

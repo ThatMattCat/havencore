@@ -1,8 +1,7 @@
 """Tests for on-disk face-image cleanup when a person (or an embedding) is removed.
 
-Pure-function tests in the same spirit as `test_tiling.py` — no GPU, no
-Postgres, no Qdrant, no live service. `db.delete_person` /
-`db.evict_oldest_non_primary_face_image` are faked, `vector_store` calls are
+Person deletion uses a fake database and eviction uses disposable PostgreSQL.
+Vector store calls are
 no-op'd, and SNAPSHOT_DIR is redirected at `tmp_path`, so the only thing
 under test is the path resolution + unlink accounting.
 
@@ -146,55 +145,48 @@ def test_delete_person_logs_and_skips_undeletable_path(monkeypatch, tmp_path, ca
 # ---- pipeline FIFO eviction ----------------------------------------------
 
 
-def test_evicted_auto_improvement_file_is_unlinked(monkeypatch, tmp_path):
-    """FIFO eviction unlinks the evicted row's file under SNAPSHOT_DIR."""
+@pytest.mark.asyncio
+@pytest.mark.parametrize("source,primary,fail,evicts", [
+    ("detection_auto", False, False, True), ("detection_auto", False, True, False),
+    ("detection_auto", True, False, False), ("detection_confirmed", False, False, False),
+    ("upload", False, False, False),
+])
+async def test_evicted_auto_improvement_file_is_unlinked(
+    pool, monkeypatch, tmp_path, source, primary, fail, evicts,
+):
+    await pipeline.db.migrate()
     _use_snapshot_dir(monkeypatch, tmp_path)
-    monkeypatch.setattr(config, "IMPROVEMENT_QUALITY_FLOOR", 0.0)
-    monkeypatch.setattr(config, "IMPROVEMENT_THRESHOLD", 0.0)
+    monkeypatch.setattr(pipeline, "AUTO_IMPROVE_DIR", tmp_path / "auto")
     monkeypatch.setattr(config, "MAX_EMBEDDINGS_PER_PERSON", 1)
-
-    person_id = uuid.uuid4()
-    rel_evicted = f"auto/{person_id}/{uuid.uuid4()}.jpg"
-    f_evicted = _write_face_image(tmp_path, rel_evicted)
-
-    async def _count(pid):
-        return 5
-
-    async def _evict(pid):
-        return {
-            "id": uuid.uuid4(),
-            "path": rel_evicted,
-            "qdrant_point_id": uuid.uuid4(),
-        }
-
-    monkeypatch.setattr(pipeline.db, "count_face_images_for_person", _count)
-    monkeypatch.setattr(pipeline.db, "evict_oldest_non_primary_face_image", _evict)
-    monkeypatch.setattr(pipeline.vector_store, "delete_point", lambda pid: None)
-    # Stop right after eviction: the new image never needs to hit disk.
-    monkeypatch.setattr(
-        pipeline, "_save_auto_improvement_image",
-        lambda frame, person_id, face_image_id: Path("auto/new.jpg"),
+    person_id = (await pipeline.db.create_person("Demo", "guest", None))["id"]
+    old = uuid.uuid4()
+    path = f"auto/{person_id}/{old}.jpg"
+    file = _write_face_image(tmp_path, path)
+    evidence = Evidence.capture(
+        np.zeros((8, 8, 3), np.uint8), SimpleNamespace(bbox=[1, 1, 7, 7]),
+        "camera.demo", "standard", 0,
     )
+    (tmp_path / "new.jpg").write_bytes(evidence.photo)
+    await pipeline.db.insert_face_image(old, person_id, path, old, source, .9, primary,
+                                        evidence.subject.model_dump_json())
+    event = await pool.fetchval("""
+        INSERT INTO face_detections(event_id,camera,snapshot_path,person_id,subject,outcome)
+        VALUES (gen_random_uuid(),'camera.demo','new.jpg',$1,$2,'identified') RETURNING id
+    """, person_id, evidence.subject.model_dump_json())
+    deleted = []
+    monkeypatch.setattr(pipeline.vector_store, "delete_point", deleted.append)
 
-    def _boom(**kwargs):
-        raise RuntimeError("qdrant down")
+    def upsert(**kwargs):
+        if fail:
+            raise RuntimeError("synthetic interruption")
 
-    monkeypatch.setattr(pipeline.vector_store, "upsert_point", _boom)
-
-    contributed = asyncio.run(
-        pipeline.contribute_embedding_for_detection(
-            person_id=person_id,
-            detection_id=uuid.uuid4(),
-            face=SimpleNamespace(normed_embedding=np.zeros(512, dtype=np.float32)),
-            evidence=Evidence.capture(
-                np.zeros((8, 8, 3), np.uint8), SimpleNamespace(bbox=[1, 1, 7, 7]),
-                "camera.demo", "standard", 0,
-            ),
-            limits=None,
-            quality=0.9,
-            confidence=0.9,
-        )
-    )
-
-    assert contributed is False
-    assert not f_evicted.exists(), "evicted auto-improvement JPEG survived eviction"
+    monkeypatch.setattr(pipeline.vector_store, "upsert_point", upsert)
+    assert await pipeline.contribute_embedding_for_detection(
+        person_id=person_id, detection_id=event, expected_revision=0,
+        face=SimpleNamespace(normed_embedding=np.zeros(512, dtype=np.float32)),
+        evidence=evidence, limits=None, quality=.9, confidence=.9,
+    ) is evicts
+    assert file.exists() != evicts
+    assert (str(old) in deleted) == evicts
+    assert await pool.fetchval("SELECT count(*) FROM face_images") == 1
+    assert not await pool.fetchval("SELECT count(*) FROM face_cleanup")

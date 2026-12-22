@@ -4,7 +4,7 @@ from uuid import UUID
 
 from selene_agent.api import (
     automation_decisions, automations, autonomy, companion_memory, display_alerts, display_streams, displays,
-    operations, room_audio, rooms, speakers, visitors,
+    face, face_review, operations, room_audio, rooms, speakers, visitors,
 )
 from selene_agent.utils import reminders
 
@@ -368,6 +368,16 @@ async def detection_snapshot(event: UUID, device: PeopleReader):
 @router.post("/detections/{event}/review")
 async def review_detection(event: UUID, device: PeopleReader, review: visitors.Review):
     return await visitors.review_unknown(device, event, review)
+
+
+@router.get("/detections/{event}/review/v2")
+async def preview_detection_review(event: UUID, device: PeopleReader):
+    return await face_review.forward(face.FACE_REC_API_BASE, event, device=device)
+
+
+@router.post("/detections/{event}/review/v2")
+async def apply_detection_review(event: UUID, device: PeopleReader, body: face_review.Action):
+    return await face_review.forward(face.FACE_REC_API_BASE, event, body, device=device)
 
 
 @router.get("/receivers")

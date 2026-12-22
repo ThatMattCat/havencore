@@ -961,9 +961,20 @@ household media, real notifications and deployment remain separate.
     CAM-03c can use the private subject record and gallery detection link.
     Calibrate separation and inspect skipped legacy references before
     rollout. No deployment, installation, hardware or real notifications.
-- [ ] **CAM-03c — Separate correction from adding a reference.**
+- [x] **CAM-03c — Separate correction from adding a reference.**
   Server. Version review actions, serialize dashboard, phone and job
   writes, verify receipts and handle undo, stale photos and partial failures.
+  - Server, 2026-12-22. [Versioned review](services/face-recognition/README.md#versioned-detection-review)
+    separates labels and corrections from explicit learning. Use the
+    [paired contract](../../havencore-companion-app/docs/wire-protocol.md#versioned-detection-review)
+    (companion docs `f1b2e37`) and separate dashboard route in CAM-03d.
+    Preview the crop, check the revision and receipt, and never fall back
+    to legacy confirm for labeling. Primary or untraceable contributions
+    can block correction. Only recorded dependencies can be rechecked.
+    All 203 isolated face tests, 46 targeted agent tests and 138 coverage
+    references passed. A synthetic cross-service run verified seven writes
+    and seven replays with disposable PostgreSQL and in-memory Qdrant.
+    No deployment, installation, hardware or real notifications.
 - [ ] **CAM-03d — Expose safe corrections on web and phone.**
   Both. Preview the exact subject. Separate labeling and authorized learning.
   Test legacy confirmation, wrong matches, concurrent edits and lost replies.

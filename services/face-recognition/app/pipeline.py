@@ -24,6 +24,8 @@ import cv2
 import numpy as np
 
 import config
+import gallery
+import snapshots
 import ha_snapshot
 import matching
 from evidence import Evidence, Subject, encode
@@ -89,23 +91,6 @@ def _save_snapshot(photo: bytes, captured_at: datetime, event_id: uuid.UUID) -> 
     return str(rel_path)
 
 
-def _save_auto_improvement_image(
-    photo: bytes, person_id: uuid.UUID, face_image_id: uuid.UUID
-) -> Path:
-    """Save the source frame as an auto-improvement face_image.
-
-    Returns the path RELATIVE to SNAPSHOT_DIR so it can be stored in
-    face_images.path and stays mount-agnostic. Stored as full frame
-    (matches enrollment convention) so the rebuild-embeddings admin
-    endpoint can re-run detection without depending on pre-cropped data.
-    """
-    person_dir = AUTO_IMPROVE_DIR / str(person_id)
-    person_dir.mkdir(parents=True, exist_ok=True)
-    abs_path = person_dir / f"{face_image_id}.jpg"
-    abs_path.write_bytes(photo)
-    return abs_path.relative_to(SNAPSHOT_DIR)
-
-
 async def contribute_embedding_for_detection(
     *,
     person_id: uuid.UUID,
@@ -115,12 +100,9 @@ async def contribute_embedding_for_detection(
     quality: float,
     confidence: float,
     limits: QualityLimits | None,
+    expected_revision: int,
 ) -> bool:
-    """Check automatic learning before any gallery changes, live or on rescan.
-
-    File → Qdrant → DB ordering, same as enrollment. FIFO cap eviction
-    happens BEFORE the new write so we don't briefly exceed the cap.
-    """
+    """Never improve from a detection edited since the match, even after undo."""
     if limits is not None and (not limits.automatic_learning or not limits.allows_learning(quality)):
         return False
     if quality < config.IMPROVEMENT_QUALITY_FLOOR:
@@ -128,79 +110,27 @@ async def contribute_embedding_for_detection(
     if confidence < config.IMPROVEMENT_THRESHOLD:
         return False
 
-    current = await db.count_face_images_for_person(person_id)
-    if current >= config.MAX_EMBEDDINGS_PER_PERSON:
-        evicted = await db.evict_oldest_non_primary_face_image(person_id)
-        if evicted is None:
-            logger.warning(
-                "person %s at embedding cap with no non-primary images to evict; "
-                "skipping continuous improvement",
-                person_id,
-            )
-            return False
-        # Best-effort cleanup; orphans get caught by step-8 reconcile pass.
-        # face_images.path is relative to SNAPSHOT_DIR (pre-normalization rows
-        # may still be absolute), so resolve before unlinking — otherwise the
-        # unlink hits the process CWD and silently keeps the evicted JPEG.
-        evicted_path = Path(evicted["path"])
-        if not evicted_path.is_absolute():
-            evicted_path = SNAPSHOT_DIR / evicted_path
-        try:
-            evicted_path.unlink(missing_ok=True)
-        except Exception as e:
-            logger.warning("Failed to unlink evicted file %s: %s", evicted_path, e)
-        try:
-            vector_store.delete_point(str(evicted["qdrant_point_id"]))
-        except Exception as e:
-            logger.warning(
-                "Failed to delete evicted Qdrant point %s: %s",
-                evicted["qdrant_point_id"], e,
-            )
-
-    face_image_id = uuid.uuid4()
-    qdrant_point_id = uuid.uuid4()
-
-    rel_path = _save_auto_improvement_image(evidence.photo, person_id, face_image_id)
-    abs_path = SNAPSHOT_DIR / rel_path
-
     try:
-        vector_store.upsert_point(
-            point_id=str(qdrant_point_id),
-            vector=face.normed_embedding.tolist(),
-            payload={
-                "person_id": str(person_id),
-                "face_image_id": str(face_image_id),
-                "source": "detection_auto",
-            },
-        )
-    except Exception as e:
-        abs_path.unlink(missing_ok=True)
-        logger.exception("Qdrant upsert failed during continuous improvement: %s", e)
+        async with gallery.write() as conn:
+            row = await db.lock_detection(conn, detection_id)
+            if (not row or row["revision"] != expected_revision or row["person_id"] != person_id
+                    or row["embedding_contributed"] or row["review_state"] == "rejected"
+                    or await asyncio.to_thread(snapshots.read, row) != evidence.photo):
+                return False
+            count = await conn.fetchval("SELECT count(*) FROM face_images WHERE person_id=$1", person_id)
+            if count >= config.MAX_EMBEDDINGS_PER_PERSON:
+                if not await db.evict_oldest_non_primary_face_image(conn, person_id):
+                    return False
+            await gallery.persist(
+                conn=conn, directory=AUTO_IMPROVE_DIR, person_id=person_id, evidence=evidence,
+                embedding=face.normed_embedding, quality_score=quality, source="detection_auto",
+                detection_id=detection_id, is_primary=False,
+            )
+            await conn.execute("UPDATE face_detections SET embedding_contributed=true WHERE id=$1",
+                               detection_id)
+    except Exception:
+        logger.warning("Automatic gallery contribution failed for %s", detection_id)
         return False
-
-    try:
-        await db.insert_face_image_for_detection(
-            face_image_id=face_image_id,
-            person_id=person_id,
-            path=str(rel_path),
-            qdrant_point_id=qdrant_point_id,
-            source="detection_auto",
-            quality_score=quality,
-            detection_id=detection_id,
-            subject=evidence.subject.model_dump_json(),
-        )
-    except Exception as e:
-        abs_path.unlink(missing_ok=True)
-        logger.exception(
-            "DB insert failed after Qdrant upsert during continuous improvement "
-            "(orphan point %s): %s", qdrant_point_id, e,
-        )
-        return False
-
-    logger.info(
-        "Contributed new embedding for person %s (quality=%.2f, confidence=%.2f)",
-        person_id, quality, confidence,
-    )
     return True
 
 
@@ -538,55 +468,59 @@ async def process_event(
         best_quality = best.quality
         evidence = Evidence.capture(frames[best.frame_idx], best.face, camera, fov_type, best.frame_idx)
         match = await asyncio.to_thread(matching.match_views, best.views)
-        confidence = match.score
-        person_id = match.person
-        person_name = await db.get_person_name(person_id) if person_id else None
-        if person_name is None:
-            person_id = None
+        async with gallery.lock:
+            confidence = match.score
+            person_id = match.person
+            if person_id and not await db.references_current(person_id, match.images):
+                person_id = None
+            person_name = await db.get_person_name(person_id) if person_id else None
+            if person_name is None:
+                person_id = None
 
-        snapshot_rel_path = _save_snapshot(evidence.photo, captured_at, event_id)
+            snapshot_rel_path = _save_snapshot(evidence.photo, captured_at, event_id)
 
-        # genderage submodel ships in buffalo_l and runs on every face by
-        # default — these come back as estimates, not ground truth, and exist
-        # only for dashboard display. Coerce age to int (insightface returns
-        # numpy.int64 on some installs) so asyncpg's SMALLINT bind doesn't
-        # complain.
-        best_age = getattr(best.face, "age", None)
-        best_sex = getattr(best.face, "sex", None)
-        if best_age is not None:
-            best_age = int(best_age)
+            # genderage submodel ships in buffalo_l and runs on every face by
+            # default — these come back as estimates, not ground truth, and exist
+            # only for dashboard display. Coerce age to int (insightface returns
+            # numpy.int64 on some installs) so asyncpg's SMALLINT bind doesn't
+            # complain.
+            best_age = getattr(best.face, "age", None)
+            best_sex = getattr(best.face, "sex", None)
+            if best_age is not None:
+                best_age = int(best_age)
 
-        outcome = "identified" if person_id is not None else "unknown"
-        # An ambiguous search is activity only. Use the existing no_face
-        # topic for scene consumers without announcing a new stranger.
-        unresolved = match.reason is not None or (match.person is not None and person_id is None)
-        reason = match.reason or "passed_quality_floor"
-        if match.reason:
-            outcome = "no_face"
-        elif person_id is None and best.limits and not best.limits.allows_review(best_quality):
-            reason = "below_review_floor"
-        detection = await db.insert_face_detection(
-            event_id=event_id,
-            source_event_id=source_event_id,
-            outcome="uncertain" if unresolved else outcome,
-            quality_reason=reason,
-            camera=camera,
-            captured_at=captured_at,
-            person_id=person_id,
-            confidence=confidence,
-            quality_score=best_quality,
-            snapshot_path=snapshot_rel_path,
-            subject=evidence.subject.model_dump_json(),
-            age=best_age,
-            sex=best_sex,
-        )
-        detection_id: uuid.UUID = detection["id"]
+            outcome = "identified" if person_id is not None else "unknown"
+            # An ambiguous search is activity only. Use the existing no_face
+            # topic for scene consumers without announcing a new stranger.
+            unresolved = match.reason is not None or (match.person is not None and person_id is None)
+            reason = match.reason or "passed_quality_floor"
+            if match.reason:
+                outcome = "no_face"
+            elif person_id is None and best.limits and not best.limits.allows_review(best_quality):
+                reason = "below_review_floor"
+            detection = await db.insert_face_detection(
+                event_id=event_id,
+                source_event_id=source_event_id,
+                outcome="uncertain" if unresolved else outcome,
+                quality_reason=reason,
+                camera=camera,
+                captured_at=captured_at,
+                person_id=person_id,
+                confidence=confidence,
+                quality_score=best_quality,
+                snapshot_path=snapshot_rel_path,
+                subject=evidence.subject.model_dump_json(),
+                matched_images=match.images if person_id else (),
+                age=best_age,
+                sex=best_sex,
+            )
+            detection_id: uuid.UUID = detection["id"]
 
         embedding_contributed = False
         if person_id is not None and confidence is not None:
             embedding_contributed = await contribute_embedding_for_detection(
                 person_id=person_id,
-                detection_id=detection_id,
+                detection_id=detection_id, expected_revision=detection["revision"],
                 face=best.face,
                 evidence=evidence,
                 quality=best_quality,

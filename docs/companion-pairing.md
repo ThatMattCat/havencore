@@ -502,8 +502,10 @@ docker compose exec agent python -m selene_agent.devices people PAIRING_UUID rev
   of the current snapshot list. Keep it off for a camera-only phone.
 - **People review** adds `people_review` to read. The phone can ignore
   unknown events, attach them to a profile or name a new profile. A
-  usable face becomes a reference for future recognition. This grant
-  cannot set access levels, delete profiles, rescan or purge history.
+  legacy confirmation can add a reference for future recognition.
+  Versioned review also allows correction, explicit reference addition
+  and undo. This grant cannot set access levels, delete profiles, rescan
+  or purge history.
 
 To remove both grants while keeping the pairing, run both commands.
 
@@ -532,6 +534,7 @@ use the corresponding service at `FACE_REC_API_BASE`.
 | `GET detections` | Newest first. Optional camera, state, limit from 1 to 200 and unknowns=true. Includes camera choices and can_review |
 | `GET detections/{id}/snapshot` | Saved photo for this detection only |
 | `POST detections/{id}/review` | Send action reject alone or confirm with exactly one person_id or new name. Verify id, review_state and person_id. Check embedding_contributed separately |
+| `GET`, `POST detections/{id}/review/v2` | [Review the selected crop, label, correct, dismiss, explicitly add a reference or undo](services/face-recognition/README.md#versioned-detection-review). Both methods require `people_review`. |
 
 History includes activity with no usable face. Each event adds the capture
 `outcome`, `quality_reason`, `snapshot_available` and `review_eligible`.
@@ -548,11 +551,13 @@ return 503.
 
 JPEGs are limited to 8 MiB. The agent checks grants again before returning
 image bytes. A lost response can leave a review applied. Refresh history
-before considering another action. A two-minute claim serializes paired
+before considering another action. A two-minute claim serializes legacy paired
 attempts for an unknown detection. A 409 means another review, a stale
-event, changed or ambiguous evidence or a name conflict. Dashboard edits and
-administrative rescans run separately from phone claims. The face service
-checks the open review again before accepting a label or rejection.
+event, changed or ambiguous evidence or a name conflict. The face service
+checks the phone grant at write time and serializes
+changes with dashboard edits and rescans. V2 requires the preview revision
+and a unique request ID. Only an identical request from the same caller can
+recover a current receipt. No v2 action falls back to legacy confirmation.
 A [dashboard rescan](services/face-recognition/README.md#managing-the-review-queue)
 skips newer review decisions. Phones cannot start, control or apply rescans.
 Revocation cannot recall a dispatched action or a photo already received.

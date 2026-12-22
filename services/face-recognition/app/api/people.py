@@ -1,17 +1,9 @@
-"""People + enrollment endpoints.
-
-Atomicity note: enrollment writes to disk → Qdrant → Postgres in that
-order. A failure between Qdrant upsert and DB insert leaves an orphan
-Qdrant point + JPEG (the row never lands). The Step 8 admin
-`rebuild-embeddings` endpoint will reconcile drift; for v1 we accept
-this and surface the failure as a 500 so the client can retry.
-"""
+"""People and enrollment endpoints."""
 
 import asyncio
 import logging
 import uuid
 from pathlib import Path
-from typing import Optional
 
 import asyncpg
 import cv2
@@ -19,6 +11,7 @@ import numpy as np
 from fastapi import APIRouter, File, Form, HTTPException, Path as PathParam, UploadFile
 
 import config
+import gallery
 import ha_snapshot
 import pipeline
 from db import db
@@ -46,69 +39,11 @@ router = APIRouter(prefix="/api/people", tags=["people"])
 ENROLLMENT_DIR = Path(config.SNAPSHOT_DIR) / "enrollments"
 
 
-async def _persist_enrollment(
-    *,
-    person_id: uuid.UUID,
-    evidence: Evidence,
-    embedding: np.ndarray,
-    quality_score: float,
-    is_primary: bool,
-    source: str,
-    detection_id: uuid.UUID | None = None,
-    conn: Optional[asyncpg.Connection] = None,
-) -> dict:
-    """Shared write path for both upload and camera enrollment.
-
-    file → Qdrant → DB ordering matches the existing enrollment endpoint.
-    Returns the inserted face_images row dict + the qdrant_point_id.
-    """
-    face_image_id = uuid.uuid4()
-    qdrant_point_id = uuid.uuid4()
-
-    person_dir = ENROLLMENT_DIR / str(person_id)
-    person_dir.mkdir(parents=True, exist_ok=True)
-    img_path = person_dir / f"{face_image_id}.jpg"
-    img_path.write_bytes(evidence.photo)
-
-    # Store relative-under-SNAPSHOT_DIR so the row survives container/mount
-    # moves. _resolve_face_image_path tolerates both forms during the
-    # transition; the startup migration backfills any pre-step-8 rows.
-    rel_path = img_path.relative_to(config.SNAPSHOT_DIR)
-
-    try:
-        vector_store.upsert_point(
-            point_id=str(qdrant_point_id),
-            vector=embedding.tolist(),
-            payload={
-                "person_id": str(person_id),
-                "face_image_id": str(face_image_id),
-                "source": source,
-            },
-        )
-    except Exception as e:
-        img_path.unlink(missing_ok=True)
-        logger.exception("Qdrant upsert failed during enrollment")
-        raise HTTPException(status_code=500, detail=f"qdrant upsert failed: {e}")
-
-    try:
-        row = await db.insert_face_image(
-            face_image_id=face_image_id,
-            person_id=person_id,
-            path=str(rel_path),
-            qdrant_point_id=qdrant_point_id,
-            source=source,
-            quality_score=quality_score,
-            is_primary=is_primary,
-            subject=evidence.subject.model_dump_json(),
-            detection_id=detection_id,
-            conn=conn,
-        )
-    except Exception as e:
-        img_path.unlink(missing_ok=True)
-        logger.exception("DB insert failed after Qdrant upsert (orphan point %s)", qdrant_point_id)
-        raise HTTPException(status_code=500, detail=f"db insert failed: {e}")
-
-    return {"row": row, "qdrant_point_id": qdrant_point_id}
+async def _persist_enrollment(*, conn=None, **kwargs):
+    if conn is not None:
+        return await gallery.persist(conn=conn, directory=ENROLLMENT_DIR, **kwargs)
+    async with gallery.write() as conn:
+        return await gallery.persist(conn=conn, directory=ENROLLMENT_DIR, **kwargs)
 
 
 @router.post("", response_model=PersonOut, status_code=201)
@@ -174,6 +109,8 @@ async def enroll_image(
     if person is None:
         raise HTTPException(status_code=404, detail="person not found")
 
+    if source.startswith("detection_"):
+        raise HTTPException(422, "Reserved detection source")
     raw = await file.read()
     if not raw:
         raise HTTPException(status_code=400, detail="empty upload")
@@ -291,7 +228,8 @@ async def delete_person(
     against the process CWD silently removes nothing and leaves the person's
     biometric JPEGs on disk. images_removed counts real unlinks, not rows.
     """
-    images = await db.delete_person(person_id)
+    async with gallery.lock:
+        images = await db.delete_person(person_id)
     if images is None:
         raise HTTPException(status_code=404, detail="person not found")
 
@@ -347,7 +285,8 @@ async def delete_face_image(
             detail="cannot delete primary image; set another image as primary first",
         )
 
-    deleted = await db.delete_face_image(person_id=person_id, face_image_id=face_image_id)
+    async with gallery.lock:
+        deleted = await db.delete_face_image(person_id=person_id, face_image_id=face_image_id)
     if deleted is None:
         # Lost a race or concurrent edit flipped it to primary — surface the
         # collision rather than silently 404'ing.

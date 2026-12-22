@@ -8,11 +8,12 @@ face-recognition HTTP surface 1:1; only the path prefix changes:
 
 The proxy reads FACE_REC_API_BASE (same env mcp_face_tools uses) and falls
 back to the compose-internal hostname. The dashboard has no login.
-Maintenance jobs reject cross-site browser calls and paired credentials.
+Review and maintenance routes reject cross-site browser calls and paired credentials.
 Dry runs always use the dedicated preview route upstream.
 """
 from __future__ import annotations
 
+import json
 import os
 from typing import Any, Dict, Optional
 from uuid import UUID
@@ -21,6 +22,7 @@ import aiohttp
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse, Response, StreamingResponse
 
+from selene_agent.api import face_review
 from selene_agent.utils import logger as custom_logger
 from selene_agent.utils.origins import is_same_host_origin
 
@@ -219,28 +221,6 @@ async def stream_detection_snapshot(detection_id: str):
     return await _stream_bytes(f"/api/detections/{detection_id}/snapshot")
 
 
-@router.post("/detections/{detection_id}/confirm")
-async def confirm_detection(detection_id: str, body: Dict[str, Any]):
-    return await _forward_json(
-        "POST", f"/api/detections/{detection_id}/confirm",
-        json_body=body, timeout=CONFIRM_TIMEOUT,
-    )
-
-
-@router.post("/detections/{detection_id}/reject")
-async def reject_detection(detection_id: str):
-    return await _forward_json("POST", f"/api/detections/{detection_id}/reject")
-
-
-@router.post("/detections/bulk-delete")
-async def bulk_delete_detections(body: Dict[str, Any]):
-    return await _forward_json(
-        "POST", "/api/detections/bulk-delete", json_body=body,
-    )
-
-
-# ---------- Admin (rescan / job polling) ----------
-
 def _dashboard_job(request: Request):
     # The admin proxy is LAN-only. Keep paired credentials and cross-site
     # browser requests out, while preserving existing local API callers.
@@ -253,6 +233,45 @@ def _dashboard_job(request: Request):
 
 _ADMIN = [Depends(_dashboard_job)]
 
+
+@router.get("/detections/{detection_id}/review/v2", dependencies=_ADMIN)
+async def preview_review(detection_id: UUID):
+    return await face_review.forward(FACE_REC_API_BASE, detection_id)
+
+
+@router.post("/detections/{detection_id}/review/v2", dependencies=_ADMIN)
+async def apply_review(detection_id: UUID, body: face_review.Action):
+    return await face_review.forward(FACE_REC_API_BASE, detection_id, body)
+
+
+async def _legacy_review(detection_id, action, body=None):
+    result = await _forward_json(
+        "POST", f"/api/detections/{detection_id}/{action}", json_body=body, timeout=CONFIRM_TIMEOUT,
+    )
+    if result.status_code == 200:
+        await face_review.verify_legacy(detection_id, json.loads(result.body), body)
+    result.headers["Cache-Control"] = "private, no-store"
+    return result
+
+
+@router.post("/detections/{detection_id}/confirm", dependencies=_ADMIN)
+async def confirm_detection(detection_id: UUID, body: Dict[str, Any]):
+    return await _legacy_review(detection_id, "confirm", body)
+
+
+@router.post("/detections/{detection_id}/reject", dependencies=_ADMIN)
+async def reject_detection(detection_id: UUID):
+    return await _legacy_review(detection_id, "reject")
+
+
+@router.post("/detections/bulk-delete", dependencies=_ADMIN)
+async def bulk_delete_detections(body: Dict[str, Any]):
+    return await _forward_json(
+        "POST", "/api/detections/bulk-delete", json_body=body,
+    )
+
+
+# ---------- Admin (rescan / job polling) ----------
 
 async def _forward_job(method: str, path: str):
     response = await _forward_json(method, path)

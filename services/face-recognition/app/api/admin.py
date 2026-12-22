@@ -18,6 +18,7 @@ from typing import Any, Dict, List
 from fastapi import APIRouter, HTTPException
 
 import config
+import gallery
 import pipeline
 import rescan
 import retention
@@ -229,7 +230,6 @@ async def _run_rebuild(job_id: str) -> None:
             job["phase"] = "loading"
             rows = await db.list_all_face_images()
             job["totals"]["images"] = len(rows)
-            db_image_ids = {str(r["id"]) for r in rows}
 
             job["phase"] = "embedding"
             for row in rows:
@@ -279,18 +279,23 @@ async def _run_rebuild(job_id: str) -> None:
                     continue
 
                 try:
-                    # Same point id → in-place replace (Qdrant upsert semantics).
-                    vector_store.upsert_point(
-                        point_id=str(qd_id),
-                        vector=best.face.normed_embedding.tolist(),
-                        payload={
-                            "person_id": str(person_id),
-                            "face_image_id": str(fi_id),
-                            "source": source,
-                        },
-                    )
-                    await db.record_rebuild(fi_id, best.quality, evidence.subject.model_dump_json())
-                    job["totals"]["re_embedded"] += 1
+                    # Inference ran outside the gallery lock. A correction
+                    # or undo may have withdrawn this exact reference.
+                    async with gallery.lock:
+                        if not await db.references_current(person_id, [fi_id]):
+                            raise ValueError("reference removed")
+                        # Same point id → in-place replace (Qdrant upsert semantics).
+                        vector_store.upsert_point(
+                            point_id=str(qd_id),
+                            vector=best.face.normed_embedding.tolist(),
+                            payload={
+                                "person_id": str(person_id),
+                                "face_image_id": str(fi_id),
+                                "source": source,
+                            },
+                        )
+                        await db.record_rebuild(fi_id, best.quality, evidence.subject.model_dump_json())
+                        job["totals"]["re_embedded"] += 1
                 except Exception as e:
                     job["totals"]["embed_failed"] += 1
                     job["errors"].append({
@@ -301,17 +306,20 @@ async def _run_rebuild(job_id: str) -> None:
 
             job["phase"] = "cleaning_orphans"
             try:
-                pairs = await asyncio.to_thread(vector_store.scroll_all_payload)
-                orphan_ids: List[str] = []
-                for point_id, payload in pairs:
-                    fi = payload.get("face_image_id")
-                    if fi and fi not in db_image_ids:
-                        orphan_ids.append(point_id)
-                if orphan_ids:
-                    removed = await asyncio.to_thread(
-                        vector_store.delete_points, orphan_ids,
-                    )
-                    job["totals"]["orphan_points_removed"] = int(removed)
+                async with gallery.lock:
+                    # Include additions committed during the rebuild.
+                    db_image_ids = {str(r["id"]) for r in await db.pool.fetch("SELECT id FROM face_images")}
+                    pairs = await asyncio.to_thread(vector_store.scroll_all_payload)
+                    orphan_ids: List[str] = []
+                    for point_id, payload in pairs:
+                        fi = payload.get("face_image_id")
+                        if fi and fi not in db_image_ids:
+                            orphan_ids.append(point_id)
+                    if orphan_ids:
+                        removed = await asyncio.to_thread(
+                            vector_store.delete_points, orphan_ids,
+                        )
+                        job["totals"]["orphan_points_removed"] = int(removed)
             except Exception as e:
                 job["errors"].append({
                     "face_image_id": None,

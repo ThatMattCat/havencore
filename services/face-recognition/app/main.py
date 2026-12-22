@@ -7,12 +7,15 @@ The MQTT bridge starts last because it's the first component that can
 actually trigger pipeline work; everything it depends on must be ready.
 """
 
+import asyncio
 import logging
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 
 import config
+import gallery
+import rescan
 from api import admin as admin_api
 from api import cameras as cameras_api
 from api import detections as detections_api
@@ -49,6 +52,17 @@ class _SuppressHealthAccessLog(logging.Filter):
 logging.getLogger("uvicorn.access").addFilter(_SuppressHealthAccessLog())
 
 
+async def repair_reviews():
+    while True:
+        try:
+            async with gallery.lock:
+                await gallery.cleanup()
+            await rescan.recheck_dependents()
+        except Exception:
+            logger.warning("Review repair deferred")
+        await asyncio.sleep(30)
+
+
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     if not config.ENABLED:
@@ -64,6 +78,7 @@ async def lifespan(_: FastAPI):
     await admin_api.restore_rescan()
 
     vector_store.ensure_collection()
+    repair = asyncio.create_task(repair_reviews())
 
     if config.MQTT_ENABLED:
         await mqtt_bridge.start()
@@ -81,6 +96,8 @@ async def lifespan(_: FastAPI):
         await sweeper.stop()
         if config.MQTT_ENABLED:
             await mqtt_bridge.stop()
+        repair.cancel()
+        await asyncio.gather(repair, return_exceptions=True)
         await db.close()
 
 

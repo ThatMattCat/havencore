@@ -567,7 +567,8 @@ it's also the only surface the SvelteKit `/people` UI calls.
 | `GET`  | `/api/face/face_images/{id}/bytes` | Stream a face_image JPEG |
 | `GET`  | `/api/face/detections` | Full activity by default. Supports `camera`, `person_id`, `since_seconds_ago`, `review_state`, `unknowns_only` for reviews, `visitors_only` for sightings and `limit` (1–200). |
 | `GET`  | `/api/face/detections/{id}/snapshot` | Stream a detection snapshot JPEG |
-| `POST` | `/api/face/detections/{id}/confirm` | Body `{person_id}` or `{name}` (exactly one). Check `embedding_contributed` separately from the saved label. |
+| `GET`, `POST` | `/api/face/detections/{id}/review/v2` | [Selected crop, actions and receipts](services/face-recognition/README.md#versioned-detection-review). Label and correction never enroll a face. |
+| `POST` | `/api/face/detections/{id}/confirm` | Legacy confirmation may enroll a reference. Body `{person_id}` or `{name}` (exactly one). Check `embedding_contributed` separately from the saved label. |
 | `POST` | `/api/face/detections/{id}/reject` | Marks `rejected` so it leaves Needs review and remains in Activity |
 | `POST` | `/api/face/detections/bulk-delete` | Body `{scope: "rejected"\|"all_unknowns"}` — deletes unlinked activity and photos [across all cameras](services/face-recognition/README.md#managing-the-review-queue), including events outside the queue. Returns `{rows_deleted, files_unlinked, scope}` |
 | `POST` | `/api/face/admin/rescan-unknowns/preview` | Start a dry run across all cameras. Returns `job_id`, `status` and `dry_run`. |
@@ -580,7 +581,8 @@ it's also the only surface the SvelteKit `/people` UI calls.
 | `GET`  | `/api/face/cameras` | Discovery (HA person-sensor → camera entity mapping) |
 | `GET`  | `/api/face/health` | Upstream `/health` (model providers, db, qdrant, mqtt, retention) |
 
-Maintenance jobs are trusted LAN administration. The proxy rejects
+Dashboard detection writes, v2 previews and maintenance jobs require
+trusted LAN access. The proxy rejects
 cross-site browser requests and Authorization headers. No paired grant
 permits rescans. A 409 indicates an active job or an invalid transition.
 After an uncertain reply, read status before considering another write.
@@ -592,7 +594,8 @@ person and review state can change after capture. The dashboard returns
 photos, including a changed JPEG. [Ambiguous recognition](services/face-recognition/README.md#matching-one-subject)
 stays in Activity with outcome `uncertain`. Paired reviews
 require a separate [phone grant](companion-pairing.md#private-images-and-review)
-and report stale evidence as 409. Existing receipt fields are unchanged.
+and report stale evidence as 409 on the legacy route. V2 distinguishes
+unavailable photos with 410. Legacy receipt fields are unchanged.
 With [camera quality profiles](services/face-recognition/README.md#camera-quality-profiles),
 `quality_reason` can identify a failed check. An unmatched face below
 the review floor has `review_eligible=false`. A confirmation below the
@@ -668,6 +671,7 @@ Keep credentials, playback paths and payloads out of logs.
 | `POST /automations/runs/{run_id}/review`, `POST /automations/runs/{run_id}/decide` | [Time-limited review proof and one decision](companion-pairing.md#paired-requests) |
 | `GET /cameras`, `GET /cameras/{entity}/snapshot` | [Owner-selected cameras](companion-pairing.md#camera-and-people-access-hc-16) |
 | `GET /people`, `GET /people/{person_id}`, `GET /people/{person_id}/images/{image_id}`, `GET /detections`, `GET /detections/{event}/snapshot`, `POST /detections/{event}/review` | [Household profiles and detections with separate review permission](companion-pairing.md#private-images-and-review) |
+| `GET /detections/{event}/review/v2`, `POST /detections/{event}/review/v2` | [Versioned review](services/face-recognition/README.md#versioned-detection-review) requires `people_review` on a personal phone. |
 | `GET /operations/provider`, `GET /operations/metrics` | [Read-only provider and household metrics](companion-pairing.md#operations-access-hc-17) |
 | `POST /display/dashboard` | [Revision-checked publication and initial assignment](companion-pairing.md#dashboard-publication-hc-28) |
 | `POST /display/editor`, `DELETE /display/editor` | [Open or close this display’s editor](companion-pairing.md#kiosk-editor-hc-27). HC-38 sends an empty POST with the display bearer after local PIN unlock. DELETE uses the bearer and matching `X-Display-Editor` and returns 204. |
