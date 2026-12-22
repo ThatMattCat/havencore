@@ -9,11 +9,12 @@ from typing import Annotated
 import asyncpg
 import cv2
 import numpy as np
-from fastapi import APIRouter, File, Form, HTTPException, Path as PathParam, Response, UploadFile
+from fastapi import APIRouter, File, Form, Header, HTTPException, Path as PathParam, Response, UploadFile
 
 import config
 import curation
 import gallery
+import guided
 import ha_snapshot
 import pipeline
 from db import db
@@ -103,6 +104,13 @@ async def gallery_summary(person_id: uuid.UUID, response: Response):
     return await curation.summary(person_id)
 
 
+@router.post("/{person_id}/gallery/v1")
+async def gallery_change(person_id: uuid.UUID, payload: guided.Change, response: Response,
+                         phone: uuid.UUID | None = Header(None, alias="X-Haven-Review-Phone")):
+    response.headers["Cache-Control"] = "private, no-store"
+    return await guided.apply(person_id, phone, payload, ENROLLMENT_DIR)
+
+
 @router.post(
     "/{person_id}/images",
     response_model=EnrollmentResult,
@@ -119,7 +127,7 @@ async def enroll_image(
     if person is None:
         raise HTTPException(status_code=404, detail="person not found")
 
-    if source.startswith("detection_"):
+    if source.startswith("detection_") or source == "guided":
         raise HTTPException(422, "Reserved detection source")
     raw = await file.read()
     if not raw:
@@ -240,6 +248,7 @@ async def delete_person(
     """
     async with gallery.lock:
         images = await db.delete_person(person_id)
+        guided.forget(person_id)
     if images is None:
         raise HTTPException(status_code=404, detail="person not found")
 

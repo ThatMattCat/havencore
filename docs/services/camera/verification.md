@@ -808,6 +808,32 @@ remained at 20 pages and 155 method/path pairs.
 These checks do not calibrate the pose bands, duplicate cutoff or
 day/IR proxy. Real capture, deployment and physical checks remain separate.
 
+### Guided enrollment
+
+CAM-09b, 2026-12-22. All checks used synthetic data and isolated services.
+
+- The face suite passed 243 tests with disposable PostgreSQL and
+  injected face detections. Guided cases checked a single HA request,
+  cancellation during capture, discard, expiry, duplicate and ambiguous
+  photos, failed rechecks, deletion, wrong proofs and grant loss during
+  save. Unapproved samples left no JPEG, detection, point or publication.
+  Skip preserved the event. Approval verified the current suggestion
+  and an identical review retry returned the same receipt.
+- The isolated agent suite passed 876 tests excluding live memory review.
+  Checks included dashboard origin and credential rejection, read-only
+  and display boundaries, unchanged identity scopes, exact camera access,
+  mid-request revocation and mismatched receipts.
+- The production dashboard build and 42 synthetic Chromium tests passed.
+  Reviewed desktop and narrow captures, keyboard cancellation, camera
+  labels, separate consent, hidden-tab discard, stale suggestions and
+  lost replies. The mobile inventory matched 20 pages and 160 method
+  and path references.
+- The [Android checks](../../../../havencore-companion-app/docs/companion-roadmap.md#implementation-handoff)
+  covered mock HTTPS, lifecycle clearing and synthetic screens. Compare
+  the selected crop and actual camera perspective before relying on
+  left and right guidance. Live capture, hardware accessibility,
+  notifications, deployment and installation were outside this check.
+
 ### Required scenarios
 
 | Replay | Evidence to assert |

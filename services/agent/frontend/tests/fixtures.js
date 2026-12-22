@@ -75,11 +75,13 @@ export const fixtures = {
 		{name: 'homeassistant_read',count: 64, avg_ms: 230}, {name: 'memory_search',count: 31, avg_ms: 190},
 		{name: 'weather',count: 23, avg_ms: 290}, {name: 'play_music',count: 12, avg_ms: 490}
 	]},
+	'/face/people/sample/gallery/v1': {person_id:'sample', images:[], suggestions:[],
+		coverage:{front:0,left:0,right:0,day:0,ir:0,outdoor:0,hat:0}, missing:['front','left','right','day','ir','outdoor','hat']},
 	'/face/admin/rescan-unknowns': {job: null},
 	'/face/people': [person], '/face/people/sample': person, '/face/detections': [], '/face/cameras': [],
 	'/cameras': {cameras: [{camera_entity: 'camera.porch',zone: 'porch',zone_label: 'Porch'}],zones: ['porch']},
 	'/permissions': {
-		revision: 'example', requires: {clip_read: 'visit_read', sound_read: 'visit_read'},
+		revision: 'example', requires: {people_enroll:'people_review', people_review:'people_read', clip_read: 'visit_read', sound_read: 'visit_read'},
 		roles: [{id: 'guest', name: 'Guest', display: false, grants: ['home_read']}],
 		devices: [{id: 'sample-phone', label: 'Test phone', display: false, scopes: ['home_read'],
 			access: {role_id: null, display: false, grants: ['home_read'], home_entities: [], speakers: [], cameras: [],

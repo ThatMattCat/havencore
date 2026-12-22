@@ -69,6 +69,7 @@ Returns 200 in all face-not-recognized cases:
 | `GET` | `/api/people` | List all people with `image_count` and `access_level` |
 | `GET` | `/api/people/{id}` | Person detail + face_image rows |
 | `GET` | `/api/people/{id}/gallery/v1` | Private [gallery coverage and suggestions](../../docs/services/face-recognition/README.md#gallery-coverage-and-suggestions) |
+| `POST` | `/api/people/{id}/gallery/v1` | [Preview, discard or approve one guided photo, skip or approve one suggestion](../../docs/api-reference.md#guided-enrollment) |
 | `PATCH` | `/api/people/{id}` | Update `access_level` and/or `notes` |
 | `DELETE` | `/api/people/{id}` | Delete person, unlink JPEGs, drop Qdrant points (detection rows survive with `person_id` NULL'd) |
 | `POST` | `/api/people/{id}/images` | Multipart upload with optional `hat`. Requires one clear face or returns 422. Identical photos return 409. |

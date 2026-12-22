@@ -550,14 +550,15 @@ The agent's `/api/face/*` is a thin pass-through to the
 `FACE_REC_API_BASE` (default `http://face-recognition:6006`). The proxy
 preserves shapes and status codes on the mirrored routes (agent
 `/api/face/*` ↔ face-recognition `/api/*`). The SvelteKit `/people` UI uses it.
-The [gallery coverage and suggestion read](services/face-recognition/README.md#gallery-coverage-and-suggestions)
-is private to the face service in CAM-09a.
+[Guided enrollment](#guided-enrollment) adds a validated projection and
+checks saved results against the shared database.
 
 | Method | Endpoint | Purpose |
 |--------|----------|---------|
 | `GET`  | `/api/face/people` | List enrolled people with `image_count` |
 | `POST` | `/api/face/people` | Create — `{name, access_level?, notes?}` |
 | `GET`  | `/api/face/people/{id}` | Detail with the image gallery |
+| `GET`, `POST` | `/api/face/people/{id}/gallery/v1` | [Coverage, suggestions and guided enrollment](#guided-enrollment) |
 | `PATCH`| `/api/face/people/{id}` | Partial update of `access_level` and/or `notes` |
 | `DELETE`| `/api/face/people/{id}` | Cascade delete (rows + files + Qdrant points) |
 | `POST` | `/api/face/people/{id}/images` | Multipart upload with optional `hat` flag. Requires one clear face or returns 422. Identical photo returns 409. |
@@ -586,10 +587,10 @@ is private to the face service in CAM-09a.
 The dashboard and phone use v2 for interactive review. Each write needs
 a fresh preview, the expected revision and its own request UUID. The
 clients verify the action, identity and reference change in the receipt.
-Only `add_reference` adds a gallery photo. The legacy confirm route may
+Within v2 only `add_reference` adds a gallery photo. The legacy confirm route may
 train immediately and must never substitute for a v2 label.
 
-Dashboard detection writes, v2 previews and maintenance jobs require
+Dashboard gallery requests, detection writes, v2 previews and maintenance jobs require
 trusted LAN access. The proxy rejects
 cross-site browser requests and Authorization headers. No paired grant
 permits rescans. A 409 indicates an active job or an invalid transition.
@@ -615,6 +616,42 @@ intentionally **not** proxied (not part of the dashboard surface). Hit
 them directly on port 6006. See
 [Face Recognition Service](services/face-recognition/README.md#admin--operator)
 for shapes.
+
+### Guided enrollment
+
+Use `/api/face/people/{id}/gallery/v1` on the trusted dashboard or
+`/api/companion/pairing/people/{id}/gallery/v1` on a paired HTTPS phone.
+Never send credentials to the dashboard. Responses are private and
+uncached. No display access. No new enrollment or identity scopes.
+
+**GET** returns [gallery evidence](services/face-recognition/README.md#gallery-coverage-and-suggestions)
+plus `can_review` and `capture_cameras`. People read includes historical
+sources for the household. Suggestions require review. The phone list
+contains exact HA still grants only with review and `people_enroll`.
+The dashboard instead discovers cameras via `GET /api/face/cameras`.
+
+**POST** accepts one JSON action. For guided samples include a fresh
+client UUID `sample_id` on capture and repeat it and the exact `camera`
+on each subsequent action. A sample belongs to one profile and one
+pairing or the dashboard. [Storage and expiry](services/face-recognition/README.md#guided-enrollment)
+are enforced in the face service.
+
+| Action | Additional input | Result |
+|---|---|---|
+| `capture` | Boolean `hat` | One HA still. Returns a base64 `crop_jpeg` up to 512 px per side, `conditions`, opaque single-use `proof` and `ttl_seconds` up to 60. |
+| `discard` | None | Release the pending sample, including a capture still being processed. |
+| `save_reference` | Preview `proof` after explicit consent | Save the reviewed frame and return a new `reference_id`. |
+| `skip` | Suggestion `detection_id` and `expected_revision` | Remove this suggestion only. Return `action`, `person_id` and `detection_id`. |
+| `approve` | Suggestion `detection_id` and nested v2 `command` | Check a current proposal, apply only `add_reference` for the route profile and return the verified v2 receipt. |
+
+Sample responses echo `action`, `person_id`, `sample_id` and `camera`.
+Check these before displaying a crop or accepting a receipt. Suggestions
+need a fresh [v2 preview](services/face-recognition/README.md#versioned-detection-review)
+matching the event, revision, profile and review state. Use its evidence
+ID and a new request UUID. Skipping and approving require review. All
+sample actions additionally require guided enrollment and that exact
+camera on phones. Refresh after denial, conflict, expiry or an uncertain
+result. Never retry a write automatically.
 
 ### Private camera visits
 
@@ -1061,6 +1098,7 @@ Keep credentials, playback paths and payloads out of logs.
 | `GET /people`, `GET /people/{person_id}`, `GET /people/{person_id}/images/{image_id}`, `GET /detections`, `GET /detections/{event}/snapshot`, `POST /detections/{event}/review` | [Household profiles and detections with separate review permission](companion-pairing.md#private-images-and-review) |
 | `GET /detections?unknowns=true&grouped=true&limit=100` | [Grouped history](companion-pairing.md#private-images-and-review) uses household people read. No camera or state filters in this mode. |
 | `GET /detections/{event}/related/v1`, `POST /detections/{event}/related/v1`, `POST /detections/cleanup/v1` | [Suggestions, selected reviews, undo and cleanup counts](services/face-recognition/README.md#grouped-reviews) require `people_review`. No paired deletion. |
+| `GET /people/{person_id}/gallery/v1`, `POST /people/{person_id}/gallery/v1` | [Coverage and guided enrollment](#guided-enrollment) for personal phones. Separate review and capture grants. |
 | `GET /detections/{event}/review/v2`, `POST /detections/{event}/review/v2` | [Versioned review](services/face-recognition/README.md#versioned-detection-review) requires `people_review` on a personal phone. |
 | `GET /operations/provider`, `GET /operations/metrics` | [Read-only provider and household metrics](companion-pairing.md#operations-access-hc-17) |
 | `POST /display/dashboard` | [Revision-checked publication and initial assignment](companion-pairing.md#dashboard-publication-hc-28) |

@@ -47,6 +47,7 @@ ALTER TABLE paired_devices ADD COLUMN IF NOT EXISTS visit_cameras TEXT[] NOT NUL
 ALTER TABLE paired_devices ADD COLUMN IF NOT EXISTS clip_cameras TEXT[] NOT NULL DEFAULT '{}';
 ALTER TABLE paired_devices ADD COLUMN IF NOT EXISTS sound_cameras TEXT[] NOT NULL DEFAULT '{}';
 ALTER TABLE paired_devices ADD COLUMN IF NOT EXISTS config_cameras TEXT[] NOT NULL DEFAULT '{}';
+ALTER TABLE paired_devices ADD COLUMN IF NOT EXISTS people_enroll BOOLEAN NOT NULL DEFAULT false;
 ALTER TABLE paired_devices ADD COLUMN IF NOT EXISTS people_access TEXT NOT NULL DEFAULT 'off'
     CHECK (people_access IN ('off', 'read', 'review'));
 CREATE TABLE IF NOT EXISTS companion_detection_claims (
@@ -163,6 +164,7 @@ class Device:
     clip_cameras: list[str] = field(default_factory=list)
     sound_cameras: list[str] = field(default_factory=list)
     config_cameras: list[str] = field(default_factory=list)
+    people_enroll: bool = False
 
     @property
     def outputs(self) -> dict[str, str]:
@@ -183,7 +185,7 @@ _DEVICE_FIELDS = """pairing_id, label, paired_at, revoked_at, reminders, home_en
                     memory_access, automation_scopes, cameras, people_access, operations_read,
                     display, assignment, area_id, display_reads, display_controls,
                     audio_receive, audio_targets, audio_revision, dashboard_revision,
-                    visit_cameras, clip_cameras, sound_cameras, config_cameras"""
+                    visit_cameras, clip_cameras, sound_cameras, config_cameras, people_enroll"""
 
 
 class DeviceRegistry:
@@ -599,11 +601,11 @@ class DeviceRegistry:
         )
         return status == "UPDATE 1"
 
-    async def set_people(self, pairing_id: UUID, access: str) -> bool:
+    async def set_people(self, pairing_id: UUID, access: str, *, enroll: bool = False) -> bool:
         status = await self._pool.execute(
-            """UPDATE paired_devices SET role_id=NULL, people_access=$2
+            """UPDATE paired_devices SET role_id=NULL, people_access=$2, people_enroll=$3
                WHERE pairing_id=$1 AND NOT display AND revoked_at IS NULL""",
-            pairing_id, access,
+            pairing_id, access, enroll and access == "review",
         )
         return status == "UPDATE 1"
 

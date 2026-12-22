@@ -41,7 +41,7 @@ export function matchesEvent(row: FaceDetection, p: ReviewPreview): boolean {
 }
 
 // crypto.randomUUID requires HTTPS. The private dashboard also supports LAN HTTP.
-function requestId() {
+export function requestId() {
 	const bytes = crypto.getRandomValues(new Uint8Array(16));
 	bytes[6] = (bytes[6] & 15) | 64;
 	bytes[8] = (bytes[8] & 63) | 128;

@@ -4,7 +4,7 @@ from uuid import UUID
 
 from selene_agent.api import (
     automation_decisions, automations, autonomy, companion_memory, display_alerts, display_streams, displays,
-    camera_visits, phone_setup, face, face_review, review_groups, operations, room_audio, rooms, speakers, visitors,
+    camera_visits, phone_setup, face, face_gallery, face_review, review_groups, operations, room_audio, rooms, speakers, visitors,
 )
 from selene_agent.utils import reminders
 
@@ -378,6 +378,16 @@ async def directory(device: PeopleReader):
 @router.get("/people/{person_id}")
 async def profile(person_id: UUID, device: PeopleReader):
     return await visitors.profile(person_id)
+
+
+@router.get("/people/{person_id}/gallery/v1")
+async def read_gallery(person_id: UUID, device: PeopleReader):
+    return await face_gallery.forward(face.FACE_REC_API_BASE, person_id, device=device)
+
+
+@router.post("/people/{person_id}/gallery/v1")
+async def change_gallery(person_id: UUID, body: face_gallery.Change, device: PeopleReader):
+    return await face_gallery.forward(face.FACE_REC_API_BASE, person_id, body, device=device)
 
 
 @router.get("/people/{person_id}/images/{image_id}")

@@ -1,7 +1,7 @@
 <script>
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
-	import { onMount } from 'svelte';
+	import ReferenceGuide from '$lib/components/ReferenceGuide.svelte';
 	import {
 		getPerson,
 		updatePerson,
@@ -18,6 +18,9 @@
 	let person = $state(null);
 	let loading = $state(true);
 	let error = $state('');
+	let message = $state('');
+	let coverage = $state([]);
+	let generation = 0;
 	let busy = $state(false);
 	let lightboxSrc = $state(null);
 
@@ -29,14 +32,24 @@
 	let notesDraft = $state('');
 	let metaSaving = $state(false);
 
-	async function refresh() {
+	async function refresh(result = '', issue = '') {
+		const token = ++generation;
+		const id = personId;
+		message = result;
+		coverage = [];
+		lightboxSrc = null;
+		uploadFile = null;
+		uploadPrimary = false;
 		loading = true;
-		error = '';
+		error = issue;
 		try {
-			person = await getPerson(personId);
-			accessDraft = person.access_level;
-			notesDraft = person.notes ?? '';
+			const fetched = await getPerson(id);
+			if (token !== generation || fetched.id !== id) throw Error('Profile changed.');
+			if (person?.id !== id || accessDraft === person.access_level) accessDraft = fetched.access_level;
+			if (person?.id !== id || notesDraft === (person.notes ?? '')) notesDraft = fetched.notes ?? '';
+			person = fetched;
 		} catch (e) {
+			if (token !== generation) return;
 			error = e.message ?? String(e);
 			person = null;
 		}
@@ -71,11 +84,6 @@
 		error = '';
 		try {
 			await enrollImage(personId, uploadFile, { isPrimary: uploadPrimary });
-			uploadFile = null;
-			uploadPrimary = false;
-			// Reset the file input by selector — Svelte 5 controlled-file is awkward.
-			const input = document.querySelector('input[type="file"]');
-			if (input) input.value = '';
 			await refresh();
 		} catch (e) {
 			error = e.message ?? String(e);
@@ -130,15 +138,24 @@
 
 	function sourceLabel(s) {
 		const map = {
-			upload: 'upload',
-			detection_auto: 'auto-improvement',
-			detection_confirmed: 'confirmed unknown',
-			agent_enroll: 'agent enrolled',
+			upload: 'Approved upload',
+			guided: 'Approved capture',
+			detection_auto: 'Automatic',
+			detection_confirmed: 'Approved event',
+			agent_enroll: 'Camera enrollment',
 		};
 		return map[s] ?? s;
 	}
 
-	onMount(refresh);
+	function details(view) {
+		const c = view.conditions;
+		return [view.camera, c.angle, c.lighting === 'ir' ? 'infrared' : c.lighting === 'day' ? 'daylight' : null,
+			c.outdoor && 'outdoors', c.hat && 'hat'].filter(Boolean).join(' · ');
+	}
+
+	$effect(() => {
+		if (personId) refresh();
+	});
 </script>
 
 <div class="page">
@@ -161,8 +178,9 @@
 			</div>
 		</header>
 
+		{#if message}<p role="status">{message}</p>{/if}
 		{#if error}
-			<div class="error-banner">{error}</div>
+			<div class="error-banner" role="alert">{error}</div>
 		{/if}
 
 		<section class="meta-card">
@@ -190,7 +208,10 @@
 			</div>
 		</section>
 
-		<section class="upload-card">
+		<ReferenceGuide {person} onresult={refresh} oncoverage={images => coverage = images} />
+
+		<details class="upload-card">
+			<summary>Upload an existing photo</summary>
 			<form onsubmit={submitUpload}>
 				<div class="upload-row">
 					<input type="file" accept="image/*" onchange={pickFile} disabled={uploading} />
@@ -203,17 +224,18 @@
 					</button>
 				</div>
 				<p class="hint">
-					Single image · best face is auto-detected and embedded into the index.
+					Enroll image saves the photo immediately for future recognition. Use a photo of one person with their permission.
 				</p>
 			</form>
-		</section>
+		</details>
 
 		<h2 class="section-title">Gallery</h2>
 		{#if person.images.length === 0}
-			<p class="muted">No images yet — upload one above to start identifying this person.</p>
+			<p class="muted">No reference photos yet.</p>
 		{:else}
 			<div class="gallery">
 				{#each person.images as img (img.id)}
+					{@const view = coverage.find(i => i.id === img.id)}
 					<div class="thumb" class:primary={img.is_primary}>
 						<button
 							type="button"
@@ -229,6 +251,7 @@
 								<span class="q">q={img.quality_score.toFixed(2)}</span>
 							{/if}
 						</div>
+						{#if view}<p class="source">{view.available ? details(view) : 'Photo unavailable'}</p>{/if}
 						<div class="thumb-actions">
 							{#if img.is_primary}
 								<span class="primary-chip">primary</span>
@@ -264,6 +287,11 @@
 {/if}
 
 <style>
+	.source { font-size:13px; padding:6px 10px; color:var(--secondary); overflow-wrap:anywhere; }
+	[role="status"] { margin-bottom:16px; color:var(--accent); }
+	summary { cursor:pointer; }
+	form { margin-top:12px; }
+	.upload-row input { max-width:100%; }
 	.page {
 		max-width: 1100px;
 		margin: 0 auto;

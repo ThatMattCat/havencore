@@ -208,7 +208,8 @@ The companion upload path remains separate.
 The private face-service read `GET /api/people/{id}/gallery/v1` returns
 `person_id`, `coverage` counts, `missing` conditions, counts by source
 in `cameras`, `images` and `suggestions`. It uses `private, no-store`.
-The dashboard proxy and paired APIs do not expose this read in CAM-09a.
+The [agent](../../api-reference.md#guided-enrollment) exposes separate
+dashboard and personal phone projections.
 Counts include available gallery JPEGs only. A suggestion never counts.
 Each image gives its ID, source, optional detection ID, primary and
 automatic flags, availability, camera and conditions. The read omits
@@ -248,12 +249,39 @@ Review-only mode and uncertain additions use a separate queue with
 reasons `review_only`, `weak_match`, `unverified_basis` or `gallery_full`.
 Keep up to five distinct JPEGs per person for 24 hours, prioritizing
 missing conditions, then new cameras and higher quality. Each suggestion gives the detection
-ID and revision, capture time, camera, conditions, reason, quality,
+ID, revision, review state, capture time, camera, conditions, reason, quality,
 similarity and expiry. It has no separate file or Qdrant point.
 Edits invalidate the suggestion and deletion cascades. Missing or
 expired evidence and disabled modes hide candidates. Request a fresh
 [v2 preview](#versioned-detection-review) to check the selected crop,
 identity, revision and allowed actions before any explicit addition.
+
+### Guided enrollment
+
+Use **People → Profile → Reference coverage** on the dashboard or a
+[granted personal phone](../../companion-pairing.md#private-images-and-review).
+Choose **Guide a new photo** with the person's permission. Look for a
+missing angle, choose a Home Assistant camera and indicate a hat if
+present. One tap requests one still. Home Assistant may serve a cached
+frame. Check the person, camera and selected crop before allowing storage
+of the full image. Cancel or discard to leave the gallery unchanged.
+
+The private `POST /api/people/{id}/gallery/v1` accepts the [agent commands](../../api-reference.md#guided-enrollment).
+The face service keeps at most eight concurrent or pending samples in
+one process. Only a clear single face that meets the camera learning
+floor can reach preview. Keep its JPEG (up to 8 MiB), subject, conditions
+and quality in memory for up to 60 seconds. A pending capture cannot
+replace a discarded slot. There is no detection, file, vector, MQTT event
+or scheduled capture. Expiry, deletion and restart invalidate previews.
+A lost discard is bounded by the same timeout.
+
+Approval consumes the matching proof, reopens the exact JPEG and
+rechecks the saved region, quality, profile and phone grant before
+writing one non-primary `guided` reference. Protect it like other
+approved references. If confirmation fails, refresh before deciding
+whether to start over. A suggestion instead uses the existing snapshot
+and the v2 review transaction. Skip removes only the proposal. Use
+Activity to correct a wrong name or undo a saved suggestion.
 
 ### Saved subject and gallery rebuild
 

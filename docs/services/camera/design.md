@@ -433,6 +433,12 @@ operations after partial failure. Use stable keyset pagination with a
 high-water mark for a rescan, even when a full page has no matches.
 Make progress, cancellation, dry run and per-reason totals visible.
 
+CAM-09b adds [guided enrollment](../../api-reference.md#guided-enrollment)
+with one voluntary HA still and short-lived in-memory review. On personal
+phones require the exact camera snapshot grant, people review and the
+separate guided enrollment grant. Existing suggestions stay within
+household review. Only explicit approval adds a reference in either flow.
+
 ## Sensors and sound
 
 CAM-06a connects [explicit HA bindings](../../../services/camera/README.md#home-assistant-inputs)

@@ -47,7 +47,7 @@ async def references(conn, person):
 
 async def candidates(conn, person):
     rows = await conn.fetch("""
-        SELECT s.*, d.camera, d.captured_at, d.snapshot_path, d.subject, d.subject->>'sha256' AS digest
+        SELECT s.*, d.review_state, d.camera, d.captured_at, d.snapshot_path, d.subject, d.subject->>'sha256' AS digest
           FROM face_suggestions s JOIN face_detections d ON d.id=s.detection_id
          WHERE s.person_id=$1 AND s.expires_at>now() AND s.revision=d.revision
            AND d.person_id=s.person_id AND d.subject IS NOT NULL
@@ -141,7 +141,7 @@ async def summary(person):
         suggestions = []
         for s in rank(usable, [s for s in pending if snapshots.available(s)]):
             suggestions.append({key: s[key] for key in (
-                "detection_id", "revision", "camera", "captured_at", "conditions", "reason",
+                "detection_id", "revision", "review_state", "camera", "captured_at", "conditions", "reason",
                 "quality_score", "similarity", "expires_at",
             )})
         return dict(person_id=person, images=images, suggestions=suggestions,
@@ -195,7 +195,7 @@ async def consider(conn, row, face, evidence, quality, confidence, limits, direc
         return False
     basis = row["matched_images"] or []
     approved = {p["id"] for p in photos if p["id"] in basis and p["subject"]
-                and p["source"] in ("upload", "agent_enroll", "detection_confirmed")
+                and p["source"] in ("upload", "agent_enroll", "guided", "detection_confirmed")
                 and await asyncio.to_thread(_available, p)}
     reason = None
     confidence = min(confidence, current.score)

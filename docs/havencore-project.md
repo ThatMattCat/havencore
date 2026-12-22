@@ -40,8 +40,9 @@ CAM-08e adds camera setup and profile management.
 CAM-08f adds named zones, exclusions and lines with a synthetic walk preview.
 CAM-08g adds authorized personal phone configuration.
 CAM-09a measures gallery coverage and protects approved references.
-Verified locally, awaiting rollout. Next in the [camera queue](#camera-work),
 CAM-09b guides enrollment and suggestion review on the dashboard and phone.
+Verified locally, awaiting rollout. Next in the [camera queue](#camera-work),
+CAM-10a simulates household rules without side effects.
 HC-01 through HC-38 remain complete and deployed.
 For each `next` or `fresh next`, follow [Next steps](#next-steps)
 and the [handoff instructions](#working-across-checkouts).
@@ -77,12 +78,12 @@ is checked out alongside this repository.
 ### Dashboard coverage
 
 The [Android inventory](../../havencore-companion-app/docs/mobile-coverage.md)
-covers 20 dashboard pages and 124 action groups as of 2026-12-22.
-The phone comparison includes 81 native, 15 partial and 20 open groups.
+covers 20 dashboard pages and 127 action groups as of 2026-12-22.
+The phone comparison includes 84 native, 15 partial and 20 open groups.
 Eight dashboard-only groups cover Permissions, visit grouping and
 HA discovery. Phones filter visits by camera. Other search filters remain on the dashboard.
 The original milestone counts below are historical.
-The coverage script checked 155 method and path references against the agent.
+The coverage script checked 160 method and path references against the agent.
 Device trials remain separate.
 
 **[Web UI deployed](#deployment-and-hardware-evidence), 2026-12-21 UTC.**
@@ -1297,9 +1298,16 @@ household media, real notifications and deployment remain separate.
     private [gallery read](services/face-recognition/README.md#gallery-coverage-and-suggestions)
     and fresh v2 previews. No paired change, deployment, device access
     or real notifications. Camera calibration remains separate.
-- [ ] **CAM-09b — Guide enrollment and review suggestions.**
+- [x] **CAM-09b — Guide enrollment and review suggestions.**
   Both. Show missing conditions, selected face and source. Test voluntary
   capture, cancellation, separate consent and discarded samples.
+  - Verified in havencore and Android `4e3849b`, 2026-12-22.
+    [Guided enrollment](api-reference.md#guided-enrollment) uses a separate
+    default-off phone grant and one HA still. Suggestions require review.
+    [Synthetic checks](services/camera/verification.md#guided-enrollment)
+    passed with 243 face, 876 agent, 42 Chromium and 419 Android tests.
+    No deployment, installation, household media or real notifications.
+    Camera alignment, TalkBack and physical checks remain separate.
 
 #### Deliver and explain useful activity
 

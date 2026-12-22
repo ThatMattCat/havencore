@@ -513,8 +513,14 @@ docker compose exec agent python -m selene_agent.devices people PAIRING_UUID rev
   Versioned review also allows correction, explicit reference addition
   and undo. This grant cannot set access levels, delete profiles, rescan
   or purge history.
+- **Guided enrollment** is off on all starter roles. Enable it for a
+  personal phone in Permissions and select individual Home Assistant
+  cameras under **Camera snapshots**. This also requires **Review faces**
+  and **People and detections**. Running the people command again clears
+  the guided grant. Removing camera access stops capture on that camera.
+  Existing suggestions can be reviewed with household review access alone.
 
-To remove both grants while keeping the pairing, run both commands.
+To remove people and camera access while keeping the pairing, run both commands.
 
 ```sh
 docker compose exec agent python -m selene_agent.devices cameras PAIRING_UUID
@@ -537,6 +543,7 @@ use the corresponding service at `FACE_REC_API_BASE`.
 | `GET cameras` | Granted cameras, reported availability, optional sensor and zone |
 | `GET cameras/{entity}/snapshot` | One JPEG from the selected HA camera proxy |
 | `GET people` and `GET people/{id}` | Directory with last named sighting and photo count, then notes and gallery metadata |
+| `GET`, `POST people/{id}/gallery/v1` | [Coverage, suggestions, one voluntary still and a separate approval](api-reference.md#guided-enrollment). Guided capture uses the HA still, independently of shadow camera settings. |
 | `GET people/{id}/images/{image_id}` | One JPEG after checking the photo belongs to that profile |
 | `GET detections` | Newest first. Optional camera, state, limit from 1 to 200 and unknowns=true. Includes camera choices and can_review |
 | `GET detections?unknowns=true&grouped=true&limit=100` | Best available view per unresolved subject with photo counts and optional small crops. Requires people read. |
@@ -545,6 +552,12 @@ use the corresponding service at `FACE_REC_API_BASE`.
 | `GET detections/{id}/snapshot` | Saved photo for this detection only |
 | `POST detections/{id}/review` | Legacy only. Send action reject alone or confirm with exactly one person_id or new name. Verify id, review_state and person_id. Check embedding_contributed separately |
 | `GET`, `POST detections/{id}/review/v2` | [Review the selected crop, label, correct, dismiss, explicitly add a reference or undo](services/face-recognition/README.md#versioned-detection-review). Both methods require `people_review`. |
+
+Open a profile and choose **Reference coverage**. Ask the person before
+taking a photo. Confirm the crop and source before saving the full frame
+for future recognition. Closing a preview drops the local sample. The
+server expires unapproved samples after one minute. **Skip suggestion**
+removes a proposal while keeping the original event and name.
 
 History includes activity with no usable face. Each event adds the capture
 `outcome`, `quality_reason`, `snapshot_available` and `review_eligible`.

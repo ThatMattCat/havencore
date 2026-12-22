@@ -12,10 +12,10 @@ import numpy as np
 from fastapi import HTTPException
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+import curation
 import gallery
 import pipeline
 import snapshots
-from api.people import _persist_enrollment
 from db import db
 from evidence import encode
 
@@ -214,6 +214,7 @@ async def _change(conn, row, command, phone_id, verified_subject):
                 "SELECT 1 FROM face_images WHERE detection_id=$1", event,
             ):
                 conflict()
+            from api.people import _persist_enrollment
             saved = await _persist_enrollment(
                 conn=conn, person_id=person, detection_id=event, evidence=evidence,
                 embedding=best.face.normed_embedding, quality_score=best.quality,
@@ -244,7 +245,7 @@ async def _change(conn, row, command, phone_id, verified_subject):
         row["review_state"], row["person_id"], state, person, reference, removed, command.undo_request_id)
 
 
-async def apply(event: UUID, command: Action, phone_id: UUID | None):
+async def apply(event: UUID, command: Action, phone_id: UUID | None, *, suggestion=False):
     # A retry after a lost reply must not require live inference or even
     # an unexpired snapshot. Verify the committed state before returning it.
     await check_phone(db.pool, phone_id)
@@ -267,6 +268,11 @@ async def apply(event: UUID, command: Action, phone_id: UUID | None):
                 return prior
             if (not row or row["revision"] != command.expected_revision
                     or (command.action != "undo" and evidence is None)):
+                conflict()
+            if suggestion and not any(
+                s["detection_id"] == event and s["revision"] == row["revision"]
+                for s in await curation.candidates(conn, command.person_id)
+            ):
                 conflict()
             await _change(conn, row, command, phone_id, evidence)
             receipt = await _receipt(conn, event, command, phone_id)

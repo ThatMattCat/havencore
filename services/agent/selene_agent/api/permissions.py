@@ -194,6 +194,8 @@ async def _snapshot(conn):
         else:
             grants = [g for g in scopes if g != "identity"]
             # Older Android clients require a closed set of /me scopes.
+            if d.people_enroll:
+                grants.append("people_enroll")
             if d.visit_cameras:
                 grants.append("visit_read")
             if d.clip_cameras:
@@ -258,7 +260,8 @@ async def _phone(conn, d, access):
     await repo.set_speakers(uid, access.speakers)
     await repo.set_operations(uid, "operations_read" in grants)
     await repo.set_memory(uid, "manage" if "memory_manage" in grants else "read" if "memory_read" in grants else "off")
-    await repo.set_people(uid, "review" if "people_review" in grants else "read" if "people_read" in grants else "off")
+    await repo.set_people(uid, "review" if "people_review" in grants else "read" if "people_read" in grants else "off",
+                          enroll="people_enroll" in grants)
     if (set(d.automation_scopes) != {g for g in grants if g.startswith("automation_")}
             or set(d.home_entities or []) != set(access.home_entities)):
         await repo.set_automations(

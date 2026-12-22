@@ -51,6 +51,9 @@
 				}
 			}
 		}
+		if (!roles && !proposed.display && proposed.grants.includes('people_enroll') && !proposed.cameras.length) {
+			result.push('Guided enrollment needs a camera selected under Camera snapshots.');
+		}
 		if (!roles && original.role_id !== proposed.role_id) result.unshift('Role · ' + roleName(proposed.role_id));
 		const affected = roles ? (current ? members(current.id) : []) : [current];
 		for (const d of affected) {

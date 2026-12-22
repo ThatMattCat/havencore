@@ -22,7 +22,7 @@ import aiohttp
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import JSONResponse, Response, StreamingResponse
 
-from selene_agent.api import face_review, review_groups
+from selene_agent.api import face_gallery, face_review, review_groups
 from selene_agent.utils import logger as custom_logger
 from selene_agent.utils.origins import is_same_host_origin
 
@@ -240,6 +240,16 @@ def _dashboard_job(request: Request):
 
 
 _ADMIN = [Depends(_dashboard_job)]
+
+
+@router.get("/people/{person_id}/gallery/v1", dependencies=_ADMIN)
+async def read_gallery(person_id: UUID):
+    return await face_gallery.forward(FACE_REC_API_BASE, person_id)
+
+
+@router.post("/people/{person_id}/gallery/v1", dependencies=_ADMIN)
+async def change_gallery(person_id: UUID, body: face_gallery.Change):
+    return await face_gallery.forward(FACE_REC_API_BASE, person_id, body)
 
 
 @router.get("/detections/{detection_id}/review/v2", dependencies=_ADMIN)

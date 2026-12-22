@@ -12,6 +12,7 @@ export const permissions = {
 	memory_read: ['Read memory', 'Search all household memories and their sources.'],
 	memory_manage: ['Manage memory', 'Add, edit, approve and permanently delete memories.'],
 	people_read: ['People and detections', 'See profiles and detection photos from every camera.'],
+	people_enroll: ['Guided enrollment', 'Preview and save reference photos from cameras selected under Camera snapshots. Requires face review.'],
 	people_review: ['Review faces', 'Dismiss detections and identify or enroll people.'],
 	automation_read: ['Read routines', 'See schedules and execution history across the home.'],
 	automation_manage: ['Manage routines', 'Create and change supported schedules.'],
@@ -40,7 +41,7 @@ export const targets = { home_control: 'home_entities', speakers: 'speakers', ca
 export const phoneGroups = [
 	['Home', ['home_read', 'home_control', 'camera_read', 'speakers']],
 	['Camera activity', Object.keys(visitTargets)],
-	['Personal', ['reminders', 'memory_read', 'memory_manage', 'people_read', 'people_review']],
+	['Personal', ['reminders', 'memory_read', 'memory_manage', 'people_read', 'people_review', 'people_enroll']],
 	['Automations', ['automation_read', 'automation_manage', 'automation_decide', 'automation_admin']],
 	['Audio and system', ['audio_send', 'audio_receive', 'operations_read', 'display_manager']]
 ];

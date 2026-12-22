@@ -10,10 +10,14 @@
 		const next = new Set(draft.grants);
 		if (checked) {
 			next.add(key);
-			if (requires[key]) next.add(requires[key]);
+			for (let parent = requires[key]; parent; parent = requires[parent]) next.add(parent);
 		} else {
 			next.delete(key);
-			for (const [child, parent] of Object.entries(requires)) if (parent === key) next.delete(child);
+			for (const child of next) {
+				for (let parent = requires[child]; parent; parent = requires[parent]) {
+					if (parent === key) next.delete(child);
+				}
+			}
 		}
 		draft.grants = [...next];
 	}

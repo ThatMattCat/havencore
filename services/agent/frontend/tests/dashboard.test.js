@@ -1135,3 +1135,164 @@ test('draw a zone with single taps and invalidate the review when a point moves'
 	await page.getByText('Confirm and save').waitFor();
 	assert.deepEqual(state.writes.at(-1).draft.geometry.zones[0].polygon,polygon);
 });
+
+async function profileGallery(t, width = 390, populated = false) {
+	const {page} = await dashboard(t, width);
+	const state = await reviews(page);
+	const camera = 'camera.porch';
+	const person = {id:robin.person_id, name:robin.person_name, images:[], access_level:'guest',
+		image_count:0, created_at:'2026-12-21T14:00:00Z'};
+	const conditions = {angle:'front', lighting:'day', outdoor:true, hat:false};
+	const proposal = {detection_id:priorId, revision:7, camera, conditions, review_state:'auto',
+		reason:'weak_match', captured_at:person.created_at};
+	state.preview = {...robin, review_state:'auto', actions:['correct','dismiss','add_reference']};
+	state.actions = [];
+	state.expiry = 60;
+	const report = {...fixtures['/face/people/sample/gallery/v1'], person_id:person.id, suggestions:[proposal]};
+	if (populated) {
+		person.images = ['guided','detection_auto'].map((source, i) => ({
+			id:i ? '430c2fd5-6af4-4e65-a6a8-e4dea122d8f7' : river.person_id, source, is_primary:!i,
+			quality_score:0.82, camera:i ? 'camera.entry' : 'camera.hall', available:true,
+			conditions:{angle:i ? 'right' : 'left', lighting:'day', outdoor:false, hat:false}
+		}));
+		person.image_count = person.images.length;
+		report.images = person.images;
+		report.coverage = {...report.coverage, left:1, right:1, day:2};
+		report.missing = ['front','ir','outdoor','hat'];
+		await page.route('**/face/face_images/*/bytes', route =>
+			route.fulfill({contentType:'image/jpeg', body:Buffer.from(state.crop, 'base64')}));
+	}
+	const path = '/people/' + person.id;
+	await page.route('**/face' + path, route => route.fulfill({json:person}));
+	await page.route('**/face/cameras', route => route.fulfill({json:[{camera_entity:camera, camera_exists:true}]}));
+	await page.route('**/face' + path + '/gallery/v1', route => {
+		const r = route.request();
+		assert.equal(r.headers().authorization, undefined);
+		const base = {person_id:person.id};
+		if (r.method() === 'GET') return route.fulfill({json:report});
+		const body = r.postDataJSON();
+		state.actions.push(body);
+		const reply = {...base, action:body.action, camera, sample_id:body.sample_id};
+		if (body.action === 'capture') return route.fulfill({json:{...reply, conditions:{...conditions, hat:body.hat},
+			crop_jpeg:state.crop, proof:evidence, ttl_seconds:state.expiry}});
+		if (body.action === 'approve') return route.fulfill({json:{...robin, id:priorId, action:'add_reference',
+			revision:8, request_id:body.command.request_id, embedding_contributed:true, reference_id:river.person_id,
+			review_state:'auto', removed:0, undo_request_id:null}});
+		if (body.action === 'skip') return route.fulfill({json:{...base, action:'skip', detection_id:priorId}});
+		if (state.lost) return route.abort();
+		return route.fulfill({json:{...reply, reference_id:river.person_id}});
+	});
+	await page.goto(origin + path);
+	await page.getByText('Reference coverage', {exact:true}).waitFor();
+	return {page, state, consent:page.getByLabel(/I have permission to save/), save:button(page, 'Add reference photo')};
+}
+
+test('guide requests one still only on demand, expires or discards it and requires new consent', async t => {
+	const {page, state, consent, save} = await profileGallery(t, 320);
+	const start = button(page, 'Guide a new photo');
+	const capture = button(page, 'Capture one photo');
+	await start.focus();
+	await page.keyboard.press('Enter');
+	await capture.waitFor();
+	await page.keyboard.press('Escape');
+	assert.deepEqual(state.actions, []);
+	await start.click();
+	await page.getByLabel('Wearing a hat').check();
+	await capture.click();
+	await consent.waitFor();
+	assert.ok(await save.isDisabled());
+	assert.ok(state.actions[0].hat);
+	await consent.check();
+	await button(page, 'Discard photo').click();
+	await page.getByAltText('Selected face for Robin').waitFor({state:'detached'});
+	await start.click();
+	state.expiry = 1;
+	await capture.click();
+	await page.getByText('The photo expired without being saved.').waitFor();
+	await button(page, 'Cancel').click();
+	state.expiry = 60;
+	await start.click();
+	await capture.click();
+	await consent.waitFor();
+	assert.ok(await save.isDisabled());
+	await consent.check();
+	assert.equal(await page.getByRole('dialog', {name:'Reference photo'}).evaluate(el => el.scrollWidth <= el.clientWidth), true);
+	await save.click();
+	await page.getByText('Reference photo added for Robin.').waitFor();
+	assert.deepEqual(state.actions.map(b => b.action), ['capture','discard','capture','discard','capture','save_reference']);
+	for (const i of [0,2,4]) assert.equal(state.actions[i].sample_id, state.actions[i+1].sample_id);
+	assert.equal(state.actions[1].proof, undefined);
+	assert.equal(state.actions[5].proof, evidence);
+});
+
+test('gallery verifies current suggestion, skips without dismissal and submits one v2 reference command', async t => {
+	const {page, state, consent, save} = await profileGallery(t);
+	const review = page.getByRole('button', {name:/Check face from camera.porch/});
+	state.preview.revision = 8;
+	await review.click();
+	await page.getByRole('alert').waitFor();
+	await button(page, 'Cancel').click();
+	state.preview.revision = 7;
+	await review.click();
+	await consent.waitFor();
+	assert.ok(await save.isDisabled());
+	assert.deepEqual(state.actions, []);
+	await button(page, 'Skip suggestion').click();
+	await page.getByText(/Suggestion skipped/).waitFor();
+	await review.click();
+	await consent.check();
+	await save.click();
+	await page.getByText('Reference photo added for Robin.').waitFor();
+	assert.deepEqual(state.actions[0], {action:'skip', detection_id:priorId, expected_revision:7});
+	assert.equal(state.actions[1].action, 'approve');
+	checkWrite({id:state.actions[1].detection_id,...state.actions[1].command},
+		{action:'add_reference', person_id:robin.person_id}, priorId);
+	assert.deepEqual(state.writes, []);
+});
+
+test('hiding the gallery discards a face and an uncertain save never repeats', async t => {
+	const {page, state, consent, save} = await profileGallery(t);
+	for (let i=0; i<2; i++) {
+		await button(page, 'Guide a new photo').click();
+		await button(page, 'Capture one photo').click();
+		await consent.check();
+		if (i === 0) {
+			await page.evaluate(() => {
+				Object.defineProperty(document, 'hidden', {value:true, configurable:true});
+				document.dispatchEvent(new Event('visibilitychange'));
+				delete document.hidden;
+			});
+			await page.getByRole('dialog', {name:'Reference photo'}).waitFor({state:'detached'});
+		}
+	}
+	state.lost = true;
+	await save.click();
+	await page.getByText(/Could not verify the change/).waitFor();
+	assert.deepEqual(state.actions.map(b => b.action), ['capture','discard','capture','save_reference']);
+});
+
+test('guided enrollment needs both people grants and keeps camera selection separate', async t => {
+	const {page} = await dashboard(t);
+	await page.goto(origin + '/permissions');
+	const grant = name => page.getByRole('switch', {name, exact:true});
+	await grant('Guided enrollment').check();
+	assert.ok(await grant('Review faces').isChecked());
+	assert.ok(await grant('People and detections').isChecked());
+	assert.ok(!await grant('Camera snapshots').isChecked());
+	await grant('People and detections').uncheck();
+	assert.ok(!await grant('Review faces').isChecked());
+	assert.ok(!await grant('Guided enrollment').isChecked());
+});
+
+test('saved views identify approved and automatic sources and a stale reference cannot confirm a save', async t => {
+	const {page, state, consent, save} = await profileGallery(t, 1024, true);
+	await page.getByText('Approved capture').waitFor();
+	await page.getByText('Automatic', {exact:true}).waitFor();
+	await page.getByText('camera.entry · right · daylight').waitFor();
+	await button(page, 'Guide a new photo').click();
+	await button(page, 'Capture one photo').click();
+	await consent.check();
+	await save.click();
+	await page.getByText(/Could not verify the change/).waitFor();
+	assert.equal(state.actions.length, 2);
+});

@@ -289,3 +289,136 @@ async def test_same_jpeg_under_two_camera_ids_suggested_only_once(scene, pool, m
     assert await pool.fetchval("SELECT count(*) FROM face_suggestions") == 1
     assert len((await summary(scene))["suggestions"]) == 1
     assert len(scene.store.scroll_all_payload()) == 1
+
+
+async def test_guided_capture_approval_and_discard(scene, pool, tmp_path, monkeypatch):
+    import guided
+    url = scene.path + "/gallery/v1"
+    sample = dict(sample_id=str(uuid4()), camera=CAMERA)
+    capture = dict(sample, action="capture", hat=True)
+    image, face = scene.frame(-20, .8, True)
+    assert (await scene.http.post(url, json=dict(capture, consent=True))).status_code == 422
+    pipeline.ha_snapshot.capture_burst.assert_not_called()
+    read = await scene.http.post(url, json=capture)
+    assert read.status_code == 200 and "no-store" in read.headers["cache-control"]
+    pipeline.ha_snapshot.capture_burst.assert_awaited_once_with(camera=CAMERA, n=1, interval_ms=0)
+    data = read.json()
+    assert data["conditions"] == dict(angle="left", hat=True, outdoor=True, lighting="day")
+    assert data["crop_jpeg"] and not ({"path", "embedding", "subject"} & data.keys())
+    save = dict(sample, action="save_reference", proof=data["proof"])
+    assert (await scene.http.post(url, json=dict(sample, action="discard"))).status_code == 200
+    assert (await scene.http.post(url, json=save)).status_code == 409
+    monkeypatch.setattr(guided, "TTL", .01)
+    data = (await scene.http.post(url, json=capture)).json()
+    await asyncio.sleep(.03)
+    assert (await scene.http.post(url, json=dict(save, proof=data["proof"]))).status_code == 409
+    monkeypatch.setattr(guided, "TTL", 60)
+    data = (await scene.http.post(url, json=capture)).json()
+    assert (await scene.http.post(url, json=save)).status_code == 409
+    assert not list(tmp_path.rglob("*.jpg")) and not scene.store.scroll_all_payload()
+    assert not await pool.fetchval("SELECT count(*) FROM face_detections")
+    assert not (await summary(scene))["images"]
+    save["proof"] = data["proof"]
+    result = await scene.http.post(url, json=save)
+    assert result.status_code == 200
+    assert (await scene.http.post(url, json=save)).status_code == 409
+    photo, = (await summary(scene))["images"]
+    assert photo["id"] == result.json()["reference_id"]
+    assert photo["conditions"] == data["conditions"] and photo["camera"] == CAMERA
+    assert photo["source"] == "guided" and not photo["is_primary"]
+    assert len(scene.store.scroll_all_payload()) == 1
+    assert (await scene.http.post(url, json=capture)).status_code == 409
+    monkeypatch.setattr(pipeline.embedder, "detect_and_embed", lambda _: [face, face])
+    assert (await scene.http.post(url, json=capture)).status_code == 422
+    assert not guided._pending
+
+
+async def test_cancel_during_capture_and_revoke_while_saving(scene, pool, monkeypatch, tmp_path):
+    import guided
+    url = scene.path + "/gallery/v1"
+    sample = dict(sample_id=str(uuid4()), camera=CAMERA)
+    capture = dict(sample, action="capture", hat=False)
+    frame, _ = scene.frame()
+    started, finish = asyncio.Event(), asyncio.Event()
+
+    async def slow(**kwargs):
+        started.set()
+        await finish.wait()
+        return [frame]
+
+    with monkeypatch.context() as patch:
+        patch.setattr(pipeline.ha_snapshot, "capture_burst", slow)
+        request = asyncio.create_task(scene.http.post(url, json=capture))
+        await asyncio.wait_for(started.wait(), 2)
+        await scene.http.post(url, json=dict(sample, action="discard"))
+        finish.set()
+        assert (await request).status_code == 409
+    assert not guided._pending
+    phone = uuid4()
+    headers = {"X-Haven-Review-Phone": str(phone)}
+    await pool.execute("""CREATE TABLE paired_devices(pairing_id UUID, cameras TEXT[],
+        people_enroll BOOL, people_access TEXT, display BOOL, revoked_at TIMESTAMPTZ)""")
+    await pool.execute("INSERT INTO paired_devices VALUES ($1,$2,false,'review',false,NULL)", phone, [CAMERA])
+    assert (await scene.http.post(url, json=capture, headers=headers)).status_code == 403
+    await pool.execute("UPDATE paired_devices SET people_enroll=true")
+    other = dict(capture, camera="camera.other")
+    assert (await scene.http.post(url, json=other, headers=headers)).status_code == 403
+    preview = (await scene.http.post(url, json=capture, headers=headers)).json()
+    save = dict(sample, action="save_reference", proof=preview["proof"])
+    assert (await scene.http.post(url, json=save)).status_code == 409
+    select = pipeline.select_saved_face
+
+    async def revoke(*args, **kwargs):
+        await pool.execute("UPDATE paired_devices SET people_enroll=false")
+        return await select(*args, **kwargs)
+
+    monkeypatch.setattr(pipeline, "select_saved_face", revoke)
+    assert (await scene.http.post(url, json=save, headers=headers)).status_code == 403
+    assert not list(tmp_path.rglob("*.jpg")) and not scene.store.scroll_all_payload()
+    assert not guided._pending
+    await scene.http.delete(scene.path)
+
+
+async def test_skip_only_proposal_and_accept_only_fresh_suggestion(scene, pool):
+    await approved_hit(scene.person)
+    url = scene.path + "/gallery/v1"
+    for skip in (True, False):
+        row = await scene.trigger(-20 if skip else 20, .55, shade=int(skip))
+        event = row.detection_id
+        proposal, = (await summary(scene))["suggestions"]
+        before = await db.get_detection(event)
+        preview = await review.preview(event)
+        assert proposal["review_state"] == preview["review_state"]
+        target = dict(detection_id=str(event))
+        command = dict(action="add_reference", person_id=str(scene.person), request_id=str(uuid4()),
+                       evidence_id=preview["evidence_id"], expected_revision=preview["revision"])
+        accept = dict(target, action="approve", command=command)
+        if skip:
+            reject = dict(target, action="skip", expected_revision=preview["revision"])
+            assert (await scene.http.post(url, json=reject)).status_code == 200
+            assert (await scene.http.post(url, json=accept)).status_code == 409
+            assert await db.get_detection(event) == before
+        else:
+            result = await scene.http.post(url, json=accept)
+            assert result.status_code == 200 and result.json()["embedding_contributed"]
+            assert (await scene.http.post(url, json=accept)).json() == result.json()
+        assert not (await summary(scene))["suggestions"]
+
+
+async def test_failed_recheck_consumes_sample_and_profile_erasure_clears_preview(scene, monkeypatch, tmp_path):
+    import guided
+    url = scene.path + "/gallery/v1"
+    sample = dict(sample_id=str(uuid4()), camera=CAMERA)
+    capture = dict(sample, action="capture", hat=False)
+    scene.frame(0, .8)
+    preview = (await scene.http.post(url, json=capture)).json()
+    save = dict(sample, action="save_reference", proof=preview["proof"])
+    with monkeypatch.context() as patch:
+        patch.setattr(pipeline.embedder, "detect_and_embed", lambda _: [])
+        assert (await scene.http.post(url, json=save)).status_code == 409
+    assert (await scene.http.post(url, json=save)).status_code == 409
+    assert not guided._pending
+    assert (await scene.http.post(url, json=capture)).status_code == 200
+    assert (await scene.http.delete(scene.path)).status_code == 200
+    assert not guided._pending
+    assert not list(tmp_path.rglob("*.jpg")) and not scene.store.scroll_all_payload()
