@@ -1,0 +1,164 @@
+# Camera extension and upgrade guide
+
+Use this kit to answer two questions before changing a camera worker.
+Does the candidate preserve the expected observations? What did it cost
+on the same generated inputs? The [recorded comparison](../../docs/services/camera/verification.md#extension-kit)
+gives a baseline for camera 0.23.0. No live service needs to be running.
+
+## First run
+
+Start in `services/camera` with a fresh Linux x86-64 CPython 3.10 virtual
+environment. The [constraints](haven_camera/constraints.txt) cover direct
+and transitive Python dependencies for this environment. Install from
+a prepared wheelhouse with `PIP_NO_INDEX=1 PIP_FIND_LINKS=/path/to/wheels`
+for a disconnected build. Include the pinned setuptools build requirement.
+Once installed, all commands below work offline with no model files,
+credentials, database, device, broker or recipients.
+
+```sh
+python -m pip install -c haven_camera/constraints.txt '.[api,detection,video,test]'
+python -m pip check
+export OPENBLAS_NUM_THREADS=1
+out=$(mktemp -d)
+haven-camera-replay fixtures/smoke.json > "$out/replay.json"
+haven-camera-kit manifest > "$out/manifest.json"
+haven-camera-kit reference > "$out/api.json"
+haven-camera-settings schema > "$out/settings.json"
+haven-camera-kit resources > "$out/resources.json"
+PYTHONPATH=../agent haven-camera-kit video > "$out/video.json"
+python -m unittest discover -s tests -p test_adapter_contract.py -v
+python -m unittest discover -s tests -p test_kit.py -v
+printf 'Reports in %s\n' "$out"
+```
+
+The wheel contains the fixture detector, generators, scorer and dependency
+pins. The source distribution also includes the guide, synthetic fixtures
+and contract tests. The video comparison needs the same server revision's
+[scene selector](../agent/selene_agent/services/scene_media.py). Only the
+video comparison imports that module. Its source digest is in the report.
+No agent startup or inference is involved. The optional CPU contract test
+skips without `HAVEN_CAMERA_TEST_MODEL`. To run it and compare the incumbent,
+provision the [pinned SSD](README.md#reproduce-the-benchmark) separately, set
+that variable, rerun the contract suite and use
+`haven-camera-kit resources --model "$HAVEN_CAMERA_TEST_MODEL"`.
+A missing or mismatched model fails the command. No fallback or download.
+
+### Reading a comparison
+
+Keep one directory per revision and record the commit and wheel digest
+alongside it. Compare the `results` objects from two runs first. They are
+deterministic for the same fixtures and pinned environment. For example,
+repeat the sample run and check its work counts.
+
+```sh
+haven-camera-kit resources > "$out/second.json"
+python - "$out/resources.json" "$out/second.json" <<'PY'
+import json, pathlib, sys
+a, b = [json.loads(pathlib.Path(p).read_text()) for p in sys.argv[1:]]
+if a["results"] != b["results"]:
+    sys.exit("Work or outcomes changed. Compare the two results sections.")
+print("Same work and outcomes")
+PY
+```
+
+- `resources` uses the [panorama](haven_camera/panorama.py) and
+  [scanner scorer](haven_camera/benchmark.py) unchanged for both detectors.
+  The 24 generated frames, three simulated packet rings and video use no
+  randomness. Match each `results.scanner.runs` entry to the same index
+  in `measurements.scanner_runs`. Scan times exclude fixture generation
+  and one warm-up frame. p50 and p95 use nearest rank on scanned frames.
+  The time per call includes gate cost. Count skipped, unsupported and
+  missed boxes separately. Compare classes only where both models support them.
+- `video` reports decoded source frame numbers, payload bytes, action
+  order and misses for four sampling policies. Each nested list is one
+  proposed request. Three windows stay separate. The synthetic marker
+  reader measures what survived selection. `model_inference: null` leaves
+  interpretation, unsupported claims, model latency, GPU memory, queue
+  delay and concurrent voice impact unmeasured.
+- Repeat in fresh processes with the same environment and competing work.
+  `measurements.process` includes imports for the workload, setup, warm-up
+  and generation. Peak RSS covers the process lifetime. Block I/O counters
+  count operations. Both CPU times are seconds across threads. These
+  figures exclude other processes and host telemetry. An absent optional
+  package is null. Compare the installed versions to the pins before
+  interpreting a change. See the [scorecard](../../docs/services/camera/verification.md#scorecard)
+  for the separate load, accuracy and hardware trials.
+
+## Add a region detector
+
+| Boundary | Modules and responsibility |
+|---|---|
+| Logic | [domain](haven_camera/domain.py) defines observations, clocks and manifests. [Replay](haven_camera/replay.py) injects time, IDs and recorded boxes. Keep this path standard-library only. |
+| Input | [Settings](haven_camera/settings.py) resolves inventory and limits. [Ingest](haven_camera/ingest.py) supervises decoders. [Masking](haven_camera/masking.py) applies exclusions before analysis. |
+| Inference | [Scanner](haven_camera/detection.py) owns the gate, transforms and merging. The region adapter sees one padded square. [Coral](haven_camera/coral.py) schedules complete frames and fallback. |
+| History | [Tracking](haven_camera/tracking.py) and [spatial rules](haven_camera/spatial.py) produce local facts. [Visits](haven_camera/visits.py) owns revisions. [Feed](haven_camera/visit_feed.py) projects them for the private API. |
+| Service | [Shadow](haven_camera/shadow.py) owns worker lifetime. [Service](haven_camera/service.py) registers authenticated routes. Face matching, authorization, policies and delivery keep their existing [owners](../../docs/services/camera/design.md#service-boundaries). |
+
+1. Copy the shape of [PaintedParcel](haven_camera/sample_adapter.py).
+   It finds one known paint color in generated pixels. It uses the existing
+   fixture slot only in the benchmark. The normal replay adapter continues
+   to read recorded boxes. Never use paint matching for real parcel detection.
+2. Declare a v1 manifest with supported classes, square size and format,
+   settings schema, required devices, verified model checksum and fallback.
+   Provide `healthy()`. Use a fixed factory in reviewed code. Keep modules,
+   commands, URLs and model paths out of YAML and rules. Keep live selection
+   disabled while testing. Add model provenance to [manifests](haven_camera/manifests.py).
+3. Follow the [scanner contract](README.md#scanner-contract). Return up to
+   128 immutable detections with normalized left, top, right, bottom edges
+   relative to the padded RGB input. Map only supported labels. Never retain
+   pixels. Respect the absolute loop deadline, propagate cancellation and
+   report lost coverage on failure. Isolate native calls and drain or
+   terminate them before reusing their slot.
+4. Add a factory, positive frame and class to the shared
+   [contract tests](tests/test_adapter_contract.py). Check unknown model
+   IDs and invalid tensors separately in the adapter tests. Use
+   `await benchmark.compare(candidate)` for the same six scan policies.
+   Compare per-class denominators, false positives, masks, deadlines,
+   restart and stale data before considering any live registration.
+
+To trace an unexpected visit, use seed 42 in `replay.json`. Follow
+`replay-42-visit-3` to the vehicle and delayed motion observations at
+500 ms, then compare capture and receipt times with
+[the scenario](fixtures/smoke.json). A scanner skip, a missed box and a
+missing observation require different fixes. See [scenario v1](README.md#scenario-v1).
+
+## Upgrade or revert
+
+Camera 0.23.0 adds offline commands and additive timing fields. There is
+no data migration, owner default change, new active detector, client update
+or change to settings, pairing, visits or MQTT. The
+[compatibility table](README.md#extending-the-service) tracks older readers.
+
+1. **Freeze the baseline.** Keep the previous wheel, constraints, exact
+   image digest, model files and checksums in a local release directory.
+   The manifest lists camera-owned weights by filename with format,
+   license, origin, byte cost, adapter and runtime. `adapter.model_checksum`
+   is SHA-256. Keep the CPython 3.9 [worker](README.md#runtime-and-model-pins)
+   separate. The image base pin does not freeze OS packages installed later.
+   Save the built image and its package inventory too. Keep backups of
+   settings, media, database and matching gallery/vector state private.
+2. **Build one candidate.** Change one adapter or model at a time. Update
+   its byte checks and pins, version in `haven_camera/__init__.py`, shadow
+   image tag, smoke command and compatibility table. Build with
+   `python -m pip wheel --no-deps .` in a clean workspace. Install the wheel
+   in a second environment. Compare manifests, replay, resource and video
+   reports with the baseline. Inspect actual observed classes and cost.
+3. **Check readers.** Compare generated settings, inventory, profiles,
+   OpenAPI routes, setup and HA bodies and notice schemas. The generated
+   reference includes optional mounts. Consult the [API reference](../../docs/api-reference.md)
+   for credentials, binary inputs and response semantics. Add optional
+   fields first and run old readers on new results. For incompatible
+   changes ship parallel readers, migrate a copy, compare and document
+   retirement before removing the old path. Keep incompatible embeddings
+   in separate collections with deletion and revocation applied to both.
+4. **Gate release.** Rehearse in isolation with delivery disabled. Record
+   migrations, changed behavior, owner defaults and client compatibility.
+   A release or device trial needs separate authorization. Follow the
+   [release gates](../../docs/services/camera/verification.md#release-and-recovery).
+5. **Revert on regression.** For the kit, switch back to the retained
+   environment and rerun the baseline. For an authorized trial, stop
+   affected production and delivery, fence the old revision, drain pending
+   work and clear buffers. Restore the known-good worker and compatible
+   settings as a new revision. Check masks, grants, deletions and one active
+   producer before resuming. Keep newer records readable. Never rewind
+   privacy decisions or replay missed notifications.

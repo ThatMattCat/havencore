@@ -89,11 +89,11 @@ need only a source profile and calibration. A new rule over existing facts
 should need only configuration. Change the shared schema when a new fact
 has meaning outside its adapter.
 
-Keep a short contributor guide beside the service. Include a local
-fixture-only quick start, the module dependency map, the generated API
-and settings reference, a sample adapter with a test, and a troubleshooting
-path from one synthetic visit back to its observations. Ship a compatibility
-matrix for service, adapter, model, settings and event versions. New optional
+The [contributor guide](../../../services/camera/EXTENDING.md) covers
+fixture replay, module dependencies, generated API and settings references,
+the sample adapter, contract tests and upgrade checks. Keep the
+[compatibility table](../../../services/camera/README.md#extending-the-service)
+current for service, adapter, model, settings and event versions. New optional
 fields must leave older consumers working. For breaking changes add a
 parallel reader, migrate on a copy, compare results and announce the
 retirement window before removing the old reader.

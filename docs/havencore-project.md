@@ -52,8 +52,9 @@ CAM-11d groups wildlife sightings in a browsable activity recap on the dashboard
 CAM-11e answers private camera history questions through a paired phone API.
 CAM-12a surfaces camera health and performance on the dashboard and phone.
 CAM-12b rehearses bounded sensitivity and delay changes with fake Home Assistant devices.
+CAM-12c packages an offline detector example, benchmarks and upgrade guide.
 Verified locally, awaiting rollout. Next in the [camera queue](#camera-work),
-CAM-12c packages the benchmark and extension kit.
+CAM-12d rehearses migration, coexistence and rollback in isolation.
 HC-01 through HC-38 remain complete and deployed.
 For each `next` or `fresh next`, follow [Next steps](#next-steps)
 and the [handoff instructions](#working-across-checkouts).
@@ -1436,9 +1437,17 @@ household media, real notifications and deployment remain separate.
     mobile coverage. Companion docs only. Physical calibration remains
     separate. No deployment, household capture, device changes or real
     notifications. CAM-12c can reuse the deterministic replay examples.
-- [ ] **CAM-12c — Package the benchmark and extension kit.**
+- [x] **CAM-12c — Package the benchmark and extension kit.**
   Server. Include a sample adapter, contract tests, dependency and model
   manifests, repeatable resource and video comparison reports and upgrade guide.
+  - Verified in havencore, 2026-12-22. The [0.23.0 kit](../services/camera/EXTENDING.md)
+    includes adapter contracts, model and dependency manifests and generated
+    references. [Repeated comparisons](services/camera/verification.md#extension-kit)
+    matched for the sample, CPU SSD and video. All 252 camera and 14 host
+    tests passed, plus seven offline vLLM loader cases. CAM-12d can reuse
+    the kit for compatibility checks. Model interpretation and hardware
+    remain separate. No deployment, household capture, device changes
+    or real notifications.
 - [ ] **CAM-12d — Rehearse migration, coexistence and rollback.**
   Both. Run isolated end-to-end replay, compatibility, privacy, accessibility,
   failure and recovery suites. Record remaining hardware gates separately.

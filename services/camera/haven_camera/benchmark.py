@@ -96,6 +96,7 @@ async def measure(backend: RegionDetector, frames, **config) -> dict:
             latencies.append(duration)
         score(counts, truth, scan)
     scanner.stop()
+    latencies.sort()
     return {
         "detector": profile.camera.detector.model_dump(),
         "min_score": profile.min_score,
@@ -103,11 +104,15 @@ async def measure(backend: RegionDetector, frames, **config) -> dict:
         "reasons": dict(reasons),
         "calls": calls,
         "cpu_seconds": round(cpu, 3),
+        "wall_seconds": round(elapsed, 6),
+        "p50_scanned_frame_ms": round(
+            1000 * latencies[math.ceil(len(latencies) * 0.5) - 1], 2
+        ),
         "frames_per_s": round(len(frames) / elapsed, 2),
         "calls_per_s": round(calls / elapsed, 2),
         "mean_ms_per_call": round(1000 * elapsed / calls, 2),
         "p95_scanned_frame_ms": round(
-            1000 * sorted(latencies)[math.ceil(len(latencies) * 0.95) - 1], 2
+            1000 * latencies[math.ceil(len(latencies) * 0.95) - 1], 2
         ),
         "classes": {k: asdict(v) for k, v in counts.items()},
     }

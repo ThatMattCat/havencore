@@ -8,48 +8,13 @@ import sys
 ACTION = 356  # one source frame, between samples of the full 30-second clip
 
 
-def numbered(seconds):
-    from datetime import datetime, timedelta, timezone
-
-    from haven_camera.encoding import clip
-    from haven_camera.masking import Mask
-    from haven_camera.settings import Region
-    from haven_camera.video import Picture
-
-    session = object()
-    origin = datetime(2030, 1, 1, tzinfo=timezone.utc)
-
-    def picture(i):
-        start = i * 1000 // 30
-        at = origin + timedelta(milliseconds=start)
-        # Two lossless color channels encode the source number. The third
-        # marks the brief action. The left edge must stay black throughout.
-        pixel = bytes([i // 256, i % 256, 255 if i == ACTION else 0])
-        return Picture(
-            ("demo", "main"),
-            1,
-            i,
-            start,
-            at,
-            at,
-            0,
-            session,
-            96,
-            64,
-            pixel * (96 * 64),
-            (i + 1) * 1000 // 30 - start,
-        )
-
-    mask = Mask((Region(polygon=[[0, 0], [0.2, 0], [0.2, 1], [0, 1]]),))
-    return clip(picture(0), map(picture, range(1, seconds * 30)), mask)
-
-
 def generate():
+    from haven_camera.video_benchmark import numbered
     from selene_agent.services.scene_media import select
 
     cases = {}
     for seconds in (4, 16, 30):
-        data, duration = numbered(seconds)
+        data, duration = numbered(seconds, {ACTION: 255})
         cases[f"source-{seconds}"] = base64.b64encode(data).decode("ascii")
     for seconds in (4, 16):
         result = select(data, duration, ACTION * 1000 // 30, "action", seconds)

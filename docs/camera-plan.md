@@ -38,6 +38,8 @@ processing pressure, fallback and available recognition outcomes on both
 clients. The dashboard [calibration simulator](api-reference.md#camera-calibration-simulator)
 compares synthetic examples and rehearses change and restore with fake
 Home Assistant devices. Physical calibration and trials remain separate.
+The [extension kit](../services/camera/EXTENDING.md) compares detector cost,
+ring usage and video sampling on generated inputs.
 The [setup editor](../services/camera/README.md#dashboard-camera-setup)
 can configure and pause individual shadow cameras using preapproved inputs.
 Owners can [draw or enter vertices](../services/camera/README.md#edit-zones-exclusions-and-lines)

@@ -1,0 +1,126 @@
+"""Build offline camera references or compare fixed, synthetic workloads."""
+
+import asyncio
+import json
+import sys
+from hashlib import sha256
+from pathlib import Path
+from time import perf_counter
+from types import SimpleNamespace
+
+from . import __version__, manifests
+from .settings_cli import Parser
+
+
+def reference() -> dict:
+    from .ha import Report
+    from .service import application
+    from .setup import Request
+    from .visit_feed import Notice
+
+    # Register all optional routes without constructing a supervisor. Never
+    # serve the app, run a handler, or consult operator configuration.
+    app = application(
+        SimpleNamespace(dsn=None, root=None),
+        "r" * 43,
+        "m" * 43,
+        "h" * 43,
+        edit_token="e" * 43,
+        setup_token="s" * 43,
+    )
+    app.version = __version__
+    return {
+        "schema_version": 1,
+        "private_api": app.openapi(),
+        # These bounded bodies are parsed directly from the request stream.
+        "setup_request": Request.model_json_schema(),
+        "ha_report": Report.model_json_schema(),
+        "notice": Notice.model_json_schema(),
+    }
+
+
+def benchmark(command: str, model: Path | None = None) -> dict:
+    import resource
+
+    environment = manifests.environment()
+    before = resource.getrusage(resource.RUSAGE_SELF)
+    start = perf_counter()
+    if command == "resources":
+        from . import resource_benchmark
+
+        results, measurements = resource_benchmark.run(model)
+    elif command == "video":
+        from selene_agent.services import scene_media
+
+        from . import video_benchmark
+
+        environment["scene_media_sha256"] = sha256(
+            Path(scene_media.__file__).read_bytes()
+        ).hexdigest()
+        results, measurements = video_benchmark.run(scene_media.select)
+    else:
+        raise ValueError("unknown comparison")
+    elapsed = perf_counter() - start
+    after = resource.getrusage(resource.RUSAGE_SELF)
+    measurements["process"] = {
+        "wall_seconds": round(elapsed, 6),
+        "user_seconds": round(after.ru_utime - before.ru_utime, 6),
+        "system_seconds": round(after.ru_stime - before.ru_stime, 6),
+        "peak_rss_bytes": after.ru_maxrss * (1 if sys.platform == "darwin" else 1024),
+        "block_inputs": after.ru_inblock - before.ru_inblock,
+        "block_outputs": after.ru_oublock - before.ru_oublock,
+    }
+    return {
+        "schema_version": 1,
+        "benchmark": command,
+        "synthetic": True,
+        "environment": environment,
+        "results": results,
+        "measurements": measurements,
+    }
+
+
+def main() -> int:
+    parser = Parser(description=__doc__)
+    commands = parser.add_subparsers(dest="command", required=True)
+    commands.add_parser(
+        "manifest", help="show pinned dependencies, adapters and models"
+    )
+    commands.add_parser(
+        "reference", help="generate the private API and event reference"
+    )
+    commands.add_parser(
+        "video", help="compare sampling using the agent checkout on PYTHONPATH"
+    )
+    scan = commands.add_parser(
+        "resources", help="compare scanner policies and packet ring usage"
+    )
+    scan.add_argument(
+        "--model", type=Path, help="local pinned ONNX SSD instead of the sample adapter"
+    )
+    args = parser.parse_args()
+    try:
+        if args.command == "manifest":
+            report = manifests.inventory()
+        elif args.command == "reference":
+            report = reference()
+        else:
+            report = benchmark(args.command, getattr(args, "model", None))
+        output = json.dumps(report, indent=2, sort_keys=True, allow_nan=False)
+    except ImportError:
+        print(
+            "Install kit extras. For video add services/agent to PYTHONPATH.",
+            file=sys.stderr,
+        )
+        return 2
+    except (ValueError, OSError, RuntimeError, asyncio.TimeoutError):
+        print(
+            "Camera kit failed. Check fixture, runtime and model pins.", file=sys.stderr
+        )
+        return 2
+    print(output)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

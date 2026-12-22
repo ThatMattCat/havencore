@@ -10,6 +10,8 @@ The [shadow service](#shadow-service) can compare these results with a
 legacy burst. The existing camera path stays in service.
 See the [design](../../docs/services/camera/design.md)
 and [verification plan](../../docs/services/camera/verification.md).
+The [extension and upgrade guide](EXTENDING.md) covers the offline
+benchmark kit, dependency and model inventories, contracts and rollback.
 
 ## Offline smoke test
 
@@ -916,7 +918,7 @@ and the PostgreSQL and Mosquitto images from Compose cached locally, run
 
 ```sh
 docker compose --profile kokoro --profile camera-shadow config --quiet
-docker build -t havencore-camera:0.22.0 services/camera
+docker build -t havencore-camera:0.23.0 services/camera
 HAVEN_CAMERA_TEST_MODEL=/absolute/path/to/ssd_mobilenet_v1_12.onnx services/camera/test-shadow.sh
 ```
 
@@ -1389,6 +1391,14 @@ vehicle and delayed motion at 500 ms. Compare `observed_at` with
 
 ## Extending the service
 
+Use the [fixture-only quick start](EXTENDING.md#first-run) to generate
+the private API and settings references. Run `haven-camera-kit resources`
+to compare the [sample adapter](haven_camera/sample_adapter.py) on the
+panorama and reproduce the three-ring memory check. From this directory,
+`PYTHONPATH=../agent haven-camera-kit video` compares four sampling policies
+on one generated sequence. See [results](../../docs/services/camera/verification.md#extension-kit)
+and [upgrade steps](EXTENDING.md#upgrade-or-revert).
+
 - [domain.py](haven_camera/domain.py) owns the clock, source and detector
   protocols and observation pipeline. Keep runtime dependencies outside it.
 - [scenario.py](haven_camera/scenario.py) validates all input before replay.
@@ -1407,6 +1417,7 @@ vehicle and delayed motion at 500 ms. Compare `observed_at` with
 
 | Package | Adapter interface | Scenario and report | Settings | Models and live contracts |
 |---|---|---|---|---|
+| 0.23.0 | Replay-only painted parcel region detector v1 | Kit reports v1, unchanged scenario v1 | YAML v1 unchanged | Same model pins, private visits and notices v1 |
 | 0.22.0 | Masked sample repeats and worker counters | Replay unchanged | No change | Additive health fields and optional rejection category, unchanged notices |
 | 0.21.0 | Scoped recap observations and candidate clips | Scenario replay unchanged | No change | Optional animal type on tracked sightings, unchanged notices |
 | 0.20.0 | Setup geometry and walk preview | Scenario replay unchanged | YAML v1 adds optional exclusion IDs | Camera-local edits, revision checks on evidence in progress |

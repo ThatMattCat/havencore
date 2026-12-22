@@ -14,7 +14,7 @@ household activity out of published test results.
 
 [Sizing](#first-sizing-calculation) · [CPU](#cpu-detection-baseline) · [Coral](#direct-usb-coral-trial) ·
 [Tracking](#tracker-comparison) · [Face selection](#track-face-selection) · [Shadow](#shadow-comparison) ·
-[Test scenes](#required-scenarios) · [Scorecard](#scorecard) ·
+[Extension kit](#extension-kit) · [Test scenes](#required-scenarios) · [Scorecard](#scorecard) ·
 [Vision comparison](#video-model-experiment) · [Rollout](#release-and-recovery)
 
 ## Single-server budget
@@ -1194,6 +1194,66 @@ counts illustrate the decision rule only.
 - No deployment, household capture, device changes or real notifications.
   Measuring physical sensitivity, timing and missed events requires a
   separate controlled trial with independent labels.
+
+### Extension kit
+
+CAM-12c, 2026-12-22. Built the camera 0.23.0 source distribution and
+wheel offline on Linux x86-64, CPython 3.10.12. Follow the
+[quick start](../../../services/camera/EXTENDING.md#first-run) for the
+commands, pins, fixture generators and interpretation. Each of the
+three comparisons ran twice in fresh processes with
+`OPENBLAS_NUM_THREADS=1`. Each pair produced identical `results`.
+Times and peak memory below are observed ranges, including setup.
+
+| Workload | Wall seconds | CPU core-seconds | Peak RSS MiB |
+|---|---:|---:|---:|
+| Painted parcel and rings | 1.11–1.21 | 1.11–1.21 | 108.7–109.1 |
+| ONNX SSD and rings | 8.11–8.16 | 19.83–20.08 | 253.1–254.7 |
+| Numbered video | 0.436–0.442 | 0.436–0.442 | 80.4–80.5 |
+
+- The two detectors saw the same 24 generated frames. Whole-frame
+  policies made 24, 10 and 13 calls. Overlapping tiles made 48, 20
+  and 26. The [sample](../../../services/camera/haven_camera/sample_adapter.py)
+  found the painted parcel in 4, 1 and 2 of four labeled frames for
+  each layout. The remaining frames were skipped by the motion gate.
+  SSD lacks that class. Continuous scanning with SSD found 6 of 21
+  person boxes in whole frames and 20 of 21 with tiles.
+- The [ring trial](../../../services/camera/haven_camera/resource_benchmark.py)
+  retained 20,000,000 bytes per camera at 20, 60 and 120 simulated
+  seconds. Each of three rings expired 1,000 of 1,200 packets and held
+  zero bytes after clear. This checks memory accounting without readers.
+- The [video comparison](../../../services/camera/haven_camera/video_benchmark.py)
+  ran one masked, silent 900-frame sequence through the camera encoder
+  and compared uniform sampling to the agent's real scene selector.
+  The blue channel marks approach, placement and departure. Placement
+  lasts only frame 356. The reader checked the two other channels against
+  source frame numbers and verified that the masked edge stayed black.
+
+| Policy | Requests | Samples | Surviving markers | Selection and decode ms |
+|---|---:|---:|---|---:|
+| Still pair | 1 | 2 | Placement | 44–45 |
+| Uniform | 1 | 32 | Approach, departure | 23 |
+| Four-second window | 1 | 8 | Placement | 40 |
+| Three separate windows | 3 | 24 | Approach, placement, departure | 118–119 |
+
+The timed policies received synthetic cues. Only three separate windows
+preserved all three markers. The [CPU loader check](#timed-scene-evidence)
+also passed all seven cases in the pinned vLLM image without networking.
+This measures action survival through sampling. Visual interpretation,
+unsupported model claims, GPU use, concurrent voice impact, long load
+tests and hardware trials still need separate evidence.
+
+All 252 camera tests passed on the installed wheel, with disposable
+PostgreSQL 15 and Mosquitto, loopback RTSP, pinned ONNX models and
+simulated Coral faults. The [shared contract](../../../services/camera/tests/test_adapter_contract.py)
+covered the example and CPU SSD. [Kit tests](../../../services/camera/tests/test_kit.py)
+checked the inventories and reference, masked pixels, time maps, repeat
+runs and redacted errors. Local file sizes and SHA-256 digests matched
+all four model entries. The separate TFLite CPU control passed six
+policies with the pinned CPython 3.9 environment including ctypes.
+The 14 host runner tests, Ruff, Compose validation and mobile coverage
+also passed. No deployment, device changes, household media or real
+notifications.
 
 ### Required scenarios
 
