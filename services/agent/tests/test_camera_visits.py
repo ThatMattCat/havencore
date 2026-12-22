@@ -162,6 +162,9 @@ async def source(monkeypatch, tmp_path, client):
             await s.hook(request.path)
         if s.fail:
             return s.fail()
+        if request.path == "/recap" and hasattr(s, "feed"):
+            s.query = dict(request.query)
+            return web.json_response(s.feed)
         if request.path == "/cameras":
             return web.json_response(
                 {"schema_version": 1, "cameras": ["entry", "drive"], "edit_cameras": ["entry"]}
@@ -201,7 +204,8 @@ async def source(monkeypatch, tmp_path, client):
     app = web.Application()
     app.router.add_get("/{path:.*}", handle)
     app.router.add_post("/visits/" + s.visit + "/move", move)
-    runner = web.AppRunner(app)
+    # Match the private camera service, which suppresses access logs.
+    runner = web.AppRunner(app, access_log=None)
     await runner.setup()
     try:
         await web.TCPSite(runner, "127.0.0.1", 0).start()

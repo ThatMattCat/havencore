@@ -751,6 +751,12 @@ Sound counts and **Show clip frame** follow their separate grants below.
 This [recap](api-reference.md#wildlife-and-activity-recap) works without an
 alert invitation. It adds no room access or delivery.
 
+The [private question API](api-reference.md#private-camera-history-questions)
+uses the same visit permissions on one camera. A selected person requires
+people access. The server cannot tell who is holding a phone or infer when
+they were away. This is a server feature with no Android question control
+yet. Keep private questions out of ordinary chat and shared displays.
+
 For the dashboard, use **Activity** to filter and expand camera visits.
 [Split and merge](../services/camera/README.md#dashboard-visit-edits)
 require a separate opt-in. This lets anyone with dashboard access change

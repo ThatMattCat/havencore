@@ -906,6 +906,65 @@ return version 1 JSON and recheck access after processing.
   or the decoder is unavailable, the visit can still be read separately.
   Face crops and live snapshots never substitute for a missing clip.
 
+### Private camera history questions
+
+CAM-11e adds a read-only `POST /api/companion/pairing/visits/ask` for a
+personal phone with [visit history](#authorized-camera-visits). Use the
+HTTPS bearer, no dashboard header or query string, and an
+`application/json` body of at most 4 KiB. For example, send
+
+```json
+{
+  "schema_version": 1,
+  "camera": "demo_entry",
+  "question": "Show people yesterday between noon and 4 PM",
+  "zone": "path"
+}
+```
+
+Use one exact camera ID and a question of 1–256 characters. Optional
+`zone` selects a service zone ID. Optional `person_id` selects a profile
+UUID and requires people access. Only a direct identified decision for
+that observation can match. No names, chat IDs or speaker identification.
+Unknown fields and duplicate keys return 422. Oversize bodies return 413.
+The [visit errors](#authorized-camera-visits) apply, including 403 for a
+sound question without sound access. Responses use private, no-store.
+
+The [English parser](../services/agent/selene_agent/api/visit_question.py)
+supports “What happened today?”, “Did anyone stop by in the last hour?”,
+“What animals visited overnight?” and “Show deliveries in the porch zone
+yesterday from 12:00 to 16:00”. Other subjects include vehicles, motion,
+doorbell, contact, knocks, barking, impacts, alarms, horns, breaking glass
+and loud sounds. Use a single subject and one time interval.
+
+- Use today, yesterday, an ISO date, the last 1–1440 minutes or 1–24
+  hours, or overnight (yesterday at 18:00 to today at 06:00). A clock
+  range defaults to today. Intervals use `CURRENT_TIMEZONE` (UTC if
+  unset), include the start and exclude the end, capped at the present.
+- Use AM or PM, noon, midnight or a 24 hour clock. For a repeated hour,
+  include the offset on each ambiguous time, such as `01:15-04:00`.
+  Unclear, missing, skipped or future-only times, unsupported wording
+  and first-person identity questions return a clarification.
+
+Both outcomes return 200 with `schema_version: 1`, `camera`, `timezone`,
+`status`, plain `text`, `partial`, `gaps` and `sources`. A `clarify` reply
+has empty arrays and performs no camera read. An `answer` adds `since`,
+`until` and any resolved `zone` and `label`. All timestamps include offsets.
+
+- `sources` lists up to eight matching visits, newest match first. Use
+  `visit_id` with the response camera to open fresh detail. Each source
+  gives `observation_id`, `observed_at`, `label`, `kind` (object, ha or
+  sound) and `evidence`. A zone match adds `zone_event` (entry, exit,
+  dwell or stop) and `event_at`. A tentative `possible_species` may be
+  present. Package reports alone cannot establish a delivery.
+- Evidence references have `evidence_id`, `kind` and `expires_at` under
+  the existing people and clip grants. Fetch media separately after
+  checking the visit. The question response contains no media.
+- `gaps` lists up to 16 interruption times for the camera, independent of
+  the subject. `partial` flags a [search limit](services/camera/design.md#answer-history-questions).
+  Narrow the interval when set. Even a complete search without recorded
+  gaps cannot prove continuous coverage or absence.
+
 ### Dashboard Activity
 
 CAM-08b adds these capabilities only to `/api/camera-visits`. The phone
@@ -1231,6 +1290,7 @@ Keep credentials, playback paths and payloads out of logs.
 | `GET /automations`, `GET /automations/runs`, `POST /automations/forecast`, `POST /automations/change` | [Schedules, traces, management and household pause](companion-pairing.md#automation-access-hc-15) |
 | `POST /automations/runs/{run_id}/review`, `POST /automations/runs/{run_id}/decide` | [Time-limited review proof and one decision](companion-pairing.md#paired-requests) |
 | `GET /visits/access`, `GET /visits`, `GET /visits/{visit_id}`, `GET /visits/{visit_id}/evidence/{evidence_id}` | [Scoped history and evidence](#authorized-camera-visits) for personal phones |
+| `POST /visits/ask` | [Private camera history questions](#private-camera-history-questions) for one authorized camera |
 | `GET /camera-alerts`, `POST /camera-alerts`, `DELETE /camera-alerts/{delivery_id}` | [Private camera alerts](#camera-alert-pickup), optional endpoint and posting receipt |
 | `GET /display/{assignment}/camera-alerts`, `DELETE /display/{assignment}/camera-alerts/{delivery_id}`, `GET /display/{assignment}/camera-alerts/{delivery_id}/frame` | [Assignment-bound camera messages](#camera-alert-pickup), dismissal and optional public JPEG |
 | `GET /camera-rules/access`, `GET /camera-rules`, `POST /camera-rules` | [Camera policies and private opt-ins](#camera-rules-and-recipients) for selected personal phones |

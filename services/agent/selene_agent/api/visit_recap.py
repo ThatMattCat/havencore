@@ -82,20 +82,14 @@ class Recap(wire.Record):
     encounters: list[Encounter]
 
 
-def _encounter(rows: list[Sample]) -> Encounter:
-    sources = {}
+def assess_species(rows: list[Sample]):
     types = set()
     strong = defaultdict(set)
     objects = False
-    best = None
     for row in rows:
-        if row.visit_id not in sources:
-            sources[row.visit_id] = Source(visit_id=row.visit_id, observed_at=row.observed_at)
         if row.kind != "object":
             continue
         objects = True
-        if row.preview and (best is None or (row.score or 0) > (best.score or 0)):
-            best = row
         if row.animal_type:
             types.add(row.animal_type)
             if (row.score or 0) >= 0.8:
@@ -108,6 +102,18 @@ def _encounter(rows: list[Sample]) -> Encounter:
         species = next(iter(types))
     else:
         assessment = "insufficient" if objects else "sensor_only"
+    return assessment, species
+
+
+def _encounter(rows: list[Sample]) -> Encounter:
+    sources = {}
+    best = None
+    for row in rows:
+        if row.visit_id not in sources:
+            sources[row.visit_id] = Source(visit_id=row.visit_id, observed_at=row.observed_at)
+        if row.preview and (best is None or (row.score or 0) > (best.score or 0)):
+            best = row
+    assessment, species = assess_species(rows)
     return Encounter(
         started_at=rows[0].observed_at,
         last_at=rows[-1].observed_at,
@@ -121,15 +127,11 @@ def _encounter(rows: list[Sample]) -> Encounter:
     )
 
 
-def summarize(feed: Feed) -> Recap:
+def validate_samples(feed: Feed):
     from .camera_visits import deny
 
-    by_label = defaultdict(set)
-    visits, seen = set(), set()
-    encounters, group = [], []
-    gaps = 0
-    stream = None
-    for row in sorted(feed.items, key=lambda r: (r.observed_at, r.kind != "gap", r.id)):
+    seen = set()
+    for row in feed.items:
         if (
             row.camera != feed.camera
             or not feed.since <= row.observed_at < feed.until
@@ -142,6 +144,16 @@ def summarize(feed: Feed) -> Recap:
         ):
             deny(502)
         seen.add(row.id)
+
+
+def summarize(feed: Feed) -> Recap:
+    validate_samples(feed)
+    by_label = defaultdict(set)
+    visits = set()
+    encounters, group = [], []
+    gaps = 0
+    stream = None
+    for row in sorted(feed.items, key=lambda r: (r.observed_at, r.kind != "gap", r.id)):
         if row.kind == "gap":
             gaps += 1
             stream = None
@@ -174,18 +186,12 @@ def summarize(feed: Feed) -> Recap:
     )
 
 
-async def read(reader, window: Window) -> Recap:
+async def read_feed(reader, camera, since, until, *, previews=False) -> Feed:
     from . import camera_visits as visits
 
-    camera = window.camera
     reader.require(camera)
-    try:
-        until = (window.until or datetime.now(UTC)).astimezone(UTC)
-        since = until - timedelta(days=1)
-    except OverflowError:
-        visits.deny(422)
     sound = camera in reader.access.sound_cameras
-    clips = camera in reader.access.clip_cameras
+    clips = previews and camera in reader.access.clip_cameras
     feed = await visits._read(
         Feed,
         "/recap",
@@ -203,6 +209,18 @@ async def read(reader, window: Window) -> Recap:
         clips,
     ):
         visits.deny(502)
+    return feed
+
+
+async def read(reader, window: Window) -> Recap:
+    from . import camera_visits as visits
+
+    try:
+        until = (window.until or datetime.now(UTC)).astimezone(UTC)
+        since = until - timedelta(days=1)
+    except OverflowError:
+        visits.deny(422)
+    feed = await read_feed(reader, window.camera, since, until, previews=True)
     result = summarize(feed)
     await reader.check()
     return result

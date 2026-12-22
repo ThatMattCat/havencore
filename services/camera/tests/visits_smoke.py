@@ -72,16 +72,35 @@ async def main():
                 assert not (await client.get(path, params=params)).json()["items"]
         # Only the synthetic dashboard can change the grouping, after closure.
         path = "/camera-visits/" + item["visit_id"]
-        client.headers = {
+        dashboard = {
             "X-HavenCore-Dashboard": "camera-visits",
             "Origin": "https://agent",
         }
+        client.headers = dashboard
         for _ in range(30):
             detail = (await client.get(path, params=query)).json()
             if detail["state"] == "closed":
                 break
             await asyncio.sleep(0.5)
         assert detail["state"] == "closed"
+        # Exercise the scoped question against real spatial facts and the
+        # observation feed. Keep the synthetic phone separate from the editor.
+        client.headers = {"Authorization": "Bearer fixture"}
+        answer = await client.post(
+            "/companion/pairing/visits/ask",
+            json=dict(
+                query,
+                schema_version=1,
+                question="Show people in the path zone in the last 10 minutes",
+            ),
+        )
+        assert answer.status_code == 200 and "no-store" in answer.headers["cache-control"]
+        (source,) = answer.json()["sources"]
+        assert source["visit_id"] == item["visit_id"]
+        assert source["zone_event"] in ("dwell", "stop")
+        assert "alarm" not in answer.text and "revision" not in answer.text
+        print("Private history cited the matching path event without sound access.")
+        client.headers = dashboard
         signal = next(o for o in detail["observations"] if o["label"] == "doorbell")
         edit = dict(
             query,

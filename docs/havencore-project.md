@@ -49,8 +49,9 @@ CAM-11a selects timed evidence for optional local Glimmer analysis.
 CAM-11b summarizes arrivals, departures and unusual movement within one authorized visit.
 CAM-11c tracks possible deliveries and removals in synthetic doorstep visits.
 CAM-11d groups wildlife sightings in a browsable activity recap on the dashboard and phone.
+CAM-11e answers private camera history questions through a paired phone API.
 Verified locally, awaiting rollout. Next in the [camera queue](#camera-work),
-CAM-11e answers scoped questions about camera history.
+CAM-12a surfaces camera health and performance on the dashboard and phone.
 HC-01 through HC-38 remain complete and deployed.
 For each `next` or `fresh next`, follow [Next steps](#next-steps)
 and the [handoff instructions](#working-across-checkouts).
@@ -1398,9 +1399,17 @@ household media, real notifications and deployment remain separate.
     build, lint and mobile coverage passed. CAM-11e can reuse the scoped
     observation window and source visit IDs with a verified caller.
     No deployment, household capture, device changes or real notifications.
-- [ ] **CAM-11e — Answer scoped questions about camera history.**
+- [x] **CAM-11e — Answer scoped questions about camera history.**
   Server. Add time and zone search, evidence references and coverage gaps.
   Test tool schema parity, caller identity, ambiguous times and privacy.
+  - Verified in havencore, 2026-12-22. The [paired question API](api-reference.md#private-camera-history-questions)
+    keeps results out of chat and memory. A phone cannot identify the
+    speaker. [Synthetic checks](services/camera/verification.md#private-history-questions)
+    passed 1,085 agent tests, the isolated shadow rehearsal, Ruff and
+    mobile coverage. Companion wire and coverage docs only. CAM-12a
+    can start with the private supervisor health report and keep camera
+    permissions separate. No deployment, household capture, device
+    changes or real notifications.
 
 #### Maintain and release
 

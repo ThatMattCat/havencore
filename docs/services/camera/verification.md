@@ -1097,6 +1097,36 @@ sensor edges only. No household media or delivery.
   include the paired gallery and simulated grant changes. Physical
   accessibility and detection accuracy remain unverified.
 
+### Private history questions
+
+CAM-11e, 2026-12-22. The agent ran in an isolated container with
+disposable PostgreSQL 15, the autonomy schema and synthetic settings.
+From `/app`, `python -m pytest -q --ignore=tests/test_integration_memory_review.py`
+passed 1,085 tests. Two origin tests warned about Qdrant version
+discovery. Live memory review stayed excluded.
+
+- The 34 [question tests](../../../services/agent/tests/test_visit_history.py)
+  compare the private MCP schema and result with the paired handler.
+  Missing context, spoofed caller fields, duplicate phone labels,
+  displays, dashboard requests and unauthorized cameras failed before
+  any history read. The loopback fixture disables access logs like the
+  [camera supervisor](../../../services/camera/haven_camera/service.py).
+  Captured agent logs and validation errors omitted private inputs.
+- Tested household midnight, 23 and 25 hour days, a repeated hour with
+  offsets and clarification for skipped times, unclear clocks and unknown
+  speakers. A 30 visit fixture checked the scan and citation limits.
+  Separate observations could not jointly satisfy identity and zone
+  filters. Withdrawn evidence, changed revisions, mixed cameras, late
+  sightings and in-flight revocation prevented disclosure.
+- The [isolated shadow check](../../../services/camera/tests/visits_smoke.py)
+  used the cached CAM-11d camera test image, current agent source,
+  generated frames and audio, synthetic HA inputs and a fake phone.
+  A ten minute path query cited the tracked person and omitted the
+  ungranted alarm. Ruff passed on changed Python files. The mobile
+  coverage checker verified 20 pages and 176 method and path references.
+  Android changes were documentation only. No deployment, household
+  capture, hardware changes or real notifications.
+
 ### Required scenarios
 
 | Replay | Evidence to assert |

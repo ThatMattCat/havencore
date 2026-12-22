@@ -2,17 +2,34 @@
 from typing import Annotated
 from uuid import UUID
 
-from selene_agent.api import (
-    automation_decisions, automations, autonomy, companion_memory, display_alerts, display_streams, displays,
-    camera_rules, camera_visits, phone_setup, face, face_gallery, face_review, review_groups, operations, room_audio, rooms, speakers, visitors,
-)
-from selene_agent.utils import camera_alerts, reminders
-
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, ConfigDict, Field
 
-from selene_agent.utils.device_registry import Device, SPEAKER_ENTITY, device_registry
+from selene_agent.api import (
+    automation_decisions,
+    automations,
+    autonomy,
+    camera_rules,
+    camera_visits,
+    companion_memory,
+    display_alerts,
+    display_streams,
+    displays,
+    face,
+    face_gallery,
+    face_review,
+    operations,
+    phone_setup,
+    review_groups,
+    room_audio,
+    rooms,
+    speakers,
+    visit_history,
+    visitors,
+)
+from selene_agent.utils import camera_alerts, reminders
+from selene_agent.utils.device_registry import SPEAKER_ENTITY, Device, device_registry
 
 router = APIRouter(prefix="/companion/pairing")
 _bearer = HTTPBearer(auto_error=False)
@@ -434,6 +451,14 @@ async def visit_reader(device: Paired, credential: Secret):
 
 
 router.include_router(camera_visits.routes("/visits", visit_reader))
+
+
+@router.post("/visits/ask", response_model_exclude_none=True)
+async def ask_history(
+    request: Request, reader: Annotated[camera_visits.Reader, Depends(visit_reader)], response: Response,
+) -> visit_history.Answer:
+    response.headers.update(camera_visits._HEADERS)
+    return await visit_history.ask(request, reader)
 
 
 @router.get("/cameras")

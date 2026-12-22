@@ -869,13 +869,40 @@ schedule. Existing [rule digests](#deliver-camera-alerts) remain separate.
 
 ### Answer history questions
 
-Resolve natural-language history questions into bounded time, person,
-class and zone queries. Search authorized structured data first. Return
-source times, useful visit links and coverage gaps. Resolve relative times
-in the household timezone. Use optional local descriptions only when
-authorized. Exclude these results from general memory promotion, logs,
-unauthorized chat history and shared screens. If the calling surface
-cannot establish scope, refuse private history there.
+CAM-11e adds the [private history tool](../../../services/agent/selene_agent/api/visit_history.py).
+Only the [paired question endpoint](../../api-reference.md#private-camera-history-questions)
+binds a verified personal phone reader to the tool context. The
+[schema](../../../services/agent/tests/fixtures/tool_schemas/private_camera_history.tools.json)
+accepts a single query. The agent keeps this tool off the shared MCP
+mounts, dashboard, chat, voice and autonomy paths. A pairing authenticates
+a phone. It cannot establish who is speaking or when they were away.
+
+1. Recheck grants and parse a limited English question locally. Resolve
+   wall times against household timezone rules and elapsed durations in
+   UTC. Return a clarification before reading history when a qualifier
+   cannot be resolved. Use the sound-filtered observation feed, including
+   gap markers. A 25 hour day needs two adjacent windows. Each covers up
+   to 24 hours and 4,096 samples. No previews or model calls.
+2. Match current observations inside the interval, including visits
+   that started earlier. A zone requires a confirmed spatial fact on
+   the same observation with its event time also inside the interval.
+   An explicit person filter requires people access and an identified
+   decision on that observation. A sensor edge, nearby person or linked
+   camera cannot supply that identity. Reuse the [wildlife confidence
+   check](#wildlife-encounters) within five minutes on the same member
+   and stream, without crossing a gap.
+3. Inspect the newest eight candidate visits, or up to 24 for zone or
+   person filtering. Return at most eight sources and 16 interruption
+   times. Mark any truncation as partial. A 20 second timeout fails the
+   request. Reopen each cited visit and compare revisions, matches and
+   authorized evidence before answering. Reject stale results, expired
+   references and changes to the reader. Each media read still requires
+   fresh permission.
+
+Questions stay in the POST body. The agent builds the answer from
+allowlisted facts and keeps it out of logs, general memory, conversation
+history, notifications and shared screens. No descriptions or transcripts
+are stored. A future client should keep this flow separate from chat.
 
 ## Access and data lifecycle
 
