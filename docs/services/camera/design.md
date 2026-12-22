@@ -543,6 +543,24 @@ timestamps. It withholds a link for gaps and ambiguous or uncalibrated
 timing. A sound group carries no location, identity or causal claim.
 Sound groups provide no corroboration for cross-camera routes.
 
+CAM-14g adds [pilot sound](../../../services/camera/README.md#pilot-sound)
+through the same disposable classifier. The published inventory binds
+one additional RTSP endpoint to the opted-in microphone. Resolve the
+endpoint once, after recovering the exclusive writer. Check the guard
+and writer before each connection and again on database writes. Loss
+of an audio session discards overlap and queued reports. The supervisor
+retains the per-class cooldown across retries and keeps scanning video.
+Loss of ownership stops both readers. No setup or HTTP audio inlet exists
+on the pilot.
+
+The first decoded audio block establishes a host arrival clock. Compare
+subsequent timestamps with the decoded sample count, allowing 5 ms.
+Reject more than one second of divergence from host time. The upstream
+delay is unknown. Even an overlapping calibrated video sighting cannot
+establish shared playback. Give each pilot onset a fresh group ID and
+withhold the sighting link. The [generated checks](verification.md#pilot-sound)
+cover this distinction and opt-out with a queued onset.
+
 Use one opted-in microphone input per camera. If a stream carries audio
 by default, drop it before analysis or storage unless authorized. Bind
 analysis to that source, separately from kiosk playback and voice sessions.

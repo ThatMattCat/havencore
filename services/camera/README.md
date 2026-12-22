@@ -13,7 +13,8 @@ distinguishes worker behavior from library tests. The existing face
 service still owns normal capture, recognition and review. Generated
 visits support a separate [opt-in owner review](#review-generated-visits).
 The [single-camera pilot](#single-camera-pilot) pairs an exclusive RTSP
-writer with a guard on both legacy trigger paths. It defaults off.
+writer with a guard on both legacy trigger paths. The pilot and its
+[separate audio input](#pilot-sound) default off.
 The [private preflight](../../docs/services/camera/preflight.md) compares
 a local worksheet with settings and inventory. Run the synthetic example
 from the checkout or source archive. The checker stays outside the
@@ -533,10 +534,10 @@ The build needs the public artifacts or their build cache. The test runs
 offline without the USB overlay.
 
 ```sh
-docker build --target coral -t havencore-camera:0.31.0-coral services/camera
+docker build --target coral -t havencore-camera:0.32.0-coral services/camera
 HAVEN_CAMERA_TEST_MODEL=/absolute/path/to/ssd_mobilenet_v1_12.onnx \
 HAVEN_CAMERA_TEST_CORAL=/absolute/path/to/tflite-pair \
-  services/camera/test-shadow.sh havencore-camera:0.31.0-coral
+  services/camera/test-shadow.sh havencore-camera:0.32.0-coral
 ```
 
 The [image test](tests/coral_smoke.py) checks the model pair, the TFLite
@@ -1244,7 +1245,8 @@ and [rollout boundary](../../docs/next-steps.md#owner-approved-rollout).
    in [preflight](../../docs/services/camera/preflight.md).
 2. Supply `/config/settings.yaml` and `/config/inventory.yaml`. Set
    `mode: production`, `owner: pilot`, `delivery: dry_run` and select one
-   enabled RTSP camera. Leave HA inputs, sound and the setup mount off.
+   enabled RTSP camera. Leave HA inputs and the setup mount off. Start
+   with sound disabled.
    Use [settings import](#camera-settings-v1) with the expected revision
    after `haven-camera-settings init`. The service cannot seed, edit or
    restore production settings. Pin the published revision and the
@@ -1289,6 +1291,65 @@ available without review. For isolated fake recipients only, publishing
 The agent still requires the exact policy pin, current grants and consent.
 The worker sends no user notifications.
 
+### Pilot sound
+
+Camera 0.32.0 can analyze one separately consented RTSP microphone on the
+selected pilot camera. Use generated streams in isolation. Video readers
+still request video alone. Neither a video URL, a playback grant nor a
+shadow setup edit enables this input.
+
+1. Stop the pilot. Check the [private input precautions](#private-rtsp-inputs)
+   and budget for one extra TCP session and one CPU classifier. Supply
+   the [pinned YAMNet model](#configure-a-synthetic-trial) under `/models`.
+   In the selected inventory binding, keep the video roles and add a
+   distinct audio reference, a unique microphone ID and allowed classes.
+   This example shows the relevant fields of one binding.
+
+   ```yaml
+   microphone: entry_mic
+   sounds: [knock]
+   rtsp:
+     sub: {endpoint_ref: low_feed}
+     main: {endpoint_ref: high_feed}
+     audio: {endpoint_ref: mic_feed}
+   ```
+
+2. Supply `/run/camera-streams/mic_feed` as a private endpoint file.
+   Use one continuous mono or stereo track at 8–96 kHz. The reader
+   requests only audio. It never falls back to a video role, a fixture
+   or a host device. Reversing sub and main leaves audio unchanged.
+3. With explicit consent, add the following to the matching camera in
+   settings. Keep `owner: pilot` and `delivery: dry_run`. Publish and
+   re-pin the revision as in [pilot preparation](#prepare-a-disposable-catalog).
+
+   ```yaml
+   audio: {enabled: true, microphone: entry_mic, classes: [knock]}
+   ```
+
+4. Check the private camera's `audio.status`, `flag` and `windows` in
+   health. A bad endpoint file requires a corrected mount and restart.
+   A lost connection, stalled decoder, failed model or discontinuity
+   discards pending results and restarts the reader with backoff up
+   to 30 seconds. Retries use the original endpoint and recheck the
+   guard, pinned revision and writer. Video can keep recording visits.
+   Unavailability, silence or clipping degrades health, which withholds
+   agent delivery even for video. Check [timing](#sound-and-video-timing)
+   before interpreting coincidences.
+5. To withdraw consent immediately stop the supervisor. Publish
+   `audio.enabled: false`, re-pin and restart for video alone. A
+   revision change fences old writes. On detecting the change the
+   supervisor kills the decoder and clears queued onsets. Existing
+   labels follow visit retention. No audio is saved.
+
+To repeat the [generated checks](../../docs/services/camera/verification.md#pilot-sound),
+use the [test environment](#generated-rtsp-visit) with
+`HAVEN_CAMERA_TEST_YAMNET` set to the absolute model path. From
+`services/camera` run the following with the camera extras installed.
+
+```sh
+HAVEN_CAMERA_TEST_LOOPBACK=1 python -B -m unittest discover -s tests -p test_pilot_sound.py -v
+```
+
 ### Stop or switch back
 
 - Stop the supervisor for an immediate halt. A missing pilot never
@@ -1300,7 +1361,7 @@ The worker sends no user notifications.
 - For a planned switchback disable the agent pin and drain old automation
   and delivery work. Stop the pilot and wait for the readers, matcher
   requests and media writer to finish. Publish a fresh production
-  revision changing only `owner` to `legacy` and `delivery` to `dry_run`.
+  revision with `owner: legacy`, `delivery: dry_run` and sound disabled.
   Keep the camera enabled, same ID, source, host inventory and media
   permissions. The legacy HA path cannot honor masks. A pause, existing
   mask or changed binding blocks the handoff. Leave capture off if the
@@ -1366,7 +1427,7 @@ and the PostgreSQL and Mosquitto images from Compose cached locally, run
 
 ```sh
 HOST_IP_ADDRESS=127.0.0.1 docker compose --env-file /dev/null --profile kokoro --profile camera-shadow config --quiet
-docker build -t havencore-camera:0.31.0 services/camera
+docker build -t havencore-camera:0.32.0 services/camera
 HAVEN_CAMERA_TEST_MODEL=/absolute/path/to/ssd_mobilenet_v1_12.onnx services/camera/test-shadow.sh
 ```
 
@@ -1524,7 +1585,7 @@ sound and rollback checks, with their optional variables unset.
 ```sh
 HAVEN_CAMERA_TEST_MODEL=/absolute/path/to/ssd_mobilenet_v1_12.onnx \
 HAVEN_CAMERA_TEST_AGENT_IMAGE=agent:latest HAVEN_CAMERA_TEST_RTSP=1 \
-services/camera/test-shadow.sh havencore-camera:0.31.0
+services/camera/test-shadow.sh havencore-camera:0.32.0
 ```
 
 The script creates a disposable internal network and generated H.264
@@ -1839,7 +1900,8 @@ The agent uses a synthetic HA server on disposable loopback.
 ## Local sound
 
 CAM-06b adds opt-in microphone analysis to shadow mode. It can run alone
-or alongside video and HA. Camera video readers continue to discard audio.
+or alongside video and HA. The [pilot](#pilot-sound) uses a separate
+RTSP audio session under exclusive ownership. Video readers discard audio.
 HA capabilities, legacy bursts, voice sessions and kiosk playback confer
 no microphone access. There is no audio upload, recording or transcription.
 
@@ -1924,7 +1986,7 @@ to boxes whose bottom center falls strictly inside the polygon. Neither
 locates the sound. Portable templates omit both fields. Changing either
 on an active input requires an explicit settings revision on restore.
 
-Within one supervisor run, count equal `sound_group_id` values once for
+Within one shadow supervisor run, count equal `sound_group_id` values once for
 a possible shared sound. Grouping requires different microphones, the
 same explicit area and class, and a positive overlap common to **all**
 975 ms windows. A report matching two groups stays separate. The
@@ -1942,6 +2004,13 @@ the link. Sparse video can miss a sound. A knock can stand alone. An
 impact and vehicle in the same interval establish no cause or collision.
 The projection uses the visit's own settings revision and current members,
 so a split or merge takes effect on the next read. It stores no new media.
+
+For [pilot sound](#pilot-sound) the first decoded block anchors a local
+sample clock. RTSP timestamps check continuity only. The microphone and
+video have independent origins, even with calibrated video roles. Each
+onset has its own group ID. Expect `sound_only` without video observations
+and `uncertain` alongside them, with no sighting or offset. A common
+area cannot establish a shared clock.
 
 ## Scenario v1
 
@@ -2012,6 +2081,7 @@ and [upgrade steps](EXTENDING.md#upgrade-or-revert).
 
 | Package | Adapter interface | Scenario and report | Settings | Models and live contracts |
 |---|---|---|---|---|
+| 0.32.0 | Optional RTSP audio reader for the guarded pilot | Replay unchanged | Optional inventory `rtsp.audio.endpoint_ref` and existing microphone consent | Same YAMNet pin, sound metadata and health fields |
 | 0.31.0 | Exclusive pilot guard and optional matcher run UUID | Replay unchanged | Explicit production owner and catalog pin | Nullable visit origin and private writer health, pilot command only |
 | 0.30.0 | Optional closed visit review and erasure | Replay command unchanged | Run init for review history and erased profiles | New review API and optional paired fields. Keep compatible readers after review |
 | 0.29.0 | Async recovery sink and committed decision IDs | Optional replay evidence counters | Same opt-in media fields | Same private and paired visit reads |

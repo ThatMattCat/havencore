@@ -40,6 +40,10 @@ It has passed an [isolated rehearsal](services/camera/verification.md#shadow-com
 with generated video. It also accepts [private RTSP inputs](../services/camera/README.md#private-rtsp-inputs)
 through an optional isolated binding. [Home Assistant inputs](../services/camera/README.md#home-assistant-inputs)
 can now supply shadow observations alongside video or on their own.
+The [single-camera pilot](../services/camera/README.md#single-camera-pilot)
+can also classify [separately approved sound](services/camera/verification.md#pilot-sound).
+It saves labels and timing without audio. Independent streams cannot
+show which person or object made a sound.
 [Cross-camera links](../services/camera/README.md#cross-camera-links)
 can suggest a route between independently supported observations while
 keeping visits and identity decisions local to each camera.

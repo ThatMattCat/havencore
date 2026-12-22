@@ -813,6 +813,11 @@ this key to grant access or infer a shared visit. Timing includes
 `observed_ms` on the host monotonic clock, `placement_ms` (487.5),
 `upstream_delay_ms` (null for unknown) and `shared_playback` (whether
 the entire window shares the video fixture's playback clock and epoch).
+With [pilot sound](../services/camera/README.md#pilot-sound) the camera
+producer remains `rtsp`. The independent microphone reports
+`shared_playback: false`, unknown upstream delay and a distinct group
+ID per onset. The existing `audio.windows` counter spans reconnects
+within a writer run. No new route or paired field is required.
 
 Visit detail includes a `sound_context` array with one entry per sound.
 Each entry names the observation by `sound_id`. Only `status: nearby`

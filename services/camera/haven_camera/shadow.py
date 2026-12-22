@@ -622,9 +622,10 @@ class Shadow:
         self.cameras[worker.store.camera] = worker
         operations = [worker.run(self.stopping)]
         if worker.microphone.audio.enabled and not self.stopping.is_set():
-            origin = worker.video_start_ms or millis()
             operations.append(
-                worker.microphone.run(self.models, self.fixtures, worker, origin)
+                worker.microphone.run(
+                    self.models, self.fixtures, worker, endpoints=self.endpoints
+                )
             )
         worker.tasks = [asyncio.create_task(self._guard(op)) for op in operations]
 

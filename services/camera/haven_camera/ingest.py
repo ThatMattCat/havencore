@@ -2,7 +2,6 @@
 
 import asyncio
 import json
-import random
 import time
 from collections import Counter, deque
 from contextlib import asynccontextmanager
@@ -27,6 +26,7 @@ from .video import (
     Timestamp,
     Video,
 )
+from .worker import backoff as _backoff
 from .worker import worker
 
 
@@ -252,11 +252,6 @@ async def _read(pipe: asyncio.StreamReader, stream: Stream) -> Sample | None:
         raise ValueError("invalid RGB length")
     parameters = await pipe.readexactly(header.parameters_size)
     return Sample(header, parameters, await pipe.readexactly(header.size))
-
-
-def _backoff(failures: int) -> float:
-    ceiling = min(30.0, 0.5 * 2 ** min(failures, 6))
-    return random.uniform(ceiling / 2, ceiling)
 
 
 class Supervisor:

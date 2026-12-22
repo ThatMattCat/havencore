@@ -245,22 +245,33 @@ Keep new behavior off by default.
     private API, upgrade, preflight, plan, design, audit, walkthrough
     and board. One Linux host and exact mapping. Off by default.
     No rollout, device access or real delivery.
-- [ ] **CAM-14g — Connect optional sound.**
+- [x] **CAM-14g — Connect optional sound.**
   Server. Bind a consented private source to the local audio reader.
-  Extend the [video-only pilot](../services/camera/README.md#single-camera-pilot)
+  Extend the [single-camera pilot](../services/camera/README.md#single-camera-pilot)
   under the same [ownership checks](services/camera/verification.md#single-camera-ownership).
   Check timing uncertainty, recovery, a knock, a silent approach, shared
   sounds, conflicting clocks, opt-out and queued work. Retain no raw audio.
+  - 2026-12-22 UTC. [Generated checks](services/camera/verification.md#pilot-sound)
+    passed with reconnect, queued withdrawal and silent clip fragments.
+    Passed 324 camera, 191 agent and three queue tests. Checked packaging,
+    API and settings references, Compose, Ruff, replay and links. Updated
+    [setup](../services/camera/README.md#pilot-sound), upgrade, preflight,
+    plan, design, audit, private API and board. Sound defaults off.
+    Only 17 of 24 synthetic offsets triggered. No rollout or hardware trial.
 - [ ] **CAM-14g2 — Connect selected scenes to visits.**
   Server. Schedule the existing bounded Glimmer queue on opted-in evidence.
   Recheck grants and revisions, expire derivatives and preserve factual
   results when busy, timed out or missing clips. Test movement and parcel
   analysis with synthetic baselines. Never infer identity from a scene.
+  Account for [fragmented pilot clips](services/camera/verification.md#pilot-sound)
+  and withhold sighting links across independent clocks.
 - [ ] **CAM-14h — Connect policies to delivery.**
   Both. Resolve the [preview mismatch](services/camera/readiness.md#what-a-preview-proves).
   Test zones, dwell, mode and identity against generated facts. Verify
   activation, quiet hours, deduplication, fake phone pickup, public display
   limits, revocation, switchback and zero sends from replay or shadow.
+  Include degraded [pilot sound](services/camera/verification.md#pilot-sound)
+  when checking the agent's requirement for healthy sources.
 - [ ] **CAM-14i — Close the priority usability gaps.**
   Both. Apply the [owner review](services/camera/owner-review.md#priority-fixes).
   Show source, pause scope, coverage gaps, review eligibility and

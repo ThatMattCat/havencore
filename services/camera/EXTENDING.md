@@ -124,6 +124,13 @@ missing observation require different fixes. See [scenario v1](README.md#scenari
 
 ## Upgrade or revert
 
+Camera 0.32.0 adds optional [pilot sound](README.md#pilot-sound).
+Existing inventories keep their digest when the audio endpoint is absent.
+The pinned models, SQL and client contracts are unchanged. To revert to
+0.31.0 stop the pilot, disable sound and remove `rtsp.audio` from inventory.
+Publish both together and update the revision pin before starting the old
+reader. Keep the face guard, erasure hook, retention and grants in place.
+
 Camera 0.31.0 adds the separate [single-camera pilot](README.md#single-camera-pilot)
 and a `pilot_api` reference. Run `haven-camera-settings init` to add nullable
 visit origin metadata. Old visits remain ineligible. Keep the guard and

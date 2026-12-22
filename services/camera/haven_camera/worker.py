@@ -2,6 +2,7 @@
 
 import asyncio
 import os
+import random
 import sys
 from contextlib import asynccontextmanager, suppress
 
@@ -17,6 +18,11 @@ def limit_memory():
         if soft != resource.RLIM_INFINITY:
             limit = min(limit, soft)
         resource.setrlimit(resource.RLIMIT_AS, (limit, hard))
+
+
+def backoff(failures: int) -> float:
+    ceiling = min(30.0, 0.5 * 2 ** min(failures, 6))
+    return random.uniform(ceiling / 2, ceiling)
 
 
 def worker(module: str):

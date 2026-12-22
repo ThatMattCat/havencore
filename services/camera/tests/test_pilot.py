@@ -60,7 +60,7 @@ class ApprovalTests(unittest.TestCase):
 
 
 @unittest.skipUnless(EXTRAS, "requires camera extras")
-class PilotTests(PostgresCase):
+class PilotCase(PostgresCase):
     def setUp(self):
         super().setUp()
         tmp = tempfile.TemporaryDirectory()
@@ -116,6 +116,17 @@ class PilotTests(PostgresCase):
     def start(self, **changes):
         return self.supervisor(**changes).supervise(self.root, self.root, self.client)
 
+    def api(self, supervisor):
+        return httpx.AsyncClient(
+            transport=httpx.ASGITransport(
+                app=pilot_application(supervisor, READ, REVIEW)
+            ),
+            base_url="http://test/v1/",
+            headers=auth(READ),
+        )
+
+
+class PilotTests(PilotCase):
     def test_no_implicit_or_competing_lease(self):
         self.publish(0)
         with self.assertRaises(RevisionConflict):
@@ -267,15 +278,6 @@ class PilotTests(PostgresCase):
         self.inventory.sources[0].masks.clear()
         self.publish(0)
         asyncio.run(self.exercise(pause))
-
-    def api(self, supervisor):
-        return httpx.AsyncClient(
-            transport=httpx.ASGITransport(
-                app=pilot_application(supervisor, READ, REVIEW)
-            ),
-            base_url="http://test/v1/",
-            headers=auth(READ),
-        )
 
     async def exercise(self, pause):
         peer = Peer(self.root)

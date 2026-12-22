@@ -98,9 +98,15 @@ CAM-14f, 2026-12-22 UTC. The [one-camera pilot](services/camera/verification.md#
 binds RTSP, matching and evidence to one guarded writer. Switchback
 retains review and erasure in the same catalog. Keep both legacy triggers
 guarded and leave agent pins empty. Use the [operator procedure](../services/camera/README.md#stop-or-switch-back)
-in isolation. The setup UI still controls shadow only. CAM-14g needs a
-separate sound opt-in under the same ownership checks. No rollout,
+in isolation. The setup UI still controls shadow only. No rollout,
 device changes or real notifications.
+
+CAM-14g, 2026-12-22 UTC. [Pilot sound](services/camera/verification.md#pilot-sound)
+requires a separate approved input under the same guard. Keep sound
+off by default and clips silent. Independent RTSP clocks cannot link a
+sound to a sighting. A degraded input can withhold agent delivery while
+video keeps writing history. Keep this in the CAM-14h checks. No paired
+contract change, deployment, household capture or real delivery.
 
 ### Completed camera development
 

@@ -1839,6 +1839,62 @@ process and correct physical mappings. It cannot fence an old binary,
 an unmapped alias or an independent subscriber. No live inventory,
 installation, rollout, household media, device trial or real delivery.
 
+### Pilot sound
+
+CAM-14g, 2026-12-22 UTC. Camera 0.32.0. The [pilot tests](../../../services/camera/tests/test_pilot_sound.py)
+use disposable PostgreSQL 15, a synthetic face guard and loopback
+publishers for H.264 and 16 kHz mono L16 over TCP. Both the detector
+and YAMNet use the pinned CPU models. See the [repeat command](../../../services/camera/README.md#pilot-sound).
+
+- **Knock and approach.** With empty video a series of generated decaying
+  impulses produced one knock, no visitor and no media files. Filtering
+  out sound removed the visit from activity. The private detail reported
+  ±487.5 ms placement and unknown upstream delay. The notice omitted the
+  label. A drawn person approaching in silence produced a person visit
+  with no sound observation. Silence appeared in microphone health.
+- **Recovery and clocks.** Shortening one 20 ms packet by 10 ms produced
+  a mismatch between RTP time and sample count. The reader stopped and
+  recovered from the original endpoint even after the reference file
+  changed. Video stayed on one connection in the same epoch. The knock
+  and person in that visit had `uncertain` context without a sighting
+  ID or offset. A separate check kept an independent clock out of a
+  shared group and preserved the cooldown. The [two-microphone shadow
+  test](#sound-and-video-timing) still groups overlapping fixture reports.
+- **Consent.** A stale inventory failed startup. A symlink left audio
+  unavailable while video kept scanning. Losing the face guard killed
+  a stalled reader. Publishing opt-out while the camera writer held a
+  queued knock fenced the old write, cleared the queue, stopped the child
+  and left no visit. Restart opened only video and never looked up the
+  microphone file.
+- **Recording and switchback.** A separate temporary wheel test ran
+  preview, main and audio together with one connection each. It found
+  both a person and a knock. An initial check assumed one clip and
+  failed on multiple fragments. On repeat, the recorder reported four
+  gaps and one unavailable interval. All three saved files came back
+  through authenticated playback. PyAV decoded 17, 3 and 3 video frames
+  respectively and found zero audio tracks. Switching back to legacy
+  with audio disabled opened no more connections and invalidated the
+  old notice. Scene selection must tolerate fragmented coverage.
+
+All 324 camera tests passed with private PostgreSQL and Mosquitto
+sockets. The full suite emitted one intermittent asyncio child exit
+warning and the existing Starlette test client deprecation. All eight
+pilot sound tests also passed from the unpacked wheel, without those
+warnings. The agent passed 191 isolated camera tests covering grants,
+visits, alerts, health, history, recaps, rules and scenes. The four
+existing inventory fixtures kept their 0.31.0 digests. The private
+API references changed only in the package version. The settings CLI
+validated the example against a generated pilot draft.
+
+**Timing sensitivity.** In a separate in-memory check, discard 0 to
+460 ms from the start of the generated `packets()` waveform in 20 ms
+steps. Feed each remaining waveform to a fresh analyzer with the default
+0.5 threshold. Seventeen of 24 alignments reported a knock. The initial
+impulse pattern also missed in the first loopback trial. The passing
+fixture exercises the connection. It cannot establish acoustic coverage,
+field accuracy or timing on a physical camera. No household inputs,
+deployment, hardware trial or real notifications.
+
 ### Required scenarios
 
 | Replay | Evidence to assert |

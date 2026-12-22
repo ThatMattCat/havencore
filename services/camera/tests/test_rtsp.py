@@ -51,11 +51,11 @@ def pictures(width=96):
     return encode(frames(), width, 64, 15)
 
 
-async def play(reader, writer, frames, *, fps=15, start=None):
+async def play(reader, writer, frames, *, fps=15, start=None, sdp=SDP, rate=90000):
     try:
         replies = {
             "OPTIONS": "Public: OPTIONS, DESCRIBE, SETUP, PLAY, TEARDOWN\r\n",
-            "DESCRIBE": f"Content-Type: application/sdp\r\nContent-Length: {len(SDP)}\r\n",
+            "DESCRIBE": f"Content-Type: application/sdp\r\nContent-Length: {len(sdp)}\r\n",
             "SETUP": "Transport: RTP/AVP/TCP;unicast;interleaved=0-1\r\nSession: 1234\r\n",
             "PLAY": "Session: 1234\r\nRange: npt=0.000-\r\n",
         }
@@ -63,7 +63,7 @@ async def play(reader, writer, frames, *, fps=15, start=None):
             request = (await reader.readuntil(b"\r\n\r\n")).decode()
             method = request.split()[0]
             seq = request.split("CSeq: ")[1].split()[0]
-            body = SDP if method == "DESCRIBE" else ""
+            body = sdp if method == "DESCRIBE" else ""
             reply = f"RTSP/1.0 200 OK\r\nCSeq: {seq}\r\n{replies[method]}\r\n{body}"
             writer.write(reply.encode())
             await writer.drain()
@@ -82,7 +82,7 @@ async def play(reader, writer, frames, *, fps=15, start=None):
                     128,
                     96 | marker,
                     sequence,
-                    9000 + 90000 * tick // fps,
+                    9000 + rate * tick // fps,
                     233,
                 )
                 writer.write(

@@ -153,6 +153,7 @@ class VisitStore:
             raise RevisionConflict("unexpected pilot")
         self.face_config = None
         self.media_config = None
+        self.audio_config = None
         self.spatial_config = None
         media = config.media.save_clips or config.media.save_stills
         if (
@@ -178,6 +179,8 @@ class VisitStore:
                 self.face_config = resolved
             if media:
                 self.media_config = resolved
+            if pilot and config.audio.enabled:
+                self.audio_config = resolved
         self.rules = [r for r in settings.rules if r.camera == camera]
         self.routes = [
             r
@@ -494,6 +497,15 @@ class VisitStore:
             type(sound_stamp) is not SoundStamp or signal.kind != "sound"
         ):
             raise ValueError("invalid sound timing")
+        if self.pilot and (
+            not self.audio_config
+            or not sound_stamp
+            or sound_stamp.shared_playback
+            or signal.source_event_id is not None
+            or producer
+            != ("level/v1" if signal.label == "loud_change" else "yamnet/v1")
+        ):
+            raise ValueError("expected private pilot sound")
         if signal.kind == "sound":
             if (
                 signal.label not in SOUNDS

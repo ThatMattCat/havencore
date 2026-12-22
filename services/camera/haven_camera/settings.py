@@ -154,14 +154,19 @@ class Timing(Model, frozen=True):
     uncertainty_ms: int = Field(ge=0, le=10000)
 
 
-class StreamInput(Model):
+class Endpoint(Model):
     endpoint_ref: Id = Field(repr=False)
+
+
+class StreamInput(Endpoint):
     timing: Timing | None = None
 
 
 class RTSPInputs(Model):
     sub: StreamInput
     main: StreamInput | None = None
+    # A separate audio session has no shared video clock. Preserve older digests.
+    audio: Endpoint | None = Field(None, exclude_if=lambda v: v is None)
 
 
 class Binding(Source):
@@ -194,6 +199,8 @@ class Binding(Source):
             raise ValueError("RTSP requires private stream bindings")
         if self.rtsp and (self.secret_ref or bool(self.rtsp.main) != self.main_stream):
             raise ValueError("expected matching RTSP capabilities")
+        if self.rtsp and self.rtsp.audio and not self.microphone:
+            raise ValueError("RTSP audio requires a microphone binding")
         return self
 
     @field_validator("ha_inputs")
@@ -247,7 +254,7 @@ class Inventory(Model):
             role.endpoint_ref
             for source in sources
             if source.rtsp
-            for role in (source.rtsp.sub, source.rtsp.main)
+            for role in (source.rtsp.sub, source.rtsp.main, source.rtsp.audio)
             if role
         ]
         if len(set(endpoints)) != len(endpoints):
@@ -633,10 +640,15 @@ def resolve(settings: Settings, inventory: Inventory) -> dict[str, EffectiveCame
             if (
                 binding.adapter != "rtsp"
                 or camera.detector.preferred == "fixture"
-                or camera.audio.enabled
                 or camera.ha_inputs
             ):
-                raise SettingsError(f"{path} production requires RTSP video only")
+                raise SettingsError(f"{path} production requires RTSP video without HA")
+            if camera.audio.enabled and (
+                settings.owner != "pilot" or not binding.rtsp.audio
+            ):
+                raise SettingsError(
+                    f"{path} sound requires pilot and private RTSP audio"
+                )
             if settings.owner == "legacy" and result[camera.id].masks:
                 raise SettingsError(f"{path} legacy capture cannot apply masks")
             if settings.delivery == "agent" and (
@@ -660,7 +672,7 @@ def resolve(settings: Settings, inventory: Inventory) -> dict[str, EffectiveCame
                 ) from None
         # Fixture routes can refer to synthetic HA labels. Only the shadow
         # supervisor exposes an inlet for actual reports.
-        if settings.mode == "shadow" and (
+        if settings.mode != "replay" and (
             camera.audio.enabled
             and (
                 not camera.audio.microphone

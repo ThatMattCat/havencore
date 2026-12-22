@@ -66,37 +66,42 @@ class Stream(Model, frozen=True):
             if not self.source.is_file() or self.source.suffix not in {".mkv", ".ts"}:
                 raise ValueError("expected a local video fixture")
             return self
-        value = self.source.get_secret_value()
-        try:
-            url = urlsplit(value)
-            address = IPv4Address(url.hostname)
-            if (
-                len(value) <= 2048
-                and value.isascii()
-                and all(32 < ord(c) < 127 for c in value)
-                and url.scheme == "rtsp"
-                and "#" not in value
-                and "\\" not in value
-                and url.netloc.rsplit("@", 1)[-1]
-                == (str(address) if url.port is None else f"{address}:{url.port}")
-                and url.port != 0
-                and url.netloc.count("@") <= 1
-                and any(address in network for network in LOCAL_NETWORKS)
-            ):
-                return self
-        except ValueError:
-            pass
-        raise ValueError("expected a local RTSP endpoint")
+        private_rtsp(self.source)
+        return self
 
 
-def _endpoint(root: Path, ref: str) -> SecretStr:
+def private_rtsp(source: SecretStr) -> SecretStr:
+    value = source.get_secret_value()
+    try:
+        url = urlsplit(value)
+        address = IPv4Address(url.hostname)
+        if (
+            len(value) <= 2048
+            and value.isascii()
+            and all(32 < ord(c) < 127 for c in value)
+            and url.scheme == "rtsp"
+            and "#" not in value
+            and "\\" not in value
+            and url.netloc.rsplit("@", 1)[-1]
+            == (str(address) if url.port is None else f"{address}:{url.port}")
+            and url.port != 0
+            and url.netloc.count("@") <= 1
+            and any(address in network for network in LOCAL_NETWORKS)
+        ):
+            return source
+    except ValueError:
+        pass
+    raise ValueError("expected a local RTSP endpoint")
+
+
+def endpoint(root: Path, ref: str) -> SecretStr:
     # Never follow links or block on a pipe. Only the operator sets the basename.
     try:
         fd = os.open(root / ref, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
         with os.fdopen(fd, "rb") as file:
             if stat.S_ISREG(os.fstat(fd).st_mode):
                 raw = file.read(2051).removesuffix(b"\n").removesuffix(b"\r")
-                return SecretStr(raw.decode("ascii"))
+                return private_rtsp(SecretStr(raw.decode("ascii")))
     except (OSError, ValueError):
         pass
     raise SettingsError("private stream unavailable")
@@ -123,7 +128,7 @@ def bind_stream(
             raise TypeError("missing local fixture binding")
     elif binding.adapter == "rtsp" and binding.rtsp and endpoints is not None:
         inlet = binding.rtsp.sub if physical == "sub" else binding.rtsp.main
-        source = _endpoint(endpoints, inlet.endpoint_ref)
+        source = endpoint(endpoints, inlet.endpoint_ref)
         timing = inlet.timing
     else:
         raise SettingsError("stream unavailable")

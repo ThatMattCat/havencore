@@ -67,6 +67,12 @@ The [isolated check](verification.md#single-camera-ownership) covers
 switchback and withheld delivery. Normal Compose still starts neither
 a pilot nor the guard. Test policy activation separately in CAM-14h.
 
+**CAM-14g update.** Camera 0.32.0 adds an [optional audio session](../../../services/camera/README.md#pilot-sound)
+under the same guard. [Generated RTSP checks](verification.md#pilot-sound)
+cover local classification, independent clocks, reconnect and withdrawal.
+No raw audio is retained. Degraded audio can withhold agent delivery
+while video continues. The pilot still supports one camera only.
+
 ## Current capture and review
 
 1. [Face startup](../../../services/face-recognition/app/main.py) loads

@@ -77,6 +77,11 @@ blocked and recheck after any revision, consent or membership change.
   recording permissions. Check the [mirror mapping](../../../services/camera/README.md#passive-legacy-comparison-and-rollback)
   from HA entity to source reference separately. The mirror receives
   MQTT bursts only.
+- For [pilot sound](../../../services/camera/README.md#pilot-sound) verify
+  the microphone ID, separate endpoint mapping, selected classes, consent,
+  additional session capacity and stop procedure. Confirm that clips
+  remain silent. Check delay, drift and false alarms separately. The
+  worksheet cannot establish acoustic coverage or consent.
 - In `ha_events` list active HA trigger classes publishing to the face
   path. In `ha_inputs` copy the selected logical IDs and labels after
   checking the [agent bindings](../../../services/camera/fixtures/ha-bindings.json)
