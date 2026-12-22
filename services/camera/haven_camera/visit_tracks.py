@@ -123,7 +123,7 @@ class TrackRecorder:
         if self._spatial:
             matched, paths, events = self._spatial.advance(update, matched, self._paths)
         with store._write() as cur:
-            if not store._epoch(cur, stamp.epoch):
+            if not store._epoch(cur, stamp.epoch, observed_at=stamp.observed_at):
                 raise StaleFrame
             now = store.clock()
             if stamp.observed_at > now or now - stamp.observed_at > timedelta(

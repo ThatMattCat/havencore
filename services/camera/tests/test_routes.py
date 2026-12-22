@@ -1,11 +1,13 @@
 """Directed, independently supported journeys in a disposable camera schema."""
 
 import asyncio
+import tempfile
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from datetime import timedelta
 from importlib.util import find_spec
+from pathlib import Path
 from threading import Barrier
 from uuid import uuid4
 
@@ -15,11 +17,13 @@ from test_settings_store import PostgresCase
 from test_visits import DRIVE, ENTRY, EXTRAS, START
 
 from haven_camera.domain import Detection, Signal
+from haven_camera.evidence import EvidenceStore
 from haven_camera.replay import FakeClock
 from haven_camera.settings import (
     Capture,
     Inventory,
     Settings,
+    VisitHistory,
     redacted_template,
     resolve,
 )
@@ -277,6 +281,83 @@ class RouteTests(PostgresCase):
         c = self.cross("yard", 1500)
         for visit in (a, b, c):
             self.assertFalse(self.links(visit))
+
+    def test_history_expiry_cannot_disambiguate_crossings(self):
+        self.inventory.visit_history = VisitHistory(
+            days=1, visits_per_camera=5, changes=5
+        )
+        a, b = self.journey(double=True)
+        self.signal(key="later", at=5000, source="general", label="motion")
+        self.writers[DRIVE].signal(
+            1,
+            Signal("ha", "motion"),
+            self.clock.now(),
+            source="other",
+            producer="fixture",
+        )
+        self.clock.advance_to(14000)
+        for writer in self.writers.values():
+            writer.tick()
+        target = self.feed.detail(b)
+        member = next(o["member_id"] for o in target["observations"] if o["spatial"])
+        separated = self.writers[ENTRY].move(
+            member, source=b, expected=target["revision"]
+        )
+        self.assertFalse(self.links(a))
+        # Expire just one plausible arrival, leaving its peer and HA support.
+        self.clock.advance_to(86403000)
+        with tempfile.TemporaryDirectory() as root:
+            files = EvidenceStore(
+                self.db, Path(root), self.inventory, 1, clock=self.clock.now
+            )
+            files.sweep()
+        self.assertIsNone(self.feed.detail(separated))
+        self.assertFalse(self.links(a))
+        self.assertFalse(self.links(b))
+
+    def test_retention_keeps_latest_dismissal_then_cleans_both_ends(self):
+        self.inventory.visit_history = VisitHistory(
+            days=1, visits_per_camera=5, changes=5
+        )
+        a, b = self.journey()
+        self.clock.advance_to(12000)
+        for writer in self.writers.values():
+            writer.tick()
+        (link,) = self.links(a)
+        for enabled in (False, True, False):
+            self.writers[DRIVE].set_link(
+                link["departure"]["observation_id"],
+                link["arrival"]["observation_id"],
+                source=a,
+                expected=self.feed.detail(a)["revision"],
+                target=b,
+                target_revision=self.feed.detail(b)["revision"],
+                enabled=enabled,
+            )
+        with tempfile.TemporaryDirectory() as root:
+            files = EvidenceStore(
+                self.db, Path(root), self.inventory, 1, clock=self.clock.now
+            )
+            files.sweep()
+            self.assertEqual(
+                self.db.execute("SELECT enabled FROM camera_link_edits").fetchall(),
+                [(False,)],
+            )
+            self.assertFalse(self.links(b)[0]["enabled"])
+            self.clock.advance_to(86401000)
+            files.sweep()
+            self.assertIsNone(self.feed.detail(a))
+            self.assertFalse(self.links(b))
+            for table in ("link_edits", "visit_faces"):
+                self.assertFalse(
+                    self.db.execute(f"SELECT FROM camera_{table}").fetchall()
+                )
+            self.assertEqual(
+                self.db.execute(
+                    "SELECT count(*) FROM camera_route_passages"
+                ).fetchone(),
+                (1,),
+            )
 
     def test_reordered_camera_writes_use_source_times(self):
         self.start()

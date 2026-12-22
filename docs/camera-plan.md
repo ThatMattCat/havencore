@@ -27,6 +27,9 @@ in shadow history. [Face selection](../services/camera/README.md#face-selection)
 uses aligned main-stream crops for each reliable segment in synthetic tests.
 [Visit history](../services/camera/README.md#visit-history-v1) persists
 camera-local observations and publishes revision notices in isolation.
+Operators can [preview and bound history](../services/camera/README.md#bound-visit-history)
+and [reconcile an older backup](../services/camera/README.md#recover-a-history-backup).
+Visit expiry defaults off.
 The [opt-in shadow supervisor](../services/camera/README.md#shadow-service)
 compares object tracks against legacy burst outcomes on the same samples.
 It has passed an [isolated rehearsal](services/camera/verification.md#shadow-comparison)

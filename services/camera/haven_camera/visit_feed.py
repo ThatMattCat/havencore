@@ -73,7 +73,8 @@ _NOTICE = """SELECT o.event_id, o.visit_id, o.revision, o.change, v.camera, o.ob
 # A dashboard edit only replaces the selected writer. Keep a peer's
 # pending notices valid while the same run remains active. A CLI publication
 # clears setup_base and an edited camera always loses its old run.
-_CURRENT = """EXISTS (SELECT 1 FROM camera_settings_state s WHERE
+_CURRENT = """o.position>(SELECT discarded_through FROM camera_visit_cursor)
+    AND EXISTS (SELECT 1 FROM camera_settings_state s WHERE
     v.config_revision=s.active OR (v.config_revision>=s.setup_base AND EXISTS (
         SELECT 1 FROM camera_visit_streams w WHERE w.camera=v.camera AND w.run_id=v.run_id
     )))"""
@@ -90,23 +91,35 @@ class VisitFeed:
         if type(limit) is not int or not 1 <= limit <= 100:
             raise ValueError("invalid page size")
         with transaction(self.db) as cur:
+            # Validate the checkpoint and read the page on the same side of
+            # any concurrent retention transaction.
+            cur.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
             position = 0
+            floor = 0
+            if camera is None:
+                floor = cur.execute(
+                    "SELECT discarded_through FROM camera_visit_cursor WHERE singleton"
+                ).fetchone()["discarded_through"]
             if after is not None:
                 row = cur.execute(
                     """SELECT o.position, o.revision, v.camera FROM camera_visit_outbox o
                        JOIN camera_visits v ON v.id=o.visit_id WHERE o.event_id=%s""",
                     (after,),
                 ).fetchone()
-                if not row or (
-                    camera is not None
-                    and (row["camera"] != camera or row["revision"] != 1)
+                if (
+                    not row
+                    or row["position"] <= floor
+                    or (
+                        camera is not None
+                        and (row["camera"] != camera or row["revision"] != 1)
+                    )
                 ):
                     raise ValueError("unknown cursor")
                 position = row["position"]
             if camera is None:
                 rows = cur.execute(
                     _NOTICE + " WHERE o.position > %s ORDER BY o.position LIMIT %s",
-                    (position, limit + 1),
+                    (max(position, floor), limit + 1),
                 ).fetchall()
                 for row in rows:
                     row["schema_version"] = 1
@@ -128,7 +141,7 @@ class VisitFeed:
         return {"schema_version": 1, "items": rows[:limit], "next": cursor}
 
     def changes(self, after: UUID | None = None, limit: int = 50):
-        """All committed changes, including history-only and superseded revisions."""
+        """Retained changes, including history-only and superseded revisions."""
         return self._page(after, limit, None)
 
     def visits(self, camera: str, after: UUID | None = None, limit: int = 50):
@@ -226,6 +239,7 @@ class VisitFeed:
         if since and until and since >= until:
             raise ValueError("invalid activity interval")
         with transaction(self.db) as cur:
+            cur.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
             position = 0
             if after:
                 row = cur.execute(

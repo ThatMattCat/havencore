@@ -63,6 +63,14 @@ gap sources distinguish reader resets and missed scans. Both still project
 as coverage gaps to clients. Keep tracking separate from identity, saved
 media and delivery. No deployment or hardware trial.
 
+CAM-14c2, 2026-12-22 UTC. [Visit expiry](../services/camera/README.md#bound-visit-history)
+defaults off. The [recovery rehearsal](services/camera/verification.md#bounded-visit-history)
+used a separate current checkpoint to exclude superseded visits, merge
+media erasures and suppress old alerts. Future evidence and review work
+must release the exact member or decision owner and preserve erasures
+across backup restore. Private cursor expiry uses the existing 400
+response. Paired contracts are unchanged. No rollout or device checks.
+
 ### Completed camera development
 
 [HavenCore cameras](camera-plan.md) through CAM-12d, 2026-12-22.

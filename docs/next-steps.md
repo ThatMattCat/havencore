@@ -173,11 +173,17 @@ Keep new behavior off by default.
     [private API](api-reference.md#private-camera-visits), upgrade guide,
     design, audit, plan and board. Shadow only. No physical calibration,
     deployment, hardware access or alerts.
-- [ ] **CAM-14c2 — Bound stored visit history.**
+- [x] **CAM-14c2 — Bound stored visit history.**
   Server. Media sweeps leave metadata and the outbox untouched. Add safe
   limits and recovery for visits, links, edits and change cursors. Test a
   long synthetic run, expired cursors and restore without resurrecting
   erased facts, losing deletion records or replaying stale alerts.
+  - 2026-12-22 UTC. [Ten-day simulation and isolated restore](services/camera/verification.md#bounded-visit-history)
+    passed with 288 packaged camera tests, 85 agent alert tests, Compose,
+    Ruff, links and three queue tests. Updated [limits and recovery](../services/camera/README.md#bound-visit-history),
+    [private API](api-reference.md#private-camera-visits), upgrade guide,
+    design, preflight, audit, plan and board. Off by default. Keep a
+    current erasure checkpoint separately. No rollout or live alerts.
 - [ ] **CAM-14d — Resolve a face from the best view.**
   Server. Connect calibrated masked crops to the read-only matcher over
   a private boundary. Record decisions on the exact segment with model
@@ -186,14 +192,16 @@ Keep new behavior off by default.
   of face decisions.
 - [ ] **CAM-14e — Connect private evidence and visit playback.**
   Both. Connect masked recovery to opt-in still and silent clip writes.
-  Bind exact decision and member IDs. Use the existing dashboard and
-  paired reads. Test gaps, quotas, expiry, deletion, mask changes and
-  revocation with generated media. Keep recording off by default.
+  Bind exact decision and member IDs and honor [visit expiry](../services/camera/README.md#bound-visit-history).
+  Use the existing dashboard and paired reads. Test gaps, quotas, expiry,
+  deletion, mask changes and revocation with generated media. Keep
+  recording off by default.
 - [ ] **CAM-14e2 — Connect visit decisions to owner review.**
   Both. Reuse review authority and correction flows. Require available
   evidence and at most one useful unmatched review per track. Test poor
   views, later identification, wrong names, dismissal, revocation and
-  deletion across linked history, derivatives and restore. No auto-learning.
+  deletion across linked history, derivatives and [restore](../services/camera/README.md#recover-a-history-backup).
+  No auto-learning.
 - [ ] **CAM-14f — Enforce one producer per camera.**
   Server. Bind delivery to explicit pilot ownership and safe switchback.
   Fence MQTT and manual triggers as well as the supervisor. Test a

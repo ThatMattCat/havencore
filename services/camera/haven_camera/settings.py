@@ -217,12 +217,21 @@ class Binding(Source):
         return SecretStr(value)
 
 
+class VisitHistory(Model, frozen=True):
+    """Explicit host opt-in. No dashboard or settings rollback can enable it."""
+
+    days: int = Field(ge=1, le=3650)
+    visits_per_camera: int = Field(ge=1, le=100000)
+    changes: int = Field(ge=1, le=1000000)
+
+
 class Inventory(Model):
     schema_version: Version
     max_total_fps: int = Field(60, ge=1, le=240)
     max_total_ring_mib: int = Field(256, ge=1, le=1024)
     media_bytes: int = Field(4 << 30, ge=1, le=1 << 50)
     reserve_bytes: int = Field(2 << 30, ge=1, le=1 << 50)
+    visit_history: VisitHistory | None = Field(None, exclude_if=lambda v: v is None)
     sources: list[Binding] = Field(min_length=1, max_length=32)
 
     @property

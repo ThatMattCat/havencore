@@ -150,3 +150,20 @@ CREATE TABLE IF NOT EXISTS camera_visit_outbox (
 CREATE INDEX IF NOT EXISTS camera_pending_notice ON camera_visit_outbox (position)
     WHERE status = 'pending';
 CREATE INDEX IF NOT EXISTS camera_visit_evidence_owners ON camera_evidence USING gin (owners);
+
+-- A retained visit keeps its first and current event even outside the
+-- catch-up window. Neither is a valid change cursor below this boundary.
+ALTER TABLE camera_visit_cursor ADD COLUMN IF NOT EXISTS discarded_through bigint
+    NOT NULL DEFAULT 0 CHECK (discarded_through BETWEEN 0 AND position);
+-- A pause deletes the writer row. The ingestion fence must outlive it.
+CREATE TABLE IF NOT EXISTS camera_visit_erased (
+    camera text PRIMARY KEY,
+    erased_through timestamptz NOT NULL
+);
+ALTER TABLE camera_route_passages ADD COLUMN IF NOT EXISTS incomplete boolean
+    NOT NULL DEFAULT false;
+CREATE INDEX IF NOT EXISTS camera_visit_expiry ON camera_visits (camera,last_at DESC,id)
+    WHERE state='closed';
+CREATE INDEX IF NOT EXISTS camera_continuations ON camera_visits (previous_id);
+CREATE INDEX IF NOT EXISTS camera_arrival_edits ON camera_link_edits (arrival_id);
+CREATE INDEX IF NOT EXISTS camera_moved_members ON camera_visit_moves (member_id);

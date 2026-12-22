@@ -680,7 +680,12 @@ project [authorized activity](#authorized-camera-visits).
 
 Paged reads return `{schema_version, items, next}`. Supply `limit` (1–100,
 default 50) and pass the opaque `next` UUID as `after` with the same
-query. An unknown cursor returns 400. When caught up, checkpoint the
+query. An unknown or expired cursor returns 400. Restart the query
+without `after`. Camera 0.27.0 can [limit private history](../services/camera/README.md#bound-visit-history).
+The change window can expire before the matching visit list cursor.
+Catch-up contains retained changes only and omits deleted visits.
+Rebuild cached lists on recovery. An offline history restore invalidates
+all previous change checkpoints. When caught up, checkpoint the
 last processed change's `event_id` to continue polling. Validate any MQTT
 hint against the detail response's current `notice` before use. A null
 notice or mismatch rules it out. Private history can include identity

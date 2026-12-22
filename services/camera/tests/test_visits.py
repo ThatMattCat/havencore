@@ -728,6 +728,73 @@ class TrackVisitTests(VisitCase):
         self.assertIsNone(data["observations"][-1]["decision"])
 
     @unittest.skipUnless(find_spec("av"), "requires video extra")
+    def test_history_sweep_fences_media_and_retries_interrupted_unlink(self):
+        from unittest.mock import patch
+
+        from haven_camera.evidence import EvidenceStore, Unavailable
+        from haven_camera.settings import Media, VisitHistory
+
+        self.draft.cameras[0].media = Media(save_stills=True)
+        self.inventory.sources[0].allow_stills = True
+        self.inventory.reserve_bytes = 8192
+        self.inventory.visit_history = VisitHistory(
+            days=1, visits_per_camera=1, changes=1
+        )
+        self.publish(1)
+        self.writer = VisitStore(self.db, ENTRY, 2, clock=self.now)
+        self.writer.recover()
+        self.record = TrackRecorder(self.writer, self.plane)
+        self.scan(0, SEAM)
+        visit = self.scan(200, SEAM)
+        (decision,) = self.decisions(MISS)
+        self.save(decision)
+        (row,) = self.feed.detail(visit)["observations"]
+        owner, peer = row["decision_id"], uuid4()
+        main = asyncio.run(self.capture.aligned(decision.sub, tolerance_ms=80))
+        with tempfile.TemporaryDirectory() as root:
+            files = EvidenceStore(
+                self.db, Path(root), self.inventory, 2, clock=self.now
+            )
+
+            def save(*owners):
+                return files.save_still(
+                    main,
+                    owners,
+                    current=self.capture.current,
+                    thumbnail=True,
+                    track_id=decision.key[0],
+                    crop=decision.crop,
+                )
+
+            only, shared = save(owner), save(owner, peer)
+            self.at(10000)
+            self.signal("newer")
+            self.at(320000)
+            self.writer.tick()
+            with (
+                patch("haven_camera.evidence.Volume.remove", side_effect=OSError),
+                self.assertRaises(OSError),
+            ):
+                files.sweep()
+            self.assertIsNone(self.feed.detail(visit))
+            with self.assertRaises(Unavailable):
+                save(owner)
+            self.assertEqual(files.reconcile().removed, 2)
+            for key in (only.id, only.thumbnail):
+                self.assertFalse((files._root / (key.hex + ".blob")).exists())
+            for key in (shared.id, shared.thumbnail):
+                self.assertTrue(files.read(key, camera=ENTRY, owner=peer))
+                with self.assertRaises(Unavailable):
+                    files.read(key, camera=ENTRY, owner=owner)
+            self.assertEqual(
+                self.db.execute(
+                    "SELECT count(*) FROM camera_evidence_erased WHERE scope='evidence' AND id=ANY(%s)",
+                    ([only.id, only.thumbnail],),
+                ).fetchone(),
+                (2,),
+            )
+
+    @unittest.skipUnless(find_spec("av"), "requires video extra")
     def test_media_links_require_exact_selected_crop_track_and_time(self):
         from haven_camera.evidence import EvidenceStore
         from haven_camera.settings import Media

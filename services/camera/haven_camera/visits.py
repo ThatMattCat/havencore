@@ -240,10 +240,19 @@ class VisitStore:
                 self._epoch(cur, preview_epoch)
             self._advance(cur, self.clock())
 
-    def _epoch(self, cur, epoch):
-        old = cur.execute(
-            "SELECT epoch FROM camera_visit_streams WHERE camera=%s", (self.camera,)
-        ).fetchone()["epoch"]
+    def _epoch(self, cur, epoch, *, observed_at=None):
+        row = cur.execute(
+            """SELECT epoch,erased_through FROM camera_visit_streams
+               LEFT JOIN camera_visit_erased USING(camera) WHERE camera=%s""",
+            (self.camera,),
+        ).fetchone()
+        if (
+            observed_at
+            and row["erased_through"]
+            and observed_at <= row["erased_through"]
+        ):
+            return False
+        old = row["epoch"]
         if epoch > old:
             if visit := self._live(cur):
                 if self._rtsp:
@@ -380,7 +389,7 @@ class VisitStore:
         producer: str,
         received_at: datetime | None = None,
         sound_stamp: SoundStamp | None = None,
-    ) -> UUID:
+    ) -> UUID | None:
         """One HA binding or opted-in sound classifier. No free-form payloads."""
         if type(epoch) is not int or not 1 <= epoch < 2**63:
             raise ValueError("invalid epoch")
@@ -443,6 +452,17 @@ class VisitStore:
             ).fetchone()
             if match:
                 return match["visit_id"]
+            # A delayed edge must not recreate a purged observation after
+            # its opaque deduplication key has left the catalog.
+            if (
+                cur.execute(
+                    """SELECT 1 FROM camera_visit_erased WHERE camera=%s
+                   AND erased_through >= %s""",
+                    (self.camera, observed_at),
+                ).fetchone()
+                is not None
+            ):
+                return None
             visit, change = self._admit(cur, epoch, observed_at, 1)
             member = self._member(cur, visit)
             cur.execute(

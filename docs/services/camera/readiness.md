@@ -174,8 +174,10 @@ unless another suite is named.
   [the private route](../../../services/camera/haven_camera/api.py) already
   recheck ownership, revision, expiry and deletion around reads.
   `test_evidence` and `test_visits` cover masks, pressure, interrupted
-  writes, erasure and byte access. Media sweeps do not bound visit or
-  outbox history. There is no production erasure link from person deletion
+  writes, erasure and byte access. CAM-14c2 adds [operator limits](../../../services/camera/README.md#bound-visit-history)
+  and [isolated recovery](verification.md#bounded-visit-history) for
+  visits, links, edits and outbox changes. Expiry defaults off. Keep
+  current erasure records separately. There is no production erasure link from person deletion
   or correction to visit decisions, derivatives and pending reviews.
 
 ## Rules and delivery

@@ -1532,6 +1532,58 @@ images built. No household input, physical timing measurement, USB access,
 recognition, media write from the walk, deployment or real notification.
 The drawing does not measure visitor recall on a physical camera.
 
+### Bounded visit history
+
+CAM-14c2, 2026-12-22 UTC. Camera 0.27.0 adds [opt-in history limits](../../../services/camera/README.md#bound-visit-history)
+and an offline [recovery command](../../../services/camera/README.md#recover-a-history-backup).
+The [retention tests](../../../services/camera/tests/test_visit_history.py)
+use a synthetic clock and disposable PostgreSQL 15 schemas.
+
+- Over ten simulated days, two cameras wrote 1,440 visits and 4,320
+  revisions. At each of 45 sweeps, the seven-visit policy kept 14 closed
+  visits, 28 observations and at most 33 outbox rows including the
+  list and recovery IDs. Five changes remained pageable. The counter
+  reached 4,320. Silent cameras and unexpired notices kept their
+  protections. Older visits disappeared by age even below the count cap.
+- A 131-visit backlog cleared in two batches. The active continuation
+  survived. Initialization over the previous schema and repeated
+  initialization preserved the data. An injected constraint failure
+  rolled back both deletion and cursor advancement. Repeating the sweep
+  succeeded. Pausing and restarting did not reopen the erased interval.
+- After 105 moves, both details kept the latest 100. Expiry retained
+  the moved member with its current visit. [Route tests](../../../services/camera/tests/test_routes.py)
+  kept a dismissal through compaction and prevented an ambiguous journey
+  becoming certain after a competing crossing expired. [Media tests](../../../services/camera/tests/test_visits.py)
+  interrupted an unlink. Reconciliation removed the private still and
+  thumbnail, preserved deletion records and left shared files readable
+  only by their remaining owner.
+- A backup from before a split lost the superseded revision on recovery.
+  The erased member stayed absent. Reapplying a checkpoint merged both
+  sets of erasures. Damaged, foreign and older checkpoints and an active
+  supervisor blocked recovery. A separate `pg_dump` and `pg_restore`
+  rehearsal used a second database and a copy of the private volume.
+  The packaged CLI removed all four erased files, preserved six erasure
+  records and one unchanged visit, and suppressed a still-fresh pending
+  notice. The original visit list cursor and change window have separate
+  lifetimes. Expired cursors on all three private routes returned 400.
+- All 85 [agent alert tests](../../../services/agent/tests/test_camera_alerts.py)
+  passed in isolated containers. A missing change cursor reset the
+  checkpoint. Polling skipped a stale event and a withdrawn notice,
+  then delivered one fresh hint to the loopback double.
+- All 288 camera tests passed from the unpacked 0.27.0 wheel with the
+  source distribution's fixtures, the sibling agent package, isolated
+  PostgreSQL and Mosquitto, loopback RTSP and pinned CPU and sound models.
+  Compared the wheel against 0.26.0. All four fixture inventory digests
+  matched. The generated reference matched across 12 private paths,
+  setup and HA requests and the notice schema after excluding the
+  package version. Compose rendered the default, shadow, Coral and
+  combined profiles with synthetic inputs.
+
+This tests retention under synthetic load. It does not establish a
+production database size, sustained throughput or backup freshness.
+Keep the latest checkpoint independently recoverable. No live services,
+household inputs, hardware trials, deployments or real notifications.
+
 ### Required scenarios
 
 | Replay | Evidence to assert |

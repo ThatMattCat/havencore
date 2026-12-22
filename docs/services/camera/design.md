@@ -1002,6 +1002,17 @@ alert, camera request or settings change.
 
 ### Retention
 
+CAM-14c2 adds [optional visit limits](../../../services/camera/README.md#bound-visit-history)
+to the private operator inventory. The settings row lock serializes
+expiry with capture, edits and publication. The volume lock protects open
+media readers. Age and count apply to closed visits per camera. A
+monotonic change boundary separates catch-up from the retained first and
+current event IDs. Page validation and selection use one snapshot.
+[Offline recovery](../../../services/camera/README.md#recover-a-history-backup)
+requires current erasures and exact surviving revisions. It suppresses
+old notices even if a claim had time left. The agent already restarts
+polling after a 400 and rechecks authority, freshness and current detail.
+
 CAM-04e implements the [media policies and recovery procedure](../../../services/camera/README.md#private-event-evidence)
 for stills, thumbnails and silent clips. PostgreSQL holds the catalog,
 links and erasure ledger. The service creates no face profiles,

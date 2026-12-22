@@ -70,7 +70,9 @@ def _unique(cur, ids):
                          <= a.peer_max_ms + least(a.uncertainty_ms,%(error)s)
                LIMIT 2
            ) b
-           WHERE a.observation_id=ANY(%(ids)s)""",
+           WHERE a.observation_id=ANY(%(ids)s)
+             AND NOT EXISTS (SELECT FROM camera_route_passages lost
+                 WHERE lost.observation_id=a.observation_id AND lost.incomplete)""",
         {"ids": ids, "margin": 2 * MAX_ERROR_MS, "error": MAX_ERROR_MS},
     ).fetchall()
     choices = {}

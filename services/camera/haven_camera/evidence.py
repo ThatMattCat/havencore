@@ -13,8 +13,9 @@ from uuid import UUID, uuid4
 
 from psycopg import Connection
 from psycopg.pq import TransactionStatus
+from psycopg.rows import dict_row
 
-from . import encoding
+from . import encoding, visit_history
 from .masking import Mask
 from .media_volume import MissingMedia, StoragePressure, Volume, locked_volume
 from .settings import Inventory, Media, MediaKind, resolve
@@ -99,7 +100,7 @@ class EvidenceStore:
         self._cameras = configs
 
     @contextmanager
-    def _active(self, expected=None):
+    def _active(self, expected=None, *, exclusive=False):
         # Publication takes FOR UPDATE on this row. File I/O and encoding
         # happen outside the transaction. Check again before releasing bytes.
         if self.db.info.transaction_status != TransactionStatus.IDLE:
@@ -107,7 +108,8 @@ class EvidenceStore:
         with self.db.transaction():
             row = self.db.execute(
                 """SELECT active, media_inventory FROM camera_settings_state
-                   WHERE singleton FOR SHARE"""
+                   WHERE singleton """
+                + ("FOR UPDATE" if exclusive else "FOR SHARE")
             ).fetchone()
             if row != (self._revision, self._inventory.media_revision) or (
                 expected is not None and expected != self._revision
@@ -226,9 +228,13 @@ class EvidenceStore:
             # of partial files, blocked derivatives or pending unlinks.
             with self._active(revision):
                 check()
+                # The encoder may have started before a visit sweep. Check
+                # the source time as well as already detached media owners.
                 if self.db.execute(
-                    "SELECT 1 FROM camera_evidence_erased WHERE scope='owner' AND id=ANY(%s)",
-                    (list(owners),),
+                    """SELECT 1 FROM camera_evidence_erased WHERE scope='owner' AND id=ANY(%s)
+                       UNION ALL SELECT 1 FROM camera_visit_erased
+                           WHERE camera=%s AND erased_through>=%s""",
+                    (list(owners), camera, start),
                 ).fetchone():
                     raise Unavailable
                 self._budget(camera, assets, volume)
@@ -389,8 +395,13 @@ class EvidenceStore:
         """Run before serving after restart or restoring the erasure ledger."""
         return self._cleanup(verify=True)
 
-    def _cleanup(self, erase=None, *, verify=False) -> Cleanup:
+    def restore_history(self, checkpoint: Path) -> Cleanup:
+        """Offline recovery of a private database and its matching volume."""
+        return self._cleanup(verify=True, checkpoint=checkpoint)
+
+    def _cleanup(self, erase=None, *, verify=False, checkpoint=None) -> Cleanup:
         damaged = []
+        history = None if erase else self._inventory.visit_history
         with locked_volume(self._root) as volume:
             if verify:
                 rows = self.db.execute(
@@ -401,14 +412,20 @@ class EvidenceStore:
                         volume.read(key, size, digest)
                     except MissingMedia:
                         damaged.append(key)
-            with self._active():
+            # Drain visit writers and grouping edits after file readers.
+            with self._active(exclusive=bool(history or checkpoint)):
+                with self.db.cursor(row_factory=dict_row) as cur:
+                    if checkpoint:
+                        visit_history.restore(cur, checkpoint, history, self.clock())
+                    elif history:
+                        visit_history.sweep(cur, history, self.clock())
                 if erase:
                     self.db.execute(
                         """INSERT INTO camera_evidence_erased (scope, id)
                            VALUES (%s,%s) ON CONFLICT DO NOTHING""",
                         erase,
                     )
-                if erase or verify:
+                if erase or verify or history:
                     self._apply_erasures()
                 self.db.execute(
                     """UPDATE camera_evidence SET state='deleting'

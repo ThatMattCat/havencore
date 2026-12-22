@@ -366,8 +366,8 @@ containing filesystem details out of API responses and logs.
    finish before cleanup marks rows unavailable and commits erasures.
    A failed unlink remains fenced for retry.
 6. Keep the opaque `camera_evidence_erased` ledger separately backed up.
-   Before using an older backup, merge the latest ledger by scope and
-   ID, reapply current restrictions and run `reconcile()` in isolation.
+   Before using an older backup, [restore visit history](#recover-a-history-backup)
+   with the latest ledger, reapply current restrictions and reconcile in isolation.
    It replays erasures, verifies file digests, removes incomplete,
    expired or damaged media and sweeps orphaned store files. Never
    point a restored catalog at another instance's working volume.
@@ -524,10 +524,10 @@ The build needs the public artifacts or their build cache. The test runs
 offline without the USB overlay.
 
 ```sh
-docker build --target coral -t havencore-camera:0.26.0-coral services/camera
+docker build --target coral -t havencore-camera:0.27.0-coral services/camera
 HAVEN_CAMERA_TEST_MODEL=/absolute/path/to/ssd_mobilenet_v1_12.onnx \
 HAVEN_CAMERA_TEST_CORAL=/absolute/path/to/tflite-pair \
-  services/camera/test-shadow.sh havencore-camera:0.26.0-coral
+  services/camera/test-shadow.sh havencore-camera:0.27.0-coral
 ```
 
 The [image test](tests/coral_smoke.py) checks the model pair, the TFLite
@@ -836,7 +836,7 @@ psycopg connection with `autocommit=True` to each worker or request.
 2. Pass `signal(epoch, signal, observed_at, source=..., producer=...)`
    a [Signal](haven_camera/domain.py), a stable binding ID and its revision.
    Keep opaque source event IDs unchanged. They deduplicate within kind,
-   binding and camera across restarts. Without an ID the default window
+   binding and camera across restarts while retained. Without an ID the default window
    is ±250 ms for the same class and epoch. Use aware timestamps and
    supply `received_at` when queueing. A sound needs an enabled class
    and a score. A knock can stand alone without a person or face.
@@ -940,7 +940,7 @@ late amendments and grouping edits are history only.
 Use `resolve(payload)` to compare an incoming notice to the authoritative
 current revision, settings and expiry. Deduplicate by event ID at each
 consumer. Use the [private reads](../../docs/api-reference.md#private-camera-visits)
-for history and cursor recovery. Catch-up includes superseded revisions.
+for history and cursor recovery. Catch-up includes retained superseded revisions.
 Never treat catch-up as a queue of alerts. The default app has no routes.
 The [shadow entry point](#shadow-service) supplies credentials and workers.
 
@@ -952,6 +952,87 @@ disposable Mosquitto Unix listener isolated from all household services.
 ```sh
 python -m unittest discover -s tests -p test_visits.py -v
 ```
+
+### Bound visit history
+
+Camera 0.27.0 adds optional [visit retention](haven_camera/visit_history.py).
+Omit `visit_history` from the operator inventory to keep the existing
+behavior. Media expiry and manual file erasure remain independent.
+To preview a policy, add all three integers at the top level of a copy
+of the inventory. These are illustrative values.
+
+```yaml
+visit_history:
+  days: 30
+  visits_per_camera: 5000
+  changes: 20000
+```
+
+Use a private database connection as in [Publish and restore](#publish-and-restore).
+Run `haven-camera-settings history-preview --inventory candidate.yaml` for
+the number of closed visits due right now. Check the result and back up
+before publishing a shorter limit. To apply the inventory, stop the
+worker and publish the matching settings and inventory as a new revision.
+Only the host inventory controls expiry. Widening a limit cannot recover
+discarded rows.
+
+- Startup reconciliation and each minute's sweep remove up to 128 closed
+  visits, oldest last activity first. A visit is due after `days` (1–3650)
+  or outside its camera's newest `visits_per_camera` (1–100000). This
+  includes merged entries and paused or removed cameras. Active and
+  settling visits and the last five minutes remain protected. Use the
+  preview to monitor a backlog after a shorter policy or extended outage.
+- The same transaction removes owned observations, decisions, route
+  endpoints, moves and changes. It clears references to expired segments
+  and preserves members moved elsewhere. A surviving crossing cannot
+  acquire a new match because a competing endpoint expired. The latest
+  link override and each visit's latest 100 moves survive while both
+  endpoints remain. Media owners are released under the volume lock.
+  Shared files keep their other owners. Failed unlinks retry.
+- `changes` (1–1000000) limits the global catch-up window. A fresh,
+  actionable notice can temporarily extend it. The first and current
+  outbox rows for each retained visit also support list order and recovery.
+  Their event IDs stop working for change polling once outside the window.
+  On HTTP 400, drop the expired cursor and restart the same query without
+  `after`. Rebuild any cached lists. Visit IDs can disappear without a
+  final change notice. Recheck the current detail before acting.
+- Each camera keeps a cutoff through the latest expired activity. A
+  delayed signal at or before it without a surviving match returns
+  `None`, including after a pause or a restart. Preserve source timestamps.
+  Budget separately for backups, PostgreSQL space and the append-only
+  erasure ledger. These row limits do not guarantee a disk quota.
+
+### Recover a history backup
+
+Keep a current private recovery checkpoint separately from the database
+and media backup. Use a **new** file each time. Verify its provenance,
+integrity and freshness after every deletion or edit. Keep older backups
+quarantined if the latest restrictions or deletions cannot be established.
+
+```sh
+# On the authoritative catalog with writers stopped for the final snapshot
+haven-camera-settings history-checkpoint latest.history.gz
+# Only on the isolated restore with the matching private media copy
+haven-camera-settings init
+haven-camera-settings history-restore latest.history.gz --inventory inventory.yaml --media-root media
+```
+
+Switch the private DSN between environments. Keep readers, capture and
+delivery stopped. Supply the inventory matching the restored publication
+and the media parent directory containing the catalog's volume UUID.
+The checkpoint holds opaque visit and current event IDs, replay cutoffs,
+incomplete route markers, the change position, volume ID and all media
+erasure records. Protect it like the database. A valid file and matching
+volume cannot prove this is the latest checkpoint.
+
+Recovery keeps only exact visit revisions present in both copies. It
+discards an entire older revision if a later edit moved or erased a
+member. It cannot reconstruct newer visits. Recovery merges erasures,
+reconciles files and fences old writers, change cursors and notices,
+including pending retries. Start new consumers without a change cursor.
+Repeat the [recovery checks](../../docs/services/camera/preflight.md#recovery-evidence)
+for current masks, grants, pauses, retention and other services before
+allowing any reads. A settings `restore` alone does none of this.
 
 ### Activity recap
 
@@ -1017,7 +1098,7 @@ and the PostgreSQL and Mosquitto images from Compose cached locally, run
 
 ```sh
 HOST_IP_ADDRESS=127.0.0.1 docker compose --env-file /dev/null --profile kokoro --profile camera-shadow config --quiet
-docker build -t havencore-camera:0.26.0 services/camera
+docker build -t havencore-camera:0.27.0 services/camera
 HAVEN_CAMERA_TEST_MODEL=/absolute/path/to/ssd_mobilenet_v1_12.onnx services/camera/test-shadow.sh
 ```
 
@@ -1077,8 +1158,8 @@ network and use separate private Unix socket volumes. Only the camera
 service receives those mounts. The database stores shadow history in
 `shadow_pgdata`. Treat that volume and its backups as private. Only the
 isolated broker receives `haven/camera/visit`. Never bridge it to production.
-Keep a trial time-limited and budget for metadata growth. Media sweeps
-do not expire visit history.
+Keep a trial time-limited and budget for metadata growth.
+[Visit expiry](#bound-visit-history) is off by default.
 
 - Use a private, ignored `volumes/camera-shadow/` on the host. In `config/`,
   place [settings.yaml](fixtures/shadow.yaml), [inventory.yaml](fixtures/shadow-inventory.yaml)
@@ -1175,7 +1256,7 @@ sound and rollback checks, with their optional variables unset.
 ```sh
 HAVEN_CAMERA_TEST_MODEL=/absolute/path/to/ssd_mobilenet_v1_12.onnx \
 HAVEN_CAMERA_TEST_AGENT_IMAGE=agent:latest HAVEN_CAMERA_TEST_RTSP=1 \
-services/camera/test-shadow.sh havencore-camera:0.26.0
+services/camera/test-shadow.sh havencore-camera:0.27.0
 ```
 
 The script creates a disposable internal network and generated H.264
@@ -1663,6 +1744,7 @@ and [upgrade steps](EXTENDING.md#upgrade-or-revert).
 
 | Package | Adapter interface | Scenario and report | Settings | Models and live contracts |
 |---|---|---|---|---|
+| 0.27.0 | Unchanged capture | Unchanged scenario v1 | Optional inventory `visit_history` | Bounded private history and recovery, same visit and notice formats |
 | 0.26.0 | Preview epoch on RTSP writer ticks | Unchanged scenario v1 | YAML v1 unchanged | Private reader and tracker gaps, same visit and notice v1 formats |
 | 0.25.0 | Optional Coral image, exact worker pins and scoped USB | Unchanged scenario v1 | YAML v1 unchanged | ONNX required for shadow video, same models and health fields |
 | 0.24.0 | Private RTSP input through the existing PyAV reader v1 | Unchanged scenario v1 | YAML v1 adds `rtsp` and per-role inventory bindings | Setup v1 role tests and swaps, same visit and notice formats, shadow only |

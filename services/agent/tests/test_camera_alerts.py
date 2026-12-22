@@ -10,6 +10,7 @@ from uuid import UUID, uuid4
 
 import pytest
 from aiohttp import web
+from fastapi import HTTPException
 from selene_agent.api import camera_visits
 from selene_agent.autonomy import camera_delivery, camera_feed
 from selene_agent.autonomy.engine import AutonomyEngine
@@ -718,6 +719,27 @@ async def test_stalled_detail_retries_without_blocking_other_visits(
         str(await pool.fetchval("SELECT event_id FROM camera_alert_cursor"))
         == healthy["notice"]["event_id"]
     )
+
+
+async def test_expired_cursor_restarts_without_replaying_history(client, fake, pool):
+    f = fake
+    await pool.execute("UPDATE camera_alert_cursor SET event_id=$1", uuid4())
+    change(f, object_row(f.now))
+    f.now += timedelta(minutes=1)
+    change(f, object_row(f.now))["notice"] = None
+    with pytest.raises(HTTPException) as expired:
+        await poll(f)
+    assert expired.value.status_code == 400
+    assert not await pool.fetchval("SELECT event_id FROM camera_alert_cursor")
+    assert not await poll(f)
+    await dispatch(f)
+    assert not f.hints and not await items(client, f)
+    current = change(f, object_row(f.now))
+    await poll(f)
+    await dispatch(f)
+    (alert,) = await items(client, f)
+    assert alert["visit_id"] == current["visit_id"]
+    assert f.hints == [{"type": "camera_hint"}]
 
 
 async def test_stale_pages_and_disabled_source_at_dispatch(client, fake):

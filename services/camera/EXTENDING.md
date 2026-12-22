@@ -124,6 +124,15 @@ missing observation require different fixes. See [scenario v1](README.md#scenari
 
 ## Upgrade or revert
 
+Camera 0.27.0 adds [optional visit limits](README.md#bound-visit-history).
+Run the repeatable `init` before starting readers on an older catalog.
+Existing inventories keep their digest until you add `visit_history`.
+Keep a separate [current checkpoint](README.md#recover-a-history-backup).
+Older readers ignore the change boundary and incomplete route markers,
+and older writers ignore replay cutoffs. After enabling retention or
+recovering a backup, use a rollback build with these checks. Keep the
+ledger and cutoffs even if you turn off future sweeps.
+
 Camera 0.26.0 records [RTSP preview resets](README.md#generated-rtsp-visit)
 using the existing coverage label. Readers must accept gap rows without
 a frame sequence or timing. No SQL migration or settings change is needed.

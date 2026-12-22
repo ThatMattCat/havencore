@@ -4,6 +4,7 @@ import argparse
 import json
 import os
 import sys
+import zlib
 from dataclasses import asdict
 from pathlib import Path
 
@@ -27,6 +28,20 @@ def _arguments() -> argparse.Namespace:
     commands.add_parser("schema", help="show schemas and v1 profile overrides")
     commands.add_parser("init", help="create settings tables if absent")
     commands.add_parser("status", help="show active and known-good revision numbers")
+    preview = commands.add_parser(
+        "history-preview", help="count closed visits due for expiry"
+    )
+    preview.add_argument("--inventory", type=Path, required=True)
+    checkpoint = commands.add_parser(
+        "history-checkpoint", help="save visit and erasure recovery point"
+    )
+    checkpoint.add_argument("file", type=Path)
+    recover = commands.add_parser(
+        "history-restore", help="reconcile isolated older copy offline"
+    )
+    recover.add_argument("file", type=Path)
+    recover.add_argument("--inventory", type=Path, required=True)
+    recover.add_argument("--media-root", type=Path, required=True)
     commands.add_parser(
         "export", help="write a redacted YAML template of active settings"
     )
@@ -62,7 +77,13 @@ def _run(args: argparse.Namespace) -> str:
             },
             indent=2,
         )
-    if args.command in ("validate", "import", "restore"):
+    if args.command in (
+        "validate",
+        "import",
+        "restore",
+        "history-preview",
+        "history-restore",
+    ):
         inventory = load(Inventory, args.inventory)
     if args.command in ("validate", "import"):
         draft = load(Settings, args.draft)
@@ -101,6 +122,31 @@ def _run(args: argparse.Namespace) -> str:
     ) as connection:
         connection.execute("SET statement_timeout = 5000; SET lock_timeout = 3000")
         store = SettingsStore(connection)
+        if args.command.startswith("history-"):
+            from . import visit_history
+
+            if args.command == "history-preview":
+                if not inventory.visit_history:
+                    return json.dumps({"enabled": False})
+                return json.dumps(
+                    {
+                        "enabled": True,
+                        "due": visit_history.preview(
+                            connection, inventory.visit_history
+                        ),
+                    }
+                )
+            # Offline recovery can include a full catalog and media ledger.
+            connection.execute("SET statement_timeout = 300000")
+            if args.command == "history-checkpoint":
+                visit_history.checkpoint(connection, args.file)
+                return json.dumps({"saved": True})
+            from .evidence import EvidenceStore
+
+            files = EvidenceStore(
+                connection, args.media_root, inventory, store.status().active
+            )
+            return json.dumps(asdict(files.restore_history(args.file)))
         if args.command == "init":
             store.initialize()
             state = store.status()
@@ -130,8 +176,8 @@ def main() -> int:
     except SettingsError as exc:
         print(exc, file=sys.stderr)
         return 2
-    except OSError:
-        print("unreadable settings or inventory", file=sys.stderr)
+    except (OSError, EOFError, zlib.error):
+        print("settings, inventory or recovery file unavailable", file=sys.stderr)
         return 2
     except (psycopg.Error, ValueError):
         print("settings database operation failed", file=sys.stderr)

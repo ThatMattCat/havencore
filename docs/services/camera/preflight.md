@@ -179,6 +179,10 @@ when there is no worker or prior worker state.
 2. **Evidence erasures.** Require the latest `camera_evidence_erased`
    records by scope and ID, including owner removals. Verify [reconciliation](../../../services/camera/README.md#worker-contract-and-recovery)
    on a separate copy with dependent thumbnails, expired media and orphans.
+   For visit history keep the [latest private checkpoint](../../../services/camera/README.md#recover-a-history-backup)
+   separately recoverable under the same erasure check. Confirm that
+   erased or regrouped facts cannot reappear from an earlier backup
+   and that old change cursors, claims and notices no longer work.
    Check linked history and derivatives separately. The [audit](readiness.md)
    records the missing production erasure link.
 3. **Revocations, pauses and masks.** Verify current grants, removed
