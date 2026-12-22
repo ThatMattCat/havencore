@@ -663,10 +663,9 @@ revision](api-reference.md#camera-rules-and-recipients) before doing anything el
 
 ## Camera alerts
 
-CAM-10c provides [server pickup](api-reference.md#camera-alert-pickup).
-The Android reader and separate public preview controls are pending
-CAM-10d. Delivery is off by default. Saving or accepting [camera rules](#camera-rules)
-alone never starts it.
+CAM-10c and CAM-10d use separate [paired inboxes](api-reference.md#camera-alert-pickup)
+for phones and shared displays. Delivery is off by default. Saving or
+accepting [camera rules](#camera-rules) alone never starts it.
 
 For an isolated rehearsal use [private visit reads](../services/camera/README.md#agent-visit-reads),
 synthetic cameras and fake recipients. Keep legacy mirror inputs on the
@@ -691,6 +690,43 @@ systems unchanged until a separate rollout.
 - An approved room gets only “Camera activity” through its own short-lived
   feed. Leave polling off without local consent. The [delivery rules](services/camera/design.md#deliver-camera-alerts)
   describe expiry, replacement and missed hints.
+
+On an unlocked phone, **More → Camera visits** shows active alerts above
+the visit filter. Tap an alert to open that visit. A digest opens its latest
+visit. **Settings → Enable notifications** and Android notification
+permission allow private notices with the configured UnifiedPush distributor.
+The optional wake-up topic is registered separately for camera pickup.
+Muting notifications leaves the in-app list available. Taps check the
+exact delivery and current visit access. Old notifications cannot reopen
+expired or withdrawn alerts.
+
+### Public camera snapshots
+
+1. Choose the display under **Rules and recipients**. Check the exact
+   assignment and reviewed revision with `python -m selene_agent.devices list`
+   in the agent. The display's `active_camera_rules` lists armed targets.
+   A Kiosk role needs `alerts` for messages and `alert_camera` for snapshots.
+2. For public images only, choose a Home Assistant entity whose entire
+   view is safe for anyone by the tablet. Use a dedicated masked source
+   where needed. Camera service masks do not apply to an HA snapshot.
+   In an isolated stack the following example approves a synthetic view.
+   Omit the final entity to withdraw it.
+
+   ```sh
+   python -m selene_agent.devices camera-preview PAIRING_UUID ASSIGNMENT_UUID demo_entry 2 camera.public_demo
+   ```
+
+3. On that tablet unlock **Owner settings → Display and screensaver**.
+   Enable **Show camera activity for this room**. Optionally enable
+   **Allow public camera snapshots** separately. Review **Pause alerts
+   at night** and choose **Save and lock**. Existing automation previews
+   and live tiles do not enable these switches.
+4. Only activity observed after approval can offer **View camera**.
+   A tap fetches current, silent snapshots until hidden, interrupted,
+   dismissed or expired. A snapshot may differ from the original event.
+   A new rule revision or display assignment requires fresh server
+   approval. No visit history, face data, live stream or audio grant
+   comes with this view.
 
 ## Visit history and evidence (CAM-08a)
 

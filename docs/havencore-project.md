@@ -44,8 +44,9 @@ CAM-09b guides enrollment and suggestion review on the dashboard and phone.
 CAM-10a simulates household rules without side effects.
 CAM-10b adds reviewed policies, quiet hours and per-camera opt-ins.
 CAM-10c adds deduplicated server alerts and separate paired inboxes.
+CAM-10d opens private visits on phones and optional public snapshots on shared displays.
 Verified locally, awaiting rollout. Next in the [camera queue](#camera-work),
-CAM-10d opens alerts on phones and shared displays.
+CAM-11a selects short clips and key moments for Glimmer.
 HC-01 through HC-38 remain complete and deployed.
 For each `next` or `fresh next`, follow [Next steps](#next-steps)
 and the [handoff instructions](#working-across-checkouts).
@@ -86,7 +87,8 @@ The phone comparison includes 85 native, 15 partial and 20 open groups.
 Nine dashboard-only groups cover Permissions, visit grouping, camera
 recipient selection and HA discovery. Phones filter visits by camera. Other search filters remain on the dashboard.
 The original milestone counts below are historical.
-The coverage script checked 170 method and path references against the agent.
+The coverage script checked 171 method and path references against the agent.
+Eight Android extras include opening private camera alerts and digests.
 Device trials remain separate.
 
 **[Web UI deployed](#deployment-and-hardware-evidence), 2026-12-21 UTC.**
@@ -1343,9 +1345,15 @@ household media, real notifications and deployment remain separate.
     use [paired pickup](api-reference.md#camera-alert-pickup), stable replacement
     IDs and separate posting receipts. Keep public previews independently
     approved. No deployment, installation, devices, capture or real notices.
-- [ ] **CAM-10d — Open alerts on phones and shared displays.**
+- [x] **CAM-10d — Open alerts on phones and shared displays.**
   Both. Add private phone detail and separately approved public previews.
   Test lock, mute, expiry, revocation and unrelated tablet isolation.
+  - Verified in both repositories, 2026-12-22. [Checks](services/camera/verification.md#opening-camera-alerts)
+    passed for 973 isolated agent tests, 43 dashboard tests, 440 Android
+    tests, both builds, Android lint and 171 route references. The private
+    viewer rechecks delivery and visit grants. [Public snapshots](companion-pairing.md#public-camera-snapshots)
+    require an explicit public HA view, local opt-in and a tap. No deployment,
+    installation, device access, household capture or real notifications.
 - [ ] **CAM-11a — Select short clips and key moments for Glimmer.**
   Server. Test timed evidence selection against the 32-frame loader with
   generated clips. Add a local-only queue and factual fallback.

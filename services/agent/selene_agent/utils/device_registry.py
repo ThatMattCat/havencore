@@ -63,6 +63,9 @@ CREATE TABLE IF NOT EXISTS camera_policy_targets (
     CHECK (kind='phone' OR NOT opted_in),
     PRIMARY KEY (camera, pairing_id, kind)
 );
+ALTER TABLE camera_policy_targets ADD COLUMN IF NOT EXISTS preview_entity TEXT;
+ALTER TABLE camera_policy_targets ADD COLUMN IF NOT EXISTS preview_revision BIGINT;
+ALTER TABLE camera_policy_targets ADD COLUMN IF NOT EXISTS preview_since TIMESTAMPTZ;
 ALTER TABLE paired_devices ADD COLUMN IF NOT EXISTS camera_alert_endpoint TEXT;
 CREATE TABLE IF NOT EXISTS camera_alert_cursor (
     singleton BOOLEAN PRIMARY KEY DEFAULT true CHECK (singleton),

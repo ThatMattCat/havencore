@@ -385,6 +385,22 @@ async def public_camera_inbox(assignment: UUID, uid: AlertRoom):
     return await camera_alerts.pickup(uid, assignment)
 
 
+@router.get("/display/{assignment}/camera-alerts/{delivery_id}/frame")
+async def public_camera_frame(request: Request, assignment: UUID, delivery_id: UUID, uid: AlertRoom):
+    async def authorized():
+        await active_inbox(request)
+        entity = await camera_alerts.preview_entity(uid, assignment, delivery_id)
+        if not entity:
+            camera_visits.deny(410)
+        return entity
+
+    entity = await authorized()
+    response = await visitors._download(await visitors._camera_url(entity), camera=True)
+    if await authorized() != entity:
+        camera_visits.deny(410)
+    return response
+
+
 @router.delete("/display/{assignment}/camera-alerts/{delivery_id}", status_code=204)
 async def dismiss_public_camera_alert(assignment: UUID, delivery_id: UUID, uid: AlertRoom):
     await camera_alerts.pickup(uid, assignment, delivery_id)

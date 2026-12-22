@@ -227,7 +227,7 @@
 				</section>
 				<section>
 					<h3>Recipients and editors</h3>
-					<p>Private alerts need a second opt-in on that phone. Room approval allows only “Camera activity” on this assignment. Editing requires camera setup access. Nothing is selected by default.</p>
+					<p>Private alerts need a second opt-in on that phone. Room approval allows only “Camera activity” on this assignment. Public snapshots require separate approval on the server and tablet. Editing requires camera setup access. Nothing is selected by default.</p>
 					{#each state.options as o}
 						<label class="check"><input type="checkbox" bind:checked={o.selected} />
 							<span>{describe[o.target.kind]} · {o.label} {o.area ?? ''}

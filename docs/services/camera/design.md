@@ -660,8 +660,15 @@ push fanout, speaker, Signal or HA notification tools.
    the snapshot on resume. The [same grant checks](../../../services/agent/selene_agent/utils/camera_alerts.py)
    guard dispatch, hints, pickup and receipts. A posting receipt records
    only client posting. Displays can dismiss only their current assignment's
-   generic public text. Local consent and separately approved previews
-   belong to CAM-10d. Fetch any media through its own authorization path.
+   generic public text.
+6. CAM-10d keeps a phone notification generic and hidden on lock. The
+   private viewer checks delivery and visit grants around detail and media
+   reads. A room needs local consent for messages and a separate opt-in
+   for [public snapshots](../../companion-pairing.md#public-camera-snapshots).
+   A local owner binds one exact public HA entity to the display target,
+   assignment and policy revision. Only observations after approval qualify.
+   Check the pending delivery and mapping on both sides of the JPEG read.
+   Never accept a camera name or upstream URL from a display.
 
 Expired items immediately disappear from pickup. On schema initialization
 and every five minutes while running, remove hourly budget records after

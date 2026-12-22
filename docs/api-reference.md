@@ -1092,7 +1092,7 @@ cameras 404, bodies over 256 KiB 413 and invalid fields 422. Do not cache.
 
 ### Camera alert pickup
 
-CAM-10c adds two separate inboxes under `/api/companion/pairing`.
+CAM-10c and CAM-10d provide two separate inboxes under `/api/companion/pairing`.
 Use the matching HTTPS bearer, no dashboard marker and no cache. They
 start empty. [Operator activation](companion-pairing.md#camera-alerts)
 is independent of saving a policy and of registering a hint endpoint.
@@ -1103,6 +1103,7 @@ is independent of saving a policy and of registering a hint endpoint.
 | `GET /camera-alerts` | Personal bearer. Current alerts for this phone, including posted receipts. A phone needs its own accepted invitation and exact visit grant. A sound trigger requires sound access. An identity condition requires people access. |
 | `DELETE /camera-alerts/{delivery_id}` | Record that this phone posted the notification. Returns 204, including repeated, expired, unknown and superseded IDs. The alert stays in the snapshot until expiry or withdrawal. |
 | `GET /display/{assignment}/camera-alerts` | Display bearer. Only the selected room assignment with current alert authority. Returns undismissed public messages. Separate from HA automation alerts. |
+| `GET /display/{assignment}/camera-alerts/{delivery_id}/frame` | One no-store JPEG from the separately approved public HA camera. Requires a live, undismissed delivery for this display and assignment. Returns 410 if the preview is unavailable. |
 | `DELETE /display/{assignment}/camera-alerts/{delivery_id}` | Dismiss that public occurrence on that assignment. Idempotent 204. |
 
 GET returns `schema_version:1`, `pairing_id` and `items`. The room also
@@ -1111,15 +1112,24 @@ receives its `assignment`. Each item contains UUIDs `id` and `delivery_id`,
 for replacement. A priority escalation issues a new delivery ID. An old
 receipt cannot acknowledge its replacement.
 
-- Phones also receive `camera`, `visit_id`, `label`, `outcome` (`notify`,
+- The phone envelope adds `can_register`. True means the phone has at
+  least one accepted invitation with current visit access. This permits
+  registering an endpoint even before operator activation. Older agents
+  may omit the flag. Treat absence as false.
+- Phone items also include `camera`, `visit_id`, `label`, `outcome` (`notify`,
   `priority` or `digest`), integer `count` and boolean `posted`. Count is
   one for an immediate alert. Each hourly digest counts matching subjects
   and points to the latest included visit. Immediate items expire five
   minutes after observation and digests 15 minutes after the hour.
   Fetch [current visit details](#authorized-camera-visits) separately.
-- Rooms receive just the common fields and `message` set to
-  “Camera activity”. Lifetime is 45 seconds from observation. No digest,
-  urgency, camera ID, visit reference or preview grant.
+- Rooms receive the common fields and `message` set to “Camera activity”.
+  Lifetime is 45 seconds from observation. No digest, urgency, camera ID
+  or visit reference. Only a separately approved event adds `preview: true`.
+  The frame handler rechecks current pairing, assignment, rule revision,
+  role, owner mapping, expiry, pause and dismissal after downloading.
+  The paired `GET /display` adds two independent capability flags
+  `camera_alerts` and `camera_previews`. Both default to false. Neither
+  changes the older automation flags `alerts` and `alert_camera`.
 - The optional ntfy payload is exactly `{"type":"camera_hint"}`. It
   carries no address, topic override, content or identifiers. Reconcile
   over HTTPS on resume and after a lost reply. A hint conveys no authority.
@@ -1192,7 +1202,7 @@ Keep credentials, playback paths and payloads out of logs.
 | `POST /automations/runs/{run_id}/review`, `POST /automations/runs/{run_id}/decide` | [Time-limited review proof and one decision](companion-pairing.md#paired-requests) |
 | `GET /visits/access`, `GET /visits`, `GET /visits/{visit_id}`, `GET /visits/{visit_id}/evidence/{evidence_id}` | [Scoped history and evidence](#authorized-camera-visits) for personal phones |
 | `GET /camera-alerts`, `POST /camera-alerts`, `DELETE /camera-alerts/{delivery_id}` | [Private camera alerts](#camera-alert-pickup), optional endpoint and posting receipt |
-| `GET /display/{assignment}/camera-alerts`, `DELETE /display/{assignment}/camera-alerts/{delivery_id}` | [Assignment-bound camera messages](#camera-alert-pickup) and dismissal |
+| `GET /display/{assignment}/camera-alerts`, `DELETE /display/{assignment}/camera-alerts/{delivery_id}`, `GET /display/{assignment}/camera-alerts/{delivery_id}/frame` | [Assignment-bound camera messages](#camera-alert-pickup), dismissal and optional public JPEG |
 | `GET /camera-rules/access`, `GET /camera-rules`, `POST /camera-rules` | [Camera policies and private opt-ins](#camera-rules-and-recipients) for selected personal phones |
 | `GET /camera-setup/access`, `GET /camera-setup`, `POST /camera-setup` | [Camera setup](#paired-camera-setup) for individually authorized personal phones |
 | `GET /cameras`, `GET /cameras/{entity}/snapshot` | [Owner-selected cameras](companion-pairing.md#camera-and-people-access-hc-16) |

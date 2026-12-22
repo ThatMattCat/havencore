@@ -5,6 +5,7 @@ from dataclasses import asdict
 import json
 from uuid import UUID
 
+from selene_agent.utils import camera_alerts
 from selene_agent.utils.conversation_db import conversation_db
 from selene_agent.utils.device_registry import device_registry
 
@@ -23,6 +24,8 @@ async def run(args: argparse.Namespace) -> int:
                 manager = await device_registry.manager(device.pairing_id)
                 row["managed_by"] = manager["owner_id"] if manager else None
                 row["alerts"] = [dict(rule) for rule in await device_registry.alert_rules(device)]
+                row["active_camera_rules"] = [dict(target) for target in
+                                              await camera_alerts.room_targets(device.pairing_id, device.assignment)]
             rows.append(row)
         print(json.dumps(rows, default=str, indent=2))
     elif args.command in ("cameras", "people", "operations", "visits", "camera-setup"):
@@ -90,6 +93,13 @@ async def run(args: argparse.Namespace) -> int:
             print("Choose an active display.")
             return 1
         print(code)
+    elif args.command == "camera-preview":
+        if not await camera_alerts.approve_preview(
+            args.pairing_id, args.assignment, args.camera, args.revision, args.entity,
+        ):
+            print("Check the display, assignment, camera rule revision, role and public camera entity.")
+            return 1
+        print("Public camera preview approved." if args.entity else "Public camera preview removed.")
     elif args.command == "display":
         try:
             updated = await device_registry.assign_display(
@@ -137,6 +147,12 @@ async def main():
     manage.add_argument("phone", type=UUID, nargs="?", help="Personal pairing ID. Omit to disable access.")
     editor = commands.add_parser("editor", help="Issue a five-minute editor code for pre-HC-38 tablets only")
     editor.add_argument("pairing_id", type=UUID)
+    preview = commands.add_parser("camera-preview", help="Allow a public HA still during one room's camera alerts")
+    preview.add_argument("pairing_id", type=UUID)
+    preview.add_argument("assignment", type=UUID)
+    preview.add_argument("camera", help="Camera service ID")
+    preview.add_argument("revision", type=int, help="Reviewed policy revision")
+    preview.add_argument("entity", nargs="?", help="Public camera.ID. Omit to revoke.")
     display = commands.add_parser("display", help="Replace a shared display assignment and reset its layout")
     display.add_argument("pairing_id", type=UUID)
     display.add_argument("area", help="Home Assistant area ID")

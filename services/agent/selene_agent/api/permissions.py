@@ -372,6 +372,10 @@ async def _kiosk(conn, snapshot, d, new):
             await repo.publish_dashboard(d, new.area_id, document, None, [], streams)
     if moved or "alerts" not in new.grants:
         await conn.execute("DELETE FROM camera_policy_targets WHERE pairing_id=$1", uid)
+    elif "alert_camera" not in new.grants:
+        await conn.execute(
+            """UPDATE camera_policy_targets SET preview_entity=NULL, preview_revision=NULL, preview_since=NULL
+               WHERE pairing_id=$1 AND kind='room'""", uid)
     if moved or old.alerts != new.alerts:
         # Keep the dismissal watermark of every unchanged rule.
         keep = [] if moved else [a.source for a in new.alerts if a in old.alerts]

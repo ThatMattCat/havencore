@@ -3,19 +3,21 @@
 # ruff: noqa: F811
 import asyncio
 import json
+from argparse import Namespace
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 from aiohttp import web
-
 from selene_agent.api import camera_visits
 from selene_agent.autonomy import camera_delivery, camera_feed
 from selene_agent.autonomy.engine import AutonomyEngine
+from selene_agent.devices import run
 from selene_agent.utils import camera_alerts as inbox
 from selene_agent.utils import config
 from selene_agent.utils.device_registry import device_registry as registry
+
 from tests.test_camera_policies import (
     ADMIN,
     APP,
@@ -30,6 +32,7 @@ from tests.test_camera_policies import (
 from tests.test_device_registry import pool  # noqa: F401
 from tests.test_displays import display
 from tests.test_rooms import ha  # noqa: F401
+from tests.test_visitors import JPEG, PORCH, house  # noqa: F401
 
 PHONE = "/api/companion/pairing/camera-alerts"
 START = datetime(2030, 1, 1, 12, 30, tzinfo=UTC)
@@ -769,3 +772,127 @@ async def test_replacement_counts_toward_hourly_budget(client, fake, monkeypatch
     await dispatch()
     (alert,) = await items(client, f)
     assert alert["outcome"] == "priority" and len(f.hints) == 2
+
+
+async def approve(f, **changes):
+    args = {
+        "command": "camera-preview",
+        "pairing_id": f.room,
+        "assignment": UUID(f.assignment),
+        "camera": "entry",
+        "revision": 2,
+        "entity": PORCH,
+    }
+    return await run(Namespace(**(args | changes)))
+
+
+async def test_separate_preview_and_local_setup(client, fake, ha):
+    f = fake
+    ha.registry["area"].append({"area_id": "den", "name": "Den"})
+    assert (await client.get(PHONE, headers=f.auth)).json()["can_register"]
+    assert not (await client.get(PHONE, headers=f.guest)).json()["can_register"]
+    for bad in (
+        {"pairing_id": f.uid},
+        {"assignment": uuid4()},
+        {"camera": "unknown"},
+        {"revision": 1},
+        {"entity": "camera.*"},
+        {"entity": "camera.a/secret"},
+    ):
+        assert await approve(f, **bad) == 1
+    for expected in [False, True, False]:
+        result = await client.get("/api/companion/pairing/display", headers=f.kiosk)
+        assert result.status_code == 200, result.text
+        room = result.json()
+        assert room["camera_alerts"] and room["camera_previews"] is expected
+        assert not room["alerts"] and not room["alert_camera"]
+        assert PORCH not in result.text and "entry" not in result.text
+        assert await approve(f, entity=None if expected else PORCH) == 0
+
+
+async def test_public_approval_does_not_upgrade_existing_alert_or_other_display(
+    client, fake, house
+):
+    f = fake
+    change(f, object_row(f.now))
+    await poll()
+    await dispatch()
+    (first,) = await items(client, f, True)
+    assert await approve(f) == 0
+    path = f.public + "/" + first["delivery_id"] + "/frame"
+    assert [first] == await items(client, f, True)
+    assert (await client.get(path, headers=f.kiosk)).status_code == 410
+    f.now += timedelta(seconds=1)
+    change(f, object_row(f.now))
+    await poll()
+    await dispatch()
+    (new,) = [r for r in await items(client, f, True) if r.get("preview")]
+    assert set(new) == set(first) | {"preview"}
+    path = f.public + "/" + new["delivery_id"] + "/frame"
+    uid, other = await display(client)
+    await registry.assign_display(uid, "den", [], [])
+    different = (
+        await registry.authenticate(other["Authorization"].split()[1])
+    ).assignment
+    for headers, status in [
+        (f.auth, 403),
+        (other, 409),
+        (f.kiosk | ADMIN, 403),
+        ({}, 401),
+    ]:
+        assert (await client.get(path, headers=headers)).status_code == status
+    assert (
+        await client.get(path.replace(f.assignment, str(different)), headers=other)
+    ).status_code == 410
+    assert not house.calls
+    r = await client.get(path, headers=f.kiosk)
+    assert r.content == JPEG and "no-store" in r.headers["cache-control"]
+    assert house.calls == ["/api/states/" + PORCH, "/api/camera_proxy/" + PORCH]
+
+
+@pytest.mark.parametrize(
+    "action", ["revoke", "role", "remove", "edit", "move", "expire", "dismiss", "pause"]
+)
+async def test_public_preview_rechecks_after_slow_jpeg(
+    client, fake, house, pool, action
+):
+    f = fake
+    assert await approve(f) == 0
+    f.now += timedelta(seconds=1)
+    change(f, object_row(f.now))
+    await poll()
+    await dispatch()
+    (event,) = await items(client, f, True)
+    path = f.public + "/" + event["delivery_id"]
+
+    async def interrupt():
+        if action == "revoke":
+            await registry.revoke(f.room)
+        elif action == "role":
+            await pool.execute(
+                "UPDATE permission_roles SET grants=ARRAY['alerts'] WHERE name='Kiosk'"
+            )
+            await pool.execute(
+                """UPDATE paired_devices SET role_id=(SELECT id FROM permission_roles WHERE name='Kiosk')
+                                  WHERE pairing_id=$1""",
+                f.room,
+            )
+            assert await approve(f) == 1
+            assert "preview" not in (await items(client, f, True))[0]
+        elif action == "remove":
+            assert await approve(f, entity=None) == 0
+        elif action == "edit":
+            await pool.execute("UPDATE camera_policies SET revision=3")
+        elif action == "move":
+            await registry.assign_display(f.room, "den", [], [])
+        elif action == "expire":
+            f.now += timedelta(seconds=45)
+        elif action == "dismiss":
+            await client.delete(path, headers=f.kiosk)
+        else:
+            f.engine.pause()
+
+    house.slow = interrupt
+    result = await client.get(path + "/frame", headers=f.kiosk)
+    assert result.status_code == (503 if action == "pause" else 410)
+    assert JPEG not in result.content and "no-store" in result.headers["cache-control"]

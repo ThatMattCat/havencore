@@ -922,6 +922,31 @@ Qdrant version discovery.
   Real notification transport, Android pickup, installation, deployment,
   device behavior and household capture were outside this verification.
 
+### Opening camera alerts
+
+CAM-10d, 2026-12-22. Synthetic fixtures and fake recipients only.
+
+- The isolated agent suite passed 973 tests with disposable PostgreSQL 15,
+  excluding live memory review. Two origin tests warned about Qdrant
+  version discovery. The [alert checks](../../../services/agent/tests/test_camera_alerts.py)
+  include ten new cases. A phone, another tablet in the same room and
+  an event predating approval could not fetch the public JPEG. A delayed
+  HA response was discarded on revocation, role loss, mapping removal,
+  revision change, reassignment, expiry, dismissal and pause.
+- Decoded separate FastAPI phone and display responses with the compiled
+  Android serializers. The phone received the synthetic visit. Only the
+  public feed had a preview flag and its own delivery ID. The dashboard
+  production build and 43 synthetic Chromium tests passed. The mobile
+  inventory checked 20 pages and 171 route references.
+- [Companion checks](../../../../havencore-companion-app/docs/companion-roadmap.md#implementation-handoff)
+  passed debug assembly, lint with 11 existing warnings and 440 tests.
+  Exercised secure detail, keyguard, origin change, rotation, interrupted
+  reads, muted clips, replacements, lost receipts and disabled notifications.
+  Tablet checks included owner switches, quiet hours, mismatched feeds,
+  silent tap-only views, a delayed frame at expiry and lock during pickup.
+  Reviewed synthetic phone and tablet renders. No deployment, installation,
+  household capture, real notifications or physical device checks.
+
 ### Required scenarios
 
 | Replay | Evidence to assert |

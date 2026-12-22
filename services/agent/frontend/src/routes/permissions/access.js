@@ -31,7 +31,7 @@ export const permissions = {
 	'climate.target': ['Thermostats', 'Change the target temperature.'],
 	'camera.stream': ['Live camera tiles', 'Requires individual selection and consent on the tablet.'],
 	alerts: ['Household alerts', 'Allow selected public announcements.'],
-	alert_camera: ['Event snapshots', 'Allow an image during a security or doorbell alert.'],
+	alert_camera: ['Event snapshots', 'Allow separately approved snapshots during camera activity, security or doorbell alerts.'],
 	remote_management: ['Owner phone', 'Allow one phone to monitor and adjust screen settings after local opt-in.']
 };
 
