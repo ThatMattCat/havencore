@@ -12,8 +12,9 @@ transcripts, private server details and credentials stay out of Git.
 CAM-01a through CAM-01c separate activity from review in the server APIs,
 visitor tools, dashboard and phone. CAM-02a and CAM-02b add quality
 measurements, offline replay and opt-in checks by camera and lighting.
+CAM-03a adds complete, resumable rescans with a dashboard preview.
 Verified locally, awaiting rollout. Next in the [camera queue](#camera-work),
-CAM-03a makes rescans complete and resumable.
+CAM-03b separates subjects during matching.
 HC-01 through HC-38 remain complete and deployed.
 For each `next` or `fresh next`, follow [Next steps](#next-steps)
 and the [handoff instructions](#working-across-checkouts).
@@ -52,7 +53,7 @@ covers 19 dashboard pages and 113 action groups as of 2026-12-22.
 The phone comparison includes 73 native, 14 partial and 20 open groups.
 Six dashboard-only groups cover Permissions. The Enhance preview adds one
 native action since HC-17. The original milestone counts below are historical.
-The coverage script checked 130 method and path references against the agent.
+The coverage script checked 134 method and path references against the agent.
 Device trials remain separate.
 
 **[Web UI deployed](#deployment-and-hardware-evidence), 2026-12-21 UTC.**
@@ -934,10 +935,19 @@ household media, real notifications and deployment remain separate.
     face tests passed, including rollback. CAM-03a should retain the saved
     camera and both quality checks on rescan. No deployment, installation,
     hardware trial or real notification.
-- [ ] **CAM-03a — Make rescan complete and resumable.**
+- [x] **CAM-03a — Make rescan complete and resumable.**
   Server. Use stable cursors, dry run, cancellation, totals and conflict
   checks. Reach older rows after 200 consecutive misses. Never auto-enroll
   in preview or send historical alerts.
+  - Server, 2026-12-22. [Rescans](services/face-recognition/README.md#managing-the-review-queue)
+    checkpoint the latest job in PostgreSQL. The dashboard previews first
+    and rechecks matches before labeling without training. Legacy direct
+    runs keep the learning gates. All 142 isolated face tests passed,
+    including 201 misses before one match, cancellation, restart, rollback
+    and conflicts. The proxy test, dashboard build, 20 synthetic Chromium
+    tests and 134 coverage references passed. Companion docs only (`10ca758`).
+    CAM-03b should use the same subject selection in `rescan.match` and
+    live capture. No deployment, installation, hardware or real alerts.
 - [ ] **CAM-03b — Match one subject at a time.**
   Server. Prevent mixed embeddings, retain exact crop provenance, compare
   distinct identities and test ambiguity, seam duplicates and gallery rebuild.

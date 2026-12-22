@@ -570,10 +570,20 @@ it's also the only surface the SvelteKit `/people` UI calls.
 | `POST` | `/api/face/detections/{id}/confirm` | Body `{person_id}` or `{name}` (exactly one). Check `embedding_contributed` separately from the saved label. |
 | `POST` | `/api/face/detections/{id}/reject` | Marks `rejected` so it leaves Needs review and remains in Activity |
 | `POST` | `/api/face/detections/bulk-delete` | Body `{scope: "rejected"\|"all_unknowns"}` — deletes unlinked activity and photos [across all cameras](services/face-recognition/README.md#managing-the-review-queue), including events outside the queue. Returns `{rows_deleted, files_unlinked, scope}` |
-| `POST` | `/api/face/admin/rescan-unknowns` | Starts a rescan of reviewable faces. The job stops at the first batch without a match. Poll `/api/face/admin/jobs/{id}` for progress. |
-| `GET`  | `/api/face/admin/jobs/{id}` | Poll a face-recognition admin job (rescan or rebuild). Status, phase, totals, errors |
+| `POST` | `/api/face/admin/rescan-unknowns/preview` | Start a dry run across all cameras. Returns `job_id`, `status` and `dry_run`. |
+| `GET` | `/api/face/admin/rescan-unknowns` | Recover the latest rescan as `{job}` or `{job: null}`. |
+| `GET` | `/api/face/admin/jobs/{id}` | Poll a rescan or rebuild. [Rescan progress](services/face-recognition/README.md#managing-the-review-queue) includes the fixed total, cursor, high-water mark, result counts and error samples. |
+| `POST` | `/api/face/admin/jobs/{id}/cancel` | Request a stop. Poll until cancelled or complete. |
+| `POST` | `/api/face/admin/jobs/{id}/resume` | Continue the latest stopped or failed rescan with its original ID and mode. |
+| `POST` | `/api/face/admin/jobs/{id}/apply` | Start a new job to recheck the completed preview's proposed matches and confirm those still valid. No gallery changes. |
+| `POST` | `/api/face/admin/rescan-unknowns` | Legacy direct run. Without `dry_run=true` this **writes** matches and may add gallery references. Use the dedicated preview route for safe version skew. |
 | `GET`  | `/api/face/cameras` | Discovery (HA person-sensor → camera entity mapping) |
 | `GET`  | `/api/face/health` | Upstream `/health` (model providers, db, qdrant, mqtt, retention) |
+
+Maintenance jobs are trusted LAN administration. The proxy rejects
+cross-site browser requests and Authorization headers. No paired grant
+permits rescans. A 409 indicates an active job or an invalid transition.
+After an uncertain reply, read status before considering another write.
 
 Both dashboard and paired detection history include [capture outcomes](services/face-recognition/README.md#detection-outcomes-and-review-eligibility),
 `quality_reason`, `snapshot_available` and `review_eligible`. The current

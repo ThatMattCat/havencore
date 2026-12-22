@@ -61,6 +61,7 @@ async def lifespan(_: FastAPI):
 
     await db.initialize()
     await db.migrate()
+    await admin_api.restore_rescan()
 
     vector_store.ensure_collection()
 
@@ -76,6 +77,7 @@ async def lifespan(_: FastAPI):
         yield
     finally:
         logger.info("Shutting down face-recognition service")
+        await admin_api.stop_rescan()
         await sweeper.stop()
         if config.MQTT_ENABLED:
             await mqtt_bridge.stop()

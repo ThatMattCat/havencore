@@ -5,7 +5,9 @@
 		listPeople,
 		confirmDetection,
 		rejectDetection,
-		startRescanUnknowns,
+		latestRescan,
+		previewRescan,
+		changeRescan,
 		getFaceJob,
 		bulkDeleteDetections,
 	} from '$lib/api';
@@ -24,12 +26,16 @@
 	let failed = $state({});
 
 	let rescanJob = $state(null); // FaceJob | null
-	let rescanPolling = $state(false);
+	let rescanPending = $state(true);
+	let rescanError = $state('');
+	let running = $derived(rescanJob?.status === 'running');
+	let resumable = $derived(['cancelled', 'error'].includes(rescanJob?.status));
+	let revision = 0;
 	let rescanTimer = null;
 	let bulkBusy = $state(false);
 	let statusTimer = null;
 	let queue = $derived(events.filter(d => needsReview(d) && !failed[d.id]));
-	let busy = $derived(loading || busyId !== null || rescanPolling || bulkBusy);
+	let busy = $derived(loading || busyId !== null || rescanPending || running || bulkBusy);
 	let legacy = $derived(events.some(d => d.review_eligible == null));
 
 	function flashStatus(msg) {
@@ -108,64 +114,49 @@
 		return parts.join(' ');
 	}
 
-	async function startRescan() {
-		error = '';
-		try {
-			const r = await startRescanUnknowns();
-			rescanPolling = true;
-			rescanJob = null;
-			pollRescan(r.job_id);
-		} catch (e) {
-			const msg = e.message ?? String(e);
-			// 409 conflict — surface the in-flight job_id and start polling it.
-			const match = msg.match(/"job_id"\s*:\s*"([0-9a-f-]+)"/i);
-			if (match) {
-				rescanPolling = true;
-				rescanJob = null;
-				pollRescan(match[1]);
-				flashStatus('Rescan already in progress — attaching to it.');
-			} else {
-				error = msg;
-			}
-		}
-	}
+	const errorLabels = {
+		decode_or_inference_failed: 'Photo analysis failed',
+		qdrant_query_failed: 'Gallery search failed',
+		invalid_score: 'Invalid match score',
+		invalid_person_id_in_payload: 'Invalid profile identifier',
+		contribute_failed: 'Could not add a reference',
+	};
 
-	function pollRescan(jobId) {
-		const tick = async () => {
-			try {
-				const job = await getFaceJob(jobId);
-				rescanJob = job;
-				if (job.status !== 'running') {
-					rescanPolling = false;
-					if (rescanTimer) {
-						clearInterval(rescanTimer);
-						rescanTimer = null;
-					}
-					if (job.status === 'done') {
-						const t = job.totals ?? {};
-						flashStatus(
-							`Rescanned ${t.examined ?? 0}: ${t.matched ?? 0} re-matched ` +
-								`(${t.contributed ?? 0} new gallery embeddings), ` +
-								`${t.no_match ?? 0} unmatched, ` +
-								`${t.skipped_missing_snapshot ?? 0} skipped, ` +
-								`${t.errors ?? 0} errors.`,
-						);
-					} else {
-						error = `Rescan failed: ${(job.errors ?? []).map((x) => x.detail || x.reason).join('; ') || 'unknown error'}`;
-					}
-					await refresh();
-				}
-			} catch (e) {
-				rescanPolling = false;
-				if (rescanTimer) {
-					clearInterval(rescanTimer);
-					rescanTimer = null;
-				}
-				error = e.message ?? String(e);
+	// Only retry reads. A lost reply can follow a committed change.
+	async function rescan(action = 'latest') {
+		if (action === 'preview' && resumable &&
+			!confirm('Start a new preview? This replaces the saved rescan. Completed changes will stay in Activity.')) return;
+		if (action === 'apply' &&
+			!confirm('Confirm the previewed matches that still agree? This updates Activity without adding reference photos.')) return;
+		const request = ++revision;
+		clearTimeout(rescanTimer);
+		rescanPending = action !== 'poll';
+		rescanError = '';
+		try {
+			let job;
+			if (action === 'latest' || action === 'restore') {
+				job = (await latestRescan()).job;
+			} else {
+				const ticket = action === 'poll' ? rescanJob : action === 'preview'
+					? await previewRescan() : await changeRescan(rescanJob.job_id, action);
+				if (request !== revision) return;
+				job = await getFaceJob(ticket.job_id);
 			}
-		};
-		tick();
-		rescanTimer = setInterval(tick, 1500);
+			if (request !== revision) return;
+			rescanJob = job;
+			if (job?.status === 'running') {
+				rescanTimer = setTimeout(() => rescan('poll'), 1500);
+			} else if (job && !job.dry_run && action !== 'restore') {
+				await refresh();
+			}
+		} catch (e) {
+			if (request !== revision) return;
+			rescanError = e.message?.startsWith('409:')
+				? 'Another job is active or the saved rescan changed. Check its status.'
+				: 'Could not verify the rescan. Check its status before trying again.';
+		} finally {
+			if (request === revision) rescanPending = false;
+		}
 	}
 
 	async function clearRejected() {
@@ -206,9 +197,10 @@
 		bulkBusy = false;
 	}
 
-	onMount(refresh);
+	onMount(() => { refresh(); rescan('restore'); });
 	onDestroy(() => {
-		if (rescanTimer) clearInterval(rescanTimer);
+		revision++;
+		clearTimeout(rescanTimer);
 		if (statusTimer) clearTimeout(statusTimer);
 	});
 </script>
@@ -230,11 +222,11 @@
 		<button class="action" onclick={refresh} disabled={busy}>Refresh</button>
 		<button
 			class="action"
-			onclick={startRescan}
-			disabled={busy || !queue.length || legacy}
-			title="Recheck eligible faces against the current gallery"
+			onclick={() => rescan('preview')}
+			disabled={busy || !queue.length || legacy || !!rescanError}
+			title="Preview matches across all cameras without changing reviews"
 		>
-			{rescanPolling ? 'Rescanning...' : 'Rescan faces'}
+			Rescan faces
 		</button>
 		<details>
 			<summary>Clean up activity</summary>
@@ -249,12 +241,56 @@
 		</details>
 	</div>
 
-	{#if rescanPolling && rescanJob}
-		<div class="status-banner">
-			Rescanning... examined {rescanJob.totals?.examined ?? 0},
-			matched {rescanJob.totals?.matched ?? 0},
-			contributed {rescanJob.totals?.contributed ?? 0}.
+	{#if rescanError}
+		<div class="scan">
+			<p role="alert">{rescanError}</p>
+			<button class="action" disabled={rescanPending} onclick={() => rescan()}>Check rescan status</button>
 		</div>
+	{:else if rescanJob}
+		{@const t = rescanJob.totals}
+		{@const preview = rescanJob.dry_run}
+		{@const cancelling = rescanJob.phase === 'cancelling'}
+		<section class="scan" aria-label="Rescan details">
+			<div class="scan-info">
+				<div class="scan-head" role="status">
+					<strong>{preview ? 'Match preview' : 'Face rescan'} · {cancelling ? 'Stopping' :
+						running ? 'In progress' : rescanJob.status === 'done' ? 'Complete' :
+						rescanJob.status === 'error' ? 'Interrupted' : 'Stopped'}</strong>
+					<span>{t.processed} of {rescanJob.total} checked</span>
+					{#if rescanJob.started_at}<span>Started {formatTime(rescanJob.started_at * 1000)}</span>{/if}
+				</div>
+				{#if running && rescanJob.total}
+					<progress aria-label="Faces checked" value={t.processed} max={rescanJob.total}></progress>
+				{/if}
+				<ul aria-label="Results">
+					<li class="matches">{t.matched} {preview ? (t.matched === 1 ? 'possible match' : 'possible matches') : 'confirmed'}</li>
+					<li>{t.no_match} unmatched</li>
+					<li>{t.skipped_missing_snapshot} missing {t.skipped_missing_snapshot === 1 ? 'photo' : 'photos'}</li>
+					<li>{t.conflicts} {t.conflicts === 1 ? 'conflict' : 'conflicts'}</li>
+					<li>{t.errors} {t.errors === 1 ? 'error' : 'errors'}</li>
+					{#if !preview}<li>{t.contributed} {t.contributed === 1 ? 'reference' : 'references'} added</li>{/if}
+				</ul>
+				{#each Object.entries(rescanJob.error_counts ?? {}) as [reason, count]}
+					<p class="issue">{errorLabels[reason] ?? 'Other error'} · {count}</p>
+				{/each}
+				{#if preview}
+					<p>All cameras · Preview leaves reviews and reference photos unchanged.</p>
+				{:else if resumable || running}
+					<p>Stopping keeps confirmed matches. {rescanJob.preview_id
+						? 'No reference photos will be added.' : 'This direct rescan may add reference photos.'}</p>
+				{/if}
+			</div>
+			{#if running}
+				<button class="action" disabled={cancelling || rescanPending}
+					onclick={() => rescan('cancel')}>Cancel rescan</button>
+			{:else if resumable}
+				<button class="action" disabled={busy} onclick={() => rescan('resume')}>
+					{preview ? 'Resume preview' : 'Resume rescan'}
+				</button>
+			{:else if preview && t.matched}
+				<button class="primary" disabled={busy || legacy} onclick={() => rescan('apply')}>Apply matches</button>
+			{/if}
+		</section>
 	{/if}
 
 	{#if statusMessage}
@@ -415,7 +451,7 @@
 	}
 	details[open] summary { padding-left: 0; }
 	details .action { margin-top: 8px; }
-	.toolbar .action {
+	.action {
 		background: var(--edge);
 		color: var(--text);
 		border: 0;
@@ -425,7 +461,7 @@
 		font-weight: 500;
 		cursor: pointer;
 	}
-	.toolbar .action:hover:not(:disabled) {
+	.action:hover:not(:disabled) {
 		background: var(--strong-edge);
 	}
 	.toolbar .action.danger {
@@ -439,6 +475,29 @@
 		opacity: 0.5;
 		cursor: not-allowed;
 	}
+	.scan {
+		display: flex;
+		align-items: center;
+		flex-wrap: wrap;
+		gap: 14px 24px;
+		padding: 16px;
+		border-radius: var(--radius);
+		border: 1px solid var(--strong-edge);
+		background: var(--panel);
+		font-size: 13px;
+		margin-bottom: 18px;
+	}
+	.scan-info { flex: 1 1 400px; min-width: 0; }
+	.scan-head, .scan ul { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 16px; }
+	.scan-head strong { color: var(--heading); font-size: 15px; }
+	.scan-head span { color: var(--secondary); }
+	.scan ul { list-style: none; margin-top: 8px; color: var(--text); font-variant-numeric: tabular-nums; }
+	.matches { color: var(--accent); font-weight: 600; }
+	.scan-info p { margin-top: 6px; color: var(--muted); }
+	.scan progress { display: block; width: 100%; height: 8px; margin-top: 10px; }
+	.scan button { min-height: 40px; }
+	.scan p[role="alert"] { flex: 1 1 340px; }
+	.scan p[role="alert"], .scan-info p.issue { color: var(--amber); }
 	.muted {
 		color: var(--muted);
 		font-size: 13px;
@@ -559,7 +618,7 @@
 	.body { min-width: 0; overflow-wrap: anywhere; }
 	@media(max-width: 630px) {
 		.row { flex-direction: column; }
-		.toolbar .action, summary, .actions button, .actions input, .actions select { min-height: 44px; }
+		.toolbar .action, summary, .scan button, .actions button, .actions input, .actions select { min-height: 44px; }
 		summary { padding-block: 13px; }
 	}
 </style>

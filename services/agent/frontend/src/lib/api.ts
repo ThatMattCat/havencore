@@ -753,8 +753,14 @@ export function listFaceCameras(): Promise<FaceCamera[]> {
 export interface FaceJob {
 	job_id: string;
 	type: 'rescan_unknowns' | 'rebuild_embeddings';
-	status: 'running' | 'done' | 'error';
+	status: 'running' | 'done' | 'cancelled' | 'error';
 	phase: string;
+	dry_run?: boolean;
+	preview_id?: string | null;
+	total?: number;
+	cursor?: number;
+	high_water?: number;
+	error_counts?: Record<string, number>;
 	started_at: number;
 	finished_at: number | null;
 	elapsed_ms: number;
@@ -762,12 +768,20 @@ export interface FaceJob {
 	errors: { detection_id?: string | null; face_image_id?: string | null; reason: string; detail?: string }[];
 }
 
-export function startRescanUnknowns(): Promise<{ job_id: string; status: string }> {
-	return fetchJSON('/api/face/admin/rescan-unknowns', { method: 'POST' });
+export function latestRescan(): Promise<{ job: FaceJob | null }> {
+	return fetchJSON('/api/face/admin/rescan-unknowns', { cache: 'no-store' });
+}
+
+export function previewRescan(): Promise<{ job_id: string }> {
+	return fetchJSON('/api/face/admin/rescan-unknowns/preview', { method: 'POST' });
+}
+
+export function changeRescan(jobId: string, action: 'apply' | 'cancel' | 'resume'): Promise<{ job_id: string }> {
+	return fetchJSON(`/api/face/admin/jobs/${jobId}/${action}`, { method: 'POST' });
 }
 
 export function getFaceJob(jobId: string): Promise<FaceJob> {
-	return fetchJSON(`/api/face/admin/jobs/${jobId}`);
+	return fetchJSON(`/api/face/admin/jobs/${jobId}`, { cache: 'no-store' });
 }
 
 export function bulkDeleteDetections(

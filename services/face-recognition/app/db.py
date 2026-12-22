@@ -125,6 +125,20 @@ CREATE INDEX IF NOT EXISTS idx_face_detections_captured ON face_detections(captu
 CREATE INDEX IF NOT EXISTS idx_face_detections_unknown
   ON face_detections(review_state) WHERE person_id IS NULL;
 
+-- One resumable face-service scan. Keep only keys, row versions and
+-- preview checks here. Never copy photos or embeddings into a job.
+CREATE TABLE IF NOT EXISTS face_rescan (
+    singleton BOOLEAN PRIMARY KEY DEFAULT true CHECK (singleton),
+    job JSONB NOT NULL
+);
+CREATE TABLE IF NOT EXISTS face_rescan_items (
+    position BIGINT PRIMARY KEY,
+    detection_id UUID REFERENCES face_detections(id) ON DELETE SET NULL,
+    detection_version TEXT NOT NULL,
+    proposal_digest BYTEA
+);
+CREATE INDEX IF NOT EXISTS idx_face_rescan_detection ON face_rescan_items(detection_id);
+
 -- Per-camera FOV metadata. The pipeline reads `fov_type` to decide whether
 -- to tile a frame before InsightFace (panoramic_dual_lens cameras get split
 -- into two horizontally overlapping halves so each ~half-FOV gets the full
@@ -669,6 +683,7 @@ class Database:
         *,
         snapshot_path: str,
         conn: Optional[asyncpg.Connection] = None,
+        expected_version: Optional[str] = None,
     ) -> Optional[dict[str, Any]]:
         """Claim the still-open row before adding any gallery reference."""
         assert self.pool is not None
@@ -677,11 +692,12 @@ class Database:
             UPDATE face_detections
             SET person_id = $2, review_state = 'confirmed', embedding_contributed = $3
             WHERE id = $1 AND review_eligible AND snapshot_path = $4
+              AND ($6::text IS NULL OR xmin::text = $6)
               AND ($5::int <= 0 OR captured_at >= statement_timestamp() - make_interval(days => $5))
             RETURNING id
             """,
             detection_id, person_id, embedding_contributed, snapshot_path,
-            config.RETENTION_UNKNOWN_DAYS,
+            config.RETENTION_UNKNOWN_DAYS, expected_version,
         )
         return dict(row) if row else None
 

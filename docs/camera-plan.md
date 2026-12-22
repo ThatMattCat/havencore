@@ -66,8 +66,9 @@ Other findings determine the order of work.
 - The three best faces in a burst can belong to different people.
   Confirming or rescanning later can select a different face from the
   saved panorama. Keep each decision attached to one subject.
-- [Rescan](../services/face-recognition/app/api/admin.py) can stop at the
-  first 200 unchanged rows. Fix traversal before relying on it for cleanup.
+- [Rescan](services/face-recognition/README.md#managing-the-review-queue)
+  used to stop at the first 200 unchanged rows. CAM-03a checkpoints the
+  entire review set and rechecks previewed matches before applying them.
 
 ## Delivery sequence
 

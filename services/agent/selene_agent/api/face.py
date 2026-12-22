@@ -7,21 +7,22 @@ face-recognition HTTP surface 1:1; only the path prefix changes:
   agent /api/face/*   →   face-recognition /api/*
 
 The proxy reads FACE_REC_API_BASE (same env mcp_face_tools uses) and falls
-back to the compose-internal hostname. It deliberately doesn't add auth,
-caching, or rewriting — face-recognition isn't exposed off the LAN, and
-adding indirection here would just be a place for the two surfaces to
-drift.
+back to the compose-internal hostname. The dashboard has no login.
+Maintenance jobs reject cross-site browser calls and paired credentials.
+Dry runs always use the dedicated preview route upstream.
 """
 from __future__ import annotations
 
 import os
 from typing import Any, Dict, Optional
+from uuid import UUID
 
 import aiohttp
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse, Response, StreamingResponse
 
 from selene_agent.utils import logger as custom_logger
+from selene_agent.utils.origins import is_same_host_origin
 
 
 logger = custom_logger.get_logger('loki')
@@ -240,22 +241,63 @@ async def bulk_delete_detections(body: Dict[str, Any]):
 
 # ---------- Admin (rescan / job polling) ----------
 
-# Rescan-unknowns walks every unknown row, re-embeds, and queries Qdrant.
-# That's an expensive backfill — kick is fast, the work happens in a
-# background asyncio task. Polling reads the in-memory job dict.
-RESCAN_KICK_TIMEOUT = aiohttp.ClientTimeout(total=10)
+def _dashboard_job(request: Request):
+    # The admin proxy is LAN-only. Keep paired credentials and cross-site
+    # browser requests out, while preserving existing local API callers.
+    origin = request.headers.get("origin")
+    if ("authorization" in request.headers
+            or request.headers.get("sec-fetch-site", "same-origin") != "same-origin"
+            or (origin is not None and not is_same_host_origin(origin, request.headers.get("host")))):
+        raise HTTPException(403, "Open Needs review from the HavenCore dashboard.")
 
 
-@router.post("/admin/rescan-unknowns")
-async def rescan_unknowns():
-    return await _forward_json(
-        "POST", "/api/admin/rescan-unknowns", timeout=RESCAN_KICK_TIMEOUT,
-    )
+_ADMIN = [Depends(_dashboard_job)]
 
 
-@router.get("/admin/jobs/{job_id}")
-async def get_admin_job(job_id: str):
-    return await _forward_json("GET", f"/api/admin/jobs/{job_id}")
+async def _forward_job(method: str, path: str):
+    response = await _forward_json(method, path)
+    response.headers["Cache-Control"] = "no-store"
+    return response
+
+
+@router.post("/admin/rescan-unknowns", dependencies=_ADMIN)
+async def rescan_unknowns(dry_run: bool = False, body: Optional[Dict[str, Any]] = None):
+    if body is not None and (set(body) != {"dry_run"} or type(body["dry_run"]) is not bool):
+        raise HTTPException(422, "Expected a boolean dry_run")
+    if dry_run or (body and body["dry_run"]):
+        return await preview_rescan()
+    return await _forward_job("POST", "/api/admin/rescan-unknowns")
+
+
+@router.post("/admin/rescan-unknowns/preview", dependencies=_ADMIN)
+async def preview_rescan():
+    # A separate path also fails safely against an older face service.
+    return await _forward_job("POST", "/api/admin/rescan-unknowns/preview")
+
+
+@router.get("/admin/rescan-unknowns", dependencies=_ADMIN)
+async def latest_rescan():
+    return await _forward_job("GET", "/api/admin/rescan-unknowns")
+
+
+@router.post("/admin/jobs/{job_id}/cancel", dependencies=_ADMIN)
+async def cancel_rescan(job_id: UUID):
+    return await _forward_job("POST", f"/api/admin/jobs/{job_id}/cancel")
+
+
+@router.post("/admin/jobs/{job_id}/resume", dependencies=_ADMIN)
+async def resume_rescan(job_id: UUID):
+    return await _forward_job("POST", f"/api/admin/jobs/{job_id}/resume")
+
+
+@router.post("/admin/jobs/{job_id}/apply", dependencies=_ADMIN)
+async def apply_rescan(job_id: UUID):
+    return await _forward_job("POST", f"/api/admin/jobs/{job_id}/apply")
+
+
+@router.get("/admin/jobs/{job_id}", dependencies=_ADMIN)
+async def get_admin_job(job_id: UUID):
+    return await _forward_job("GET", f"/api/admin/jobs/{job_id}")
 
 
 # ---------- Cameras (for the review-queue dropdown) ----------

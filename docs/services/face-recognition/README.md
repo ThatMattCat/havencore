@@ -228,8 +228,13 @@ All paths below are served on port 6006 directly. The agent at port 6002 mirrors
 |---|---|---|
 | `POST` | `/api/admin/retention/sweep` | Triggers a single retention sweep right now and returns the result (rows examined, files unlinked, rows deleted) |
 | `POST` | `/api/admin/rebuild-embeddings` | Returns `{job_id, status: "running"}`; full re-embed of every `face_images` row from disk in the background. Refreshes Qdrant points in place + updates `face_images.quality_score` with the freshly-computed value. Cleans orphan Qdrant points (payload references no DB row). One job at a time per process — concurrent POST returns 409 with the in-flight `job_id` |
-| `POST` | `/api/admin/rescan-unknowns` | Starts one job to recheck eligible reviews against Qdrant. Matches above `MATCH_THRESHOLD` become confirmed. Gallery contributions also require `IMPROVEMENT_QUALITY_FLOOR` and `IMPROVEMENT_THRESHOLD`. A concurrent job returns 409. See the [batch limit](#managing-the-review-queue). |
-| `GET` | `/api/admin/jobs/{job_id}` | Polls a job. Job-type-specific phases — rebuild: `loading → embedding → cleaning_orphans → done`; rescan: `scanning → done`. Per-row failures accumulate in `errors[]` without aborting the run. Totals shape varies by job type: rebuild reports `{images, re_embedded, missing_files, no_face, embed_failed, orphan_points_removed}`; rescan reports `{examined, matched, no_match, contributed, skipped_missing_snapshot, errors}` |
+| `POST` | `/api/admin/rescan-unknowns/preview` | Preview all eligible reviews without changing detections or gallery references. |
+| `GET` | `/api/admin/rescan-unknowns` | Read the latest rescan as `{job}`. The value is null before the first scan. |
+| `POST` | `/api/admin/jobs/{job_id}/cancel` | Request cancellation. Poll for the final checkpoint. |
+| `POST` | `/api/admin/jobs/{job_id}/resume` | Continue a stopped or failed rescan in the same mode. |
+| `POST` | `/api/admin/jobs/{job_id}/apply` | Recheck the latest completed preview with matches in a new job. Confirm unchanged matches without training. |
+| `POST` | `/api/admin/rescan-unknowns` | Legacy direct rescan. Writes confirmations and may improve the gallery unless `dry_run=true`. |
+| `GET` | `/api/admin/jobs/{job_id}` | Poll a rescan or rebuild for status, phase, totals and error samples. |
 | `GET` | `/api/admin/jobs?limit=20` | Most-recent jobs first |
 
 ### Health
@@ -291,7 +296,7 @@ Operators can force a sweep via `POST /api/admin/retention/sweep` (useful right 
 - **Snapshots stay on the host** — nothing leaves the LAN.
 - **Volume-mounted code**: edits under `services/face-recognition/app/` go live with `docker compose restart face-recognition`. `.env` changes still need `down && up -d`.
 - **Cold start downloads the buffalo_l pack** (~280 MB) into `./volumes/insightface_models`; subsequent restarts skip the download.
-- **Single-instance assumption**: the in-memory job registry for `/api/admin/jobs` and the rebuild lock assume one process. Don't scale horizontally.
+- **Single instance.** Run one face-service process. Admission for rebuilds and rescans is serialized in memory. PostgreSQL retains the latest rescan across restarts. Rebuilds and older job history are process-local.
 
 ### Quality scoring
 
@@ -368,7 +373,7 @@ Use identical settings in both modes if the distinction is unreliable.
 | `match_floor` | 0.40. Both this and the global quality floor must pass before gallery search. The gallery similarity threshold is unchanged. |
 | `review_floor` | 0.40. At capture, an unmatched face must also clear this score to enter review. |
 | `learning_floor` | 0.65. Applies to camera enrollment, confirmation and automatic contributions. Saved photos require both the capture and remeasured scores to pass. Confirmation can save a label alone. |
-| `automatic_learning` | False. Enabling it permits live and rescan contributions only if the existing improvement thresholds also pass. |
+| `automatic_learning` | False. Enabling it permits live and legacy direct rescan contributions only if the existing improvement thresholds also pass. |
 
 Each failed view has a specific reason such as `small_crop`,
 `large_pose_angle`, `low_feature_contrast` or `below_quality_floor`.
@@ -408,12 +413,48 @@ remain in history. **Needs review** (`/people/unknowns`) requests up to
 require explicit eligibility and a loaded photo to identify or ignore
 a face. Older responses without these flags still support browsing.
 
-After enrollment, **Rescan faces** on `/people/unknowns` calls
-`POST /api/admin/rescan-unknowns` on the face service. It can update
-matches and add gallery references. It stops when a batch produces no
-matches, so older events beyond the newest 200 can remain unexamined.
-See [CAM-03a](../../havencore-project.md#camera-work) for the planned
-rescan fix.
+**Rescan faces** starts a preview of open reviews across all cameras,
+including rows outside the visible page. It leaves detections, gallery
+photos and vectors untouched. **Apply matches** asks for confirmation
+and starts a new job covering only the preview's proposed matches. It
+runs recognition again, checks that the photo bytes and proposed person
+still agree, and skips changed or closed reviews. It adds no references.
+Neither action publishes historical events or alerts.
+
+**Cancel rescan** stops before the next decision. An in-flight transaction
+can finish. Confirmed matches remain in Activity. Return to Needs review
+to check the latest job, including after a lost response. Resume keeps
+the original job ID, mode, position and totals. A restart leaves unfinished
+work stopped until explicitly resumed. **Starting a new scan replaces
+the previous checkpoint.** A rebuild or another scan in progress returns
+409 with the active job ID. Stale actions return 409 or 404.
+
+At start the service assigns positions to one PostgreSQL snapshot of
+open, unexpired candidates ordered by capture time and UUID, newest first.
+It reads up to 200 positions after `cursor` through `high_water`, regardless
+of matches or missing files. Later inserts wait for the next scan. The
+claim checks the original row version, current eligibility and retention.
+Every label and its checkpoint commit together. Preview stores a digest of
+the profile ID and JPEG for comparison. Completed previews retain only
+proposals. A completed write clears its work list.
+
+Poll `GET /api/admin/jobs/{job_id}` for `running`, `cancelled`, `error` or
+`done`. The `cancelling` phase means a stop is pending. Use `totals.processed`
+against `total` for progress. Applied proposals can have gaps in their
+original positions. `examined` excludes unavailable photos. `matched` counts
+proposals in a dry run and confirmations in a write. The other counters
+are `no_match`, `skipped_missing_snapshot`, `conflicts`, `errors` and
+`contributed`. `error_counts` groups failures by reason. The first 20
+appear in `errors[]` without photo paths or raw exception text.
+
+Existing callers of `POST /api/admin/rescan-unknowns` still confirm
+matches above `MATCH_THRESHOLD` directly. They can also contribute
+references after confirmation under the camera, original and remeasured
+quality, improvement and gallery limits. A contribution failure can
+accompany a saved match. Resume never replays that side effect.
+The updated route accepts `?dry_run=true` or JSON `{"dry_run": true}`.
+Use the separate preview path when versions may differ. Older services
+can ignore unknown options and perform a write.
 
 **Clean up activity** applies across all cameras and includes events outside
 this queue. **Clear ignored** removes rejected events without a linked profile

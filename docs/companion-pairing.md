@@ -552,6 +552,8 @@ attempts for an unknown detection. A 409 means another review, a stale
 event, unavailable evidence or a name conflict. Dashboard edits and
 administrative rescans run separately from phone claims. The face service
 checks the open review again before accepting a label or rejection.
+A [dashboard rescan](services/face-recognition/README.md#managing-the-review-queue)
+skips newer review decisions. Phones cannot start, control or apply rescans.
 Revocation cannot recall a dispatched action or a photo already received.
 
 ## Operations access (HC-17)

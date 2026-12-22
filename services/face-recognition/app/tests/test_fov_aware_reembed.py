@@ -23,7 +23,6 @@ width, and the async endpoints are driven with `asyncio.run`.
 """
 
 import asyncio
-import time
 import uuid
 from datetime import datetime, timezone
 from types import SimpleNamespace
@@ -35,6 +34,7 @@ import pytest
 
 import config
 import pipeline
+import rescan
 from api import admin, detections, people
 from models import ConfirmDetectionRequest, EnrollFromCameraRequest
 
@@ -308,27 +308,6 @@ def test_resolve_fov_type_reads_the_camera_row(monkeypatch):
 # ---- rescan-unknowns -----------------------------------------------------
 
 
-def _rescan_job(job_id):
-    return {
-        "job_id": job_id,
-        "type": "rescan_unknowns",
-        "status": "running",
-        "phase": "pending",
-        "started_at": time.time(),
-        "finished_at": None,
-        "elapsed_ms": 0,
-        "totals": {
-            "examined": 0,
-            "matched": 0,
-            "no_match": 0,
-            "contributed": 0,
-            "skipped_missing_snapshot": 0,
-            "errors": 0,
-        },
-        "errors": [],
-    }
-
-
 def test_rescan_tiles_panoramic_snapshots(monkeypatch, tmp_path):
     """The rescan job's query embedding must come from a tiled detection.
     Pre-fix it re-detected single-pass on the full panorama, found nothing,
@@ -342,32 +321,11 @@ def test_rescan_tiles_panoramic_snapshots(monkeypatch, tmp_path):
     detector = _make_detector({TILE_W: [[subject], []]})
     _install(monkeypatch, detector)
 
-    detection_id = uuid.uuid4()
     person_id = uuid.uuid4()
-    batches = [[{"id": detection_id, "snapshot_path": rel, "camera": PANO_CAMERA,
-                 "person_id": None, "captured_at": datetime.now(timezone.utc)}], []]
+    row = {"id": uuid.uuid4(), "snapshot_path": rel, "camera": PANO_CAMERA,
+           "person_id": None, "captured_at": datetime.now(timezone.utc),
+           "proposal_digest": None}
 
-    async def _list_detections(**kwargs):
-        return batches.pop(0) if batches else []
-
-    async def _get_person(pid):
-        return {"id": pid, "name": "Ada"}
-
-    confirmed: list[dict] = []
-
-    async def _confirm(**kwargs):
-        confirmed.append(kwargs)
-        return {"id": detection_id}
-
-    async def _contribute(**kwargs):
-        return True
-
-    monkeypatch.setattr(admin.db, "list_detections", _list_detections)
-    monkeypatch.setattr(admin.db, "get_person", _get_person)
-    monkeypatch.setattr(admin.db, "confirm_detection", _confirm)
-    monkeypatch.setattr(
-        admin.pipeline, "contribute_embedding_for_detection", _contribute
-    )
     monkeypatch.setattr(
         admin.vector_store,
         "query",
@@ -376,16 +334,9 @@ def test_rescan_tiles_panoramic_snapshots(monkeypatch, tmp_path):
         ],
     )
 
-    job_id = "test-rescan"
-    monkeypatch.setitem(admin._jobs, job_id, _rescan_job(job_id))
-    asyncio.run(admin._run_rescan(job_id))
-
-    job = admin._jobs[job_id]
+    result = asyncio.run(rescan.match(row))
     assert detector.calls == [TILE_W, TILE_W]
-    assert job["totals"]["matched"] == 1
-    assert job["totals"]["no_match"] == 0
-    assert job["totals"]["contributed"] == 1
-    assert confirmed and confirmed[0]["person_id"] == person_id
+    assert result.reason == "matched" and result.person == person_id
 
 
 # ---- enroll-from-camera --------------------------------------------------

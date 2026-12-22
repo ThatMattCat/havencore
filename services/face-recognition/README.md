@@ -110,13 +110,18 @@ Postgres table when registered, otherwise falling back to the Reolink
 |---|---|---|
 | `POST` | `/api/admin/retention/sweep` | Run one retention pass right now |
 | `POST` | `/api/admin/rebuild-embeddings` | Re-embed every `face_images` row from disk; reconciles drift between Postgres and Qdrant. Returns a `job_id` |
-| `POST` | `/api/admin/rescan-unknowns` | Recheck open reviews against Qdrant. Matches above `FACE_REC_MATCH_THRESHOLD` become confirmed. Stops at a batch with no matches. |
-| `GET` | `/api/admin/jobs/{job_id}` | Poll a long-running admin job |
+| `POST` | `/api/admin/rescan-unknowns/preview` | Preview all eligible reviews without changing detections or gallery references. |
+| `GET` | `/api/admin/rescan-unknowns` | Read the latest rescan as `{job}`. The value is null before the first scan. |
+| `POST` | `/api/admin/jobs/{job_id}/cancel` | Request cancellation. Poll for the final checkpoint. |
+| `POST` | `/api/admin/jobs/{job_id}/resume` | Continue a stopped or failed rescan in the same mode. |
+| `POST` | `/api/admin/jobs/{job_id}/apply` | Recheck the latest completed preview with matches in a new job. Confirm unchanged matches without training. |
+| `POST` | `/api/admin/rescan-unknowns` | Legacy direct rescan. Writes confirmations and may improve the gallery unless `dry_run=true`. |
+| `GET` | `/api/admin/jobs/{job_id}` | Poll a rescan or rebuild for status, phase, totals and error samples. |
 | `GET` | `/api/admin/jobs?limit=20` | Most-recent jobs first |
 
-Both `rebuild-embeddings` and `rescan-unknowns` are single-flight per
-process (a second concurrent request returns 409 with the in-flight
-`job_id`).
+A rebuild and a rescan cannot run together. A concurrent request returns
+409 with the active `job_id`. See [review and recovery](../../docs/services/face-recognition/README.md#managing-the-review-queue)
+for preview scope, totals, checkpoints and legacy learning behavior.
 
 ## Consumers
 

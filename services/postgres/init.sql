@@ -93,6 +93,20 @@ CREATE INDEX IF NOT EXISTS idx_face_detections_captured ON face_detections(captu
 CREATE INDEX IF NOT EXISTS idx_face_detections_unknown
     ON face_detections(review_state) WHERE person_id IS NULL;
 
+-- One resumable face-service scan. Keep only keys, row versions and
+-- preview checks here. Never copy photos or embeddings into a job.
+CREATE TABLE IF NOT EXISTS face_rescan (
+    singleton BOOLEAN PRIMARY KEY DEFAULT true CHECK (singleton),
+    job JSONB NOT NULL
+);
+CREATE TABLE IF NOT EXISTS face_rescan_items (
+    position BIGINT PRIMARY KEY,
+    detection_id UUID REFERENCES face_detections(id) ON DELETE SET NULL,
+    detection_version TEXT NOT NULL,
+    proposal_digest BYTEA
+);
+CREATE INDEX IF NOT EXISTS idx_face_rescan_detection ON face_rescan_items(detection_id);
+
 -- Per-camera FOV metadata. Pipeline reads `fov_type` to decide whether to
 -- tile a frame before InsightFace (panoramic_dual_lens cameras get split
 -- into two horizontally overlapping halves).

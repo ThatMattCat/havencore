@@ -73,6 +73,7 @@ export const fixtures = {
 		{name: 'homeassistant_read',count: 64, avg_ms: 230}, {name: 'memory_search',count: 31, avg_ms: 190},
 		{name: 'weather',count: 23, avg_ms: 290}, {name: 'play_music',count: 12, avg_ms: 490}
 	]},
+	'/face/admin/rescan-unknowns': {job: null},
 	'/face/people': [person], '/face/people/sample': person, '/face/detections': [], '/face/cameras': [],
 	'/cameras': {cameras: [{camera_entity: 'camera.porch',zone: 'porch',zone_label: 'Porch'}],zones: ['porch']},
 	'/permissions': {

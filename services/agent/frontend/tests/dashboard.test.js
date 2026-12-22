@@ -441,3 +441,79 @@ test('new profile and ignore target only the selected open review', async t => {
 	await page.getByText('Ignored. The event stays in Activity.').waitFor();
 	assert.deepEqual(writes, [{name:'River'}, 'POST']);
 });
+
+test('rescan previews first, restores a cancelled run and only applies on confirmation', async t => {
+	const {page} = await dashboard(t, 320);
+	const writes = [];
+	let current = null;
+	const preview = {
+		job_id: 'first', dry_run: true, total: 205, status:'running', phase:'scanning',
+		totals: {processed: 200, matched: 0, no_match: 200, skipped_missing_snapshot: 0,
+			conflicts: 0, errors: 0, contributed: 0}
+	};
+	await page.route('**/face/admin/**', route => {
+		const path = new URL(route.request().url()).pathname.split('/admin/')[1];
+		if (route.request().method() === 'GET') {
+			if (path === 'rescan-unknowns') return route.fulfill({json: {job:current}});
+			assert.equal(path, 'jobs/' + current.job_id);
+			return route.fulfill({json:current});
+		}
+		writes.push(path);
+		if (path === 'rescan-unknowns/preview') current = preview;
+		if (path === 'jobs/first/cancel') current = {...preview, status:'cancelled', phase:'cancelled'};
+		if (path === 'jobs/first/resume') current = {...preview, status:'done', phase:'done',
+			totals: {...preview.totals, processed: 205, matched: 2, skipped_missing_snapshot: 1, conflicts:1, errors:1}};
+		if (path === 'jobs/first/apply') current = {...current, job_id:'second', dry_run:false,
+			preview_id:'first', total:2, totals:{...preview.totals, processed:2, matched:2, no_match:0}};
+		return route.fulfill({json: {job_id:current.job_id}});
+	});
+	const button = name => page.getByRole('button', {name, exact:true});
+	const panel = page.getByRole('region', {name:'Rescan details'});
+	await page.goto(origin + '/people/unknowns');
+	await button('Rescan faces').click();
+	await panel.getByText('200 of 205 checked').waitFor();
+	assert.equal(await panel.getByRole('progressbar').getAttribute('value'), '200');
+	assert.ok(await button('Ignore').isDisabled());
+	await button('Cancel rescan').click();
+	await button('Resume preview').waitFor();
+	await page.reload();
+	await button('Resume preview').click();
+	await panel.getByText('2 possible matches').waitFor();
+	assert.match(await panel.innerText(), /200 unmatched/);
+	assert.match(await panel.innerText(), /1 conflict/);
+	assert.ok(await page.locator('main').evaluate(el => el.scrollWidth <= el.clientWidth));
+	page.once('dialog', dialog => dialog.dismiss());
+	await button('Apply matches').click();
+	assert.deepEqual(writes, ['rescan-unknowns/preview', 'jobs/first/cancel', 'jobs/first/resume']);
+	page.once('dialog', dialog => dialog.accept());
+	await button('Apply matches').click();
+	await panel.getByText('2 confirmed').waitFor();
+	assert.equal(writes[3], 'jobs/first/apply');
+	assert.equal(writes.length, 4);
+});
+
+test('lost rescan reply recovers with a read and polling stops on exit', async t => {
+	const {page} = await dashboard(t);
+	let writes = 0, reads = 0;
+	await page.route('**/face/admin/**', route => {
+		if (route.request().method() === 'POST') {
+			writes++;
+			return route.abort();
+		}
+		reads++;
+		return route.fulfill({json: {job: writes ? {
+			job_id: 'first', status:'running', dry_run:true, total:2,
+			totals: {processed: 1, matched: 1, no_match: 0, skipped_missing_snapshot: 0,
+				conflicts:0, errors:0, contributed:0}
+		} : null}});
+	});
+	await page.goto(origin + '/people/unknowns');
+	await page.getByRole('button', {name:'Rescan faces'}).click();
+	await page.getByRole('button', {name:'Check rescan status'}).click();
+	await page.getByText('1 of 2 checked').waitFor();
+	await page.locator('main nav').getByText('Activity').click();
+	await page.getByRole('heading', {name:'Camera activity'}).waitFor();
+	await page.waitForTimeout(1650);
+	assert.equal(writes, 1);
+	assert.equal(reads, 2);
+});

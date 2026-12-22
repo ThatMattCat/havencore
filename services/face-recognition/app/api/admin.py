@@ -20,8 +20,8 @@ from fastapi import APIRouter, HTTPException
 
 import config
 import pipeline
+import rescan
 import retention
-import snapshots
 from db import db
 from face_qdrant import vector_store
 
@@ -32,13 +32,35 @@ router = APIRouter(prefix="/api/admin", tags=["admin"])
 
 
 SNAPSHOT_DIR = Path(config.SNAPSHOT_DIR)
-# In-memory job registry. One process, one rebuild at a time is the assumed
-# usage; the lock enforces it. If a deeper queue ever shows up, swap this
-# for a Postgres-backed job table.
+# One face-service process. Reserve maintenance work before scheduling it.
+# The latest rescan also survives restarts in PostgreSQL.
 _jobs: Dict[str, Dict[str, Any]] = {}
 _rebuild_lock = asyncio.Lock()
 _rescan_lock = asyncio.Lock()
-RESCAN_BATCH = 200
+_rescan_task: asyncio.Task | None = None
+
+
+def _check_idle():
+    for job in _jobs.values():
+        if job["status"] == "running":
+            raise HTTPException(409, {"error": "maintenance in progress", "job_id": job["job_id"]})
+
+
+def _latest():
+    return next((j for j in reversed(_jobs.values()) if j["type"] == "rescan_unknowns"), None)
+
+
+async def restore_rescan():
+    job = await rescan.restore()
+    if job:
+        _jobs[job["job_id"]] = job
+
+
+async def stop_rescan():
+    job = _latest()
+    if job and job["status"] == "running" and _rescan_task:
+        job["phase"] = "cancelling"
+        await _rescan_task
 
 
 def _resolve(path: str) -> Path:
@@ -72,19 +94,12 @@ async def start_rebuild_embeddings():
     for status. Only one rebuild can run at a time per process; a second
     request while one is in flight returns 409.
     """
-    if _rebuild_lock.locked():
-        # Surface the existing job so the caller can poll it instead.
-        in_flight = next(
-            (jid for jid, j in _jobs.items() if j["status"] == "running"), None,
-        )
-        raise HTTPException(
-            status_code=409,
-            detail={
-                "error": "a rebuild is already running",
-                "job_id": in_flight,
-            },
-        )
+    async with _rescan_lock:
+        _check_idle()
+        return _schedule_rebuild()
 
+
+def _schedule_rebuild():
     job_id = str(_uuid.uuid4())
     _jobs[job_id] = {
         "job_id": job_id,
@@ -108,53 +123,83 @@ async def start_rebuild_embeddings():
     return {"job_id": job_id, "status": "running"}
 
 
+def _schedule_rescan(job):
+    global _rescan_task
+    _jobs[job["job_id"]] = job
+    _rescan_task = asyncio.create_task(rescan.run(job))
+    return {"job_id": job["job_id"], "status": "running", "dry_run": job["dry_run"]}
+
+
 @router.post("/rescan-unknowns")
-async def start_rescan_unknowns():
-    """Re-match every unknown detection against the current Qdrant index.
-
-    Useful after confirming several unknowns as a known person — the new
-    embeddings raise the chance that older near-misses now clear
-    MATCH_THRESHOLD. Automatic contributions follow the same camera and
-    improvement checks as live capture (bounded by MAX_EMBEDDINGS_PER_PERSON).
-
-    Returns immediately with a job_id. Poll GET /api/admin/jobs/{job_id}.
-    Single-flight per process; second concurrent request returns 409.
+async def start_rescan_unknowns(dry_run: bool = False, body: dict | None = None):
+    """Preserve direct re-match for old callers. Preview has a distinct route
+    so even an older service that ignores query parameters fails closed.
     """
-    if _rescan_lock.locked():
-        in_flight = next(
-            (jid for jid, j in _jobs.items()
-             if j["status"] == "running" and j.get("type") == "rescan_unknowns"),
-            None,
-        )
-        raise HTTPException(
-            status_code=409,
-            detail={
-                "error": "a rescan is already running",
-                "job_id": in_flight,
-            },
-        )
+    if body is not None:
+        if set(body) != {"dry_run"} or type(body["dry_run"]) is not bool:
+            raise HTTPException(422, "Expected a boolean dry_run")
+        dry_run = dry_run or body["dry_run"]
+    async with _rescan_lock:
+        _check_idle()
+        return _schedule_rescan(await rescan.prepare(dry_run=dry_run))
 
-    job_id = str(_uuid.uuid4())
-    _jobs[job_id] = {
-        "job_id": job_id,
-        "type": "rescan_unknowns",
-        "status": "running",
-        "phase": "pending",
-        "started_at": time.time(),
-        "finished_at": None,
-        "elapsed_ms": 0,
-        "totals": {
-            "examined": 0,
-            "matched": 0,
-            "no_match": 0,
-            "contributed": 0,
-            "skipped_missing_snapshot": 0,
-            "errors": 0,
-        },
-        "errors": [],
-    }
-    asyncio.create_task(_run_rescan(job_id))
-    return {"job_id": job_id, "status": "running"}
+
+@router.post("/rescan-unknowns/preview")
+async def preview_rescan():
+    return await start_rescan_unknowns(dry_run=True)
+
+
+@router.get("/rescan-unknowns")
+async def latest_rescan():
+    return {"job": _latest()}
+
+
+def _current_rescan(job_id):
+    if job_id not in _jobs:
+        raise HTTPException(404, "job not found")
+    job = _jobs[job_id]
+    if job is not _latest():
+        raise HTTPException(409, "Only the latest rescan can be changed")
+    return job
+
+
+@router.post("/jobs/{job_id}/cancel")
+async def cancel_rescan(job_id: str):
+    job = _current_rescan(job_id)
+    if job["status"] != "running":
+        raise HTTPException(409, "Rescan is not running")
+    job["phase"] = "cancelling"
+    return job
+
+
+@router.post("/jobs/{job_id}/resume")
+async def resume_rescan(job_id: str):
+    async with _rescan_lock:
+        _check_idle()
+        previous = _current_rescan(job_id)
+        if previous["status"] not in ("cancelled", "error"):
+            raise HTTPException(409, "Rescan is not resumable")
+        # A failed commit response may hide a successful checkpoint.
+        job = await rescan.restore()
+        if not job or job["job_id"] != job_id or job["status"] == "done":
+            raise HTTPException(409, "Checkpoint changed")
+        job.update(status="running", phase="scanning", finished_at=None)
+        await rescan.save(db.pool, job)
+        return _schedule_rescan(job)
+
+
+@router.post("/jobs/{job_id}/apply")
+async def apply_rescan(job_id: str):
+    async with _rescan_lock:
+        _check_idle()
+        preview = _current_rescan(job_id)
+        if not preview["dry_run"] or preview["status"] != "done" or not preview["totals"]["matched"]:
+            raise HTTPException(409, "Complete a preview with matches first")
+        try:
+            job = await rescan.prepare(preview=preview)
+        except ValueError as exc:
+            raise HTTPException(409, "Preview changed") from exc
+        return _schedule_rescan(job)
 
 
 @router.get("/jobs/{job_id}")
@@ -277,166 +322,6 @@ async def _run_rebuild(job_id: str) -> None:
             job["phase"] = "error"
             job["errors"].append({
                 "face_image_id": None,
-                "reason": "fatal",
-                "detail": str(e)[:500],
-            })
-        finally:
-            job["finished_at"] = time.time()
-            job["elapsed_ms"] = int((job["finished_at"] - job["started_at"]) * 1000)
-
-
-async def _run_rescan(job_id: str) -> None:
-    """Walk all unknown detections, re-embed from disk, query Qdrant, and
-    confirm matches above MATCH_THRESHOLD. High-quality matches also
-    contribute to the gallery via the live pipeline's improvement gates.
-
-    Pagination strategy: we re-query `unknowns_only=True` each iteration.
-    Matched rows drop out of that filter (review_state flips to 'confirmed'),
-    so the queue drains until a batch yields no matches. Older rows can
-    remain unexamined after that batch (CAM-03a).
-    """
-    job = _jobs[job_id]
-    async with _rescan_lock:
-        try:
-            job["phase"] = "scanning"
-            while True:
-                rows = await db.list_detections(
-                    camera=None,
-                    since_seconds_ago=None,
-                    person_id=None,
-                    limit=RESCAN_BATCH,
-                    review_state=None,
-                    unknowns_only=True,
-                )
-                if not rows:
-                    break
-
-                progress = False
-                for row in rows:
-                    job["totals"]["examined"] += 1
-                    detection_id = row["id"]
-                    abs_path = _resolve(row["snapshot_path"])
-                    if not abs_path.exists():
-                        job["totals"]["skipped_missing_snapshot"] += 1
-                        continue
-
-                    try:
-                        img = await asyncio.to_thread(cv2.imread, str(abs_path))
-                        if img is None:
-                            raise ValueError("cv2.imread returned None")
-                        # Snapshots are full frames; a panoramic camera's has
-                        # to be tiled here just like the live pipeline tiled
-                        # it, or the query embedding comes from an
-                        # undetectable/degraded face (issue #55).
-                        fov_type = await pipeline.resolve_fov_type(row.get("camera"))
-                        best = await asyncio.to_thread(
-                            pipeline.select_best_face, [img], fov_type, row.get("camera"),
-                        )
-                    except Exception as e:
-                        job["totals"]["errors"] += 1
-                        job["errors"].append({
-                            "detection_id": str(detection_id),
-                            "reason": "decode_or_inference_failed",
-                            "detail": str(e)[:200],
-                        })
-                        continue
-
-                    if best.face is None:
-                        job["totals"]["no_match"] += 1
-                        continue
-
-                    try:
-                        hits = await asyncio.to_thread(
-                            vector_store.query, best.face.normed_embedding, 3,
-                        )
-                    except Exception as e:
-                        job["totals"]["errors"] += 1
-                        job["errors"].append({
-                            "detection_id": str(detection_id),
-                            "reason": "qdrant_query_failed",
-                            "detail": str(e)[:200],
-                        })
-                        continue
-
-                    if not hits or hits[0].score <= config.MATCH_THRESHOLD:
-                        job["totals"]["no_match"] += 1
-                        continue
-
-                    pid_raw = (hits[0].payload or {}).get("person_id")
-                    try:
-                        pid = _uuid.UUID(pid_raw)
-                    except (TypeError, ValueError):
-                        job["totals"]["errors"] += 1
-                        job["errors"].append({
-                            "detection_id": str(detection_id),
-                            "reason": "invalid_person_id_in_payload",
-                            "detail": str(pid_raw)[:80],
-                        })
-                        continue
-
-                    person = await db.get_person(pid)
-                    if person is None:
-                        # Stale Qdrant point pointing at a deleted person.
-                        job["totals"]["no_match"] += 1
-                        continue
-
-                    confidence = float(hits[0].score)
-                    if not await asyncio.to_thread(snapshots.available, row):
-                        job["totals"]["skipped_missing_snapshot"] += 1
-                        continue
-                    updated = await db.confirm_detection(
-                        detection_id=detection_id,
-                        person_id=pid,
-                        embedding_contributed=False,
-                        snapshot_path=row["snapshot_path"],
-                    )
-                    if not updated:
-                        # A concurrent review or expiry wins over this scan.
-                        continue
-                    job["totals"]["matched"] += 1
-                    progress = True
-                    if not best.can_learn_from_snapshot(row.get("quality_score")):
-                        continue
-
-                    try:
-                        contributed = await pipeline.contribute_embedding_for_detection(
-                            person_id=pid,
-                            detection_id=detection_id,
-                            face=best.face,
-                            frame=img,
-                            limits=best.limits,
-                            quality=best.quality,
-                            confidence=confidence,
-                        )
-                    except Exception as e:
-                        logger.exception(
-                            "rescan: contribute_embedding raised for detection %s",
-                            detection_id,
-                        )
-                        contributed = False
-                        job["totals"]["errors"] += 1
-                        job["errors"].append({
-                            "detection_id": str(detection_id),
-                            "reason": "contribute_failed",
-                            "detail": str(e)[:200],
-                        })
-
-                    if contributed:
-                        # insert_face_image_for_detection already sets the flag.
-                        job["totals"]["contributed"] += 1
-
-                if not progress:
-                    # Full batch examined, nothing matched — done.
-                    break
-
-            job["status"] = "done"
-            job["phase"] = "done"
-        except Exception as e:
-            logger.exception("Rescan job %s crashed: %s", job_id, e)
-            job["status"] = "error"
-            job["phase"] = "error"
-            job["errors"].append({
-                "detection_id": None,
                 "reason": "fatal",
                 "detail": str(e)[:500],
             })

@@ -156,17 +156,17 @@ async def test_rescan_skips_closed_evidence_and_loses_to_concurrent_review(clien
     await add(pool, path="missing.jpg")
     await add(pool, age=31 * 86400)
 
-    async def reject_before_match(pid):
-        assert pid == person
+    async def reject_before_match(camera):
+        assert camera == "camera.demo"
         assert (await client.post(f"{BASE}/{key}/reject")).status_code == 200
-        return {"id": pid}
+        return "standard"
 
     face = SimpleNamespace(normed_embedding=np.array([1., 0.]))
     hit = SimpleNamespace(score=.95, payload={"person_id": str(person)})
     contribute = AsyncMock()
     monkeypatch.setattr(pipeline, "select_best_face", lambda *_: pipeline.BestFace(face, .8, 0, 1, 1))
     monkeypatch.setattr(admin.vector_store, "query", lambda *_: [hit])
-    monkeypatch.setattr(db, "get_person", reject_before_match)
+    monkeypatch.setattr(pipeline, "resolve_fov_type", reject_before_match)
     monkeypatch.setattr(pipeline, "contribute_embedding_for_detection", contribute)
     # Run the real job with a bounded wait and a fresh registry.
     monkeypatch.setattr(admin, "_jobs", {})
@@ -177,5 +177,6 @@ async def test_rescan_skips_closed_evidence_and_loses_to_concurrent_review(clien
     job = admin._jobs[task]
     assert job["status"] == "done" and not job["errors"]
     assert job["totals"]["examined"] == 1 and job["totals"]["matched"] == 0
+    assert job["totals"]["conflicts"] == job["totals"]["skipped_missing_snapshot"] == 1
     assert (await db.get_detection(key))["review_state"] == "rejected"
     contribute.assert_not_called()
