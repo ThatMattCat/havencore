@@ -225,7 +225,8 @@ separate activation of an exact policy revision and defaults off.
   presence transitions, a vehicle stopping and independently confirmed
   faces. A home phone cannot identify an obscured person. Handle a
   resident and a guest together.
-- **Deliveries.** Compare the doorstep before and after an approach. Track
+- **Deliveries.** [Doorstep replay](services/camera/design.md#compare-doorstep-visits)
+  compares retained views before and after an approach. Track
   a possible parcel through arrival, continued presence, removal and
   uncertainty from obstruction. Offer opt-in reminders for a parcel still
   out in bad weather and separate rules for a vehicle that stays too long.

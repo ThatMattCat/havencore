@@ -9,6 +9,7 @@ from fractions import Fraction
 MAX_SOURCE = 64 << 20
 MAX_OUTPUT = 8 << 20
 STEP = 500  # Glimmer's two samples per second
+GRID = 32
 
 
 def _targets(at, duration, mode, seconds):
@@ -113,6 +114,44 @@ def _video(frames):
     return data.getvalue()
 
 
+def doorstep(data, duration_ms, region):
+    """Sample the same small rectangle at both ends. Never fill a gap."""
+    if not 0 < len(data) <= MAX_SOURCE or not 3000 <= duration_ms <= 30_000:
+        raise ValueError("invalid doorstep clip")
+    left, top, right, bottom = region
+    if not (0 <= left < right <= 1 and 0 <= top < bottom <= 1):
+        raise ValueError("invalid doorstep")
+    targets = (
+        0,
+        STEP,
+        2 * STEP,
+        duration_ms - 3 * STEP,
+        duration_ms - 2 * STEP,
+        duration_ms - STEP,
+    )
+    offsets, media = [], []
+    for start, end, frame in _frames(data, duration_ms):
+        if len(offsets) == len(targets) or not start <= targets[len(offsets)] < end:
+            continue
+        w, h = frame.width, frame.height
+        dx, dy = (right - left) * w / GRID, (bottom - top) * h / GRID
+        if min(dx, dy) < 1:
+            raise ValueError("doorstep too small")
+        rgb = frame.reformat(format="rgb24").planes[0]
+        pixels = memoryview(rgb)
+        patch = bytearray()
+        for y in range(GRID):
+            row = int(top * h + (y + 0.5) * dy) * rgb.line_size
+            for x in range(GRID):
+                pos = row + int(left * w + (x + 0.5) * dx) * 3
+                patch.extend(pixels[pos : pos + 3])
+        offsets.append(start)
+        media.append(base64.b64encode(patch).decode("ascii"))
+    if len(offsets) != 6:
+        raise ValueError("incomplete doorstep views")
+    return {"offsets": offsets, "media": media}
+
+
 def select(data, duration_ms, at_ms, mode, seconds=4):
     """Return original PTS offsets and either 1-2 PNGs or one silent 2 fps MP4."""
     if (
@@ -167,5 +206,6 @@ if __name__ == "__main__":
     resource.setrlimit(resource.RLIMIT_CPU, (8, 8))
     resource.setrlimit(resource.RLIMIT_AS, (1 << 30, 1 << 30))
     request = json.loads(sys.stdin.buffer.readline(512))
-    result = select(sys.stdin.buffer.read(MAX_SOURCE + 1), **request)
+    decode = doorstep if "region" in request else select
+    result = decode(sys.stdin.buffer.read(MAX_SOURCE + 1), **request)
     json.dump(result, sys.stdout)

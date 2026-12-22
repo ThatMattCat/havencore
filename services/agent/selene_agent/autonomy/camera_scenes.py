@@ -210,6 +210,17 @@ class Selection:
 
 async def _select(scene, moment, mode, seconds):
     source = moment.source
+    return await decode_clip(
+        scene,
+        source,
+        at_ms=(moment.at - source.start) // MILLISECOND,
+        mode=mode,
+        seconds=seconds,
+    )
+
+
+async def decode_clip(scene: Scene, source: Source, **options) -> Selection:
+    """Decode one projected clip in isolation. Callers recheck the read after work."""
     try:
         data = await visits._request(
             f"/visits/{scene.visit_id}/evidence/{source.evidence_id}",
@@ -220,12 +231,7 @@ async def _select(scene, moment, mode, seconds):
         if error.status_code in (502, 503):
             raise ValueError("unavailable camera clip") from None
         raise
-    options = {
-        "duration_ms": (source.end - source.start) // MILLISECOND,
-        "at_ms": (moment.at - source.start) // MILLISECOND,
-        "mode": mode,
-        "seconds": seconds,
-    }
+    options["duration_ms"] = (source.end - source.start) // MILLISECOND
     # No blocking decoder in the agent. Kill and reap even on cancellation.
     pipe = asyncio.subprocess.PIPE
     worker = await asyncio.create_subprocess_exec(

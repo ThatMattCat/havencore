@@ -1375,9 +1375,16 @@ household media, real notifications and deployment remain separate.
     [scoped findings](services/camera/design.md#summarize-movement).
     A carrying hint alone establishes no delivery. No deployment, live
     capture, device changes or real notifications.
-- [ ] **CAM-11c — Track possible deliveries and removals.**
+- [x] **CAM-11c — Track possible deliveries and removals.**
   Server. Check before and after scenes, obstruction, weather reminders
   and single-item follow-ups with synthetic visits.
+  - Verified in havencore, 2026-12-22. All 1,046 isolated agent tests
+    passed. [Synthetic clips](services/camera/verification.md#doorstep-comparisons)
+    covered placement, movement, obstruction, removal, opt-in weather
+    reminders and a second item. The [internal tracker](services/camera/design.md#compare-doorstep-visits)
+    needs a known clear reference and produces dry-run notices only.
+    CAM-11d can reuse scoped visit reads and source times. No deployment,
+    household capture, device changes or real notifications.
 - [ ] **CAM-11d — Build wildlife and activity digests.**
   Both. Group encounters, expose uncertain species and add a browsable
   gallery and recap. Verify animal-only events skip face work.

@@ -785,6 +785,58 @@ The [fixture checks](verification.md#movement-summaries) run without
 capture, automatic model requests, a presence log or alert delivery.
 This step adds no client routes.
 
+### Compare doorstep visits
+
+CAM-11c adds an internal [parcel tracker](../../../services/agent/selene_agent/autonomy/camera_parcels.py).
+The [current detectors](verification.md#usb-coral-results) lack a parcel
+class. A lasting change after a person approaches can suggest a delivery.
+It cannot establish the contents, ownership or identity of an object.
+The tracker makes no claim about who left or picked up an item.
+
+Call `await track(reader, profile, review)` for one authorized reader.
+Supply a server-selected camera and configuration revision, policy
+revision, approach zone, normalized doorstep rectangle (left, top,
+right, bottom) and the ID of a retained clip known to start with that
+rectangle clear. Include its visit in `review.visit_ids`. Without a
+trusted clear reference the comparison stays uncertain. Include the
+intervening visits for the time under review. The caller must check
+current camera and clip permissions and the policy revision in the
+reader's callback. The agent checks again after decoding and reopens
+each projection before returning private findings.
+
+- Replay up to eight visits and eight complete clips in source order.
+  The [isolated decoder](../../../services/agent/selene_agent/services/scene_media.py)
+  samples a 32 by 32 grid in each masked clip at 0, 500 and 1000 ms
+  and at 1500, 1000 and 500 ms before the end. The comparison uses
+  actual frame times. Only the visit, clip and observation references,
+  times and interpretation leave the read.
+- Require a single person entry and exit in the approach zone, on the
+  clip's member, between the two stable views. A change from clear to
+  one compact interior object starts a possible delivery. The entry
+  observation ID identifies this item. A matching object followed by
+  the clear reference after another approach suggests removal. A
+  carrying hint or a missing detection establishes neither.
+- Compare size and color with the initial change and position with the
+  last match. A later clip can show continued presence or movement
+  without another approach. A blocked view leaves the question open.
+  Inconsistent views, multiple objects, darkness or broad lighting
+  changes give no positive result. Contradictory evidence, gaps,
+  overlapping clips and lost media break the association. A new
+  delivery starts with its own entry ID.
+- Notices are a dry run for one recipient. Pass previously handled
+  `Key` values in `review.previous` to suppress retries across revisions.
+  A fresh delivery gets one slot. Opt into removal or a weather reminder
+  separately with a `FollowUp` for that item and policy revision. A
+  reminder needs a new matching view after the chosen delay and a
+  supplied rain, snow, hail or storm reading at most five minutes old.
+  Only observations under 30 seconds old qualify for notices.
+
+The [replays](verification.md#doorstep-comparisons) exercise a fixed
+camera and a single item at a time. Similar objects, shadows and camera
+movement can confuse this simple comparison. Thresholds have no
+household calibration. This adds no capture, model request, weather
+polling, durable reminder, client route or dispatch.
+
 ### Answer history questions
 
 Resolve natural-language history questions into bounded time, person,

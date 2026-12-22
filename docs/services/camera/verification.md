@@ -1030,6 +1030,45 @@ These checks cover the [agent summary](design.md#summarize-movement).
 Live model quality, household capture, deployment and device trials
 remain separate. No real notifications were sent.
 
+### Doorstep comparisons
+
+CAM-11c, 2026-12-22. The [parcel tests](../../../services/agent/tests/test_camera_parcels.py)
+generate six-second silent clips with a 32 by 32 doorstep inside a
+changing background. They use a fake private visit service, supplied
+weather readings and dry-run notice keys. Run from the agent test
+container in `/app` with `python -m pytest -q tests/test_camera_parcels.py`.
+
+- Duplicate, reordered visits produced one delivery with views at
+  1 and 5.5 seconds. Moving the object and checking it again preserved
+  the item ID. Replaying a newer visit revision with the prior notice
+  key suppressed another notice.
+- A blocked view stayed uncertain. A matching before view and clear
+  after view around a later approach supported one removal follow-up.
+  A second delivery inherited neither follow-up. An unexplained
+  disappearance ended the association even if a lookalike returned.
+- Snow and a new sighting after the requested delay allowed one reminder.
+  Early or stale sightings, future or stale readings, dry or missing
+  weather, changed policy and missing opt-in produced none.
+- A transient change, multiple objects, darkness, a lighting change,
+  overlapping clips, broken media and a coverage gap stayed uncertain.
+  A different zone, mixed subjects, late data and incomplete or mistimed
+  approaches could not establish delivery.
+- Missing grants, expired evidence and wrong camera or configuration
+  prevented media reads. Revocation, an edited original visit and a
+  withdrawn reference during follow-up prevented the result.
+- A separate check used the camera package's `encoding.clip` with 40
+  generated 640 by 360 frames alternating between 120 and 180 ms.
+  A mask outside the doorstep allowed one possible delivery. Moving
+  the mask into the rectangle produced uncertainty and no notice. Both
+  comparisons cited the original frames at 900 and 5400 ms.
+
+All 1,046 agent tests passed with disposable PostgreSQL 15 and live
+memory review excluded. Two origin tests warned about Qdrant version
+discovery. Ruff, all 14 host runner tests and mobile inventory passed.
+The [tracker](design.md#compare-doorstep-visits) has no live input or
+notification path. These generated scenes do not measure performance
+in household lighting or weather.
+
 ### Required scenarios
 
 | Replay | Evidence to assert |
