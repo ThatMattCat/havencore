@@ -12,8 +12,8 @@ for whole frames, overlapping tiles and periodic scans. A separate
 supports reduced-rate CPU fallback. The
 [hardware comparison](services/camera/verification.md#usb-coral-results)
 used generated inputs only. [Camera-local tracking](../services/camera/README.md#object-tracking)
-now follows people and moving objects in replay and separates uncertain
-views before face selection.
+follows people and moving objects in replay. [Face selection](../services/camera/README.md#face-selection)
+uses aligned main-stream crops for each reliable segment in synthetic tests.
 The plan is to
 run the local service on the same server as the rest of the stack, with
 the existing USB Coral connected directly to that host. HavenCore will
@@ -81,8 +81,8 @@ Other findings determine the order of work.
 - The three best faces in a burst can belong to different people.
   [CAM-03b](services/face-recognition/README.md#matching-one-subject)
   declines mixed bursts and binds each new single-subject decision to
-  its original face region and image digest. Applying recognition to
-  individual camera-service tracks remains ahead.
+  its original face region and image digest. CAM-05d reuses the quality
+  and agreement checks for each track through a private, read-only matcher.
 - [Rescan](services/face-recognition/README.md#managing-the-review-queue)
   used to stop at the first 200 unchanged rows. CAM-03a checkpoints the
   entire review set and rechecks previewed matches before applying them.

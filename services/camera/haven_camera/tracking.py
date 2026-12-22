@@ -15,6 +15,7 @@ MAX_TRACKS = 128
 HISTORY = 32
 EndReason = Literal["reset", "timeout", "exit", "ambiguous", "stop"]
 Coverage = Literal["quiet", "gap", "empty", "observed"]
+IdentityKey = tuple[UUID, int]
 
 
 @dataclass(frozen=True)
@@ -100,7 +101,7 @@ class Association:
     reason: Literal["start", "match", "weak", "ambiguous", "below_start", "capacity"]
     track: Track | None = None
     # Only confirmed, unambiguous person runs can group face evidence.
-    identity_key: tuple[UUID, int] | None = None
+    identity_key: IdentityKey | None = None
 
 
 @dataclass(frozen=True)
@@ -110,6 +111,22 @@ class Update:
     associations: tuple[Association, ...]
     tracks: tuple[Track, ...]
     ended: tuple[Track, ...]
+
+
+def check_order(source: Timestamp, last: Timestamp | None) -> None:
+    """Tracker and its consumers must agree on which updates can advance time."""
+    if last and (
+        source.session is not last.session
+        or source.epoch < last.epoch
+        or (
+            source.epoch == last.epoch
+            and (
+                source.sequence <= last.sequence
+                or source.observed_ms <= last.observed_ms
+            )
+        )
+    ):
+        raise StaleFrame
 
 
 class Tracker:
@@ -184,21 +201,9 @@ class Tracker:
         return self._advance(scan.source.timestamp(), scan)
 
     def _advance(self, source: Timestamp, scan: Scan | None) -> Update:
-        last = self._last
         if self._stopped or source.stream != self._stream:
             raise StaleFrame
-        if last and (
-            source.session is not last.session
-            or source.epoch < last.epoch
-            or (
-                source.epoch == last.epoch
-                and (
-                    source.sequence <= last.sequence
-                    or source.observed_ms <= last.observed_ms
-                )
-            )
-        ):
-            raise StaleFrame
+        check_order(source, self._last)
 
         live, ended = [], []
         for track in self._tracks:

@@ -24,8 +24,9 @@ CAM-04e adds private event storage with recording off by default.
 CAM-05a adds motion filtering and CPU object detection.
 CAM-05b adds a shared USB Coral worker with reduced-rate CPU fallback.
 CAM-05c tracks people and moving objects with separate face evidence keys.
+CAM-05d selects aligned views and reuses face decisions within reliable segments.
 Verified locally, awaiting rollout. Next in the [camera queue](#camera-work),
-CAM-05d selects the best views for each person's face decision.
+CAM-05e persists visits and publishes revision notices.
 HC-01 through HC-38 remain complete and deployed.
 For each `next` or `fresh next`, follow [Next steps](#next-steps)
 and the [handoff instructions](#working-across-checkouts).
@@ -1080,16 +1081,21 @@ household media, real notifications and deployment remain separate.
     Both split the ambiguous pair. Source timing, resets, gaps, quiet
     frames, empty scans and producer changes verified. No deployment,
     hardware trial or notifications.
-- [ ] **CAM-05d — Resolve a face from the best views of each track.**
+- [x] **CAM-05d — Resolve a face from the best views of each track.**
   Server. Map panoramic regions across streams, verify timestamps, reuse
   face decisions and test a late clear view, two people and a busy GPU.
-  - Group current person associations by the full nonempty
-    [`identity_key`](../services/camera/README.md#tracker-v1). A track UUID
-    can outlast a reliable segment. Keep the matching substream frame
-    for `Supervisor.aligned` and recheck freshness before accepting work.
+  - Server, 2026-12-22. All 124 camera and 214 face tests passed with
+    generated video, isolated PostgreSQL and simulated face inference.
+    [Selection checks](services/camera/verification.md#track-face-selection)
+    covered late clear views, separate seam and visitor crops, stale
+    work, segment breaks and GPU backpressure. Private matcher only.
+    No deployment, live recognition, hardware or notifications.
 - [ ] **CAM-05e — Persist visits and publish revision notices.**
   Server. Add observations, links, visit state, outbox, private reads and
   recovery. Test duplicate triggers, sound-only visits and reversible grouping.
+  - Keep [face decisions](../services/camera/README.md#face-selection)
+    scoped to the full `identity_key` and selected timestamps. A missing
+    decision or unusable face must never become an unmatched visitor.
 - [ ] **CAM-05f — Integrate the new service in shadow mode.**
   Server. Add opt-in Compose wiring, private service authentication, health,
   a legacy adapter and one producer per camera. Rehearse isolated comparisons

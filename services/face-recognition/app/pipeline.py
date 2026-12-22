@@ -278,7 +278,7 @@ class _Burst:
 
 def _detect_and_score_sync(
     frames: list[np.ndarray], fov_type: Optional[str], camera: Optional[str] = None,
-    *, subject: Subject | None = None,
+    *, subject: Subject | None = None, head_regions: list[tuple[int, int, int, int]] | None = None,
 ) -> _Burst:
     """Measure original pixels after panoramic translation, before ranking.
 
@@ -303,6 +303,13 @@ def _detect_and_score_sync(
                 return _Burst([], detected, "subject_changed")
         if len(faces) > 1:
             return _Burst([], detected, "ambiguous_subject")
+        if head_regions is not None and faces:
+            # Padding supplies context, never a substitute subject. Check
+            # every view before ranking or querying the gallery.
+            a, b, c, d = head_regions[idx]
+            x, y, u, v = source_box(faces[0].bbox, frame.shape[1], frame.shape[0])
+            if not (a <= (x + u) / 2 < c and b <= (y + v) / 2 < d):
+                return _Burst([], detected, "ambiguous_subject")
         limits = profile.for_frame(frame) if profile and faces else None
         for face in faces:
             if limits is None:
@@ -325,9 +332,12 @@ def _detect_and_score_sync(
 def select_best_face(
     frames: list[np.ndarray], fov_type: Optional[str], camera: Optional[str] = None,
     *, for_learning: bool = False, subject: Subject | None = None,
+    head_regions: list[tuple[int, int, int, int]] | None = None,
 ) -> BestFace:
     """Check the entire burst for disagreement before ranking usable views."""
-    burst = _detect_and_score_sync(frames, fov_type, camera, subject=subject)
+    burst = _detect_and_score_sync(
+        frames, fov_type, camera, subject=subject, head_regions=head_regions,
+    )
     if not burst.candidates:
         return BestFace(None, -1., -1, burst.detected, 0, rejection=burst.rejection)
     ranked = sorted(burst.candidates, key=lambda c: c.quality, reverse=True)

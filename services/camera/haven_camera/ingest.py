@@ -17,7 +17,17 @@ from .domain import Manifest
 from .recovery import decode
 from .ring import PacketRing, missing
 from .settings import Model
-from .video import MAX_PAYLOAD, Gap, Header, Picture, Sample, Stream, StreamKey, Video
+from .video import (
+    MAX_PAYLOAD,
+    Gap,
+    Header,
+    Picture,
+    Sample,
+    Stream,
+    StreamKey,
+    Timestamp,
+    Video,
+)
 from .worker import worker
 
 
@@ -312,20 +322,21 @@ class Supervisor:
             for key, b in active.items()
         )
 
-    def current(self, item: Video | Picture) -> bool:
-        """Check again before using a result from asynchronous work."""
+    def current(self, item: Timestamp) -> bool:
+        """Main pictures can release their RGB and recheck just the packet stamp."""
         buffer = self.buffers.get(item.stream)
         if buffer is None or self._stopped or item.stream[0] in self._closed:
             return False
-        if isinstance(item, Picture):
+        if not isinstance(item, Video):
             ring = buffer.ring
             if ring is not None:
                 ring.expire(_now())
             return (
-                item.session is buffer.session
+                item.stream[1] == "main"
+                and item.session is buffer.session
                 and item.epoch == buffer.epoch
                 and ring is not None
-                and item.sequence in ring
+                and ring.retains(item)
             )
         return buffer.current(item, _now())
 

@@ -118,8 +118,9 @@ accepts masked substream samples. The
 [USB Coral pool](../../../services/camera/README.md#scheduling-and-recovery)
 shares one isolated worker across cameras with a per-camera CPU fallback
 cadence. See the [CPU](verification.md#cpu-detection-baseline) and
-[USB](verification.md#usb-coral-results) comparisons. Recognition and
-rule evaluation remain separate steps.
+[USB](verification.md#usb-coral-results) comparisons. The private
+[face selector](../../../services/camera/README.md#face-selection) runs
+separately from settings v1. Live recognition and rule evaluation remain ahead.
 
 ```yaml
 schema_version: 1
@@ -183,8 +184,8 @@ The private [reader](../../../services/camera/README.md#reader-contract)
 and [masked recovery](../../../services/camera/README.md#masked-recovery)
 support synthetic checks of pre-roll, timing and stop controls. The
 [event store](../../../services/camera/README.md#private-event-evidence)
-can retain selected masked media in an isolated rehearsal. Hardware
-calibration and identity association remain separate.
+can retain selected masked media in an isolated rehearsal. Spatial and
+timing calibration on hardware remain separate.
 
 - Give each physical camera a stable ID independent of an HA entity rename.
   Resolve the HA device, stream roles, binary sensors and settings
@@ -261,7 +262,10 @@ to a face selector. The key includes the segment start sequence. On
 uncertainty, invalidate pending identity work for the old segment. Keep
 the detector manifest on each sighting since fallback can change it
 without resetting the stream. Face ownership and alignment still require
-independent checks.
+independent checks. The [CAM-05d tests](verification.md#track-face-selection)
+exercise those checks with synthetic input. Associate a decision with
+the full segment key and its source timestamps when recording a visit.
+Keep a missing decision distinct from a usable face that missed the gallery.
 
 Visits open on evidence, update while active, settle during a configurable
 quiet interval and close at expiry. Bound long visits with linked segments.

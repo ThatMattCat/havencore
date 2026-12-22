@@ -2,7 +2,7 @@
 
 from collections import Counter, OrderedDict
 
-from .video import Gap, RingLimits, Video
+from .video import Gap, RingLimits, Timestamp, Video
 
 MAX_PACKETS = 4096
 
@@ -80,6 +80,10 @@ class PacketRing:
 
     def __contains__(self, sequence: int) -> bool:
         return sequence in self._packets
+
+    def retains(self, item: Timestamp) -> bool:
+        packet = self._packets.get(item.sequence)
+        return packet is not None and item.timestamp() == packet.timestamp()
 
     def _packet(self, sequence: int) -> Video | None:
         """Private input to the masked decoder only."""

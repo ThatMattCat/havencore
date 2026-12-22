@@ -13,7 +13,8 @@ board. Keep images, private audio, addresses, device IDs, names and
 household activity out of published test results.
 
 [Sizing](#first-sizing-calculation) · [CPU](#cpu-detection-baseline) · [Coral](#direct-usb-coral-trial) ·
-[Tracking](#tracker-comparison) · [Test scenes](#required-scenarios) · [Scorecard](#scorecard) ·
+[Tracking](#tracker-comparison) · [Face selection](#track-face-selection) ·
+[Test scenes](#required-scenarios) · [Scorecard](#scorecard) ·
 [Vision comparison](#video-model-experiment) · [Rollout](#release-and-recovery)
 
 ## Single-server budget
@@ -310,6 +311,39 @@ The [simulated scheduler](../../../services/camera/tests/test_coral.py)
 preserved one track through USB loss, CPU fallback, a rate limit and
 USB recovery. The gap broke its face grouping key. These cases cannot
 establish real-camera identity accuracy or tune production thresholds.
+
+### Track face selection
+
+CAM-05d used camera wheel 0.9.0 and the cached face test image with
+disposable PostgreSQL. All 124 camera tests and 214 face tests passed.
+The [selector tests](../../../services/camera/tests/test_faces.py) and
+[matcher tests](../../../services/face-recognition/app/tests/test_track_matcher.py)
+use injected detections and synthetic pixels.
+
+- Two 960 × 320 observations mapped to two 1920 × 640 pictures, one
+  decode per sample. Reversing detection order preserved the seam face
+  at (910, 112, 1010, 212) and the visitor at (1510, 112, 1610, 212).
+  Overlapping candidates, even a weak bystander, withheld the crop.
+  A separate 2048 × 1024 fixture sent two distinct vectors to the fake
+  gallery. Only the visitor passed the unmatched review quality check.
+- Generated H.264 at 128 × 64 and 256 × 128 verified the mask edge and
+  equal presentation times. A simulated 75 ms offset and 2 + 3 ms of
+  uncertainty passed at 80 ms. One extra millisecond failed. Reset,
+  changed timestamps and expiration during matching invalidated work.
+- Tiny, turned, blurred, obscured and missing faces produced reasons
+  without a gallery query. A later batch rejected an 85 px IR view,
+  picked the 120 px view and checked the distinct 100 px view. Both
+  matched the same synthetic person. The weaker similarity was 0.76.
+  Ties, stale references and conflicting views withheld identity.
+- A simulated blocked native call retained its slot after cancellation.
+  The next request returned busy, then fresh work succeeded on release.
+  A five-person frame rotated the fifth person to the front on the next
+  drain. Frames arriving during a successful match preserved a second
+  arrival without repeating the first lookup.
+
+These checks establish neither actual recognition accuracy nor GPU
+capacity. Validate stream geometry, timing, per-camera quality limits and
+coexistence with other GPU work separately before enabling recognition.
 
 ### Required scenarios
 

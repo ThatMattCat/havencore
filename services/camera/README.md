@@ -2,8 +2,8 @@
 
 The package supports local logic replay, versioned settings, supervised
 video ingest, masked frame recovery, opt-in event storage, CPU and
-[USB Coral detection](#usb-coral-worker), [tracking](#object-tracking)
-and a private FastAPI shell.
+[USB Coral detection](#usb-coral-worker), [tracking](#object-tracking),
+[face selection](#face-selection) and a private FastAPI shell.
 The existing camera path stays in service.
 See the [design](../../docs/services/camera/design.md)
 and [verification plan](../../docs/services/camera/verification.md).
@@ -198,8 +198,8 @@ source connection is enabled.
   `None`. Pass a live sub frame from `next()`. This checks the camera,
   session, epochs, coverage and freshness again after decoding. The
   absolute difference plus both timing uncertainties must fit within
-  `tolerance_ms` (default 80, maximum 250). Spatial calibration and
-  associating people with crops remain separate work.
+  `tolerance_ms` (default 80, maximum 250). [Face selection](#face-selection)
+  requires separate calibration of the shared image plane.
 - `await capture.recover(camera, start_ms, end_ms, emit)` selects
   presentation times in a half-open interval on the supervisor's
   monotonic clock. Use the trigger's `observed_ms` minus pre-roll for
@@ -606,6 +606,62 @@ detection. For a geometry-only comparison start a fresh
 `Tracker(camera_id, Overlap())`. It uses last boxes in one pass and
 never issues face grouping keys. These thresholds are fixture settings.
 
+## Face selection
+
+CAM-05d adds a [selector](haven_camera/faces.py) and a private
+[matcher v1](../face-recognition/app/track_matcher.py). These are library
+interfaces for synthetic tests. Live recognition stays disabled. Neither
+component creates reviews, saves photos, trains the gallery or sends events.
+There is no new network endpoint.
+
+1. Bind one `FaceSelector(calibration, capture, matcher)` to each tracker
+   session. [Calibration](haven_camera/face_views.py) records the camera ID
+   and exact sub and main sizes as (width, height). Supply it only for a
+   verified common upright field, crop and stitch. Different fields of view,
+   rotations or seam positions need separate calibration support.
+2. Call `selector.observe(update, sub)` with each tracker result and its
+   original video sample. Include quiet updates and gaps even during
+   matching. Only current person associations with an `identity_key` add
+   views. Use `selector.exit(track_id)` for explicit exits. Call
+   `selector.stop()` and await outstanding work on shutdown.
+3. On the capture loop, schedule `selector.resolve(deadline=...)` separately
+   from scanning. Use an absolute event-loop deadline within the substream
+   age limit. Each drain takes up to three recent samples, newest first,
+   with capacity for four people in rotation. At most one drain runs per
+   camera. A second set of up to three samples can arrive during the drain.
+   Inspect `selector.counts` for lost coverage, timeouts or busy workers.
+4. Consume returned changes by the **full key**. `selector.decisions` holds
+   current results without pixels. A usable decision gives the selected
+   sub and main timestamps and an absolute half-open `crop` for the main
+   picture. Recheck `capture.current(decision.main)` and verify the exact
+   recovered timestamp before retaining any separately authorized evidence.
+   A review quality pass alone cannot open a review.
+
+The scanner has already reversed tile offsets and padding. Recover one
+masked main picture per sub sample with `Supervisor.aligned` and an 80 ms
+budget including both uncertainties. Take the top half of each person
+box with 1/8 width of padding per side and 1/10 height above. Reject
+overlapping head regions even for weak neighbors. The face center must
+lie inside the original top 40%. These are trial values. A crop can
+cross the panorama seam and contain up to 2,097,152 source pixels. Drop
+duplicate main pictures within each person's batch. Recheck every
+contributing frame and key after the final await.
+
+The [face service](../../docs/services/face-recognition/README.md#matching-one-subject)
+compares views of one person at a time. Reuse an identification while the
+segment holds. Keep trying after poor views and keep the highest quality
+unmatched crop. A disagreement or ambiguous subject withholds identity for
+the segment. A gap, weak association, miss, exit or reset breaks reuse.
+Busy or unavailable inference leaves activity intact. See the
+[synthetic results](../../docs/services/camera/verification.md#track-face-selection).
+Run from the repository root with the camera package and its `detection`
+and `video` extras installed and the face test images cached.
+
+```sh
+python -m unittest discover -s services/camera/tests -p test_faces.py -v
+services/face-recognition/test.sh -k track_matcher
+```
+
 ## Scenario v1
 
 Use only synthetic data. Supply one UTF-8 JSON file up to 1 MiB. Duplicate
@@ -667,6 +723,7 @@ vehicle and delayed motion at 500 ms. Compare `observed_at` with
 
 | Package | Adapter interface | Scenario and report | Settings | Models and live contracts |
 |---|---|---|---|---|
+| 0.9.0 | Face matcher v1, tracker v1, region detector v1, USB worker `haven-ssd/1` | JSON v1, panorama v1, tracking fixture v1 | YAML v1 unchanged | Private masked crops and read-only face decisions |
 | 0.8.0 | Tracker v1, region detector v1, USB worker `haven-ssd/1` | JSON v1, panorama v1, tracking fixture v1 | YAML v1 unchanged | Local box association only |
 | 0.7.0 | Region detector v1, USB worker `haven-ssd/1` | JSON v1, panorama v1 | YAML v1, optional `coral_usb` | Compiled SSD MobileNet V1, ONNX fallback |
 | 0.6.0 | fixture v1, private PyAV stream v1, region detector v1 | JSON v1, panorama v1 | YAML v1, optional CPU detector | Local SSD MobileNet V1 opset 12 |

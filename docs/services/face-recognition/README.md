@@ -157,7 +157,7 @@ the best view and any valid similarity remain available in Activity.
 
 ### Matching one subject
 
-Until tracking ships, a second face in any frame makes the burst
+In the HA path, a second face in any frame makes the burst
 ambiguous, even if only one passes quality. A panoramic seam can produce
 two detections of one face. Merge only a unique cross-tile pair with
 intersection over union above 0.5 and agreeing embeddings. Keep the
@@ -182,6 +182,25 @@ All views must agree. A mix of names or a match and a miss records
 identify the same person, the weakest winning similarity controls
 automatic learning. When all miss, history keeps the highest available
 similarity. The `confidence` field represents cosine similarity.
+
+### Private track matcher
+
+CAM-05d adds [TrackMatcher](../../../services/face-recognition/app/track_matcher.py)
+for the [camera selector](../../../services/camera/README.md#face-selection).
+This is a read-only library adapter with no route or startup hook. Bind
+stable camera IDs explicitly to configured day and IR quality profiles.
+Share one instance across cameras. A busy native call rejects new work
+immediately, including after cancellation until the worker actually exits.
+
+Each call receives one to three masked RGB crops for the same continuous
+person segment. The camera service has already joined the panorama. Run
+single-region detection on each crop and check ownership before quality
+ranking. Apply the same view agreement, margin and gallery checks as the
+HA path. Recheck matched references and the person in PostgreSQL. Return
+only the outcome, reason or selected region and scores, review quality
+flag and optional person ID. No embedding leaves the face service. No
+snapshot, detection row, reference, review or MQTT message is created.
+The companion upload path remains separate.
 
 ### Saved subject and gallery rebuild
 
