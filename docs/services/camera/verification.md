@@ -28,7 +28,7 @@ capacity as unverified until measured.
 | Work | First choice | Constraints and fallback |
 |---|---|---|
 | Stream handling | CPU demux, substream decode, compressed main stream in RAM | Decode high resolution only around selected times. Evaluate hardware decode separately if this dominates. |
-| Object inference | USB Coral on this server | One bounded worker, fair scheduling. Keep a CPU detector and reduced-rate mode. Test each class and field of view. |
+| Object inference | CPU for the release candidate | Keep USB Coral [test-only](#pinned-release-rehearsal). Check scheduling, reduced-rate fallback, each class and field of view. |
 | Motion, tracking, zones and sound | CPU | Bound worker and native thread counts. Lower analysis cadence before capture stalls. |
 | Face identification | Existing service on GPU 4 | Bound and batch requests. Keep visits anonymous if overloaded. No new always-resident GPU model assumed. |
 | Scene summaries | Existing local vLLM on GPUs 0–3 | Preserve chat and voice priority. Skip or defer low-priority work. |
@@ -2158,6 +2158,40 @@ These checks cannot establish real day and night coverage, HA and kiosk
 continuity or sustained resource use. Keep the [rollout stages](../../next-steps.md#owner-approved-rollout)
 separate and require owner approval before any live comparison.
 
+### Operator command checks
+
+CAM-15b, 2026-12-22 UTC. Verified the [runbook examples](runbook.md#disposable-command-checks)
+in disposable environments using the pins above. No household access,
+deployment, device installation, hardware trial or real notifications.
+
+- The RTSP example validated paused with two masks. The synthetic
+  worksheet exited 1 and matched the checked-in report byte for byte.
+  Passed 12 preflight, seven settings store, 11 visit history and six
+  pilot tests, including loopback RTSP, guard loss, pause, switchback
+  and erasure with a simulated matcher.
+- Rendered only the three shadow services from a clean export with
+  example settings. Used a fresh Compose project, internal bridge,
+  private sockets and CPU 0.33.0 by local image ID. The [generated burst](../../../services/camera/tests/shadow_smoke.py)
+  produced one visit with a dwell and a stop from 13 frames. Verified
+  the supervisor exited before copying. An empty running-service list
+  printed a newline on this Compose version. Check the explicit state.
+- Checked the dump, private media archive and checkpoint hashes. Restored
+  into an empty database on a second isolated PostgreSQL 15 instance.
+  After `init` and `history-restore`, revision 1 and one visit remained.
+  No damage, orphans, saved evidence or pending notices. Separately,
+  [the image test](../../../services/camera/README.md#rehearse-an-upgrade-and-rollback)
+  passed again with the 0.32.0 reader, including grant loss, key rotation
+  and refusal of the unsafe settings restore.
+- In a separate catalog, CLI imports for an unmasked synthetic source
+  switched from pilot to legacy and back, then paused. A fresh attempt
+  to switch straight from pause to legacy failed with exit 2 and kept
+  revision 4. No capture ran in this CLI check.
+
+See [Android evidence](../../../../havencore-companion-app/docs/companion-roadmap.md#implementation-handoff).
+These checks cannot establish actual ownership or a coordinated restore
+of gallery, vectors, assignments and later restrictions. Require the
+[private recovery evidence](preflight.md#recovery-evidence) before release.
+
 ### Required scenarios
 
 | Replay | Evidence to assert |
@@ -2215,6 +2249,9 @@ available and compatible. Include the main assistant regression suite.
 Changing the production model is a separate decision.
 
 ## Release and recovery
+
+Use the [operator runbook](runbook.md) for the approval boundary,
+startup order, emergency stops, command checks and switchback.
 
 1. **Preflight.** With owner approval, complete the [private inventory](preflight.md)
    including manual paths, subscribers, owner rules, grants and masks.

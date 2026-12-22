@@ -8,9 +8,18 @@ transcripts, private server details and credentials stay out of Git.
 
 ## Current project
 
-**[Camera production readiness](next-steps.md).** Follow the
-[workflow](next-steps.md#workflow) for `next` and `fresh next` in either
-repository. Keep live rollout separate.
+**CAM-15b, 2026-12-22 UTC. Camera coding complete.** The
+[operator runbook](services/camera/runbook.md) and [Android checklist](../../havencore-companion-app/docs/mobile-design.md#camera-release-checks)
+cover startup, stops and recovery. [Command checks](services/camera/verification.md#operator-command-checks)
+used disposable services only. Keep legacy capture and review authoritative,
+new processing off and `AUTONOMY_CAMERA_ALERTS={}`.
+
+**First owner decision** — authorize or defer a private, read-only
+[inventory](services/camera/runbook.md#approved-scope-checklist) with
+named scope and time window. The [remaining gates](next-steps.md#owner-approved-rollout)
+cover recovery proof, server release, comparison, calibration, one-camera
+pilot, optional features and the 72-hour soak. None is authorized by
+the [coding workflow](next-steps.md#workflow).
 
 The owner approved verified commits on local `main` in both repositories
 across chats. If direct commits are unavailable, continue on one shared
@@ -1603,7 +1612,8 @@ from three simulated cameras finished within 200 ms. Separately, ONNX
 fallback completed 26/36 scheduled scans at 200 ms and 36/36 at 400 ms.
 No camera access, device setting changes or physical unplug.
 
-**Extended camera trials are pending.** Follow [verification and rollout](services/camera/verification.md#release-and-recovery)
+**Extended camera trials are pending.** Follow the [operator runbook](services/camera/runbook.md)
+and [rollout gates](next-steps.md#owner-approved-rollout)
 separately for USB re-enumeration, competing workloads, HA and kiosk
 connection limits, day and IR calibration, opt-in audio, one-camera shadow
 comparison, authorized pilot, phone and tablet checks and sustained operation.

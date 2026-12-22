@@ -1,7 +1,7 @@
 # Private camera preflight
 
-**CAM-13c prepares the worksheet. Actual inventory requires the owner's
-[release decision](../../next-steps.md#owner-approved-rollout).** Keep the
+**Actual inventory requires the owner's approval of the
+[read-only scope](runbook.md#approved-scope-checklist).** Keep the
 face service authoritative and `AUTONOMY_CAMERA_ALERTS` at `{}` outside
 isolated tests. The [audit](readiness.md) explains the two independent
 alert paths. Even a complete worksheet grants no permission to connect,
@@ -206,7 +206,8 @@ when there is no worker or prior worker state.
    Check linked history and derivatives separately. Require the latest
    erased profile fingerprints, effective review revisions and media
    ledger. Test [profile erasure](../face-recognition/README.md#visit-erasure)
-   before releasing any linked history. Production integration is pending.
+   before releasing any linked history. The [pilot guard](../face-recognition/README.md#pilot-ownership)
+   and deletion hook have only been exercised in isolation.
 3. **Revocations, pauses and masks.** Verify current grants, removed
    pairings, display assignments, consents, stronger exclusions and stopped
    inputs survive recovery. A stale seed or old gallery cannot override them.

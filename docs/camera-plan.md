@@ -1,7 +1,8 @@
 # HavenCore cameras
 
-**CAM-01 through CAM-15a complete.** The [production audit](services/camera/readiness.md)
-traces what works today and the [remaining connections](next-steps.md).
+**Coding through CAM-15b is complete.** The [operator runbook](services/camera/runbook.md)
+starts with the owner's decision on a private, read-only inventory.
+The [production audit](services/camera/readiness.md) traces the current paths.
 The [pinned release rehearsal](services/camera/verification.md#pinned-release-rehearsal)
 verified migration, restore, older clients and rollback on synthetic data.
 The existing face service still owns capture and review. Keep agent
@@ -72,9 +73,9 @@ Owners can [draw or enter vertices](../services/camera/README.md#edit-zones-excl
 and compare synthetic walks before publishing a change. Personal phones
 can edit individual cameras with a [separate setup grant](companion-pairing.md#phone-camera-setup).
 Live trials remain separate.
-The plan is to
-run the local service on the same server as the rest of the stack, with
-the existing USB Coral connected directly to that host. HavenCore will
+The plan is to run the local service on the same server as the rest
+of the stack. Use CPU for the release candidate. Keep the USB Coral
+[test-only](services/camera/verification.md#pinned-release-rehearsal). HavenCore will
 own the whole path from video and
 sound to the activity someone sees on their phone. There is no Frigate
 dependency, second camera server or VM passthrough in this design.

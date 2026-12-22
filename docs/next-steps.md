@@ -339,25 +339,39 @@ Use disposable environments only.
     [owner review](services/camera/owner-review.md#large-text-and-keyboard-focus)
     and Android roadmap. Check slower CPU runs, [decoder shutdown](todo.md#camera-service-follow-ups)
     and intermittent Android timeouts. Synthetic only. No rollout.
-- [ ] **CAM-15b — Prepare the operator handoff.**
+- [x] **CAM-15b — Prepare the operator handoff.**
   Both. Document the approved-scope [checklist](services/camera/preflight.md),
   backup and restore checks, startup order, stop controls and rollback.
   Use the [rehearsal pins and limits](services/camera/verification.md#pinned-release-rehearsal).
   Verify commands in isolation.
   Link the runbook and remaining gates from the board. End the coding
   run with a readiness summary and the first owner decision.
+  - 2026-12-22 UTC. Added the [runbook](services/camera/runbook.md)
+    and [phone and kiosk checks](../../havencore-companion-app/docs/mobile-design.md#camera-release-checks).
+    Updated the board, plan, service README, preflight and rollout gates.
+    [Isolated checks](services/camera/verification.md#operator-command-checks)
+    passed 36 camera tests, Compose startup and stop, PostgreSQL restore,
+    shadow rollback and guarded publication checks. All 153 focused
+    [Android tests](../../havencore-companion-app/docs/companion-roadmap.md#implementation-handoff)
+    passed on repeat after a speaker timeout. Links, queue tests and
+    mobile coverage passed. No live access, deployment, installation or
+    real alerts. Await the owner's decision on read-only inventory.
 
 ## Owner-approved rollout
 
 These are separate decisions outside the automatic queue. Record actual
 scope, results and the next decision under [device checks](havencore-project.md#device-checks).
-Follow the [rollout procedure](services/camera/verification.md#release-and-recovery).
+Use the [operator runbook](services/camera/runbook.md) and
+[release criteria](services/camera/verification.md#release-and-recovery).
+The first owner decision covers only the scope and timing of a private,
+read-only inventory. Obtain separate approval for backup and restore
+work, deployment, device changes or any trial.
 Stop and roll back on privacy failures, wrong identities, missed critical
 events or unstable resource use.
 
 | Stage | Scope after explicit authorization |
 |---|---|
-| CAM-15 release | Complete the [private inventory](services/camera/preflight.md) of actual sources, rules and subscribers. Verify backups, deletions and restore. Deploy server and dashboard first with new processing off. |
+| CAM-15 release | Complete the [private inventory](services/camera/preflight.md) of actual sources, rules and subscribers. Verify backups, deletions and isolated restore. Deploy server and dashboard first with new processing off. Check [phone and display](../../havencore-companion-app/docs/mobile-design.md#camera-release-checks) separately. |
 | CAM-16 comparison | Shadow one chosen camera with isolated metadata. Keep legacy authoritative. No new learning, retained media, settings writes or alerts. Check HA and kiosk continuity. |
 | CAM-17 calibration | Compare day and infrared, distance and pose, useful reviews per 100 visits, missed visitors and wrong names. Test USB recovery and competing voice workloads. Review settings changes separately. |
 | CAM-18 pilot | Switch one chosen camera to history first. Verify one producer, emergency stop and switchback. Keep other cameras unchanged. |
