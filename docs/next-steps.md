@@ -68,18 +68,24 @@ the user to `haven-next` in the terminal. Never start two chats for one item.
 Read CAM-23 in docs/camera-integration.md. Pinned CPU SSD only.
 No USB, live walk or face service.
 
-- [ ] CAM-23a · Locate missed people during competing motion
+- [x] CAM-23a · Locate missed people during competing motion
   Extend services/camera/tests/stream_choice.py. Compare moving and
   parked bicycles on identical Fluent walks. Count windows, scans,
   close views, detections, confirmed frames, track breaks and eligible
   views by pass. Verify the baseline and explain the first loss before
   changing behavior.
+  Verified eight [Fluent traces](services/camera/verification.md#fluent-focus-trace)
+  and 40 offline tests. The [guide](../services/camera/README.md#compare-front-camera-sources-offline)
+  now includes the no-pause return. Alternating focus left four isolated
+  matches and no eligible views while moving. Synthetic CPU runs only.
+  No runtime changes, devices, face service or rollout.
 
 - [ ] CAM-23b · Keep the moving person in view
-  Use the CAM-23a trace to fix the earliest demonstrated loss. Compare
-  against the original with the same CPU budget. Require a confirmed
-  moving return before the pause, preserve the other subjects and
-  report misses, false positives, fragmentation and latency.
+  Fix [alternating focus](services/camera/verification.md#fluent-focus-trace).
+  Compare to the original at the same CPU budget. Require consecutive
+  reliable observations on one segment before the pause and on the
+  no-pause return. Preserve other subjects. Report misses, false
+  positives, fragmentation and latency.
 
 - [ ] CAM-23c · Verify visits with only a preview reader
   Exercise the actual shadow supervisor on generated Fluent alone

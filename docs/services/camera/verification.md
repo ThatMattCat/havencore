@@ -3326,10 +3326,10 @@ detection, matching or gallery was involved.
 
 With competition both eligible return samples came during the pause,
 at 3.7 and 3.8 s. Neither main keyframe (0 and 2 s) showed the walker.
-This illustrates the risk of checking only keyframes. Trace which close
-views were offered, person detections and consecutive associations before
-changing the tracker. This short synthetic scene cannot predict traffic
-performance or explain the [physical passes](#live-one-login-walk).
+This illustrates the risk of checking only keyframes. The
+[Fluent trace](#fluent-focus-trace) isolates the first loss. This short
+synthetic scene cannot predict traffic performance or explain the
+[physical passes](#live-one-login-walk).
 
 **Preparation cost.** One unpaced CPU run with Python 3.10.12 and PyAV
 16.1.0. Decode, resize, mask and pack 40 previews. Times exclude fixture
@@ -3348,6 +3348,66 @@ edges after resampling, native picture lifetime or sustained service
 capacity. Even two threads leave little room to process everything
 serially. Check a bounded pipeline under load before choosing Clear
 for continuous tracking.
+
+### Fluent focus trace
+
+CAM-23a, 2026-12-23 UTC. **The scanner misses the returning walker at
+2.1 s when the close view goes to the bicycle.** It still sees
+motion and scans the whole scene. At that scale the person scores
+0.363 or 0.368 across the two textures, below the 0.50 filter. The
+[focus policy](../../../services/camera/haven_camera/motion.py) alternates
+between two peaks. Its first crop covers columns 0–539, missing the
+torso at x = 924.6. With the bicycle parked the crop covers 642–1181.
+The same walker scores 0.861 or 0.915 and starts a track.
+
+[Repeat the trace](../../../services/camera/README.md#compare-front-camera-sources-offline)
+with the pinned CPU SSD. Both textures reproduced the original eligible
+indices, 3–16 outbound, 22–34 on the parked return and 37–38 on the
+competing return. All 40 Fluent packets matched the original byte for
+byte. The no-pause variant kept packets 0–32 identical and removed the
+walker at 3.3 s after 12 moving return samples. One motion window
+opened at 0.2 s and spanned both passes in each run. Each scan during
+a pass used one full and one close view. The counts below apply to
+each texture separately.
+
+| Pass and bicycle | Visible | Scans | Close views on walker | Scanned misses | Detected frames | Starts | Weak | Confirmed | Breaks | Eligible |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| Outbound, parked in all runs | 15 | 15 | 15 | 0 | 15 | 1 | 0 | 14 | 0 | 14 |
+| Return with pause, parked | 18 | 14 | 14 | 0 | 14 | 1 | 0 | 13 | 0 | 13 |
+| Return with pause, moving | 18 | 18 | 9 | 8 | 10 | 2 | 2 | 6 | 5 | 2 |
+| Return without pause, parked | 12 | 12 | 12 | 0 | 12 | 1 | 0 | 11 | 0 | 11 |
+| Return without pause, moving | 12 | 12 | 6 | 5 | 7 | 1 | 2 | 4 | 4 | 0 |
+
+Pass boundaries come from the drawing. A missed pass has zero reliable
+person matches, including when no track starts. All 16 passes across
+eight runs had a match. The parked pause skipped four exact repeats.
+Each close view covering the torso detected the walker. Before merging,
+the full view cleared 0.50 on one return frame with the bicycle moving
+and two with it parked in either variant. Overlapping hits count once
+after merging.
+
+**Why confirmed frames outnumber eligible views.** A confirmed frame
+has a reliable `match`, as in the [service](../../../services/camera/haven_camera/shadow.py).
+A break counts a tracked segment lost while the person is still visible,
+including a tentative start. Eligibility requires a second reliable
+observation in the same [segment](../../../services/camera/README.md#tracker-v1).
+
+- With competing motion, only samples 22, 24, 26, 28, 30 and 32 get
+  a close look at the moving walker. Sample 22 starts a track and 23
+  misses it. At 24 the overlap is about 0.29, below the reliable 0.35.
+  At 25 the full view scores 0.512–0.523, below the strong 0.60.
+  Both associations are weak.
+- Samples 26, 28, 30 and 32 are reliable matches on the same track.
+  Each begins a new segment after a weak association or miss. None
+  yields an eligible view. During the pause the crop reaches the walker
+  at 36 and a new track yields eligible views at 37 and 38.
+
+For CAM-23b, compare consecutive close looks within the two-call
+budget. Check continuity while moving since a single confirmed frame
+already passes on the baseline. Scan and track p95 was 60.2–61.3 ms per
+run across 40 unpaced previews, excluding decoding and trace assembly.
+This measures generated Fluent only. No detector, tracker or threshold
+changed. No face inference, device trial or service rollout ran.
 
 ### Location and time
 

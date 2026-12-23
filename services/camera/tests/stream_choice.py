@@ -1,8 +1,10 @@
 """Offline front camera comparison. Only generated video and the pinned CPU SSD."""
 
+import argparse
 import asyncio
 import json
 import os
+from collections import Counter
 from dataclasses import replace
 from fractions import Fraction
 from io import BytesIO
@@ -86,16 +88,19 @@ def encoder(main, crf):
     return enc
 
 
-def walker(i):
+def walker(i, *, pause=True):
     if 4 <= i < 34:
         return 3020 + (i - 4) * 47
-    if 42 <= i < 78:
+    # For the uninterrupted pass, leave the scene at the end of the same
+    # moving stretch, before the first stationary preview at 3.3 s.
+    if 42 <= i < (78 if pause else 66):
         return 4430 - min(i - 42, 23) * 47
     return None
 
 
-def generate(texture, crf):
-    high, low = encoder(True, crf), encoder(False, 23)
+def generate(texture, crf=None, *, pause=True):
+    high = encoder(True, crf) if crf is not None else None
+    low = encoder(False, 23)
     bg = Image.new("RGB", PLANE.main, "#b9bec1")
     draw = ImageDraw.Draw(bg)
     draw.rectangle((0, 700, 7680, 1399), fill="#648150")
@@ -107,24 +112,26 @@ def generate(texture, crf):
         .repeat(4, 1)
     )
     hevc, h264 = [], []
-    for i in range(80):
+    for i in range(0, 80, 1 if high else 2):
         img = bg.copy()
         draw = ImageDraw.Draw(img)
         bike(draw, 300 + max(0, i - 40) * 44, 1050, 760)
-        if (x := walker(i)) is not None:
+        if (x := walker(i, pause=pause)) is not None:
             person(draw, x, 800, 1030)
         frame = av.VideoFrame.from_image(img).reformat(format="yuv420p")
         y = np.frombuffer(frame.planes[0], np.uint8).reshape(2160, -1)[:, :7680]
         y[:] = y + noise
         frame.pts = i
-        hevc.extend(high.encode(frame))
+        if high:
+            hevc.extend(high.encode(frame))
         if i % 2 == 0:
             small = frame.reformat(*PLANE.sub)
             small.pts, small.time_base = i // 2, low.time_base
             h264.extend(low.encode(small))
-    hevc.extend(high.encode(None))
+    if high:
+        hevc.extend(high.encode(None))
+        assert [p.pts for p in hevc if p.is_keyframe] == [0, 40]
     h264.extend(low.encode(None))
-    assert [p.pts for p in hevc if p.is_keyframe] == [0, 40]
     return h264, hevc
 
 
@@ -153,12 +160,125 @@ def cost(codec, packets, threads):
     }
 
 
-async def coverage(codec, packets, model, *, parked=False):
+def on_walker(detection, x):
+    """x is the normalized horizontal position of the painted torso center."""
+    if x is None or detection.label != "person":
+        return False
+    left, top, right, bottom = detection.box
+    return left < x < right and top < 1200 / PLANE.main[1] < bottom
+
+
+class TraceScanner(Scanner):
+    """Observe the real windows and unfiltered SSD rows without rescanning."""
+
+    regions = ()
+
+    async def _detect(self, frame, source, current, deadline, windows):
+        result, detections = await super()._detect(
+            frame, source, current, deadline, windows
+        )
+        self.regions = tuple(zip(windows, result.regions, strict=True))
+        return result, detections
+
+    def views(self, x):
+        views = []
+        for window, rows in self.regions:
+            left, right = window.offset, window.offset + window.width
+            scores = [
+                row.score
+                for row in rows
+                if (projected := window.project(row)) and on_walker(projected, x)
+            ]
+            views.append(
+                {
+                    "span": [left, right],
+                    "covers": x is not None and left <= x * window.frame_width < right,
+                    "score": max(scores, default=None),
+                }
+            )
+        self.regions = ()
+        return views
+
+
+def trace_sample(x, views, activity, scan, update, previous):
+    i = scan.source.sequence - 1
+    assert len(views) == scan.calls
+    # Only follow segments observed on the drawn person. Quiet samples
+    # preserve a segment. A lost track can resume with a new segment.
+    current = previous.intersection((t.track_id, t.segment) for t in update.tracks)
+    broken = previous - current
+    people = []
+    for a in update.associations:
+        if not on_walker(a.detection, x):
+            continue
+        t = a.track
+        if t and t.segment is not None:
+            current.add((t.track_id, t.segment))
+        people.append(
+            {
+                "score": a.detection.score,
+                "reason": a.reason,
+                "overlap": t.last.overlap if t else None,
+                "start": t.started.sequence - 1 if t else None,
+                "segment": t.segment - 1 if t and t.segment else None,
+                "eligible": a.identity_key is not None,
+            }
+        )
+    row = {
+        "sample": i,
+        "pass": None if x is None else ("outbound" if i < 20 else "return"),
+        "torso_x": None if x is None else round(x * PLANE.sub[0], 1),
+        "paused": x is not None and i >= 33,
+        "window_start_ms": activity.started_ms,
+        "split_focus": bool(activity.counts["split_focus"]),
+        "reason": scan.reason,
+        "repeat": scan.repeated,
+        "views": views,
+        "people": people,
+        "broken_segments": sorted(s - 1 for _, s in broken),
+    }
+    activity.counts.clear()  # Drain per sample as in shadow.analyze.
+    return row, current
+
+
+def summarize(rows, floor):
+    """Count a pass from drawing truth even when there are no track starts."""
+    windows = [r["window_start_ms"] for r in rows if r["window_start_ms"] is not None]
+    scanned = [r for r in rows if r["views"]]
+    close = [r["views"][1] for r in scanned if len(r["views"]) == 2]
+    reasons = Counter(a["reason"] for r in rows for a in r["people"])
+    confirmed = sum(any(a["reason"] == "match" for a in r["people"]) for r in rows)
+    return {
+        "visible": len(rows),
+        "windows": len(set(windows)),
+        "window_starts": sum(r["window_start_ms"] == r["sample"] * 100 for r in rows),
+        "scans": len(scanned),
+        "unscanned": len(rows) - len(scanned),
+        "repeats": sum(r["repeat"] for r in rows),
+        "full_hits": sum((r["views"][0]["score"] or 0) >= floor for r in scanned),
+        "close_views": len(close),
+        "split_focus": sum(r["split_focus"] for r in rows),
+        "close_on_person": sum(v["covers"] for v in close),
+        "close_hits": sum((v["score"] or 0) >= floor for v in close),
+        "missed": sum(not r["people"] for r in scanned),
+        "detections": sum(bool(r["people"]) for r in rows),
+        "starts": reasons["start"],
+        "below_start": reasons["below_start"],
+        "weak": reasons["weak"],
+        "confirmed": confirmed,
+        "breaks": sum(len(r["broken_segments"]) for r in rows),
+        "eligible": sum(any(a["eligible"] for a in r["people"]) for r in rows),
+        "missed_pass": not confirmed,
+    }
+
+
+async def coverage(codec, packets, model, *, parked=False, pause=True, trace=False):
     profile = camera(preferred="cpu", layout="whole", activity={"focus": True})
-    scanner = Scanner(replace(profile, masks=MASKS), model)
+    scanner = (TraceScanner if trace else Scanner)(replace(profile, masks=MASKS), model)
     tracker = Tracker(PLANE.camera)
     base, _ = scene(0, object())
     hits, durations = [], []
+    samples, segments = [], set()
     for i, data in previews(codec, packets):
         # Hold only the bicycle side still. The returning walker stays beyond x=670.
         if parked and i >= 20:
@@ -190,18 +310,53 @@ async def coverage(codec, packets, model, *, parked=False):
         )
         update = tracker.update(scan)
         durations.append(1000 * (asyncio.get_running_loop().time() - start))
-        for association in update.associations:
-            if association.identity_key:
-                # Check the painted torso independently of detector class.
-                x = walker(2 * i)
-                left_x, top, right_x, bottom = association.detection.box
-                assert x is not None and left_x < (x + 193) / 7680 < right_x
-                assert top < 1200 / 2160 < bottom
-                hits.append(i)
-                break
+        left_x = walker(2 * i, pause=pause)
+        x = None if left_x is None else (left_x + 193) / PLANE.main[0]
+        eligible = [a for a in update.associations if a.identity_key]
+        if eligible:
+            assert all(on_walker(a.detection, x) for a in eligible)
+            hits.append(i)
+        if trace:
+            row, segments = trace_sample(
+                x, scanner.views(x), scanner.activity, scan, update, segments
+            )
+            samples.append(row)
     scanner.stop()
     tracker.stop()
-    return {"eligible": hits, "scan_ms": percentiles(durations)}
+    report = {"eligible": hits, "scan_ms": percentiles(durations)}
+    if trace:
+        assert [r["sample"] for r in samples] == list(range(40))
+        report["min_score"] = profile.min_score
+        report["passes"] = {
+            name: summarize(
+                [r for r in samples if r["pass"] == name], profile.min_score
+            )
+            for name in ("outbound", "return")
+        }
+        report["samples"] = samples
+    return report
+
+
+async def fluent_trace():
+    model = CpuDetector(Path(os.environ["HAVEN_CAMERA_TEST_MODEL"]))
+    for texture in (6, 8):
+        for pause in (True, False):
+            low, _ = generate(texture, pause=pause)
+            for parked in (False, True):
+                report = await coverage(
+                    "h264", low, model, parked=parked, pause=pause, trace=True
+                )
+                print(
+                    json.dumps(
+                        {
+                            "texture": texture,
+                            "pause": pause,
+                            "bicycle": "parked" if parked else "moving",
+                            **report,
+                        }
+                    ),
+                    flush=True,
+                )
 
 
 async def startup():
@@ -314,4 +469,8 @@ async def run():
 
 
 if __name__ == "__main__":
-    asyncio.run(run())
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--fluent-trace", action="store_true", help="trace H.264 walks only"
+    )
+    asyncio.run(fluent_trace() if parser.parse_args().fluent_trace else run())

@@ -59,13 +59,13 @@ and its calibration checks intact.
 | Existing service and clients | [Discovery deployed](services/camera/verification.md#live-dashboard-release). Agent, dashboard and phone builds include [visit playback](services/camera/verification.md#connected-visit-playback). | Connect the two passes through to both clients. |
 | Direct detection | [Both passes tracked](services/camera/verification.md#live-one-login-walk), 16 and 56 person-matched frames with a parked vehicle. No matching or visit writes in the walk. | Verify moving coverage with competing subjects. Several track starts can describe one person. |
 | Earlier integration | [CAM-21 and CAM-22](#earlier-paired-implementation) exercised generated video, recognition, review and rollback. All 19 live timing probes reached 750 ms without an estimate. | Paired timing remains unknown. This blocks projecting boxes across streams. It does not block tracking or testing replay. |
-| [CAM-23](#cam-23) · Fluent | Queued, 4 steps, 2–4 hours | Independent tracking, visits and a bounded tracking check. |
+| [CAM-23](#cam-23) · Fluent | [First loss traced](services/camera/verification.md#fluent-focus-trace), 1 of 4 steps verified, 2–4 hours originally estimated | Independent tracking, visits and a bounded tracking check. |
 | [CAM-24](#cam-24) · Buffered Clear | Queued, 5 steps, 3–6 hours | Measure replay coverage, useful detail and capacity against Fluent alone. |
 | [CAM-25](#cam-25) · One evolving report | Queued, 5 steps, 5–10 hours | Verify identity, safe updates and fallback in one isolated worker. |
 | [CAM-26](#cam-26) · Clients and release | Queued, 5 steps, 4–8 hours | Rehearse both clients, optional evidence and rollback for one camera. |
 | [CAM-15 to CAM-20](#from-rehearsal-to-daily-use) · Real service | Only limited trials and dashboard release completed | Approved comparison, calibration, one-camera history, selected options, stability and expansion. |
 
-**Estimate.** Allow **19 coding sessions, roughly 14–28 focused hours**
+**Initial estimate.** Allow **19 coding sessions, roughly 14–28 focused hours**
 through the isolated one-camera rehearsal. The first nine steps give
 a feasibility result in about 5–10 hours. The biggest uncertainty is
 updating a visit safely when subjects, corrections or permissions
@@ -94,9 +94,11 @@ through all four phases.
    scores, association and segment breaks. Count missed passes even
    when no track starts. Distinguish unscanned, missed, weak, confirmed
    and eligible. Include an uninterrupted moving pass with no pause.
-2. **23b — Fix the demonstrated cause.** If alternating focus loses
-   consecutive observations, compare giving a recent candidate a second
-   look within the existing two calls per scan. Preserve full and periodic
+2. **23b — Fix the demonstrated cause.** The [Fluent trace](services/camera/verification.md#fluent-focus-trace)
+   found four isolated matches while moving. Alternating focus broke
+   continuity. Compare giving a recent candidate a second look within
+   the existing two calls per scan. Require consecutive reliable
+   observations on one moving segment. Preserve full and periodic
    scans. Test separate held-out speeds, directions, distance, lighting,
    two people, a stationary car, an animal and a moving vehicle. Check
    false starts, ID switches, first confirmation and longest reliable run.

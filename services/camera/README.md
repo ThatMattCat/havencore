@@ -592,6 +592,28 @@ Preparation times exclude scanning. Cancelled timing samples run again
 under the supervisor watchdog to measure completion cost. Empty preview
 features isolate row recovery. See [measurements and limits](../../docs/services/camera/verification.md#front-stream-comparison).
 
+For the [Fluent focus trace](../../docs/services/camera/verification.md#fluent-focus-trace)
+alone, use the same environment. This mode skips HEVC, startup and
+timing probes. It writes one JSON line per run. The optional `jq`
+command prints just the pass counts.
+
+```sh
+OPENBLAS_NUM_THREADS=1 PYTHONPATH=. timeout --kill-after=3s 180s \
+  python -B tests/stream_choice.py --fluent-trace > fluent.jsonl
+jq -c '{texture,pause,bicycle,passes}' fluent.jsonl
+```
+
+Each texture has a return with a pause and one that ends while moving.
+Each pair uses the same H.264 packets and freezes only the bicycle side
+for the parked control. `samples` uses zero-based indices at 100 ms
+intervals. `views` lists the full scan first, then any close view.
+Each gives the horizontal pixel span, whether it covers the drawn
+torso center and the best person score there before filtering. A null
+score means no such box. An empty list means no scan. `people` records
+the surviving boxes on that walker and how the tracker associated them.
+Track and segment starts refer to sample indices. Eligibility only
+checks for a grouping key. No face service runs.
+
 ### Video-only walk diagnostic
 
 The [walk mode](haven_camera/walk.py) of the local motion trial measures
