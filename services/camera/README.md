@@ -650,7 +650,7 @@ any writer or an audio reader.
 **Offline rehearsal.** From `services/camera` use the [kit environment](EXTENDING.md#first-run)
 with video and detection extras and the [pinned SSD](#reproduce-the-benchmark).
 Set `HAVEN_CAMERA_TEST_MODEL` to its absolute local path. This command
-uses generated video only, two loopback peers and temporary synthetic
+uses generated video only, one or two loopback peers and temporary synthetic
 files on Linux tmpfs. It needs no camera configuration or credentials.
 
 ```sh
@@ -659,7 +659,8 @@ OPENBLAS_NUM_THREADS=1 HAVEN_CAMERA_TEST_LOOPBACK=1 HAVEN_CAMERA_TEST_WALK=1 \
 ```
 
 The [front walk tests](tests/test_front_walk.py) check startup, private
-inputs and stopping. The [video tests](tests/test_walk.py) exercise
+inputs, [two passes on Fluent](../../docs/services/camera/verification.md#fluent-tracking-check)
+and stopping. The [video tests](tests/test_walk.py) exercise
 the command with CPU detection,
 then the supervised crop path at 7680 × 2160 with a painted detector.
 See [results and limits](../../docs/services/camera/verification.md#video-only-walk-rehearsal).
@@ -681,10 +682,12 @@ Stop here unless the owner approves a specific [timed walk](../../docs/services/
   sets. Up to 12 pending bursts retain their own window references in RAM.
   The supervisor returns only the requested masked strips. A nearby
   keyframe can shorten the decode. Crop work goes first when the decoder
-  is free. Long passes can displace timing work. Check `timeouts` even
-  when the summary says `motion`. The walk also applies the 750 ms face
-  batch deadline to each timing attempt. A timeout gives no evidence
-  of relative delay or absence of movement.
+  is free. Long passes can displace timing work. The walk applies the
+  750 ms batch deadline to each timing attempt. If fewer than two
+  estimates survive, a missed deadline gives reason `timeout`.
+  Compare `timeouts` with `inconclusive` (completed samples without a
+  unique estimate) and `incomplete` (missing pictures). A timeout gives
+  no evidence of relative delay or absence of movement.
 - Positive `walk.timing.main_minus_sub_ms` means main arrived later.
   The median and `uncertainty_ms` reflect observed spread, two preview
   pixels of localization error and rounding. These are estimates under
@@ -717,13 +720,33 @@ The walker runs just `services/camera/walk` after operator preparation.
 The [launcher](walk) runs a disposable read-only Linux CPU container
 with no swap, core dumps or Docker logs. The [operator](haven_camera/front_walk.py)
 pins the approved LAN IPv4 address in the process. A single interactive
-login supplies credentials over a container-local Unix socket. Both
-video URLs use that address and the standard standalone Reolink channel
-one on port 554. The two private tmpfs files are removed before reading.
-The command has no head crop option.
+login supplies credentials over a container-local Unix socket. Only the
+selected URLs are created for standalone Reolink channel one on port 554.
+The private tmpfs files are removed before reading. No head crop option.
 
-The same readers check Fluent at 1536 × 432 and Clear at 7680 × 2160,
-then measure timing. On this path only, the main reader skips dependent
+The operator must choose a mode at preparation. Both use the same
+checked connections throughout the run and refuse reversed roles.
+
+- `fluent` checks 1536 × 432 and tracks on that one feed. It sets
+  pre-roll to zero in memory and resolves just `sub`, even with the
+  paired example profile. It never starts a Clear reader, packet ring,
+  rewind, timing probe or face selector. A completed run means the
+  reader stayed healthy and the detector scanned. Check the counts to
+  determine which observed passes had matches.
+- `paired` also checks Clear at 7680 × 2160 and requires a relative
+  timing estimate for success. An insufficient estimate leaves the
+  tracking counts available.
+
+Compare `walk.motion_windows` and `walk.person_windows` with the actual
+passes. A person window has at least one matched frame, even if it spans
+several activity segments. A single person can start several tracks.
+Use the `activity` rows for matched frames and longest runs. The reader's
+`sub.overwritten` includes `startup_overwrites` while waiting for readiness.
+`walk.preview_overwrites` counts replacements during observation.
+`walk.scan_gaps` counts failed analysis separately. Neither counts
+frames deliberately skipped by the sampling rate.
+
+Only in the paired front check, the main reader skips dependent
 packets before the first keyframe. It counts them as `before_keyframe`
 and counts changes to provisional codec parameters as
 `startup_parameters`. They cannot extend the opening deadline or
@@ -737,8 +760,8 @@ completed detector scan. The opening deadline is eight seconds.
 Observation lasts up to 140 seconds with a 155-second session timeout
 and a 165-second hard stop from login. Ctrl+C or loss of the login
 connection cancels the session. Opening the login prompt alone cannot
-start a reader. See [offline checks](../../docs/services/camera/verification.md#one-login-front-walk)
-and the [previous physical result](../../docs/services/camera/verification.md#front-camera-walk).
+start a reader. See [paired startup](../../docs/services/camera/verification.md#one-login-front-walk)
+and the [previous physical result](../../docs/services/camera/verification.md#live-one-login-walk).
 
 ### Offline alignment and crop check
 
@@ -881,10 +904,10 @@ The build needs the public artifacts or their build cache. The test runs
 offline without the USB overlay.
 
 ```sh
-docker build --target coral -t havencore-camera:0.35.5-coral services/camera
+docker build --target coral -t havencore-camera:0.35.6-coral services/camera
 HAVEN_CAMERA_TEST_MODEL=/absolute/path/to/ssd_mobilenet_v1_12.onnx \
 HAVEN_CAMERA_TEST_CORAL=/absolute/path/to/tflite-pair \
-  services/camera/test-shadow.sh havencore-camera:0.35.5-coral
+  services/camera/test-shadow.sh havencore-camera:0.35.6-coral
 ```
 
 The [image test](tests/coral_smoke.py) checks the model pair, the TFLite
@@ -1972,7 +1995,7 @@ and the PostgreSQL and Mosquitto images from Compose cached locally, run
 
 ```sh
 HOST_IP_ADDRESS=127.0.0.1 docker compose --env-file /dev/null --profile kokoro --profile camera-shadow config --quiet
-docker build -t havencore-camera:0.35.5 services/camera
+docker build -t havencore-camera:0.35.6 services/camera
 HAVEN_CAMERA_TEST_MODEL=/absolute/path/to/ssd_mobilenet_v1_12.onnx services/camera/test-shadow.sh
 ```
 
@@ -2137,7 +2160,7 @@ sound and rollback checks, with their optional variables unset.
 ```sh
 HAVEN_CAMERA_TEST_MODEL=/absolute/path/to/ssd_mobilenet_v1_12.onnx \
 HAVEN_CAMERA_TEST_AGENT_IMAGE=agent:latest HAVEN_CAMERA_TEST_RTSP=1 \
-services/camera/test-shadow.sh havencore-camera:0.35.5
+services/camera/test-shadow.sh havencore-camera:0.35.6
 ```
 
 The script creates a disposable internal network and generated H.264
@@ -2723,6 +2746,7 @@ and [upgrade steps](EXTENDING.md#upgrade-or-revert).
 
 | Package | Adapter interface | Scenario and report | Settings | Models and live contracts |
 |---|---|---|---|---|
+| 0.35.6 | One-login Fluent or paired walk | Matched windows, preview overwrites, scan gaps and timing timeouts | Explicit launcher mode | Same CPU model and worker contracts |
 | 0.35.5 | Second look for competing motion | Original and revised Fluent comparisons | Existing whole-scene focus option | Same CPU model, thresholds and contracts |
 | 0.35.4 | One-login front walk | First keyframe startup and format diagnostics | Timing and tracking only | Existing reader defaults unchanged |
 | 0.35.3 | Optional video-only walk diagnostic | Timing, coverage, crop latency and resource counts | Existing physical timing required for crop checks | Same worker contracts and models |

@@ -18,12 +18,15 @@ from . import motion_trial as trial
 from .ingest import Limits, Supervisor
 from .legacy import millis
 from .video import LOCAL_NETWORKS
+from .walk import TrackingWalk
 
 # Abstract Unix socket in the disposable container's network namespace.
 CONTROL = b"\0haven-front-walk"
 CONFIG = Path("/config")
 MODEL = Path("/model.onnx")
 SECONDS = 140
+FLUENT_SIZE = (1536, 432)
+ROLES = {"fluent": ("sub",), "paired": ("sub", "main")}
 
 
 def private_address(value):
@@ -33,17 +36,20 @@ def private_address(value):
     return host
 
 
-def bind(directory, host, username, password, *, memory=Path("/dev/shm")):
+def bind(directory, host, username, password, *, mode, memory=Path("/dev/shm")):
     if not username or not password:
         raise ValueError
     auth = f"{quote(username, safe='')}:{quote(password, safe='')}"
     with tempfile.TemporaryDirectory(dir=memory) as tmp:
         root = Path(tmp)
-        for role in ("sub", "main"):
+        for role in ROLES[mode]:
             url = f"rtsp://{auth}@{host}:554/Preview_01_{role}"
             (root / role).write_text(url, encoding="ascii")
-        config, streams = trial.inputs(directory, root)
-        if config.camera.reverse_streams:
+        config, streams = trial.inputs(directory, root, fluent_only=mode == "fluent")
+        if config.camera.reverse_streams or any(
+            getattr(config.binding.rtsp, role).endpoint_ref != role
+            for role in ROLES[mode]
+        ):
             raise ValueError
         return config, streams
 
@@ -68,12 +74,21 @@ def report(data):
 
 
 async def measure(config, streams, backend, plane, unchanged, cue, *, seconds=SECONDS):
-    """Check the pair on the same connections used for measurement."""
-    limits = Limits(wait_for_keyframe=True, reconnect=False)
+    """Validate the requested feeds on the same connections used for the walk."""
+    mode = "paired" if plane is not None else "fluent"
+    if tuple(s.role for s in streams) != ROLES[mode]:
+        raise ValueError("unexpected walk streams")
+    limits = Limits(wait_for_keyframe=plane is not None, reconnect=False)
     start = millis()
     async with Supervisor(streams, limits) as source:
-        walk = trial.Walk(plane, source, False, unchanged=unchanged)
-        readers = {"sub": walk.sub, "main": walk.main}
+        if plane is None:
+            walk = TrackingWalk(
+                source.buffers[config.camera.id, "sub"],
+                FLUENT_SIZE,
+                unchanged=unchanged,
+            )
+        else:
+            walk = trial.Walk(plane, source, False, unchanged=unchanged)
         try:
             while walk.check():
                 if millis() - start >= limits.open_ms:
@@ -81,14 +96,18 @@ async def measure(config, streams, backend, plane, unchanged, cue, *, seconds=SE
                     break
                 if (
                     source.healthy()
-                    and len(walk.main.ring) >= 2
+                    and (plane is None or len(walk.main.ring) >= 2)
                     and walk.sub.counts["received"] >= 2
                 ):
                     report(
                         {
+                            "mode": mode,
                             "ready_ms": millis() - start,
-                            "sub_size": walk.sub.dimensions,
-                            "main_size": walk.main.dimensions,
+                            "startup_overwrites": walk.sub.counts["overwritten"],
+                            **{
+                                role + "_size": b.dimensions
+                                for role, b in walk.readers.items()
+                            },
                         }
                     )
                     return await trial.observe(
@@ -115,13 +134,13 @@ async def measure(config, streams, backend, plane, unchanged, cue, *, seconds=SE
                             "changed": b.format_changes,
                             "counts": dict(b.counts),
                         }
-                        for role, b in readers.items()
+                        for role, b in walk.readers.items()
                     },
                 }
             )
 
 
-async def operate(client, config, streams, backend, initial):
+async def operate(client, config, streams, backend, initial, *, mode):
     loop = asyncio.get_running_loop()
     cancel = asyncio.current_task().cancel
 
@@ -140,9 +159,11 @@ async def operate(client, config, streams, backend, initial):
         print(line, flush=True)
 
     try:
-        plane = trial.Calibration(
-            camera=config.camera.id, sub=(1536, 432), main=(7680, 2160)
-        )
+        plane = None
+        if mode == "paired":
+            plane = trial.Calibration(
+                camera=config.camera.id, sub=FLUENT_SIZE, main=(7680, 2160)
+            )
         return await asyncio.wait_for(
             measure(
                 config,
@@ -158,7 +179,7 @@ async def operate(client, config, streams, backend, initial):
         loop.remove_reader(client)
 
 
-def prepare():
+def prepare(mode):
     host = private_address(getpass.getpass("Approved front camera IPv4 (hidden): "))
     backend = trial.CpuDetector(MODEL)
     initial = trial.revision(CONFIG)
@@ -166,32 +187,39 @@ def prepare():
         listener.bind(CONTROL)
         listener.listen(1)
         listener.settimeout(480)
-        print("Ready for login. Readers off.", flush=True)
+        print(f"Ready for {mode} login. Readers off.", flush=True)
         client, _ = listener.accept()
     with client:
         client.settimeout(180)
         finished = False
         try:
             login_data = json.loads(client.recv(8192))
-            config, streams = bind(CONFIG, host, *login_data)
+            config, streams = bind(CONFIG, host, *login_data, mode=mode)
             del login_data
             if initial != trial.revision(CONFIG):
                 raise ValueError
             client.settimeout(1)
-            client.sendall(b"Checking both feeds. Wait for WALK. Ctrl+C stops.")
+            feeds = "Fluent only" if mode == "fluent" else "Fluent and Clear"
+            client.sendall(f"Checking {feeds}. Wait for WALK. Ctrl+C stops.".encode())
             # Independent last resort if native work blocks the event loop.
             signal.alarm(165)
-            ok = asyncio.run(operate(client, config, streams, backend, initial))
+            ok = asyncio.run(
+                operate(client, config, streams, backend, initial, mode=mode)
+            )
             report({"resources": trial.resources()})
             finished = ok
             return ok
         finally:
             try:
-                client.sendall(
-                    b"STOP. Timing measured. You can close this tab."
-                    if finished
-                    else b"STOP. Test incomplete. No further walking needed."
-                )
+                if finished:
+                    result = (
+                        "Tracking check complete"
+                        if mode == "fluent"
+                        else "Timing measured"
+                    )
+                    client.sendall(f"STOP. {result}. You can close this tab.".encode())
+                else:
+                    client.sendall(b"STOP. Test incomplete. No further walking needed.")
             except OSError:
                 pass
 
@@ -212,8 +240,8 @@ def main():
             raise ValueError
         if sys.argv[1:] == ["login"]:
             login()
-        elif sys.argv[1:] == ["prepare"]:
-            if not prepare():
+        elif len(sys.argv) == 3 and sys.argv[1] == "prepare" and sys.argv[2] in ROLES:
+            if not prepare(sys.argv[2]):
                 raise SystemExit("Walk incomplete. See aggregate diagnostics.")
         else:
             raise ValueError

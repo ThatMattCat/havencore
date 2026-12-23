@@ -22,6 +22,8 @@ from .tracking import Tracker
 from .video import bind_stream
 from .walk import Walk
 
+FIRST_SCAN_MS = 8000
+
 
 class WindowReport:
     """One anonymous row per segment. Never retain a frame, track or box."""
@@ -30,6 +32,8 @@ class WindowReport:
         self.emit = emit
         self.key = None
         self.number = 0
+        self.person_windows = 0
+        self.last_matched = None
         self.row = {}
 
     def finish(self, reason):
@@ -69,6 +73,9 @@ class WindowReport:
         if people:
             row.setdefault("first_candidate_ms", elapsed)
         if any(a.reason == "match" for a in people):
+            if self.last_matched != self.number:
+                self.person_windows += 1
+                self.last_matched = self.number
             row.setdefault("first_match_ms", elapsed)
             row["last_match_ms"] = elapsed
             row["person_frames"] += 1
@@ -78,11 +85,17 @@ class WindowReport:
             self.run = 0
 
 
-def inputs(directory: Path, endpoints: Path):
+def inputs(directory: Path, endpoints: Path, *, fluent_only=False):
     settings = load(Settings, directory / "settings.yaml")
     inventory = load(Inventory, directory / "inventory.yaml")
     if settings.mode != "shadow" or len(settings.cameras) != 1:
         raise ValueError("expected one shadow camera")
+    if fluent_only:
+        # The front operator can reuse the reviewed masks and detector settings
+        # from a paired profile. Override pre-roll only on this in-memory copy.
+        if settings.cameras[0].reverse_streams:
+            raise ValueError("expected physical preview")
+        settings.cameras[0].capture.pre_roll_s = 0
     (config,) = resolve(settings, inventory).values()
     camera = config.camera
     if (
@@ -92,9 +105,10 @@ def inputs(directory: Path, endpoints: Path):
         or camera.ha_inputs
         or camera.detector.preferred != "cpu"
         or not camera.detector.activity
-        or not config.capture.pre_roll_s
+        or (not fluent_only and not config.capture.pre_roll_s)
     ):
-        raise ValueError("expected standalone CPU activity detection and paired video")
+        raise ValueError("expected standalone CPU activity detection and video")
+    roles = ("sub",) if fluent_only else ("sub", "main")
     streams = [
         bind_stream(
             config.binding,
@@ -105,8 +119,10 @@ def inputs(directory: Path, endpoints: Path):
             endpoints=endpoints,
             masks=config.masks,
         )
-        for role in ("sub", "main")
+        for role in roles
     ]
+    if fluent_only:
+        return config, streams
     sub, main = [urlsplit(s.source.get_secret_value()) for s in streams]
     if sub.hostname != main.hostname or (sub.port or 554, sub.path, sub.query) == (
         main.port or 554,
@@ -132,14 +148,18 @@ async def observe(
     config, source, backend, seconds, report, *, walk=None, on_ready=None
 ):
     camera = config.camera.id
+    sub = source.buffers[camera, "sub"]
+    main = walk.readers.get("main") if walk else source.buffers[camera, "main"]
+    ring = main.ring if main else None
+    if not walk and ring is None:
+        raise ValueError("rewind requires buffered video")
     scanner, tracker = Scanner(config, backend), Tracker(camera)
-    sub, main = (source.buffers[camera, role] for role in ("sub", "main"))
-    ring = main.ring
+    startup_overwrites = sub.counts["overwritten"]
     counts = Counter()
     windows = WindowReport(report)
     previous = Counter()
     origin = millis()
-    paired = on_ready is not None
+    front = on_ready is not None
     end = origin + seconds * 1000
     tick = origin + 5000
     pre_ms = config.capture.pre_roll_s * 1000
@@ -149,31 +169,33 @@ async def observe(
 
     def status(now):
         nonlocal previous
-        span = ring.span_ms
-        report(
-            {
-                "elapsed_ms": now - origin,
-                "healthy": source.healthy(),
-                "preview": preview,
-                "rewind": proof,
-                "buffer_ms": span,
-                "packets": len(ring),
-                "bytes": ring.size,
-                "ring": dict(ring.counts),
-                "sub": dict(sub.counts),
-                "main": dict(main.counts),
-                "segment": scanner.activity.segment,
-                "recent": dict(counts - previous),
-            }
-        )
+        counts["preview_overwrites"] = sub.counts["overwritten"] - startup_overwrites
+        row = {
+            "elapsed_ms": now - origin,
+            "healthy": source.healthy(),
+            "preview": preview,
+            "sub": dict(sub.counts),
+            "segment": scanner.activity.segment,
+            "recent": dict(counts - previous),
+        }
+        if ring is not None:
+            row.update(
+                rewind=proof,
+                buffer_ms=ring.span_ms,
+                packets=len(ring),
+                bytes=ring.size,
+                ring=dict(ring.counts),
+                main=dict(main.counts),
+            )
+        report(row)
         previous = counts.copy()
 
     try:
         while (now := millis()) < end:
             if walk and not walk.check():
                 break
-            if paired and (not source.healthy() or (on_ready and now - origin > 8000)):
-                walk.failure = "unavailable" if not source.healthy() else "no_scan"
+            if on_ready and now - origin >= FIRST_SCAN_MS:
+                walk.failure = "no_scan"
                 break
             if task and task.done():
                 epoch, result = task.result()
@@ -184,6 +206,9 @@ async def observe(
                 task = None
             if source.healthy():
                 last_healthy = now
+            elif front:
+                walk.failure = "unavailable"
+                break
             elif now - last_healthy > 25000:
                 counts["unavailable"] += 1
                 break
@@ -226,6 +251,9 @@ async def observe(
                 except asyncio.TimeoutError:
                     break
                 walk.observe(update, frame, scanner.activity.started_ms is not None)
+                if on_ready and millis() - origin >= FIRST_SCAN_MS:
+                    walk.failure = walk.failure or "no_scan"
+                    break
                 if on_ready and counts["scans"] and source.healthy() and walk.check():
                     on_ready()
                     on_ready = None
@@ -235,6 +263,8 @@ async def observe(
             del frame
         if walk:
             walk.check()
+            if on_ready:
+                walk.failure = walk.failure or "no_scan"
             if not source.healthy() or not counts["scans"]:
                 walk.failure = walk.failure or "unavailable"
         windows.finish("stop")
@@ -250,15 +280,11 @@ async def observe(
             await walk.stop()
     if walk:
         result = walk.summary(counts)
-        report({"walk": result})
-        return result["timing"]["status"] == "measured" and (
-            not walk.selector
-            or (
-                bool(result["crops"]["delivered"])
-                and not result["crops"]["tracks_without_crop"]
-                and result["crops"]["timing_agrees"]
-            )
+        result.update(
+            motion_windows=windows.number, person_windows=windows.person_windows
         )
+        report({"walk": result})
+        return walk.successful(result)
     return bool(
         proof
         and proof["epoch"] == main.epoch

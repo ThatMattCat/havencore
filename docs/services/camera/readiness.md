@@ -26,7 +26,8 @@ a main stream format change before a preview arrived. The
 late codec parameters offline. The [physical run](verification.md#live-one-login-walk)
 started both readers and tracked both passes. All 19 timing attempts
 timed out. The [offline comparison](verification.md#front-stream-comparison)
-separates tracking coverage from paired timing. The current paired
+separates tracking coverage from paired timing. The [Fluent tracking check](verification.md#fluent-tracking-check)
+also ran on one generated feed with no timing requirement. The current paired
 selector still needs verified timing before any head crops or matching.
 
 The worker can also retain [measured object paths](verification.md#measured-object-paths)

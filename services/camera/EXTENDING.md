@@ -132,6 +132,12 @@ missing observation require different fixes. See [scenario v1](README.md#scenari
 
 ## Upgrade or revert
 
+Camera 0.35.6 requires an explicit `fluent` or `paired` choice for the
+[one-login walk](README.md#one-login-front-walk). Use the matching
+launcher and CPU image together. No model, settings or storage migration.
+After stopping the session, reverting both to 0.35.5 restores the
+paired-only command. That version cannot run a Fluent-only check.
+
 Camera 0.35.5 changes [motion focus](README.md#local-motion-trial) when
 two peaks compete. The [Fluent comparison](README.md#compare-front-camera-sources-offline)
 runs the previous and current policies on the same previews. No model,

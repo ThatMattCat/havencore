@@ -4,7 +4,8 @@
 The new worker has tracked two front-camera passes in a temporary trial.
 Everyday processing still uses the existing HA face capture and routines.
 Frigate still records. The trial reader is gone. The CPU 0.35.4 image is
-local and off. The 0.35.5 focus change has synthetic source checks only.
+local and off. The 0.35.5 focus change and 0.35.6 Fluent walk have
+only been tested on generated inputs.
 No new processor owns a household camera.
 
 Use [Next steps](next-steps.md#next-steps) as the single checklist for
@@ -60,15 +61,15 @@ and its calibration checks intact.
 | Existing service and clients | [Discovery deployed](services/camera/verification.md#live-dashboard-release). Agent, dashboard and phone builds include [visit playback](services/camera/verification.md#connected-visit-playback). | Connect the two passes through to both clients. |
 | Direct detection | [Both passes tracked](services/camera/verification.md#live-one-login-walk), 16 and 56 person-matched frames with a parked vehicle. No matching or visit writes in the walk. | Verify moving coverage with competing subjects. Several track starts can describe one person. |
 | Earlier integration | [CAM-21 and CAM-22](#earlier-paired-implementation) exercised generated video, recognition, review and rollback. All 19 live timing probes reached 750 ms without an estimate. | Paired timing remains unknown. This blocks projecting boxes across streams. It does not block tracking or testing replay. |
-| [CAM-23](#cam-23) · Fluent | [Preview-only visits](services/camera/verification.md#fluent-visits) verified on generated video, 3 of 4 steps complete, ½–1 hour remaining | Verify a bounded tracking check independent of Clear. |
+| [CAM-23](#cam-23) · Fluent | All four offline steps complete. [Preview-only visits](services/camera/verification.md#fluent-visits) and [tracking check](services/camera/verification.md#fluent-tracking-check) passed. | Two generated passes on one connection. The return still had gaps between reliable matches. |
 | [CAM-24](#cam-24) · Buffered Clear | Queued, 5 steps, 3–6 hours | Measure replay coverage, useful detail and capacity against Fluent alone. |
 | [CAM-25](#cam-25) · One evolving report | Queued, 5 steps, 5–10 hours | Verify identity, safe updates and fallback in one isolated worker. |
 | [CAM-26](#cam-26) · Clients and release | Queued, 5 steps, 4–8 hours | Rehearse both clients, optional evidence and rollback for one camera. |
 | [CAM-15 to CAM-20](#from-rehearsal-to-daily-use) · Real service | Only limited trials and dashboard release completed | Approved comparison, calibration, one-camera history, selected options, stability and expansion. |
 
-**Estimate after CAM-23c.** Allow **16 more coding sessions, roughly
-13–25 focused hours** through the isolated one-camera rehearsal.
-The next six steps give a feasibility result in about 4–7 hours.
+**Estimate after CAM-23.** Allow **15 more coding sessions, roughly
+12–24 focused hours** through the isolated one-camera rehearsal.
+The next five steps give a feasibility result in about 3–6 hours.
 The CPU stayed within the call budget but sometimes fell behind at
 10 fps on generated Fluent alone. The biggest uncertainty is
 updating a visit safely when subjects, corrections or permissions
@@ -118,11 +119,11 @@ through all four phases.
    passed. Count preview overwrites separately from failed scans in
    the tracking check and replay capacity trial.
 4. **23d — Prepare a simple check.** The [launcher](../services/camera/haven_camera/front_walk.py)
-   currently requires both feeds. Reuse its hidden login, startup
-   validation, one cue and time limit. A tracking run should finish
-   independently of rewind, synchronization and face work. Report
-   counts and gaps without secrets, pixels or track IDs. Preserve
-   explicit paired mode. Rehearse stop, disconnect and cleanup offline.
+   now requires an explicit choice of Fluent or paired mode. The
+   [offline tracking check](services/camera/verification.md#fluent-tracking-check)
+   counted 14 and 7 person-matched frames in separate windows with one
+   preview reader. It checked masks, one cue, loss counters and cleanup.
+   Paired timing timeouts are reported separately. No live trial.
 
 ## CAM-24
 

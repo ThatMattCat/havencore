@@ -61,11 +61,71 @@ class CropProbe(FaceSelector):
                 )
 
 
-class Walk:
-    def __init__(self, plane, source, crops, *, unchanged=None):
-        self.plane = plane
+class TrackingWalk:
+    """Measure anonymous preview tracks without opening another stream."""
+
+    mode = "fluent"
+
+    def __init__(self, sub, size, *, unchanged=None):
         self.unchanged = unchanged
-        self.sub, self.main = (source.buffers[plane.camera, r] for r in ("sub", "main"))
+        self.sub = sub
+        self.readers = {"sub": sub}
+        self.sizes = {"sub": size}
+        self.eligible = set()
+        self.tracks = 0
+        self.failure = None
+        self.stopped = False
+
+    def check(self):
+        if self.unchanged and not self.unchanged():
+            self.failure = "config_changed"
+        for role, buffer in self.readers.items():
+            if buffer.epoch != 1:
+                self.failure = "reset"
+            elif buffer.dimensions and buffer.dimensions != self.sizes[role]:
+                self.failure = "geometry"
+        return not self.stopped and self.failure is None
+
+    def observe(self, update, frame, active):
+        if not self.check():
+            return False
+        for track in update.ended:
+            self.eligible.discard(track.track_id)
+        for a in update.associations:
+            if a.identity_key and a.identity_key[0] not in self.eligible:
+                self.eligible.add(a.identity_key[0])
+                self.tracks += 1
+        return True
+
+    async def stop(self):
+        self.stopped = True
+        self.eligible.clear()
+
+    def summary(self, counts: Counter):
+        return {
+            "mode": self.mode,
+            "eligible_tracks": self.tracks,
+            "person_frames": counts["person_frames"],
+            "competing_matches": counts["vehicle_match"],
+            "preview_overwrites": counts["preview_overwrites"],
+            "scan_gaps": counts["gap"],
+        }
+
+    def successful(self, result):
+        return self.failure is None
+
+
+class Walk(TrackingWalk):
+    """Paired timing with optional supervised crop measurements."""
+
+    mode = "paired"
+
+    def __init__(self, plane, source, crops, *, unchanged=None):
+        super().__init__(
+            source.buffers[plane.camera, "sub"], plane.sub, unchanged=unchanged
+        )
+        self.main = self.readers["main"] = source.buffers[plane.camera, "main"]
+        self.sizes["main"] = plane.main
         if crops and (
             self.sub.stream.timing is None or self.main.stream.timing is None
         ):
@@ -73,40 +133,21 @@ class Walk:
         self.timing = TimingProbe(plane, source)
         self.sink = Discard()
         self.selector = CropProbe(plane, source, self.sink) if crops else None
-        self.eligible = set()
-        self.tracks = 0
         self.batches = []
         self.task = None
-        self.failure = None
-        self.stopped = False
 
     def check(self):
-        if self.unchanged and not self.unchanged():
-            self.failure = "config_changed"
-        if self.sub.epoch != 1 or self.main.epoch != 1:
-            self.failure = "reset"
-        for buffer, dimensions in (
-            (self.sub, self.plane.sub),
-            (self.main, self.plane.main),
-        ):
-            if buffer.dimensions and buffer.dimensions != dimensions:
-                self.failure = "geometry"
         if self.task and self.task.done():
             self.task.result()
             self.task = None
-        return not self.stopped and self.failure is None
+        return super().check()
 
     def observe(self, update, frame, active):
-        if not self.check():
+        if not super().observe(update, frame, active):
             return
         self.timing.observe(frame, active)
         for track in update.ended:
-            self.eligible.discard(track.track_id)
             self.sink.covered.discard(track.track_id)
-        for a in update.associations:
-            if a.identity_key and a.identity_key[0] not in self.eligible:
-                self.eligible.add(a.identity_key[0])
-                self.tracks += 1
         if self.selector:
             self.selector.observe(update, frame)
         if not self.task and (
@@ -140,7 +181,7 @@ class Walk:
                 break
 
     async def stop(self):
-        self.stopped = True
+        await super().stop()
         if self.task:
             self.task.cancel()
             await asyncio.gather(self.task, return_exceptions=True)
@@ -154,17 +195,13 @@ class Walk:
         self.timing.preview.clear()
         self.sink.origins.clear()
         self.sink.covered.clear()
-        self.eligible.clear()
 
     def summary(self, counts: Counter):
         ring = self.main.ring
         timing = self.timing.summary(self.failure)
-        result = {
+        result = super().summary(counts) | {
             "timing": timing,
-            "eligible_tracks": self.tracks,
             "packet_gaps": ring.counts["gap"],
-            "scan_gaps": counts["gap"],
-            "competing_matches": counts["vehicle_match"],
             "crops": None,
         }
         if self.selector:
@@ -190,3 +227,13 @@ class Walk:
                 "batch_ms": percentiles(self.batches),
             }
         return result
+
+    def successful(self, result):
+        return result["timing"]["status"] == "measured" and (
+            not self.selector
+            or (
+                bool(result["crops"]["delivered"])
+                and not result["crops"]["tracks_without_crop"]
+                and result["crops"]["timing_agrees"]
+            )
+        )

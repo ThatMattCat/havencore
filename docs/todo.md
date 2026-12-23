@@ -36,7 +36,7 @@ and Clear replay](camera-integration.md#cam-24), [recognition and visit
 replacement](camera-integration.md#cam-25) and [clients, clip contention
 and release rehearsal](camera-integration.md#cam-26).
 
-- **If paired timing is still needed**, build on the timeout reporting
+- **If paired timing is still needed**, build on the [timeout reporting](services/camera/verification.md#fluent-tracking-check)
   in CAM-23d. Give diagnostic recovery its own measured, bounded work
   budget and stop promptly. Retain the selector limits.
   [Synthetic replay](services/camera/verification.md#timing-probe-cost)

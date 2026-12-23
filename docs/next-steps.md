@@ -111,13 +111,22 @@ No USB, live walk or face service.
   and [milestones](camera-integration.md#milestones). Synthetic CPU
   and disposable PostgreSQL only. No runtime change or deployment.
 
-- [ ] CAM-23d · Make the tracking check independent of Clear
+- [x] CAM-23d · Make the tracking check independent of Clear
   Add a one-login Fluent-only option to the bounded front diagnostic.
   Verify one connection, cue, pass counts, masks, safe stop and
   cleanup on synthetic inputs. Keep paired mode explicit and report
   timing timeouts separately from inconclusive motion.
   Distinguish [preview overwrites](services/camera/verification.md#fluent-visits)
   from failed scans.
+  Verified the [Fluent check](services/camera/verification.md#fluent-tracking-check)
+  with one generated feed and one cue. Person matches covered 14
+  frames outbound and 7 on return. Passed 60 camera and three queue
+  tests, Ruff, packaging and Compose checks. Updated the
+  [launcher guide](../services/camera/README.md#one-login-front-walk),
+  [operator steps](services/camera/operator.md#one-login-for-the-front-camera),
+  design, readiness, upgrade notes, backlog, board and
+  [milestones](camera-integration.md#milestones). Synthetic only.
+  No image build, deployment or hardware test. Physical timing remains open.
 
 ### CAM-24 · Replay buffered Clear video
 
@@ -402,8 +411,9 @@ The [one-login rehearsal](services/camera/verification.md#one-login-front-walk)
 checked late codec parameters, paired startup, a single cue and cleanup
 on synthetic inputs. The [physical run](services/camera/verification.md#live-one-login-walk)
 then covered both passes with a stationary vehicle. All 19 relative
-timing attempts timed out. The [timed walk](services/camera/operator.md#one-login-for-the-front-camera)
-tests both streams. Tracking alone does not require it.
+timing attempts timed out. The [launcher](services/camera/operator.md#one-login-for-the-front-camera)
+now supports a separate [Fluent tracking check](services/camera/verification.md#fluent-tracking-check)
+on one feed. Only paired mode tests relative timing.
 Paired head crops require independent timing review on both feeds and separate
 approval. Review physical results before a new conversation and decision
 on a history-only recognition pilot. Keep learning and alerts separate.

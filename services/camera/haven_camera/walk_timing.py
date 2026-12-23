@@ -171,7 +171,12 @@ class TimingProbe:
             self.estimates.append(result)
 
     def summary(self, failure):
-        counts = dict(self.counts, bursts=len(self.estimates))
+        counts = dict(
+            self.counts,
+            bursts=len(self.estimates),
+            timeouts=self.counts["timeouts"],
+            inconclusive=self.counts["inconclusive"],
+        )
         if not failure and len(self.estimates) >= 2:
             offsets, errors, points = zip(*self.estimates)
             center = median(offsets)
@@ -187,4 +192,11 @@ class TimingProbe:
                     "main_minus_sub_ms": round(center, 1),
                     "uncertainty_ms": error,
                 }
-        return counts | {"status": "insufficient", "reason": failure or "motion"}
+        if not failure:
+            if counts["timeouts"]:
+                failure = "timeout"
+            elif self.counts["incomplete"] and not counts["inconclusive"]:
+                failure = "incomplete"
+            else:
+                failure = "motion"
+        return counts | {"status": "insufficient", "reason": failure}

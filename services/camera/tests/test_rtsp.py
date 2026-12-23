@@ -110,6 +110,9 @@ async def play(reader, writer, frames, *, fps=15, start=None, sdp=SDP, rate=9000
         clock = asyncio.get_running_loop().time
         origin = clock()
         for tick, units in enumerate(frames):
+            # A test can disconnect the publisher between frames.
+            if writer.is_closing():
+                return
             for index, nal in enumerate(units):
                 marker = 128 if index + 1 == len(units) else 0
                 rtp = struct.pack(

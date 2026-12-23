@@ -238,20 +238,22 @@ class LocalMotion(unittest.IsolatedAsyncioTestCase):
 
     def test_minute_boundaries_keep_activity_until_quiet(self):
         from haven_camera.motion_trial import WindowReport
-        from haven_camera.tracking import Update
+        from haven_camera.tracking import Association, Update
 
         reports = []
         summary = WindowReport(reports.append)
+        matched = Association(Detection("person", 0.9, (0.2, 0.2, 0.4, 0.5)), "match")
         window = MotionWindow(Activity())
         stamp = self.frame(0).timestamp()
         for second in range(126):
             now = replace(stamp, observed_ms=second * 1000)
             self.assertTrue(window.observe(now, "local"))
-            summary.observe(window, Update(now, "empty", (), (), ()))
+            summary.observe(window, Update(now, "observed", (matched,), (), ()))
             self.assertEqual(window.segment, 1 + second // 60)
             self.assertEqual(window.started_ms, 0)
         self.assertEqual(window.counts["motion_windows"], 1)
         self.assertEqual(window.counts["motion_segments"], 3)
+        self.assertEqual(summary.person_windows, 1)
         self.assertFalse(window.observe(replace(stamp, observed_ms=133000), "quiet"))
         summary.observe(window, Update(now, "quiet", (), (), ()))
         self.assertEqual(
@@ -261,6 +263,10 @@ class LocalMotion(unittest.IsolatedAsyncioTestCase):
             ],
             [(1, 60, "continued"), (1, 60, "continued"), (1, 6, "quiet")],
         )
+        later = replace(stamp, observed_ms=135000)
+        self.assertTrue(window.observe(later, "local"))
+        summary.observe(window, Update(later, "empty", (), (), ()))
+        self.assertEqual((summary.number, summary.person_windows), (2, 1))
 
     def test_legacy_settings_stable_and_bounds(self):
         self.assertNotIn("activity", Detector().model_dump())

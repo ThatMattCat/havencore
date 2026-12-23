@@ -245,6 +245,30 @@ class Lifetime(unittest.IsolatedAsyncioTestCase):
         self.walk.main.reset("jump", millis())
         self.assertEqual(await self.observe(), "reset")
 
+    async def test_timeout_does_not_count_as_inconclusive_motion(self):
+        probe = self.walk.timing
+        probe.counts["inconclusive"] = 1
+        self.assertEqual(probe.summary(None)["reason"], "motion")
+
+        async def stalled():
+            probe.pending.popleft()
+            await asyncio.Future()
+
+        probe.pending.append((millis(), ()))
+        with (
+            patch.object(probe, "sample", stalled),
+            patch("haven_camera.walk.FACE_BATCH_MS", 10),
+        ):
+            await self.walk.drain()
+        result = probe.summary(None)
+        self.assertEqual(
+            (result["status"], result["reason"]), ("insufficient", "timeout")
+        )
+        self.assertEqual((result["timeouts"], result["inconclusive"]), (1, 1))
+        self.assertEqual(probe.summary("reset")["reason"], "reset")
+        probe.estimates = [(40, 10, 9), (42, 10, 9)]
+        self.assertEqual(probe.summary(None)["status"], "measured")
+
     async def test_pause_without_frames_stops_early(self):
         self.walk.unchanged = lambda: False
         self.assertEqual(await self.observe(), "config_changed")

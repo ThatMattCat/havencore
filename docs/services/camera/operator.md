@@ -21,9 +21,10 @@ change. See [rollout decisions](../../next-steps.md#owner-approved-rollout).
    Stop here without approval for a specific camera, scope and time limit.
 2. **Start within scope.** The [video-only walk](#video-only-walk)
    needs only a temporary reader. Keep Frigate, legacy capture and routines
-   in place. Compare moving subjects alongside traffic, preview and main
-   geometry, time offset, uncertainty and crop deadlines. Leave matching,
-   retained media and delivery off. A later history pilot needs its own
+   in place. Compare moving subjects alongside traffic. For approved paired
+   checks also review geometry, time offset, uncertainty and any crop
+   deadlines. Leave matching, retained media and delivery off.
+   A later history pilot needs its own
    approval and [startup checks](#startup-order). Fence aliases, drain
    earlier producers, start the guard first and verify one fresh writer,
    the pinned revision, no legacy permission and no delivery authority.
@@ -47,11 +48,11 @@ recognition, retained media, visit writes, settings changes or deployment.
 
 #### One login for the front camera
 
-The [earlier walks](verification.md#direct-motion-trial) already established
-person tracking. This check measures whether the same movement reaches
-Fluent and Clear at different times. Diagnose startup without asking
-anyone to walk. Use this shortcut for an approved three-minute,
-timing-and-tracking-only session with the standalone front camera.
+Agree on one mode for a three-minute session with the standalone front
+camera. Use [Fluent alone](verification.md#fluent-tracking-check) for
+tracking. Choose paired mode only with approval for Clear and a need
+to compare when the same movement reaches both feeds. Neither mode
+handles head crops. Check startup before anyone walks.
 
 **Walker.** After the operator says the prompt is ready, run
 `services/camera/walk` from the repository in an SSH tab with logging off.
@@ -63,26 +64,34 @@ then return with a short pause. Leave the view and let it finish.
 terminal stops the test.
 
 **Operator.** Confirm the physical camera, no pause, reviewed masks and
-the same upright view including edges and panorama seam before preparing.
-Use the locally built CPU image and [pinned model](../../../services/camera/README.md#reproduce-the-benchmark).
-With logging off, run the following command from the repository and
-enter the verified private address at the hidden prompt. Keep the
-address and credentials out of chat, command arguments and notes.
+1536 × 432 Fluent view. For paired mode also verify the same upright view
+including edges and panorama seam on 7680 × 2160 Clear. Use the matching
+local 0.35.6 CPU image and [pinned model](../../../services/camera/README.md#reproduce-the-benchmark).
+With logging off, choose **one** command below from the repository.
+Enter the verified private address at the hidden prompt. Keep the address
+and credentials out of chat, command arguments and notes.
 
 ```sh
-services/camera/walk prepare "$model"
+# Tracking on Fluent alone
+services/camera/walk prepare fluent "$model"
+
+# Only for approved timing and tracking on both feeds
+services/camera/walk prepare paired "$model"
 ```
 
-The default [profile](../../../services/camera/fixtures/motion) is only for
-the previously measured main packet jitter and no exclusions. For other
-reviewed masks or jitter, append the directory containing the reviewed
-`settings.yaml` and `inventory.yaml` with the same role references.
+The default [profile](../../../services/camera/fixtures/motion) has no
+exclusions. Its measured main packet jitter applies only in paired mode.
+For other reviewed masks or jitter, append the directory containing the
+reviewed `settings.yaml` and `inventory.yaml`. Use `sub` for Fluent and
+`main` for Clear. Fluent mode also accepts an inventory with only `sub`.
 The command mounts just these two files and the model read-only.
 Check the [launcher limits](../../../services/camera/README.md#one-login-front-walk).
 Watch the terminal and stop on any pause, privacy concern or instability.
 The reader cannot see dashboard pauses. Confirm removal of
-`hc-front-walk` and service continuity. Record aggregate results and stop.
-No automatic retry. Review physical timing on both feeds and obtain
+`hc-front-walk` and service continuity. Compare matched windows, frames
+and longest runs to each observed pass. Record preview overwrites, scan
+gaps and any paired timing timeouts separately. Stop after one attempt.
+Review physical timing on both feeds and obtain
 separate approval before any head crops.
 
 #### Manual diagnostic

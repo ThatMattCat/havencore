@@ -322,8 +322,9 @@ the [shadow service](../../../services/camera/haven_camera/shadow.py)
 can open the preview alone. [Generated Fluent visits](verification.md#fluent-visits)
 confirmed class filtering, measured paths and zone events without a main
 connection or external trigger. Count overwritten previews separately from
-failed scans when comparing coverage. The walk launcher requires both
-feeds. Pilot recognition uses
+failed scans when comparing coverage. The [walk launcher](operator.md#one-login-for-the-front-camera)
+can now check tracking on Fluent alone. Only paired mode opens Clear
+and measures relative timing. Pilot recognition uses
 the calibrated paired path. The [delayed replay check](verification.md#delayed-replay-check)
 shows why retrospective work needs its own validation. The
 [stream comparison](verification.md#front-stream-comparison) did not
@@ -356,7 +357,7 @@ Choosing the right visit for replay still needs a bounded time window
 and evidence that it covers the event without conflating adjacent visits.
 Attributing a separate picture to a path or synchronizing that path
 precisely with other footage requires a measured offset between feeds.
-The walk measures relative arrival, which includes
+The paired walk measures relative arrival, which includes
 preview decoding on one side and packet receipt on the other. It cannot
 give both capture delays or establish a common field of view. The paired
 selector still requires measured delays and uncertainties on both roles

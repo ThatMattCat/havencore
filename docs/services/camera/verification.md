@@ -3271,9 +3271,10 @@ Moving traffic, continuous tracking and recall remain unverified.
 **Relative timing unresolved.** All 19 timing attempts timed out under
 the [750 ms limit](../../../services/camera/haven_camera/walk.py). No
 bursts yielded an offset or uncertainty. No work remained pending.
-The [summary](../../../services/camera/haven_camera/walk_timing.py)
-uses the generic reason `motion` for too few estimates, even after
-timeouts. The incomplete exit concerns timing. There was no reader
+The 0.35.4 [summary](../../../services/camera/haven_camera/walk_timing.py)
+used the generic reason `motion` for too few estimates, even after
+timeouts. [CAM-23d](#fluent-tracking-check) separates those outcomes.
+The incomplete exit concerns timing. There was no reader
 failure. See the [offline comparison](#front-stream-comparison) before
 considering another live request.
 
@@ -3558,6 +3559,58 @@ broker left overall health degraded. Shadow history carried no delivery
 authority. The media volume contained no files and the evidence and face
 tables stayed empty. Synthetic only. No USB, household input, face service,
 deployment or real notifications.
+
+### Fluent tracking check
+
+CAM-23d, 2026-12-23 UTC, camera 0.35.6. **One Fluent connection and
+one cue covered two generated passes without Clear.** The
+[front tests](../../../services/camera/tests/test_front_walk.py) used
+the [competing return](#fluent-focus-trace) at texture 6, split at
+the return keyframe with ten quiet seconds inserted. The 1536 × 432
+H.264 publisher ran at 8 fps for CPU headroom. The pinned SSD made
+42 scans with 81 detector calls during 19 seconds of observation.
+
+| Activity window | Person-matched frames | Longest consecutive run |
+|---|---:|---:|
+| Across | 14 | 14 |
+| Return with moving bicycle and a pause | 7 | 2 |
+
+Both windows had person matches. The run counted three eligible tracks
+and 12 vehicle matches. Track starts and repeated vehicle
+observations cannot identify distinct subjects. An uninterrupted window
+that spanned three reporting segments counted once in a separate test.
+The short return run still shows breaks in coverage.
+
+**Loss accounting.** The reader replaced a pending preview while checking
+startup. There were zero further replacements and zero scan gaps in this
+run. Stalling the first scan through the 400 ms deadline produced one
+scan gap and additional preview overwrites. The cue waited for a
+successful scan. A run with no successful scan gave no cue.
+
+**Isolation and stop.** The [launcher](operator.md#one-login-for-the-front-camera)
+requires an explicit mode. Fluent created and resolved only the `sub`
+secret and removed the temporary file before reading. A sampled point
+inside the exclusion was black on every preview before analysis.
+No ring, rewind, timing or crop probe ran. A wrong size or changed
+configuration prevented the cue. Closing the login socket cancelled
+the session. Dropping the publisher stopped the reader without retry.
+The peer closed, reader tasks finished and pending buffers emptied.
+Reports contained only aggregates. A separate process rehearsal used
+fake hidden inputs and a substituted loopback feed. Timed completion
+and SIGINT each produced one cue and one STOP per walker session.
+
+**Paired regression.** The [walk tests](../../../services/camera/tests/test_walk.py)
+measured the injected 40 ms offset on the small CPU pair. Both generated
+panoramas with painted detections returned 39.4 ms. A forced timing
+timeout and a completed inconclusive sample counted separately. With
+too few estimates, the timeout took precedence over `motion`. A reset
+still invalidated timing. No change to the 750 ms timing budget.
+
+All 32 [walk checks](../../../services/camera/README.md#video-only-walk-diagnostic)
+and 28 further motion, RTSP and ingest tests passed. Repeated 24 checks
+from the unpacked wheel. Physical tracking under traffic, relative
+timing and sustained capacity remain unverified. No live walk, USB,
+face service, saved media, visit writes, deployment or alerts.
 
 ### Location and time
 

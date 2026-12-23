@@ -66,8 +66,11 @@ for buffered Clear analysis, including faces for people and more detail
 for animals and vehicles. Update the same report as completed analysis
 improves it. Keep the best result on failure. Follow the [milestones and
 estimate](camera-integration.md#milestones) and [queue](next-steps.md#next-steps).
-CAM-23 tackles [competing motion](services/camera/verification.md#front-stream-comparison).
-CAM-24 measures [replay](services/camera/verification.md#delayed-replay-check).
+CAM-23 verified [Fluent visits](services/camera/verification.md#fluent-visits)
+and a [one-reader tracking check](services/camera/verification.md#fluent-tracking-check)
+on generated video. The operator now selects Fluent or paired timing
+explicitly. CAM-24 starts with decoder shutdown before measuring
+[replay](services/camera/verification.md#delayed-replay-check).
 If feasible, CAM-25 and CAM-26 connect the worker, dashboard and phone
 in isolation. Start on CPU. If object detection is slow on either
 pass, the [USB Coral](camera-integration.md#when-to-try-the-coral)
