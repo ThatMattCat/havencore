@@ -18,7 +18,7 @@ Never create a new branch for each item. Pushing needs a separate request.
 
 **Starting point.** See the [integration plan](camera-integration.md).
 The existing recorder, HA face capture and routines remain authoritative.
-The 0.35.1 CPU worker is built locally and off. Both direct test passes
+The 0.35.2 CPU worker is built locally and off. Both direct test passes
 had confirmed person tracks. The temporary reader is gone. Face matching
 was off. Keep `AUTONOMY_CAMERA_ALERTS={}` outside isolated tests.
 [Prior checks](camera-steps-13-16.md) are historical.
@@ -162,10 +162,20 @@ Live walks and recognition are separate owner decisions.
     Synthetic only. Pilot integration, physical checks and release remain
     separate. No live access, deployment, client change or delivery.
 
-- [ ] CAM-22b · Integrate supervised decoder crops
+- [x] CAM-22b · Integrate supervised decoder crops
   Use first views in the actual pilot code. Share decoder limits with
   media recovery and verify cleanup, masks, ownership and deadlines.
   Compare H.264 and HEVC with the original selector on generated video.
+  - 2026-12-23 UTC. The [supervised comparison](services/camera/verification.md#supervised-decoder-crops)
+    covered all three tracks on both codecs without timeouts. The original
+    missed all three. Fixed contention with queued stills and clips.
+    Passed 373 camera tests across the full run and focused reruns, six
+    guarded checks, four connected checks, three queue tests, lint,
+    packages, both Compose checks and isolated CPU smoke. Updated the
+    [camera guide](../services/camera/README.md#face-selection), upgrade
+    notes, private counters, readiness, plan, board and backlog. Synthetic
+    only. Full-resolution matching and writes remain CAM-22c. No live
+    access, deployment, client change or delivery.
 
 - [ ] CAM-22c · Verify the full-resolution recognition path
   Exercise the supervised pilot with the private matcher, synthetic

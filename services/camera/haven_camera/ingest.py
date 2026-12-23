@@ -4,7 +4,8 @@ import asyncio
 import json
 import time
 from collections import Counter, deque
-from contextlib import asynccontextmanager
+from collections.abc import Awaitable, Callable
+from contextlib import asynccontextmanager, nullcontext
 from datetime import datetime, timedelta, timezone
 from importlib.util import find_spec
 from pathlib import Path
@@ -12,7 +13,8 @@ from pathlib import Path
 from pydantic import Field
 
 from .domain import Manifest
-from .recovery import Sink, decode
+from .encoding import Crop
+from .recovery import RegionSink, Sink, decode
 from .ring import PacketRing, missing
 from .settings import FACE_ALIGNMENT_MS, FRAME_MAX_AGE_MS, Model
 from .video import (
@@ -358,44 +360,117 @@ class Supervisor:
             )
         return buffer.current(item, _now())
 
+    async def _recovery(
+        self, camera: str, run: Callable[[Buffer], Awaitable[None]]
+    ) -> str | None:
+        """One slot from admission through child cleanup, including any warm-up."""
+        buffer = self.buffers.get((camera, "main"))
+        if self._stopped or camera in self._closed:
+            return "stopped"
+        if buffer is None or buffer.ring is None:
+            return "disabled"
+        ring = buffer.ring
+        if camera in self._jobs or len(self._jobs) >= self._limits.decoders:
+            ring.counts["busy"] += 1
+            return "busy"
+        epoch = buffer.epoch
+        ring.expire(_now())
+
+        async def execute():
+            if epoch == buffer.epoch:
+                await run(buffer)
+
+        job = self._jobs[camera] = asyncio.create_task(execute())
+        # Release on actual exit, including cancellation before first dispatch.
+        job.add_done_callback(lambda _: self._jobs.pop(camera))
+        failure = None
+        try:
+            await asyncio.wait_for(job, self._limits.decode_ms / 1000)
+        except asyncio.CancelledError:
+            if camera not in self._closed:
+                raise
+        except (OSError, EOFError, asyncio.TimeoutError):
+            ring.counts["decode_error"] += 1
+            failure = "decode_error"
+        if camera in self._closed:
+            return "stopped"
+        if epoch != buffer.epoch:
+            return "reset"
+        return failure
+
     async def recover(
         self, camera: str, start_ms: int, end_ms: int, emit: Sink
     ) -> list[Gap]:
         """Read [start, end) from the current main epoch, reporting absent intervals."""
         if start_ms >= end_ms:
             raise ValueError("empty recovery window")
-        buffer = self.buffers.get((camera, "main"))
-        if self._stopped or camera in self._closed:
-            return [Gap("stopped", start_ms, end_ms)]
-        if buffer is None or buffer.ring is None:
-            return [Gap("disabled", start_ms, end_ms)]
-        ring = buffer.ring
-        if camera in self._jobs or len(self._jobs) >= self._limits.decoders:
-            ring.counts["busy"] += 1
-            return [Gap("busy", start_ms, end_ms)]
-        ring.expire(_now())
-        plan = ring.plan(start_ms, end_ms)
         coverage = []
-        if plan:
-            epoch = buffer.epoch
-            job = self._jobs[camera] = asyncio.create_task(
-                decode(buffer.stream, ring, plan, emit, coverage)
-            )
-            try:
-                await asyncio.wait_for(job, self._limits.decode_ms / 1000)
-            except asyncio.CancelledError:
-                if camera not in self._closed:
-                    raise
-                return [Gap("stopped", start_ms, end_ms)]
-            except (OSError, EOFError, asyncio.TimeoutError):
-                ring.counts["decode_error"] += 1
-            finally:
-                del self._jobs[camera]
-            if epoch != buffer.epoch:
-                return [Gap("reset", start_ms, end_ms)]
+
+        async def run(buffer):
+            ring = buffer.ring
+            plan = ring.plan(start_ms, end_ms)
+            if plan:
+                await decode(buffer.stream, ring, plan, emit, coverage)
+
+        failure = await self._recovery(camera, run)
+        if failure and failure != "decode_error":
+            return [Gap(failure, start_ms, end_ms)]
         gaps = missing(start_ms, end_ms, coverage)
-        ring.counts["gaps"] += len(gaps)
+        self.buffers[camera, "main"].ring.counts["gaps"] += len(gaps)
         return gaps
+
+    async def recover_batch(
+        self,
+        camera: str,
+        ready: float,
+        select: Callable[
+            [], tuple[list[tuple[int, bool]], dict[int, tuple[Crop, ...]] | None]
+        ],
+        emit: Sink | RegionSink,
+        *,
+        prepare: bool,
+    ) -> str | None:
+        """Select once at the end of the preview wait. Never lend out a child."""
+
+        async def run(buffer):
+            epoch = buffer.epoch
+            async with (
+                worker("haven_camera.unpack") if prepare else nullcontext() as child
+            ):
+                await asyncio.sleep(max(0, ready - asyncio.get_running_loop().time()))
+                if buffer.epoch != epoch:
+                    return
+                buffer.ring.expire(_now())
+                plan, regions = select()
+                if plan:
+                    await decode(
+                        buffer.stream,
+                        buffer.ring,
+                        plan,
+                        emit,
+                        [],
+                        regions=regions,
+                        prepared=child,
+                    )
+
+        return await self._recovery(camera, run)
+
+    def aligned_plan(
+        self, sub: Video, dimensions: tuple[int, int]
+    ) -> tuple[Timestamp, list[tuple[int, bool]]] | None:
+        """Pin an unambiguous main packet and its decode prefix without its bytes."""
+        at = self.aligned_time(sub)
+        if at is None:
+            return None
+        ring = self.buffers[sub.stream[0], "main"].ring
+        prefix = ring.plan(at, at + 1)
+        if not prefix:
+            return None
+        item = ring._packet(prefix[-1][0])
+        header = item.sample.header
+        if (header.width, header.height) != dimensions:
+            raise ValueError("changed main geometry")
+        return item.timestamp(), prefix
 
     async def aligned(
         self, sub: Video, tolerance_ms: int = FACE_ALIGNMENT_MS

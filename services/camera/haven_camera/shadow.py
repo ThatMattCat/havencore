@@ -273,10 +273,13 @@ class CameraWorker:
 
     async def _resolve_faces(self):
         while self.faces.pending:
-            # Allow another preview and the corresponding main packets to arrive.
-            await asyncio.sleep(FACE_WAIT_MS / 1000)
+            # Prepare under supervisor admission while more packets arrive.
+            ready = asyncio.get_running_loop().time() + FACE_WAIT_MS / 1000
+            if self.recording:
+                await self.recording.before_prepare(ready)
             await self.faces.resolve(
-                deadline=asyncio.get_running_loop().time() + FACE_BATCH_MS / 1000,
+                ready=ready,
+                deadline=ready + FACE_BATCH_MS / 1000,
                 cycle=self.cycle,
                 save=self._save_face,
             )

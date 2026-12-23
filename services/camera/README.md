@@ -226,9 +226,9 @@ and checks recovery for both stream roles. Timing depends on the host.
 
 ### Masked recovery
 
-CAM-04d adds two internal reads to [Supervisor](haven_camera/ingest.py).
-Both use the existing reader. No recording, audio, HTTP endpoint or extra
-source connection is enabled.
+[Supervisor](haven_camera/ingest.py) uses the existing reader for all
+internal reads. No recording, audio, HTTP endpoint or extra source
+connection is enabled.
 
 - `await capture.aligned(sub)` returns one masked main `Picture` or
   `None`. Pass a live sub frame from `next()`. This checks the camera,
@@ -236,6 +236,11 @@ source connection is enabled.
   absolute difference plus both timing uncertainties must fit within
   `tolerance_ms` (default 80, maximum 250). [Face selection](#face-selection)
   requires separate calibration of the shared image plane.
+- [Face selection](#face-selection) uses `capture.recover_batch` to
+  prepare one disposable decoder during the preview wait. The child
+  gets no packets until selection. It masks each requested picture at
+  native resolution and transfers only the requested head rectangles.
+  A failed crop never triggers a whole-picture retry.
 - `await capture.recover(camera, start_ms, end_ms, emit)` selects
   presentation times in a half-open interval on the supervisor's
   monotonic clock. Use the trigger's `observed_ms` minus pre-roll for
@@ -266,8 +271,12 @@ Loss blocks new dependencies until another keyframe. A recovery plan
 holds sequence numbers and starts each needed group at its keyframe.
 The [worker](haven_camera/unpack.py) verifies the first decoded picture,
 timestamps and dimensions before releasing selected pixels. Defaults
-allow one job per camera, two concurrent jobs overall and ten seconds
-per job. Linux media children have a 1.5 GiB address-space ceiling each
+allow one job per camera, two concurrent jobs per supervisor and ten
+seconds per job. Preparation, stills, clips and rewind share these slots.
+A busy request returns immediately. Slots stay occupied through child
+cleanup and are free during matching. Queued evidence gets first use of
+the preview wait. A busy decoder can still leave gaps in either path.
+Linux media children have a 1.5 GiB address-space ceiling each
 and core dumps disabled. Budget separately for indexes, pipes, native
 codecs, active RGB images and consumer queues.
 
@@ -594,11 +603,12 @@ slot. No face query, visit, retained crop, alert or settings write occurs.
   moving marker positions. Positive means the main picture arrives later.
   Null means insufficient evidence. A stopped or competing marker cannot
   establish timing. The uncertainty describes this fixture only.
-- `measurements.selector` follows the pilot. `shared` decodes each
-  required keyframe prefix once per batch. `latest` tries just the newest
-  pending preview. All alternatives run only in this command. The 220 ms
-  wait, 750 ms batch deadline and 80 ms alignment budget including both
-  timestamp errors apply to every pass. Packet jitter cannot enlarge it.
+- `measurements.first` uses the current pilot selector. `selector` keeps
+  the original whole-picture comparison, one recovery per preview.
+  `shared` decodes each required keyframe prefix once per batch. `latest`
+  tries just the newest pending preview. Every pass uses a 220 ms wait,
+  a 750 ms batch deadline and an 80 ms alignment budget including both
+  timestamp errors. Packet jitter cannot enlarge it.
 - `cropped` shares decoding, masks the full native RGB plane inside the
   child and returns only distinct requested regions. `prepared` starts
   that single-use child during the wait. `first` adds a scheduling rule.
@@ -606,13 +616,15 @@ slot. No face query, visit, retained crop, alert or settings write occurs.
   person with the fewest packets to decode from a keyframe. Ties prefer
   the latest preview. Later batches can still try three views per person.
   Compare track coverage as well as the number of useful views.
-- For these three passes and `shared`, `received_rgb_bytes` counts pixels
-  delivered to the comparison and `full_picture_rgb_bytes` gives the cost
-  for those same pictures at full size. Both omit partial transfers,
-  compressed input and protocol headers. The other two passes report null.
+- For all six passes, `received_rgb_bytes` counts RGB bytes delivered
+  to the parent and `full_picture_rgb_bytes` gives the cost for those
+  same pictures at full size. Both omit partial transfers, compressed
+  input and protocol headers.
 - Compare `eligible_tracks`, `tracks_without_crop` and `unique_usable_crops`.
-  A crop counts once per correct frame code visible inside the owned
-  region. A decoded picture can still lose its track or miss the deadline.
+  `useful_views_per_track` lists counts in order of first eligibility.
+  Check the short pass and both sides of the reset. Count each correct
+  frame code visible inside the owned region once. A decoded picture
+  can still lose its track or miss the deadline.
   Inspect gaps, stale samples, superseded work and timeouts separately.
   A successful exit means the measurement ran. Zero usable views is a
   coverage failure even when the decoder reports no errors.
@@ -622,7 +634,7 @@ slot. No face query, visit, retained crop, alert or settings write occurs.
   `arrival_to_crop_ms` covers successful views from preview receipt.
   Empty percentiles are null. Compare process and largest child peak RSS
   separately. See [the baseline](../../docs/services/camera/verification.md#paired-timing-and-crop-cost)
-  and [the decoder comparison](../../docs/services/camera/verification.md#full-resolution-head-recovery).
+  and [the supervised comparison](../../docs/services/camera/verification.md#supervised-decoder-crops).
 
 **Before a separately approved camera trial**, repeat the offline check
 on the intended host. Verify the actual common field, orientation, masks
@@ -703,10 +715,10 @@ The build needs the public artifacts or their build cache. The test runs
 offline without the USB overlay.
 
 ```sh
-docker build --target coral -t havencore-camera:0.35.1-coral services/camera
+docker build --target coral -t havencore-camera:0.35.2-coral services/camera
 HAVEN_CAMERA_TEST_MODEL=/absolute/path/to/ssd_mobilenet_v1_12.onnx \
 HAVEN_CAMERA_TEST_CORAL=/absolute/path/to/tflite-pair \
-  services/camera/test-shadow.sh havencore-camera:0.35.1-coral
+  services/camera/test-shadow.sh havencore-camera:0.35.2-coral
 ```
 
 The [image test](tests/coral_smoke.py) checks the model pair, the TFLite
@@ -979,11 +991,15 @@ contribute to a person visit.
    matching. Only current person associations with an `identity_key` add
    views. Use `selector.exit(track_id)` for explicit exits. Call
    `selector.stop()` and await outstanding work on shutdown.
-3. On the capture loop, schedule `selector.resolve(deadline=...)` separately
-   from scanning. Use an absolute event-loop deadline within the substream
-   age limit. Each drain takes up to three recent samples, newest first,
-   with capacity for four people in rotation. At most one drain runs per
-   camera. A second set of up to three samples can arrive during the drain.
+3. Schedule `selector.resolve(ready=ready, deadline=deadline)` separately
+   from scanning. Both times are absolute on the event loop. The pilot
+   sets `ready` 220 ms ahead and `deadline` another 750 ms later. Omit
+   `ready` for immediate selection. The selector takes up to three recent
+   previews at selection time with capacity for four people in rotation.
+   When anyone admitted has no decision yet, take one view per person.
+   Prefer the shortest decode prefix, then the newest preview. Later
+   batches can compare up to three views per person, newest first.
+   Only one drain runs per camera. New samples can arrive throughout.
    Inspect `selector.counts` for lost coverage, timeouts or busy workers.
 4. Consume returned changes by the **full key**. `selector.decisions` holds
    current results without pixels. A usable decision gives the selected
@@ -992,15 +1008,16 @@ contribute to a person visit.
    recovered timestamp before retaining any separately authorized evidence.
    A review quality pass alone cannot open a review.
 
-The scanner has already reversed tile offsets and padding. Recover one
-masked main picture per sub sample with `Supervisor.aligned` and an 80 ms
-budget including both uncertainties. Take the top half of each person
-box with 1/8 width of padding per side and 1/10 height above. Reject
-overlapping head regions even for weak neighbors. The face center must
-lie inside the original top 40%. These are trial values. A crop can
-cross the panorama seam and contain up to 2,097,152 source pixels. Drop
-duplicate main pictures within each person's batch. Recheck every
-contributing frame and key after the final await.
+The scanner has already reversed tile offsets and padding. The selector
+pins each main packet with `Supervisor.aligned_plan` under an 80 ms
+budget including both uncertainties. It merges shared decode prefixes
+and requests each distinct masked region once per packet. Use the top
+half of each person box with 1/8 width of padding per side and 1/10
+height above. Reject overlapping head regions even for weak neighbors.
+The face center must lie inside the original top 40%. These are trial
+values. A crop can cross the panorama seam and contain up to 2,097,152
+source pixels. Drop duplicate main pictures within each person's batch.
+Recheck every contributing frame and key after the final await.
 
 The [face service](../../docs/services/face-recognition/README.md#matching-one-subject)
 compares views of one person at a time. Reuse an identification while the
@@ -1125,8 +1142,10 @@ from household services. Compose supplies no socket or profile mapping.
    zero decisions. Unavailable, busy, timed-out and stale requests leave
    the sightings intact. Identical no-face results are suppressed while
    better views can still arrive. The worker waits 220 ms for nearby
-   samples, then allows 750 ms for recovery and matching. It rechecks
-   the visit, segment and frames under the writer lock before saving.
+   samples, then allows 750 ms for recovery, matching and writer
+   admission. It rechecks the visit, segment and frames under the writer
+   lock before saving. Child cleanup and an SQL transaction already in
+   progress can finish after the deadline.
    A new visit clears unresolved and final results even when the track
    continues. Read the [private visit detail](../../docs/api-reference.md#private-camera-visits)
    in the isolated database. This invocation saves no image bytes.
@@ -1754,7 +1773,7 @@ and the PostgreSQL and Mosquitto images from Compose cached locally, run
 
 ```sh
 HOST_IP_ADDRESS=127.0.0.1 docker compose --env-file /dev/null --profile kokoro --profile camera-shadow config --quiet
-docker build -t havencore-camera:0.35.1 services/camera
+docker build -t havencore-camera:0.35.2 services/camera
 HAVEN_CAMERA_TEST_MODEL=/absolute/path/to/ssd_mobilenet_v1_12.onnx services/camera/test-shadow.sh
 ```
 
@@ -1919,7 +1938,7 @@ sound and rollback checks, with their optional variables unset.
 ```sh
 HAVEN_CAMERA_TEST_MODEL=/absolute/path/to/ssd_mobilenet_v1_12.onnx \
 HAVEN_CAMERA_TEST_AGENT_IMAGE=agent:latest HAVEN_CAMERA_TEST_RTSP=1 \
-services/camera/test-shadow.sh havencore-camera:0.35.1
+services/camera/test-shadow.sh havencore-camera:0.35.2
 ```
 
 The script creates a disposable internal network and generated H.264
@@ -2482,6 +2501,7 @@ and [upgrade steps](EXTENDING.md#upgrade-or-revert).
 
 | Package | Adapter interface | Scenario and report | Settings | Models and live contracts |
 |---|---|---|---|---|
+| 0.35.2 | Supervised decoder crops for pilot and replay | Original selector retained in the comparison, per-track counts and transfer sizes | No settings changes | Same matcher, timing limits, SQL and paired contracts |
 | 0.35.1 | Offline masked crop comparison | Six strategies, optional HEVC main and RGB byte counts | No settings changes | Same pilot selector, deadlines, SQL and paired contracts |
 | 0.35.0 | Bounded measured paths on confirmed tracks | Same visit events | Published inventory required for paths | Additive SQL and private paths read. CAM-21e adds optional agent playback |
 | 0.34.2 | Generated paired panorama in the offline kit | Arrival offset and selector costs | No settings changes | Same pilot deadlines, model, SQL and paired contracts |

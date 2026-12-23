@@ -7,11 +7,11 @@ from dataclasses import replace
 from datetime import timedelta
 from importlib.util import find_spec
 from pathlib import Path
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock, patch
 from uuid import UUID
 
 from haven_camera.domain import Detection
-from haven_camera.face_views import Calibration
+from haven_camera.face_views import Calibration, CroppedPicture, extract
 from haven_camera.ingest import Limits, Supervisor
 from haven_camera.settings import Region
 from haven_camera.video import Picture, RingLimits, Stream
@@ -60,7 +60,38 @@ class Matcher:
         return self.available
 
 
-class Capture:
+class GeneratedViews:
+    """Give the real selector one synthetic keyframe per preview."""
+
+    def aligned_plan(self, sub, dimensions):
+        main = self.picture_for(sub)
+        if (main.width, main.height) != dimensions:
+            raise ValueError("wrong main size")
+        self.planned[main.sequence] = sub, main
+        return main.timestamp(), [(main.sequence, True)]
+
+    async def recover_batch(self, camera, ready, select, emit, *, prepare):
+        await asyncio.sleep(max(0, ready - asyncio.get_running_loop().time()))
+        self.planned = {}
+        try:
+            plan, regions = select()
+            for seq, wanted in reversed(plan):
+                sub, main = self.planned[seq]
+                self.calls.append(sub.sequence)
+                pixels = {r: extract(main, r, r).rgb for r in regions[seq]}
+                emit(
+                    CroppedPicture(
+                        **vars(main.timestamp()),
+                        width=main.width,
+                        height=main.height,
+                        regions=pixels,
+                    )
+                )
+        finally:
+            self.planned.clear()
+
+
+class Capture(GeneratedViews):
     def __init__(self):
         self.session = object()
         self.calls = []
@@ -71,7 +102,9 @@ class Capture:
         return (frame.stream[1], frame.sequence) not in self.expired
 
     async def aligned(self, sub, *, tolerance_ms):
-        self.calls.append(sub)
+        return self.picture_for(sub)
+
+    def picture_for(self, sub):
         # Three vertical bands. The seam splits the first two down the middle.
         row = (
             bytes([sub.sequence, 0, 0]) * 960
@@ -146,7 +179,7 @@ class SelectorTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(best.key, update.associations[0].identity_key)
         self.assertEqual(best.key, poor.key)
         self.assertEqual((best.sub.sequence, best.main.sequence), (6, 56))
-        self.assertEqual([s.sequence for s in self.capture.calls], [2, 7, 6, 5])
+        self.assertEqual(self.capture.calls, [2, 7, 6, 5])
         self.assertFalse(hasattr(best.main, "rgb") or hasattr(best.sub, "sample"))
         self.step(reason="quiet")
         self.step(SEAM)
@@ -166,7 +199,7 @@ class SelectorTests(unittest.IsolatedAsyncioTestCase):
         self.selector.exit(self.tracker.exit(guest.key[0]).track_id)
         self.assertFalse(self.selector.decisions)
 
-    async def test_one_panorama_decode_per_sample_distinct_people_and_exact_crops(self):
+    async def test_one_first_picture_distinct_people_and_exact_crops(self):
         self.step(SEAM, RIGHT)
         update = self.step(SEAM, RIGHT)
         self.step(RIGHT, SEAM)
@@ -175,7 +208,7 @@ class SelectorTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(
             [known.key, guest.key], [a.identity_key for a in update.associations]
         )
-        self.assertEqual(len(self.capture.calls), 2)
+        self.assertEqual(self.capture.calls, [3])
         self.assertEqual(
             (known.result.person_id, guest.result.person_id), (PERSON, None)
         )
@@ -228,7 +261,7 @@ class SelectorTests(unittest.IsolatedAsyncioTestCase):
             self.capture.override = override
             self.step(SEAM)
             self.assertFalse(await self.resolve())
-        self.capture.aligned = AsyncMock(return_value=None)
+        self.capture.aligned_plan = Mock(return_value=None)
         self.step(SEAM)
         self.assertFalse(await self.resolve())
         self.matcher.match.assert_not_called()
@@ -253,6 +286,9 @@ class SelectorTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_recheck_all_views_after_match_including_unselected_one(self):
         self.step(SEAM)
+        self.step(SEAM)
+        self.matcher.match.return_value = {"outcome": "no_face", "reason": "poor"}
+        (prior,) = await self.resolve()
         for role, offset in (("main", 50), ("sub", 0)):
             self.step(SEAM)
             older = self.sequence
@@ -264,7 +300,8 @@ class SelectorTests(unittest.IsolatedAsyncioTestCase):
 
             self.matcher.match.side_effect = expire
             self.assertFalse(await self.resolve())
-            self.assertFalse(self.selector.decisions)
+            self.assertEqual(self.selector.decisions, {prior.key: prior})
+            self.assertEqual(len(self.matcher.match.await_args.args[1]), 2)
         self.assertEqual(self.selector.counts["stale"], 2)
 
     async def test_busy_timeout_disconnect_bad_response_and_fresh_recovery(self):
@@ -410,6 +447,113 @@ class SelectorTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(other.key, update.associations[1].identity_key)
         self.assertEqual(self.selector.decisions, {other.key: other})
 
+    async def test_wait_collects_newest_and_reset_keeps_only_continuation(self):
+        self.step(SEAM)
+        self.step(SEAM)
+        self.matcher.match.return_value = {"outcome": "no_face", "reason": "poor"}
+        task = asyncio.create_task(
+            self.selector.resolve(ready=deadline(0.05), deadline=deadline())
+        )
+        await asyncio.sleep(0)
+        self.step(SEAM)
+        (first,) = await task
+        self.assertEqual(first.sub.sequence, 3)
+        self.assertEqual(self.capture.calls, [3])
+
+        self.step(SEAM)
+        task = asyncio.create_task(
+            self.selector.resolve(ready=deadline(0.05), deadline=deadline())
+        )
+        await asyncio.sleep(0)
+        self.selector.reset()
+        self.step(SEAM)
+        self.assertFalse(await task)
+        (current,) = await self.resolve()
+        self.assertEqual(current.sub.sequence, 5)
+        self.assertEqual(self.capture.calls, [3, 5])
+
+    async def test_wrong_packet_expired_preview_and_exit_during_transfer(self):
+        self.step(SEAM)
+        recover = self.capture.recover_batch
+
+        async def substitute(camera, ready, select, emit, *, prepare):
+            def intercept(picture):
+                if action == "packet":
+                    # Same PTS and pixels, wrong packet sequence.
+                    picture = replace(picture, sequence=picture.sequence + 1)
+                elif action == "preview":
+                    self.capture.expired.add(("sub", self.sequence))
+                else:
+                    self.selector.exit(update.associations[0].track.track_id)
+                emit(picture)
+
+            await recover(camera, ready, select, intercept, prepare=prepare)
+
+        with patch.object(self.capture, "recover_batch", substitute):
+            for action in ("packet", "preview", "exit"):
+                update = self.step(SEAM)
+                self.assertFalse(await self.resolve())
+                self.matcher.match.assert_not_called()
+        self.assertFalse(self.selector.decisions)
+        self.assertEqual(self.selector.counts["decode_error"], 1)
+        self.step(SEAM)
+        self.assertTrue(await self.resolve())
+
+    async def test_deadline_includes_preparation_and_writer_lock(self):
+        self.step(SEAM)
+        self.step(SEAM)
+        save = AsyncMock(return_value=True)
+        self.assertFalse(
+            await self.selector.resolve(
+                ready=deadline(1), deadline=deadline(0.04), save=save
+            )
+        )
+        self.assertFalse(self.selector.pending)
+        self.matcher.match.assert_not_called()
+        self.step(SEAM)
+        cycle = asyncio.Lock()
+        async with cycle:
+            self.assertFalse(
+                await asyncio.wait_for(
+                    self.selector.resolve(
+                        deadline=deadline(0.1), cycle=cycle, save=save
+                    ),
+                    1,
+                )
+            )
+        self.matcher.match.assert_awaited_once()
+        save.assert_not_called()
+        self.assertFalse(self.selector.decisions)
+        self.assertEqual(self.selector.counts["timeout"], 2)
+
+    async def test_writer_wait_rechecks_track_and_packet_before_delivery(self):
+        self.step(SEAM)
+        cycle = asyncio.Lock()
+        save = AsyncMock(return_value=True)
+        for action in ("main", "sub", "track"):
+            update = self.step(SEAM)
+            matched = asyncio.Event()
+
+            def match(*_, matched=matched):
+                matched.set()
+                return KNOWN
+
+            self.matcher.match.side_effect = match
+            async with cycle:
+                task = asyncio.create_task(
+                    self.selector.resolve(deadline=deadline(), cycle=cycle, save=save)
+                )
+                await asyncio.wait_for(matched.wait(), 1)
+                if action == "track":
+                    self.selector.exit(update.associations[0].track.track_id)
+                else:
+                    self.capture.expired.add(
+                        (action, self.sequence + (50 if action == "main" else 0))
+                    )
+            self.assertFalse(await task)
+            save.assert_not_called()
+        self.assertFalse(self.selector.decisions)
+
     @unittest.skipUnless(find_spec("av"), "requires video extra")
     async def test_real_aligned_masked_recovery_and_main_epoch_reset(self):
         from test_recovery import drain, numbered
@@ -443,8 +587,18 @@ class SelectorTests(unittest.IsolatedAsyncioTestCase):
                         Scan(sub.timestamp(), PRODUCER, "motion", 1, (SEAM,))
                     )
                     selector.observe(update, sub)
-                self.matcher.match.return_value = {**KNOWN, "box": (22, 14, 34, 29)}
-                (result,) = await selector.resolve(deadline=deadline(4))
+                free_at_match = []
+
+                def match(*_):
+                    free_at_match.append(not sup._jobs)
+                    return {**KNOWN, "box": (22, 14, 34, 29)}
+
+                self.matcher.match.side_effect = match
+                with patch.object(
+                    sup, "recover", side_effect=AssertionError("whole picture")
+                ):
+                    (result,) = await selector.resolve(deadline=deadline(4))
+                self.assertEqual(free_at_match, [True])
                 self.assertEqual(result.main.observed_ms, result.sub.observed_ms)
                 self.assertTrue(sup.current(result.main))
                 self.assertFalse(sup.current(replace(result.main, observed_ms=0)))
@@ -453,5 +607,14 @@ class SelectorTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(head.rgb[: 21 * 3], bytes(21 * 3))
                 self.assertGreater(head.rgb[-1], 0)
                 self.assertEqual(result.crop, (130, 20, 142, 35))
+                pictures = []
+                at = result.main.observed_ms
+                self.assertEqual(
+                    await sup.recover("panorama", at, at + 1, pictures.append), []
+                )
+                self.assertEqual(pictures[0].timestamp(), result.main)
+                self.assertEqual(
+                    extract(pictures[0], *selector._plane.region(SEAM)), head
+                )
                 sup.buffers["panorama", "main"].reset("format", result.main.observed_ms)
                 self.assertFalse(sup.current(result.main))

@@ -16,6 +16,7 @@ from unittest.mock import patch
 
 from face_pilot_smoke import KNOWN, TURNED, GuardedPilot, checker, decisions
 from PIL import Image, ImageDraw
+from test_faces import GeneratedViews
 from test_ha import TOKEN, message
 from test_pilot import CAMERA
 from test_pilot_sound import enable
@@ -86,10 +87,11 @@ class Colors(Detector):
         return tuple(result)
 
 
-class Generated(Supervisor):
+class Generated(GeneratedViews, Supervisor):
     """Virtual decoded frames. Regenerate the main frame on demand, never open a URL."""
 
     async def _run(self, buffer, origin):
+        self.calls = []
         await asyncio.Event().wait()
 
     def stamp(self, role, ms):
@@ -144,7 +146,7 @@ class Generated(Supervisor):
             and frame.observed_ms <= self.clock.monotonic_ms()
         )
 
-    async def aligned(self, sub, *, tolerance_ms):
+    def picture_for(self, sub):
         return self.picture(sub.observed_ms)
 
     async def recover(self, camera, start_ms, end_ms, emit):

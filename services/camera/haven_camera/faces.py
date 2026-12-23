@@ -4,8 +4,7 @@ import asyncio
 import math
 from collections import Counter, deque
 from collections.abc import Awaitable, Callable
-from contextlib import nullcontext
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from uuid import UUID
 
 from .detection import StaleFrame
@@ -73,6 +72,8 @@ def aligned(sub: Timestamp, main: Timestamp) -> bool:
 
 class FaceSelector:
     """One per tracker session. Feed every update, including gaps, even while busy."""
+
+    prepare_decoder = True
 
     def __init__(self, calibration: Calibration, capture: Supervisor, matcher: Matcher):
         if matcher.interface_version != 1:
@@ -195,6 +196,7 @@ class FaceSelector:
         self,
         *,
         deadline: float,
+        ready: float | None = None,
         cycle: asyncio.Lock | None = None,
         save: Callable[[Decision], Awaitable[bool]] | None = None,
     ) -> tuple[Decision, ...]:
@@ -204,30 +206,35 @@ class FaceSelector:
         if self._job is not None:
             self.counts["busy"] += 1
             return ()
-        remaining = deadline - asyncio.get_running_loop().time()
-        if not math.isfinite(remaining) or remaining <= 0:
+        loop = asyncio.get_running_loop()
+        if ready is None:
+            ready = loop.time()
+        remaining = deadline - loop.time()
+        if not math.isfinite(ready) or not math.isfinite(remaining) or remaining <= 0:
             self.counts["timeout"] += 1
             self._pending.clear()
             return ()
-        samples = tuple(reversed(self._pending))
-        self._pending.clear()
         results = []
         generation = self._generation
         self._job = asyncio.create_task(
-            self._batch(samples, results, deadline, generation)
+            self._batch(ready, results, deadline, generation)
         )
         try:
             try:
                 await asyncio.wait_for(self._job, remaining)
+                if not results:
+                    return ()
+                # The scanner and SQL share this lock. Charge contention to
+                # the batch, but never abandon a thread mid-transaction.
+                if cycle is not None:
+                    await asyncio.wait_for(cycle.acquire(), deadline - loop.time())
             except asyncio.TimeoutError:
                 self.counts["timeout"] += 1
                 return ()
-            # Scanning and SQL share this lock. Never hold it over decode or
-            # matching. Recheck all contributors after waiting for the writer.
-            async with cycle if cycle is not None else nullcontext():
+            try:
                 changed = []
                 for key, views, reply, revisions in results:
-                    if asyncio.get_running_loop().time() >= deadline:
+                    if loop.time() >= deadline:
                         self.counts["timeout"] += 1
                         break
                     if generation != self._generation or not all(
@@ -238,40 +245,135 @@ class FaceSelector:
                     decision = self._decide(key, views, reply, revisions)
                     if not decision:
                         continue
-                    if save and not await save(decision):
-                        self.counts["stale"] += 1
-                        continue
+                    if save:
+                        saved = await save(decision)
+                        if loop.time() >= deadline:
+                            self.counts["timeout"] += 1
+                            break
+                        if (
+                            not saved
+                            or generation != self._generation
+                            or not all(self._current(key, v) for v in views)
+                        ):
+                            self.counts["stale"] += 1
+                            continue
                     self._live[key] = decision
                     self.counts[decision.result.outcome] += 1
                     changed.append(decision)
                 self._prune()
                 return tuple(changed)
+            finally:
+                if cycle is not None:
+                    cycle.release()
         finally:
             self._job = None
 
-    async def _collect(self, samples: tuple[_Sample, ...]):
-        # Rotate admission across batches. Each main frame is decoded once
-        # for all people and released as soon as their crops have been copied.
+    def _take(
+        self, generation: int
+    ) -> tuple[tuple[_Sample, ...], dict[IdentityKey, list[_View]]]:
+        """Consume only this visit's samples, in newest-first order."""
+        if generation != self._generation:
+            return (), {}
+        samples = tuple(reversed(self._pending))
+        self._pending.clear()
+        if not self._matcher.healthy():
+            self.counts["unavailable"] += 1
+            return (), {}
         eligible = [k for k in self._live if any(k in s.regions for s in samples)]
         self.counts["capacity"] += max(0, len(eligible) - MAX_PEOPLE)
-        batches: dict[IdentityKey, list[_View]] = {k: [] for k in eligible[:MAX_PEOPLE]}
-        await self._recover(samples, batches)
-        return batches
+        return samples, {k: [] for k in eligible[:MAX_PEOPLE]}
 
-    async def _recover(self, samples, batches):
+    def _select(self, candidates, batches):
+        if not any(self._live[key] is None for key in batches):
+            return candidates
+        # Prefer a short decode prefix on the first attempt. Stable ties
+        # favor the newest preview. Different people may need different frames.
+        remaining = set(batches)
+        selected = []
+        for sample, stamp, prefix in sorted(
+            candidates, key=lambda option: len(option[2])
+        ):
+            keys = remaining.intersection(sample.regions)
+            if keys:
+                regions = {key: sample.regions[key] for key in keys}
+                selected.append((replace(sample, regions=regions), stamp, prefix))
+                remaining.difference_update(keys)
+        self.counts["superseded"] += len(candidates) - len(selected)
+        return selected
+
+    def _regions(self, targets, batches):
+        # Keep owners in the parent. Two previews can select the same packet.
+        requests = {}
+        for stamp, samples in targets.items():
+            boxes = {
+                sample.regions[key][0]
+                for sample in samples
+                for key in batches.keys() & sample.regions.keys() & self._live.keys()
+            }
+            requests[stamp.sequence] = tuple(sorted(boxes))
+        return requests
+
+    def _plan(self, samples, batches, targets):
+        candidates = []
         for sample in samples:
-            sub = sample.sub
-            keys = batches.keys() & sample.regions.keys() & self._live.keys()
-            if not keys or not self._capture.current(sub):
+            if not batches.keys() & sample.regions.keys() or not self._capture.current(
+                sample.sub
+            ):
                 self.counts["stale"] += 1
                 continue
             try:
-                main = await self._capture.aligned(sub, tolerance_ms=FACE_ALIGNMENT_MS)
-            except (ValueError, OSError, EOFError):
-                self.counts["decode_error"] += 1
+                pair = self._capture.aligned_plan(sample.sub, self._plane.main)
+            except ValueError:
+                self.counts["geometry"] += 1
                 continue
-            self._append(sample, main, batches)
-            del main
+            if pair is None:
+                self.counts["unaligned"] += 1
+                continue
+            candidates.append((sample, *pair))
+
+        # Sequence numbers follow decode order, including reordered pictures.
+        plan = {}
+        for sample, stamp, prefix in self._select(candidates, batches):
+            targets.setdefault(stamp, []).append(sample)
+            for seq, wanted in prefix:
+                plan[seq] = wanted or plan.get(seq, False)
+        return sorted(plan.items()), self._regions(targets, batches)
+
+    async def _collect(self, ready, generation):
+        targets: dict[Timestamp, list[_Sample]] = {}
+        batches = None
+
+        def select():
+            nonlocal batches
+            samples, batches = self._take(generation)
+            return self._plan(samples, batches, targets)
+
+        def collect(picture):
+            samples = targets.pop(picture.timestamp(), None)
+            if samples is None:
+                raise ValueError("unexpected main packet")
+            if generation == self._generation:
+                for sample in samples:
+                    self._append(sample, picture, batches)
+
+        try:
+            failure = await self._capture.recover_batch(
+                self._plane.camera, ready, select, collect, prepare=self.prepare_decoder
+            )
+        except (ValueError, OSError, EOFError, RuntimeError):
+            failure = "decode_error"
+        finally:
+            # Admission, startup or timeout can fail before selection. Never
+            # spin on the same queue or clear a continuation's new samples.
+            if batches is None and generation == self._generation:
+                self._pending.clear()
+        if failure:
+            self.counts[failure] += 1
+            return {}
+        self.counts["stale"] += sum(map(len, targets.values()))
+        for group in batches.values():
+            group.sort(key=lambda view: view.sub.sequence, reverse=True)
+        return batches
 
     def _append(self, sample, main, batches):
         sub = sample.sub
@@ -297,11 +399,14 @@ class FaceSelector:
             head = extract(main, region, owner)
             batches[key].append(_View(sub, stamp, region, head))
 
-    async def _batch(self, samples, results, deadline, generation):
+    async def _batch(self, ready, results, deadline, generation):
+        if generation != self._generation:
+            return
         if not self._matcher.healthy():
+            self._pending.clear()
             self.counts["unavailable"] += 1
             return
-        batches = await self._collect(samples)
+        batches = await self._collect(ready, generation)
         for key, group in batches.items():
             if generation != self._generation:
                 return

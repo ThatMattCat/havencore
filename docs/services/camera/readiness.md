@@ -10,11 +10,12 @@ used generated streams, synthetic detections and vector hits with the
 actual matcher and disposable SQL references. Physical timing, real
 recognition accuracy and delivery remain outside that check.
 
-The [panorama comparison](verification.md#full-resolution-head-recovery)
-can transfer masked head regions directly from a decoder in an offline
-replay. The pilot still requests whole pictures. A successful replay
-does not qualify the pilot for full-resolution recognition. Measure
-resource contention, remaining matcher time and camera alignment separately.
+The pilot and [panorama comparison](verification.md#supervised-decoder-crops)
+now share a selector that transfers masked head regions and gives each
+person a first view. Evidence recovery still requests whole pictures.
+The generated full-resolution comparison uses an in-memory marker reader.
+Measure the guarded matcher and writer under load before considering
+recognition. Physical alignment requires its own approved check.
 
 The worker can also retain [measured object paths](verification.md#measured-object-paths)
 with private visit history, including when media saving is off.

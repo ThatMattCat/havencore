@@ -1,6 +1,7 @@
 """End-to-end recovery with generated video. No camera, credentials or media store."""
 
 import asyncio
+import sys
 import tempfile
 import time
 import unittest
@@ -13,7 +14,7 @@ from test_ingest import generate
 from test_ring import buffered
 from test_ring import packet as sample_packet
 
-from haven_camera import recovery
+from haven_camera import recovery, worker
 from haven_camera.face_views import CroppedPicture, extract, head_bytes
 from haven_camera.ingest import Limits, Supervisor
 from haven_camera.settings import Inventory, Region, Settings
@@ -74,12 +75,17 @@ class RegionProtocolTests(unittest.IsolatedAsyncioTestCase):
         b.push(sample_packet(0), 0)
         child = Mock()
         child.stdin.drain = AsyncMock()
-        child.stdout = asyncio.StreamReader()
-        child.stdout.feed_data(b"[1, [[1, 0, 2, 1]]]\n")
-        child.stdout.feed_data(b"[1, [[0, 0, 1, 1]]]\nxx")
-        child.stdout.feed_eof()
-        for exc in (ValueError, EOFError):
-            with self.assertRaises(exc):
+        for response, exc in (
+            (b"1\n", ValueError),
+            (b"[true, [[0, 0, 1, 1]]]\n", ValueError),
+            (b"[1, [[0, 0, 1.0, 1]]]\n", ValueError),
+            (b"[1, [[1, 0, 2, 1]]]\n", ValueError),
+            (b"[1, [[0, 0, 1, 1]]]\nxx", EOFError),
+        ):
+            child.stdout = asyncio.StreamReader()
+            child.stdout.feed_data(response)
+            child.stdout.feed_eof()
+            with self.subTest(response=response), self.assertRaises(exc):
                 await recovery.decode(
                     b.stream,
                     b.ring,
@@ -230,9 +236,12 @@ class RecoveryTests(unittest.IsolatedAsyncioTestCase):
             plan = b.ring.plan(start, start + 300)
             boxes = ((0, 0, 41, 62), (59, 3, 124, 61))
             requests = {n: boxes for n, wanted in plan if wanted}
-            await recovery.decode(
-                high, b.ring, plan, cropped.append, [], regions=requests
+            self.assertIsNone(
+                await sup.recover_batch(
+                    "test", 0, lambda: (plan, requests), cropped.append, prepare=True
+                )
             )
+            self.assertFalse(sup._jobs)
             self.assertEqual(len(cropped), 3)
             self.assertNotEqual([p.sequence for p in cropped], sorted(requests))
             for image, partial in zip(full, cropped, strict=True):
@@ -336,6 +345,179 @@ class RecoveryTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(gaps, [Gap("reset", t, t + 400)])
             self.assertEqual(len(issued), 1)
             self.assertFalse(sup.current(issued[0]))
+
+    async def test_preparation_shares_camera_and_global_slots_with_media(self):
+        streams = [self.main(name, range(4)) for name in ("first", "clip", "peer")]
+        async with Supervisor(streams, Limits(decoders=2)) as sup:
+            await drain(sup)
+            start = sup.buffers["first", "main"].start_ms
+            spawned, entered, release = (
+                asyncio.Event(),
+                asyncio.Event(),
+                asyncio.Event(),
+            )
+            children = []
+            spawn = asyncio.create_subprocess_exec
+
+            async def record(*args, **kwargs):
+                child = await spawn(*args, **kwargs)
+                children.append(child)
+                spawned.set()
+                return child
+
+            async def hold(picture):
+                entered.set()
+                await release.wait()
+
+            async def prepare(camera):
+                ready = asyncio.get_running_loop().time() + 5
+                return await sup.recover_batch(
+                    camera, ready, self.fail, self.fail, prepare=True
+                )
+
+            with patch("asyncio.create_subprocess_exec", record):
+                crop = asyncio.create_task(prepare("first"))
+                await asyncio.wait_for(spawned.wait(), 2)
+                # No packets sent during preparation. A still on the same
+                # camera cannot take the second slot. An unrelated clip can.
+                self.assertEqual(
+                    await sup.recover("first", start, start + 1, self.fail),
+                    [Gap("busy", start, start + 1)],
+                )
+                clip = asyncio.create_task(
+                    sup.recover("clip", start, start + 300, hold)
+                )
+                await asyncio.wait_for(entered.wait(), 3)
+                self.assertEqual(await prepare("clip"), "busy")
+                self.assertEqual(await prepare("peer"), "busy")
+                self.assertEqual(
+                    await sup.recover("peer", start, start + 1, self.fail),
+                    [Gap("busy", start, start + 1)],
+                )
+                self.assertEqual(len(children), 2)
+                crop.cancel()
+                with self.assertRaises(asyncio.CancelledError):
+                    await crop
+                self.assertIsNotNone(children[0].returncode)
+                self.assertEqual(set(sup._jobs), {"clip"})
+                self.assertEqual(await prepare("clip"), "busy")
+                spawned.clear()
+                next_crop = asyncio.create_task(prepare("peer"))
+                await asyncio.wait_for(spawned.wait(), 2)
+                await sup.stop("peer")
+                self.assertEqual(await next_crop, "stopped")
+                self.assertIsNotNone(children[2].returncode)
+                self.assertEqual(set(sup._jobs), {"clip"})
+                release.set()
+                self.assertEqual(await clip, [])
+            self.assertFalse(sup._jobs)
+            self.assertTrue(all(child.returncode is not None for child in children))
+            images = []
+            self.assertEqual(
+                await sup.recover("first", start, start + 1, images.append), []
+            )
+            self.assertEqual(len(images), 1)
+
+    async def test_cancel_during_cleanup_holds_slot_until_reaped(self):
+        stream = self.main("test", range(4))
+        async with Supervisor([stream]) as sup:
+            await drain(sup)
+            reaping, release = asyncio.Event(), asyncio.Event()
+            children = []
+            reap = worker._reap
+
+            async def delayed(process):
+                children.append(process)
+                reaping.set()
+                await release.wait()
+                await reap(process)
+
+            with patch.object(worker, "_reap", delayed):
+                request = asyncio.create_task(
+                    sup.recover_batch(
+                        "test", 0, lambda: ([], {}), self.fail, prepare=True
+                    )
+                )
+                await asyncio.wait_for(reaping.wait(), 2)
+                request.cancel()
+                try:
+                    await asyncio.sleep(0.02)
+                    self.assertFalse(request.done())
+                    self.assertEqual(
+                        await sup.recover("test", 0, 1, self.fail), [Gap("busy", 0, 1)]
+                    )
+                finally:
+                    release.set()
+                with self.assertRaises(asyncio.CancelledError):
+                    await request
+            self.assertIsNotNone(children[0].returncode)
+            self.assertFalse(sup._jobs)
+
+    async def test_stalled_child_deadline_start_failure_and_reuse(self):
+        stream = self.main("test", range(4))
+        async with Supervisor([stream], Limits(decoders=1, decode_ms=500)) as sup:
+            await drain(sup)
+            buffer = sup.buffers[stream.key]
+            t = buffer.start_ms
+            plan = buffer.ring.plan(t, t + 1)
+            request = {plan[-1][0]: ((0, 0, 1, 1),)}
+
+            def select():
+                return plan, request
+
+            with patch("haven_camera.ingest.worker", side_effect=OSError):
+                self.assertEqual(
+                    await sup.recover_batch("test", 0, select, self.fail, prepare=True),
+                    "decode_error",
+                )
+            self.assertFalse(sup._jobs)
+            spawn = asyncio.create_subprocess_exec
+            children = []
+
+            async def stalled(*args, **kwargs):
+                child = await spawn(
+                    sys.executable, "-c", "import time; time.sleep(30)", **kwargs
+                )
+                children.append(child)
+                return child
+
+            with patch("asyncio.create_subprocess_exec", stalled):
+                result = await asyncio.wait_for(
+                    sup.recover_batch("test", 0, select, self.fail, prepare=True), 2
+                )
+            self.assertEqual(result, "decode_error")
+            self.assertEqual(len(children), 1)
+            self.assertIsNotNone(children[0].returncode)
+            self.assertFalse(sup._jobs)
+            self.assertEqual(buffer.ring.counts["decode_error"], 2)
+            views = []
+            self.assertIsNone(
+                await sup.recover_batch("test", 0, select, views.append, prepare=True)
+            )
+            self.assertTrue(sup.current(views[0]))
+            self.assertFalse(sup._jobs)
+
+    async def test_reset_during_prepare_cannot_select_new_epoch(self):
+        stream = self.main("test", range(4))
+        async with Supervisor([stream]) as sup:
+            await drain(sup)
+            buffer = sup.buffers[stream.key]
+            spawn = asyncio.create_subprocess_exec
+            children = []
+
+            async def reset(*args, **kwargs):
+                child = await spawn(*args, **kwargs)
+                children.append(child)
+                buffer.reset("disconnected", buffer.last_ms)
+                return child
+
+            with patch("asyncio.create_subprocess_exec", reset):
+                result = await sup.recover_batch(
+                    "test", 0, self.fail, self.fail, prepare=True
+                )
+            self.assertEqual(result, "reset")
+            self.assertIsNotNone(children[0].returncode)
+            self.assertFalse(sup._jobs)
 
     async def test_stop_one_camera_cancels_its_job_and_readers_only(self):
         stopped = self.main("stop", [*range(7), 40, 41])

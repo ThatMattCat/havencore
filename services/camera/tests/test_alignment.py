@@ -16,7 +16,7 @@ from test_ingest import sample, stream
 from test_ring import packet
 
 from haven_camera.ingest import Buffer, Limits, Supervisor
-from haven_camera.video import RingLimits, Timing
+from haven_camera.video import RingLimits, Timestamp, Timing
 
 EXTRAS = all(find_spec(name) for name in ("av", "PIL", "lap", "numpy"))
 if EXTRAS:
@@ -27,6 +27,7 @@ if EXTRAS:
     from haven_camera.decoder import _rgb
     from haven_camera.domain import Detection
     from haven_camera.face_views import extract
+    from haven_camera.faces import FaceSelector, _Sample
     from haven_camera.masking import Mask
     from haven_camera.video import Picture
 
@@ -50,6 +51,11 @@ class Planning(unittest.TestCase):
         frame = sub.take(160)
         with patch("haven_camera.ingest._now", return_value=160):
             self.assertEqual(source.aligned_time(frame), 100)
+            target, plan = source.aligned_plan(frame, (2, 1))
+            self.assertEqual(target, main.ring._packet(1).timestamp())
+            self.assertEqual(plan, [(1, True)])
+            with self.assertRaisesRegex(ValueError, "geometry"):
+                source.aligned_plan(frame, (4, 2))
             for err in (11, None):
                 self.assertIsNone(
                     source.aligned_time(replace(frame, uncertainty_ms=err))
@@ -105,18 +111,23 @@ class Measurements(unittest.TestCase):
         key = object()
         samples = []
         for tick in range(0, 301, 50):
-            main.push(packet(tick, key=tick == 0, duration=50), tick)
+            item = packet(tick, key=tick == 0, duration=50)
+            header = item.header.model_copy(
+                update={"width": plane.main[0], "height": plane.main[1]}
+            )
+            main.push(replace(item, header=header), tick)
             if tick and tick % 100 == 0:
                 sub.push(sample(tick), tick)
                 samples.append(SimpleNamespace(sub=sub.take(tick), regions={key: None}))
 
         selector = bench.SharedSelector(plane, source, bench.Meter())
         selector._live[key] = None
+        selector._pending.extend(samples)
         with (
             patch("haven_camera.ingest._now", return_value=300),
-            patch.object(bench, "decode") as decode,
+            patch("haven_camera.ingest.decode") as decode,
         ):
-            asyncio.run(selector._recover(tuple(reversed(samples)), {key: []}))
+            asyncio.run(selector._collect(0, 0))
         decode.assert_awaited_once()
         self.assertEqual(
             decode.await_args.args[2],
@@ -168,7 +179,7 @@ class Measurements(unittest.TestCase):
 
     def test_one_crop_per_distinct_live_region_per_main_frame(self):
         plane = fixture.PLANE
-        selector = bench.PreparedSelector(plane, None, bench.Meter())
+        selector = FaceSelector(plane, None, bench.Meter())
         selector._live = dict.fromkeys(("first", "second", "waiting"))
         left, right, extra = (0, 1, 2, 4), (4, 1, 8, 4), (9, 1, 10, 4)
         first = SimpleNamespace(
@@ -180,24 +191,14 @@ class Measurements(unittest.TestCase):
             }
         )
         second = SimpleNamespace(regions={"second": (right, None)})
-        header = SimpleNamespace(width=plane.main[0], height=plane.main[1])
-        item = SimpleNamespace(sample=SimpleNamespace(header=header), observed_ms=100)
-        ring = SimpleNamespace(_packet=lambda seq: item if seq == 2 else None)
-        args = (
-            ring,
-            {1: False, 2: True},
-            {100: [first, second]},
-            {"first": [], "second": [], "exited": []},
+        stamp = Timestamp(("panorama", "main"), 1, 2, 100, None, None, 0, object())
+        requests = selector._regions(
+            {stamp: [first, second]}, {"first": [], "second": [], "exited": []}
         )
-        self.assertEqual(selector._regions(*args), {2: (left, right)})
-        header.width -= 1
-        with self.assertRaises(ValueError):
-            selector._regions(*args)
+        self.assertEqual(requests, {2: (left, right)})
 
     def test_first_view_prefers_short_prefix_for_each_person_then_all_views(self):
-        from haven_camera.faces import _Sample
-
-        selector = bench.FirstSelector(fixture.PLANE, None, bench.Meter())
+        selector = FaceSelector(fixture.PLANE, None, bench.Meter())
         selector._live = {"first": None, "second": object()}
         batches = {"first": [], "second": []}
         candidates = [
@@ -315,9 +316,11 @@ class Measurements(unittest.TestCase):
                     self.assertLess(
                         row["received_rgb_bytes"], row["full_picture_rgb_bytes"] // 20
                     )
-                elif name == "shared":
+                else:
                     self.assertEqual(
                         row["received_rgb_bytes"], row["full_picture_rgb_bytes"]
                     )
-                else:
-                    self.assertIsNone(row["received_rgb_bytes"])
+                views = row["useful_views_per_track"]
+                self.assertEqual(len(views), row["eligible_tracks"])
+                self.assertEqual(views.count(0), row["tracks_without_crop"])
+                self.assertEqual(sum(views), row["unique_usable_crops"])

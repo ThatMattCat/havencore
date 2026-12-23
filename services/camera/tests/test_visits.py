@@ -1017,9 +1017,15 @@ class TrackVisitTests(VisitCase):
         self.assertIsNone(self.scan(0, SEAM, RIGHT))
         visit = self.scan(200, SEAM, RIGHT)
         self.assertEqual(self.record.observe(self.update), visit)
+        # Each new person gets one early view. Only later batches can
+        # supply different selected timestamps from the same set of scans.
+        poor = {"outcome": "no_face", "reason": "small_crop"}
+        early = self.decisions(poor, poor)
+        self.assertEqual([d.sub.sequence for d in early], [2, 2])
         self.scan(400, SEAM, RIGHT)
         self.scan(600, SEAM, RIGHT)
         known, miss = self.decisions({**KNOWN, "index": 1}, MISS)
+        self.assertEqual([d.key for d in early], [known.key, miss.key])
         self.assertTrue(self.save(known))
         self.assertFalse(self.save(known))
         self.assertTrue(self.save(miss))

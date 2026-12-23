@@ -35,12 +35,13 @@ clip grants stay independent. Shared displays have no visit access.
 The [connected rehearsal](services/camera/verification.md#connected-system-rehearsal)
 checks the same generated visits through the worker and agent, including
 erasure and an exclusive switchback. This ends the CAM-21 coding queue.
-The [CAM-22a follow-up](services/camera/verification.md#full-resolution-head-recovery)
-compares masked decoder crops and prioritizing a first view with the
-existing selector on synthetic H.264 and HEVC panoramas. The new
-strategies remain offline. [CAM-22b through CAM-22d](camera-integration.md#cam-22b--integrate-supervised-decoder-crops)
-use successive fresh conversations for supervised integration, guarded
-recognition and a video-only diagnostic rehearsal. The automatic queue
+[CAM-22b](services/camera/verification.md#supervised-decoder-crops)
+integrates the [offline first-view strategy](services/camera/verification.md#full-resolution-head-recovery)
+into the pilot. The selector covered all three generated tracks on both
+H.264 and HEVC. Decoder preparation shares the media recovery limits.
+[CAM-22c and CAM-22d](camera-integration.md#cam-22c--verify-the-full-resolution-recognition-path)
+use successive fresh conversations for full-resolution guarded recognition
+and a video-only diagnostic rehearsal. The automatic queue
 ends before the live walk. Use separate conversations for that walk
 and any later history-only pilot, each with its own approval.
 Keep the pilot off. Use the [one-camera checklist](services/camera/operator.md#one-camera-checklist)

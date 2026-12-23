@@ -132,10 +132,17 @@ missing observation require different fixes. See [scenario v1](README.md#scenari
 
 ## Upgrade or revert
 
-Camera 0.35.1 adds [decoder-side crop measurements](README.md#offline-alignment-and-crop-check).
-Keep the decoder child and parent from the same package. The existing
-pilot continues to request full pictures. Upgrading or reverting this
-comparison requires no settings, client or data migration.
+Camera 0.35.2 uses [supervised decoder crops](README.md#face-selection)
+for enabled recognition in pilot and replay. Replace parent and children
+together with the worker stopped. Reverting to 0.35.1 restores the
+whole-picture selector and its [coverage limits](../../docs/services/camera/verification.md#supervised-decoder-crops).
+No settings, client, gallery or data migration is required. The
+[comparison](README.md#offline-alignment-and-crop-check) keeps `selector`
+as the original baseline and uses `first` for the current worker. All
+six strategies report RGB byte counts and useful views per track.
+
+Camera 0.35.1 introduced the offline decoder-side crop comparison.
+Its pilot continued to request full pictures.
 
 Camera 0.35.0 adds [measured paths](README.md#measured-object-paths).
 Run the repeatable `haven-camera-settings init` against the private

@@ -100,8 +100,16 @@ async def decode(
                 if regions is None:
                     number = int(line)
                 else:
-                    number, returned = json.loads(line)
-                    if tuple(map(tuple, returned)) != expected.get(number):
+                    response = json.loads(line)
+                    if not isinstance(response, list) or len(response) != 2:
+                        raise ValueError("invalid crop response")
+                    number, returned = response
+                    if (
+                        type(number) is not int
+                        or number not in expected
+                        or returned != [list(box) for box in expected[number]]
+                        or any(type(n) is not int for box in returned for n in box)
+                    ):
                         raise ValueError("unexpected crop response")
                 item = ring._packet(number)
                 if number not in expected or item is None:

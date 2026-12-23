@@ -50,8 +50,8 @@ class TaggedCapture(Capture):
         super().__init__()
         self.tags = {}
 
-    async def aligned(self, sub, *, tolerance_ms):
-        picture = await super().aligned(sub, tolerance_ms=tolerance_ms)
+    def picture_for(self, sub):
+        picture = super().picture_for(sub)
         image = Image.new("RGB", (picture.width, picture.height))
         for box, code in self.tags[sub.sequence]:
             left, _, right, _ = box.box
@@ -535,16 +535,24 @@ class ConnectedPilot(GuardedPilot):
             self.assertEqual(worker.faces.counts["stale"], 1)
             self.assertNotIn(self.person, str(await self.visit()))
 
-            # The middle view is the only usable crop in a newest-first batch.
-            for ms, code in ((1000, TURNED), (1200, KNOWN), (1400, TINY)):
+            # First get a poor view on the new segment. The next batch
+            # has three views and only the middle crop is usable.
+            await scan(1000, (SEAM, TURNED))
+            await worker._face_job
+            (early,) = decisions(await self.visit())
+            self.assertEqual(early["decision"]["reason"], "large_pose_angle")
+            self.assertIsNone(early["crop"])
+            for ms, code in ((1100, TURNED), (1200, KNOWN), (1400, TINY)):
                 await scan(ms, (SEAM, code))
             await worker._face_job
             (known,) = [r for r in decisions(await self.visit()) if r["crop"]]
             self.assertEqual(known["gallery_revision"], changed["gallery"])
             self.assertEqual(known["decision"]["person_id"], self.person)
             self.assertEqual(known["decision"]["index"], 1)
-            self.assertEqual((known["segment"], known["sequence"]), (5, 7))
-            self.assertEqual(known["main_timing"]["sequence"], 57)
+            self.assertEqual(known["member_id"], early["member_id"])
+            self.assertEqual(known["segment"], early["segment"])
+            self.assertEqual((known["segment"], known["sequence"]), (5, 8))
+            self.assertEqual(known["main_timing"]["sequence"], 58)
             self.assertEqual(known["crop"], [928, 128, 992, 192])
 
             await scan(1600)

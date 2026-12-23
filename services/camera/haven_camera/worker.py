@@ -52,11 +52,22 @@ async def subprocess_worker(*command, env: dict[str, str]):
         if process.returncode is None:
             with suppress(ProcessLookupError):
                 process.kill()
-        # Drain a partial frame as well. A full pipe can otherwise block wait().
-        while await process.stdout.read(65536):
-            pass
-        # Keep a timer armed while reaping. In an isolated runtime the
-        # child watcher's wakeup socket may be disabled even for local IPC.
-        while process.returncode is None:
-            await asyncio.sleep(0.01)
-        await process.wait()
+        # Cancellation can arrive while a successful decode is already
+        # closing its pipes. Do not return the slot until the child is gone.
+        reaping = asyncio.create_task(_reap(process))
+        try:
+            await asyncio.shield(reaping)
+        except asyncio.CancelledError:
+            await reaping
+            raise
+
+
+async def _reap(process):
+    # Drain a partial frame as well. A full pipe can otherwise block wait().
+    while await process.stdout.read(65536):
+        pass
+    # Keep a timer armed while reaping. In an isolated runtime the
+    # child watcher's wakeup socket may be disabled even for local IPC.
+    while process.returncode is None:
+        await asyncio.sleep(0.01)
+    await process.wait()

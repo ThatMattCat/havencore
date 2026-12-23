@@ -3,12 +3,13 @@
 import asyncio
 import json
 import os
+import sys
 import tempfile
 import unittest
 from dataclasses import replace
 from datetime import timedelta
 from pathlib import Path
-from unittest.mock import AsyncMock, Mock
+from unittest.mock import AsyncMock, Mock, patch
 from uuid import uuid4
 
 import psycopg
@@ -358,6 +359,57 @@ class FaceReplayTests(PostgresCase):
                         output.mux(packet)
                 for packet in stream.encode(None):
                     output.mux(packet)
+
+    @unittest.skipUnless(MODEL, "requires pinned SSD")
+    def test_failed_start_and_stalled_decoders_keep_person_visit_and_scanning(self):
+        self.generated()
+        self.publish(0)
+        spawn = asyncio.create_subprocess_exec
+        failed = False
+        children = []
+
+        async def fail_unpack(*args, **kwargs):
+            nonlocal failed
+            if args[-1] != "haven_camera.unpack":
+                return await spawn(*args, **kwargs)
+            if not failed:
+                failed = True
+                raise OSError("synthetic startup failure")
+            # The selector deadline must reap a real stalled child long
+            # before the supervisor's ten-second media limit.
+            child = await spawn(
+                sys.executable, "-c", "import time; time.sleep(30)", **kwargs
+            )
+            children.append(child)
+            return child
+
+        async def run():
+            async with await self.peer.start():
+                with patch("asyncio.create_subprocess_exec", fail_unpack):
+                    return await asyncio.wait_for(
+                        replay(
+                            self.db,
+                            ENTRY,
+                            self.inventory,
+                            self.root,
+                            Path(MODEL),
+                            self.root,
+                        ),
+                        20,  # Includes CPU model startup and every batch.
+                    )
+
+        report = asyncio.run(run())
+        self.assertEqual(report["faces"]["decode_error"], 1)
+        self.assertGreater(len(children), 1)
+        self.assertEqual(report["faces"]["timeout"], len(children))
+        self.assertTrue(all(child.returncode is not None for child in children))
+        self.assertFalse(report["capture"].get("gap"))
+        self.assertFalse(self.peer.requests)
+        rows = self.detail()["observations"]
+        self.assertGreaterEqual(
+            len([row for row in rows if row["label"] == "person"]), 2
+        )
+        self.assertFalse(any(row["decision"] for row in rows))
 
     @unittest.skipUnless(MODEL, "requires pinned SSD")
     def test_generated_h264_cpu_replay_sends_only_masked_heads(self):

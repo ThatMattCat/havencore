@@ -2820,7 +2820,7 @@ expected owner's region. All comparisons retain the 220 ms wait,
 **Why the first view matters.** In an HEVC trace, the first two pictures
 in a batch arrived at 1,873 and 1,958 ms. The third arrived at 2,021 ms.
 The 2,000 ms reset invalidated the whole batch before the matcher could
-use either earlier view. The [first-view strategy](../../../services/camera/haven_camera/alignment_benchmark.py)
+use either earlier view. The [first-view strategy](../../../services/camera/haven_camera/faces.py)
 prioritizes one aligned picture per admitted person when any of them
 is new. It picks the shortest decode prefix with newest first on ties.
 The next batch can again consider several views. Starting a disposable
@@ -2887,13 +2887,99 @@ during transfer produced no partial pictures. [Selector checks](../../../service
 cover shared targets, per-person admission, tie order, subsequent views
 and geometry changes. Missing and masked frame codes remain unusable.
 
-**Scope.** Only the kit requests regions. The supervised pilot still
-uses its original selector. Generated packets lack real camera jitter
+**Scope.** In 0.35.1 only the kit requested regions. The pilot used
+its original selector. Generated packets lack real camera jitter
 and scene complexity. The fixture uses shape detection and an in-memory
 marker reader. It cannot measure facial recognition accuracy or remaining
 time under a real matcher workload. See [integration follow-up](../../todo.md#camera-service-follow-ups)
 before trialing recognition. No live camera, gallery, device, deployment
 or notification was involved.
+
+## Supervised decoder crops
+
+CAM-22b, 2026-12-23 UTC. Camera 0.35.2 uses the same
+[FaceSelector](../../../services/camera/haven_camera/faces.py) for
+opted-in replay, the single-camera pilot and the `first` pass in the
+[generated comparison](../../../services/camera/README.md#offline-alignment-and-crop-check).
+The `selector` pass preserves the original approach of recovering
+one whole picture per preview. The painted detector, marker reader
+and synthetic arrival clock stay in the comparison.
+
+**Coverage and latency.** Ran both commands on the local CPU image
+with the [CAM-22a inputs and container limits](#full-resolution-head-recovery).
+Each of the twelve passes saw 34 eligible observations and three
+tracks. The counts below follow the short pass, the next pass before
+the reset and its continuation in the new epoch. Both streams reset
+once. Each main ring reported one packet gap and six skipped dependents.
+No scan gaps, preview overwrites, input expiry or decode errors occurred.
+Other isolated tests ran on the same host.
+
+| Main | Strategy | Useful views per track | Timeouts / batches | Batch p50 / p95 ms | Preview arrival to useful crop p50 / p95 ms | Completed RGB bytes |
+|---|---|---|---|---|---|---:|
+| H.264 | Original | 0, 0, 0 | 2 / 5 | 675 / 765 | No useful crop | 149,299,200 |
+| H.264 | Supervised first views | 1, 1, 3 | 0 / 9 | 187 / 294 | 439 / 465 | 16,354,800 |
+| HEVC | Original | 0, 0, 0 | 3 / 5 | 761 / 788 | No useful crop | 99,532,800 |
+| HEVC | Supervised first views | 1, 1, 3 | 0 / 8 | 184 / 515 | 580 / 705 | 13,381,200 |
+
+Batch times start at the end of the 220 ms wait and include cleanup.
+The 750 ms deadline and 80 ms alignment limit stayed fixed. The p95
+is the maximum in these small samples. The first-view runs rejected
+10 and 6 unaligned samples respectively. The corresponding full
+pictures for the completed transfers would take 547,430,400 and
+447,897,600 bytes. Crops saved 97% of those RGB bytes. The original
+selector completed fewer pictures. Neither byte measure includes
+partial reads, compressed input, headers or child memory.
+
+The prepared all-views pass yielded 3, 3, 6 useful views on H.264
+and 3, 0, 5 on HEVC. First views preserved coverage on both with
+fewer later samples. In three more first-view runs per codec using
+Python 3.10.12 and PyAV 16.1.0, both early tracks received one useful
+view every time. The last track received four to five on H.264 and
+three to four on HEVC. Across those repeats, 35 useful views reached
+the sink in 51 batches with no timeouts, scan gaps or decode errors.
+The slowest batch took 504 ms. The longest preview-to-crop interval
+was 789 ms including the wait. Real scheduling, mask position and
+drift affect which later samples survive.
+
+**Admission and cleanup.** [Supervisor](../../../services/camera/haven_camera/ingest.py)
+reserves one recovery slot for a disposable child before preparation.
+It selects the latest pending samples after the wait, merges keyframe
+prefixes in decode order and releases the slot after reaping, before
+matching. [Recovery tests](../../../services/camera/tests/test_recovery.py)
+covered per-camera and global limits with a competing clip and still,
+cancellation during preparation and cleanup, a stopped peer, startup
+failure, a stalled subprocess and an epoch reset. The tests checked
+return codes, empty job tables and slot reuse. Reordered masked crops
+matched whole-picture extraction byte for byte, including mask edges.
+Short reads, malformed replies and eviction during transfer failed closed.
+
+**Delivery.** [Selector tests](../../../services/camera/tests/test_faces.py)
+checked the exact packet stamp, original preview, geometry, segment
+and visit generation, including expiry or exit while waiting for the
+writer. A writer lock wait consumes batch time. An admitted SQL write
+finishes before the lock is released, even if the deadline passes.
+[Generated replay](../../../services/camera/tests/test_face_replay.py)
+retained person sightings without face requests after a failed decoder
+start followed by stalled subprocesses. The selector timed out and
+reaped each child without a scan gap. The first integration run lost
+an unmatched still and a clip. Preparing another batch could take
+the slot ahead of queued evidence. Queued stills and clips now get
+priority within the existing wait. Work arriving after admission can
+still see a busy slot. Whole-picture evidence requires its existing
+separate permissions and exact sighting checks.
+
+The smaller [guarded rehearsal](#guarded-face-matching) now checks a
+poor first view on a new segment, followed by three views. Only the
+middle view qualified. The identified crop remained (928, 128, 992, 192)
+on segment 5, preview 8 and main 58. The early and later results belonged
+to the same member. The [connected rehearsal](#connected-system-rehearsal)
+also passed, including all seven virtual-clock cases with no missed
+passes, false reviews, stale results or scan gaps.
+
+**Scope.** These full-size measurements end at the in-memory reader.
+[CAM-22c](../../camera-integration.md#cam-22c--verify-the-full-resolution-recognition-path)
+covers guarded matching and writes at panorama size. No live capture,
+model accuracy trial, deployment or delivery took place.
 
 ## Release and recovery
 

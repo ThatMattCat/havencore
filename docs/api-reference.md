@@ -763,12 +763,16 @@ in the burst. `gap` means none completed. These are process-local counters.
 An opted-in recognition pilot adds aggregate fields to the private
 per-camera `counts` map. Omitted counters have not incremented.
 `face_eligible` counts reliable person associations with an identity key,
-`face_queued` counts accepted regions and `face_aligned` counts decoded
-main pictures passing alignment, geometry and freshness checks.
-`face_requests` counts matcher attempts and `face_views` the crops in
-those attempts. Multiple subjects may share a picture and several views
-may share a request. `face_unaligned`, `face_geometry`, `face_ambiguous`,
-`face_stale`, `face_busy`, `face_timeout` and `face_unavailable` describe
+`face_queued` counts accepted regions and `face_aligned` counts previews
+paired with a decoded main picture after alignment, geometry and freshness
+checks. Several previews can use one packet. `face_superseded` includes
+previews displaced by newer samples or by [first-view selection](../services/camera/README.md#face-selection).
+`face_busy` includes decoder contention. `face_decode_error` includes
+startup and transfer failures. `face_requests` counts matcher attempts
+and `face_views` counts the crops in those attempts. Multiple subjects
+may share a picture and several views may share a request.
+`face_unaligned`, `face_geometry`, `face_ambiguous`,
+`face_stale`, `face_timeout` and `face_unavailable` describe
 lost opportunities. `face_no_face`, `face_uncertain`, `face_unmatched`
 and `face_identified` count committed decisions. The aggregate counters
 contain no person IDs or crop coordinates. They are separate from

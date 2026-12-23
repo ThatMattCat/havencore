@@ -96,6 +96,16 @@ class ReplayEvidence:
             window = self.windows[member]
             window.end = min(window.limit, now + max(1, self.post))
 
+    async def before_prepare(self, ready: float):
+        """Give already queued stills and clips the first use of the decoder."""
+        remaining = ready - self.loop.time()
+        if remaining > 0:
+            try:
+                await asyncio.wait_for(self.pending.join(), remaining)
+            except asyncio.TimeoutError:
+                # Admission still rejects a busy camera at the batch boundary.
+                pass
+
     async def finish(self):
         if not self.stopping.is_set():
             for window in self.windows.values():
@@ -126,9 +136,9 @@ class ReplayEvidence:
                     job = await asyncio.wait_for(self.pending.get(), 1)
                 except asyncio.TimeoutError:
                     continue
-                if job is None:
-                    break
                 try:
+                    if job is None:
+                        break
                     if isinstance(job, Window):
                         await self._clip(job)
                     else:
@@ -139,6 +149,8 @@ class ReplayEvidence:
                     self.counts["unavailable"] += 1
                 except (OSError, EOFError, ValueError):
                     self.counts["media_error"] += 1
+                finally:
+                    self.pending.task_done()
         except Exception:
             self.stopping.set()
             raise

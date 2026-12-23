@@ -14,7 +14,7 @@ after 90 seconds should still be visible in the same ongoing activity.
 
 | Stage | What exists | Remaining proof |
 |---|---|---|
-| Capture | Independent preview motion, periodic scanning and compressed main video in RAM | [Decoder cropping](services/camera/verification.md#full-resolution-head-recovery) measured offline. Pilot integration, physical alignment and coverage remain open |
+| Capture | Independent preview motion, periodic scanning, compressed main video in RAM and [supervised decoder crops](services/camera/verification.md#supervised-decoder-crops) | Full-resolution matching under load, physical alignment and coverage |
 | Tracking | Per-camera tracks, [measured paths](services/camera/verification.md#measured-object-paths), line crossings, dwell and zone facts | Physical timing and coverage |
 | Identity | [Guarded matcher](services/camera/verification.md#guarded-face-matching), quality and ambiguity gates, revisioned decisions | Physical alignment, model accuracy and latency with real workloads require separate trials |
 | Visit | [Dashboard and granted phone playback](services/camera/verification.md#connected-visit-playback) and [connected rehearsal](services/camera/verification.md#connected-system-rehearsal) | Physical timing, accuracy, resource limits and separately approved rollout |
@@ -164,12 +164,8 @@ later views. A delayed batch can lose every crop when a person leaves
 or the camera reconnects. See [measurements](services/camera/verification.md#full-resolution-head-recovery)
 for the coverage and timing tradeoff.
 
-Only the comparison uses the new scheduling and crop requests. Before
-using them in the pilot, exercise the supervisor's decoder slots, stop
-and cancellation behavior alongside clip and still recovery. Repeat
-the guarded matcher checks with these views, including crossing people,
-and measure the time left for inference. Keep physical alignment and
-any camera trial separate. No synthetic offset configures a camera.
+CAM-22a tested scheduling and crop requests offline. CAM-22b integrates
+the selector into the pilot. No synthetic offset configures a camera.
 
 ## CAM-22b · Integrate supervised decoder crops
 
@@ -198,7 +194,9 @@ detectors, markers and clocks out of the service.
 
 ## CAM-22c · Verify the full-resolution recognition path
 
-Use the integrated selector from CAM-22b in the [guarded rehearsal](services/camera/verification.md#guarded-face-matching).
+Start with the [CAM-22b results](services/camera/verification.md#supervised-decoder-crops).
+Use the same [selector](../services/camera/haven_camera/faces.py) in
+the [guarded rehearsal](services/camera/verification.md#guarded-face-matching).
 Exercise the real private socket and matching logic with generated
 video, isolated storage, synthetic model outputs and a disposable
 gallery. Check how much of the batch remains for matching and writing.
