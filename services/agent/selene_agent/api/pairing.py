@@ -14,6 +14,7 @@ from selene_agent.api import (
     camera_visits,
     companion_memory,
     display_alerts,
+    display_conversation,
     display_streams,
     displays,
     face,
@@ -332,6 +333,13 @@ async def alert_frame(assignment: UUID, event_id: UUID, device: Paired, credenti
 @router.get("/display")
 async def dashboard(device: Paired, credential: Secret):
     return await displays.dashboard(device, credential)
+
+
+@router.post("/display/conversation")
+async def display_chat(body: display_conversation.Conversation, request: Request, device: Paired, credential: Secret):
+    if "x-havencore-dashboard" in request.headers or "x-display-editor" in request.headers:
+        displays._deny()
+    return await display_conversation.converse(request.app.state, device, credential, body)
 
 
 @router.post("/display")

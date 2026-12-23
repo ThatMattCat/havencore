@@ -207,6 +207,16 @@ Live walks and recognition are separate owner decisions.
     is unverified. No live access, real matching, deployment, client
     change or delivery.
 
+### Shared display voice
+
+- [x] Let Selene handle natural conversation and device requests on Kiosk.
+  - 2026-12-23 UTC. [Paired conversations](companion-pairing.md#ask-selene-conversations)
+    use only the display selection and existing action grants. Passed
+    106 isolated agent checks and the [Android checks](../../havencore-companion-app/docs/companion-roadmap.md#implementation-handoff).
+    Updated the API reference, board, owner guides, kiosk design and wire
+    contract. Simulated model, HA and audio. No deployment or install.
+    Verify live phrasing, response timing, audio and TalkBack on hardware.
+
 ## Owner-approved rollout
 
 These are separate decisions outside the automatic queue. Record actual

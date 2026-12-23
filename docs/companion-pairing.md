@@ -1305,9 +1305,9 @@ to HA cannot be withdrawn. There is no automatic retry.
 Update the agent before the tablet. No new owner grant is needed. Typed
 and spoken [kiosk requests](../../havencore-companion-app/docs/kiosk-design.md#requests-on-a-published-dashboard)
 use the published selection and [per-action grants](#display-controls-hc-33).
-The tablet resolves requests locally. Filters, scroll position and layout
-do not change access. Speech transcription and synthesis use the existing
-services. No model, personal history, camera frame or home tool is involved.
+The tablet resolves typed requests locally. [Ask Selene](#ask-selene-conversations)
+uses the same selection for natural speech. Filters, scroll position
+and layout do not change access.
 
 After an explicit tap, each `POST /display` carries one exact command
 plus `expected_area`. Use the reviewed HA area ID or an empty string
@@ -1323,6 +1323,36 @@ individual action and fresh HA state, and rechecks access after the
 readback. The first failure or uncertain result stops the sequence.
 Earlier changes can stand. Reload the dashboard before another attempt.
 Never replay a failed POST. See `tests/test_display_requests.py`.
+
+## Ask Selene conversations
+
+Update the agent and tablet. An assigned display with **Allow voice
+requests** uses the [paired conversation route](api-reference.md#paired-companion-api)
+when `GET /display` returns `voice_chat: true`. Older versions keep
+the original room phrases. No new invitation or device grant is needed.
+
+`POST /display/conversation` takes the display bearer, current
+assignment and revision, local selection, question and up to six prior
+question and answer pairs. The agent intersects the selection with a
+fresh dashboard read. The local model gets the current room, names,
+readings and actions for those devices. The prompt excludes cameras,
+owner inventory and phone data. The agent bypasses personal sessions,
+saved chat, long-term memory and unrestricted home tools. It checks the
+pairing again before returning the reply.
+
+A reply contains either short speech or proposed changes. Only an
+allowed action on a current device can become a proposal. No device
+service runs in this route. The tablet reviews the exact targets,
+requires a tap and uses the usual verified [controls](#display-controls-hc-33).
+A model can misunderstand a name, so check the room and intended result.
+
+Under the tablet PIN, **After Selene speaks** controls automatic
+follow-ups. **Allow online lookups** defaults off. If enabled, Selene
+can send a query to one configured public service per turn through
+Brave Search, WeatherAPI, Wikipedia or Wolfram Alpha. Tool logs and the
+remote service may retain search terms. The result can only produce a
+spoken answer. See the [Android wire contract](../../havencore-companion-app/docs/wire-protocol.md#kiosk-voice)
+and [setup](../../havencore-companion-app/README.md#ask-selene-in-kiosk).
 
 ## Live kiosk cameras (HC-35)
 

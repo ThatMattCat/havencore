@@ -258,7 +258,8 @@ async def dashboard(device: Device, credential: str):
         targets = await camera_alerts.room_targets(device.pairing_id, device.assignment)
         manager = await device_registry.manager(device.pairing_id)
         await _recheck(device, credential)
-        return {"revision": device.dashboard_revision, "dashboard": saved.dashboard if saved else None,
+        return {"voice_chat": True, "revision": device.dashboard_revision,
+                "dashboard": saved.dashboard if saved else None,
                 "management": manager["grant_id"] if manager else None,
                 "camera_alerts": bool(targets), "camera_previews": any(t["preview_entity"] for t in targets),
                 "alerts": bool(rules), "alert_camera": any(rule["camera"] for rule in rules),

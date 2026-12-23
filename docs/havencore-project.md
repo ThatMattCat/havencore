@@ -358,6 +358,17 @@ retain their previous sizes.
 - See [rollout checks](#deployment-and-hardware-evidence) for live image
   results. Phone interaction and spoken requests remain hardware checks.
 
+### Ask Selene on shared displays
+
+[Paired conversations](companion-pairing.md#ask-selene-conversations)
+use the local model for every spoken request. Give Selene the current
+display selection and permitted controls, excluding cameras. Keep
+device changes behind tablet review and the existing server checks.
+[Android](../../havencore-companion-app/docs/kiosk-design.md#room-voice)
+keeps context only for the open panel. Repeated listening and public
+lookups have separate local opt-ins. Update the agent before the tablet.
+Verified in simulation only, 2026-12-23 UTC.
+
 ### Kiosk camera audio
 
 Deployed to the agent and tablet, 2026-12-21 UTC. The existing [stream
@@ -1764,7 +1775,7 @@ remains open for the configurable kiosk builds.
 | Calendar | Both | Choose one source of truth for edits. Existing HA read/create and deferred CalDAV work are in [todo.md](todo.md). |
 | Phone capabilities | Both | Add a typed result path for cancellation, denial, launch and completion. Decide which capabilities each paired device offers. |
 | Automation trials | Server first | Replay a conditional alert on sensor history with no side effects. Count missed data separately. |
-| Voice continuity | Both | Kiosk supports Stop and one opt-in follow-up. Test real echo and timing before extending this to personal sessions. See [longer-term experiments](stretch-goals.md). |
+| Voice continuity | Both | Kiosk supports Stop, tap replies and optional listening once or until quiet. Test real echo and timing before extending this to personal sessions. See [longer-term experiments](stretch-goals.md). |
 
 ## Decisions to carry between chats
 
