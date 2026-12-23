@@ -121,9 +121,17 @@ The [phone update](camera-integration.md#cam-26) remains in the existing
 partial [history row](../../havencore-companion-app/docs/mobile-coverage.md#cameras-and-people).
 Never transfer identity across members. The existing grants still apply.
 There is no change to processing authority or the running service.
-If detection is slow on either pass, the [USB Coral](camera-integration.md#when-to-try-the-coral)
-is available for short bursts after motion. Sustained use is unverified.
-Live trials and multi-camera production ownership remain separate.
+
+**Detector decision after CAM-26b.** The owner selected a [warm Coral
+for Fluent and CPU for Clear](camera-integration.md#when-to-try-the-coral)
+with CPU fallback. CAM-26b1 integrates that option. CAM-26b2 measures
+[overlapping triggers](camera-integration.md#measuring-overlapping-motion)
+and monitoring overhead before CAM-26c resumes phone work. The current
+pilot still requires CPU. The [one-camera comparison](services/camera/verification.md#two-pass-coral-comparison)
+used generated video. Three-camera throughput and sustained use remain
+unverified. Schedule the [USB load check](next-steps.md#coral-load-check)
+separately. Live trials and multi-camera ownership remain separate.
+
 The full rollout retains the CAM-15b
 [operator checks](services/camera/operator.md), [Android checklist](../../havencore-companion-app/docs/mobile-design.md#camera-release-checks)
 and [remaining gates](next-steps.md#owner-approved-rollout).

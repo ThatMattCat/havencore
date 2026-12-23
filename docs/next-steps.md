@@ -18,9 +18,10 @@ Never create a new branch for each item. Pushing needs a separate request.
 
 **Starting point.** See [camera status and remaining work](camera-integration.md).
 CAM-23 through CAM-26 cover a fast Fluent result and updates to the
-same visit from buffered Clear video. Use CPU and generated inputs. No
-USB Coral access. Frigate, HA face capture and routines remain
-authoritative. The new processor stays off.
+same visit from buffered Clear video. Use generated inputs, CPU and
+simulated Coral workers. Physical USB tests are [scheduled separately](#coral-load-check).
+Frigate, HA face capture and routines remain authoritative.
+The new processor stays off.
 Keep `AUTONOMY_CAMERA_ALERTS={}` outside isolated tests.
 [Prior checks](camera-steps-13-16.md) are historical.
 
@@ -465,6 +466,22 @@ Isolated tests only. Keep existing grants and the worker history-only.
   design, review, readiness, plan, milestones and board. Synthetic only.
   No API, grant, Android code, hardware, deployment or delivery changes.
 
+- [ ] CAM-26b1 · Run Fluent detection on a warm Coral with Clear on CPU
+  Follow the [detector plan](camera-integration.md#when-to-try-the-coral).
+  Reuse the existing pool for Fluent. Keep CPU-only operation and the
+  single-camera guard. Verify independent Clear settings, object labels,
+  one evolving visit, reduced-rate fallback and recovery with simulated
+  USB startup, loss and reconnect. Keep actual USB access out of this step.
+
+- [ ] CAM-26b2 · Measure simultaneous camera activity with low overhead
+  Reuse [camera health](../services/camera/README.md#camera-health).
+  Follow the [measurement plan](camera-integration.md#measuring-overlapping-motion).
+  Check one and three simultaneous triggers, queue fairness, fallback,
+  Clear lag and monitoring cost with generated inputs and a simulated
+  Coral. Keep multi-camera ownership outside the pilot. Supply a short
+  repeatable [hardware comparison](next-steps.md#coral-load-check) for separate use.
+  Record capacity limits once. Avoid an automatic tuning loop.
+
 - [ ] CAM-26c · Update the granted phone visit in place
   Follow companion guidance. Handle the same revisions, older
   servers, offline refresh, mixed permissions, revocation and
@@ -473,15 +490,18 @@ Isolated tests only. Keep existing grants and the worker history-only.
 
 - [ ] CAM-26d · Rehearse both passes end to end
   Run the connected stack with generated panoramas and fake
-  recipients. Compare history, stills and clips under contention.
+  recipients. Check the simulated Fluent Coral path and CPU fallback
+  during Clear replay. Compare history, stills and clips under contention.
   Verify late arrivals, review, evidence ownership, expiry, failure
   and rollback. Keep unsafe media combinations disabled.
 
 - [ ] CAM-26e · Package the CPU candidate and record readiness
   Rehearse upgrade, simulated load, recovery and emergency stop.
-  Verify operator commands on disposable inputs. Record versions,
-  limits and unresolved gates in the milestone record. End the queue
-  before any hardware, household input, install or deployment.
+  Verify operator commands on disposable inputs. Check the independent
+  CPU package and the [test-only Coral path](../services/camera/README.md#coral-image-and-device-free-check)
+  without USB. Record versions, measured limits and unresolved gates
+  in the milestone record. Stop before any hardware, household input,
+  install or deployment.
 
 ### CAM-21 · Connect direct video to camera visits
 
@@ -650,6 +670,19 @@ The [camera list](services/camera/runbook.md#first-run) is deployed and
 the metadata-only check passed. Leave Frigate recording. No manual
 inventory is needed for discovery. Live images and location edits are
 outside that check.
+
+### Coral load check
+
+After CAM-26b2, schedule a short USB comparison separately with the
+owner. Use [generated inputs only](camera-integration.md#measuring-overlapping-motion)
+and the integrated Fluent pool. Compare a warm Coral against configured
+CPU with Clear on CPU in both cases. Check one camera and three starting
+together under the same competing load. Record actual detector use,
+coverage and the slowest camera alongside CPU cost and replay lag on
+the [board](havencore-project.md#device-checks). Keep this separate
+from live trials, continuous use and rollout. No automatic reruns.
+
+### Camera rollout
 
 The [earlier trials](camera-steps-13-16.md#temporary-trials) and
 [offline rehearsal](services/camera/verification.md#video-only-walk-rehearsal)

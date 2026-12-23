@@ -68,16 +68,14 @@ and its calibration checks intact.
 | [CAM-23](#cam-23) · Fluent | All four offline steps complete. [Preview-only visits](services/camera/verification.md#fluent-visits) and [tracking check](services/camera/verification.md#fluent-tracking-check) passed. | Two generated passes on one connection. The return still had gaps between reliable matches. |
 | [CAM-24](#cam-24) · Buffered Clear | Fourteen offline checks complete. [Worker reuse](services/camera/verification.md#clear-worker-reuse) kept up on both codecs with and without searches. | Passed for one generated camera. Only the opt-in worker uses the tested reuse policy. |
 | [CAM-25](#cam-25) · One evolving report | All five offline steps complete. [One worker](services/camera/verification.md#guarded-two-pass-worker) updated the same history entry on both codecs. | Fluent survived Clear failure. Keep the pilot off. |
-| [CAM-26](#cam-26) · Clients and release | [Agent reads](services/camera/verification.md#two-pass-agent-reads) and [dashboard updates](services/camera/verification.md#two-pass-dashboard) verified in isolation. Three steps remain. | Update the phone, rehearse both clients, then check the CPU package and rollback. |
+| [CAM-26](#cam-26) · Detection, clients and release | [Agent reads](services/camera/verification.md#two-pass-agent-reads) and [dashboard updates](services/camera/verification.md#two-pass-dashboard) verified in isolation. Five steps remain. | Integrate Coral on Fluent, measure overlap, update the phone, rehearse both clients and check packaging and rollback. |
 | [CAM-15 to CAM-20](#from-rehearsal-to-daily-use) · Real service | Only limited trials and dashboard release completed | Approved comparison, calibration, one-camera history, selected options, stability and expansion. |
 
-**Estimate after CAM-26b.** One-camera CPU replay, agent reads and
-dashboard updates passed on generated inputs. Allow **three further sessions** through
-the isolated rehearsal. The initial estimate for all five CAM-26 steps
-was 4–8 hours. New models, hardware trials, approval
-waits and rollout are additional work.
-The three-camera results rule out expansion on this configuration,
-even with Fluent alone.
+**Estimate after CAM-26b.** Allow **five further coding sessions**
+through packaging. Two cover the new detector choice and measurements.
+The phone, connected rehearsal and release checks retain their original
+IDs. The [USB load check](next-steps.md#coral-load-check) and rollout
+are separate. Earlier three-camera CPU results leave expansion blocked.
 
 **What can wait.** A useful first version needs paths, object classes,
 person recognition when supported and one updated history entry. Sound,
@@ -262,29 +260,70 @@ still need checks before rollout.
 
 ### When to try the Coral
 
-**Optional acceleration.** The [physical Coral comparison](services/camera/verification.md#two-pass-coral-comparison)
-favored Coral for Fluent and CPU for Clear when prompt person detection
-matters. Without extra searches, this split cut person confirmation p95
+**Owner choice after CAM-26b.** Use a warm Coral for Fluent object
+detection and CPU for Clear. Keep CPU selectable for both. In the
+[physical comparison](services/camera/verification.md#two-pass-coral-comparison)
+without extra searches, this split cut person confirmation p95
 from 419 to 162 ms and reduced total CPU work by 27%. CPU alone processed
 Clear fastest. With searches, the split kept up at 10.27 samples/s
 while sharing one Coral fell behind at 9.21 samples/s. These results come
-from short generated walks. The two-pass pilot still requires CPU.
-Keep CPU as a fallback. If CPU capacity becomes a blocker again,
-review the measured alternatives before adding more optimization steps.
+from short generated walks. The two-pass pilot still requires CPU
+until CAM-26b1. Keep the new option off by default.
 
-The [earlier USB trial](services/camera/verification.md#usb-coral-results)
-measured about 55–57 tiled detector calls/s against about 38 for ONNX
-CPU on drawings. The models differ. Three busy cameras at ten scans/s
-and two calls per scan could demand **60 calls/s**. Quiet scenes usually
-need less. Measure actual demand and fairness before choosing a backend.
+**CAM-26b1.** Reuse [CoralPool](../services/camera/haven_camera/coral.py)
+for motion-triggered and periodic Fluent scans. Startup took about
+2.94 s, so keep one delegate ready between bursts. Use the existing
+detector preference for Fluent. Give Clear its own CPU profile and
+sessions. Preserve scanner checks, masks, deadlines, single ownership,
+history-only delivery and independent recovery. Preserve supported
+vehicle subtypes in the TFLite adapter. Test person, animal and vehicle
+labels across both detectors.
+Verify the actual producer on a complete scan, including a failed
+second tile, reduced-rate CPU fallback, reconnect and stop. Keep the
+same visit through a detector change. Test with a simulated delegate.
 
-The delegate took about 2.94 s to start, so test keeping it ready
-between motion bursts. Evaluate sustained use separately with owner
-approval. Check errors, latency, heat where observable, disconnect,
-restart, reduced-rate CPU fallback
-and recovery. Confirm the [runtime and packaging constraints](services/camera/verification.md#pinned-release-rehearsal)
-before considering deployment. Short runs leave continuous reliability
-unproven. The Coral does not decode HEVC, track objects or match faces.
+Keep the [Coral package](../services/camera/README.md#coral-image-and-device-free-check)
+for local tests pending runtime and usage review. Check heat where
+observable, disconnects and sustained reliability separately. The
+Coral does not decode HEVC, track objects or match faces.
+
+### Measuring overlapping motion
+
+**CAM-26b2.** Three active feeds at ten scans/s and two tiles per
+scan could need 60 calls/s. The [earlier USB trial](services/camera/verification.md#usb-coral-results)
+measured 55–57. Count actual demand. The shared CPU pool also queues
+whole scans serially. Multiple cores alone do not prove three cameras
+can scan concurrently.
+
+- Reuse [worker health](../services/camera/README.md#camera-health)
+  and monotonic timestamps. Keep bounded, private aggregates for one,
+  two and three or more active cameras. Count overlapping motion bursts
+  and their duration separately from simultaneous queued scans. Retain
+  summaries between polls so a brief overlap remains visible.
+- Compare per-camera wait and first-report latency, actual detector
+  calls, timeouts, gaps, overwritten previews and fallback. Track Clear
+  samples/s, backlog and time to finish after activity. Use fixed
+  counters or histogram buckets. Collect CPU cost in the benchmark.
+  Report latency with sample counts and give the slowest camera.
+  Use known visibility times only in generated footage.
+- Read summaries on demand. Avoid extra inference, frame copies,
+  per-frame logs, storage writes or network calls. Keep these counters
+  out of visit reports and shared client responses. Document how an
+  operator reads them and when they reset. Check monitoring on and off
+  with identical inputs for added CPU cost, lag and lost coverage.
+- Use a bounded test harness outside the single-owner pilot. Reuse the
+  [generated walk](../services/camera/README.md#compare-coral-placement-in-two-pass-replay)
+  with extra searches off. Trigger one camera and then three together
+  with controlled competing CPU work. Check per-camera moving subjects,
+  starvation, recovery and whether Clear sustains 10 samples/s per
+  active feed. Simulate USB timing for scheduling tests only. Reserve
+  hardware performance claims for the [separate comparison](next-steps.md#coral-load-check).
+- Compare against explicitly selected CPU, since fallback is rate
+  limited. If overlap hurts coverage or grows the queue, report the
+  limiting stage and revisit a bounded parallel CPU option for Fluent
+  before expanding. Keep the one-camera plan moving when only expansion
+  is limited. Avoid repeated tuning or switching detectors based on
+  load alone. Preserve automatic recovery from detector failure.
 
 ## CAM-25
 
@@ -358,18 +397,24 @@ No real gallery, subscribers, hardware or delivery.
    verified all five stages in one expanded report. Preserve focus,
    selection and playback position only while the measurements still
    match. Check access and filters again. Keep administration separate.
-3. **26c — Phone.** Exercise the same transition under separate history,
+3. **26b1 — Split detection.** Integrate the [warm Fluent detector](#when-to-try-the-coral)
+   with CPU Clear and test failures in isolation.
+4. **26b2 — Overlap.** Verify [low-overhead measurements](#measuring-overlapping-motion)
+   and rehearse simultaneous triggers without changing pilot ownership.
+5. **26c — Phone.** Exercise the same transition under separate history,
    face and media grants, older clients and servers, offline refresh,
    large text and revocation. No kiosk visit access. Keep API and
    Android wire contracts in step.
-4. **26d — Rehearse together.** Repeat the [clip contention case](services/camera/verification.md#full-resolution-guarded-matching)
+6. **26d — Rehearse together.** Check simulated Coral loss and CPU
+   recovery during a visit. Repeat the [clip contention case](services/camera/verification.md#full-resolution-guarded-matching)
    with both codecs. Compare the [existing worker](../services/camera/README.md#rehearse-full-resolution-matching)
    with shorter, interruptible recovery. Check later views, stills, clip
    gaps, CPU and memory. Verify evidence ownership, deletion and rollback.
    Keep media off for the history pilot. Test optional sound and scene
    consumers only with disposable inputs.
-5. **26e — Package and stop.** Refresh the [release rehearsal](services/camera/verification.md#release-and-recovery)
-   with isolated services. Check the CPU image, source and wheel,
+7. **26e — Package and stop.** Refresh the [release rehearsal](services/camera/verification.md#release-and-recovery)
+   with isolated services. Verify the optional Coral path without a
+   device. Check the independent CPU image, source and wheel,
    upgrade, older readers, a 24-hour simulated load, emergency stop,
    backup restore and erasure. Record operator procedures, measured
    limits, gaps and rollback before any real trial.

@@ -30,10 +30,10 @@ The [device trial](havencore-project.md#device-checks) is tracked separately.
 
 ## Camera service follow-ups
 
-[Clear replay](camera-integration.md#cam-24) passed the one-camera
-capacity check on generated video. The [coding queue](next-steps.md#next-steps)
-continues with [private staging, recognition and visit replacement](camera-integration.md#cam-25)
-and [clients, clip contention and release rehearsal](camera-integration.md#cam-26).
+[One evolving visit](camera-integration.md#cam-25) and dashboard updates
+passed on generated inputs. The [coding queue](next-steps.md#next-steps)
+covers Fluent on Coral, overlap measurements, the phone and
+[release rehearsal](camera-integration.md#cam-26).
 
 - **If paired timing is still needed**, build on the [timeout reporting](services/camera/verification.md#fluent-tracking-check)
   in CAM-23d. Give diagnostic recovery its own measured, bounded work
@@ -43,14 +43,11 @@ and [clients, clip contention and release rehearsal](camera-integration.md#cam-2
 
 - **After the one-camera pilot**, queue [multi-camera ownership](camera-integration.md#from-rehearsal-to-daily-use).
   Test independent guards, revocation, erasure and switchback while
-  other cameras keep running. Check shared scanner fairness.
-
-- **Optional Coral integration.** The [hardware comparison](services/camera/verification.md#two-pass-coral-comparison)
-  favors a warm Coral for Fluent detection and CPU for Clear. The
-  two-pass worker still requires CPU. Before changing that guard,
-  verify independent detector configuration, CPU recovery and coverage
-  under contention. The USB adapter currently drops vehicle subtypes.
-  Review packaging and approve any further hardware trial separately.
+  other cameras keep running. Use the [overlap measurements](camera-integration.md#measuring-overlapping-motion)
+  and [USB load check](next-steps.md#coral-load-check) to decide whether
+  to compare parallel CPU detection during simultaneous triggers.
+  Review [runtime and packaging](../services/camera/README.md#coral-image-and-device-free-check)
+  and continuous reliability before considering Coral for daily use.
 
 - **Validate direct tracking before expanding CAM-16.** The
   [temporary motion trial](services/camera/verification.md#direct-motion-trial)
