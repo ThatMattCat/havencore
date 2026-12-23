@@ -12,8 +12,9 @@ transcripts, private server details and credentials stay out of Git.
 at `/cameras` lists Home Assistant camera entities without a manual
 inventory. [Live discovery](services/camera/verification.md#live-dashboard-release)
 passed. The owner selected dashboard stills. Phone and display grants
-are unchanged. The [personal phone update](../../havencore-companion-app/docs/companion-roadmap.md#implementation-handoff)
-is installed. The temporary comparison ended with the original services restored.
+are unchanged. The [companion update](../../havencore-companion-app/docs/companion-roadmap.md#implementation-handoff)
+is installed on the phone and tablet. The temporary comparison ended
+with the original services restored.
 Keep Frigate recording, the existing face service and routines
 authoritative, the new processor off and
 `AUTONOMY_CAMERA_ALERTS={}`. The [continuous recording plan](camera-plan.md#continuous-recording-plan)
@@ -367,6 +368,12 @@ loopback HTTPS comparison of synthetic HEVC video and AAC audio. See
 [Android checks](../../havencore-companion-app/docs/companion-roadmap.md#implementation-handoff).
 
 ### Deployment and hardware evidence
+
+- **Lakeside phone and tablet updates, 2026-12-23 UTC.** Updated the Android 17
+  phone and Android 16 tablet in place with companion `8ede938`. Both installed APKs
+  matched the signed build. Verified the launcher and text and JPEG
+  share targets. See [installation details](../../havencore-companion-app/docs/companion-roadmap.md#implementation-handoff).
+  No on-device visual review or mounted tablet trial.
 
 - **Personal phone, 2026-12-23 UTC.** Updated the existing signed debug
   installation in place from companion `20c3ff6`. The installed APK
