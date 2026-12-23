@@ -2043,6 +2043,11 @@ docker compose -f compose.yaml -f compose.camera-visits.yaml --profile kokoro --
 
 The [agent reads](../../docs/api-reference.md#authorized-camera-visits) require
 camera 0.17.0 or later. The shadow supervisor still saves no pictures or clips.
+With camera 0.35.0, [measured paths](#measured-object-paths) also reach
+the dashboard and phones with visit history through the
+[agent projection](../../docs/api-reference.md#measured-path-playback).
+History reveals movement even without clip access. Older workers keep
+serving visits without paths.
 For an authorized worker with storage enabled, use the exact face decision
 as sole owner of a crop and its thumbnail. For a silent clip, use one
 object's visit member UUID as sole owner and set its track UUID. A sighting
@@ -2427,7 +2432,7 @@ and [upgrade steps](EXTENDING.md#upgrade-or-revert).
 
 | Package | Adapter interface | Scenario and report | Settings | Models and live contracts |
 |---|---|---|---|---|
-| 0.35.0 | Bounded measured paths on confirmed tracks | Same visit events | Published inventory required for paths | Additive SQL and private paths read, unchanged paired contracts |
+| 0.35.0 | Bounded measured paths on confirmed tracks | Same visit events | Published inventory required for paths | Additive SQL and private paths read. CAM-21e adds optional agent playback |
 | 0.34.2 | Generated paired panorama in the offline kit | Arrival offset and selector costs | No settings changes | Same pilot deadlines, model, SQL and paired contracts |
 | 0.34.1 | Existing private face matcher | Pilot face stage counters | Validate timing for enabled pilot recognition | Same model, SQL and paired contracts |
 | 0.34.0 | Shared scanner and bounded motion trial | Optional segment and detector counts | Optional `detector.activity` and private `packet_jitter_ms` | Same model, SQL and paired contracts |

@@ -203,6 +203,42 @@ class Detail(Summary):
     evidence: list[Evidence]
     links: list[Link]
     moves: list[Move] | None = None
+    path_version: str | None = None
+
+
+class PathQuery(Target):
+    version: str = Field(pattern="^[0-9a-f]{64}$")
+    after: UUID | None = None
+
+
+class Position(Record):
+    ms: int = Field(ge=0, le=2**31 - 1)
+    x: float = Field(ge=0, le=1)
+    y: float = Field(ge=0, le=1)
+    start: StrictBool
+
+
+class MemberPath(Record):
+    member_id: UUID
+    anchor_id: UUID
+    simplified: StrictBool
+    points: list[Position] = Field(min_length=1, max_length=128)
+
+
+class Paths(Record):
+    schema_version: Literal[1]
+    camera: Camera
+    visit_id: UUID
+    items: list[MemberPath] = Field(max_length=16)
+    next: UUID | None
+
+
+class PathPage(Paths):
+    path_version: str
+
+
+class SourcePaths(Paths):
+    revision: Revision
 
 
 # Only parse inputs used by the projection. Unrecognized fields stay private.

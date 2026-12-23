@@ -4,8 +4,10 @@
 	import WrappingSelect from '$lib/components/WrappingSelect.svelte';
 	import { Clapperboard } from '$lib/icons';
 	import { request, time } from './visits';
+	import Paths from './Paths.svelte';
 
-	let {visit, available, members, people, reviewFace, onmissing, accessDenied} = $props();
+	let {visit, available, members, people, reviewFace, onmissing, accessDenied, stale} = $props();
+	let video = $state();
 	let selected = $state('');
 	let decoded = $state(false);
 	let target = $state('');
@@ -16,6 +18,7 @@
 	let clips = $derived(available.filter(item => item.kind === 'clip'));
 	let stills = $derived(available.filter(item => item.kind !== 'clip'));
 	let active;
+	let monitor;
 	$effect(() => {
 		if (selected && !current) clear('Evidence expired.');
 	});
@@ -28,11 +31,29 @@
 	}
 
 	function clear(message = '') {
+		clearInterval(monitor);
 		active?.abort();
 		if (url) URL.revokeObjectURL(url);
 		url = selected = target = '';
 		decoded = dismissing = false;
 		status = message;
+	}
+
+	async function checkMedia(signal) {
+		const item = current;
+		const fresh = await request('/' + visit.visit_id + '?camera=' + visit.camera, signal);
+		if (signal.aborted || current !== item) return;
+		if (fresh.visit_id !== visit.visit_id || fresh.camera !== visit.camera ||
+			fresh.revision !== visit.revision || fresh.path_version !== visit.path_version) {
+			throw Object.assign(new Error(), {status:409});
+		}
+		if (Date.parse(item.expires_at) <= Date.now() || !fresh.evidence.some(e =>
+			e.evidence_id === item.evidence_id && e.kind === item.kind && e.member_id === item.member_id &&
+			e.observation_id === item.observation_id && e.start_at === item.start_at && e.end_at === item.end_at &&
+			e.expires_at === item.expires_at)) {
+			onmissing(item);
+			clear('Evidence unavailable. Refresh to check current recordings.');
+		}
 	}
 
 	async function show(item) {
@@ -48,12 +69,23 @@
 		try {
 			const blob = await request(path, signal, null, item.kind === 'clip' ? 'video/mp4' : 'image/png');
 			if (signal.aborted) return;
+			if (visit.path_version) {
+				await checkMedia(signal);
+				if (signal.aborted) return;
+				monitor = setInterval(() => checkMedia(AbortSignal.any([signal, AbortSignal.timeout(9000)]))
+					.catch(error => {
+						if (signal.aborted) return;
+						if ([401,403].includes(error.status)) return accessDenied();
+						stale();
+					}), 10000);
+			}
 			if (!(Date.parse(item.expires_at) > Date.now())) throw new Error();
 			url = URL.createObjectURL(blob);
 			status = '';
 		} catch (error) {
 			if (signal.aborted) return;
 			if ([401,403].includes(error.status)) return accessDenied();
+			if (error.status === 409) return stale();
 			onmissing(item);
 			clear('Evidence unavailable. Refresh to check current recordings.');
 		}
@@ -93,7 +125,7 @@
 {#if url && current}
 	<figure>
 		{#if current.kind === 'clip'}
-			<video src={url} controls muted playsinline aria-label={'Silent clip · ' + caption(current)}
+			<video bind:this={video} src={url} controls muted playsinline aria-label={'Silent clip · ' + caption(current)}
 				onerror={() => clear('This clip could not be played.')}></video>
 		{:else}
 			{#key url}
@@ -128,6 +160,12 @@
 	<button class="control" onclick={() => clear()}>Close media</button>
 {/if}
 <p role="status">{status}</p>
+{#if visit.path_version}
+	{#key selected}
+		<Paths {visit} {members} {accessDenied} {stale} {checkMedia} {video}
+			clip={url && current?.kind === 'clip' ? current : null}/>
+	{/key}
+{/if}
 
 <style>
 	.review { border-block:1px solid var(--edge); padding-block:1rem; margin-block:.75rem; overflow-wrap:anywhere; }

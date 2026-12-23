@@ -63,3 +63,61 @@ export function reviewLabels(visit, available) {
 	}
 	return labels;
 }
+
+const faceReasons = {
+	owner_label: 'An owner confirmed this label.', dismissed: 'An owner dismissed this view.',
+	identity_removed: 'The identity was removed.', ambiguous_subject: 'More than one face could belong to this person.',
+	conflicting_views: 'Different views suggested different people.',
+	ambiguous_identity: 'Several profiles were too close to choose one.',
+	gallery_changed: 'The profile changed during matching.',
+	not_detected: 'No face was detected in the selected views.',
+	below_quality_floor: 'The view fell below the camera’s quality threshold.',
+	clipped_crop: 'Part of the face was cut off.', small_crop: 'The face was too small.',
+	small_eye_distance: 'There was too little detail between the eyes.',
+	low_detector_confidence: 'The face detection was too weak.',
+	low_sharpness: 'The face was too blurry.', low_feature_contrast: 'Facial features lacked contrast.',
+	underexposed: 'The face was too dark.', overexposed: 'The face was too bright.',
+	clipped_highlights: 'Glare hid facial detail.', clipped_shadows: 'Shadows hid facial detail.',
+	pose_unavailable: 'The head angle could not be measured.',
+	large_pose_angle: 'The head was turned too far.', asymmetric_pose: 'The view was too far off center.'
+};
+
+export function explainFace(face) {
+	const reason = faceReasons[face.reason] || ({
+		unmatched: 'No profile matched this view.', identified: 'This view matched a profile.',
+		no_face: 'This view could not be used for matching.', uncertain: 'There was no reliable match.'
+	})[face.outcome];
+	return [reason, face.quality != null && 'Quality ' + face.quality.toFixed(2),
+		face.similarity != null && 'Similarity ' + face.similarity.toFixed(2)].filter(Boolean).join(' · ');
+}
+
+export function checkedPaths(visit, page, after) {
+	const rows = new Map(visit.observations.map(row => [row.id, row]));
+	if (visit.camera !== page.camera || page.visit_id !== visit.visit_id || page.path_version !== visit.path_version ||
+		!Array.isArray(page.items) || page.items.length > 16 || rows.size !== visit.observations.length ||
+		(page.next !== null && (page.items.length !== 16 || page.next !== page.items.at(-1).member_id))) throw new Error();
+	let previous = after;
+	for (const {member_id, anchor_id, points, simplified} of page.items) {
+		const anchor = rows.get(anchor_id);
+		if (anchor?.kind !== 'object' || anchor.member_id !== member_id || (previous && previous >= member_id) ||
+			!Number.isFinite(Date.parse(anchor.observed_at)) || typeof simplified !== 'boolean' ||
+			!Array.isArray(points) || !points[0]?.start || points.length > 128) throw new Error();
+		previous = member_id;
+		let last = -1;
+		for (const {ms, start, x, y} of points) {
+			if (!Number.isInteger(ms) || ms <= last || ms > 2147483647 || typeof start !== 'boolean' ||
+				![x,y].every(n => Number.isFinite(n) && n >= 0 && n <= 1)) throw new Error();
+			last = ms;
+		}
+	}
+	return page;
+}
+
+export function position(points, index) {
+	const {ms, start, x, y} = points[index];
+	const previous = points[index - 1];
+	const movement = start ? (!index ? 'Start' : 'Gap · new start') :
+		[x > previous.x ? 'right' : x < previous.x ? 'left' : '',
+		 y > previous.y ? 'down' : y < previous.y ? 'up' : ''].filter(Boolean).join(' and ') || 'same position';
+	return '+' + ms / 1000 + 's · ' + movement + ' · ' + Math.round(x*100) + '% across, ' + Math.round(y*100) + '% down';
+}

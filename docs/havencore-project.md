@@ -28,10 +28,12 @@ found missed crop deadlines even with shared decoding. The
 [guarded matcher](services/camera/verification.md#guarded-face-matching)
 ran with generated small streams and a disposable gallery. Review,
 erasure and switchback stayed isolated. [Measured paths](services/camera/verification.md#measured-object-paths)
-now follow individual visit members. The [bounded read](api-reference.md#private-camera-visits)
-is private to the camera service. Keep the pilot off. The
-[next step](next-steps.md#next-steps) covers dashboard and granted
-phone playback, including missing paths and revocation.
+now follow individual visit members. [Connected playback](services/camera/verification.md#connected-visit-playback)
+uses a separate, version-bound [agent read](api-reference.md#measured-path-playback).
+Visit history reveals measured movement even without media. Face and
+clip grants stay independent. Shared displays have no visit access.
+Keep the pilot off. The [next step](next-steps.md#next-steps) is one
+isolated rehearsal with generated inputs.
 Earlier [CAM-13 through CAM-16 checks](camera-steps-13-16.md) are archived.
 
 **Next live decision.** The [direct trial](services/camera/verification.md#direct-motion-trial)
@@ -262,13 +264,13 @@ is checked out alongside this repository.
 ### Dashboard coverage
 
 The [Android inventory](../../havencore-companion-app/docs/mobile-coverage.md)
-covers 20 dashboard pages and 134 action groups as of 2026-12-23.
-The phone comparison includes 88 native, 15 partial and 20 open groups.
+covers 20 dashboard pages and 135 action groups as of 2026-12-23.
+The phone comparison includes 89 native, 15 partial and 20 open groups.
 Eleven dashboard-only groups cover Permissions, dashboard stills, visit grouping, camera
 recipient selection, HA discovery and the calibration simulator.
 Phones filter visits by camera. Other search filters remain on the dashboard.
 The original milestone counts below are historical.
-The coverage script checked 184 method and path references against the agent.
+The coverage script checked 186 method and path references against the agent.
 Eight Android extras include opening private camera alerts and digests.
 Device trials remain separate.
 

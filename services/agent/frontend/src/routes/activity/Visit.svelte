@@ -1,9 +1,9 @@
 <script>
 	import { AudioLines, CircleAlert, MapPin } from '$lib/icons';
-	import { day, time, groupMembers, label, title, words, reviewLabels } from './visits';
+	import { day, time, groupMembers, label, title, words, reviewLabels, explainFace } from './visits';
 	import Evidence from './Evidence.svelte';
 
-	let {visit, people, accessDenied, reviewFace, rows, canEdit, save, follow} = $props();
+	let {visit, people, accessDenied, stale, reviewFace, rows, canEdit, save, follow} = $props();
 	let members = $derived(groupMembers(visit.observations));
 	let targets = $derived(rows.filter(r => r.visit_id !== visit.visit_id && r.state === 'closed' && r.camera === visit.camera));
 	let memberId = $state('');
@@ -52,7 +52,7 @@
 </div>
 <div class="detail">
 	<aside aria-label="Visit evidence and actions">
-		<Evidence {visit} {available} {members} {people} {reviewFace} {accessDenied}
+		<Evidence {visit} {available} {members} {people} {reviewFace} {accessDenied} {stale}
 			onmissing={item => unavailable.push(item.evidence_id)}/>
 		{#if visit.links.length}
 			<h3><MapPin size={17}/> Possible routes</h3>
@@ -129,8 +129,8 @@
 								{#if item.face.person_id}
 									· <a href={'/people/' + item.face.person_id}>{people.find(p => p.id === item.face.person_id)?.name || 'View profile'}</a>
 								{/if}
-								{item.face.reason ? ' · ' + words(item.face.reason) : ''}
 							</p>
+							<p>{explainFace(item.face)}</p>
 							<p>{reviews.get(item.id)}</p>
 						{/if}
 						{#each item.spatial as fact}

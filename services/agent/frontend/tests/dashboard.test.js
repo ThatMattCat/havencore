@@ -923,6 +923,7 @@ test('keyboard sequence, silent clip, alternative crop, expiry, background clear
 	await cameraRender(page, 'visit-summary', page.getByText(/Coverage interrupted ·/));
 	await page.getByText(/Last observation ·/).waitFor();
 	await page.getByText('Recorded alert decision unavailable. Delivery unknown.').waitFor();
+	assert.equal(await page.getByText('Show object paths').count(),0);
 	await page.getByText(/Closed · No further activity/).waitFor();
 	await page.getByText(/Crossing · gate/).waitFor();
 	await page.getByRole('link',{name:'Robin'}).waitFor();
@@ -2097,4 +2098,109 @@ test('Home Assistant stills close on hide and a changed identity can only be dis
 	assert.equal(await button(page,'Show still').count(),0);
 	assert.ok(await button(page,'Disable stills').isEnabled());
 	assert.equal(requests,1);
+});
+
+async function measured(t, withClip = false) {
+	const {page, state, first} = await activity(t);
+	const path_version = 'a'.repeat(64);
+	const row = {...entry, path_version, evidence:withClip ? [entry.evidence[2]] : [],
+		observations:[...entry.observations, {...other.observations[0],observed_at:entry.started_at},
+			{...entry.observations[3],id:'blur',face:{outcome:'no_face',reason:'low_sharpness'}}]};
+	const track = {member_id:'track',anchor_id:'person',simplified:true,points:[
+		{ms:0,x:.1,y:.7,start:true},{ms:800,x:.32,y:.52,start:false},{ms:1400,x:.41,y:.22,start:false},
+		{ms:2000,x:.75,y:.28,start:true},{ms:7000,x:.85,y:.65,start:false}]};
+	state.paths = {schema_version:1, camera:row.camera, visit_id:row.visit_id, path_version, next:null, items:[
+		{member_id:'dog',anchor_id:'animal',simplified:false,points:[{ms:500,x:.4,y:.4,start:true}]}, track]};
+	state.checks = 0;
+	state.detail = row;
+	await page.route(origin+'/api/camera-visits/entry?*',route => route.fulfill({json:row}));
+	await page.route(origin+'/api/camera-visits/entry/paths?*',route => {
+		state.checks++;
+		const request = route.request();
+		const params = new URL(request.url()).searchParams;
+		if (request.headers().authorization || request.headers()['x-havencore-dashboard'] !== 'camera-visits' ||
+			params.get('version') !== path_version || params.get('camera') !== row.camera) state.errors.push('paths');
+		return route.fulfill({status:state.status, json:state.paths});
+	});
+	await first.press('Enter');
+	await page.getByText(/The face was too blurry/).waitFor();
+	await page.getByText(/Quality 0.97/).waitFor();
+	const button = name => page.getByRole('button',{name, exact:typeof name === 'string'});
+	if (withClip) {
+		await button(/Load silent clip/).click();
+		await page.waitForFunction(() => document.querySelector('video')?.readyState >= 1);
+	}
+	await button('Show object paths').press('Enter');
+	await page.getByLabel('Tracked object').waitFor();
+	return {page, state, button, panel:page.getByRole('region',{name:'Object paths'})};
+}
+
+test('measured paths keep breaks and single sightings readable without images', async t => {
+	const {page, state, button, panel} = await measured(t);
+	assert.equal(await panel.locator('line').count(),0);
+	await panel.getByText(/1 of 1 · \+0.5s/).waitFor();
+	await page.getByLabel('Tracked object').selectOption('track');
+	assert.equal(await panel.locator('line').count(),3);
+	assert.equal(await panel.locator('rect').count(),2);
+	await panel.getByText(/7s span · 1 gap · Simplified/).waitFor();
+	await page.getByRole('slider',{name:'Path position'}).press('ArrowRight');
+	await panel.getByText(/2 of 5 · .*right and up/).waitFor();
+	await cameraRender(page, 'object-path', panel.locator('svg:has(.marker)'));
+	await page.getByText('Text path timeline').press('Enter');
+	await button(/Gap · new start/).press('Enter');
+	await panel.getByText(/4 of 5 · .*Gap/).waitFor();
+	await button('Play path').press('Enter');
+	await panel.getByText(/5 of 5/).waitFor();
+	assert.equal(state.checks, 2);
+	assert.equal(state.requests.some(path => path.includes('evidence')),false);
+	state.paths.items = [];
+	await button('Play path').click();
+	await page.getByText(/No path available/).waitFor();
+	assert.equal(await panel.locator('svg .marker').count(),0);
+	await page.getByText(/Crossing · gate/).waitFor();
+	state.status = 403;
+	await button('Show object paths').click();
+	await page.getByText(/Visit access denied/).waitFor();
+	assert.equal(await page.locator('article').count(),0);
+});
+
+test('measured paths seek only same-member clip samples before its end and drop stale history', async t => {
+	const {page, state, button, panel} = await measured(t,true);
+	await button('Next point').press('Enter');
+	await page.waitForFunction(() => Math.abs(document.querySelector('video').currentTime - .8) < .01);
+	await page.getByText('Text path timeline').click();
+	await button(/Gap · new start/).click();
+	await panel.getByText(/outside the open clip/).waitFor();
+	await page.getByLabel('Tracked object').selectOption('dog');
+	await button(/0.5s · Start/).click();
+	assert.equal(await page.locator('video').evaluate(video=>video.currentTime),.8);
+	await page.getByLabel('Tracked object').selectOption('track');
+	state.status = 409;
+	await button('Play path').click();
+	await page.getByText(/Visit changed or unavailable/).waitFor();
+	assert.equal(await page.locator('video').count(),0);
+	assert.equal(await page.evaluate(()=>window.released.length),1);
+});
+
+test('measured paths reject foreign anchors and malformed strokes', async t => {
+	const {page, state, button, panel} = await measured(t);
+	state.paths.items[1].anchor_id = 'sound';
+	await page.getByLabel('Tracked object').selectOption('track');
+	await button('Play path').click();
+	await page.getByText(/Path unavailable/).waitFor();
+	state.paths.items[1].anchor_id = 'person';
+	state.paths.items[1].points[0].start = false;
+	await button('Show object paths').click();
+	await page.getByText(/Path unavailable/).waitFor();
+	assert.equal(await panel.locator('svg .marker').count(),0);
+});
+
+test('measured paths release a withdrawn recording even while paused', async t => {
+	const {page, state, panel} = await measured(t,true);
+	state.detail.evidence = [];
+	await page.getByText(/Evidence unavailable/).waitFor({timeout:20000});
+	assert.equal(await panel.locator('svg .marker').count(),0);
+	assert.equal(await page.locator('video').count(),0);
+	assert.equal(await page.evaluate(()=>window.released.length),1);
+	await page.getByText(/Crossing · gate/).waitFor();
 });

@@ -1,7 +1,9 @@
 """Project private camera history at the agent boundary. No shared response cache."""
 
 import asyncio
+import hmac
 import re
+import secrets
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -26,6 +28,7 @@ _TOKEN = Path("/run/camera-visits/read")
 _REVIEW = Path("/run/camera-visits/review")
 _EDIT = Path("/run/camera-visits/edit")
 _HEADERS = {"Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff"}
+_PATH_KEY = secrets.token_bytes(32)
 
 
 def deny(status=404):
@@ -299,6 +302,64 @@ async def _detail(reader, camera, visit_id):
     return _project(visit, reader), visit.revision
 
 
+def _path_version(reader, detail, revision):
+    # Equality only. The private counter includes changes the phone cannot see.
+    # A restart, change of principal or change of scope requires fresh detail.
+    principal = reader.device.pairing_id if reader.device else "dashboard"
+    key = f"{principal}/{reader.access.model_dump_json()}/{detail.camera}/{detail.visit_id}/{revision}"
+    return hmac.digest(_PATH_KEY, key.encode(), "sha256").hex()
+
+
+async def _paths(reader, visit_id, query):
+    detail, revision = await _detail(reader, query.camera, visit_id)
+    version = _path_version(reader, detail, revision)
+    if not hmac.compare_digest(version, query.version):
+        deny(409)
+    anchors = {row.id: row.member_id for row in detail.observations if row.kind == "object"}
+    params = {"camera": query.camera, "revision": revision}
+    if query.after:
+        if query.after not in anchors.values():
+            deny()
+        params["after"] = str(query.after)
+    await reader.check()
+    try:
+        page = await _read(wire.SourcePaths, f"/visits/{visit_id}/paths", **params)
+    except HTTPException as exc:
+        # Old workers have no paths route. Distinguish that from a withdrawn
+        # visit or an edit during the read before keeping the text sequence.
+        if exc.status_code != 404 or query.after:
+            raise
+        _, latest = await _detail(reader, query.camera, visit_id)
+        if latest != revision:
+            deny(409)
+        page = wire.SourcePaths(
+            schema_version=1, camera=query.camera, visit_id=visit_id, revision=revision, items=[], next=None
+        )
+    if (page.camera, page.visit_id, page.revision) != (query.camera, visit_id, revision):
+        deny(502)
+    previous = query.after
+    for item in page.items:
+        if (
+            anchors.get(item.anchor_id) != item.member_id
+            or (previous and previous >= item.member_id)
+            or not item.points[0].start
+            or any(b.ms <= a.ms for a, b in zip(item.points, item.points[1:]))
+        ):
+            deny(502)
+        previous = item.member_id
+    if page.next and (page.next != previous or len(page.items) != 16):
+        deny(502)
+    await reader.check()
+    return wire.PathPage(
+        schema_version=1,
+        camera=query.camera,
+        visit_id=visit_id,
+        path_version=version,
+        items=page.items,
+        next=page.next,
+    )
+
+
 def _media(data, media_type, ranges):
     size = len(data)
     headers = {"Accept-Ranges": "bytes"}
@@ -454,8 +515,18 @@ def routes(prefix, authorize, filters=wire.Filters):
     async def detail(visit_id: UUID, target: Annotated[wire.Target, Query()], reader: Current) -> wire.Detail:
         result, revision = await _detail(reader, target.camera, visit_id)
         await _offers(reader, result, revision)
+        if any(row.kind == "object" for row in result.observations):
+            result.path_version = _path_version(reader, result, revision)
         await reader.check()
         return result
+
+    @router.get("/{visit_id}/paths")
+    async def paths(
+        request: Request, visit_id: UUID, query: Annotated[wire.PathQuery, Query()], reader: Current
+    ) -> wire.PathPage:
+        if not reader.dashboard and "x-havencore-dashboard" in request.headers:
+            deny(403)
+        return await _paths(reader, visit_id, query)
 
     @router.post("/{visit_id}/reviews/{evidence_id}")
     async def review(

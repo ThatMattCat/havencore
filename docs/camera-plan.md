@@ -68,6 +68,8 @@ The dashboard [Camera visits timeline](api-reference.md#dashboard-activity)
 supports search, evidence playback and optional grouping edits. The
 [personal phone view](../../havencore-companion-app/docs/mobile-design.md#camera-visits)
 uses separate per-camera grants for history, silent clips and sound labels.
+Both clients can [play measured paths](api-reference.md#measured-path-playback)
+with visit history alone. Open a permitted silent clip to seek it by sample.
 Both views offer an on-demand [wildlife gallery and 24-hour activity recap](api-reference.md#wildlife-and-activity-recap)
 with tentative animal types and optional frames from retained clips.
 The [private history tool](api-reference.md#private-camera-history-questions)

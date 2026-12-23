@@ -11,9 +11,9 @@ actual matcher and disposable SQL references. Physical timing, real
 recognition accuracy and delivery remain outside that check.
 
 The worker can also retain [measured object paths](verification.md#measured-object-paths)
-with private visit history, including when media saving is off. The new
-read is confined to the camera service. Dashboard and phone playback
-remain separate work.
+with private visit history, including when media saving is off.
+[Dashboard and granted phone playback](verification.md#connected-visit-playback)
+have synthetic coverage. Device playback and physical timing remain open.
 
 **Leave `AUTONOMY_CAMERA_ALERTS` at its default `{}` outside isolated tests.**
 CAM-13d closes the [delivery gap](#delivery-boundary) found in CAM-13a.

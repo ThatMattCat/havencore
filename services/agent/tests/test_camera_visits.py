@@ -185,6 +185,9 @@ async def source(monkeypatch, tmp_path, client):
             )
         if request.path == "/visits/" + s.visit:
             return web.json_response(s.detail)
+        if request.path == "/visits/" + s.visit + "/paths" and hasattr(s, "paths"):
+            s.query = dict(request.query)
+            return web.json_response(s.paths)
         if "/evidence/" in request.path:
             assert dict(request.query) == {"camera": "entry", "revision": "3"}
             if request.path.endswith(s.clip):
@@ -266,7 +269,7 @@ async def test_grants_old_roles_and_kiosk_isolation(client, pool, source):
     state = await write(client, state, path, access=old)
     await registry.ensure_schema()
     for headers in (auth, screen):
-        for url in (PHONE, PHONE + "/access", source.path, source.media + source.face):
+        for url in (PHONE, PHONE + "/access", source.path, source.path + "/paths", source.media + source.face):
             await get(client, url, headers, 403)
         await get(client, WEB, DASH | headers, 403)
     assert not source.calls
@@ -687,3 +690,121 @@ async def test_visit_owner_review_authority_and_receipts(client, pool, source):
     await registry.set_visits(uid, [], [], [])
     await submit(auth, 403)
     assert len(s.edits) == 4
+
+
+async def test_measured_paths_require_the_same_reader_and_current_visible_anchor(client, source):
+    s = source
+    uid, auth = await pair(client)
+    await registry.set_visits(uid, ["entry"], [], [])
+    url = s.path + "/paths"
+    web_url = url.replace(PHONE, WEB)
+    detail = (await get(client, s.path, auth)).json()
+    assert "paths" not in detail and not detail["evidence"]
+    query = {"camera": "entry", "version": detail["path_version"]}
+    # Old private service. Normal detail still works and has no path dependency.
+    assert s.calls == ["/visits/" + s.visit]
+    assert not (await get(client, url, auth, **query)).json()["items"]
+    await get(client, url, DASH | auth, 403, **query)
+    await get(client, web_url, DASH | auth, 403, **query)
+    await get(client, web_url, DASH, 409, **query)
+    await get(client, url, auth, 403, **(query | {"camera": "drive"}))
+    await get(client, url, auth, 422, revision=3, **query)
+
+    point = {"x": 0.25, "y": 1, "ms": 25, "start": True}
+    path = {
+        "member_id": s.member,
+        "anchor_id": detail["observations"][0]["id"],
+        "simplified": True,
+        "points": [point, dict(point, x=0.5, ms=1000, start=False), dict(point, ms=5000)],
+    }
+    s.paths = {
+        "schema_version": 1,
+        "visit_id": s.visit,
+        "camera": "entry",
+        "revision": 3,
+        "items": [dict(path, person_id=s.person, secret=True)],
+        "next": None,
+        "secret": True,
+    }
+    result = await get(client, url, auth, **query)
+    assert s.query == {"camera": "entry", "revision": "3"}
+    assert result.json()["items"] == [path]
+    assert all(field not in result.text for field in (s.sound, s.person, s.clip, "revision"))
+    dashboard = (await get(client, s.path.replace(PHONE, WEB), DASH)).json()
+    assert (await get(client, web_url, DASH, camera="entry", version=dashboard["path_version"])).json()[
+        "items"
+    ] == [path]
+    original = s.paths
+    for bad in (
+        {"camera": "drive"},
+        {"visit_id": key()},
+        {"revision": 4},
+        {"next": key()},
+        {"items": [path, path]},
+        {"items": [dict(path, anchor_id=s.sound)]},
+        {"items": [dict(path, member_id=key())]},
+        {"items": [dict(path, points=[point, point])]},
+        {"items": [dict(path, points=[dict(point, start=False)])]},
+        {"items": [dict(path, points=[dict(point, x=1.1)])]},
+        {"items": [dict(path, points=[point] * 129)]},
+    ):
+        s.paths = original | bad
+        await get(client, url, auth, 502, **query)
+    # A mask change need not change the visit counter.
+    s.paths = original | {"items": []}
+    assert not (await get(client, url, auth, **query)).json()["items"]
+    s.detail["revision"] += 1
+    await get(client, url, auth, 409, **query)
+    s.detail["revision"] = 3
+    s.paths = original
+
+    async def withdraw(route):
+        if route.endswith("/paths"):
+            await registry.set_visits(uid, [], [], [])
+
+    s.hook = withdraw
+    await get(client, url, auth, 403, **query)
+    await registry.set_visits(uid, ["entry"], [], [])
+
+    async def revoke(route):
+        if route.endswith("/paths"):
+            await registry.revoke(uid)
+
+    s.hook = revoke
+    await get(client, url, auth, 401, **query)
+
+
+async def test_paths_page_keeps_the_exact_cursor_and_version(client, source):
+    s = source
+    uid, auth = await pair(client)
+    await registry.set_visits(uid, ["entry"], [], [])
+    rows = [
+        dict(s.detail["observations"][0], id=key(), member_id=m) for m in sorted(key() for _ in range(17))
+    ]
+    s.detail["observations"] = rows
+    query = {"camera": "entry", "version": (await get(client, s.path, auth)).json()["path_version"]}
+    items = [
+        {
+            "member_id": r["member_id"],
+            "anchor_id": r["id"],
+            "simplified": False,
+            "points": [{"ms": 0, "start": True, "x": 0, "y": 0}],
+        }
+        for r in rows
+    ]
+    after = rows[15]["member_id"]
+    s.paths = {
+        "schema_version": 1,
+        "camera": "entry",
+        "visit_id": s.visit,
+        "revision": 3,
+        "next": after,
+        "items": items[:16],
+    }
+    url = s.path + "/paths"
+    assert (await get(client, url, auth, **query)).json()["next"] == after
+    s.paths.update(items=items[16:], next=None)
+    assert (await get(client, url, auth, **query, after=after)).json()["items"] == items[16:]
+    assert s.query["after"] == after
+    await get(client, url, auth, 404, after=key(), **query)
+    await get(client, url, auth, 502, after=rows[16]["member_id"], **query)

@@ -56,6 +56,12 @@
 		focusHeading();
 	}
 
+	function stale() {
+		clear();
+		error = 'Visit changed or unavailable. Refresh for current activity.';
+		focusHeading();
+	}
+
 	function pause() {
 		paused = true;
 		clear();
@@ -163,7 +169,8 @@
 			const path = '/' + row.visit_id + '?camera=' + encodeURIComponent(row.camera);
 			const visit = await request(path, signal);
 			if (signal.aborted) return;
-			const {observations, moves, evidence, links, ...summary} = visit;
+			if (visit.visit_id !== row.visit_id || visit.camera !== row.camera) throw new Error();
+			const {observations, moves, evidence, links, path_version, ...summary} = visit;
 			if (link) {
 				// Recheck the original route, even if the local revision hasn't changed.
 				const fresh = await request(link.from, signal);
@@ -377,7 +384,7 @@
 					<ChevronDown size={18}/>
 				</button>
 				{#if expanded && detail}
-					<Visit visit={detail} {accessDenied} {rows} {people} {reviewFace} canEdit={access.edit_cameras?.includes(detail.camera)} {save}
+					<Visit visit={detail} {accessDenied} {stale} {rows} {people} {reviewFace} canEdit={access.edit_cameras?.includes(detail.camera)} {save}
 						follow={(peer, link) => open(peer, {...link, from:'/' + detail.visit_id + '?camera=' + detail.camera})}/>
 				{/if}
 			</article>

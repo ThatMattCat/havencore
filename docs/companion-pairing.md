@@ -793,6 +793,20 @@ Use **Refresh** to check again. [Generated replay](../services/camera/README.md#
 and the [isolated pilot](../services/camera/README.md#single-camera-pilot)
 support recording. Shadow still saves no visit media.
 
+On either screen choose **Show object paths** when available. Select a
+subject and use **Play path**, the slider or **Text path timeline**.
+Squares mark separate starts. The timer steps through measurements
+evenly. Read the offsets for elapsed time. Gaps leave the intervening
+movement unknown. The sequence lists zone crossings and, with people
+access, face decisions and quality explanations for individual views.
+
+Paths work without a recording. To seek a recording, open a permitted
+silent clip first, then show paths. Only points for that subject within
+the clip can seek it. The diagram uses preview coordinates. Timing is
+approximate. Both clients recheck paths on playback and every ten seconds
+while open. Earlier versions and withdrawn paths can leave just the
+sequence. Shared displays have no visit history.
+
 Look above the media for the latest gap and last visible observation.
 The dashboard has no recorded alert decision for the visit. A phone can
 show the current inbox outcome for that exact camera and visit. A digest
@@ -869,7 +883,7 @@ and remove grants before retiring or reusing an ID.
 
 | Permission | Key and target list | What the phone can read |
 |---|---|---|
-| Visit history | `visit_read`, `visit_cameras` | Activity and gaps on the selected cameras. A route needs both cameras. Household `people_read` also reveals face decisions, crops and links based on identity. |
+| Visit history | `visit_read`, `visit_cameras` | Activity, measured object paths and gaps on the selected cameras. A route needs both cameras. Household `people_read` also reveals face decisions, crops and links based on identity. |
 | Visit clips | `clip_read`, `clip_cameras` | Available silent recordings on a subset of history cameras |
 | Sound labels | `sound_read`, `sound_cameras` | Sound events, times and scores on a subset of history cameras |
 

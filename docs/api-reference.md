@@ -692,7 +692,8 @@ The initial offset can be positive if the anchor was obscured.
 Pre-upgrade visits, erased paths and visits without eligible measurements
 return an empty list. Mask changes can withdraw paths without a visit
 revision change. Read again before use and discard unavailable data.
-This separate read adds no fields to detail, notices or paired responses.
+Private visit detail and notices stay unchanged. The agent exposes a
+separate [authorized projection](#measured-path-playback).
 
 Other paged reads return `{schema_version, items, next}`. Supply `limit` (1–100,
 default 50) and pass the opaque `next` UUID as `after` with the same
@@ -938,6 +939,7 @@ visits and available evidence when this integration is enabled.
 | `/recap?camera={id}` | [Activity totals and wildlife gallery](#wildlife-and-activity-recap). Optionally supply an offset timestamp as `until`. |
 | `/{visit_id}/wildlife/{observation_id}?camera={id}` | One masked frame at the animal sighting. Requires current history and clip access. |
 | `/{visit_id}?camera={id}` | Summary plus `schema_version`, ordered `observations`, `links` and `evidence`. Empty arrays are valid. Null detail fields are omitted. |
+| `/{visit_id}/paths?camera={id}&version={path_version}` | [Measured paths](#measured-path-playback) for the current detail. Use `next` as optional `after`. Requires visit history on this camera. |
 | `/{visit_id}/evidence/{evidence_id}?camera={id}` | PNG face or thumbnail, or silent MP4 clip. A full GET returns 200. A single `Range: bytes=…` supports closed, open and suffix intervals with 206 and `Content-Range`. Invalid or multiple ranges return 416 after authorization. No validators, so If-Range gets a full response. |
 
 Visit detail has no alert decision field. The personal phone can show
@@ -975,6 +977,32 @@ in-flight grant change returns 403. Missing, hidden or stale records
 return 404. A stale cursor returns 400, malformed parameters 422 and
 service failures 502 or 503. Always clear stale content. Never fall back
 to the dashboard after a paired denial.
+
+### Measured path playback
+
+CAM-21e adds optional `path_version` to detail containing object sightings.
+This opaque 64-character lowercase hex value binds the exact visit revision,
+camera, reader and visit grants. It grants no access and expires on agent
+restart. Never use it for authorization, editing or caching. Older agents
+can omit it. Older clients can ignore it. A stale version returns 409.
+Refresh detail before trying again.
+
+Both [visit prefixes](#authorized-camera-visits) support the paths GET.
+Use either the dashboard marker or the personal HTTPS credential.
+The agent checks the current visit, visible object anchors and grants.
+It returns `schema_version: 1`, `camera`, `visit_id`, `path_version`,
+`items` and nullable `next`. The [private page limits and point format](#private-camera-visits)
+apply. The response omits the private counter, face decisions and media.
+The first page can be empty on an older worker. A missing visit or invalid
+cursor returns 404. A malformed upstream response fails closed.
+
+Match each `member_id` and `anchor_id` to one object in the same detail.
+Draw measured steps only within strokes. Use the anchor's `observed_at`
+plus `ms` for approximate clip seeking, restricted to the same member and
+the half-open recording interval. Require separate clip access and a
+current recording. Recheck paths before playing and while visible.
+Mask updates and erasure can remove a path without changing its version.
+Discard stale geometry, including on a failed recheck.
 
 ### Private visit analysis
 
@@ -1603,7 +1631,7 @@ Keep credentials, playback paths and payloads out of logs.
 | `POST /memory`, `POST /memory/sources`, `GET /memory/count`, `POST /memory/change` | [Search, sources, counts and reviewed changes](companion-pairing.md#memory-access-hc-14) |
 | `GET /automations`, `GET /automations/runs`, `POST /automations/forecast`, `POST /automations/change` | [Schedules, traces, management and household pause](companion-pairing.md#automation-access-hc-15) |
 | `POST /automations/runs/{run_id}/review`, `POST /automations/runs/{run_id}/decide` | [Time-limited review proof and one decision](companion-pairing.md#paired-requests) |
-| `GET /visits/access`, `GET /visits`, `GET /visits/{visit_id}`, `GET /visits/{visit_id}/evidence/{evidence_id}` | [Scoped history and evidence](#authorized-camera-visits) for personal phones |
+| `GET /visits/access`, `GET /visits`, `GET /visits/{visit_id}`, `GET /visits/{visit_id}/paths`, `GET /visits/{visit_id}/evidence/{evidence_id}` | [Scoped history, paths and evidence](#authorized-camera-visits) for personal phones |
 | `POST /visits/ask` | [Private camera history questions](#private-camera-history-questions) for one authorized camera |
 | `GET /visits/{visit_id}/analysis` | [Optional movement and evidence analysis](#private-visit-analysis) for one closed visit |
 | `GET /camera-alerts`, `POST /camera-alerts`, `DELETE /camera-alerts/{delivery_id}` | [Private camera alerts](#camera-alert-pickup), optional endpoint and posting receipt |

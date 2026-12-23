@@ -15,9 +15,9 @@ after 90 seconds should still be visible in the same ongoing activity.
 | Stage | What exists | Remaining proof |
 |---|---|---|
 | Capture | Independent preview motion, periodic scanning and compressed main video in RAM | [Generated timing and crop costs](services/camera/verification.md#paired-timing-and-crop-cost) measured. Full-size coverage and physical alignment remain open |
-| Tracking | Per-camera tracks, [measured paths](services/camera/verification.md#measured-object-paths), line crossings, dwell and zone facts | Granted playback and revocation checks |
+| Tracking | Per-camera tracks, [measured paths](services/camera/verification.md#measured-object-paths), line crossings, dwell and zone facts | Physical timing and coverage |
 | Identity | [Guarded matcher](services/camera/verification.md#guarded-face-matching), quality and ambiguity gates, revisioned decisions | Physical alignment, model accuracy and latency with real workloads require separate trials |
-| Visit | History, review, evidence, scene and sound features and policy checks | One coherent view on web and phone, then one isolated rehearsal |
+| Visit | [Dashboard and granted phone playback](services/camera/verification.md#connected-visit-playback), review, evidence, scene and sound features and policy checks | One isolated rehearsal |
 
 The [direct trial](services/camera/verification.md#direct-motion-trial)
 had no visit writer or face matcher. Normal production still uses the
@@ -124,7 +124,18 @@ revision and revocation. Keep phone and kiosk identities separate.
 Update server, wire and coverage docs together. Verify browser and
 Android fixtures with older readers and missing evidence.
 
+Both clients now use the [authorized paths read](api-reference.md#measured-path-playback).
+History covers measured movement. People and recording grants stay
+separate. Playback steps through samples at a steady pace, with offsets
+for actual elapsed times. [Synthetic checks](services/camera/verification.md#connected-visit-playback)
+leave physical clip alignment and accessibility trials open.
+
 ## CAM-21f · Rehearse the connected system
+
+Use the [agent path contract](api-reference.md#measured-path-playback)
+to check an exact visible member and a fresh read after erasure. Keep
+the [guarded matcher](services/camera/verification.md#guarded-face-matching)
+exclusive and the rehearsal isolated.
 
 Replay the opening scenario through one isolated stack. Include a person
 with no face, an animal late in the visit, a parked vehicle, a second

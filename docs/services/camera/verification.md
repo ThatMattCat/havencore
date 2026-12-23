@@ -2673,7 +2673,47 @@ API descriptions, Ruff and both Compose variants with synthetic settings.
 Built `havencore-camera:0.35.0` locally. Its isolated shadow smoke test
 returned a measured person path, one dwell and one stop. No deployment,
 live camera, household gallery, device test or delivery. Playback,
-public authorization checks and physical accuracy remain unverified.
+public authorization checks and physical accuracy were outside CAM-21d.
+
+## Connected visit playback
+
+CAM-21e, 2026-12-23 UTC. All checks used generated data. The
+[public read contract](../../api-reference.md#measured-path-playback)
+keeps the private revision counter off phones. The two clients
+offer a schematic and text timeline. Playback advances one retained
+measurement every 800 ms. Source offsets show the actual timing.
+The same member's open clip can seek approximately to that time.
+Never infer a position within a break or copy a face label across it.
+
+- **Source and authorization.** Reran the 12 [worker path tests](../../../services/camera/tests/test_object_paths.py)
+  against temporary PostgreSQL. A separate local check passed the private
+  detail and paths JSON from a generated person and animal through both
+  agent routes. Both retained the source points and two line crossings.
+  The [agent tests](../../../services/agent/tests/test_camera_visits.py)
+  used a loopback camera fixture with real grants in disposable PostgreSQL.
+  The 93 tests across visits, recap, analysis, history, pairing, access logs,
+  permissions and device registry passed. Covered an older worker with no
+  paths route, 16 plus one paging, missing paths at the same version,
+  stale versions, mixed anchors, malformed strokes, kiosk denial, revoked
+  credentials and changing grants during a read. Ruff passed.
+- **Browser.** Built the static dashboard and passed all 63
+  [Chromium tests](../../../services/agent/frontend/tests/dashboard.test.js)
+  with intercepted requests. Repeated the four path tests with
+  `CAMERA_RENDER_DIR` set to a temporary folder. Reviewed 320 and
+  1366 pixel renders at 100% and 200% text with reduced motion.
+  Checked keyboard traversal, step controls, a separate animal, gaps,
+  text-only history, quality reasons and missing or withdrawn evidence.
+  Seeking reached 800 ms in the generated silent MP4. The end boundary
+  and a different member left playback alone. Withdrawal released the
+  paused recording.
+- **Phone.** See the [Android checks](../../../../havencore-companion-app/docs/companion-roadmap.md#implementation-handoff)
+  and [screen guide](../../../../havencore-companion-app/docs/mobile-design.md#camera-visits).
+  Both clients recheck the visible path and recording periodically.
+  Removal can take a polling interval plus request time to appear.
+
+No live streams, gallery, deployment, device install, hardware checks
+or delivery. Physical timing, TalkBack and real decoder behavior remain
+open. Keep the pilot exclusive and off outside approved trials.
 
 ## Release and recovery
 

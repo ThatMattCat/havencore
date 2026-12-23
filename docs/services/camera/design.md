@@ -363,6 +363,10 @@ masks before simplifying. Suppress ambiguous intervals independently
 of face decisions. The [private read](../../api-reference.md#private-camera-visits)
 requires a matching visit revision and never supplies identity or media.
 Path erasure follows visit retention and the owner and profile ledger.
+The [agent projection](../../api-reference.md#measured-path-playback)
+uses an opaque visit version on both clients. History permits the
+diagram. Clip and people access remain independent. Recheck even a
+paused path because a mask change can invalidate it at the same version.
 
 CAM-07b adds [directed routes](../../../services/camera/README.md#cross-camera-links).
 Index each configured crossing with the confirming observation in the

@@ -115,10 +115,17 @@ streams, household gallery, deployment or delivery.
     readiness, erasure, integration plan and board. A restart can lose
     the uncommitted tail. Synthetic only. No public, Android or live change.
 
-- [ ] CAM-21e · Show the connected visit
+- [x] CAM-21e · Show the connected visit
   Add accessible path playback and decision explanations in the dashboard
   and granted phone view. Keep kiosk and phone access separate. Verify
   old readers, revocation, browser and Android behavior.
+  - 2026-12-23 UTC. [Synthetic playback](services/camera/verification.md#connected-visit-playback)
+    passed 12 worker, 93 agent and 63 browser tests. [Android](../../havencore-companion-app/docs/companion-roadmap.md#implementation-handoff)
+    passed 485 tests, assembly and lint with ten warnings. Coverage checked
+    20 pages and 186 route references. Updated the [API](api-reference.md#measured-path-playback),
+    wire protocol, coverage, owner and service guides, design, readiness,
+    integration plan and board. Approximate clip timing, TalkBack and
+    hardware need separate checks. No live access, installation or delivery.
 
 - [ ] CAM-21f · Rehearse the connected system
   Exercise the same generated visits through zones, optional media,
