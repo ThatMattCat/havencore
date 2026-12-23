@@ -22,7 +22,7 @@ MASKS = (
 )
 
 
-def generate(path, size, hevc=False, paint=None):
+def generate(path, size, hevc=False, paint=None, ticks=121):
     """Two short passes. Gray level numbers each frame in the four-second trial."""
     import av
 
@@ -41,7 +41,7 @@ def generate(path, size, hevc=False, paint=None):
                 )
             }
         )
-        for t in range(121):
+        for t in range(ticks):
             frame = av.VideoFrame(*size, "yuv420p")
             frame.pts = t
             for i, plane in enumerate(frame.planes):
@@ -126,17 +126,17 @@ class Timeline:
             return ClearReplay(self.capture, PLANE, trigger, **(MARGINS | options))
 
 
-def make_feeds(root, paint=None):
+def make_feeds(root, paint=None, *, ticks=121):
     feeds = {}
     low = root / "sub.mkv"
-    generate(low, PLANE.sub)
+    generate(low, PLANE.sub, ticks=ticks)
     sub = Stream(
         camera=PLANE.camera, role="sub", source=low, masks=MASKS, detect_fps=10
     )
     preview = asyncio.run(read(sub))
     for codec in ("h264", "hevc"):
         path = root / (codec + ".mkv")
-        generate(path, PLANE.main, hevc=codec == "hevc", paint=paint)
+        generate(path, PLANE.main, hevc=codec == "hevc", paint=paint, ticks=ticks)
         main = Stream(
             camera=PLANE.camera,
             role="main",

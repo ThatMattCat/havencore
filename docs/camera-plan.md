@@ -7,9 +7,10 @@ generated camera. Work still accumulated during sustained motion,
 especially with optional detail searches. [Parallel detector calls](services/camera/verification.md#parallel-clear-calls)
 reduced scan time but sustained searches still fell behind. [Worker
 reuse](services/camera/verification.md#clear-worker-reuse) kept up
-on both codecs with searches enabled. Next, [stage complete intervals](camera-integration.md#cam-25)
-privately for one generated camera. Keep Fluent on failure. The
-running service is unchanged.
+on both codecs with searches enabled. [Private staging](services/camera/verification.md#private-visit-staging)
+verified complete intervals for one generated camera. Next, check
+[recognition within Clear](camera-integration.md#cam-25) using synthetic
+outputs. Keep Fluent on failure. The running service is unchanged.
 The goal remains one visit with updates as better evidence arrives,
 including faces for people and supported details for other objects.
 The [active queue](next-steps.md#next-steps) ends with an isolated

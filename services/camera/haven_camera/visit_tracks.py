@@ -95,6 +95,12 @@ class TrackRecorder:
             k: v for k, v in self._eligible.items() if k[0] != track.track_id
         }
 
+    def visit_for(self, stamp: Timestamp) -> UUID | None:
+        """Only the most recently committed Fluent update can request replay."""
+        if self._last != stamp or self._run != self.store.run_id:
+            raise StaleFrame
+        return self._visit
+
     def observe(self, update: Update) -> UUID | None:
         """Submit every update in order, including quiet, missing and reset frames."""
         self.recorded = {}

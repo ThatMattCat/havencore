@@ -823,6 +823,51 @@ chunks validated by 24,000 ms to measure sustained throughput.
   One pending frame can require two serial model calls. The optional
   native search uses a separate single-image submission.
 
+### Private visit staging
+
+[VisitReplay](haven_camera/visit_replay.py) is an offline library for one
+camera. The first pass owns the visit. Use the recovered [TrackRecorder](haven_camera/visit_tracks.py)
+with the published inventory, its supervisor, the common view and a
+separate Clear detector. Supply the [window margins](#buffered-clear-activity)
+at construction. No service creates a queue.
+
+- After every committed Fluent update, including gaps and empty scans,
+  call `queue.observe(video, update)`. Start with an empty scan. The
+  first recorded match opens an interval on the current trigger. Later
+  matches extend it during decoding. An empty scan with no remaining
+  tracks closes it once there is room for both visits' margins.
+  A quiet frame or a failed scan cannot prove departure.
+- From one consumer call `await queue.process()` for each interval.
+  Start draining during long activity. An empty queue or rejected
+  interval returns `None`. Check `queue.counts`. Call `queue.expire()`
+  during input silence. The queue checks expiry on updates, reads and
+  completion. It holds two intervals including work in progress.
+  Each admits at most 512 original members and 8,192 Clear measurements.
+  Work expires 28 seconds after its last confirmed activity, capped at
+  the visit duration limit plus 28 seconds from the trigger.
+- A private `StagedInterval` carries the visit and writer IDs, observed
+  visit revision, settings and mask revisions, common view, Fluent
+  trigger, exclusive activity end, padded coverage and expiry. Trigger
+  and Clear timestamps carry their own reader sessions and epochs.
+  Only confirmed Clear measurements retain track and segment keys.
+  No frames, crops or face results survive. Discard the candidate at
+  expiry or loss of ownership. A later writer must recheck these bounds
+  and the visit revision before any change to history.
+
+For the [generated checks](tests/test_visit_replay.py), use the
+[worker reuse](#clear-worker-reuse) prerequisites, including the pinned
+CPU model for the full-size case. Set `HAVEN_CAMERA_TEST_DSN` only to
+a disposable PostgreSQL 15 database. Each test drops its own schema.
+
+```sh
+OPENBLAS_NUM_THREADS=1 PYTHONPATH=.:tests python -B -Walways::ResourceWarning \
+  -m unittest -v test_visit_replay test_replay_reuse
+```
+
+See the [coverage checks and limits](../../docs/services/camera/verification.md#private-visit-staging).
+The test adapter owns worker reuse. The ordinary library reader still
+uses a fresh supervised worker per chunk.
+
 ## Private event evidence
 
 CAM-04e adds a private [PostgreSQL catalog](haven_camera/evidence.sql)
@@ -1413,10 +1458,10 @@ The build needs the public artifacts or their build cache. The test runs
 offline without the USB overlay.
 
 ```sh
-docker build --target coral -t havencore-camera:0.35.10-coral services/camera
+docker build --target coral -t havencore-camera:0.35.11-coral services/camera
 HAVEN_CAMERA_TEST_MODEL=/absolute/path/to/ssd_mobilenet_v1_12.onnx \
 HAVEN_CAMERA_TEST_CORAL=/absolute/path/to/tflite-pair \
-  services/camera/test-shadow.sh havencore-camera:0.35.10-coral
+  services/camera/test-shadow.sh havencore-camera:0.35.11-coral
 ```
 
 The [image test](tests/coral_smoke.py) checks the model pair, the TFLite
@@ -2504,7 +2549,7 @@ and the PostgreSQL and Mosquitto images from Compose cached locally, run
 
 ```sh
 HOST_IP_ADDRESS=127.0.0.1 docker compose --env-file /dev/null --profile kokoro --profile camera-shadow config --quiet
-docker build -t havencore-camera:0.35.10 services/camera
+docker build -t havencore-camera:0.35.11 services/camera
 HAVEN_CAMERA_TEST_MODEL=/absolute/path/to/ssd_mobilenet_v1_12.onnx services/camera/test-shadow.sh
 ```
 
@@ -2669,7 +2714,7 @@ sound and rollback checks, with their optional variables unset.
 ```sh
 HAVEN_CAMERA_TEST_MODEL=/absolute/path/to/ssd_mobilenet_v1_12.onnx \
 HAVEN_CAMERA_TEST_AGENT_IMAGE=agent:latest HAVEN_CAMERA_TEST_RTSP=1 \
-services/camera/test-shadow.sh havencore-camera:0.35.10
+services/camera/test-shadow.sh havencore-camera:0.35.11
 ```
 
 The script creates a disposable internal network and generated H.264
@@ -3255,6 +3300,7 @@ and [upgrade steps](EXTENDING.md#upgrade-or-revert).
 
 | Package | Adapter interface | Scenario and report | Settings | Models and live contracts |
 |---|---|---|---|---|
+| 0.35.11 | Private visit staging | Complete Clear intervals in RAM | No settings changes | Same history and paired behavior |
 | 0.35.10 | Offline Clear object detail | Bounded motion search and tentative types | No settings changes | Same history and paired behavior |
 | 0.35.9 | Offline Clear tracks and native crops | Masked previews and exact-picture regions in one decode | No settings changes | Same live and paired behavior |
 | 0.35.8 | Offline Clear activity windows | Ordered masked pictures and coverage gaps | No settings changes | Same live freshness and paired timing limits |

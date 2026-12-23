@@ -350,20 +350,29 @@ Never transfer boxes or names between streams.
 
 ### CAM-25 · Improve one visit over time
 
-Read CAM-25 in docs/camera-integration.md. Use the [CAM-24m policy](camera-integration.md#cam-24).
+Read [CAM-25](camera-integration.md#cam-25). Use [CAM-24m](camera-integration.md#cam-24).
 Isolated CPU stack, generated feeds and disposable data. Pilot off.
 
-- [ ] CAM-25a · Stage complete intervals for the same visit
+- [x] CAM-25a · Stage complete intervals for the same visit
   Bind replay to the first visit and covered interval. Stage Clear
   results privately. Test brief, long, back-to-back and overlapping
   activity, gaps, unresolved boundaries, extra or missing subjects
   and expiry. Never publish a partial replacement.
+  **Verified privately.** [18 staging tests](services/camera/verification.md#private-visit-staging)
+  included full-size CPU replay and a simulated 92 s interval.
+  Original visits and outbox stayed intact. Passed 170 camera
+  checks across runs, including the isolated broker separately.
+  Rechecked staging from the 0.35.11 wheel. Queue tests, Ruff,
+  Compose parsing, shell syntax and links passed. Updated the
+  [service guide](../services/camera/README.md#private-visit-staging),
+  upgrade notes, design, operator version, plan, milestones and
+  board. No recognition, publication, deployment or live checks.
 
 - [ ] CAM-25b · Recognize only people in the second pass
-  Use the guarded matcher with synthetic outputs. Prove Clear frame
-  and track ownership. Test a brief face, a better later view,
-  crossing people, no face, unknown and delay past exit. Preserve
-  the existing live selector safeguards. No real gallery.
+  Use VisitReplay and the guarded matcher with synthetic outputs.
+  Prove Clear frame and track ownership. Test a brief face, a
+  better later view, crossing people, no face, unknown and delay
+  past exit. Keep live selector safeguards. No real gallery.
 
 - [ ] CAM-25c · Publish a better revision atomically
   Reuse the visit writer and feed. Publish finished Clear results

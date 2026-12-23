@@ -17,7 +17,7 @@ household activity out of published test results.
 [Sizing](#first-sizing-calculation) · [CPU](#cpu-detection-baseline) · [Coral](#direct-usb-coral-trial) · [Coral image](#coral-image-and-fallback) ·
 [Tracking](#tracker-comparison) · [Face selection](#track-face-selection) · [Shadow](#shadow-comparison) ·
 [Extension kit](#extension-kit) · [Release rehearsal](#isolated-release-rehearsal) · [Test scenes](#required-scenarios) · [Scorecard](#scorecard) ·
-[Vision comparison](#video-model-experiment) · [Connected rehearsal](#connected-system-rehearsal) · [Clear worker reuse](#clear-worker-reuse) · [Rollout](#release-and-recovery)
+[Vision comparison](#video-model-experiment) · [Connected rehearsal](#connected-system-rehearsal) · [Clear worker reuse](#clear-worker-reuse) · [Private staging](#private-visit-staging) · [Rollout](#release-and-recovery)
 
 ## Single-server budget
 
@@ -5450,6 +5450,52 @@ into the isolated one-camera staging work. Keep optional searches
 bounded. If replay is late, incomplete or unsafe, keep the best
 existing report. The experiments used generated CPU video only.
 No live input, USB, recognition, visit writes, delivery or deployment.
+
+### Private visit staging
+
+CAM-25a, 2026-12-23 UTC, camera 0.35.11. **Complete intervals stayed
+private.** [VisitReplay](../../../services/camera/README.md#private-visit-staging)
+returned a candidate only after complete video coverage, separated
+boundaries and the [subject checks](design.md#choosing-a-stream-for-the-front-camera).
+A failed second pass left the first report intact.
+
+The [18 staging tests](../../../services/camera/tests/test_visit_replay.py)
+used the real tracker, recorder and revision feed with a disposable
+PostgreSQL 15 schema per test. The server ran without network access.
+Each generated camera had a 28 s / 64 MiB ring. The [reuse adapter](../../../services/camera/tests/replay_reuse.py)
+ran the four-band child with one-picture lookahead and up to three
+two-second chunks per admission. The ordinary library path was also
+checked for cancellation.
+
+- **Full-size check.** One second of a drawn person between empty
+  stretches, with repeated closed keyframes. Independent pinned CPU SSD
+  detectors saw 1536 × 432 H.264 Fluent at 10 fps and masked previews of
+  7680 × 2160 HEVC Clear at 20 fps sampled at 10 fps. Clear used the
+  parallel pair with a 400 ms scan deadline. The completed interval
+  belonged to the original one-member visit. This case drained after
+  input ended. It did not measure throughput.
+- **Controlled timing.** Generated 256 × 72 Fluent and 512 × 144
+  H.264 or HEVC Clear at 10 fps used reordered packets, scripted
+  detector outputs and a simulated clock. A visit already closed for
+  quiet yielded the original person and an extra dog. Another person
+  arriving during the first decode extended the same request. Over
+  92 s of activity, a dog joined 90 s after the person. Sixteen
+  supervised children returned 914 confirmed person measurements and
+  14 animal measurements across ring expiry. Two distinct visits in
+  one epoch used separate children. Two resolved intervals in one
+  visit left a third arrival in Fluent when the queue filled.
+- **Withheld results.** A visit split during tracking, a late neighbor
+  in the padding, failed or missing scans, lost packets after the first
+  chunk, a subject cut off at either edge, competing matches, missing
+  members and an early end between heartbeats all prevented a result.
+  The same held for changed reader, view, mask, writer or settings,
+  expiry before and during processing and a reduced measurement cap.
+  Checks compared visits, observations, members, paths and outbox
+  before and after processing. No face or media rows were created.
+
+These are isolated coverage checks. Physical alignment, recognition,
+improvement quality, atomic publication and the integrated worker
+remain open. No live inputs, USB, gallery, delivery or deployment.
 
 ## Release and recovery
 

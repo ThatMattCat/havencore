@@ -23,27 +23,35 @@ class Reuse:
         self.tracks = self.child = None
 
     async def drain(self, replay):
-        if self.tracks is not None or replay.tracks._capture is not self:
+        reason = await self.run(
+            replay.tracks, replay.wake, replay.receive, replay.record
+        )
+        if reason and not replay.gaps:
+            replay.measure()
+            replay.gaps.append(reason)
+
+    async def run(self, tracks, wake, receive, record=None):
+        """Drain one interval. Only the capacity comparison records chunk timings."""
+        if self.tracks is not None or tracks._capture is not self:
             raise RuntimeError("expected a new private interval")
-        tracks = replay.tracks
         # Tracks own this adapter. A strong back-reference keeps the previous
         # trial's detector sessions and ring alive until cyclic collection.
         self.tracks = proxy(tracks)
         self.camera = tracks._plane.camera
         try:
-            while not tracks.complete and not replay.gaps:
-                reason = await self._ready(replay.wake) or await self._group(replay)
+            while not tracks.complete:
+                reason = await self._ready(wake) or await self._group(
+                    wake, receive, record
+                )
                 if reason:
-                    replay.measure()
-                    replay.gaps.append(reason)
-                    break
+                    tracks._lost = True
+                    return reason
         except BaseException:
             tracks._lost = True
             raise
         finally:
             # Cancellation or a timeout can occur between reads or during reap.
-            if replay.gaps or tracks._lost:
-                tracks._lost = True
+            if tracks._lost:
                 tracks._scanner.stop()
                 tracks._tracker.stop()
                 tracks._motion = None
@@ -64,7 +72,7 @@ class Reuse:
             except asyncio.TimeoutError:
                 pass
 
-    async def _group(self, replay):
+    async def _group(self, wake, receive, record):
         tracks = self.tracks
         last = None
         invalid = None
@@ -77,16 +85,18 @@ class Reuse:
                 try:
                     for index in range(MAX_CHUNKS):
                         if index:
-                            if invalid := await self._ready(replay.wake):
+                            if invalid := await self._ready(wake):
                                 return
                             begin = perf_counter()
-                        chunk = await tracks.read(replay.receive)
-                        if not chunk or chunk.start_ms != replay.cursor:
+                        start = tracks._cursor
+                        chunk = await tracks.read(receive)
+                        if not chunk or chunk.start_ms != start:
                             raise RuntimeError("nonconsecutive Clear chunk")
                         if chunk.gaps or tracks.complete or index == MAX_CHUNKS - 1:
                             last = chunk
                             return
-                        replay.record(chunk, begin)
+                        if record:
+                            record(chunk, begin)
                 finally:
                     self.child = None
 
@@ -96,7 +106,10 @@ class Reuse:
         if failure:
             return failure
         if last:
-            replay.record(last, begin)
+            if record:
+                record(last, begin)
+            if last.gaps:
+                return last.gaps[0].reason
         return None
 
     async def recover_batch(self, camera, ready, select, emit, *, prepare, preview):

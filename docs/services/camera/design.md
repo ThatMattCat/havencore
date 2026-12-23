@@ -373,8 +373,27 @@ the view and masks around callbacks and retain only the measured end
 of coverage across chunk boundaries. The [generated trials](verification.md#clear-activity-windows)
 tested delayed decoding and gaps. The capacity harness can put Clear
 scans in the Fluent CPU queue or use a separate CPU detector in tests.
-The service still admits only preview scans. Aligning real views and
-staging visit updates remain separate checks.
+The service still admits only preview scans. Real view alignment
+remains unverified.
+
+**Private visit staging.** [VisitReplay](../../../services/camera/README.md#private-visit-staging)
+opens on a committed Fluent match. Overlapping arrivals share the
+growing interval. Independent bursts can complete under one visit ID
+after all tracks have ended and an empty scan establishes separation.
+A split during a track, a coverage gap or an unresolved edge invalidates
+the candidate. Keep the preliminary visit available throughout.
+
+Both ends of the Clear activity need an empty scan. Check the original
+member set under the writer lock and reject a neighboring visit in
+the padding. Every saved Fluent observation and each member's last
+confirmed match must have a single consistent Clear track of the same
+class within the configured skew, with box intersection over union at
+least 0.35 in the common view. Two members cannot claim the same track.
+These conservative checks can veto a replacement. They grant no
+identity and the candidate contains no cross-stream association.
+An additional confirmed Clear track must have a measurement inside the
+activity itself. The [generated checks](verification.md#private-visit-staging)
+leave history and delivery unchanged.
 
 | Choice | What it can establish | Cost or limitation |
 |---|---|---|

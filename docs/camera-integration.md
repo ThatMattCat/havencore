@@ -6,7 +6,8 @@ Everyday processing still uses the existing HA face capture and routines.
 Frigate still records. The trial reader is gone. The CPU 0.35.4 image is
 local and off. The 0.35.5 focus change, 0.35.6 Fluent walk, 0.35.7
 decoder cleanup, 0.35.8 Clear windows, 0.35.9 independent Clear
-tracks and 0.35.10 object search have only been tested on generated inputs.
+tracks, 0.35.10 object search and 0.35.11 private visit staging have
+only been tested on generated inputs.
 No new processor owns a household camera.
 
 Use [Next steps](next-steps.md#next-steps) as the single checklist for
@@ -64,12 +65,12 @@ and its calibration checks intact.
 | Earlier integration | [CAM-21 and CAM-22](#earlier-paired-implementation) exercised generated video, recognition, review and rollback. All 19 live timing probes reached 750 ms without an estimate. | Paired timing remains unknown. This blocks projecting boxes across streams. It does not block tracking or testing replay. |
 | [CAM-23](#cam-23) · Fluent | All four offline steps complete. [Preview-only visits](services/camera/verification.md#fluent-visits) and [tracking check](services/camera/verification.md#fluent-tracking-check) passed. | Two generated passes on one connection. The return still had gaps between reliable matches. |
 | [CAM-24](#cam-24) · Buffered Clear | Fourteen offline checks complete. [Worker reuse](services/camera/verification.md#clear-worker-reuse) kept up on both codecs with and without searches. | Passed for one generated camera. Keep the experiments outside the running service. |
-| [CAM-25](#cam-25) · One evolving report | Ready for isolated staging, 5 steps, 5–10 hours | Verify identity, safe updates and fallback in one isolated worker. |
+| [CAM-25](#cam-25) · One evolving report | [Private staging](services/camera/verification.md#private-visit-staging) verified on generated video. Four steps remain. | Verify identity, safe updates and fallback in one isolated worker. |
 | [CAM-26](#cam-26) · Clients and release | Depends on CAM-25, 5 steps, 4–8 hours | Rehearse both clients, optional evidence and rollback for one camera. |
 | [CAM-15 to CAM-20](#from-rehearsal-to-daily-use) · Real service | Only limited trials and dashboard release completed | Approved comparison, calibration, one-camera history, selected options, stability and expansion. |
 
-**Estimate after CAM-24m.** One-camera CPU replay passed on generated
-video. Allow **10 further sessions, roughly 9–18 hours** through
+**Estimate after CAM-25a.** One-camera CPU replay and private staging
+passed on generated video. Allow **9 further sessions, roughly 8–16 hours** through
 the isolated rehearsal. New models, hardware trials, approval
 waits and rollout are additional work.
 The three-camera results rule out expansion on this configuration,
@@ -280,7 +281,7 @@ unproven. The Coral does not decode HEVC, track objects or match faces.
 
 ## CAM-25
 
-Start private staging with the [one-camera replay policy](#cam-24).
+Keep using the [one-camera replay policy](#cam-24).
 Use generated feeds and disposable data. Do not assume the live detector pool
 admits Clear or that a partial decode can replace a report.
 
@@ -291,14 +292,16 @@ for complete intervals while new activity stays visible. Never show
 half-written results or wait for recognition to report a new arrival.
 Finish the report once the full visit has been assessed.
 
-1. **25a — Stage privately.** Bind work to the same camera, writer run,
-   visit ID, input epochs, covered interval, settings and mask revisions.
-   Coalesce overlapping requests. Bound queue length, memory and age.
-   Refuse replacement for mixed visits, interrupted coverage, a lost
-   significant subject or unresolved conflicts. Test a person who leaves
-   before processing finishes, a second visitor during analysis, two
-   adjacent visits and an extra
-   animal visible only in Clear. Never treat a timeout as no activity.
+1. **25a — Stage privately.** [VisitReplay](../services/camera/README.md#private-visit-staging)
+   binds the camera, writer run, original visit, both input sessions and
+   epochs, activity and covered interval, settings and mask revisions.
+   [Generated tests](services/camera/verification.md#private-visit-staging)
+   kept adjacent visits separate, coalesced arrivals during analysis
+   and retained an extra Clear animal. Gaps, conflicts, missing subjects,
+   expiry and unresolved boundaries withheld the entire result.
+   Carry the bounds forward. Never treat a timeout as no activity.
+   The private candidate has no pixels or identities. Consume native
+   views inside the supervised exchange for 25b.
 2. **25b — Recognize people within Clear.** Adapt the [selector](../services/camera/haven_camera/faces.py)
    and [guarded matcher rehearsal](services/camera/verification.md#guarded-face-matching)
    to validate the exact native picture for each reliable Clear segment.

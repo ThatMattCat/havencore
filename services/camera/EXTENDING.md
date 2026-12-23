@@ -132,6 +132,11 @@ missing observation require different fixes. See [scenario v1](README.md#scenari
 
 ## Upgrade or revert
 
+Camera 0.35.11 adds [private visit staging](README.md#private-visit-staging)
+to offline Clear replay. There is no service activation or change to
+models, settings, storage or clients. Drop in-memory work before
+reverting to 0.35.10 and its matching launcher.
+
 Camera 0.35.10 adds an optional [Clear object search](README.md#distant-animals-and-vehicles)
 to offline replay. The CPU detector retains a supported vehicle type
 in memory. The 0.35.9 package and matching launcher keep independent
