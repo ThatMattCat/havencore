@@ -215,14 +215,15 @@ the metadata-only check passed. Leave Frigate recording. No manual
 inventory is needed for discovery. Live images and location edits are
 outside that check.
 
-[The two temporary trials](camera-steps-13-16.md#temporary-trials) have
-ended. The [offline walk rehearsal](services/camera/verification.md#video-only-walk-rehearsal)
-is complete. Use a fresh conversation for a separately approved,
-[timed front-camera check](services/camera/operator.md#video-only-walk)
-of stream alignment, competing motion and optional crop latency. Review
-those results before starting another conversation for a history-only
-recognition pilot. Neither trial is part of the automatic queue.
-Keep learning and alerts separate.
+The [earlier trials](camera-steps-13-16.md#temporary-trials) and
+[offline rehearsal](services/camera/verification.md#video-only-walk-rehearsal)
+are complete. The [front-camera check](services/camera/verification.md#front-camera-walk)
+stopped on a main stream format change before the walk cue. Investigate
+the reset offline before seeking separate approval for another
+[timed walk](services/camera/operator.md#video-only-walk).
+Head crops require independent timing review on both feeds and separate
+approval. Review physical results before a new conversation and decision
+on a history-only recognition pilot. Keep learning and alerts separate.
 
 For the full processing release use the [operator appendix](services/camera/operator.md)
 and [release criteria](services/camera/verification.md#release-and-recovery).

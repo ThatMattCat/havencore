@@ -20,8 +20,10 @@ Keep clips off for the [history-only pilot](operator.md#history-only-recognition
 The [video-only walk rehearsal](verification.md#video-only-walk-rehearsal)
 measured the injected delay and delivered masked crops for both tracks
 on each generated panorama. Physical alignment remains unverified.
-The [front-camera walk](operator.md#video-only-walk) needs its own scope
-and time limit. Real matching needs a later decision.
+The [front-camera check](verification.md#front-camera-walk) stopped on
+a main stream format change before a preview arrived. Resolve startup
+before a separately approved [walk](operator.md#video-only-walk).
+Real matching needs a later decision.
 
 The worker can also retain [measured object paths](verification.md#measured-object-paths)
 with private visit history, including when media saving is off.

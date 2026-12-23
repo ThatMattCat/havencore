@@ -53,7 +53,11 @@ recognition, retained media, visit writes, settings changes or deployment.
    `main` there.
    Supply the URLs privately through the two endpoint files. Set `$model`
    to the pinned SSD path. Verify the common upright field, crop, seam
-   and sizes independently. Stop if uncertain and clean up the trial files.
+   and sizes independently. Confirm the address belongs to the approved
+   physical camera before connecting. Two valid URLs on one host cannot
+   establish that. Check the [startup result](verification.md#front-camera-walk)
+   before reusing the example sizes. Stop if uncertain and clean up
+   the trial files.
 2. **Start once.** Example for verified reference sizes and a window of
    at least two minutes. Shorten both timers within the approval. Leave
    `--crops` off unless the owner included it and both roles already have

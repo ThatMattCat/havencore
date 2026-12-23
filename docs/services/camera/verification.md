@@ -3152,6 +3152,52 @@ a local CPU build and the isolated image smoke test. Only the synthetic
 rehearsal is complete. Follow the [operator procedure](operator.md#video-only-walk)
 only after separate approval. Leave the recognition pilot off.
 
+## Front camera walk
+
+2026-12-23 UTC, camera 0.35.3. The owner approved front-only video
+timing and person tracking with a three-minute limit. The owner confirmed
+no pause or required exclusions and the same upright view on Fluent
+and Clear. Each temporary CPU container used a read-only filesystem,
+RAM-only inputs, no swap, no core dumps and no Docker logs.
+
+**Source error.** The initial start and an approved retry used an address
+later identified as a different camera. The private input check verified
+two roles on one host but did not establish the physical camera. Both
+attempts ended before the walk cue. The first reported an unhealthy pair
+or missing or unexpected preview. The retry accepted three main packets
+and no preview frames in 1,503 ms. The stop controller discarded the final
+reason. Exclude both attempts from front-camera evidence.
+
+**Front-camera result.** The owner approved a fresh size check and
+conditional walk, with the assistant monitoring and controlling the stop.
+The temporary launcher pinned the corrected address in RAM, used one
+hidden login and checked the two streams on the same connections intended
+for the walk. Each reader opened once. After **2,435 ms**, the main
+reader had accepted 21 packets and reported 7680 × 2160 and one format
+reset. No preview frame had arrived. The size check stopped before
+scanning or signaling the walk. Current preview dimensions, relative
+timing, uncertainty, pass coverage and competing motion remain unknown.
+
+**Separate offline evidence.** On generated video, the timing-only
+test measured a 40 ms offset at 40 ms with 31 ms uncertainty. A second
+loopback run checked the combined size check and walk. Synthetic
+checks covered private entry, pauses, masks, Ctrl+C, delayed startup
+and stalls. Ten buffer and walk lifetime tests passed. Changing only
+codec parameters on the 21st synthetic packet triggered the same
+[format reset](../../../services/camera/haven_camera/ingest.py) with
+unchanged dimensions. The [format comparison](../../../services/camera/haven_camera/video.py)
+also covers codec, pixel format, dimensions and time base. The live
+counter cannot identify which field changed.
+
+**Cleanup and decision.** All three sessions ended with zero established
+TCP connections, reader or decoder processes and trial directories.
+Verified temporary container removal. The local agent and face service
+remained running. Frigate and HA were unchanged, with no independent
+health check. No trial audio, head crops, matching, retained media,
+visit or settings writes, deployment or alerts. Investigate startup
+format changes offline before another separately approved
+[walk](operator.md#video-only-walk). Keep the recognition pilot off.
+
 ## Release and recovery
 
 Use the [quick start](runbook.md) for dashboard access.

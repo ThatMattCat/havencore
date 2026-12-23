@@ -48,17 +48,16 @@ first person reached the matcher. Keep media off for a future
 [CAM-22d](services/camera/verification.md#video-only-walk-rehearsal)
 completed the automatic queue. On both generated panoramas the video-only
 reader measured 39.4 ms of a 40 ms delay and delivered masked crops for
-both tracks. Physical alignment remains unknown. Use separate conversations
-for the [front-camera walk](services/camera/operator.md#video-only-walk)
-and any later history-only pilot, each with its own approval.
+both tracks. The [front-camera check](services/camera/verification.md#front-camera-walk)
+stopped on a stream format change. Physical alignment remains unknown.
 Keep the pilot off. Use the [one-camera checklist](services/camera/operator.md#one-camera-checklist)
 for separately approved work.
 Earlier [CAM-13 through CAM-16 checks](camera-steps-13-16.md) are archived.
 
-**Next live decision.** The [direct trial](services/camera/verification.md#direct-motion-trial)
-confirmed both passes after the [burst comparison](services/camera/verification.md#temporary-camera-comparison)
-missed both earlier walks. Check moving subjects alongside traffic and
-calibrate main and preview timing before trialing face selection.
+**Next live decision.** Investigate the main stream format reset offline
+before seeking approval for another [timed walk](services/camera/operator.md#video-only-walk).
+Verify both sizes, timing and movement alongside traffic before considering
+face selection.
 The full rollout retains the CAM-15b
 [operator checks](services/camera/operator.md), [Android checklist](../../havencore-companion-app/docs/mobile-design.md#camera-release-checks)
 and [remaining gates](next-steps.md#owner-approved-rollout).
@@ -1678,6 +1677,15 @@ household media, real notifications and deployment remain separate.
     device changes or real notifications.
 
 ## Device checks
+
+**Front camera walk, 2026-12-23 UTC.** The owner approved video timing
+and tracking only, up to three minutes. Two initial starts used the wrong
+camera and are excluded. A separately approved check pinned the corrected
+source. The main reader reset on a format change after 21 packets at
+7680 × 2160. No preview or walk cue. [Results and cleanup](services/camera/verification.md#front-camera-walk)
+confirm removal of inputs, connections, processes and containers.
+No timing or pass result. Investigate the reset offline. A new walk and
+any later history pilot require separate decisions.
 
 **CAM-16 direct motion, 2026-12-23 UTC.** With separate authorization
 for one camera, the temporary CPU reader processed both owner-confirmed
