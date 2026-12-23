@@ -3269,7 +3269,9 @@ Camera 0.35.16 adds the [two-pass report stage](../../docs/api-reference.md#two-
 to activity and detail for the same visit. Detail also supplies original
 object times to keep Clear padding out of the visible visit clock. The
 agent adds only permitted signal times. Regrouping uses the new members.
-Reopen detail and fetch paths again after a change. Keep the two-pass
+The [dashboard and phone](../../docs/companion-pairing.md#visit-history-and-evidence-cam-08a)
+refresh open reports in place. Fetch paths again with the current
+detail after a change. Keep the two-pass
 worker history-only. The agent excludes Clear observations from delivery
 even if a later activity update includes them.
 

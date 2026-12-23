@@ -1000,6 +1000,8 @@ CAM-26a adds optional `report_stage` to list items and detail on both
 are unchanged. Treat an absent, null or unfamiliar stage as unspecified.
 Earlier clients can ignore it. The field describes the committed objects
 in this revision. It carries no identity, media or delivery permission.
+The [phone reader](../../havencore-companion-app/docs/wire-protocol.md#paired-visit-history-cam-08a)
+uses the same paired reads for automatic and manual refresh.
 
 | Stage | Current report |
 |---|---|

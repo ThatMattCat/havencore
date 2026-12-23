@@ -24,7 +24,7 @@ and checked live identity rules separately with simulated recipients.
 
 **CAM-26b update.** [Dashboard checks](verification.md#two-pass-dashboard)
 kept one visit through all five report stages with intercepted browser
-requests. The phone update and connected rehearsal remain open.
+requests.
 
 **CAM-26b1 update.** The [simulated Coral check](verification.md#fluent-coral-with-cpu-clear)
 kept one visit during Fluent fallback and reconnect. Clear stayed on
@@ -34,6 +34,11 @@ CPU. The optional package remains test-only.
 supports continuing one-camera rehearsals. Keep multi-camera ownership
 blocked. The [physical comparison](../../next-steps.md#coral-load-check)
 and sustained USB use still need separate checks.
+
+**CAM-26c update.** The [phone checks](verification.md#two-pass-phone)
+used fake HTTPS responses. The phone updated an open visit in place and
+cleared private content on revocation. The connected rehearsal and release
+checks remain open. No device installation or change to the pilot.
 
 The paired pilot and [panorama comparison](verification.md#supervised-decoder-crops)
 now share a selector that transfers masked head regions and gives each

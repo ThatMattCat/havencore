@@ -19,7 +19,8 @@ loss. [Agent reads](services/camera/verification.md#two-pass-agent-reads)
 preserved one visit across replacement. The [dashboard](services/camera/verification.md#two-pass-dashboard)
 updated that report in place with generated visits. [Simulated Coral on Fluent](services/camera/verification.md#fluent-coral-with-cpu-clear)
 kept Clear on CPU through detector changes. The [overlap comparison](services/camera/verification.md#simultaneous-camera-activity)
-used generated video outside the pilot. Next is the [phone update](camera-integration.md#cam-26).
+used generated video outside the pilot. The [personal phone](services/camera/verification.md#two-pass-phone)
+updated the same visit with a fake server. Next is the [connected rehearsal](camera-integration.md#cam-26).
 The running service is unchanged.
 The goal remains one visit with updates as better evidence arrives,
 including faces for people and supported details for other objects.

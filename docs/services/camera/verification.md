@@ -6079,6 +6079,36 @@ wheel. Checked Ruff, both offline Compose variants, shell syntax,
 the operator example with mock HTTP, queue selection and links.
 No image build, deployment, household access, USB or delivery.
 
+### Two-pass phone
+
+CAM-26c, 2026-12-23 UTC. The [companion tests](../../../../havencore-companion-app/app/src/test/kotlin/ai/havencore/companion/VisitHistoryTest.kt)
+used Android 35 Robolectric and a local HTTPS fixture. Run
+`./gradlew --offline :app:testDebugUnitTest --tests '*VisitHistoryTest.report*'`
+from the companion checkout with the [test runtime](../../development.md#companion-development)
+available. See the [Android record](../../../../havencore-companion-app/docs/companion-roadmap.md#implementation-handoff)
+for build and visual checks.
+
+- **One visit.** The same history entry gained a second pass, another
+  observation outside the original time range and a separate vehicle.
+  A repeated stage still changed the report. Two sightings of one
+  person counted as one track. A closed first-pass visit could improve.
+  Missing, null and unfamiliar stages left the ordinary sequence.
+  A temporary test of the previous client (`a56f5b3`) read the list,
+  detail and measured path for every stage with its original decoder.
+- **Access and ownership.** History alone fetched no media. Separate
+  fixtures changed a face review proof, the owner of a still, a linked
+  visit and the granted scopes. The phone discarded stale content and
+  sent no review automatically. A shared display could not use a personal
+  alert to open history. A failed refresh closed the view and recovery
+  checked access again.
+- **Measurements.** A stale path version prompted fresh detail. The
+  same sample on the same anchored member retained its position.
+  A replacement member started at its own first point. Manual refresh
+  removed withdrawn measurements at an unchanged version.
+
+No connected stack, installation, hardware check or real notification.
+Keep the worker history-only in the [connected rehearsal](../../camera-integration.md#cam-26).
+
 ## Release and recovery
 
 Use the [quick start](runbook.md) for dashboard access.

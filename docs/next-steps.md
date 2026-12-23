@@ -501,11 +501,21 @@ Isolated tests only. Keep existing grants and the worker history-only.
   operator and upgrade notes, readiness, backlog, plan and board.
   No physical USB, live access, image build, deployment or grant changes.
 
-- [ ] CAM-26c · Update the granted phone visit in place
+- [x] CAM-26c · Update the granted phone visit in place
   Follow companion guidance. Handle the same revisions, older
   servers, offline refresh, mixed permissions, revocation and
   accessibility. Test with fake visits. Keep shared displays out
   of visit history. No device install.
+  - Companion `a7e8923` passed all 71 [visit checks](services/camera/verification.md#two-pass-phone)
+    with fake HTTPS, including 200% text, older readers, offline
+    recovery and revocation. Debug build passed. Lint had 46 warnings
+    and no errors. All 507 tests passed across runs. Two unrelated
+    Compose tests timed out before passing on [separate reruns](../../havencore-companion-app/docs/companion-roadmap.md#implementation-handoff).
+    Checked 186 route references, links and queue tests. Updated
+    [owner guidance](companion-pairing.md#visit-history-and-evidence-cam-08a),
+    API, wire, phone, coverage, readiness and [handoff](camera-integration.md#cam-26)
+    notes. No install, deployment, live access or delivery. TalkBack,
+    touch and playback on hardware remain unverified.
 
 - [ ] CAM-26d · Rehearse both passes end to end
   Run the connected stack with generated panoramas and fake

@@ -793,12 +793,15 @@ Use **Refresh** to check again. [Generated replay](../services/camera/README.md#
 and the [isolated pilot](../services/camera/README.md#single-camera-pilot)
 support recording. Shadow still saves no visit media.
 
-In the [isolated dashboard check](services/camera/verification.md#two-pass-dashboard),
-one visit can improve even after activity ends. An expanded two-pass
-report checks every ten seconds. **Refresh** checks now with the last
-applied filters. A visit can leave the results when a name changes.
-The phone update is still planned. The two-pass worker saves no media,
-offers no face review and sends no alerts.
+In isolated checks on the [dashboard](services/camera/verification.md#two-pass-dashboard)
+and [personal phone](services/camera/verification.md#two-pass-phone),
+one visit can improve even after activity ends. An open two-pass report
+checks every ten seconds. Tap **Refresh visit** beside the camera on
+the phone to check now. If a report check fails, the private view closes.
+Reconnect and choose **Refresh** to check permissions and reload history.
+On the dashboard, **Refresh** uses the last applied filters. A visit can
+leave the results when a name changes. The two-pass worker saves no
+media, offers no face review and sends no alerts.
 
 - **Preliminary** shows first-pass tracks. **Improved** means a second
   pass has supplied more detail while the visit is open.

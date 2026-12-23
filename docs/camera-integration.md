@@ -70,11 +70,11 @@ and its calibration checks intact.
 | [CAM-23](#cam-23) · Fluent | All four offline steps complete. [Preview-only visits](services/camera/verification.md#fluent-visits) and [tracking check](services/camera/verification.md#fluent-tracking-check) passed. | Two generated passes on one connection. The return still had gaps between reliable matches. |
 | [CAM-24](#cam-24) · Buffered Clear | Fourteen offline checks complete. [Worker reuse](services/camera/verification.md#clear-worker-reuse) kept up on both codecs with and without searches. | Passed for one generated camera. Only the opt-in worker uses the tested reuse policy. |
 | [CAM-25](#cam-25) · One evolving report | All five offline steps complete. [One worker](services/camera/verification.md#guarded-two-pass-worker) updated the same history entry on both codecs. | Fluent survived Clear failure. Keep the pilot off. |
-| [CAM-26](#cam-26) · Detection, clients and release | [Agent reads](services/camera/verification.md#two-pass-agent-reads), [dashboard updates](services/camera/verification.md#two-pass-dashboard), [simulated Coral](services/camera/verification.md#fluent-coral-with-cpu-clear) and [concurrent demand](services/camera/verification.md#simultaneous-camera-activity) checked in isolation. Three steps remain. | Update the phone, rehearse both clients and check packaging and rollback. |
+| [CAM-26](#cam-26) · Detection, clients and release | [Agent reads](services/camera/verification.md#two-pass-agent-reads), [dashboard](services/camera/verification.md#two-pass-dashboard), [phone](services/camera/verification.md#two-pass-phone), [simulated Coral](services/camera/verification.md#fluent-coral-with-cpu-clear) and [concurrent demand](services/camera/verification.md#simultaneous-camera-activity) checked in isolation. Two steps remain. | Rehearse the connected system and check packaging and rollback. |
 | [CAM-15 to CAM-20](#from-rehearsal-to-daily-use) · Real service | Only limited trials and dashboard release completed | Approved comparison, calibration, one-camera history, selected options, stability and expansion. |
 
-**Estimate after CAM-26b2.** Allow **three further coding sessions**
-for the phone, connected rehearsal and release checks.
+**Estimate after CAM-26c.** Allow **two further coding sessions**
+for the connected rehearsal and release checks.
 The [USB load check](next-steps.md#coral-load-check) and rollout
 are separate. Earlier three-camera CPU results leave expansion blocked.
 
@@ -401,10 +401,11 @@ No real gallery, subscribers, hardware or delivery.
    and CPU Clear passed isolated tests with a simulated delegate.
 4. **26b2 — Overlap.** [Generated walks](services/camera/verification.md#simultaneous-camera-activity)
    measured one and three triggers outside the pilot. Keep one owner.
-5. **26c — Phone.** Exercise the same transition under separate history,
-   face and media grants, older clients and servers, offline refresh,
-   large text and revocation. No kiosk visit access. Keep API and
-   Android wire contracts in step.
+5. **26c — Phone.** The [simulated phone](services/camera/verification.md#two-pass-phone)
+   handled all five stages and repeated revisions under the existing
+   [paired contract](api-reference.md#two-pass-visit-reports). Checked
+   older readers and servers, separate grants, offline recovery, large
+   text and revocation. Kiosk has no visit history.
 6. **26d — Rehearse together.** Check simulated Coral loss and CPU
    recovery during a visit. Repeat the [clip contention case](services/camera/verification.md#full-resolution-guarded-matching)
    with both codecs. Compare the [existing worker](../services/camera/README.md#rehearse-full-resolution-matching)

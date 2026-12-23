@@ -117,8 +117,10 @@ verified one visit through both agent APIs with generated inputs.
 The [CAM-26b dashboard](services/camera/verification.md#two-pass-dashboard)
 uses the optional [report stage](api-reference.md#two-pass-visit-reports)
 and fetches fresh detail and path pages even after activity closes.
-The [phone update](camera-integration.md#cam-26) remains in the existing
-partial [history row](../../havencore-companion-app/docs/mobile-coverage.md#cameras-and-people).
+The [CAM-26c phone](services/camera/verification.md#two-pass-phone)
+updated the same visit and rechecked evidence with a simulated server.
+The [history row](../../havencore-companion-app/docs/mobile-coverage.md#cameras-and-people)
+remains partial because the phone filters by camera alone.
 Never transfer identity across members. The existing grants still apply.
 There is no change to processing authority or the running service.
 
@@ -129,7 +131,8 @@ verified the split with a simulated delegate. The single-camera
 history worker remains off. [CAM-26b2](services/camera/verification.md#simultaneous-camera-activity)
 measured overlapping triggers and monitoring overhead with generated
 walks. The private supervisor counters stay out of client responses.
-CAM-26c can proceed with the phone. Keep expansion separate.
+[CAM-26d](camera-integration.md#cam-26) can rehearse both passes in
+isolation. Keep expansion separate.
 The earlier [one-camera comparison](services/camera/verification.md#two-pass-coral-comparison)
 used generated video. Physical three-camera throughput and sustained
 use remain unverified. Schedule the [USB load check](next-steps.md#coral-load-check)
