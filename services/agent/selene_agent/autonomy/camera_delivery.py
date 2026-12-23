@@ -20,29 +20,39 @@ FRESH = timedelta(seconds=30)
 HOUR = timedelta(hours=1)
 
 
+def _matches(visit, at):
+    return [
+        row
+        for row in visit.observations
+        if row.kind == "object"
+        and row.label == "person"
+        and row.segment is not None
+        and row.validity == "current"
+        and row.decision_id
+        and row.decision
+        and row.decision.outcome == "identified"
+        and row.decision.person_id
+        and timedelta(0) <= at - row.observed_at < FRESH
+    ]
+
+
 def _winners(visit, policy, context, seen, since):
     """Evaluate new facts, including a new face decision on an existing sighting."""
     winners = {}
     rules = {r.id: r for r in policy.rules}
-    # The matcher can finish after a transition and attach its decision to
-    # a different sighting. Only reopen spatial checks for that segment.
-    identified = {
-        (row.member_id, row.segment)
-        for row in visit.observations
-        if row.segment is not None
-        and row.validity == "current"
-        and row.decision_id
-        and row.decision_id not in seen
-        and row.decision
-        and row.decision.outcome == "identified"
-        and row.decision.person_id
-        and row.observed_at >= since
-        and timedelta(0) <= context.at - row.observed_at < FRESH
+    # A new identification can qualify its own sighting or another
+    # spatial event on that segment. Never retry an ordinary rule.
+    matches = [r for r in _matches(visit, context.at) if r.observed_at >= since]
+    identified = {(row.member_id, row.segment) for row in matches}
+    new_matches = {
+        (row.member_id, row.segment) for row in matches if row.decision_id not in seen
     }
     for row in visit.observations:
-        revisit = row.id in seen and (not row.decision_id or row.decision_id in seen)
+        revisit = row.id in seen
+        segment = row.member_id, row.segment
         if revisit and (
-            not row.spatial or (row.member_id, row.segment) not in identified
+            segment not in new_matches
+            or not (row.spatial or (row.decision_id and row.decision_id not in seen))
         ):
             continue
         if (
@@ -55,6 +65,8 @@ def _winners(visit, policy, context, seen, since):
             continue
         rule = rules[result.rule_id]
         if revisit and rule.when.identity != "known":
+            continue
+        if rule.when.identity == "known" and segment not in identified:
             continue
         previous = winners.get(row.member_id)
         if previous is None or URGENCY.index(result.outcome) > URGENCY.index(
@@ -141,6 +153,14 @@ async def _queue(conn, target, visit, row, rule, prior, at, control):
     if outcome == "digest":
         due = at.replace(minute=0, second=0, microsecond=0) + HOUR
         expires = due + timedelta(minutes=15)
+    elif rule.when.identity == "known":
+        # A newer spatial event must not extend the matching view's
+        # 30-second dispatch window. Keep the event time on the receipt.
+        due = max(
+            match.observed_at
+            for match in _matches(visit, at)
+            if (match.member_id, match.segment) == (row.member_id, row.segment)
+        )
     # A visit member has one notification slot. Repeated matches (even
     # outside cooldown) do not reopen it. Only a stronger decision rotates
     # the receipt. Never overwrite the shared ID of a published digest.
@@ -299,9 +319,9 @@ async def _submit(engine):
             )
             policy = Settings.model_validate_json(live["settings"])
             at = inbox.now()
-            deadline = (
-                group["due_at"] if live["outcome"] == "digest" else live["observed_at"]
-            )
+            deadline = group["due_at"]
+            if live["outcome"] != "digest":
+                deadline = min(deadline, live["observed_at"])
             if (
                 live["observed_at"] < engine.camera_resume_at
                 or not timedelta(0) <= at - deadline < FRESH

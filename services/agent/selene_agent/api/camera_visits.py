@@ -276,7 +276,20 @@ def _project(visit, reader):
         )
     if not any(o.kind != "gap" for o in observations.values()):
         deny()
-    times = [o.observed_at for o in observations.values()]
+    # Clear may include extra frames on either side of the original walk.
+    # Never use the private visit clock, which can include hidden sound.
+    bounds = visit.object_bounds
+    if bounds:
+        if (
+            bounds.first > bounds.last
+            or visit.moves
+            or not any(o.kind == "object" and o.source == "clear" for o in visit.observations)
+        ):
+            deny(502)
+        times = [bounds.first, bounds.last]
+        times.extend(o.observed_at for o in observations.values() if o.kind != "object")
+    else:
+        times = [o.observed_at for o in observations.values()]
     return wire.Detail(
         schema_version=1,
         camera=visit.camera,
@@ -285,6 +298,7 @@ def _project(visit, reader):
         last_at=max(times),
         labels=sorted({o.label for o in observations.values()}),
         observations=list(observations.values()),
+        report_stage=visit.report_stage,
         revision=visit.revision if reader.dashboard else None,
         state=visit.state if reader.dashboard else None,
         end_reason=visit.end_reason if reader.dashboard else None,
@@ -327,11 +341,13 @@ async def _paths(reader, visit_id, query):
     except HTTPException as exc:
         # Old workers have no paths route. Distinguish that from a withdrawn
         # visit or an edit during the read before keeping the text sequence.
-        if exc.status_code != 404 or query.after:
+        if exc.status_code != 404:
             raise
         _, latest = await _detail(reader, query.camera, visit_id)
         if latest != revision:
             deny(409)
+        if query.after:
+            raise
         page = wire.SourcePaths(
             schema_version=1, camera=query.camera, visit_id=visit_id, revision=revision, items=[], next=None
         )

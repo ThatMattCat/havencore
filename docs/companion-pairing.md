@@ -793,6 +793,12 @@ Use **Refresh** to check again. [Generated replay](../services/camera/README.md#
 and the [isolated pilot](../services/camera/README.md#single-camera-pilot)
 support recording. Shadow still saves no visit media.
 
+In the isolated [two-pass check](api-reference.md#two-pass-visit-reports),
+better views can replace objects and paths in the same visit, even after
+activity ends. Refresh to check the current result. This worker saves no
+media, offers no face review and sends no alerts. The agent supports
+report stages. Both screen updates are still planned.
+
 On either screen choose **Show object paths** when available. Select a
 subject and use **Play path**, the slider or **Text path timeline**.
 Squares mark separate starts. The timer steps through measurements

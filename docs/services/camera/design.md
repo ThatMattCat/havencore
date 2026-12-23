@@ -487,6 +487,15 @@ too. The [read checks](verification.md#atomic-visit-revisions) cover
 a request spanning commit. An old path revision requires a fresh
 read. The two-pass worker never requests delivery.
 
+**Serving a revision.** Camera 0.35.16 derives the [report stage](../../api-reference.md#two-pass-visit-reports)
+from the original camera settings, visit state and current object sources
+in the read transaction. This describes what was published, independent
+of queue progress. Supply original object times separately until regrouping
+so the agent can combine them with visible signals and gaps. Keep the
+revision counter private to dashboard edits. The phone uses the existing
+opaque path version. [Generated snapshots](verification.md#two-pass-agent-reads)
+exercise both readers across replacement.
+
 **Review and deletion during replay.** The [guarded writer](../../../services/camera/README.md#review-and-deletion-during-replay)
 checks the active inventory and settings, member paths and mask
 revision, moves and erasure ledger under the publication locks.
@@ -1030,10 +1039,14 @@ can issue the grant. The agent still requires independent policy pins.
    visits concurrently. Retry failed reads while fresh, preserving
    processed revisions across restarts. Rebuild a rejected cursor from
    the beginning with the same age and duplicate checks.
-2. Evaluate new observations and new face decisions on current observations
-   less than 30 seconds old. A new identification can also resolve a
-   fresh spatial condition on another sighting of that same member and
-   segment. Only a known-identity winner can use that recheck.
+2. Evaluate new observations less than 30 seconds old. Exclude Clear
+   objects from live triggers, counts and identity checks even when a
+   later update carries them alongside a new arrival. An identification
+   on the ordinary live path can qualify its own previously seen sighting
+   or a spatial event on that member and segment. Only an explicit
+   known-identity rule can use that recheck. For immediate delivery both
+   the event and a supporting match must still be under 30 seconds old
+   at submission. A heartbeat cannot renew the match.
    Apply the saved mode, schedule and quiet
    rules and autonomy default quiet hours. Bind each queued item to the
    engine control revision. Pause and restart invalidate pending and

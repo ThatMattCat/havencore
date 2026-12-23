@@ -15,7 +15,9 @@ updated history once per improved interval. [Review and deletion](services/camer
 covered corrections and erasure through replay and restore.
 [One guarded worker](services/camera/verification.md#guarded-two-pass-worker)
 updated the same visit on both codecs and kept Fluent during Clear
-loss. Next, verify [agent and client reads](camera-integration.md#cam-26).
+loss. [Agent reads](services/camera/verification.md#two-pass-agent-reads)
+preserved one visit across replacement. Next, update the
+[dashboard and phone](camera-integration.md#cam-26).
 The running service is unchanged.
 The goal remains one visit with updates as better evidence arrives,
 including faces for people and supported details for other objects.

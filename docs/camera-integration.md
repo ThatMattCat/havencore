@@ -8,8 +8,8 @@ local and off. The 0.35.5 focus change, 0.35.6 Fluent walk, 0.35.7
 decoder cleanup, 0.35.8 Clear windows, 0.35.9 independent Clear
 tracks, 0.35.10 object search, 0.35.11 private visit staging, 0.35.12
 recognition within Clear, 0.35.13 atomic visit revisions, 0.35.14
-review and deletion checks and the 0.35.15 guarded two-pass worker
-have only been tested on generated inputs.
+review and deletion checks, the 0.35.15 guarded two-pass worker
+and 0.35.16 history reads have only been tested on generated inputs.
 No new processor owns a household camera.
 
 Use [Next steps](next-steps.md#next-steps) as the single checklist for
@@ -68,12 +68,13 @@ and its calibration checks intact.
 | [CAM-23](#cam-23) · Fluent | All four offline steps complete. [Preview-only visits](services/camera/verification.md#fluent-visits) and [tracking check](services/camera/verification.md#fluent-tracking-check) passed. | Two generated passes on one connection. The return still had gaps between reliable matches. |
 | [CAM-24](#cam-24) · Buffered Clear | Fourteen offline checks complete. [Worker reuse](services/camera/verification.md#clear-worker-reuse) kept up on both codecs with and without searches. | Passed for one generated camera. Only the opt-in worker uses the tested reuse policy. |
 | [CAM-25](#cam-25) · One evolving report | All five offline steps complete. [One worker](services/camera/verification.md#guarded-two-pass-worker) updated the same history entry on both codecs. | Fluent survived Clear failure. Keep the pilot off. |
-| [CAM-26](#cam-26) · Clients and release | Next, 5 steps, 4–8 hours | Rehearse both clients, optional evidence and rollback for one camera. |
+| [CAM-26](#cam-26) · Clients and release | [Agent reads](services/camera/verification.md#two-pass-agent-reads) verified. Four steps remain. | Rehearse both clients, optional evidence and rollback for one camera. |
 | [CAM-15 to CAM-20](#from-rehearsal-to-daily-use) · Real service | Only limited trials and dashboard release completed | Approved comparison, calibration, one-camera history, selected options, stability and expansion. |
 
-**Estimate after CAM-25e.** One-camera CPU replay and history updates
-passed on generated video. Allow **5 further sessions, roughly 4–8 hours** through
-the isolated rehearsal. New models, hardware trials, approval
+**Estimate after CAM-26a.** One-camera CPU replay and agent reads
+passed on generated video. Allow **four further sessions** through
+the isolated rehearsal. The initial estimate for all five CAM-26 steps
+was 4–8 hours. New models, hardware trials, approval
 waits and rollout are additional work.
 The three-camera results rule out expansion on this configuration,
 even with Fluent alone.
@@ -343,12 +344,12 @@ Use the [guarded worker](services/camera/verification.md#guarded-two-pass-worker
 for history. Simulate delivery checks separately with fake recipients.
 No real gallery, subscribers, hardware or delivery.
 
-1. **26a — Serve one revision.** Update only the necessary contracts.
-   Verify coherent path pages, search, routes, presence, recaps and
-   review across replacement. Avoid counting both passes. Preserve
-   immediate activity rules. Treat late analysis as history by default.
-   Test any explicit identity rule separately for freshness, deduplication
-   and revocation. Never replay old activity as a new arrival.
+1. **26a — Serve one revision.** [Generated checks](services/camera/verification.md#two-pass-agent-reads)
+   verified both agent routes, paths, search, presence, recaps, review
+   and separate policy timing. Use the optional [report stage](api-reference.md#two-pass-visit-reports)
+   and existing path version. A closed visit can still improve. Replace
+   observations and evidence together. Count each visit once. Clear
+   results stay in history even in a later activity update.
 2. **26b — Dashboard.** Update the same visit in place. Distinguish
    preliminary, finished and first-pass-only results. Preserve focus,
    selection and playback position where valid. Test stale pages,

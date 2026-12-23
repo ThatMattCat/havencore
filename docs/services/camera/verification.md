@@ -5728,7 +5728,58 @@ Starlette deprecation warning.
 Keep the pilot off. No hardware, real identities, physical alignment,
 household inputs, client rehearsal, delivery or deployment. Optional
 native object searches stayed off. [CAM-26](../../camera-integration.md#cam-26)
-starts with reads across the revision change.
+includes the agent checks below.
+
+### Two-pass agent reads
+
+CAM-26a, 2026-12-23 UTC. Camera 0.35.16 and the agent used generated
+inputs and disposable PostgreSQL 15. Both API readers returned [one
+current report](../../api-reference.md#two-pass-visit-reports). No client
+UI, hardware, household input, deployment or real delivery was involved.
+
+- **Worker.** Reran the [guarded pair](#guarded-two-pass-worker) with
+  `HAVEN_CAMERA_TEST_REPORTS` pointing to a new private temporary file.
+  The H.264 and HEVC runs retained 23 and 9 Clear points respectively.
+  Neither had scan gaps. The full-size run lost three previews before
+  the first report, none later. No media, notice or broker send. A separate
+  restart case retained a closed Fluent-only visit. Out-of-order publication
+  with a later arrival produced a mixed report after close.
+- **Readers.** Passed the generated H.264 file to the [loopback camera
+  fixture](../../../services/agent/tests/test_camera_visits.py) via the same
+  variable in an isolated agent container. The dashboard and personal
+  HTTPS routes read preliminary, improved and closed Clear snapshots of
+  one ID. Identity search matched only after replacement. Activity and
+  detail agreed on the visible clock. Each recap and history answer
+  counted one visit. The phone needed people access to see or select
+  an identity. No media meant no review, even for a reviewer.
+- **Races and access.** Additional fixtures covered a hidden sound,
+  obsolete route anchors, independent camera grants, kiosk denial, withdrawn
+  evidence and an expired list cursor. A changed revision during the
+  second path page returned 409. A missing cursor at the same revision
+  returned 404. Separate [generated crop checks](../../../services/camera/tests/visit_faces_smoke.py)
+  rejected a stale proof after publication, kept a correction across
+  regrouping and checked mask changes, expiry and closed-visit eligibility.
+- **Delivery.** The [fake recipients](../../../services/agent/tests/test_camera_alerts.py)
+  used independent simulated authority, a loopback hint sink and a test
+  clock. A person triggered an immediate alert. A Clear replacement and
+  extra animal produced no alert or digest even on a later update. A
+  second arrival earned its own slot on each recipient. Rewinding the
+  cursor and closing the visit added none. A face decision after quiet
+  hours could not retry an ordinary rule. An explicit live identity
+  condition with a crossing passed at 29 seconds, failed at 30 seconds
+  on evaluation or dispatch, and respected withdrawal before dispatch.
+  The [generated policy feed](../../../services/camera/tests/policy_feed.py)
+  also exercised presence, quiet hours, degradation and switchback.
+
+Passed 350 agent tests and 122 distinct camera checks, including 66
+against the unpacked wheel. A relative socket path broke the first
+wheel harness. Repeating with an absolute path and a disposable Unix
+socket broker passed, including the broker check skipped on source.
+The test client emitted a Starlette deprecation warning. Also checked
+Ruff, both Compose variants with example settings, shell syntax, queue
+selection and documentation links. The [Android contract](../../../../havencore-companion-app/docs/wire-protocol.md#paired-visit-history-cam-08a)
+changed only in documentation. Keep the pilot off. Client refresh,
+the combined rehearsal and release checks remain in [CAM-26](../../camera-integration.md#cam-26).
 
 ## Release and recovery
 

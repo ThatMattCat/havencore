@@ -1,13 +1,17 @@
 """Synthetic camera service on loopback, real pairing grants in disposable PostgreSQL."""
 
 # ruff: noqa: F811  # Shared pytest fixtures.
+import json
+import os
 from argparse import Namespace
+from datetime import datetime
+from pathlib import Path
 from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
 from aiohttp import web
-from selene_agent.api import camera_visits
+from selene_agent.api import camera_visits, visit_history
 from selene_agent.devices import run
 from selene_agent.utils.device_registry import device_registry as registry
 
@@ -174,6 +178,9 @@ async def source(monkeypatch, tmp_path, client):
         if request.path == "/activity":
             assert request.query["camera"] == "entry"
             s.query = dict(request.query)
+            if "person_id" in request.query and hasattr(s, "matches"):
+                assert s.query["person_id"] == s.person and s.query["outcome"] == "identified"
+                return web.json_response(s.matches)
             return web.json_response(
                 {
                     "schema_version": 1,
@@ -808,3 +815,148 @@ async def test_paths_page_keeps_the_exact_cursor_and_version(client, source):
     assert s.query["after"] == after
     await get(client, url, auth, 404, after=key(), **query)
     await get(client, url, auth, 502, after=rows[16]["member_id"], **query)
+
+    # A replacement can commit between the detail and private cursor reads.
+    del s.paths
+    await get(client, url, auth, 404, after=after, **query)
+
+    async def replace(route):
+        if route.endswith("/paths"):
+            s.detail["revision"] += 1
+
+    s.hook = replace
+    await get(client, url, auth, 409, after=after, **query)
+
+
+async def test_clear_replaces_anchors_without_extending_the_visible_clock(client, source):
+    s = source
+    uid, auth = await pair(client)
+    await registry.set_visits(uid, ["entry", "drive"], ["entry"], [])
+    await registry.set_people(uid, "review")
+    camera_visits._REVIEW.write_text("r" * 48)
+    before = (await get(client, s.path, auth)).json()
+    assert len(before["links"]) == 2 and "report_stage" not in before
+    (offer,) = [item["review"] for item in before["evidence"] if "review" in item]
+    old, sound = s.detail["observations"]
+    clear = dict(
+        old,
+        id=key(),
+        member_id=key(),
+        decision_id=None,
+        decision=None,
+        source="clear",
+        observed_at="2030-01-01T00:59:59Z",
+    )
+    # Include obsolete link and evidence references in the upstream fixture.
+    s.detail.update(
+        revision=4,
+        moves=[],
+        observations=[clear, sound],
+        report_stage="complete",
+        object_bounds={"first": TIME, "last": TIME},
+        last_at=LATER,
+    )
+    current = (await get(client, s.path, auth)).json()
+    assert current["report_stage"] == "complete" and current["started_at"] == current["last_at"] == TIME
+    assert current["observations"][0]["observed_at"] == clear["observed_at"]
+    assert not current["links"] and not current["evidence"]
+    assert all(value not in str(current) for value in (s.member, s.person, s.sound, s.face, s.peer))
+    await get(client, s.media + s.face, auth, 404)
+    await get(client, s.path + "/paths", auth, 409, camera="entry", version=before["path_version"])
+    s.edit_fail = lambda: web.Response(status=409)
+    result = await client.post(
+        s.path + "/reviews/" + s.face,
+        params={"camera": "entry"},
+        headers=auth,
+        json={
+            "action": "dismiss",
+            "evidence_id": offer["proof"],
+            "expected_revision": offer["revision"],
+            "request_id": key(),
+        },
+    )
+    assert result.status_code == 409
+    # A new, independently supported crossing can link the new member.
+    s.detail["links"][0]["departure"]["observation_id"] = clear["id"]
+    await registry.set_visits(uid, ["entry", "drive"], [], ["entry"])
+    current = (await get(client, s.path, auth)).json()
+    assert current["last_at"] == LATER and len(current["links"]) == 1
+    await registry.set_visits(uid, ["entry"], [], [])
+    assert not (await get(client, s.path, auth)).json()["links"]
+    s.detail["object_bounds"]["first"] = LATER
+    await get(client, s.path, auth, 502)
+    s.fail = lambda: web.Response(status=400)
+    for root, headers in ((PHONE, auth), (WEB, DASH)):
+        await get(client, root, headers, 400, camera="entry", after=key())
+
+
+@pytest.mark.skipif(not os.getenv("HAVEN_CAMERA_TEST_REPORTS"), reason="requires guarded two-pass reports")
+async def test_guarded_visit_through_both_readers(client, source, monkeypatch):
+    """Replay the private H.264 snapshots from camera/tests/two_pass_smoke.py."""
+    reports = json.loads(Path(os.environ["HAVEN_CAMERA_TEST_REPORTS"]).read_text())
+    s = source
+    s.visit = reports[0]["detail"]["visit_id"]
+    (decision,) = [o["decision"] for o in reports[-1]["detail"]["observations"] if o["decision"]]
+    s.person = decision["person_id"]
+    uid, auth = await pair(client)
+    await registry.set_visits(uid, ["entry"], [], [])
+    versions = {}
+    original = None
+    question = {"schema_version": 1, "camera": "entry", "question": "People in the last 24 hours"}
+
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return datetime.fromisoformat(s.feed["until"]).astimezone(tz)
+
+    monkeypatch.setattr(visit_history, "datetime", Clock)
+    for report, stage in zip(reports, ("preliminary", "improved", "complete"), strict=True):
+        s.detail, s.paths, s.feed = report["detail"], report["paths"], report["recap"]
+        (s.summary,) = report["page"]["items"]
+        s.matches = report["matches"]
+        assert s.detail["notice"] is None and not s.detail["delivery_authorized"]
+        for root, headers in ((PHONE, auth), (WEB, DASH)):
+            path = root + "/" + s.visit
+            (row,) = (await get(client, root, headers)).json()["items"]
+            detail = (await get(client, path, headers)).json()
+            for field in ("visit_id", "started_at", "last_at", "labels", "report_stage"):
+                assert row[field] == detail[field]
+            assert row["report_stage"] == stage and row["visit_id"] == s.visit
+            assert row["labels"] == ["person"] and detail["evidence"] == []
+            assert "object_bounds" not in detail and "run_id" not in detail
+            if root == PHONE:
+                assert row["revision"] is None and "revision" not in detail
+                assert s.person not in str(detail)
+            else:
+                assert (s.person in str(detail)) == (stage != "preliminary")
+                filtered = await get(
+                    client, WEB, DASH, camera="entry", person_id=s.person, outcome="identified"
+                )
+                assert len(filtered.json()["items"]) == int(stage != "preliminary")
+            if root in versions:
+                await get(client, path + "/paths", headers, 409, camera="entry", version=versions[root])
+            versions[root] = detail["path_version"]
+            page = await get(client, path + "/paths", headers, camera="entry", version=versions[root])
+            (trail,) = page.json()["items"]
+            assert trail == s.paths["items"][0]
+            assert {o["member_id"] for o in detail["observations"]} == {trail["member_id"]}
+            if stage == "preliminary":
+                original = trail["member_id"]
+            else:
+                assert original not in str(detail)
+        recap = (await get(client, PHONE + "/recap", auth, camera="entry", until=s.feed["until"])).json()
+        assert recap["visits"] == 1 and recap["by_label"] == {"person": 1}
+        answer = await client.post(PHONE + "/ask", headers=auth, json=question)
+        assert [r["visit_id"] for r in answer.json()["sources"]] == [s.visit]
+    question["person_id"] = s.person
+    assert (await client.post(PHONE + "/ask", headers=auth, json=question)).status_code == 403
+    await registry.set_people(uid, "review")
+    detail = (await get(client, PHONE + "/" + s.visit, auth)).json()
+    assert s.person in str(detail) and not detail["evidence"]
+    answer = await client.post(PHONE + "/ask", headers=auth, json=question)
+    assert [r["visit_id"] for r in answer.json()["sources"]] == [s.visit]
+    await registry.set_people(uid, "off")
+    await get(
+        client, PHONE + "/" + s.visit + "/paths", auth, 409, camera="entry", version=detail["path_version"]
+    )
+    assert s.person not in (await get(client, PHONE + "/" + s.visit, auth)).text

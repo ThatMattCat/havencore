@@ -692,8 +692,17 @@ The initial offset can be positive if the anchor was obscured.
 Pre-upgrade visits, erased paths and visits without eligible measurements
 return an empty list. Mask changes can withdraw paths without a visit
 revision change. Read again before use and discard unavailable data.
-Private visit detail and notices stay unchanged. The agent exposes a
+Paths do not change the notice schema. The agent exposes a
 separate [authorized projection](#measured-path-playback).
+
+Camera 0.35.16 adds optional [report stages](#two-pass-visit-reports)
+to private activity rows and detail. For Clear replacements before
+regrouping, detail also carries private `object_bounds` with `first` and
+`last` timestamps from the original object observations. The reader
+combines these with visible non-object times. Using the unrestricted
+visit interval could reveal a hidden microphone event. The recorded
+settings revision determines whether a Fluent report belongs to the
+two-pass worker, even after switchback.
 
 Other paged reads return `{schema_version, items, next}`. Supply `limit` (1–100,
 default 50) and pass the opaque `next` UUID as `after` with the same
@@ -953,7 +962,8 @@ posting a notification. An absent item gives no delivery or suppression
 result.
 
 Summaries contain `camera`, `visit_id`, `started_at`, `last_at` and distinct
-`labels` from visible observations. Times are ISO 8601 with offset. Only
+`labels` from visible observations. They can also include a
+[report stage](#two-pass-visit-reports). Times are ISO 8601 with offset. Only
 the dashboard receives `revision`, `state` and `end_reason` values. Phone
 list rows have nulls for these fields. Sound-only visits require sound
 access. The [typed projection](../services/agent/selene_agent/api/visit_models.py)
@@ -982,6 +992,38 @@ return 404. A stale cursor returns 400, malformed parameters 422 and
 service failures 502 or 503. Always clear stale content. Never fall back
 to the dashboard after a paired denial.
 
+### Two-pass visit reports
+
+CAM-26a adds optional `report_stage` to list items and detail on both
+[visit prefixes](#authorized-camera-visits). Schema version 1 and grants
+are unchanged. Treat an absent, null or unfamiliar stage as unspecified.
+Earlier clients can ignore it. The field describes the committed objects
+in this revision. It carries no identity, media or delivery permission.
+
+| Stage | Current report |
+|---|---|
+| `preliminary` | Open visit with Fluent objects only |
+| `improved` | Open visit with at least one finished Clear interval. Later Fluent arrivals can coexist. |
+| `complete` | Closed visit with Clear results for all current objects |
+| `mixed` | Closed visit with both Clear and retained Fluent objects |
+| `first_pass_only` | Closed visit with only Fluent objects so far |
+
+Closure describes activity. A pending interval can still improve a closed
+visit. No stage promises another update or proves uninterrupted coverage.
+Refresh by camera and `visit_id`. Replace the report together, including
+observations, links, review offers and evidence. Members and anchors can
+change completely. Never carry a name or a path across by position or time.
+Use [path_version](#measured-path-playback) from fresh detail for all pages.
+The stage alone cannot identify a revision.
+
+Clear padding can put observations outside the original visible
+`started_at` and `last_at`. Regrouping recalculates the interval from
+current members. The list cursor still follows creation order. Refresh
+from the first page to see changes to previously read visits or filters.
+Search and recaps use current observations only. An amendment cannot
+trigger an alert. The [guarded worker](../services/camera/README.md#guarded-two-pass-worker)
+keeps both passes in history with no recording or review media.
+
 ### Measured path playback
 
 CAM-21e adds optional `path_version` to detail containing object sightings.
@@ -998,7 +1040,9 @@ It returns `schema_version: 1`, `camera`, `visit_id`, `path_version`,
 `items` and nullable `next`. The [private page limits and point format](#private-camera-visits)
 apply. The response omits the private counter, face decisions and media.
 The first page can be empty on an older worker. A missing visit or invalid
-cursor returns 404. A malformed upstream response fails closed.
+path cursor returns 404. A revision change during a cursor read can also
+return 409. Discard all pages and refresh detail in either case.
+A malformed upstream response fails closed.
 
 Match each `member_id` and `anchor_id` to one object in the same detail.
 Draw measured steps only within strokes. Use the anchor's `observed_at`

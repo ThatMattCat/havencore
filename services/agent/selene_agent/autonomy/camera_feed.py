@@ -91,6 +91,16 @@ async def _resolve(notice):
         if error.status_code == 404:
             return
         raise
+    if any(row.camera != visit.camera for row in visit.observations):
+        return
+    # An amendment is never a trigger, even if its new member IDs appear
+    # again in a later update alongside a genuine arrival. Keep Clear out
+    # of the policy clock, counts, identity, crossings and recipient slots.
+    visit.observations = [
+        row
+        for row in visit.observations
+        if not (row.kind == "object" and row.source == "clear")
+    ]
     if (
         visit.notice == notice
         and visit.revision == notice.revision

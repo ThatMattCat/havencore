@@ -71,6 +71,27 @@ _NOTICE = """SELECT o.event_id, o.visit_id, o.revision, o.change, v.camera, o.ob
              FROM camera_visit_outbox o JOIN camera_visits v ON v.id=o.visit_id"""
 
 
+def _report_stage(row, *, fluent, clear):
+    """Describe committed objects only. A closed visit can still be amended."""
+    enabled = row.pop("two_pass")
+    closed = row["state"] == "closed"
+    if clear:
+        row["report_stage"] = (
+            ("mixed" if fluent else "complete") if closed else "improved"
+        )
+    elif enabled and fluent:
+        row["report_stage"] = "first_pass_only" if closed else "preliminary"
+
+
+# Look up the recorded revision, even after switchback. A dry run alone
+# does not distinguish the paired selector from the two-pass worker.
+_TWO_PASS = """EXISTS (
+    SELECT FROM camera_settings_revisions r WHERE r.revision=v.config_revision
+    AND r.document->'cameras' @> jsonb_build_array(
+        jsonb_build_object('id',v.camera,'clear_replay',true))
+) AS two_pass"""
+
+
 # A dashboard edit only replaces the selected writer. Keep a peer's
 # pending notices valid while the same run remains active. A CLI publication
 # clears setup_base and an edited camera always loses its old run.
@@ -299,14 +320,16 @@ class VisitFeed:
             # Clear padding never moves a visit in time. Recompute visible
             # bounds from source activity until an owner regroups the visit.
             rows = cur.execute(
-                """SELECT n.event_id, v.id AS visit_id, v.camera, v.revision,
+                f"""SELECT n.event_id, v.id AS visit_id, v.camera, v.revision,
+                          {_TWO_PASS}, visible.refined, visible.fluent,
                           v.state, v.end_reason, visible.labels,
                           coalesce(source.started_at, visible.started_at) AS started_at,
                           coalesce(source.last_at, visible.last_at) AS last_at
                    FROM camera_visit_outbox n JOIN camera_visits v ON v.id=n.visit_id
                    CROSS JOIN LATERAL (
                        SELECT min(o.observed_at) AS started_at, max(o.observed_at) AS last_at,
-                              bool_or(o.source='clear') AS refined,
+                              bool_or(o.kind='object' AND o.source='clear') AS refined,
+                              bool_or(o.kind='object' AND o.source='tracker') AS fluent,
                               array_agg(DISTINCT o.label ORDER BY o.label) AS labels
                        FROM camera_current_members m JOIN camera_observations o ON o.member_id=m.id
                        LEFT JOIN camera_reviewed_faces f ON f.observation_id=o.id
@@ -323,7 +346,8 @@ class VisitFeed:
                    CROSS JOIN LATERAL (
                        SELECT min(o.observed_at) AS started_at, max(o.observed_at) AS last_at
                        FROM camera_visit_members m JOIN camera_observations o ON o.member_id=m.id
-                       WHERE visible.refined AND m.visit_id=v.id AND o.source<>'clear'
+                       WHERE visible.refined AND m.visit_id=v.id
+                         AND NOT (o.kind='object' AND o.source='clear')
                          AND (o.kind<>'sound' OR %(sound)s)
                          AND NOT EXISTS (SELECT FROM camera_visit_moves
                                          WHERE from_id=v.id OR to_id=v.id)
@@ -352,6 +376,7 @@ class VisitFeed:
         cursor = rows[limit - 1]["event_id"] if len(rows) > limit else None
         for row in rows:
             del row["event_id"]
+            _report_stage(row, fluent=row.pop("fluent"), clear=row.pop("refined"))
         return {
             "schema_version": 1,
             "sound": sound,
@@ -366,9 +391,9 @@ class VisitFeed:
             # connection. A shared row lock would require write privileges.
             cur.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
             visit = cur.execute(
-                """SELECT id AS visit_id, revision, camera, epoch, config_revision, state, run_id, origin,
-                          started_at, last_at, end_reason, previous_id
-                   FROM camera_visits WHERE id=%s""",
+                f"""SELECT id AS visit_id, revision, camera, epoch, config_revision, state, run_id, origin,
+                          started_at, last_at, end_reason, previous_id, {_TWO_PASS}
+                   FROM camera_visits v WHERE id=%s""",
                 (visit_id,),
             ).fetchone()
             if not visit:
@@ -433,6 +458,21 @@ class VisitFeed:
                    WHERE from_id=%s OR to_id=%s ORDER BY position DESC LIMIT 100""",
                 (visit_id, visit_id),
             ).fetchall()
+            sources = {
+                o["source"] for o in visit["observations"] if o["kind"] == "object"
+            }
+            _report_stage(visit, fluent="tracker" in sources, clear="clear" in sources)
+            if "clear" in sources and not visit["moves"]:
+                # Match activity's original clock without disclosing a hidden
+                # sound. The agent adds back only signals visible to its reader.
+                bounds = cur.execute(
+                    """SELECT min(o.observed_at) AS first, max(o.observed_at) AS last
+                       FROM camera_visit_members m JOIN camera_observations o ON o.member_id=m.id
+                       WHERE m.visit_id=%s AND o.kind='object' AND o.source<>'clear'""",
+                    (visit_id,),
+                ).fetchone()
+                if bounds["first"] is not None:
+                    visit["object_bounds"] = bounds
             return visit
 
     def resolve(self, payload: bytes):

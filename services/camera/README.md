@@ -1580,10 +1580,10 @@ The build needs the public artifacts or their build cache. The test runs
 offline without the USB overlay.
 
 ```sh
-docker build --target coral -t havencore-camera:0.35.15-coral services/camera
+docker build --target coral -t havencore-camera:0.35.16-coral services/camera
 HAVEN_CAMERA_TEST_MODEL=/absolute/path/to/ssd_mobilenet_v1_12.onnx \
 HAVEN_CAMERA_TEST_CORAL=/absolute/path/to/tflite-pair \
-  services/camera/test-shadow.sh havencore-camera:0.35.15-coral
+  services/camera/test-shadow.sh havencore-camera:0.35.16-coral
 ```
 
 The [image test](tests/coral_smoke.py) checks the model pair, the TFLite
@@ -2565,6 +2565,13 @@ root. The script creates its own database and local synthetic gallery.
 OPENBLAS_NUM_THREADS=1 services/camera/test-face-pilot.sh --two-pass
 ```
 
+For the [agent contract check](../../docs/services/camera/verification.md#two-pass-agent-reads),
+set `HAVEN_CAMERA_TEST_REPORTS` to a new file under a private temporary
+directory before running this command. The H.264 case exports three
+generated history snapshots. Pass the file read-only to the isolated
+agent test process under the same variable. Use a disposable database
+and run `tests/test_camera_visits.py` from the agent checkout.
+
 For [failure and ownership checks](tests/test_two_pass.py) set
 `HAVEN_CAMERA_TEST_DSN` to a separate disposable PostgreSQL database.
 Include the `mqtt` extra to check broker startup with a fake client.
@@ -2747,7 +2754,7 @@ and the PostgreSQL and Mosquitto images from Compose cached locally, run
 
 ```sh
 HOST_IP_ADDRESS=127.0.0.1 docker compose --env-file /dev/null --profile kokoro --profile camera-shadow config --quiet
-docker build -t havencore-camera:0.35.15 services/camera
+docker build -t havencore-camera:0.35.16 services/camera
 HAVEN_CAMERA_TEST_MODEL=/absolute/path/to/ssd_mobilenet_v1_12.onnx services/camera/test-shadow.sh
 ```
 
@@ -2912,7 +2919,7 @@ sound and rollback checks, with their optional variables unset.
 ```sh
 HAVEN_CAMERA_TEST_MODEL=/absolute/path/to/ssd_mobilenet_v1_12.onnx \
 HAVEN_CAMERA_TEST_AGENT_IMAGE=agent:latest HAVEN_CAMERA_TEST_RTSP=1 \
-services/camera/test-shadow.sh havencore-camera:0.35.15
+services/camera/test-shadow.sh havencore-camera:0.35.16
 ```
 
 The script creates a disposable internal network and generated H.264
@@ -3114,6 +3121,15 @@ the dashboard and phones with visit history through the
 [agent projection](../../docs/api-reference.md#measured-path-playback).
 History reveals movement even without clip access. Older workers keep
 serving visits without paths.
+
+Camera 0.35.16 adds the [two-pass report stage](../../docs/api-reference.md#two-pass-visit-reports)
+to activity and detail for the same visit. Detail also supplies original
+object times to keep Clear padding out of the visible visit clock. The
+agent adds only permitted signal times. Regrouping uses the new members.
+Reopen detail and fetch paths again after a change. Keep the two-pass
+worker history-only. The agent excludes Clear observations from delivery
+even if a later activity update includes them.
+
 For an authorized worker with storage enabled, use the exact face decision
 as sole owner of a crop and its thumbnail. For a silent clip, use one
 object's visit member UUID as sole owner and set its track UUID. A sighting
@@ -3498,6 +3514,7 @@ and [upgrade steps](EXTENDING.md#upgrade-or-revert).
 
 | Package | Adapter interface | Scenario and report | Settings | Models and live contracts |
 |---|---|---|---|---|
+| 0.35.16 | Two-pass history reads | Generated revision snapshots through the agent | Optional stage and private object times | Same grants, notice and storage |
 | 0.35.15 | Guarded two-pass CPU worker | Generated RTSP and HEVC file pair | Camera `clear_replay` defaults off | History only, same reader and erasure contracts |
 | 0.35.14 | Guarded publication and erasure | Recheck matcher revisions before commit | Initialize replay IDs and renew checkpoints | Keep matching cleanup and recovery tools |
 | 0.35.13 | Offline Clear publication | One history revision per improved interval | Initialize the current member view | Use matching catalog readers |

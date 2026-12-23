@@ -145,6 +145,7 @@ class ReplayFailure(PilotCase):
     def check_fluent(self, worker):
         (summary,) = self.feed.visits(CAMERA)["items"]
         detail = self.feed.detail(summary["visit_id"])
+        self.assertEqual(detail["report_stage"], "preliminary")
         self.assertFalse(detail["notice"] or detail["delivery_authorized"])
         self.assertEqual({o["source"] for o in detail["observations"]}, {"tracker"})
         self.assertGreaterEqual(len(detail["observations"]), 3)
@@ -214,6 +215,9 @@ class ReplayFailure(PilotCase):
                 if pause:
                     self.assertNotEqual(server.pilot.run_id, run)
                     self.assertEqual(self.feed.detail(key)["end_reason"], "restart")
+                    self.assertEqual(
+                        self.feed.detail(key)["report_stage"], "first_pass_only"
+                    )
                 await until(
                     lambda replay=replay: (
                         replay._busy and getattr(replay._busy._capture, "child", None)

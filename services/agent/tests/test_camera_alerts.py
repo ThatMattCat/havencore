@@ -579,6 +579,123 @@ async def test_two_cameras_corroborated_link_and_sound_group(
     )
 
 
+async def test_replacement_never_alerts_but_new_arrival_does(client, fake, pool):
+    """An authorized fake feed can contain a history amendment between live updates."""
+    f = fake
+    first = object_row(f.now, source="tracker")
+    vid = change(f, first)["visit_id"]
+    await poll(f)
+    await dispatch(f)
+    (alert,) = await items(client, f)
+    assert len(f.hints) == 1
+
+    f.now += timedelta(seconds=4)
+    clear = object_row(
+        START,
+        source="clear",
+        segment=1,
+        decision_id=key(),
+        decision={"outcome": "identified", "person_id": key()},
+    )
+    animal = object_row(START, source="clear", label="animal")
+    change(f, clear, animal, visit=vid, revision=2, change="amended")["notice"] = None
+    await poll(f)
+    await dispatch(f)
+    assert await items(client, f) == [alert]
+
+    second = object_row(f.now, source="tracker")
+    change(f, clear, animal, second, visit=vid, revision=3)
+    await poll(f)
+    await dispatch(f)
+    change(f, clear, animal, second, visit=vid, revision=4, change="closed").update(
+        state="closed", end_reason="quiet"
+    )
+    await pool.execute("UPDATE camera_alert_cursor SET event_id=NULL")
+    await poll(f)
+    await dispatch(f)
+    assert len(f.hints) == 2 and len(await items(client, f)) == 2
+    assert len(await items(client, f, True)) == 2
+    slots = await pool.fetch("SELECT member_id FROM camera_alerts")
+    assert len(slots) == 4  # No extra priority, ordinary or digest slots.
+    assert {str(r["member_id"]) for r in slots} == {
+        first["member_id"],
+        second["member_id"],
+    }
+    f.now += timedelta(minutes=5)
+    await dispatch(f)
+    assert not await items(client, f) and not await items(client, f, True)
+    assert len(f.hints) == 2
+
+
+@pytest.mark.parametrize(
+    "age,delay,revoke", [(29, 0, False), (29, 1, False), (30, 0, False), (2, 0, True)]
+)
+async def test_explicit_identity_requires_fresh_match_and_current_grant(
+    client, fake, pool, age, delay, revoke
+):
+    f = fake
+    await registry.set_people(f.uid, "read")
+    known = dict(ENTRY, when=dict(ENTRY["when"], identity="known", line="gate"))
+    await pool.execute(
+        "UPDATE camera_policies SET settings=$1",
+        json.dumps(dict(SETTINGS, rules=[known])),
+    )
+    row = object_row(f.now, segment=1)
+    vid = change(f, row)["visit_id"]
+    await poll(f)
+    await dispatch(f)
+    assert not f.hints
+    f.now += timedelta(seconds=age)
+    row.update(
+        decision_id=key(), decision={"outcome": "identified", "person_id": key()}
+    )
+    # A current heartbeat does not renew a stale identity observation.
+    heartbeat = object_row(
+        f.now,
+        member_id=row["member_id"],
+        segment=1,
+        spatial=[
+            {
+                "kind": "crossing",
+                "line": "gate",
+                "direction": "negative_to_positive",
+                "at_ms": age * 1000,
+            }
+        ],
+    )
+    change(f, row, heartbeat, revision=2, visit=vid)
+    await poll(f)
+    if revoke:
+        await registry.set_people(f.uid, "off")
+    f.now += timedelta(seconds=delay)
+    await dispatch(f)
+    change(
+        f, row, heartbeat, revision=3, visit=vid, observed_at=heartbeat["observed_at"]
+    )
+    await poll(f)
+    await dispatch(f)
+    expected = int(age + delay < 30 and not revoke)
+    assert len(f.hints) == len(await items(client, f)) == expected
+
+
+async def test_new_decision_cannot_retry_an_ordinary_rule_after_quiet(
+    client, fake, pool
+):
+    f = fake
+    f.now = START.replace(hour=6, minute=59, second=59) + timedelta(days=1)
+    row = object_row(f.now, segment=1)
+    vid = change(f, row)["visit_id"]
+    await poll(f)
+    f.now += timedelta(seconds=2)
+    row.update(
+        decision_id=key(), decision={"outcome": "identified", "person_id": key()}
+    )
+    change(f, row, revision=2, visit=vid, observed_at=row["observed_at"])
+    await poll(f)
+    await dispatch(f)
+    assert not f.hints and not await pool.fetchval("SELECT count(*) FROM camera_alerts")
+
+
 async def test_identity_escalation_requires_people_and_never_includes_identity(
     client, pool, fake
 ):

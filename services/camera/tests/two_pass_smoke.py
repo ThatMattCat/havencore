@@ -1,11 +1,15 @@
 """Real readers, CPU inference and private guard with generated video and gallery."""
 
 import asyncio
+import json
+import os
 import unittest
+from datetime import timedelta
 from pathlib import Path
 from unittest.mock import patch
 
 from face_pilot_smoke import KNOWN, GuardedPilot, checker, decisions
+from fastapi.encoders import jsonable_encoder
 from test_pilot import CAMERA
 from test_rtsp_visit import FPS, MODEL, sequence
 from test_shadow import until
@@ -24,6 +28,35 @@ class TwoPass(GuardedPilot):
         binding.masks.clear()
         binding.rtsp.sub.timing = binding.rtsp.main.timing = None
         opt_in(self.camera, recognize=True, scale=4)
+        self.reports = []
+
+    def snapshot(self, detail, stage):
+        """Capture the same committed page, detail, paths and recap for agent tests."""
+        self.assertEqual(detail["report_stage"], stage)
+        key = detail["visit_id"]
+        page = self.feed.activity(CAMERA, False)
+        (row,) = page["items"]
+        self.assertEqual(
+            (row["report_stage"], row["revision"]), (stage, detail["revision"])
+        )
+        paths = self.feed.paths(CAMERA, key, detail["revision"])
+        until = detail["last_at"] + timedelta(minutes=1)
+        recap = self.feed.recap(
+            CAMERA, until - timedelta(days=1), until, sound=False, clips=False
+        )
+        matches = self.feed.activity(
+            CAMERA, True, person_id=self.person, outcome="identified"
+        )
+        self.assertEqual(bool(matches["items"]), stage != "preliminary")
+        self.reports.append(
+            {
+                "detail": detail,
+                "page": page,
+                "paths": paths,
+                "recap": recap,
+                "matches": matches,
+            }
+        )
 
     def test_rtsp_history_and_switchback(self):
         self.publish(0)
@@ -35,6 +68,9 @@ class TwoPass(GuardedPilot):
 
         low, high = sequence(positions), sequence(positions, scale=4, marker=mark)
         asyncio.run(self.loopback(low, high))
+        if output := os.getenv("HAVEN_CAMERA_TEST_REPORTS"):
+            with Path(output).open("x") as file:
+                json.dump(jsonable_encoder(self.reports), file)
 
     async def loopback(self, low, high):
         async with self.listener():
@@ -51,6 +87,7 @@ class TwoPass(GuardedPilot):
                 closed = self.feed.detail(key)
                 self.assertEqual(closed["state"], "closed")
                 self.assertIsNone(closed["notice"])
+                self.snapshot(closed, "complete")
                 self.assertEqual(
                     decisions(closed)[0]["decision"]["person_id"], self.person
                 )
@@ -90,6 +127,7 @@ class TwoPass(GuardedPilot):
             first = self.feed.detail(key)
             self.assertFalse(first["notice"] or first["delivery_authorized"])
             self.assertFalse(decisions(first))
+            self.snapshot(first, "preliminary")
             self.assertEqual({o["source"] for o in first["observations"]}, {"tracker"})
             self.assertFalse((await self.command("legacy"))["legacy"])
             self.assertIsNone(worker.faces)
@@ -107,6 +145,7 @@ class TwoPass(GuardedPilot):
             self.assertIsNone(server.failure)
             self.assertEqual(queue.counts["published"], 1, queue.counts)
             after = self.feed.detail(key)
+            self.snapshot(after, "improved")
             self.assertGreater(after["revision"], first["revision"])
             self.assertEqual(after["started_at"], first["started_at"])
             self.assertEqual(after["run_id"], first["run_id"])

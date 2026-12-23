@@ -10,6 +10,7 @@ from selene_agent.utils.camera_ids import VISIT_CAMERA
 Camera = Annotated[str, Field(pattern=VISIT_CAMERA)]
 Direction = Literal["negative_to_positive", "positive_to_negative"]
 Outcome = Literal["identified", "no_face", "uncertain", "unmatched"]
+ReportStage = Literal["preliminary", "improved", "complete", "mixed", "first_pass_only"]
 Revision = Annotated[int, Field(strict=True, ge=1, le=2**63 - 1)]
 Label = Literal[
     "person",
@@ -105,6 +106,7 @@ class Summary(Record):
     started_at: AwareDatetime
     last_at: AwareDatetime
     labels: list[Label]
+    report_stage: ReportStage | None = None
     # A private revision can count hidden changes. Only the dashboard edits visits.
     revision: int | None = None
     state: Literal["active", "settling", "closed"] | None = None
@@ -255,6 +257,7 @@ class Activity(Page):
 
 class SourceObservation(ObservationFields):
     camera: Camera
+    source: str | None = None
     segment: int | None = None
     decision_id: UUID | None = None
     decision: Face | None = None
@@ -286,6 +289,11 @@ class Clip(Record):
     end_at: AwareDatetime
 
 
+class ObjectBounds(Record):
+    first: AwareDatetime
+    last: AwareDatetime
+
+
 class Visit(Record):
     schema_version: Literal[1]
     camera: Camera
@@ -293,6 +301,8 @@ class Visit(Record):
     revision: int = Field(gt=0)
     state: Literal["active", "settling", "closed"]
     end_reason: str | None
+    report_stage: ReportStage | None = None
+    object_bounds: ObjectBounds | None = None
     observations: list[SourceObservation]
     face_evidence: list[Crop]
     clips: list[Clip]

@@ -132,6 +132,12 @@ missing observation require different fixes. See [scenario v1](README.md#scenari
 
 ## Upgrade or revert
 
+Camera 0.35.16 adds optional [visit read fields](README.md#agent-visit-reads).
+No schema migration or writer change is needed. Reverting the reader
+to 0.35.15 loses stage information and can make detail times differ
+from list times after replay. Older agents ignore the extra fields.
+Keep both passes history-only throughout.
+
 Camera 0.35.15 adds the [guarded two-pass worker](README.md#guarded-two-pass-worker).
 Settings v1 omits `clear_replay` when false. Initialization leaves
 previous revisions and the inventory digest intact. Use one disposable

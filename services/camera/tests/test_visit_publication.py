@@ -59,6 +59,12 @@ class PublicationTests(VisitReplayCase):
         ):
             self.assertEqual(current[field], old[field])
         self.assertEqual(current["end_reason"], "quiet")
+        self.assertNotIn("report_stage", old)  # Ordinary offline writer.
+        self.assertEqual(current["report_stage"], "complete")
+        self.assertEqual(
+            current["object_bounds"],
+            {"first": old["started_at"], "last": old["last_at"]},
+        )
         self.assertIsNone(current["notice"])
         self.assertIsNone(self.feed.resolve(notice))
         self.assertFalse(self.feed.publish_one(broker))
@@ -71,6 +77,7 @@ class PublicationTests(VisitReplayCase):
         for field in ("started_at", "last_at"):
             self.assertEqual(entry[field], old[field])
         self.assertEqual(entry["revision"], revision)
+        self.assertEqual(entry["report_stage"], "complete")
         members = {m["member_id"]: m["track_id"] for m in current["members"]}
         self.assertEqual(len(members), 2)
         self.assertTrue(staged.members.isdisjoint(members))
@@ -134,6 +141,7 @@ class PublicationTests(VisitReplayCase):
         revision = self.queue.publish(first, expected_revision=before["revision"])
         self.assertEqual(revision, before["revision"] + 1)
         after, page = self.current(visit)
+        self.assertEqual(after["report_stage"], "improved")
         for key in ("started_at", "last_at", "state"):
             self.assertEqual(after[key], before[key])
         for key in ("members", "observations"):
@@ -153,6 +161,11 @@ class PublicationTests(VisitReplayCase):
         self.assertEqual(len(paths["items"]), 3)
         self.assertEqual(len(continued["members"]), 5)
         self.assertEqual(continued["last_at"], self.now)
+        self.scan(170)
+        self.assertEqual(self.feed.detail(visit)["report_stage"], "mixed")
+        self.assertEqual(
+            self.feed.activity(PLANE.camera, False)["items"][0]["report_stage"], "mixed"
+        )
         self.assertEqual(
             self.db.execute(
                 "SELECT count(*) FROM camera_visit_outbox WHERE change='amended' AND status='history'"
@@ -211,7 +224,7 @@ class PublicationTests(VisitReplayCase):
             class Pause(psycopg.Cursor):
                 def execute(self, query, *args, **kwargs):
                     result = super().execute(query, *args, **kwargs)
-                    if "FROM camera_visits WHERE id=" in query:
+                    if "FROM camera_visits v WHERE id=" in query:
                         reading.set()
                         if not resume.wait(5):
                             raise TimeoutError

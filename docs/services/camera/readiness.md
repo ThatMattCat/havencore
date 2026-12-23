@@ -18,6 +18,11 @@ this option off outside disposable CPU checks. All revisions stay
 in history. Client behavior, sustained load and physical alignment
 remain open.
 
+**CAM-26a update.** [Isolated agent reads](verification.md#two-pass-agent-reads)
+kept one report across replacement. The agent ignored replay for delivery
+and checked live identity rules separately with simulated recipients.
+Both screen updates and a connected rehearsal remain open.
+
 The paired pilot and [panorama comparison](verification.md#supervised-decoder-crops)
 now share a selector that transfers masked head regions and gives each
 person a first view. Evidence recovery still requests whole pictures.

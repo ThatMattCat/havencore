@@ -432,14 +432,23 @@ Isolated CPU stack, generated feeds and disposable data. Pilot off.
 
 ### CAM-26 · Connect and rehearse the two passes
 
-Read [CAM-26](camera-integration.md#cam-26) and its guarded worker checks.
+Read [CAM-26](camera-integration.md#cam-26), including the 26a contract.
 Isolated tests only. Keep existing grants and the worker history-only.
 
-- [ ] CAM-26a · Serve one current visit through the agent
+- [x] CAM-26a · Serve one current visit through the agent
   Verify preliminary and complete revisions, path reads, search,
   recaps, reviews, grants and stale cursors. Test policy timing,
   distinct arrivals and no duplicate or expired delivery with fake
   recipients. Keep API and wire docs aligned.
+
+  [Isolated checks](services/camera/verification.md#two-pass-agent-reads)
+  passed 350 agent tests and 122 distinct camera checks, including
+  66 on the 0.35.16 wheel. Verified one visit, grants, replacement
+  races and fake alert timing. Updated the [API](api-reference.md#two-pass-visit-reports),
+  [wire guide](../../havencore-companion-app/docs/wire-protocol.md#paired-visit-history-cam-08a),
+  service, owner, design, upgrade, operator and readiness guides,
+  plan, milestones and board. No UI changes, live inputs, deployment,
+  installation or real sends. Both passes stay history-only.
 
 - [ ] CAM-26b · Update the dashboard visit in place
   Show preliminary, improved and final results in the same report.
