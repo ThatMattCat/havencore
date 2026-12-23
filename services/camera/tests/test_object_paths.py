@@ -336,6 +336,7 @@ class PathTests(PostgresCase):
         self.writer.finish_replay()
         detail = self.feed.detail(visit)
         self.assertEqual(len(detail["observations"]), 1)
+        self.db.execute("DROP TABLE camera_recording_boxes")
         self.db.execute("DROP TABLE camera_member_paths")
         self.db.execute("DROP VIEW camera_current_members")
         self.db.execute(

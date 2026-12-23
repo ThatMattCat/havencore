@@ -6616,6 +6616,79 @@ The worker emits provisional updates only. Publishing tracks, recognition,
 timed annotations and client playback remain open. No physical USB, SMB,
 household access, deployment or real notifications. Keep the pilot off.
 
+### Recorded reports
+
+CAM-28b, 2026-12-23 UTC. Camera 0.35.23. Repeat the
+[recorded report checks](../../../services/camera/README.md#recorded-reports)
+with generated originals, disposable PostgreSQL, a private broker and
+the synthetic face listener. Both paced runs used the pinned CPU SSD
+on Clear. Each reader opened once without stalling. Each visit gained
+one history-only amendment with timed boxes. The original stayed
+readable and the closed visit kept its ID and clock. No notice.
+
+| Paced input | H.264 loopback RTSP | HEVC file, 7,680 × 2,160 |
+|---|---:|---:|
+| Fluent detector | CPU, motion and focus | Simulated Coral, tiled CPU session |
+| First report from motion | 259 ms | Motion disabled |
+| Fluent scans / overwritten previews / scan gaps at publication | 25 / 0 / 0 | 53 / 2 / 0 |
+| Peak writer packets / bytes | 35 / 18,113 | 42 / 328,659 |
+| Dropped packets / missing review time | 0 / 799 ms | 0 / 1,400 ms |
+| Stored bytes with index | 62,723 | 611,793 |
+| Clear samples / CPU calls / confirmed matches | 38 / 38 / 22 | 34 / 68 / 9 |
+| Peak observed queue age | 1,633 ms | 6,806 ms |
+| Enqueue to completion | 1,675 ms | 6,902 ms |
+| Observed queue drain | 1,670 ms | 6,866 ms |
+| Process / reaped child CPU time during replay | 5.35 / 0.41 s | 19.65 / 5.06 s |
+
+Both private jobs remained partial. Missing time matched the index.
+The useful measurements covered the activity in each case. In a
+separate three-event burst, capture interrupted replay once. All three
+originals survived. The two admitted jobs published and drained in
+1,753 ms with peak age 1,251 ms. The third kept its first report.
+
+**Timing and publication.** An early paced H.264 run kept the first
+report. The [controlled tests](../../../services/camera/tests/test_recorded_replay.py)
+reproduced a false track break during a 1 ms reader clock adjustment.
+The index and tracker now count that millisecond only with exact
+adjacency in presentation ticks. Shortening the duration by one tick
+preserved the gap. A missing reordered HEVC picture still split tracking.
+
+- A 37.7 s HEVC visit scanned all 377 pictures after ring eviction.
+  Inconsistent animal and vehicle locations prevented replacement.
+  Ambiguous assignment also left the original report and no series.
+- A separate HEVC visit gained a dog and truck with 37 measured boxes
+  each. The person path restarted at +3,300 ms after a missed detection
+  at +3,200 ms. Times, scores, centers, feet and stroke starts matched
+  the packet index and paths, including reordered frames. Reopening
+  the same original produced identical decoded frame checksums.
+- A second reader saw no partial rows during a failed write. Retry
+  produced one amendment. A failed gallery hold, expiry during the hold
+  and erasure after lookup prevented publication. A simulated correction
+  in the review ledger survived stale replay and removal of the old
+  profile. Erasing the current profile removed the original and series.
+  This mode saves no stills and offers no new review action.
+
+**Guarded recognition.** All 22 [visit matcher checks](../../../services/camera/tests/visit_faces_smoke.py)
+passed. In the two new recording cases the listener used synthetic
+markers. On HEVC there were no requests before closure. A turned face
+and a tiny crop preceded a match on the exact +3,200 ms box. The gallery
+received one query. Profile erasure removed paths, video and boxes.
+Conflicting usable H.264 views stayed anonymous. A separate scripted
+weak bystander blocked head selection and measured boxes during overlap.
+The later segment had no inherited name.
+
+All 618 camera tests passed across nine disposable databases. The source
+archive and wheel built. All 102 recording, replay, path and publication
+checks passed again against the unpacked wheel. The generated settings
+schema was unchanged from 0.35.22. Only version numbers changed in the
+generated API and event reference. Ruff, both README settings examples
+with optional recognition, changed links and the three queue tests passed.
+
+**Limits.** These individual runs do not establish sustained capacity
+or recognition accuracy. See the [private annotation layout](design.md#recorded-annotations)
+for playback work. No client playback route yet. No household input,
+physical USB, SMB, deployment or real notifications. Keep the pilot off.
+
 ## Release and recovery
 
 Use the [quick start](runbook.md) for dashboard access.

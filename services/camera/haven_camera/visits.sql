@@ -135,6 +135,18 @@ CREATE TABLE IF NOT EXISTS camera_member_paths (
 );
 CREATE INDEX IF NOT EXISTS camera_path_anchor ON camera_member_paths (anchor_id);
 
+-- One series per measured Clear path. No copied identity or image. A
+-- withdrawal of either the private recording or path removes the series.
+CREATE TABLE IF NOT EXISTS camera_recording_boxes (
+    member_id uuid PRIMARY KEY REFERENCES camera_member_paths ON DELETE CASCADE,
+    recording_id uuid NOT NULL REFERENCES camera_recording_replays ON DELETE CASCADE,
+    revision bigint NOT NULL CHECK (revision > 0),
+    label text NOT NULL CHECK (label IN ('person','animal','vehicle')),
+    samples jsonb NOT NULL CHECK (jsonb_array_length(samples) BETWEEN 1 AND 8192
+        AND octet_length(samples::text) <= 2097152)
+);
+CREATE INDEX IF NOT EXISTS camera_recording_series ON camera_recording_boxes (recording_id);
+
 CREATE TABLE IF NOT EXISTS camera_visit_faces (
     id uuid PRIMARY KEY,
     observation_id uuid NOT NULL UNIQUE REFERENCES camera_observations,

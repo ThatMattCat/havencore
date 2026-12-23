@@ -34,8 +34,10 @@ including faces for people and supported details for other objects.
 The [guarded recorder](services/camera/verification.md#guarded-event-recording)
 saved original video during generated Fluent visits.
 [Post-event replay](services/camera/verification.md#recorded-replay)
-scanned that video after closure. The [coding queue](next-steps.md#next-steps)
-continues with publication on the same visit in CAM-28b.
+scanned that video after closure. [Recorded reports](services/camera/verification.md#recorded-reports)
+published Clear paths, timed boxes and guarded synthetic identities in
+one update. The [coding queue](next-steps.md#next-steps) continues with
+client playback and access checks in CAM-29a.
 The [one-camera check](services/camera/operator.md#one-camera-checklist)
 needs separate approval.
 

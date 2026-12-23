@@ -37,7 +37,7 @@ def stages(profile):
         "resize": calls["_resize", "reformat"],
         "preview_mask": calls["_resize", "apply"],
         "write": calls["_preview", "write"] + calls["_regions", "write"],
-        "reply": calls["_preview", "readline"],
+        "reply": calls["_requested_regions", "readline"],
     }
 
 

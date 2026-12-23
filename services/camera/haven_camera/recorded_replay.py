@@ -9,13 +9,19 @@ from dataclasses import dataclass, replace
 from datetime import timedelta
 from uuid import UUID
 
+from psycopg.rows import dict_row
+
 from . import recording_store
 from .clear_detector import ClearDetector
+from .clear_replay import _Invalid
 from .detection import SCAN_MS, Scanner
+from .face_socket import SocketMatcher
 from .ingest import SampleClock
+from .recorded_report import RecordedReport
 from .settings_store import RevisionConflict
 from .tracking import Tracker
 from .video import Picture, preview_bytes
+from .visit_replay import guarded_recognition
 from .worker import _finish, backoff, worker
 
 POLL = 0.2
@@ -56,7 +62,9 @@ class _Pins(ExitStack):
 class _Tracks:
     """Keep the recording clock across segments, but never bridge a gap."""
 
-    def __init__(self, replay, video):
+    def __init__(self, replay, video, job):
+        self.job = job
+        self.report = RecordedReport(replay, video)
         self.replay = replay
         self.video = video
         self.clock = SampleClock(replay.profile.capture.detect_fps)
@@ -70,17 +78,23 @@ class _Tracks:
             self.tracker.stop()
             self.scanner = self.tracker = None
 
-    def select(self, packet):
+    def select(self, packet, end):
         at = packet.observed_ms
         if self.last is not None and at <= self.last:
             raise ValueError("ambiguous recording clock")
         self.last = at
         if self.covered is not None and at > self.covered:
             self.reset()
-        self.covered = max(self.covered or at, at + max(1, packet.duration_ms))
+        self.covered = max(self.covered or at, end)
         return self.video.start_ms <= at < self.video.end_ms and self.clock.take(at)
 
-    async def scan(self, epoch, index, packet, rgb):
+    async def _check_face(self, stamp):
+        if stamp.session is not self.video.id:
+            raise _Stale
+        await asyncio.to_thread(self.replay._current, self.job)
+        self.replay._idle()
+
+    async def scan(self, epoch, index, packet, rgb, child):
         replay = self.replay
         if self.scanner is None:
             self.scanner = Scanner(replay.profile, replay.backend, replay=True)
@@ -106,15 +120,17 @@ class _Tracks:
             current=lambda _: not replay.events.stopping.is_set(),
             deadline=asyncio.get_running_loop().time() + SCAN_MS / 1000,
         )
-        replay.receive(self.tracker.update(scan))
+        update = self.tracker.update(scan)
+        replay.receive(update)
+        await self.report.observe(child, scan, update, self._check_face)
         self.samples += 1
 
 
-async def _exchange(child, offset=None, size=0):
+async def _exchange(child, offset=None, size=0, sequence=None):
     if offset is None:
         child.stdin.write(b"end\n")
     else:
-        request = [offset.numerator, offset.denominator, bool(size)]
+        request = [offset.numerator, offset.denominator, bool(size), sequence]
         child.stdin.write(json.dumps(request).encode() + b"\n")
     await child.stdin.drain()
     data = await child.stdout.readexactly(size)
@@ -130,18 +146,30 @@ class RecordedReplay:
     keyframe under the next writer of the same approved settings revision.
     """
 
-    def __init__(self, files, config, model, load):
+    def __init__(self, files, writer, config, model, load):
+        self.writer = writer
         self.files = files
         self.camera = config.camera.id
         self.revision = files._revision
         if (
             not files.pilot
+            or files.pilot is not writer.pilot
+            or files.visit_run != writer.run_id
+            or writer.revision != self.revision
+            or writer.path_config != config
+            or not writer.history_only
+            or writer.origin["delivery_authorized"]
             or not config.camera.recorded_replay
             or config.masks
             or files.recording_config(self.camera, self.revision) != config
         ):
             raise ValueError("expected a guarded recording replay")
         self.plane = config.camera.recognition.view(self.camera)
+        self.matcher = None
+        if config.camera.recognition.enabled:
+            if not guarded_recognition(writer, self.plane):
+                raise ValueError("expected a guarded matcher for this recording")
+            self.matcher = SocketMatcher(writer.pilot.directory, pilot=writer.pilot)
         self.size = preview_bytes(self.plane.sub, *self.plane.main)
         # Motion gates live work only. Inspect every selected recorded sample.
         detector = config.camera.detector.model_copy(
@@ -196,8 +224,8 @@ class RecordedReplay:
         # A previous run may own the closed visit. Only the current run may
         # process it. Check the immutable recording and the *closed* revision.
         self._guard()
-        if not self.files.db.execute(
-            """SELECT 1 FROM camera_recording_replays j
+        row = self.files.db.execute(
+            """SELECT e.expires_at FROM camera_recording_replays j
                JOIN camera_recordings r ON r.id=j.id AND r.visit_id=j.visit_id
                JOIN camera_evidence e ON e.id=r.id
                JOIN camera_visits v ON v.id=r.visit_id
@@ -214,7 +242,7 @@ class RecordedReplay:
                  AND NOT EXISTS (SELECT FROM camera_visit_members m
                      JOIN camera_evidence_erased d ON d.scope='owner' AND d.id IN (m.id,m.track_id)
                      WHERE m.visit_id=v.id)"""
-            + (" FOR SHARE OF w,v,r,e FOR UPDATE OF j" if lock else ""),
+            + (" FOR SHARE OF w,r,e FOR UPDATE OF v,j" if lock else ""),
             (
                 job.id,
                 job.visit,
@@ -225,18 +253,39 @@ class RecordedReplay:
                 self.profile.mask_revision,
                 self.files.clock(),
             ),
-        ).fetchone():
+        ).fetchone()
+        if not row:
             raise _Stale
+        return row[0]
 
-    def _complete(self, job, samples, missing):
-        with self.files._active(self.revision):
-            self._current(job, lock=True)
+    def _complete(self, job, tracks, missing):
+        report = tracks.report
+        publish = report.prepare()
+        self._idle()
+        # No partial publication, even if a matcher hold or final job update
+        # fails. Release the short gallery hold only after SQL commit.
+        with ExitStack() as stack, self.files._active(self.revision):
+            expires = self._current(job, lock=True)
+            if publish:
+                with self.files.db.cursor(row_factory=dict_row) as cur:
+                    try:
+                        report.write(cur)
+                    except _Invalid as exc:
+                        raise _Stale from exc
             self.files.db.execute(
                 """UPDATE camera_recording_replays SET status=%s,samples=%s,missing_ms=%s
                    WHERE id=%s""",
-                ("partial" if missing else "complete", samples, missing, job.id),
+                ("partial" if missing else "complete", tracks.samples, missing, job.id),
             )
+            self._idle()
+            if publish and report.decisions:
+                revisions = next(iter(report.faces)).revisions
+                stack.enter_context(self.matcher.hold(self.camera, revisions))
+            self._idle()
             self._guard()
+            if expires <= self.files.clock():
+                raise _Stale
+        return publish
 
     def _discard(self, job, stale):
         failures = job.failures + int(not stale)
@@ -300,24 +349,23 @@ class RecordedReplay:
             raise ValueError("changed recording dimensions")
         # The decoder returns presentation order. Keep the original decode
         # ordinal as the picture's sequence even for reordered HEVC.
-        ordered = await asyncio.to_thread(
-            sorted, enumerate(segment.packets, 1), key=lambda pair: pair[1].pts
-        )
+        ordered = await asyncio.to_thread(list, segment.presentation())
         await self._checkpoint(job)
         async with worker("haven_camera.recorded_decoder", pass_fds=(fd,)) as child:
             setup = [fd, segment.codec, self.plane.main, self.plane.sub]
             child.stdin.write(json.dumps(setup).encode() + b"\n")
-            for index, packet in ordered:
+            for index, packet, end in ordered:
                 await self._checkpoint(job)
-                take = tracks.select(packet)
+                take = tracks.select(packet, end)
                 offset = (packet.pts - segment.packets[0].pts) * segment.time_base
+                sequence = tracks.sequence + index if take and self.matcher else None
                 rgb = await asyncio.wait_for(
-                    _exchange(child, offset, self.size if take else 0), 5
+                    _exchange(child, offset, self.size if take else 0, sequence), 5
                 )
                 if take:
                     if self.events.busy:
                         await self._checkpoint(job)
-                    await tracks.scan(segment.epoch, index, packet, rgb)
+                    await tracks.scan(segment.epoch, index, packet, rgb, child)
                 del rgb
             await self._checkpoint(job)
             await asyncio.wait_for(_exchange(child), 5)
@@ -331,18 +379,19 @@ class RecordedReplay:
             )
             if cancelled:
                 raise cancelled
-            tracks = _Tracks(self, video)
+            tracks = _Tracks(self, video, job)
             for segment, fd in zip(video.segments, pins.fds, strict=True):
                 try:
                     await self._segment(job, segment, fd, tracks)
                 finally:
                     tracks.reset()
             await self._checkpoint(job)
-            await asyncio.to_thread(self._complete, job, tracks.samples, missing)
+            published = await asyncio.to_thread(self._complete, job, tracks, missing)
+            self.counts["published" if published else "unchanged"] += 1
             return tracks.samples, missing
 
     def receive(self, update):
-        """Provisional measurements only. No visit writes, identity or delivery."""
+        """Count provisional measurements separately from committed results."""
         self.counts["matches"] += sum(a.reason == "match" for a in update.associations)
 
     async def _process(self, job):

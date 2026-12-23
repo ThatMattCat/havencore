@@ -144,6 +144,14 @@ Keep current readers and cleanup tools on two-pass history, even after
 exposing report stages to clients. Older agents can show different
 times in the list and detail after Clear replaces a path.
 
+Camera 0.35.23 adds [recorded reports](README.md#recorded-reports).
+Initialize `camera_recording_boxes` offline with the matching cleanup
+tools. Restarting with replay enabled can now amend pending visits.
+Completed jobs stay final. Earlier workers reject recognition alongside
+local recording. To return to capture alone, stop the supervisor, disable
+recognition and remove `recorded_replay` in a reviewed revision. Keep the
+current catalog, media and erasure tools. No new client route.
+
 Camera 0.35.22 adds [recorded replay](README.md#recorded-replay).
 Initialize the additive `camera_recording_replays` table offline before
 publishing settings. Job rows follow the visit and original on deletion.

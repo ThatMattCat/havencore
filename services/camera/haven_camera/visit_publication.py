@@ -16,11 +16,12 @@ from .visits import MAX_OBSERVATIONS
 class ClearReport:
     """No Fluent track state. Measure while weak and overlapping neighbors are visible."""
 
-    def __init__(self, store, plane):
+    def __init__(self, store, plane, *, timed=False):
         self.recorder = TrackRecorder(store, plane)
         self.paths = {}
         self.measured = defaultdict(list)
         self.types = {}
+        self.starts = {} if timed else None
         self.events = {}
         self.selected = []
         self.original = None
@@ -38,8 +39,23 @@ class ClearReport:
                 self.paths[key] = ObjectPath(
                     uuid4(), uuid4(), update.source.observed_ms
                 )
-            if a.detection.label == "animal":
-                self.types[key, a.track.segment] = tentative_type(a.track)
+            if a.detection.label == "animal" or (
+                self.starts is not None and a.detection.label == "vehicle"
+            ):
+                segment = key, a.track.segment
+                # Once the start ages out of the tracker trail, a previously
+                # verified prefix still needs a consistent vote at every match.
+                value = tentative_type(a.track)
+                previous = self.types.get(segment)
+                if self.starts is not None and previous:
+                    detail = (
+                        a.detection.animal_type
+                        if a.detection.label == "animal"
+                        else a.detection.vehicle_type
+                    )
+                    if detail == previous:
+                        value = previous
+                self.types[segment] = value
             if key in events:
                 self.events[key, update.source.sequence] = events[key]
         recorder._measure(update, matched, self.paths, recorder._paths, events)
@@ -51,6 +67,9 @@ class ClearReport:
                 and path.origin_ms + path.points[-1].ms == update.source.observed_ms
             ):
                 self.measured[key].append(update.source.observed_ms)
+                if self.starts is not None:
+                    # Capture stroke breaks before simplification drops points.
+                    self.starts[key, update.source.sequence] = path.points[-1].start
 
     def _covers(self, key, old, skew):
         # Compare every retained Fluent measurement with the *unsimplified*
@@ -86,12 +105,14 @@ class ClearReport:
             face.result.person_id or face.result.passes_review_floor
             for face in staged.faces
         )
-        animals = defaultdict(set)
+        if self.starts is not None:
+            better |= sum(map(len, self.measured.values())) > len(original)
+        details = defaultdict(set)
         for (key, _segment), value in self.types.items():
-            animals[key].add(value)
+            details[key].add(value)
         for old in original:
             key = covered[old["id"]]
-            if old["animal_type"] and animals[key] != {old["animal_type"]}:
+            if old["animal_type"] and details[key] != {old["animal_type"]}:
                 return False
             if old["anchor"]:
                 n = len(old["points"])
@@ -100,8 +121,8 @@ class ClearReport:
                     return False
                 better |= len(points) > n
             if (
-                len(animals[key]) == 1
-                and None not in animals[key]
+                len(details[key]) == 1
+                and None not in details[key]
                 and not old["animal_type"]
             ):
                 better = True

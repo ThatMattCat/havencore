@@ -57,6 +57,23 @@ class Segment:
     time_base: Fraction
     packets: tuple[PacketTime, ...] = field(repr=False)
 
+    def presentation(self):
+        """Decode ordinal, original packet and exclusive end on the review clock."""
+        ordered = sorted(enumerate(self.packets, 1), key=lambda pair: pair[1].pts)
+        for i, (index, packet) in enumerate(ordered):
+            end = packet.observed_ms + max(1, packet.duration_ms)
+            if i + 1 < len(ordered):
+                following = ordered[i + 1][1]
+                # As in PacketRing.replay_ends, account for the reader's 1 ms
+                # forward slew only with proof of continuous source video.
+                if (
+                    following.observed_ms == end + 1
+                    and packet.duration_ms > 0
+                    and packet.pts + packet.duration_ticks == following.pts
+                ):
+                    end = following.observed_ms
+            yield index, packet, end
+
 
 @dataclass(frozen=True)
 class RecordingIndex:
@@ -79,9 +96,9 @@ class RecordingIndex:
     def gaps(self) -> list[Gap]:
         coverage = []
         for segment in self.segments:
-            for p in segment.packets:
+            for _, p, end in segment.presentation():
                 left = max(self.start_ms, p.observed_ms)
-                right = min(self.end_ms, p.observed_ms + max(1, p.duration_ms))
+                right = min(self.end_ms, end)
                 if left < right:
                     coverage.append((left, right))
         return missing(self.start_ms, self.end_ms, coverage)

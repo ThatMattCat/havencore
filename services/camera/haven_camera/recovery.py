@@ -68,17 +68,22 @@ async def _choose(child, item, preview):
             h.duration_ms,
         )
     )
+    await request_regions(child, item.sequence, boxes, h.width, h.height)
+    return boxes
+
+
+async def request_regions(child, sequence, boxes, width, height):
+    """Bind one native crop request to the exact preview held by the worker."""
     if len(boxes) > MAX_PEOPLE or len(set(boxes)) != len(boxes):
         raise ValueError("invalid preview regions")
     for box in boxes:
-        head_bytes(box, h.width, h.height)
-    child.stdin.write(json.dumps([item.sequence, boxes]).encode() + b"\n")
+        head_bytes(box, width, height)
+    child.stdin.write(json.dumps([sequence, boxes]).encode() + b"\n")
     await child.stdin.drain()
     number, returned = _response(await child.stdout.readline())
-    if number != item.sequence:
+    if number != sequence:
         raise ValueError("unexpected crop source")
     _check_regions(returned, boxes)
-    return boxes
 
 
 async def _picture(output, item, regions):

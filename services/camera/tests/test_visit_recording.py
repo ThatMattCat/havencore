@@ -6,7 +6,7 @@ import os
 import tempfile
 import threading
 import unittest
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, nullcontext
 from datetime import timedelta
 from pathlib import Path
 from unittest.mock import patch
@@ -109,9 +109,11 @@ class Originals(PilotCase):
             self.assertEqual(
                 (counts["clear_cpu_calls"], counts["clear_samples"]), (0, 0)
             )
-        self.assertEqual(
-            self.db.execute("SELECT count(*) FROM camera_visit_faces").fetchone(), (0,)
-        )
+        if not self.camera.recognition.enabled or not worker.deferred:
+            self.assertEqual(
+                self.db.execute("SELECT count(*) FROM camera_visit_faces").fetchone(),
+                (0,),
+            )
         self.assertEqual(
             self.db.execute(
                 "SELECT DISTINCT status FROM camera_visit_outbox"
@@ -314,7 +316,11 @@ class Timeline(Originals):
             patch("haven_camera.shadow.CpuDetector", return_value=self.cpu),
             patch("haven_camera.shadow.ClearDetector") as clear,
             patch("haven_camera.ingest.Supervisor._recovery") as decode,
-            patch("haven_camera.face_socket.SocketMatcher.match") as match,
+            (
+                nullcontext()
+                if self.camera.recognition.enabled
+                else patch("haven_camera.face_socket.SocketMatcher.match")
+            ) as match,
         ):
             async with self.start() as server:
                 self.server = server
@@ -332,8 +338,10 @@ class Timeline(Originals):
                 async with worker.cycle:
                     yield
                     self.fluent_only(worker)
-            for action in (clear, decode, match):
-                action.assert_not_called()
+            clear.assert_not_called()
+            decode.assert_not_called()
+            if match is not None:
+                match.assert_not_called()
             self.assertTrue(
                 all(t.done() for t in (*worker.tasks, *worker.source._tasks.values()))
             )

@@ -24,6 +24,7 @@ from face_pilot_smoke import (
 from PIL import Image
 from test_clear_replay import MARGINS, MASKS, make_feeds
 from test_pilot import CAMERA
+from test_recorded_replay import ReplayCase
 from test_visit_replay import DOG, FULL, OTHER, PERSON, ReplayFixture
 
 from haven_camera import visit_history, visit_review
@@ -850,6 +851,106 @@ class ClearReview(GuardedReplay):
                     if o["decision_id"]
                 ),
             )
+
+
+class RecordedFaces(ReplayCase, GuardedPilot):
+    """Only the recorded main stream carries tags. The real socket checks the guard."""
+
+    plane = GuardedReplay.plane
+
+    @classmethod
+    def setUpClass(cls):
+        # Each test prepares its own markers instead of the default gray sequence.
+        pass
+
+    def arm_guard(self):
+        super().arm_guard()
+        self.lock = self.guard_root / "capture.lock"
+
+    def prepare(self, codes):
+        def mark(frame, tick):
+            if tick in codes:
+                paint(frame, [(410, 80, codes[tick])])
+
+        self.feeds = make_feeds(self.root, mark, plane=self.plane, masks=(), ticks=130)
+        self.camera.recognition = Recognition(
+            enabled=True, sub=list(self.plane.sub), main=list(self.plane.main)
+        )
+
+    def test_hevc_later_clear_face_on_exact_box_then_profile_erasure(self):
+        self.prepare({33: TURNED, 34: TINY, 37: KNOWN})
+        asyncio.run(self.identified())
+
+    async def identified(self):
+        async with self.listener(), self.session("hevc"):
+            matcher = self.worker.deferred.matcher
+            self.assertTrue(self.worker.policy_facts()["recognition"])
+            with patch.object(matcher, "match", wraps=matcher.match) as match:
+                visit = await self.confirm()
+                await self.scan(44, "person")
+                await self.scan(80)
+                match.assert_not_called()
+                self.assertFalse(self.rows())
+                await self.scan(126)
+                await self.drained()
+                before = self.feed.detail(visit)
+                self.assertEqual(before["report_stage"], "first_pass_only")
+                await self.done()
+                self.assertGreater(match.await_count, 1)
+            after = self.improved(visit, before)
+            (known,) = [o for o in after["observations"] if o["decision"]]
+            self.assertEqual(known["decision"]["person_id"], self.person)
+            self.assertEqual(known["gallery_revision"], self.initial["gallery"])
+            self.assertEqual(known["model_revision"], self.initial["model"])
+            self.assertEqual(known["timing"], known["main_timing"])
+            self.assertEqual(known["timing"]["observed_ms"], 3700)
+            x, y, u, v = known["crop"]
+            self.assertAlmostEqual((x + u) / 2, 410, delta=1)
+            self.assertAlmostEqual((y + v) / 2, 80, delta=1)
+            ((key, member, revision, label, samples),) = self.series()
+            self.assertEqual(
+                (member, revision, label),
+                (known["member_id"], after["revision"], "person"),
+            )
+            self.assertNotIn(self.person, str(samples))
+            (box,) = [s for s in samples if s[1] == known["sequence"]]
+            self.assertEqual(
+                (box[0], box[2], box[4], box[5]),
+                (3200, known["segment"], known["box"], known["score"]),
+            )
+            with self.read(self.server, visit) as video:
+                self.assertEqual(video.id, key)
+                self.assertEqual(
+                    video.segments[0].packets[box[1] - 1].observed_ms, 3700
+                )
+            self.assertEqual((await self.command("status"))["queries"], 1)
+            self.server.evidence.erase_profile(UUID(self.person))
+            self.assertFalse(self.rows() or self.series())
+            self.assertFalse(
+                self.db.execute("SELECT 1 FROM camera_member_paths").fetchone()
+            )
+            self.assertNotIn(self.person, str(self.feed.detail(visit)))
+            self.assertFalse(list(self.media.rglob("*.event")))
+
+    def test_h264_conflicting_usable_views_stay_anonymous(self):
+        self.prepare({34: GUEST, 35: KNOWN})
+        asyncio.run(self.uncertain())
+
+    async def uncertain(self):
+        async with self.listener(), self.session():
+            visit = await self.close_visit()
+            before = self.feed.detail(visit)
+            await self.done()
+            after = self.improved(visit, before)
+            (decision,) = [
+                o["decision"] for o in after["observations"] if o["decision"]
+            ]
+            self.assertEqual(decision["reason"], "conflicting_views")
+            self.assertNotIn("person_id", decision)
+            self.assertEqual((await self.command("status"))["queries"], 2)
+            self.assertTrue(self.series())
+            with self.read(self.server, visit) as video:
+                self.assertEqual(video.segments[0].codec, "h264")
 
 
 if __name__ == "__main__":

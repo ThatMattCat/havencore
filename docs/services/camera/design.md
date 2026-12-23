@@ -279,7 +279,8 @@ recorded observation times to drive the sampling clock. Start new
 tracks after holes and segment boundaries. Pause between pictures for
 new activity and drain the child before releasing the guard. Keep the
 [private outcome](verification.md#recorded-replay) separate from clip
-readiness and visit stage. Track publication and recognition remain open.
+readiness and visit stage. See [recorded annotations](#recorded-annotations)
+for publication and recognition.
 
 **Visit storage.** In the [generated rehearsal](verification.md#visit-recording-recovery)
 one immutable UUID identifies the recording revision. Its owner is the
@@ -650,6 +651,65 @@ give both capture delays or establish a common field of view. The paired
 selector still requires measured delays and uncertainties on both roles
 and limits frame separation plus both errors to 80 ms. Packet jitter
 tolerance only controls when the ring breaks the decode chain.
+
+## Recorded annotations
+
+The [recorded report](../../../services/camera/README.md#recorded-reports)
+uses the same reliable segments, overlap checks, face decisions and
+path simplifier as the earlier Clear replay. Capture retains the original
+video without overlays. The recording starts at the confirming Fluent
+timestamp minus pre-roll. Subtract the configured tail from its exclusive
+end to recover the last confirmed activity time, including matches between
+heartbeats. A zero-second tail includes the last millisecond. Only a
+reliable segment measured during activity, with 200 ms of timing tolerance,
+can start face selection. That segment can continue into the tail.
+The matcher receives native head pixels from the exact picture that
+produced the detection. Nothing in the result pairs a Fluent track with
+a Clear identity.
+
+**Time and gaps.** Within a single file the reader can advance its
+clock offset by 1 ms. As in ring replay, assign that millisecond to
+the prior picture only when the prior PTS plus its exact duration in
+source ticks equals the next PTS. The [presentation iterator](../../../services/camera/haven_camera/recording.py)
+drives both gap accounting and tracker resets. It leaves packet times
+and bytes intact. Never infer coverage from a nominal frame rate.
+A new file always starts a separate tracker. A missing detection breaks
+the reliable segment even if the tracker recovers the same object.
+
+**Catalog.** In the same transaction as the visit amendment and job
+outcome, store one `camera_recording_boxes` row per new measured member.
+The row identifies the original recording UUID, publication revision,
+member UUID and object class. Each sample in presentation order is
+`[ms, sequence, segment, start, [left, top, right, bottom], score, detail]`.
+
+- `ms` is relative to `camera_recordings.start_ms`. Add that offset to
+  `review_at` for UTC. A path point instead uses its anchor observation's
+  time. Add the anchor's `timing.observed_ms` to the point offset and
+  subtract the recording start for the same playback clock.
+- `sequence` counts original packets from one across files in decode
+  order, including keyframe lead-in. It can decrease between displayed
+  pictures. Use the indexed PTS and time base for media seeks. Honor
+  the review window, missing intervals and `start` flags. Draw no
+  predicted boxes. Samples retain breaks and positions even after
+  simplification of the separate path to 128 points.
+- Coordinates are normalized to the full image. The class score is
+  independent of recognition. Optional detail requires consistent
+  animal or vehicle votes and two scores at least 0.80. For longer
+  segments, recorded replay can retain a type confirmed before the
+  start left the 32-sighting trail. Every later match must agree.
+  Unknown or conflicting detail stays null.
+- Resolve identity from `camera_reviewed_faces` through the current
+  Clear observation on this member and reliable segment. Never extend
+  an identity across segments. No names or gallery IDs appear in a
+  series. A correction may advance the visit beyond the publication
+  revision. Recheck the current visit, membership, grants, path, media
+  state and deadline on every future playback read. Neither a recording
+  UUID nor an old revision grants access.
+
+Expiry and erasure remove series through the recording and path foreign
+keys. A grouping edit blocks the original. Use the private index and
+current visibility checks even while file cleanup is pending. Clip and
+annotation transport remain [CAM-29 work](../../camera-integration.md#cam-29).
 
 ## Event model
 

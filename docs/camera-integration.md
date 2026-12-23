@@ -2,9 +2,9 @@
 
 **Current direction.** [Record Clear locally during the event](#local-event-recording).
 Fluent supplies the immediate report. Detailed tracking and recognition
-wait for closure. The [queue](next-steps.md#next-steps) starts with CAM-28b.
+wait for closure. The [queue](next-steps.md#next-steps) starts with CAM-29a.
 
-**Through CAM-28a, 2026-12-23 UTC.** The dashboard is live.
+**Through CAM-28b, 2026-12-23 UTC.** The dashboard is live.
 The new worker has tracked two front-camera passes in a temporary trial.
 Everyday processing still uses the existing HA face capture and routines.
 Frigate still records. The trial reader is gone. The CPU 0.35.4 image is
@@ -21,7 +21,9 @@ candidate](services/camera/verification.md#two-pass-release-rehearsal)
 is packaged locally and off. The [0.35.21 guarded recorder](services/camera/verification.md#guarded-event-recording)
 uses the 0.35.19 writer and 0.35.20 storage. The
 [0.35.22 replay worker](services/camera/verification.md#recorded-replay)
-tracked closed recordings. All four used generated inputs only.
+tracked closed recordings. [Camera 0.35.23](services/camera/verification.md#recorded-reports)
+published Clear measurements and guarded identities together. All
+five used generated inputs only.
 No new processor owns a household camera.
 
 Use [Next steps](next-steps.md#next-steps) as the single checklist for
@@ -81,7 +83,7 @@ and its calibration checks intact.
 | [CAM-25](#cam-25) · One evolving report | All five offline steps complete. [One worker](services/camera/verification.md#guarded-two-pass-worker) updated the same history entry on both codecs. | Fluent survived Clear failure. Keep the pilot off. |
 | [CAM-26](#cam-26) · Detection, clients and release | All seven offline steps complete. [Connected recovery](services/camera/verification.md#connected-two-pass-rehearsal) and [CPU release checks](services/camera/verification.md#two-pass-release-rehearsal) passed. | Keep the worker off and history-only. No hardware or rollout approval. |
 | [CAM-27](#cam-27) · Local event video | All three offline steps complete. [Guarded recording](services/camera/verification.md#guarded-event-recording) kept generated H.264 and HEVC through activity, late arrivals and continuation. | Keep recording off. Use finalized media and closed visits for the next phase. |
-| [CAM-28](#cam-28) · Deferred analysis | [Closed recording replay](services/camera/verification.md#recorded-replay) passed offline. | Publish Clear tracks, timed boxes and identities on the same visit. |
+| [CAM-28](#cam-28) · Deferred analysis | Both offline steps complete. [Closed recording replay](services/camera/verification.md#recorded-replay) and [recorded reports](services/camera/verification.md#recorded-reports) passed. | One history amendment preserves the original. Client playback follows in CAM-29. |
 | [CAM-29](#cam-29) · Event review | Planned. | Review a path overview and playable video with optional overlays on both clients. Rehearse recovery. |
 | [CAM-15 to CAM-20](#from-rehearsal-to-daily-use) · Real service | Only limited trials and dashboard release completed | Approved comparison, calibration, one-camera history, selected options, stability and expansion. |
 
@@ -182,10 +184,8 @@ alone cannot trigger recognition. No live face matching on either feed.
    or after it fails.
    Camera 0.35.22 [verified the queue](services/camera/verification.md#recorded-replay).
    [Recorded replay](../services/camera/README.md#recorded-replay) uses
-   the configured cadence and emits provisional tracker updates. It
-   records a private job outcome only. For 28b, stage measurements per
-   attempt and recheck ownership in the same transaction as publication.
-   Preserve the original recording and Fluent report on any failure.
+   the configured cadence and records a private job outcome. Keep
+   the original recording and Fluent report on any failure.
 2. **28b — Refine the report.** Rebuild independent Clear tracks and
    use only a person's own reliable Clear frames for face selection and
    matching. Use the existing identity and quality checks. Save compact
@@ -194,6 +194,10 @@ alone cannot trigger recognition. No live face matching on either feed.
    animal and vehicle details. Publish improvements atomically on the
    same visit without repeating a notification, undoing a correction or
    discarding stronger evidence. Make retries safe.
+   Camera 0.35.23 [verified one amendment](services/camera/verification.md#recorded-reports).
+   The [timed series](services/camera/design.md#recorded-annotations)
+   follows the original and measured path through deletion. Resolve
+   identities from current decisions. No new client access yet.
 
 **Capacity.** Preserve the selected sampling cadence in video time.
 There is no real-time 10 samples/s requirement for offline Clear work.

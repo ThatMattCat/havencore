@@ -708,7 +708,7 @@ def resolve(settings: Settings, inventory: Inventory) -> dict[str, EffectiveCame
             or camera.media.save_stills
             or result[camera.id].masks
             or camera.audio.enabled
-            or camera.recognition.enabled
+            or (camera.recognition.enabled and not camera.recorded_replay)
             or camera.clear_replay
         ):
             raise SettingsError(
@@ -768,7 +768,7 @@ def resolve(settings: Settings, inventory: Inventory) -> dict[str, EffectiveCame
                 production
                 and settings.owner == "pilot"
                 and camera.enabled
-                and not camera.clear_replay
+                and not camera.history_only
             ):
                 binding.rtsp.check_face_timing(f"{path}.recognition")
         # Fixture routes can refer to synthetic HA labels. Only the shadow

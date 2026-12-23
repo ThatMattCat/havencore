@@ -6,7 +6,7 @@ import sys
 from fractions import Fraction
 
 from .masking import Mask
-from .unpack import _masked, _resize
+from .unpack import _masked, _requested_regions, _resize
 from .video import MAX_PIXELS, preview_bytes
 from .worker import limit_memory
 
@@ -41,7 +41,7 @@ def _run():
                 output.write(b"ok\n")
                 output.flush()
                 return
-            numerator, denominator, wanted = json.loads(line)
+            numerator, denominator, wanted, sequence = json.loads(line)
             frame = next(frames)
             if (
                 frame.is_corrupt
@@ -53,10 +53,15 @@ def _run():
                 raise ValueError("unexpected recorded picture")
             first = False
             if wanted:
-                output.write(_resize(_masked(frame, mask), size, small))
+                rgb = _masked(frame, mask)
+                output.write(_resize(rgb, size, small))
             del frame
             output.write(b"ok\n")
             output.flush()
+            if wanted:
+                if sequence is not None:
+                    _requested_regions(source, output, sequence, rgb)
+                del rgb
 
 
 if __name__ == "__main__":

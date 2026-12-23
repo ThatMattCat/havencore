@@ -33,8 +33,8 @@ copies original Clear video to local storage and defers detailed
 analysis until the event closes. The [guarded recorder](#guarded-event-recording)
 uses the [private writer](#local-event-recording) and [visit storage](#visit-recording-storage)
 on generated inputs. [Recorded replay](#recorded-replay) can scan those
-originals after closure. Both options default off. Report updates from
-saved video are still planned.
+originals after closure and [revise the same visit](#recorded-reports).
+Both options default off. Client playback of these originals is planned.
 The [paired rehearsal](#rehearse-a-connected-visit) covers optional consumers.
 The [private preflight](../../docs/services/camera/preflight.md) compares
 a local worksheet with settings and inventory. Run the synthetic example
@@ -982,8 +982,9 @@ For the isolated [generated rehearsal](tests/visit_faces_smoke.py), pass
 `recognize=True` to `VisitReplay`. This requires the recovered writer's
 exclusive guard, enabled recognition and matching calibrated dimensions.
 The queue uses that guard's [private matcher socket](haven_camera/face_socket.py)
-and run UUID. Shadow cannot opt in. Only the [two-pass pilot](#guarded-two-pass-worker)
-can start this queue in a supervisor.
+and run UUID. Shadow cannot opt in. The [two-pass pilot](#guarded-two-pass-worker)
+can start this queue in a supervisor. [Recorded reports](#recorded-reports)
+use the same checks on a separate queue after closure.
 
 - The Clear tracker selects the first safe view of each reliable person
   segment. A masked foot excludes the observation. Overlapping head
@@ -2838,8 +2839,9 @@ See [guarded recording results](../../docs/services/camera/verification.md#guard
 Camera 0.35.22 adds an optional [background worker](haven_camera/recorded_replay.py)
 to [guarded event recording](#guarded-event-recording). Use generated
 media only. With writers stopped, run `haven-camera-settings init` on
-the disposable catalog to add `camera_recording_replays`. In a new
-approved revision add these camera fields to the recording example.
+the disposable catalog to add `camera_recording_replays` and
+`camera_recording_boxes`. In a new approved revision add these camera
+fields to the recording example.
 Use the actual preview and original dimensions for the fixture.
 
 ```yaml
@@ -2867,8 +2869,8 @@ recognition: {enabled: false, sub: [540, 320], main: [1080, 640]}
   references outside the review interval. A gap or new segment starts
   fresh tracks. Missing coverage, including an empty original, produces
   `partial`. A full pass produces `complete`. These are private job
-  states. Both leave the visit at `first_pass_only`. No recognition,
-  annotation writes, new client routes or notices.
+  states. From 0.35.23 either can produce a [recorded report](#recorded-reports).
+  Without a safe improvement the closed visit stays at `first_pass_only`.
 - **Recovery.** One guarded supervisor consumes the oldest eligible job.
   During work the row stays `pending`. Stop and restart with the same
   approval to replay an interrupted job from the beginning. A failure
@@ -2877,7 +2879,8 @@ recognition: {enabled: false, sub: [540, 320], main: [1080, 640]}
   reading and committing. A changed visit or new settings revision
   cancels pending work. Erasure or expiry removes it with the original.
   To resume capture alone, stop the worker and publish a new reviewed
-  revision omitting `recorded_replay`. Keep clip permissions unchanged.
+  revision omitting `recorded_replay` and disabling recognition. Keep
+  clip permissions unchanged.
 - **Measurement.** Authenticated health counts include `replay_pending`,
   `replay_peak_pending`, `replay_oldest_ms`, `replay_peak_age_ms`,
   `replay_yields`, `replay_retries`, `replay_failed`, `replay_partial`,
@@ -2895,6 +2898,57 @@ as for the guarded recorder. From `services/camera` run the
 
 ```sh
 HAVEN_CAMERA_TEST_LOOPBACK=1 PYTHONPATH=.:tests python -B -m unittest -v test_recorded_replay test_visit_recording test_recording_store
+```
+
+### Recorded reports
+
+Camera 0.35.23 can improve the closed visit during [recorded replay](#recorded-replay).
+Keep both recording options off outside a disposable rehearsal. The
+worker uses the existing CPU model and calibrated view. Only the
+recording supplies Clear pictures. For optional matching, enable
+`recognition.enabled` in that same reviewed revision, keep both
+dimensions and follow the [guarded matcher prerequisites](#rehearse-the-guarded-matcher).
+Keep `clear_replay`, sound, stills and delivery off.
+
+- **Selection.** A confirmed Clear person needs an unambiguous measured
+  position. Other people, including weak detections, can block a crop.
+  The decoder holds the exact native picture until the worker requests
+  up to four heads. Match each separately under the [Clear quality
+  rules](#recognition-within-clear). A missed detection ends the reliable
+  segment. A recording gap or segment boundary starts a new tracker.
+  A later view of the same reliable segment can resolve a poor view.
+  No Fluent face requests, saved portraits, automatic enrollment or new
+  review offers.
+- **Publication.** The [candidate](haven_camera/recorded_report.py)
+  requires unique coverage of every Fluent object. Use the 200 ms
+  comparison tolerance and 0.35 minimum box intersection over union
+  only to veto a replacement. Additional subjects must appear during
+  confirmed activity. Preserve the original for ambiguous assignments,
+  competing visits, existing spatial facts or decisions, missing paths,
+  weaker coverage or insufficient gain. Limit a candidate to 8,192
+  confirmed matches and the report to 512 current observations.
+- **Commit.** Recheck the approved writer, visit revision, recording,
+  gallery, erasure and expiry. A successful transaction replaces the
+  visible tracks and paths, saves decisions and timed boxes, records
+  the job outcome and emits one history-only `amended` revision. The
+  visit clock and recording UUID stay fixed. The old paths remain under
+  the existing [deletion rules](#review-and-deletion-during-replay).
+  The original is independently readable throughout replay and on
+  failure. A stale or failed attempt publishes nothing.
+- **Check the result.** Compare `replay_published` and `replay_unchanged`
+  with the completed and partial job counts. A missing prefix can still
+  permit replacement if all activity is covered. A report stage of
+  `complete` describes the source of current objects. Check the recording
+  index separately for actual video gaps. The private recording and
+  timed series have no client routes yet.
+
+The [private catalog layout](../../docs/services/camera/design.md#recorded-annotations)
+documents playback timing and identity lookup. Run the replay tests
+above and repeat the [guarded checks](../../docs/services/camera/verification.md#recorded-reports)
+from the repository root with the pinned model and cached test images.
+
+```sh
+OPENBLAS_NUM_THREADS=1 services/camera/test-face-pilot.sh --visit-replay RecordedFaces
 ```
 
 ### Guarded two-pass worker
@@ -3971,6 +4025,7 @@ and [upgrade steps](EXTENDING.md#upgrade-or-revert).
 
 | Package | Adapter interface | Scenario and report | Settings | Models and live contracts |
 |---|---|---|---|---|
+| 0.35.23 | [Recorded reports](#recorded-reports) | One history amendment and private timed boxes | Initialize series storage, optional recognition after closure | Same matcher, models and client routes |
 | 0.35.22 | [Recorded replay](#recorded-replay) | Generated closed visits and restart | Initialize the queue, `recorded_replay` defaults off | Same model and client routes |
 | 0.35.21 | [Guarded event recording](#guarded-event-recording) | Generated CPU and simulated Coral visits | Camera `local_recording` defaults off | Same models and client routes |
 | 0.35.20 | [Visit recording storage](#visit-recording-storage) | Generated originals and recovery | Initialize the recording catalog | Same pilot and client routes |

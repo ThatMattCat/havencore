@@ -139,15 +139,23 @@ No SMB or physical USB. Leave the pilot off.
   The wheel passed 70 checks. Replay stays off. No recognition,
   revised reports or live trials.
 
-- [ ] CAM-28b · Publish Clear tracks, identities and timed boxes together
+- [x] CAM-28b · Publish Clear tracks, identities and timed boxes together
   Reuse detection and recognition on Clear only after closure. Retain
   measured boxes, labels, scores and paths for playback. Check ambiguous
   tracks, new subjects, corrections, gaps and erasure. Improve the same
   report once, with the original clip still playable. No extra alerts.
+  Camera 0.35.23 [verified one amendment](services/camera/verification.md#recorded-reports)
+  on both generated codecs. All 618 camera, 22 guarded matcher and
+  102 wheel checks passed. Corrections used a simulated review entry.
+  Updated the [service guide](../services/camera/README.md#recorded-reports),
+  upgrade, design, operator, readiness, plan, milestones and board.
+  No client playback or live trial. Keep the pilot off.
 
 ### CAM-29 · Review recorded events
 
 Read [CAM-29](camera-integration.md#cam-29) and [post-event results](camera-integration.md#cam-28).
+Use the [annotation layout](services/camera/design.md#recorded-annotations)
+and [generated checks](services/camera/verification.md#recorded-reports).
 Keep original video independent of overlays. Use generated clips, existing
 grants and isolated builds. No device install, hardware trial or rollout.
 

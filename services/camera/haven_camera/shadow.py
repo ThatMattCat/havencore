@@ -451,7 +451,7 @@ class CameraWorker:
             "sounds": sorted(audio.classes) if audio.enabled else [],
             "ha": sorted(set(self.ha.labels.values()) - {"main", "sub"}),
             "recognition": self.faces is not None
-            or bool(self.replay and self.store.face_config),
+            or bool((self.replay or self.deferred) and self.store.face_config),
             "zones": spatial.thresholds if spatial else {},
             "lines": sorted(line.id for line in spatial.options.lines)
             if spatial
@@ -1005,6 +1005,7 @@ class Shadow:
                     camera.deferred = await asyncio.to_thread(
                         RecordedReplay,
                         files,
+                        writer,
                         config,
                         self.models / "ssd_mobilenet_v1_12.onnx",
                         self.pool.load.cameras[key],

@@ -38,6 +38,15 @@ class ClearFrame:
     detail_region: Crop | None = None
 
 
+def select_heads(update, plane, want_head, counts):
+    """Keep every bystander in the overlap check, including resolved people."""
+    people, keys = eligible_people(update)
+    wanted = {i: key for i, key in keys.items() if want_head(key, people[i].track.last)}
+    ready = head_regions(plane, people, wanted, counts)
+    counts["capacity"] += max(0, len(ready) - MAX_PEOPLE)
+    return tuple(ready.items())[:MAX_PEOPLE]
+
+
 class ClearTracks(ClearWindow):
     """One writer. Never resume a track across a failed or cancelled chunk."""
 
@@ -145,15 +154,7 @@ class ClearTracks(ClearWindow):
                     pending = scan, None, (), region, deadline
                     return (region,)
             update = self._tracker.update(scan)
-            people, keys = eligible_people(update)
-            wanted = {
-                i: key
-                for i, key in keys.items()
-                if self._want_head(key, people[i].track.last)
-            }
-            ready = head_regions(self._plane, people, wanted, self.counts)
-            self.counts["capacity"] += max(0, len(ready) - MAX_PEOPLE)
-            selected = tuple(ready.items())[:MAX_PEOPLE]
+            selected = select_heads(update, self._plane, self._want_head, self.counts)
             pending = scan, update, selected, None, deadline
             return tuple(region for _, (region, _) in selected)
 

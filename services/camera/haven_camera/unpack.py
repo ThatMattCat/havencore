@@ -57,6 +57,10 @@ def _preview(source, output, sequence, frame, mask, small_mask, size):
     output.write(json.dumps([sequence, size]).encode() + b"\n")
     output.write(data)
     output.flush()
+    _requested_regions(source, output, sequence, rgb)
+
+
+def _requested_regions(source, output, sequence, rgb):
     number, boxes = json.loads(source.readline(4096))
     if (
         type(number) is not int

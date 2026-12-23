@@ -69,7 +69,7 @@ class StagedInterval:
     faces: tuple[StagedFace, ...] = ()
 
 
-def _guarded(store: VisitStore, plane: Calibration) -> bool:
+def guarded_recognition(store: VisitStore, plane: Calibration) -> bool:
     if (
         not store.pilot
         or store.pilot.run_id != store.run_id
@@ -83,10 +83,122 @@ def _guarded(store: VisitStore, plane: Calibration) -> bool:
         return False
 
 
-def _conflict(update: Update) -> bool:
+def conflicted(update: Update) -> bool:
     return update.coverage == "gap" or any(
         a.reason in ("ambiguous", "capacity") for a in update.associations
     )
+
+
+async def recognize(
+    frame: ClearFrame,
+    owners: dict[IdentityKey, ClearObservation],
+    plane,
+    matcher,
+    faces,
+    check,
+):
+    # Run inside the supervised picture exchange. Never queue crops or use
+    # the Fluent recorder's current membership as authority for a Clear name.
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + FACE_BATCH_MS / 1000
+    for view in frame.views:
+        row = owners.get(view.key)
+        if not row or (view.key in faces and faces[view.key].result.final):
+            raise _Invalid("face_owner")
+        stamp, head = view.source, view.head
+        region, owner = plane.region(row.sighting.detection)
+        x, y, u, v = region
+        if (
+            view.key != (row.track_id, row.segment)
+            or row.sighting.detection.label != "person"
+            or stamp != row.sighting.source
+            or stamp != frame.scan.source
+            or stamp != frame.update.source
+            or stamp.stream != (plane.camera, "main")
+            or view.region != region
+            or (head.width, head.height, head.owner) != (u - x, v - y, owner)
+        ):
+            raise _Invalid("face_owner")
+        await check(stamp)
+        try:
+            data = await asyncio.wait_for(
+                matcher.match(plane.camera, (head,)),
+                deadline - loop.time(),
+            )
+            data.result.validate_for((head,))
+        except asyncio.TimeoutError:
+            raise _Invalid("face_timeout") from None
+        except RevisionConflict:
+            raise
+        except (OSError, ValueError, EOFError):
+            raise _Invalid("face_unavailable") from None
+        await check(stamp)
+        if loop.time() >= deadline:
+            raise _Invalid("face_timeout")
+        if faces and next(iter(faces.values())).revisions != data.revisions:
+            raise _Invalid("face_revision")
+        previous = faces.get(view.key)
+        reply = improved_reply(previous.result if previous else None, data.result)
+        if reply:
+            faces[view.key] = StagedFace(
+                row, reply, absolute_crop(region, reply), data.revisions
+            )
+
+
+def original_rows(cur, visit_id):
+    rows = cur.execute(
+        """SELECT m.id, m.track_id, m.state, o.id AS observation, o.kind, o.label,
+                  o.source, o.box, o.epoch, o.sequence, o.observed_at, o.animal_type,
+                  (o.timing->>'observed_ms')::bigint AS ms,
+                  o.spatial<>'[]' AS spatial, f.id AS decision,
+                  p.anchor_id AS anchor, p.points, p.mask_revision
+           FROM camera_current_members m JOIN camera_observations o ON o.member_id=m.id
+           LEFT JOIN camera_visit_faces f ON f.observation_id=o.id
+           LEFT JOIN camera_member_paths p ON p.member_id=m.id AND p.anchor_id=o.id
+           WHERE m.visit_id=%s AND o.kind IN ('object','gap') ORDER BY o.id LIMIT %s""",
+        (visit_id, MAX_OBSERVATIONS + 1),
+    ).fetchall()
+    if len(rows) > MAX_OBSERVATIONS:
+        raise _Invalid("capacity")
+    return rows
+
+
+def check_subjects(rows, original, skew, first, end_ms, extras=()):
+    """Require unique coverage. Never use the comparison to transfer an identity."""
+    times = [r.sighting.source.observed_ms for r in rows]
+    covered = {}
+
+    def require(member, at, label, box):
+        start = bisect_left(times, at - skew)
+        end = bisect_right(times, at + skew)
+        candidates = {
+            item.track_id
+            for item in rows[start:end]
+            if item.sighting.detection.label == label
+            and iou(box, item.sighting.detection.box) >= 0.35
+        }
+        if not candidates:
+            raise _Invalid("missing_subject")
+        if len(candidates) != 1:
+            raise _Invalid("conflict")
+        candidate = candidates.pop()
+        if covered.setdefault(member, candidate) != candidate:
+            raise _Invalid("conflict")
+
+    for row in original:
+        require(row["id"], row["ms"], row["label"], row["box"])
+    for extra in extras:
+        require(*extra)
+    if len(set(covered.values())) != len(covered):
+        raise _Invalid("conflict")
+    # An additional confirmed animal or other object is useful only if
+    # observed during this activity. Padding alone does not establish it.
+    within = {r.track_id for r, at in zip(rows, times) if first <= at < end_ms}
+    within.update(covered.values())
+    if any(r.track_id not in within for r in rows):
+        raise _Invalid("boundary")
+
+    return covered
 
 
 class _Interval(ClearTracks):
@@ -118,7 +230,6 @@ class _Interval(ClearTracks):
         self.rows: list[ClearObservation] = []
         self.matcher = matcher
         self.faces: dict[IdentityKey, StagedFace] = {}
-        self.revisions: Revisions | None = None
         self.wake = asyncio.Event()
         self.failure = None
         self.empty_at = None
@@ -150,7 +261,7 @@ class _Interval(ClearTracks):
                 return "writer"
         if self.matcher and (
             self.store.pilot is not self.matcher.pilot
-            or not _guarded(self.store, self._plane)
+            or not guarded_recognition(self.store, self._plane)
         ):
             return "writer"
         return super()._invalid()
@@ -160,7 +271,6 @@ class _Interval(ClearTracks):
             self.report = None
         self.rows.clear()
         self.faces.clear()
-        self.revisions = None
         self.members.clear()
         self.latest.clear()
         self.wake.set()
@@ -189,7 +299,7 @@ class _Interval(ClearTracks):
 
     def receive(self, frame: ClearFrame):
         update = frame.update
-        if _conflict(update):
+        if conflicted(update):
             raise _Invalid("conflict")
         matched = [
             a
@@ -218,58 +328,12 @@ class _Interval(ClearTracks):
             if association.identity_key:
                 owners[association.identity_key] = row
         if self.matcher and frame.views:
-            return self._recognize(frame, owners)
+            return recognize(
+                frame, owners, self._plane, self.matcher, self.faces, self._check_face
+            )
 
-    async def _recognize(
-        self, frame: ClearFrame, owners: dict[IdentityKey, ClearObservation]
-    ):
-        # Run inside the supervised picture exchange. Never queue crops or use
-        # the Fluent recorder's current membership as authority for a Clear name.
-        loop = asyncio.get_running_loop()
-        deadline = loop.time() + FACE_BATCH_MS / 1000
-        for view in frame.views:
-            row = owners.get(view.key)
-            if not row or not self._want_head(view.key, row.sighting):
-                raise _Invalid("face_owner")
-            stamp, head = view.source, view.head
-            region, owner = self._plane.region(row.sighting.detection)
-            x, y, u, v = region
-            if (
-                view.key != (row.track_id, row.segment)
-                or row.sighting.detection.label != "person"
-                or stamp != row.sighting.source
-                or stamp != frame.scan.source
-                or stamp != frame.update.source
-                or stamp.stream != (self._plane.camera, "main")
-                or view.region != region
-                or (head.width, head.height, head.owner) != (u - x, v - y, owner)
-            ):
-                raise _Invalid("face_owner")
-            self._current(stamp)
-            try:
-                data = await asyncio.wait_for(
-                    self.matcher.match(self._plane.camera, (head,)),
-                    deadline - loop.time(),
-                )
-                data.result.validate_for((head,))
-            except asyncio.TimeoutError:
-                raise _Invalid("face_timeout") from None
-            except RevisionConflict:
-                raise
-            except (OSError, ValueError, EOFError):
-                raise _Invalid("face_unavailable") from None
-            self._current(stamp)
-            if loop.time() >= deadline:
-                raise _Invalid("face_timeout")
-            if self.revisions and self.revisions != data.revisions:
-                raise _Invalid("face_revision")
-            self.revisions = data.revisions
-            previous = self.faces.get(view.key)
-            reply = improved_reply(previous.result if previous else None, data.result)
-            if reply:
-                self.faces[view.key] = StagedFace(
-                    row, reply, absolute_crop(region, reply), data.revisions
-                )
+    async def _check_face(self, stamp):
+        self._current(stamp)
 
     def _authority(self, cur, members, faces, *, lock=False):
         """Also usable while waiting for the last Fluent update or publication."""
@@ -339,20 +403,7 @@ class _Interval(ClearTracks):
         ).fetchone()
         if neighbor:
             raise _Invalid("neighbor")
-        rows = cur.execute(
-            """SELECT m.id, m.track_id, m.state, o.id AS observation, o.kind, o.label,
-                      o.source, o.box, o.epoch, o.sequence, o.observed_at, o.animal_type,
-                      (o.timing->>'observed_ms')::bigint AS ms,
-                      o.spatial<>'[]' AS spatial, f.id AS decision,
-                      p.anchor_id AS anchor, p.points, p.mask_revision
-               FROM camera_current_members m JOIN camera_observations o ON o.member_id=m.id
-               LEFT JOIN camera_visit_faces f ON f.observation_id=o.id
-               LEFT JOIN camera_member_paths p ON p.member_id=m.id AND p.anchor_id=o.id
-               WHERE m.visit_id=%s AND o.kind IN ('object','gap') ORDER BY o.id LIMIT %s""",
-            (self.visit_id, MAX_OBSERVATIONS + 1),
-        ).fetchall()
-        if len(rows) > MAX_OBSERVATIONS:
-            raise _Invalid("capacity")
+        rows = original_rows(cur, self.visit_id)
         original = []
         for row in rows:
             at = row["ms"]
@@ -373,28 +424,9 @@ class _Interval(ClearTracks):
     def _check_subjects(self, original):
         # Compare extent and class in the common view only as a veto. Never
         # attach a Fluent path, ID or face to a Clear track or vice versa.
-        times = [r.sighting.source.observed_ms for r in self.rows]
         first = self._trigger.observed_ms
-        covered = {}
         anchored = False
-
-        def require(member, at, label, box):
-            start = bisect_left(times, at - self._skew)
-            end = bisect_right(times, at + self._skew)
-            candidates = {
-                item.track_id
-                for item in self.rows[start:end]
-                if item.sighting.detection.label == label
-                and iou(box, item.sighting.detection.box) >= 0.35
-            }
-            if not candidates:
-                raise _Invalid("missing_subject")
-            if len(candidates) != 1:
-                raise _Invalid("conflict")
-            candidate = candidates.pop()
-            if covered.setdefault(member, candidate) != candidate:
-                raise _Invalid("conflict")
-
+        extras = []
         for row in original:
             at = row["ms"]
             if (
@@ -407,35 +439,25 @@ class _Interval(ClearTracks):
                 and row["sequence"] == self._trigger.sequence
                 and row["observed_at"] == self._trigger.observed_at
             )
-            require(row["id"], at, row["label"], row["box"])
         if (
             not anchored
-            or covered.keys() != self.members.keys()
+            or {row["id"] for row in original} != self.members.keys()
             or self.latest.keys() != set(self.members.values())
         ):
             raise _Invalid("missing_subject")
         for member, track_id in self.members.items():
             last = self.latest[track_id]
-            require(
-                member,
-                last.source.observed_ms,
-                last.detection.label,
-                last.detection.box,
+            extras.append(
+                (
+                    member,
+                    last.source.observed_ms,
+                    last.detection.label,
+                    last.detection.box,
+                )
             )
-        if len(set(covered.values())) != len(covered):
-            raise _Invalid("conflict")
-        # An additional confirmed animal or other object is useful only if
-        # observed during this activity. Padding alone does not establish it.
-        within = {
-            r.track_id
-            for r, at in zip(self.rows, times)
-            if first <= at < self._activity_end
-        }
-        within.update(covered.values())
-        if any(r.track_id not in within for r in self.rows):
-            raise _Invalid("boundary")
-
-        return covered
+        return check_subjects(
+            self.rows, original, self._skew, first, self._activity_end, extras
+        )
 
     def finish(self) -> StagedInterval:
         if (
@@ -513,7 +535,9 @@ class VisitReplay:
         store = recorder.store
         if not store.path_config or store.camera != plane.camera:
             raise ValueError("expected the writer's resolved camera and common view")
-        if type(recognize) is not bool or (recognize and not _guarded(store, plane)):
+        if type(recognize) is not bool or (
+            recognize and not guarded_recognition(store, plane)
+        ):
             raise ValueError("expected guarded recognition for the calibrated camera")
         self.recorder = recorder
         self.capture = capture
@@ -637,7 +661,7 @@ class VisitReplay:
             raise StaleFrame
         visit = self.recorder.visit_for(stamp)
         at, job = stamp.observed_ms, self._open
-        if _conflict(update) or (job and visit != job.visit_id):
+        if conflicted(update) or (job and visit != job.visit_id):
             self.interrupt("neighbor" if job and visit != job.visit_id else "conflict")
             return
         if update.coverage == "empty" and not update.tracks:
