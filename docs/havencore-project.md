@@ -114,10 +114,12 @@ face listener. The [0.35.15 worker](services/camera/verification.md#guarded-two-
 updated one generated visit and retained Fluent through Clear loss.
 Keep both passes history-only and off by default. [CAM-26a](services/camera/verification.md#two-pass-agent-reads)
 verified one visit through both agent APIs with generated inputs.
-The dashboard and phone should use the optional [report stage](api-reference.md#two-pass-visit-reports)
-and fetch fresh detail and path pages even after activity closes.
+The [CAM-26b dashboard](services/camera/verification.md#two-pass-dashboard)
+uses the optional [report stage](api-reference.md#two-pass-visit-reports)
+and fetches fresh detail and path pages even after activity closes.
+The [phone update](camera-integration.md#cam-26) remains in the existing
+partial [history row](../../havencore-companion-app/docs/mobile-coverage.md#cameras-and-people).
 Never transfer identity across members. The existing grants still apply.
-Both screen updates remain in [CAM-26](camera-integration.md#cam-26).
 There is no change to processing authority or the running service.
 If detection is slow on either pass, the [USB Coral](camera-integration.md#when-to-try-the-coral)
 is available for short bursts after motion. Sustained use is unverified.

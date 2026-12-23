@@ -37,6 +37,28 @@ export const peer = {
 };
 export function summary({observations, evidence, links, moves, ...item}) { return item; }
 
+// Fluent and Clear see a person at the same time. Their members, anchors
+// and points are independent. A second view shares the Clear track.
+export function reportAt(revision, report_stage, named = true) {
+	const clear = ['improved','mixed','complete'].includes(report_stage);
+	const closed = !['preliminary','improved'].includes(report_stage);
+	const person = { ...entry.observations[0], id:clear ? 'clear' : 'preview',
+		member_id:clear ? 'track' : 'fluent', face:clear && named ? entry.observations[0].face : null };
+	const observations = [person];
+	if (clear) observations.push({...other.observations[0], observed_at:at(2)}, entry.observations[3]);
+	if (report_stage === 'mixed') observations.push({...peer.observations[0], observed_at:at(90)});
+	const visit = {...entry, revision, report_stage, state:closed ? 'closed' : 'active',
+		end_reason:closed ? 'quiet' : null, labels:[...new Set(observations.map(o => o.label))].sort(),
+		last_at:at(report_stage === 'mixed' ? 90 : 7), observations, evidence:[], links:[], moves:[],
+		path_version:revision.toString(16).padStart(64,'0')};
+	const items = observations.filter(o => o.id !== 'later').map(o => ({
+		anchor_id:o.id, member_id:o.member_id, simplified:false,
+		points:[{ms:0,x:.2,y:.5,start:true},{ms:800,x:clear ? .8 : .1,y:.5,start:false}]
+	})).sort((a,b) => a.member_id.localeCompare(b.member_id));
+	return {visit, paths:{schema_version:1, visit_id:visit.visit_id, camera:visit.camera,
+		path_version:visit.path_version, items, next:null}};
+}
+
 // A recorder with authorized clips and a second, sensor-only encounter.
 export const recap = {
 	schema_version:1, camera:other.camera, since:at(-84000), until:at(2400),

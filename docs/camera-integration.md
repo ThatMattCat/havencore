@@ -68,11 +68,11 @@ and its calibration checks intact.
 | [CAM-23](#cam-23) · Fluent | All four offline steps complete. [Preview-only visits](services/camera/verification.md#fluent-visits) and [tracking check](services/camera/verification.md#fluent-tracking-check) passed. | Two generated passes on one connection. The return still had gaps between reliable matches. |
 | [CAM-24](#cam-24) · Buffered Clear | Fourteen offline checks complete. [Worker reuse](services/camera/verification.md#clear-worker-reuse) kept up on both codecs with and without searches. | Passed for one generated camera. Only the opt-in worker uses the tested reuse policy. |
 | [CAM-25](#cam-25) · One evolving report | All five offline steps complete. [One worker](services/camera/verification.md#guarded-two-pass-worker) updated the same history entry on both codecs. | Fluent survived Clear failure. Keep the pilot off. |
-| [CAM-26](#cam-26) · Clients and release | [Agent reads](services/camera/verification.md#two-pass-agent-reads) verified. Four steps remain. | Rehearse both clients, optional evidence and rollback for one camera. |
+| [CAM-26](#cam-26) · Clients and release | [Agent reads](services/camera/verification.md#two-pass-agent-reads) and [dashboard updates](services/camera/verification.md#two-pass-dashboard) verified in isolation. Three steps remain. | Update the phone, rehearse both clients, then check the CPU package and rollback. |
 | [CAM-15 to CAM-20](#from-rehearsal-to-daily-use) · Real service | Only limited trials and dashboard release completed | Approved comparison, calibration, one-camera history, selected options, stability and expansion. |
 
-**Estimate after CAM-26a.** One-camera CPU replay and agent reads
-passed on generated video. Allow **four further sessions** through
+**Estimate after CAM-26b.** One-camera CPU replay, agent reads and
+dashboard updates passed on generated inputs. Allow **three further sessions** through
 the isolated rehearsal. The initial estimate for all five CAM-26 steps
 was 4–8 hours. New models, hardware trials, approval
 waits and rollout are additional work.
@@ -354,10 +354,10 @@ No real gallery, subscribers, hardware or delivery.
    and existing path version. A closed visit can still improve. Replace
    observations and evidence together. Count each visit once. Clear
    results stay in history even in a later activity update.
-2. **26b — Dashboard.** Update the same visit in place. Distinguish
-   preliminary, finished and first-pass-only results. Preserve focus,
-   selection and playback position where valid. Test stale pages,
-   permission changes and no media. Keep administration separate.
+2. **26b — Dashboard.** [Generated visits](services/camera/verification.md#two-pass-dashboard)
+   verified all five stages in one expanded report. Preserve focus,
+   selection and playback position only while the measurements still
+   match. Check access and filters again. Keep administration separate.
 3. **26c — Phone.** Exercise the same transition under separate history,
    face and media grants, older clients and servers, offline refresh,
    large text and revocation. No kiosk visit access. Keep API and

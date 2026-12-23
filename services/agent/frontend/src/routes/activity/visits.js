@@ -28,6 +28,77 @@ export const span = ({started_at, last_at}) => {
 export const sounds = ['knock', 'bark', 'impact', 'alarm', 'horn', 'glass_break', 'loud_change'];
 export const title = row => row.labels.filter(value => value !== 'coverage').map(label).join(' · ');
 
+// Activity can end before the last interval is processed. An unfamiliar
+// stage says nothing about the observations, privileges or delivery.
+const stages = new Map([
+	['preliminary', {name:'Preliminary', text:'Only the first pass is available so far.'}],
+	['improved', {name:'Improved', text:'The second pass has updated part of this visit.'}],
+	['complete', {name:'Complete', text:'All current tracks have second-pass results.'}],
+	['mixed', {name:'Mixed', text:'Some tracks still use the first pass. Others have second-pass results.'}],
+	['first_pass_only', {name:'First pass only', text:'Activity ended with first-pass results. More detail may still arrive.'}]
+]);
+export const report = visit => stages.get(visit?.report_stage);
+export const trackCount = visit => new Set(visit.observations.filter(o => o.kind === 'object').map(o => o.member_id)).size;
+
+export function summary({observations, moves, evidence, links, path_version, ...row}) {
+	return row;
+}
+
+export async function readVisit(row, signal) {
+	const visit = await request('/' + row.visit_id + '?camera=' + encodeURIComponent(row.camera), signal);
+	if (visit.camera !== row.camera || visit.visit_id !== row.visit_id ||
+		!Number.isInteger(visit.revision) || visit.revision < row.revision) throw new Error();
+	// A reference must still belong to an observation in this report.
+	visit.evidence = visit.evidence.filter(item => visit.observations.some(o =>
+		o.kind === 'object' && o.member_id === item.member_id && (item.kind === 'clip'
+			? Date.parse(item.start_at) <= Date.parse(o.observed_at) && Date.parse(o.observed_at) < Date.parse(item.end_at)
+			: o.label === 'person' && o.face && o.id === item.observation_id)));
+	for (const item of visit.evidence) {
+		if (visit.state !== 'closed' || item.kind !== 'face') delete item.review;
+	}
+	return visit;
+}
+
+export async function readPage(query, after, signal) {
+	const params = new URLSearchParams(query);
+	if (after) params.set('after', after);
+	const page = await request('?' + params, signal);
+	if (page.items.some(row => row.camera !== params.get('camera')) || (after && page.next === after)) throw new Error();
+	return page;
+}
+
+// Rebuild the loaded window with fresh cursors. A new arrival can push
+// the selected visit onto one more page. Don't chase an unbounded history.
+async function readWindow(query, pages, selected, signal) {
+	const items = new Map();
+	let next = null;
+	let count = 0;
+	do {
+		const page = await readPage(query, next, signal);
+		for (const row of page.items) {
+			if (items.has(row.visit_id)) throw new Error();
+			items.set(row.visit_id, row);
+		}
+		next = page.next;
+		count++;
+	} while (next && (count < pages || (count === pages && selected && !items.has(selected))));
+	return {rows:[...items.values()], next, pages:count, selected:items.get(selected)};
+}
+
+// Membership in a filtered list is only established for that revision.
+// On a concurrent publication, restart once with fresh cursors.
+export async function refreshedHistory(query, pages, source, signal) {
+	for (let attempt = 0; attempt < 2; attempt++) {
+		const {rows, next, pages:count, selected} = await readWindow(query, pages, source?.visit_id, signal);
+		const visit = selected ? await readVisit(selected, signal) : null;
+		if (visit && visit.revision < source.revision) break;
+		if (visit && query.size > 2 && selected.revision !== visit.revision) continue;
+		if (visit) rows[rows.indexOf(selected)] = summary(visit);
+		return {rows, next, pages:count, visit};
+	}
+	throw Object.assign(new Error(), {status:409});
+}
+
 export function groupMembers(observations) {
 	const members = new Map();
 	const counts = {};

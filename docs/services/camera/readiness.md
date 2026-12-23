@@ -21,7 +21,10 @@ remain open.
 **CAM-26a update.** [Isolated agent reads](verification.md#two-pass-agent-reads)
 kept one report across replacement. The agent ignored replay for delivery
 and checked live identity rules separately with simulated recipients.
-Both screen updates and a connected rehearsal remain open.
+
+**CAM-26b update.** [Dashboard checks](verification.md#two-pass-dashboard)
+kept one visit through all five report stages with intercepted browser
+requests. The phone update and connected rehearsal remain open.
 
 The paired pilot and [panorama comparison](verification.md#supervised-decoder-crops)
 now share a selector that transfers masked head regions and gives each

@@ -5872,6 +5872,47 @@ selection and documentation links. The [Android contract](../../../../havencore-
 changed only in documentation. Keep the pilot off. Client refresh,
 the combined rehearsal and release checks remain in [CAM-26](../../camera-integration.md#cam-26).
 
+### Two-pass dashboard
+
+CAM-26b, 2026-12-23 UTC. Built the static [dashboard](../../../services/agent/frontend/README.md#build-and-check)
+and exercised [Camera visits](../../companion-pairing.md#visit-history-and-evidence-cam-08a)
+in Chromium with intercepted requests. The [generated reports](../../../services/agent/frontend/tests/visits.js)
+used the existing [agent contract](../../api-reference.md#two-pass-visit-reports).
+No running agent, household data, deployment, device or delivery was involved.
+
+- **One visit.** A simulated clock advanced the same expanded row from
+  preliminary through improved, a second improved revision, mixed and
+  complete. A separate closed first-pass report gained detail. One
+  person with two observations counted as one track. A later vehicle
+  had its own track. Names, crossings, route buttons and review offers
+  followed the current observations. Older and unfamiliar stages kept
+  the ordinary sequence. History alone required no image request.
+- **Refresh and playback.** The applied query starts on page one and
+  rebuilds the loaded pages. It can look one page farther for a displaced
+  selection. A missing row closes detail. Checked a changed identity
+  filter, unapplied edits, stale list and path cursors, a second path
+  page with a new cursor and removal of measurements at the same version.
+  Focus and the exact selected measurement survived a revision. A changed
+  sample reset the position. Late responses lost to a manual refresh,
+  another visit or a hidden page. Access loss cleared private history.
+- **Separate evidence fixtures.** The two-pass worker remains history-only.
+  A generated silent clip retained its paused position at 800 ms on the
+  same member. Withdrawal released the URL. Refresh made a failed clip
+  available for another explicit request. A new proof canceled a pending
+  dismissal. Removed editing access closed a split confirmation. No
+  automatic write or new grant. The first full run caught a duplicate
+  URL release and a test racing a page load. Bound release to cancellation
+  and waited for the older row before selecting it.
+
+All 74 [browser cases](../../../services/agent/frontend/tests/dashboard.test.js)
+passed with `npm run build` and `npm test`. Repeated the 11 two-pass cases
+with `CAMERA_RENDER_DIR` set to a temporary folder. Reviewed the preliminary
+and mixed reports at 320 and 1366 px with 100% and 200% text, reduced
+motion and keyboard navigation. No horizontal overflow. The [coverage
+inventory](../../../../havencore-companion-app/docs/mobile-coverage.md#cameras-and-people)
+still has 20 pages and 135 groups. Checked 186 route references. The
+phone UI, combined rehearsal and release checks remain in [CAM-26](../../camera-integration.md#cam-26).
+
 ## Release and recovery
 
 Use the [quick start](runbook.md) for dashboard access.

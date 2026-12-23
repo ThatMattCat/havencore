@@ -793,11 +793,23 @@ Use **Refresh** to check again. [Generated replay](../services/camera/README.md#
 and the [isolated pilot](../services/camera/README.md#single-camera-pilot)
 support recording. Shadow still saves no visit media.
 
-In the isolated [two-pass check](api-reference.md#two-pass-visit-reports),
-better views can replace objects and paths in the same visit, even after
-activity ends. Refresh to check the current result. This worker saves no
-media, offers no face review and sends no alerts. The agent supports
-report stages. Both screen updates are still planned.
+In the [isolated dashboard check](services/camera/verification.md#two-pass-dashboard),
+one visit can improve even after activity ends. An expanded two-pass
+report checks every ten seconds. **Refresh** checks now with the last
+applied filters. A visit can leave the results when a name changes.
+The phone update is still planned. The two-pass worker saves no media,
+offers no face review and sends no alerts.
+
+- **Preliminary** shows first-pass tracks. **Improved** means a second
+  pass has supplied more detail while the visit is open.
+- **Closed** means activity ended. **Complete** means every current track
+  has second-pass results. **Mixed** keeps some first-pass tracks.
+  **First pass only** keeps the initial results. More detail may arrive.
+  Check coverage gaps separately.
+- The [report stage](api-reference.md#two-pass-visit-reports) can be
+  absent on older services. Track counts and observation counts can
+  differ. A track can have several observations and one person can
+  appear on multiple tracks. A new track starts at its own first point.
 
 On either screen choose **Show object paths** when available. Select a
 subject and use **Play path**, the slider or **Text path timeline**.

@@ -5,7 +5,7 @@ import { fixtures } from './fixtures.js';
 import { simulation } from './setup.js';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { entry, other, peer, summary, recap } from './visits.js';
+import { entry, other, peer, summary, recap, reportAt } from './visits.js';
 
 let browser;
 before(async () => { browser = await chromium.launch(); });
@@ -757,9 +757,9 @@ test('visit targets use service IDs and removing history clears dependent select
 	assert.equal(await page.locator('#clip_read input:checked, #sound_read input:checked').count(), 0);
 });
 
-async function activity(t, width = 1366) {
+async function activity(t, width = 1366, report = null) {
 	const {page} = await dashboard(t, width);
-	const state = {queries:[], writes:[], requests:[], editable:true, status:200, errors:[]};
+	const state = {queries:[], writes:[], requests:[], editable:true, status:200, errors:[], report};
 	await page.addInitScript(() => {
 		window.released = [];
 		const revoke = URL.revokeObjectURL;
@@ -774,8 +774,9 @@ async function activity(t, width = 1366) {
 		if (path === '/access') return route.fulfill({json:{schema_version:1,visit_cameras:['demo_entry','drive'],edit_cameras:state.editable ? ['demo_entry'] : []}});
 		if (path === '') {
 			state.queries.push(Object.fromEntries(searchParams));
+			if (state.list) return route.fulfill(state.list(searchParams));
 			const more = searchParams.has('after');
-			const items = searchParams.get('camera') === 'drive' ? [peer] : more ? [other] : [entry];
+			const items = searchParams.get('camera') === 'drive' ? [peer] : more ? [other] : [state.report?.visit ?? entry];
 			return route.fulfill({json:{schema_version:1, items:items.map(summary), next:more ? null : 'cursor'}});
 		}
 		if (path === '/recap') {
@@ -791,7 +792,11 @@ async function activity(t, width = 1366) {
 				expires_at:state.expired ? '2000-01-01T00:00:00Z' : '2099-01-01T00:00:00Z',
 				png:readFileSync('tests/wildlife.png','base64')}});
 		}
-		if (path === '/entry') return route.fulfill({json:state.unlinked ? {...entry,links:[]} : entry});
+		if (path === '/entry/paths' && state.report) {
+			if (searchParams.get('version') !== state.report.visit.path_version) state.errors.push('stale path version');
+			return route.fulfill({json:state.report.paths});
+		}
+		if (path === '/entry') return route.fulfill({json:state.report?.visit ?? (state.unlinked ? {...entry,links:[]} : entry)});
 		if (path === '/peer') return route.fulfill({json:peer});
 		if (path === '/older') return route.fulfill({json:other});
 		if (path.startsWith('/entry/evidence/')) {
@@ -2203,4 +2208,349 @@ test('measured paths release a withdrawn recording even while paused', async t =
 	assert.equal(await page.locator('video').count(),0);
 	assert.equal(await page.evaluate(()=>window.released.length),1);
 	await page.getByText(/Crossing · gate/).waitFor();
+});
+
+test('two-pass report replaces Fluent in place and preserves only the same measured selection', async t => {
+	const {page, first, state} = await activity(t, 1366, reportAt(1,'preliminary'));
+	await page.clock.install();
+	const slider = page.getByRole('slider',{name:'Path position'});
+	const object = page.getByLabel('Tracked object');
+	const sequence = page.getByRole('region',{name:'Visit sequence'});
+	const name = sequence.getByRole('link',{name:'Robin'});
+	const row = await first.elementHandle();
+	assert.match(await first.innerText(), /Preliminary/);
+	await first.press('Enter');
+	await page.getByText('Preliminary report · 1 object track').waitFor();
+	await page.getByText(/No face decision/).waitFor();
+	assert.equal(await name.count(),0);
+	await page.getByText('Show object paths').press('Enter');
+	await slider.press('ArrowRight');
+	assert.match(await slider.getAttribute('aria-valuetext'),/left/);
+	await cameraRender(page, 'preliminary', first);
+	async function advance(revision, stage, label, named = true) {
+		state.report = reportAt(revision,stage,named);
+		await page.clock.fastForward(10100);
+		await page.getByText(new RegExp('^Revision ' + revision + ' ·')).waitFor();
+		await object.waitFor();
+		assert.equal(await row.evaluate(el => el.isConnected && el.ariaExpanded === 'true'),true);
+		assert.match(await row.innerText(),label);
+		await page.getByText('1 visit shown').waitFor();
+	}
+	await advance(2,'improved',/Improved/);
+	await page.getByText('Improved report · 2 object tracks').waitFor();
+	await sequence.getByText('3 observations').waitFor();
+	await name.waitFor();
+	assert.equal(await sequence.getByText('Person 1').count(),2);
+	assert.equal(await object.inputValue(),'dog');
+	assert.equal(await slider.inputValue(),'0');
+	assert.equal(await object.evaluate(el => el === document.activeElement),true);
+	await page.keyboard.press('ArrowDown');
+	assert.equal(await object.inputValue(),'track');
+	await slider.press('ArrowRight');
+	assert.match(await slider.getAttribute('aria-valuetext'),/right/);
+	await advance(3,'improved',/Improved/);
+	assert.equal(await slider.inputValue(),'1');
+	assert.equal(await slider.evaluate(el => el === document.activeElement),true);
+	await advance(4,'mixed',/Mixed/);
+	await page.getByText('Mixed report · 3 object tracks').waitFor();
+	await sequence.getByText('Vehicle 1').waitFor();
+	await cameraRender(page, 'mixed', page.getByText(/Mixed report/));
+	await advance(5,'complete',/Complete/,false);
+	await page.getByText('Complete report · 2 object tracks').waitFor();
+	assert.equal(await object.inputValue(),'track');
+	assert.equal(await sequence.getByRole('link').count(),0);
+	assert.equal(await sequence.getByText('Vehicle 1').count(),0);
+	assert.equal(await page.getByRole('button',{name:'Dismiss face'}).count(),0);
+	assert.ok(!state.requests.some(path => path.includes('evidence')));
+	assert.deepEqual(state.writes,[]);
+});
+
+test('two-pass closed reports improve after closure and recheck paths without a version change', async t => {
+	const {page, first, state} = await activity(t,320,reportAt(2,'first_pass_only'));
+	const refresh = page.getByRole('button',{name:'Refresh',exact:true});
+	await first.press('Enter');
+	await page.getByText(/First pass only report/).waitFor();
+	await page.getByText(/Closed · No further activity/).waitFor();
+	await page.getByText('Show object paths').press('Enter');
+	const paths = page.getByRole('region',{name:'Object paths'});
+	await paths.getByLabel('Tracked object').waitFor();
+	state.report = reportAt(3,'complete');
+	await refresh.press('Enter');
+	await page.getByRole('link',{name:'Robin'}).waitFor();
+	await paths.getByText(/Tracks changed/).waitFor();
+	assert.equal(await refresh.evaluate(el => el === document.activeElement),true);
+	await page.getByText(/No full crop available/).waitFor();
+	state.report.paths.items = [];
+	await refresh.press('Enter');
+	await paths.getByText(/No path available/).waitFor();
+	await page.getByText(/Crossing · gate/).waitFor();
+	assert.equal(await paths.locator('svg .marker').count(),0);
+	state.report = reportAt(4,'unknown_future_stage');
+	delete state.report.visit.path_version;
+	await refresh.press('Enter');
+	await page.getByText(/Revision 4 ·/).waitFor();
+	assert.equal(await page.getByText(/unknown_future_stage|report ·|Show object paths/).count(),0);
+});
+
+test('two-pass refresh rebuilds the filtered window and drops results revised during the read', async t => {
+	const {page, first, state} = await activity(t,1366,reportAt(3,'complete'));
+	const refresh = page.getByRole('button',{name:'Refresh',exact:true});
+	const pageOf = (items,next=null) => ({json:{schema_version:1,items:items.map(summary),next}});
+	await page.getByRole('button',{name:'Filters'}).click();
+	await page.getByRole('combobox',{name:'Person',exact:true}).selectOption('sample');
+	await page.getByLabel('Face outcome').selectOption('identified');
+	await page.getByRole('button',{name:'Apply'}).press('Enter');
+	await first.press('Enter');
+	await page.getByRole('link',{name:'Robin'}).waitFor();
+	await page.getByLabel('Activity type').selectOption('vehicle'); // unapplied draft
+	const another = {...state.report.visit,visit_id:'recent'};
+	state.list = params => params.has('after') ? pageOf([state.report.visit]) : pageOf([another],'fresh');
+	await refresh.press('Enter');
+	await page.getByText('2 visits shown').waitFor();
+	assert.equal(await first.getAttribute('aria-expanded'),'true');
+	const query = {camera:'demo_entry',limit:'25',person_id:'sample',outcome:'identified'};
+	assert.deepEqual(state.queries.slice(-2),[query,{...query,after:'fresh'}]);
+	assert.equal(await page.getByLabel('Activity type').inputValue(),'vehicle');
+	let reads = 0;
+	state.list = params => {
+		if (params.has('after')) return pageOf([state.report.visit]);
+		return ++reads === 1 ? pageOf([another],'new') : pageOf([another]);
+	};
+	await page.route(origin+'/api/camera-visits/entry?*',route => route.fulfill({json:reportAt(4,'complete',false).visit}));
+	await refresh.press('Enter');
+	await page.getByText(/Visit no longer in these results/).waitFor();
+	await page.getByText('1 visit shown').waitFor();
+	assert.equal(await first.count(),0);
+	assert.equal(await page.getByRole('region',{name:'Visit sequence'}).count(),0);
+	assert.equal(reads,2);
+});
+
+test('two-pass stale list cursor clears the selection and recovery starts on page one', async t => {
+	const {page, first, state} = await activity(t,1366,reportAt(1,'preliminary'));
+	await first.click();
+	await page.getByRole('button',{name:'Load older visits'}).click();
+	await page.getByText('2 visits shown').waitFor();
+	assert.equal(await first.getAttribute('aria-expanded'),'true');
+	state.list = params => params.has('after') ? {status:400} :
+		{json:{schema_version:1,items:[summary(state.report.visit)],next:'obsolete'}};
+	const refresh = page.getByRole('button',{name:'Refresh',exact:true});
+	await refresh.click();
+	await page.getByText(/History changed/).waitFor();
+	assert.equal(await page.locator('article').count(),0);
+	await refresh.click();
+	await first.waitFor();
+	assert.equal(state.queries.at(-1).after,undefined);
+	assert.equal(await first.getAttribute('aria-expanded'),'false');
+});
+
+test('two-pass refresh keeps only the current crop, confirmation and grouping rights', async t => {
+	const crop = {...entry.evidence[1],observation_id:'clear',review:{revision:1,proof:'a'.repeat(64)}};
+	const report = reportAt(5,'complete');
+	report.visit.evidence = [crop];
+	report.visit.links = entry.links;
+	const {page, first, state} = await activity(t,1366,report);
+	await page.clock.install();
+	await first.press('Enter');
+	const button = name => page.getByRole('button',{name,exact:true});
+	await button('Dismiss face').press('Enter');
+	await button('Confirm dismissal').waitFor();
+	await page.getByRole('button',{name:/Open drive/}).waitFor();
+	state.report = reportAt(6,'complete');
+	state.report.visit.evidence = [{...crop,review:{revision:2,proof:'b'.repeat(64)}}];
+	await page.clock.fastForward(10100);
+	await page.getByText(/Revision 6 ·/).waitFor();
+	assert.equal(await button('Confirm dismissal').count(),0);
+	assert.equal(await page.getByRole('button',{name:/Open drive/}).count(),0);
+	assert.equal(await page.locator('article img').count(),1);
+	await page.getByText('Split or merge').press('Enter');
+	await page.getByLabel('Move to a new visit').selectOption('track');
+	await button('Split visit').press('Enter');
+	await button('Confirm split').waitFor();
+	state.editable = false;
+	state.report = reportAt(7,'first_pass_only');
+	state.report.visit.evidence = [crop]; // orphaned owner, even with the old ID
+	await page.clock.fastForward(10100);
+	await page.getByText(/grouping is read-only/).waitFor();
+	assert.equal(await page.getByRole('dialog').count(),0);
+	assert.equal(await page.getByText('Split or merge').count(),0);
+	assert.equal(await page.locator('article img, article a').count(),0);
+	assert.equal(await button('Dismiss face').count(),0);
+	assert.equal(await page.evaluate(() => window.released.length),1);
+	assert.deepEqual(state.writes,[]);
+});
+
+test('two-pass clip stays paused on the same owner, camera withdrawal clears playback', async t => {
+	const report = reportAt(3,'improved');
+	report.visit.evidence = [entry.evidence[2]];
+	const {page, first, state} = await activity(t,1366,report);
+	await first.press('Enter');
+	await page.getByRole('button',{name:/Load silent clip/}).click();
+	await page.waitForFunction(() => document.querySelector('video')?.readyState >= 1);
+	await page.getByText('Show object paths').press('Enter');
+	const slider = page.getByLabel('Path position');
+	await slider.press('ArrowRight');
+	await page.waitForFunction(() => Math.abs(document.querySelector('video').currentTime - .8) < .01);
+	state.report = reportAt(4,'complete');
+	state.report.visit.evidence = [entry.evidence[2]];
+	const refresh = page.getByRole('button',{name:'Refresh',exact:true});
+	await refresh.press('Enter');
+	await page.getByText(/Revision 4 ·/).waitFor();
+	await slider.waitFor();
+	assert.deepEqual(await page.locator('video').evaluate(v => [v.paused,v.currentTime]),[true,.8]);
+	assert.equal(await slider.inputValue(),'1');
+	assert.equal(await page.evaluate(() => window.released.length),0);
+	await page.route(origin+'/api/camera-visits/access',route => route.fulfill({json:{schema_version:1,visit_cameras:['drive']}}));
+	await refresh.press('Enter');
+	await page.getByText(/Visit access denied/).waitFor();
+	assert.equal(await page.locator('article, video, .marker').count(),0);
+	assert.equal(await page.evaluate(() => window.released.length),1);
+	assert.equal(await page.getByRole('heading',{name:'Camera visits'}).evaluate(el => el === document.activeElement),true);
+});
+
+test('two-pass refresh can recover a missing clip without retrying the transfer automatically', async t => {
+	const report = reportAt(3,'complete');
+	report.visit.evidence = [entry.evidence[2]];
+	const {page, first, state} = await activity(t,1366,report);
+	const load = page.getByRole('button',{name:/Load silent clip/});
+	state.expired = true;
+	await first.press('Enter');
+	await load.click();
+	await page.getByText(/Evidence unavailable/).waitFor();
+	assert.equal(await load.count(),0);
+	state.expired = false;
+	await page.getByRole('button',{name:'Refresh',exact:true}).press('Enter');
+	await load.waitFor();
+	assert.equal(state.requests.filter(path => path.includes('/evidence/')).length,1);
+	await load.press('Enter');
+	await page.locator('video').waitFor();
+	state.report.visit.evidence = [];
+	await page.getByRole('button',{name:'Refresh',exact:true}).press('Enter');
+	await page.getByText(/No saved clip/).waitFor();
+	assert.equal(await page.locator('video').count(),0);
+	assert.equal(await page.evaluate(() => window.released.length),1);
+});
+
+test('two-pass slow detail and path replies cannot replace a new selection or resurrect hidden data', {timeout:20000}, async t => {
+	const {page, first, state} = await activity(t,1366,reportAt(1,'preliminary'));
+	await page.getByRole('button',{name:'Load older visits'}).click();
+	await page.locator('#visit-older').waitFor();
+	await first.press('Enter');
+	const refresh = page.getByRole('button',{name:'Refresh',exact:true});
+	const old = state.report;
+	const slow = pattern => new Promise(resolve => page.route(origin+pattern,route => resolve(route),{times:1}));
+	const waiting = slow('/api/camera-visits/entry/paths?*');
+	await page.getByText('Show object paths').press('Enter');
+	const paths = await waiting;
+	state.report = reportAt(3,'complete');
+	await refresh.press('Enter');
+	await page.getByLabel('Tracked object').waitFor();
+	await paths.fulfill({json:old.paths});
+	const slider = page.getByLabel('Path position');
+	await slider.press('ArrowRight');
+	assert.match(await slider.getAttribute('aria-valuetext'),/right/);
+	const pending = slow('/api/camera-visits/entry?*');
+	await refresh.press('Enter');
+	const detail = await pending;
+	await page.locator('#visit-older').press('Enter');
+	await page.getByText(/Revision 6 ·/).waitFor();
+	await detail.fulfill({json:old.visit});
+	assert.equal(await first.getAttribute('aria-expanded'),'false');
+	assert.equal(await page.locator('article a').count(),0);
+	await first.press('Enter');
+	await page.getByRole('link',{name:'Robin'}).waitFor();
+	const hiding = slow('/api/camera-visits/entry?*');
+	await refresh.press('Enter');
+	const hidden = await hiding;
+	await page.evaluate(() => window.dispatchEvent(new Event('pagehide')));
+	await hidden.fulfill({json:state.report.visit});
+	await page.getByText(/History cleared/).waitFor();
+	assert.equal(await page.locator('article').count(),0);
+});
+
+test('two-pass path paging starts over after a concurrent publication and denial clears the report', async t => {
+	const report = reportAt(3,'improved');
+	const {page, first, state} = await activity(t,1366,report);
+	const page1 = Array.from({length:16},(_,i) => {
+		const id = 'a' + String(i).padStart(2,'0');
+		report.visit.observations.push({...other.observations[0],id,member_id:id});
+		return {...report.paths.items[0],member_id:id,anchor_id:id};
+	});
+	report.paths.items = page1;
+	report.paths.next = 'a15';
+	await first.press('Enter');
+	await page.getByText('Show object paths').press('Enter');
+	await page.route(origin+'/api/camera-visits/entry/paths?*',route => {
+		const params = new URL(route.request().url()).searchParams;
+		assert.equal(params.get('after'),'a15');
+		assert.equal(params.get('version'),report.visit.path_version);
+		state.report = reportAt(4,'complete');
+		return route.fulfill({status:409});
+	},{times:1});
+	await page.getByText('More paths').press('Enter');
+	await page.getByText(/Revision 4 ·/).waitFor();
+	assert.equal(await page.locator('.marker').count(),0);
+	await page.getByText('Show object paths').press('Enter');
+	await page.getByLabel('Tracked object').waitFor();
+	await page.route(origin+'/api/camera-visits/entry/paths?*',route => route.fulfill({status:403}));
+	await page.getByText('Play path').press('Enter');
+	await page.getByText(/Visit access denied/).waitFor();
+	assert.equal(await page.locator('article').count(),0);
+	assert.deepEqual(state.writes,[]);
+});
+
+test('two-pass refresh follows only new path cursors and resets a replaced measurement', async t => {
+	const {page, first, state} = await activity(t,1366,reportAt(2,'improved'));
+	await first.press('Enter');
+	await page.getByText('Show object paths').press('Enter');
+	const object = page.getByLabel('Tracked object');
+	await object.selectOption('track');
+	const slider = page.getByLabel('Path position');
+	await slider.press('ArrowRight');
+	const cursors = [];
+	await page.route(origin+'/api/camera-visits/entry/paths?*',route => {
+		const {visit,paths} = state.report;
+		const params = new URL(route.request().url()).searchParams;
+		assert.equal(params.get('version'),visit.path_version);
+		cursors.push(params.get('after'));
+		if (!params.has('after')) return route.fulfill({json:{...paths,items:paths.items.slice(0,16),next:paths.items[15].member_id}});
+		return route.fulfill({json:{...paths,items:paths.items.slice(16)}});
+	});
+	for (const revision of [3,4]) {
+		state.report = reportAt(revision,'complete');
+		const {visit,paths} = state.report;
+		for (let n = 15; n >= 0; n--) {
+			const id = 'a' + revision + String(n).padStart(2,'0');
+			visit.observations.unshift({...other.observations[0],id,member_id:id});
+			paths.items.unshift({...paths.items[0],member_id:id,anchor_id:id});
+		}
+		if (revision === 4) paths.items.at(-1).points[1].x = .6;
+		await page.getByRole('button',{name:'Refresh',exact:true}).press('Enter');
+		await page.getByText(new RegExp('Revision ' + revision + ' ·')).waitFor();
+		await page.getByText('First paths').waitFor();
+		assert.equal(await object.inputValue(),'track');
+		assert.equal(await slider.inputValue(),revision === 3 ? '1' : '0');
+	}
+	await page.getByText(/Measurements changed/).waitFor();
+	assert.deepEqual(cursors,[null,'a315',null,'a415']);
+});
+
+test('two-pass explicit refresh wins a delayed poll and failed access clears an idle report', {timeout:20000}, async t => {
+	const {page, first, state} = await activity(t,1366,reportAt(1,'preliminary'));
+	await page.clock.install();
+	await first.press('Enter');
+	await page.getByText(/Preliminary report/).waitFor();
+	const pending = new Promise(resolve => page.route(origin+'/api/camera-visits/entry?*',route => resolve(route),{times:1}));
+	await page.clock.fastForward(10100);
+	const obsolete = await pending;
+	state.report = reportAt(3,'complete');
+	await page.getByRole('button',{name:'Refresh',exact:true}).press('Enter');
+	await page.getByRole('link',{name:'Robin'}).waitFor();
+	await obsolete.fulfill({json:reportAt(2,'improved',false).visit});
+	assert.match(await first.innerText(),/Complete/);
+	await page.route(origin+'/api/camera-visits/entry?*',route => route.fulfill({status:401}));
+	await page.clock.fastForward(10100);
+	await page.getByText(/Visit access denied/).waitFor();
+	assert.equal(await page.locator('article').count(),0);
+	assert.equal(await page.getByRole('link',{name:'Robin'}).count(),0);
+	assert.deepEqual(state.writes,[]);
 });

@@ -3,7 +3,7 @@
 	import { AudioLines, Cctv, ChevronDown, CircleAlert, PawPrint, RefreshCw, Settings2, UserRound } from '$lib/icons';
 	import { reviewCommand, verifiedReceipt } from '$lib/faceReview';
 	import { listPeople } from '$lib/api';
-	import { day, time, span, sounds, title, label, request } from './visits';
+	import { day, time, span, sounds, title, label, report, request, readPage, refreshedHistory, readVisit, summary } from './visits';
 	import Visit from './Visit.svelte';
 	import Recap from './Recap.svelte';
 
@@ -26,17 +26,22 @@
 	let active;
 	let directory;
 	let query;
+	let pages = 1;
+	let updating = $state(false);
 	let paused = $state(false);
 	let invalidRange = $derived(filters.since && filters.until && filters.since >= filters.until);
 	let invalidZone = $derived(filters.zone && !/^[a-z][a-z0-9_]{0,47}$/.test(filters.zone));
 
-	function begin(action) {
+	function begin(action, keep = false) {
 		active?.abort();
 		active = new AbortController();
 		busy = action;
+		updating = false;
 		error = note = '';
-		detail = null;
-		selected = '';
+		if (!keep) {
+			detail = null;
+			selected = '';
+		}
 		return active.signal;
 	}
 
@@ -46,6 +51,8 @@
 		directory?.abort();
 		rows = people = [];
 		next = detail = access = query = null;
+		updating = false;
+		pages = 1;
 		selected = camera = busy = error = note = '';
 		filters = {...defaults};
 	}
@@ -62,6 +69,13 @@
 		focusHeading();
 	}
 
+	function stalePlayback() {
+		if (!report(detail)) return stale();
+		// Playback has already discarded the invalid page or recording.
+		// Reconcile the visit once, without replaying a request or edit.
+		if (!updating) refresh('Playback changed. Check the current visit.');
+	}
+
 	function pause() {
 		paused = true;
 		clear();
@@ -71,6 +85,14 @@
 		if (document.hidden) pause();
 		else refresh();
 		return clear;
+	});
+
+	// Only watch an open two-pass report, including a closed one. A new
+	// navigation, filter, write or explicit refresh supersedes the read.
+	$effect(() => {
+		if (!report(detail) || busy || updating) return;
+		const timer = setTimeout(() => refresh('', detail, true), 10000);
+		return () => clearTimeout(timer);
 	});
 
 	async function focusHeading() {
@@ -89,65 +111,115 @@
 	}
 
 	function toggleRecap() {
+		query = null;
+		pages = 1;
+		begin('');
+		rows = [];
+		next = null;
 		if (gallery) {
 			gallery = false;
 			refresh();
 		} else {
-			begin('');
-			rows = [];
-			next = null;
 			gallery = true;
 		}
 		focusHeading();
 	}
 
-	async function refresh(message = '') {
-		paused = false;
-		const signal = begin('refresh');
-		rows = [];
-		next = null;
-		try {
-			const catalog = await request('/access', signal);
-			if (signal.aborted) return;
-			access = catalog;
-			if (!catalog.visit_cameras.includes(camera)) camera = catalog.visit_cameras[0] || '';
+	function submitted() {
+		const params = new URLSearchParams({camera, limit: '25'});
+		for (const [key, value] of Object.entries(filters)) {
+			if (value) params.set(key, ['since','until'].includes(key) ? new Date(value).toISOString() : value);
+		}
+		return params;
+	}
+
+	function showNames(visit) {
+		if (more || visit?.observations.some(row => row.face?.person_id) || visit?.evidence.some(e => e.review)) names();
+		else {
+			directory?.abort();
 			people = [];
-			if (camera) {
-				if (more) names();
-				await load(false, signal);
+		}
+	}
+
+	async function refresh(message = '', source = detail, automatic = false) {
+		paused = false;
+		const signal = begin(source ? '' : 'refresh', !!source);
+		updating = !!source;
+		if (updating && !automatic) note = 'Refreshing visit…';
+		const timeout = AbortSignal.any([signal, AbortSignal.timeout(12000)]);
+		try {
+			const catalog = await request('/access', timeout);
+			if (signal.aborted) return;
+			if (!catalog.visit_cameras.length) {
+				clear();
+				access = catalog;
+				if (source) focusHeading();
+				return;
 			}
-			if (!signal.aborted) note = message;
+			const current = source?.camera || query?.get('camera');
+			if (current && !catalog.visit_cameras.includes(current)) return accessDenied();
+			access = catalog;
+			if (!catalog.visit_cameras.includes(camera)) camera = current || catalog.visit_cameras[0];
+			if (!gallery && !query) query = submitted();
+
+			const history = gallery ? null : await refreshedHistory(query, pages, source, timeout);
+			const visit = gallery ? await readVisit(source, timeout) : history.visit;
+			if (signal.aborted) return;
+			const focused = document.activeElement;
+			const inside = focused?.closest('article.expanded');
+			const changed = visit && visit.revision !== source.revision;
+			rows = gallery ? [summary(visit)] : history.rows;
+			next = history?.next ?? null;
+			pages = history?.pages ?? 1;
+			detail = visit;
+			selected = visit?.visit_id ?? '';
+			if (!automatic || changed || !visit) showNames(visit);
+			if (source && !visit) note = 'Visit no longer in these results.';
+			else if (changed) note = 'Visit updated. ' + (report(visit)?.name || 'Report') + ' · Revision ' + visit.revision + '.';
+			else if (!automatic) note = message || (visit ? 'Visit refreshed.' : '');
+			await tick();
+			if (!signal.aborted && inside && !focused.isConnected && document.activeElement === document.body) {
+				if (visit) document.getElementById('visit-' + selected)?.focus();
+				else focusHeading();
+			}
 		} catch (e) {
 			if (signal.aborted) return;
 			if ([401,403].includes(e.status)) return accessDenied();
+			if ([404,409].includes(e.status)) return stale();
 			clear();
-			error = 'Visit history is unavailable. Check the camera service and dashboard connection.';
+			error = e.status === 400 ? 'History changed. Refresh to start again.'
+				: 'Visit history is unavailable. Check the camera service and dashboard connection.';
+			focusHeading();
+		} finally {
+			if (!signal.aborted) {
+				busy = '';
+				updating = false;
+			}
 		}
-		if (!signal.aborted) busy = '';
 	}
 
 	// Keep the submitted query and opaque cursor together across page boundaries.
-	async function load(append, signal = begin(append ? 'more' : 'list')) {
+	async function load(append) {
+		const signal = begin(append ? 'more' : 'list', append);
 		if (!append) {
-			query = new URLSearchParams({camera, limit: '25'});
-			for (const [key, value] of Object.entries(filters)) {
-				if (value) query.set(key, ['since','until'].includes(key) ? new Date(value).toISOString() : value);
-			}
+			query = submitted();
+			pages = 0;
 			rows = [];
 			next = null;
 		}
-		const params = new URLSearchParams(query);
-		if (append) params.set('after', next);
 		try {
-			const page = await request('?' + params, signal);
+			const page = await readPage(query, append ? next : null, signal);
 			if (signal.aborted) return;
 			const index = rows.length;
-			rows = [...rows, ...page.items];
+			const combined = [...rows, ...page.items];
+			if (new Set(combined.map(row => row.visit_id)).size !== combined.length) return stale();
+			rows = combined;
+			pages++;
 			next = page.next;
 			busy = '';
 			if (append && page.items.length) {
 				await tick();
-				document.getElementById('visit-' + rows[index]?.visit_id)?.focus();
+				if (!signal.aborted) document.getElementById('visit-' + rows[index]?.visit_id)?.focus();
 			}
 		} catch (e) {
 			if (signal.aborted) return;
@@ -166,11 +238,8 @@
 		}
 		selected = row.visit_id;
 		try {
-			const path = '/' + row.visit_id + '?camera=' + encodeURIComponent(row.camera);
-			const visit = await request(path, signal);
+			const visit = await readVisit(row, signal);
 			if (signal.aborted) return;
-			if (visit.visit_id !== row.visit_id || visit.camera !== row.camera) throw new Error();
-			const {observations, moves, evidence, links, path_version, ...summary} = visit;
 			if (link) {
 				// Recheck the original route, even if the local revision hasn't changed.
 				const fresh = await request(link.from, signal);
@@ -182,16 +251,20 @@
 				gallery = false;
 				camera = row.camera;
 				filters = {...defaults};
-				rows = [summary];
+				query = submitted();
+				pages = 1;
+				rows = [summary(visit)];
 				next = null;
+			} else if (!gallery && query.size > 2 && row.revision !== visit.revision) {
+				return refresh('', visit);
 			} else {
-				rows = gallery ? [summary] : rows.map(item => item.visit_id === selected ? summary : item);
+				rows = gallery ? [summary(visit)] : rows.map(item => item.visit_id === selected ? summary(visit) : item);
 			}
-			if (!people.length && (observations.some(row => row.face?.person_id) || evidence.some(e => e.review))) names();
+			showNames(visit);
 			detail = visit;
 			busy = '';
 			await tick();
-			document.getElementById('visit-' + selected)?.focus();
+			if (!signal.aborted) document.getElementById('visit-' + selected)?.focus();
 		} catch (e) {
 			if (signal.aborted) return;
 			if ([401,403].includes(e.status)) return accessDenied();
@@ -204,7 +277,7 @@
 	async function reviewFace(item, person) {
 		const source = detail;
 		const face = source.observations.find(o => o.id === item.observation_id)?.face;
-		if (!face || !item.review || !source.evidence.includes(item) || !(Date.parse(item.expires_at) > Date.now())) return;
+		if (source.state !== 'closed' || !face || !item.review || !source.evidence.includes(item) || !(Date.parse(item.expires_at) > Date.now())) return;
 		const action = person ? (face.person_id ? 'correct' : 'label') : 'dismiss';
 		const before = {id:item.evidence_id, revision:item.review.revision, evidence_id:item.review.proof,
 			person_id:face.person_id ?? null, actions:[action], embedding_contributed:false};
@@ -218,15 +291,15 @@
 			const receipt = await request(path, signal, command);
 			if (signal.aborted) return;
 			if (!verifiedReceipt(before, command, person?.name ?? null, receipt)) throw new Error();
-			const fresh = await request('/' + source.visit_id + '?camera=' + source.camera, signal);
+			const fresh = await readVisit(source, signal);
 			if (signal.aborted) return;
 			const saved = fresh.observations.find(o => o.id === item.observation_id)?.face;
-			if (fresh.visit_id !== source.visit_id || fresh.camera !== source.camera ||
-				saved?.reason !== (person ? 'owner_label' : 'dismissed') || saved.person_id !== person?.id) throw new Error();
+			if (saved?.reason !== (person ? 'owner_label' : 'dismissed') || saved.person_id !== person?.id) throw new Error();
 			camera = source.camera;
 			filters = {...defaults};
-			const {observations, moves, evidence, links, ...summary} = fresh;
-			rows = [summary];
+			query = submitted();
+			pages = 1;
+			rows = [summary(fresh)];
 			detail = fresh;
 			selected = fresh.visit_id;
 			busy = '';
@@ -254,6 +327,8 @@
 			if (signal.aborted) return;
 			camera = source.camera;
 			filters = {...defaults};
+			query = null;
+			pages = 1;
 			await refresh(change.action === 'split' ? 'Visit split. History refreshed.' : 'Visits merged. History refreshed.');
 		} catch (e) {
 			if (signal.aborted) return;
@@ -282,8 +357,8 @@
 					<PawPrint size={17}/> {gallery ? 'Visit timeline' : 'Wildlife and activity recap'}
 				</button>
 			{/if}
-			{#if !gallery}
-				<button class="control" disabled={!!busy || invalidRange || invalidZone} onclick={() => refresh()}>
+			{#if !gallery || detail}
+				<button class="control" disabled={!!busy} onclick={() => refresh()}>
 					<RefreshCw size={16}/> {paused ? 'Resume history' : 'Refresh'}
 				</button>
 			{/if}
@@ -378,13 +453,14 @@
 					<span class="icon"><Icon size={20}/></span>
 					<span class="when"><time datetime={row.started_at}>{time(row.started_at)}</time> <small>{span(row)}</small></span>
 					<span class="subject">{title(row)}
+						{#if report(row)}<small class="stage">{report(row).name}</small>{/if}
 						{#if row.labels.includes('coverage')}<small class="gap"><CircleAlert size={14}/> Coverage gap</small>{/if}
 					</span>
 					<span class="state" class:live={row.state !== 'closed'}>{label(row.state)}</span>
 					<ChevronDown size={18}/>
 				</button>
 				{#if expanded && detail}
-					<Visit visit={detail} {accessDenied} {stale} {rows} {people} {reviewFace} canEdit={access.edit_cameras?.includes(detail.camera)} {save}
+					<Visit visit={detail} {accessDenied} stale={stalePlayback} {rows} {people} {reviewFace} canEdit={access.edit_cameras?.includes(detail.camera)} {save}
 						follow={(peer, link) => open(peer, {...link, from:'/' + detail.visit_id + '?camera=' + detail.camera})}/>
 				{/if}
 			</article>
@@ -429,6 +505,7 @@
 	.when { font-variant-numeric:tabular-nums; flex-basis:8rem; }
 	time { white-space:nowrap; }
 	.subject { flex:1; }
+	.stage { color:var(--accent); margin-top:.25rem; font-weight:620; }
 	small { display:block; font-size:.83rem; font-weight:480; }
 	.gap { color:var(--amber); gap:.3rem; margin-top:.2rem; }
 	.state { color:var(--secondary); font-size:.82rem; font-weight:540; }

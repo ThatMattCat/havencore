@@ -496,6 +496,16 @@ revision counter private to dashboard edits. The phone uses the existing
 opaque path version. [Generated snapshots](verification.md#two-pass-agent-reads)
 exercise both readers across replacement.
 
+**Dashboard refresh.** [Camera visits](../../../services/agent/frontend/src/routes/activity)
+rechecks access and the applied history query from the first page.
+It keeps the expanded camera and visit ID, replacing the summary and
+detail together. If detail overtakes a filtered row, retry the read once
+to verify membership. Each new path version starts with a fresh page.
+Keep the selected point only on the same member and anchor, with the
+same anchor time, offset, coordinates and stroke boundary. A withdrawn
+recording releases its local URL. [Browser checks](verification.md#two-pass-dashboard)
+cover interrupted reads, filter changes, corrections and access loss.
+
 **Review and deletion during replay.** The [guarded writer](../../../services/camera/README.md#review-and-deletion-during-replay)
 checks the active inventory and settings, member paths and mask
 revision, moves and erasure ledger under the publication locks.

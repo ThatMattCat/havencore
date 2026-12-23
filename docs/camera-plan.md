@@ -16,8 +16,9 @@ covered corrections and erasure through replay and restore.
 [One guarded worker](services/camera/verification.md#guarded-two-pass-worker)
 updated the same visit on both codecs and kept Fluent during Clear
 loss. [Agent reads](services/camera/verification.md#two-pass-agent-reads)
-preserved one visit across replacement. Next, update the
-[dashboard and phone](camera-integration.md#cam-26).
+preserved one visit across replacement. The [dashboard](services/camera/verification.md#two-pass-dashboard)
+updated that report in place with generated visits. The
+[phone update](camera-integration.md#cam-26) is next.
 The running service is unchanged.
 The goal remains one visit with updates as better evidence arrives,
 including faces for people and supported details for other objects.

@@ -82,6 +82,12 @@ It says nothing about quiet hours. The dashboard has grouping history and
 optional split/merge. Rule filtering and the full correction history remain
 goals.
 
+**CAM-26b follow-up.** The [dashboard check](verification.md#two-pass-dashboard)
+uses **Camera visits**. Look for the report stage below the activity
+type. A closed visit can still improve. Compare the number of tracks
+with the observations in **Sequence**. When the selected path changes,
+check the subject and the new start before continuing playback.
+
 ### Decide whether to review
 
 **People → Activity** on the dashboard (`detections`) and **Camera activity**

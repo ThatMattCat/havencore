@@ -450,11 +450,20 @@ Isolated tests only. Keep existing grants and the worker history-only.
   plan, milestones and board. No UI changes, live inputs, deployment,
   installation or real sends. Both passes stay history-only.
 
-- [ ] CAM-26b · Update the dashboard visit in place
+- [x] CAM-26b · Update the dashboard visit in place
   Show preliminary, improved and final results in the same report.
   Test paths, counts, identity visibility, filters, privacy, review,
   refresh races, access loss and keyboard use with generated visits.
   Check mobile coverage. No new administration rights.
+
+  [Dashboard checks](services/camera/verification.md#two-pass-dashboard)
+  passed the production build, all 74 browser tests and the 11 two-pass
+  cases with renders at 320 and 1366 px, normal and doubled text.
+  [Mobile coverage](../../havencore-companion-app/docs/mobile-coverage.md#cameras-and-people)
+  passed for 20 pages and 186 route references. Updated the dashboard
+  README, [owner guide](companion-pairing.md#visit-history-and-evidence-cam-08a),
+  design, review, readiness, plan, milestones and board. Synthetic only.
+  No API, grant, Android code, hardware, deployment or delivery changes.
 
 - [ ] CAM-26c · Update the granted phone visit in place
   Follow companion guidance. Handle the same revisions, older

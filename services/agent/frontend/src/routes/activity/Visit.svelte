@@ -1,10 +1,11 @@
 <script>
 	import { AudioLines, CircleAlert, MapPin } from '$lib/icons';
-	import { day, time, groupMembers, label, title, words, reviewLabels, explainFace } from './visits';
+	import { day, time, groupMembers, label, title, words, reviewLabels, explainFace, report, trackCount } from './visits';
 	import Evidence from './Evidence.svelte';
 
 	let {visit, people, accessDenied, stale, reviewFace, rows, canEdit, save, follow} = $props();
 	let members = $derived(groupMembers(visit.observations));
+	let tracks = $derived(trackCount(visit));
 	let targets = $derived(rows.filter(r => r.visit_id !== visit.visit_id && r.state === 'closed' && r.camera === visit.camera));
 	let memberId = $state('');
 	let targetId = $state('');
@@ -17,6 +18,14 @@
 	let lastGap = $derived(visit.observations.findLast(o => o.kind === 'gap'));
 	let lastObservation = $derived(visit.observations.findLast(o => o.kind !== 'gap'));
 
+	// A failed transfer excludes that offer until the next fresh detail.
+	$effect.pre(() => {
+		if (visit.evidence.length) {
+			unavailable = [];
+			now = Date.now();
+		}
+	});
+
 	// Remove even unselected offers as their media expires.
 	$effect(() => {
 		if (!available.length) return;
@@ -28,8 +37,19 @@
 	let dialog;
 	let change = $state(null);
 
+	// A confirmation binds both revisions. Keep only valid selections.
+	$effect.pre(() => {
+		if (change && (!canEdit || change.expected !== visit.revision ||
+			(change.action === 'merge' && change.target_revision !== target?.revision))) {
+			dialog.close();
+			change = null;
+		}
+		if (memberId && (!canEdit || !members.has(memberId))) memberId = '';
+		if (targetId && (!canEdit || !target)) targetId = '';
+	});
+
 	function review(value) {
-		change = value;
+		change = {...value, expected:visit.revision};
 		dialog.showModal();
 	}
 
@@ -44,6 +64,12 @@
 </script>
 
 <div class="overview">
+	{#if report(visit)}
+		<div class="report">
+			<strong>{report(visit).name} report · {tracks} {tracks === 1 ? 'object track' : 'object tracks'}</strong>
+			<p>{report(visit).text} This report refreshes every 10 seconds while open.</p>
+		</div>
+	{/if}
 	{#if lastGap}
 		<strong class="warning"><CircleAlert size={16}/> Coverage interrupted · {day(lastGap.observed_at)} · {time(lastGap.observed_at)} · Duration unknown</strong>
 		{#if lastObservation}<p>Last observation · {label(lastObservation.label)} · {day(lastObservation.observed_at)} · {time(lastObservation.observed_at)}</p>{/if}
@@ -108,7 +134,7 @@
 		{/if}
 	</aside>
 	<section aria-label="Visit sequence">
-		<h3>Sequence <span>{visit.observations.length}</span></h3>
+		<h3>Sequence <span>{visit.observations.length} {visit.observations.length === 1 ? 'observation' : 'observations'}</span></h3>
 		<ol>
 			{#each visit.observations as item (item.id)}
 				<li class:gap={item.kind === 'gap'}>
@@ -145,7 +171,7 @@
 	</section>
 </div>
 
-<dialog bind:this={dialog} aria-labelledby="edit-title">
+<dialog bind:this={dialog} aria-labelledby="edit-title" onclose={() => change = null}>
 	{#if change}
 		<h3 id="edit-title">{change.action === 'split' ? 'Split this visit?' : 'Merge both visits?'}</h3>
 		<p>{visit.camera} · {destination(visit)} · Revision {visit.revision}</p>
@@ -181,6 +207,8 @@
 	li::before { content:''; position:absolute; left:-.38rem; top:.26rem; width:.64rem; height:.64rem; border-radius:50%; background:var(--accent); box-shadow:0 0 0 4px var(--panel); }
 	.gap::before { background:var(--amber); }
 	.overview { padding:clamp(14px,2vw,1.65rem); padding-bottom:0; }
+	.report { margin-bottom:1rem; }
+	.report strong { color:var(--accent); }
 	.warning, .gap strong { color:var(--amber); }
 	dialog { width:min(92%,28rem); padding:1.4rem; }
 	dialog p { margin:.9rem 0; }

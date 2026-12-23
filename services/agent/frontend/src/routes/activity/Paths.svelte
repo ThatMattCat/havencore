@@ -1,7 +1,7 @@
 <script>
-	import { onDestroy } from 'svelte';
+	import { onDestroy, tick, untrack } from 'svelte';
 	import { MapPin } from '$lib/icons';
-	import { checkedPaths, position, request, time } from './visits';
+	import { checkedPaths, position, report, request, time } from './visits';
 
 	let {visit, members, clip, video, checkMedia, accessDenied, stale} = $props();
 	let page = $state(null);
@@ -9,10 +9,14 @@
 	let member = $state('');
 	let index = $state(0);
 	let busy = $state(false);
+	let checkingPlay = $state(false);
 	let message = $state('');
 	let playing = $state(false);
 	let active;
-	let timer;
+	let section;
+	let toggle;
+	let timeline = $state(false);
+	let previous;
 	const path = $derived(page?.items.find(item => item.member_id === member));
 	const points = $derived(path?.points ?? []);
 	const anchor = $derived(visit.observations.find(row => row.id === path?.anchor_id));
@@ -23,13 +27,39 @@
 
 	function close() {
 		active?.abort();
-		clearInterval(timer);
 		page = null;
-		playing = busy = false;
+		playing = busy = checkingPlay = false;
 		message = '';
 	}
 
 	onDestroy(close);
+
+	$effect(() => {
+		if (!page || report(visit)) return;
+		const timer = setInterval(() => load(cursor, 'watch'), 10000);
+		return () => clearInterval(timer);
+	});
+
+	// Only the report reference triggers a recheck. Discard the old page
+	// before rendering a new revision, including a request still in flight.
+	$effect.pre(() => {
+		const fresh = visit;
+		untrack(() => {
+			const before = previous;
+			previous = fresh;
+			if (!page && !busy) return;
+			if (page && before.path_version === fresh.path_version &&
+				page.items.every(item => fresh.observations.some(o => o.id === item.anchor_id && o.member_id === item.member_id))) {
+				load(cursor, 'watch');
+				return;
+			}
+			const same = path && anchor?.member_id === member &&
+				before.observations.find(o => o.id === path.anchor_id)?.observed_at === anchor?.observed_at;
+			const focus = section.contains(document.activeElement) && document.activeElement.dataset.path;
+			if (focus) toggle.focus({preventScroll:true});
+			load(null, 'open', {member:same && member, anchor:path?.anchor_id, point, focus});
+		});
+	});
 
 	function select(id) {
 		playing = false;
@@ -48,7 +78,7 @@
 		}
 	}
 
-	async function load(after, mode = 'open') {
+	async function load(after, mode = 'open', resume = null) {
 		if (mode === 'watch' && busy) return;
 		if (mode === 'open') close();
 		if (mode === 'play') playing = false;
@@ -56,15 +86,23 @@
 		active = new AbortController();
 		const {signal} = active;
 		busy = true;
-		const query = new URLSearchParams({camera:visit.camera, version:visit.path_version});
-		if (after) query.set('after', after);
+		checkingPlay = mode === 'play';
+		const source = visit;
+		const query = new URLSearchParams({camera:source.camera, version:source.path_version});
 		try {
 			const timeout = AbortSignal.any([signal, AbortSignal.timeout(12000)]);
 			if (clip) await checkMedia(timeout);
-			const result = checkedPaths(visit, await request('/' + visit.visit_id + '/paths?' + query, timeout), after);
-			if (signal.aborted) return;
+			let result;
+			do {
+				if (result) after = result.next;
+				if (after) query.set('after', after);
+				result = checkedPaths(source, await request('/' + source.visit_id + '/paths?' + query, timeout), after);
+				if (signal.aborted) return;
+			} while (result.next && resume?.member && result.next < resume.member);
+			const retained = resume?.member && result.items.find(item =>
+				item.member_id === resume.member && item.anchor_id === resume.anchor);
 			const chosen = mode === 'open' ?
-				result.items.find(item => item.member_id === clip?.member_id) || result.items[0] :
+				retained || result.items.find(item => item.member_id === clip?.member_id) || result.items[0] :
 				result.items.find(item => item.member_id === member);
 			if (!chosen || (mode !== 'open' && JSON.stringify(chosen) !== JSON.stringify(path))) {
 				close();
@@ -75,7 +113,20 @@
 			cursor = after;
 			if (mode === 'open') {
 				select(chosen.member_id);
-				timer = setInterval(() => load(cursor, 'watch'), 10000);
+				if (retained) {
+					const p = resume.point;
+					const match = retained.points.findIndex(q => q.ms === p.ms && q.start === p.start && q.x === p.x && q.y === p.y);
+					if (match >= 0) index = match;
+					else message = 'Measurements changed. Showing this path from the start.';
+				}
+				if (resume && !retained) message = 'Tracks changed. Showing a new path from the start.';
+				if (resume?.focus) {
+					await tick();
+					if (!signal.aborted && document.activeElement === toggle) {
+						const control = retained && section.querySelector('[data-path="' + resume.focus + '"]:not(:disabled)');
+						(control || section.querySelector('select'))?.focus();
+					}
+				}
 			} else if (mode === 'play') {
 				seek(index === points.length - 1 ? 0 : index);
 				playing = true;
@@ -87,7 +138,7 @@
 			if ([404,409].includes(error.status)) return stale();
 			message = 'Path unavailable. Try again or read the sequence.';
 		} finally {
-			if (!signal.aborted) busy = false;
+			if (!signal.aborted) busy = checkingPlay = false;
 		}
 	}
 
@@ -102,13 +153,13 @@
 	});
 </script>
 
-<section aria-label="Object paths">
-	<button class="control" aria-expanded={!!page} onclick={() => page || busy ? close() : load(null)}>
+<section aria-label="Object paths" bind:this={section}>
+	<button class="control" bind:this={toggle} aria-expanded={!!page} onclick={() => page || busy ? close() : load(null)}>
 		<MapPin size={16}/>{page ? 'Hide paths' : busy ? 'Cancel path check' : 'Show object paths'}
 	</button>
 	{#if path}
 		<label>Tracked object
-			<select value={member} onchange={event => select(event.currentTarget.value)}>
+			<select data-path="member" value={member} onchange={event => select(event.currentTarget.value)}>
 				{#each page.items as item}
 					<option value={item.member_id}>{members.get(item.member_id).name}</option>
 				{/each}
@@ -134,20 +185,20 @@
 			<p>{covered ? 'Scrub to seek the open clip.' : 'This point is outside the open clip.'}</p>
 		{/if}
 		{#if points.length > 1}
-			<input type="range" aria-label="Path position" aria-valuetext={position(points,index)}
+			<input data-path="point" type="range" aria-label="Path position" aria-valuetext={position(points,index)}
 				min="0" max={points.length - 1} value={index}
 				oninput={event => { playing = false; seek(event.currentTarget.valueAsNumber); }}/>
 			<div class="controls">
-				<button class="control" disabled={!index} onclick={() => {playing = false; seek(index-1);}}>Previous point</button>
-				<button class="control apply" disabled={busy && !playing} onclick={() => playing ? playing = false : load(cursor,'play')}>{playing ? 'Pause path' : 'Play path'}</button>
-				<button class="control" disabled={index === points.length-1} onclick={() => {playing = false; seek(index+1);}}>Next point</button>
+				<button data-path="prev" class="control" disabled={!index} onclick={() => {playing = false; seek(index-1);}}>Previous point</button>
+				<button data-path="play" class="control apply" aria-disabled={checkingPlay} onclick={() => playing ? playing = false : !checkingPlay && load(cursor,'play')}>{playing ? 'Pause path' : 'Play path'}</button>
+				<button data-path="next" class="control" disabled={index === points.length-1} onclick={() => {playing = false; seek(index+1);}}>Next point</button>
 			</div>
 		{/if}
-		<details>
-			<summary>Text path timeline</summary>
+		<details bind:open={timeline}>
+			<summary data-path="timeline">Text path timeline</summary>
 			<ol>
 				{#each points as p, i}
-					<li><button aria-current={index === i ? 'step' : undefined} onclick={() => { playing = false; seek(i); }}>{position(points,i)}</button></li>
+					<li><button data-path={'sample-' + p.ms} aria-current={index === i ? 'step' : undefined} onclick={() => { playing = false; seek(i); }}>{position(points,i)}</button></li>
 				{/each}
 			</ol>
 		</details>
