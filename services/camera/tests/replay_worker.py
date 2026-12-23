@@ -68,12 +68,80 @@ class BandedRGB:
 
 
 def frame_codec(header, parameters):
-    # Queue compressed frames inside the codec. The worker still masks, scans
-    # and crops one picture at a time, including delayed output during flush.
+    # Queue compressed frames inside the codec, including delayed output on flush.
     codec = unpack._codec(header, parameters)
     codec.thread_type = "FRAME"
     codec.thread_count = 4
     return codec
+
+
+class Lookahead:
+    """Prepare one more Clear picture while the parent scans the previous one."""
+
+    def __init__(self, pool):
+        self.pool = pool
+        self.pending = self.skipped = None
+
+    def codec(self, header, parameters):
+        if self.pending is not None or self.skipped is not None:
+            raise RuntimeError("unflushed Clear picture")
+        self.decoder = frame_codec(header, parameters)
+        return self
+
+    def decode(self, packet):
+        yield from self.decoder.decode(packet)
+        if packet is None:
+            # Release this group before the next keyframe. Deliver the last
+            # delayed picture before acknowledging a new group or plan end.
+            self.decoder = None
+            self.finish()
+
+    @staticmethod
+    def prepare(frame, mask, small_mask, size):
+        unpack.preview_bytes(size, frame.width, frame.height)
+        rgb = unpack._masked(frame, mask)
+        small = rgb.reformat(*size, format="rgb24", interpolation="AREA")
+        return rgb, small_mask.apply(unpack._rgb(small), *size)
+
+    def preview(self, source, output, sequence, frame, mask, small_mask, size):
+        if size is None:
+            # At 20 -> 10 fps only one coverage marker needs to wait behind
+            # a sample. Drain before accepting any more, even on an odd cadence.
+            if self.skipped is not None:
+                self.finish()
+            if self.pending is None:
+                output.write(json.dumps([sequence, None]).encode() + b"\n")
+            else:
+                self.skipped = sequence
+            return
+        future = self.pool.submit(self.prepare, frame, mask, small_mask, size)
+        self.finish()
+        self.pending = source, output, sequence, size, future
+
+    def finish(self):
+        if self.pending is None:
+            return
+        source, output, sequence, size, future = self.pending
+        self.pending = None
+        rgb, data = future.result()
+        # Only the decoder thread touches either pipe. One preview, decision
+        # and crop response at a time, bound to this exact masked plane.
+        output.write(json.dumps([sequence, size]).encode() + b"\n")
+        output.write(data)
+        output.flush()
+        number, boxes = json.loads(source.readline(4096))
+        if (
+            type(number) is not int
+            or number != sequence
+            or not isinstance(boxes, list)
+            or len(boxes) > unpack.MAX_PEOPLE
+        ):
+            raise RuntimeError("unexpected preview reply")
+        unpack._regions(output, sequence, rgb, boxes)
+        if self.skipped is not None:
+            output.write(json.dumps([self.skipped, None]).encode() + b"\n")
+            self.skipped = None
+        output.flush()
 
 
 def stages(profile):
@@ -100,16 +168,19 @@ def stages(profile):
 
 
 @asynccontextmanager
-async def experiment(threaded, timings=None, *, bands=False, heap=False):
+async def experiment(threaded, timings=None, *, bands=False, heap=False, overlap=False):
     """Read the timing footer only on a successful profiled test exchange."""
     if bands and not threaded:
         raise ValueError("band comparison requires frame threads")
     if heap and not bands:
         raise ValueError("heap comparison requires banded resize")
+    if overlap and (not heap or timings is not None):
+        raise ValueError("overlap requires unprofiled heap preparation")
+    variant = "bands" if bands else "frame" if threaded else "serial"
     async with subprocess_worker(
         sys.executable,
         __file__,
-        "bands" if bands else "frame" if threaded else "serial",
+        "overlap" if overlap else variant,
         "profile" if timings is not None else "plain",
         env=worker_env(heap),
     ) as child:
@@ -150,12 +221,18 @@ def run(create):
 
 if __name__ == "__main__":
     limit_memory()
-    if sys.argv[1] == "bands":
+    if sys.argv[1] in ("bands", "overlap"):
         from concurrent.futures import ThreadPoolExecutor
 
         masked = unpack._masked
         with ThreadPoolExecutor(max_workers=BANDS) as pool:
             unpack._masked = lambda frame, mask: BandedRGB(masked(frame, mask), pool)
-            run(frame_codec)
+            if sys.argv[1] == "overlap":
+                with ThreadPoolExecutor(max_workers=1) as preparation:
+                    pipeline = Lookahead(preparation)
+                    unpack._preview = pipeline.preview
+                    run(pipeline.codec)
+            else:
+                run(frame_codec)
     else:
         run(frame_codec if sys.argv[1] == "frame" else unpack._codec)

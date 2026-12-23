@@ -8,6 +8,7 @@ from dataclasses import replace
 from importlib.util import find_spec
 from io import BytesIO
 from pathlib import Path
+from threading import Event
 from unittest.mock import AsyncMock, Mock, patch
 
 EXTRAS = all(find_spec(name) for name in ("av", "lap", "numpy", "onnxruntime", "PIL"))
@@ -24,7 +25,14 @@ if EXTRAS:
         timing,
         trial,
     )
-    from replay_worker import BANDS, BandedRGB, experiment, frame_codec, worker_env
+    from replay_worker import (
+        BANDS,
+        BandedRGB,
+        Lookahead,
+        experiment,
+        frame_codec,
+        worker_env,
+    )
     from test_detection import Recorded
     from test_ingest import stream
     from test_ring import packet
@@ -165,6 +173,88 @@ class CapacityTests(unittest.IsolatedAsyncioTestCase):
                     *target, format="rgb24", interpolation="AREA"
                 )
 
+    def test_lookahead_overlaps_one_preparation_and_orders_coverage_by_picture(self):
+        import av
+
+        preparing, deciding = Event(), Event()
+        replies = BytesIO(b"[8, [[0,0,1,1]]]\n[6, []]\n")
+        source, output = Mock(), BytesIO()
+
+        def decide(limit):
+            self.assertTrue(preparing.wait(2))
+            deciding.set()
+            return replies.readline(limit)
+
+        def prepare(value, *_):
+            if value == 6:
+                preparing.set()
+                self.assertTrue(deciding.wait(2))
+            rgb = av.VideoFrame(2, 2, "rgb24")
+            plane = rgb.planes[0]
+            plane.update(bytes([value]) * plane.buffer_size)
+            return rgb, bytes([value]) * 3
+
+        source.readline.side_effect = decide
+        with ThreadPoolExecutor(1) as pool:
+            pipeline = Lookahead(pool)
+            pipeline.prepare = prepare
+            for seq, size in ((8, (1, 1)), (7, None), (6, (1, 1)), (9, None)):
+                pipeline.preview(source, output, seq, seq, None, None, size)
+            source.readline.assert_called_once_with(4096)
+            self.assertEqual(
+                output.getvalue(),
+                b"[8, [1, 1]]\n"
+                + bytes([8]) * 3
+                + b"[8, [[0, 0, 1, 1]]]\n"
+                + bytes([8]) * 3
+                + b"[7, null]\n",
+            )
+            pipeline.finish()
+            self.assertTrue(
+                output.getvalue().endswith(
+                    b"[6, [1, 1]]\n" + bytes([6]) * 3 + b"[6, []]\n[9, null]\n"
+                )
+            )
+            self.assertIsNone(pipeline.pending)
+            self.assertIsNone(pipeline.skipped)
+
+    def test_lookahead_refuses_crop_reply_for_next_picture(self):
+        import av
+
+        source, output = BytesIO(b"[2, [[0,0,1,1]]]\n"), BytesIO()
+        mask = Mask(())
+        with ThreadPoolExecutor(1) as pool:
+            pipeline = Lookahead(pool)
+
+            def submit(seq):
+                pipeline.preview(
+                    source,
+                    output,
+                    seq,
+                    av.VideoFrame(2, 2, "rgb24"),
+                    mask,
+                    mask,
+                    (1, 1),
+                )
+
+            submit(1)
+            with self.assertRaisesRegex(RuntimeError, "unexpected preview reply"):
+                submit(2)
+        self.assertEqual(len(output.getvalue()), len(b"[1, [1, 1]]\n") + 3)
+
+    def test_lookahead_releases_decoder_at_each_flush(self):
+        pipeline = Lookahead(None)
+        decoder = Mock()
+        decoder.decode.side_effect = [[3], [4, 5]]
+        with patch("replay_worker.frame_codec", return_value=decoder):
+            codec = pipeline.codec(None, b"")
+            self.assertEqual(list(codec.decode(b"packet")), [3])
+            self.assertEqual(list(codec.decode(None)), [4, 5])
+            self.assertIsNone(pipeline.decoder)
+            pipeline.pending = object()
+            with self.assertRaisesRegex(RuntimeError, "unflushed"):
+                pipeline.codec(None, b"")
+
     async def test_thread_comparison_reuses_packets_and_runs_fluent_once(self):
         scene = object()
         with (
@@ -191,6 +281,34 @@ class CapacityTests(unittest.IsolatedAsyncioTestCase):
                 (scene, "replay", 10, True),
             ],
         )
+
+    async def test_combined_replay_keeps_real_recovery_and_both_walk_policies(self):
+        model = Path("unused")
+        scene = (model, model, [])
+        args = model, None, scene, "sustained", "hevc"
+        for n, mode, fps, kwargs in (
+            (3, "replay", 10, {}),
+            (1, "replay", 5, {}),
+            (1, "replay", 10, {"profile": True}),
+            (1, "replay", 10, {"samples": []}),
+            (1, "scan", 10, {}),
+        ):
+            with self.assertRaisesRegex(ValueError, "one full"):
+                await trial(*args, n, mode, fps, combined=True, **kwargs)
+
+        with (
+            patch("replay_capacity.CpuDetector"),
+            patch("replay_capacity.trial", return_value={}) as run,
+            patch("replay_capacity.ReadyWalk") as ready,
+            patch("builtins.print"),
+        ):
+            await compare(model, {"sustained": scene}, "hevc", (1,), 10, combined=True)
+        ready.assert_not_called()
+        self.assertEqual(
+            [(c.args[6], c.kwargs["combined"]) for c in run.await_args_list],
+            [("fluent", False), ("replay", True), ("search", True)],
+        )
+        self.assertTrue(all(c.args[2] is scene for c in run.await_args_list))
 
     def test_dropped_passes_and_delayed_first_match_count_from_visibility(self):
         target = box(0.5)
@@ -522,6 +640,7 @@ class StageTests(unittest.IsolatedAsyncioTestCase):
         replay.cursor = replay.end
         replay.chunks = [(2000, 4600), (4000, 5900), (6000, 7000)]
         replay.service_ms = [2200, 1000, 1100]
+        replay.chunk_samples.update({2000: 20, 4000: 40, 6000: 60})
         report = replay.stage_report("prepare")
         self.assertEqual(report["covered_during_input_ms"], 4000)
         self.assertEqual(report["under_load_fps"], 12.5)
@@ -529,6 +648,12 @@ class StageTests(unittest.IsolatedAsyncioTestCase):
         report = replay.stage_report("scan")
         self.assertEqual(report["scans_during_input"], 39)
         self.assertEqual(report["under_load_scans_s"], 12.188)
+        # Full replays measure actual samples, including at reduced rates.
+        replay.chunk_samples[4000] = 20
+        replay.chunk_scans[4000] = 16
+        report = replay.report(None)
+        self.assertEqual(report["under_load_fps"], 6.25)
+        self.assertEqual(report["under_load_scans_s"], 5)
 
     async def test_ready_samples_use_fresh_stamps_across_chunks_and_loop(self):
         ready = ReadyWalk(self.path, self.samples)

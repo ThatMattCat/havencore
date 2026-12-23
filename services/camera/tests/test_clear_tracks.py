@@ -28,9 +28,12 @@ if EXTRAS:
     from haven_camera.clear_tracks import ClearTracks
     from haven_camera.tracking import HISTORY
 
-    VARIANTS = [(False, False), (True, False)]
+    VARIANTS = [{}, {"bands": True}]
     if HEAP_SUPPORTED:
-        VARIANTS.append((True, True))
+        VARIANTS.extend(
+            {"bands": True, "heap": True, "overlap": overlap}
+            for overlap in (False, True)
+        )
 
 
 def paint(frame, tick):
@@ -180,30 +183,30 @@ class ClearTrackTests(unittest.IsolatedAsyncioTestCase):
         for codec, feed in self.feeds.items():
             with self.subTest(codec=codec):
                 await self.check_crossing(feed, Shapes())
-            for bands, heap in VARIANTS:
+            for variant in VARIANTS:
                 with (
-                    self.subTest(codec=codec, threads=4, bands=bands, heap=heap),
+                    self.subTest(codec=codec, threads=4, **variant),
                     patch.object(
                         recovery,
                         "worker",
-                        return_value=experiment(True, bands=bands, heap=heap),
+                        return_value=experiment(True, **variant),
                     ),
                 ):
                     await self.check_crossing(feed, Shapes())
 
     async def test_threaded_masked_pixels_through_keyframe_and_flush(self):
-        async def collect(feed):
+        async def collect(feed, fps=10):
             clock = Timeline(*feed)
             detector = Recorded(*([(row(0.12),)] * 20))
             detector.size = 256
-            tracks = open_tracks(clock, detector)
+            tracks = open_tracks(clock, detector, fps)
             clock.until(4000)
             tracks.advance(clock.start + 2000, final=True)
             frames = []
             self.assertFalse((await tracks.read(frames.append)).gaps)
             self.assertTrue(tracks.complete)
             self.assertEqual(tracks.counts["decoded"], 20)
-            self.assertEqual(tracks.counts["crops"], 19)
+            self.assertEqual(tracks.counts["crops"], 2 * fps - 1)
             pixels = []
             for image, frame in zip(detector.inputs, frames, strict=True):
                 self.assertEqual(image.getpixel((24, 128)), (0, 0, 0))
@@ -221,12 +224,23 @@ class ClearTrackTests(unittest.IsolatedAsyncioTestCase):
         for codec, feed in self.feeds.items():
             with self.subTest(codec=codec):
                 expected = await collect(feed)
-                for bands, heap in VARIANTS:
+                for variant in VARIANTS:
+                    if variant.get("overlap"):
+                        # Also exercise one unsampled picture after each scan,
+                        # including the final delayed frames on both codecs.
+                        for fps in (10, 5):
+                            control = (
+                                expected if fps == 10 else await collect(feed, fps)
+                            )
+                            child = experiment(True, **variant)
+                            with patch.object(recovery, "worker", return_value=child):
+                                self.assertEqual(await collect(feed, fps), control)
+                        continue
                     timings = Counter()
-                    child = experiment(True, timings, bands=bands, heap=heap)
+                    child = experiment(True, timings, **variant)
                     with patch.object(recovery, "worker", return_value=child):
                         self.assertEqual(await collect(feed), expected)
-                    if heap:
+                    if variant.get("heap"):
                         self.assertIn("native_minor_faults", timings)
                         self.assertIn("native_system", timings)
                     for stage in (
@@ -333,18 +347,27 @@ class ClearTrackTests(unittest.IsolatedAsyncioTestCase):
         for cause in ("evicted", "reset", "view", "scan_timeout"):
             with self.subTest(cause=cause):
                 await self.check_invalidation(cause)
-            if HEAP_SUPPORTED:
+            for variant in VARIANTS:
+                if not variant.get("heap"):
+                    continue
                 with (
-                    self.subTest(cause=cause, heap=True),
+                    self.subTest(cause=cause, **variant),
                     patch.object(
                         recovery,
                         "worker",
-                        return_value=experiment(True, bands=True, heap=True),
+                        return_value=experiment(True, **variant),
                     ),
                 ):
                     await self.check_invalidation(cause)
 
     async def test_changed_session_during_crop_read_discards_the_reply(self):
+        await self.check_session()
+        if HEAP_SUPPORTED:
+            child = experiment(True, bands=True, heap=True, overlap=True)
+            with patch.object(recovery, "worker", return_value=child):
+                await self.check_session()
+
+    async def check_session(self):
         clock = Timeline(*self.feeds["hevc"])
         tracks = open_tracks(clock, Recorded((row(0.5),), (row(0.5),)))
         clock.until(4000)
@@ -423,9 +446,9 @@ class ClearTrackTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_cancel_while_waiting_for_crop_decision_reaps_child(self):
         await self.check_cancel()
-        for bands, heap in VARIANTS:
-            if bands:
-                child = experiment(True, bands=True, heap=heap)
+        for variant in VARIANTS:
+            if variant.get("bands"):
+                child = experiment(True, **variant)
                 with patch.object(recovery, "worker", return_value=child):
                     await self.check_cancel()
 

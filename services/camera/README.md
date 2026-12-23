@@ -627,7 +627,8 @@ the calling thread during native conversion and masking. Compare with
 the wall times `native_rgb` and `native_mask` and check `peak_mib`
 for the cost of retaining pages. Require exact previews and crops,
 10 previews/s and stable lag with Fluent on both codecs. This checks
-preparation alone. A combined paced replay is still required.
+preparation alone. See the [combined trial](#combined-clear-replay)
+for the cost of scanning and cropping alongside preparation.
 
 #### Dedicated Clear detector
 
@@ -663,8 +664,48 @@ calls. Check both streams' moving passes, Fluent overwrites, first
 track and person p95, queue waits, lag and drain. Compare summed CPU
 seconds, `peak_parent_threads` and `peak_mib` through drain. Timing
 starts with models loaded. Ready scans omit Clear decode, resizing,
-native crops and detail searches. Only a full paced replay can verify
-combined capacity.
+native crops and detail searches.
+
+#### Combined Clear replay
+
+Use the same Linux, glibc and [CPU model](#reproduce-the-benchmark)
+setup as the dedicated detector check. Run sequentially with working
+local asyncio wake-ups. Use only the generated files. The [results](../../docs/services/camera/verification.md#combined-clear-replay)
+cover one camera at 10 samples/s on each codec.
+
+```sh
+out=$(mktemp -d)
+export OPENBLAS_NUM_THREADS=1 PYTHONPATH=.
+timeout --kill-after=5s 600s python -B tests/replay_capacity.py \
+  --combined --case sustained > "$out/walk.jsonl"
+for run in full repeat; do
+  timeout --kill-after=5s 900s python -B tests/replay_capacity.py \
+    --combined > "$out/$run.jsonl" || break
+done
+PYTHONPATH=.:tests python -B -m unittest -v test_replay_capacity test_clear_tracks
+```
+
+The full command repeats the [paced cases](#paced-replay-capacity)
+and adds sustained motion with optional native searches. Fluent alone
+uses one model. With `combined=true`, a second CPU session serves
+Clear. When activity triggers replay, the [test worker](tests/replay_worker.py)
+uses four decoder threads, four resize bands and heap reuse. It prepares
+at most one more picture while the parent scans the current preview.
+Only the decoder thread exchanges previews, decisions and crops on
+the pipe. Each reply must match the waiting sequence. Crops come
+from that picture's masked native plane. Unsampled pictures still
+count toward coverage. No repeated preview cache or service changes.
+
+Compare `cameras[0].replay` across sustained runs. Read
+`under_load_fps` and `covered_during_input_ms` alongside `chunks_ms`.
+Each pair gives the source end and elapsed time when the chunk
+finished. Count only validated chunks through `covered_ms`. Check
+whether their difference keeps growing while motion continues.
+Draining after input stops cannot establish sustained capacity alone.
+Check moving bicycle matches separately from parked matches, both
+person passes, live overwrites, and first track and person p95.
+A stalled reader must leave replay incomplete with no final timing.
+Compare gate and search results on the distant drawings and clutter.
 
 ## Private event evidence
 

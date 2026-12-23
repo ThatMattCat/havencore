@@ -287,12 +287,34 @@ Never transfer boxes or names between streams.
   design, camera plan, milestones and board. Synthetic only.
   No service change. Hold CAM-25 for combined replay.
 
-- [ ] CAM-24j · Verify combined one-camera capacity
+- [x] CAM-24j · Verify combined one-camera capacity
   Test bounded overlap of [both stages](camera-integration.md#cam-24)
   on both codecs at 10 fps. Repeat the full paced trial. Require
   prompt Fluent, moving coverage, exact masked crops, useful detail
   and a stable backlog that drains. On failure keep Fluent,
   hold CAM-25 and revise the queue.
+  **Capacity failed.** In [78 generated runs](services/camera/verification.md#combined-clear-replay)
+  Fluent kept the moving passes. Clear returned exact crops and
+  useful detail but lag grew on both codecs. Final ordinary replay
+  reached 8.74 and 9.23 samples/s. All four stalls withheld final
+  results. Passed 159 camera and three queue tests, full-size mask
+  checks, source packaging and Ruff. Updated [repeat commands](../services/camera/README.md#combined-clear-replay),
+  design, plan, milestones and board. No service or live changes.
+  Keep Fluent. Hold CAM-25 for CAM-24k and CAM-24l.
+
+- [ ] CAM-24k · Measure delays during combined replay
+  Profile [bounded overlap](camera-integration.md#cam-24) on both
+  codecs with and without searches. Separate startup, preparation,
+  pipe, scans, crops and cleanup. Check against unprofiled walks.
+  Select one CPU change from measured delays. Keep Fluent and
+  hold CAM-25 for a full retest.
+
+- [ ] CAM-24l · Retest one measured improvement
+  Compare the 24k choice with [combined replay](camera-integration.md#cam-24).
+  Repeat the full trial on both codecs at 10 fps.
+  Require prompt Fluent, moving coverage, exact masked crops, useful
+  detail, safe stalls and stable backlog through drain. On failure
+  keep Fluent, hold CAM-25 and revise the queue.
 
 ### CAM-25 · Improve one visit over time
 

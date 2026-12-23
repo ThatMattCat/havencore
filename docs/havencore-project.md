@@ -89,10 +89,13 @@ kept exact masked crops and moving matches but missed 10 previews/s.
 in the experimental worker kept preparation ahead of 10 previews/s on
 both codecs with stable lag. A [dedicated CPU detector](services/camera/verification.md#dedicated-clear-detector)
 kept up on ready Clear previews alongside Fluent. Both experiments
-cost memory. Test them together next, keeping the service unchanged.
-Hold CAM-25 and CAM-26 until full one-camera replay preserves moving
-coverage, yields useful detail and keeps up through sustained motion
-on both codecs.
+cost memory. [Combined replay](services/camera/verification.md#combined-clear-replay)
+held two masked native pictures at most, kept the moving passes
+and drained after input ended. Even without optional searches,
+both codecs fell behind on the final sustained walks. Keep Fluent
+and leave the service unchanged. Measure delays during overlap.
+Hold CAM-25 and CAM-26 until a full one-camera retest preserves
+useful detail and keeps up during motion on both codecs.
 If detection is slow on either pass, the [USB Coral](camera-integration.md#when-to-try-the-coral)
 is available for short bursts after motion. Sustained use is unverified.
 Live trials and multi-camera production ownership remain separate.

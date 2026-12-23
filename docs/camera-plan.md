@@ -1,11 +1,11 @@
 # HavenCore cameras
 
 **Current work.** See [progress, estimates and remaining work](camera-integration.md#milestones).
-Keep Fluent for the first report. [Heap reuse in the test worker](services/camera/verification.md#native-rgb-allocation)
-and a [dedicated Clear detector](services/camera/verification.md#dedicated-clear-detector)
-each sustained 10 samples/s alongside Fluent in separate tests on
-one busy generated camera. Both used more memory. Test them together
-with exact native crops and useful detail before connecting the passes.
+Keep Fluent for the first report. [Combined CPU replay](services/camera/verification.md#combined-clear-replay)
+kept the moving subjects and returned exact Clear crops on one
+generated camera. Work still accumulated during sustained motion,
+especially with optional detail searches. Measure where time goes
+under load and repeat the capacity check before connecting visits.
 The goal remains one visit with updates as better evidence arrives,
 including faces for people and supported details for other objects.
 The [active queue](next-steps.md#next-steps) ends with an isolated

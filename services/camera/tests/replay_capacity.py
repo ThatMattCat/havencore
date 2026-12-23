@@ -241,10 +241,11 @@ class TrialPool(CoralPool):
 class Usage:
     """Linux RSS for this process and its own readers and recovery children."""
 
-    def __init__(self, threaded, profile, bands, heap):
+    def __init__(self, threaded, profile, bands, heap, overlap=False):
         self.threaded = threaded
         self.bands = bands
         self.heap = heap
+        self.overlap = overlap
         self.timings = Counter() if profile else None
         self.children = {}
         self.peak = 0
@@ -257,7 +258,13 @@ class Usage:
             self.threaded or self.timings is not None
         )
         async with (
-            experiment(self.threaded, self.timings, bands=self.bands, heap=self.heap)
+            experiment(
+                self.threaded,
+                self.timings,
+                bands=self.bands,
+                heap=self.heap,
+                overlap=self.overlap,
+            )
             if instrument
             else worker(module)
         ) as child:
@@ -394,6 +401,7 @@ class Replay:
         self.gaps = []
         self.chunks = []
         self.service_ms = []
+        self.chunk_samples = {0: 0}
         self.chunk_scans = {0: 0}
         self.scans = 0
         self.oldest = self.backlog = self.waiting = 0
@@ -442,6 +450,9 @@ class Replay:
                     self.gaps.extend(g.reason for g in chunk.gaps)
                     return
                 self.cursor = chunk.end_ms
+                self.chunk_samples[self.cursor - self.start] = self.tracks.counts[
+                    "samples"
+                ]
                 self.chunk_scans[self.cursor - self.start] = self.scans
                 if self.tracks.complete:
                     return
@@ -451,8 +462,16 @@ class Replay:
                 assert self.tracks.complete
                 return
 
-    def progress(self) -> dict:
-        return {
+    def progress(self, *, scanning=True) -> dict:
+        # Count only whole validated chunks while Fluent is active. Exclude
+        # waiting for input and faster work after the last input.
+        covered = work = 0
+        for (end, elapsed), ms in zip(self.chunks, self.service_ms, strict=True):
+            if self.start + end > self.cursor or self.start + elapsed > self.end:
+                break
+            covered = end
+            work += ms
+        progress = {
             "gaps": self.gaps,
             "chunks_ms": self.chunks,
             "service_ms": self.service_ms,
@@ -460,7 +479,19 @@ class Replay:
             "oldest_ms": self.oldest,
             "waiting_ms": self.waiting,
             "covered_ms": self.cursor - self.start,
+            "covered_during_input_ms": covered,
+            "under_load_fps": round(1000 * self.chunk_samples[covered] / work, 3)
+            if work
+            else None,
         }
+        if scanning:
+            # A quiet sample advances coverage without submitting a model scan.
+            submitted = self.chunk_scans[covered]
+            progress.update(
+                scans_during_input=submitted,
+                under_load_scans_s=round(1000 * submitted / work, 3) if work else None,
+            )
+        return progress
 
     def report(self, last: int | None) -> dict:
         finished = self.start + self.chunks[-1][1] if self.tracks.complete else None
@@ -477,19 +508,9 @@ class Replay:
         # Partial experiments can never report a complete replay or visit timing.
         counts = self.tracks.counts
         complete = self.tracks.complete
-        # Restrict throughput to whole validated chunks while Fluent is active.
-        # Exclude both the initial fill and faster work after the last input.
-        covered = work = 0
-        for (end, elapsed), ms in zip(self.chunks, self.service_ms, strict=True):
-            if self.start + end > self.cursor or self.start + elapsed > self.end:
-                break
-            covered = end
-            work += ms
         report = {
-            **self.progress(),
+            **self.progress(scanning=mode != "prepare"),
             "stage_complete": complete,
-            "covered_during_input_ms": covered,
-            "under_load_fps": round(10 * covered / work, 3) if work else None,
             "drain_ms": self.start + self.chunks[-1][1] - self.end
             if complete
             else None,
@@ -499,14 +520,10 @@ class Replay:
         if mode == "prepare":
             report["decoded"] = counts["decoded"]
         else:
-            # A quiet sample advances coverage without submitting a model scan.
-            submitted = self.chunk_scans[covered]
             report.update(
                 self.frames.report(),
                 scans=self.scans,
                 packets=counts["decoded"],
-                scans_during_input=submitted,
-                under_load_scans_s=round(1000 * submitted / work, 3) if work else None,
             )
         return report
 
@@ -668,14 +685,25 @@ async def trial(
     bands: bool = False,
     heap: bool = False,
     dedicated: bool = False,
+    combined: bool = False,
     samples: list[bytes] | None = None,
 ) -> dict:
-    """Time the loaded detectors through drain. Only ready scans can use two."""
+    """Time loaded detectors through drain. Limit combined trials to one camera."""
     names = [f"cam{i}" for i in range(count)]
-    if dedicated and (mode != "scan" or count != 1 or fps != 10):
+    if combined:
+        if (
+            count != 1
+            or fps != 10
+            or profile
+            or samples is not None
+            or mode not in ("replay", "gate", "search")
+        ):
+            raise ValueError("combined replay requires one full 10 fps trial")
+        threaded = bands = heap = dedicated = True
+    elif dedicated and (mode != "scan" or count != 1 or fps != 10):
         raise ValueError("dedicated CPU requires one ready walk at 10 fps")
     extra = TrialPool(names, model, CpuDetector(model)) if dedicated else None
-    usage = Usage(threaded, profile, bands, heap)
+    usage = Usage(threaded, profile, bands, heap, combined)
     begin, parent, children = perf_counter(), process_time(), child_cpu()
     monitor = asyncio.create_task(usage.monitor())
     try:
@@ -716,8 +744,11 @@ async def trial(
         "mode": mode,
         "fps": fps,
         "clear_threads": 0 if mode == "scan" else 4 if threaded else 1,
-        "resize_bands": (BANDS if bands else 1) if mode == "prepare" else None,
-        "heap_reuse": heap if mode == "prepare" else None,
+        "resize_bands": (BANDS if bands else 1)
+        if mode == "prepare" or combined
+        else None,
+        "heap_reuse": heap if mode == "prepare" or combined else None,
+        "combined": combined,
         "cpu_sessions": len(pools),
         "peak_parent_threads": usage.parent_threads,
         "clear_wait_s": round(clear_pool.clear_wait, 3),
@@ -825,6 +856,7 @@ async def compare(
     fps: int,
     *,
     compare_threads: bool = False,
+    combined: bool = False,
     profile: bool = False,
     comparison: str | None = None,
 ) -> None:
@@ -835,7 +867,10 @@ async def compare(
             await stages(model, cpu, scene, case, codec, comparison, profile)
             continue
         for n in counts:
-            for mode in comparisons(case):
+            modes = comparisons(case)
+            if combined and case == "sustained":
+                modes += ("search",)
+            for mode in modes:
                 repeat = compare_threads and mode != "fluent"
                 for threaded in (False, True) if repeat else (False,):
                     result = await trial(
@@ -849,6 +884,7 @@ async def compare(
                         fps,
                         threaded=threaded,
                         profile=profile,
+                        combined=combined and mode != "fluent",
                     )
                     print(json.dumps(result), flush=True)
 
@@ -859,6 +895,11 @@ def run() -> None:
     parser.add_argument("--case", choices=CASES, action="append")
     parser.add_argument("--cameras", type=int, choices=(1, 3))
     group = parser.add_mutually_exclusive_group()
+    group.add_argument(
+        "--combined",
+        action="store_true",
+        help="Overlap supervised Clear preparation with dedicated scans on one camera",
+    )
     group.add_argument(
         "--stages",
         action="store_const",
@@ -899,8 +940,16 @@ def run() -> None:
         "--fps", type=int, choices=(10, 5), default=10, help="Clear only"
     )
     options = parser.parse_args()
-    if options.comparison in ("heap", "detectors") and not HEAP_SUPPORTED:
+    if (
+        options.combined or options.comparison in ("heap", "detectors")
+    ) and not HEAP_SUPPORTED:
         parser.error("heap comparison requires Linux with glibc")
+    if options.combined:
+        if options.cameras == 3 or options.fps != 10 or options.profile_clear:
+            parser.error(
+                "combined replay requires one camera at 10 fps without profiling"
+            )
+        options.cameras = 1
     if options.comparison:
         options.case = options.case or ["busy", "sustained"]
         if (
@@ -929,6 +978,7 @@ def run() -> None:
                     counts,
                     options.fps,
                     compare_threads=options.compare_threads,
+                    combined=options.combined,
                     profile=options.profile_clear,
                     comparison=options.comparison,
                 )

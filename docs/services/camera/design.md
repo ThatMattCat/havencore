@@ -321,11 +321,14 @@ With [heap reuse](verification.md#native-rgb-allocation) in each
 experimental child, preparation kept up on both codecs alongside
 Fluent. This trades memory for fewer page faults. A [second CPU
 detector](verification.md#dedicated-clear-detector) let Clear scan
-ready previews without holding up Fluent. Each stream admits only
-one pending frame in that test. Measure both stages together at
-10 samples/s with the existing privacy and retention bounds.
-Require a [full retest](../../camera-integration.md#cam-24)
-before connecting the passes. Use a broad window around
+ready previews without holding up Fluent. In the [combined trial](verification.md#combined-clear-replay)
+each stream still admitted one scan at a time. The test child could
+prepare the next masked picture while waiting for the crop decision
+on the current one. It kept both pictures private and sent only
+the requested previews and crops in presentation order. Both codecs
+accumulated lag even with searches off. Measure the delays during
+overlap and require a [full retest](../../camera-integration.md#cam-24)
+at 10 samples/s before connecting the passes. Use a broad window around
 the activity, then build a self-contained result entirely on Clear.
 For a person, select native face views from that same track. For an
 animal or vehicle, check masked detail regions and preserve uncertainty.
@@ -355,8 +358,8 @@ window back to its presentation time within the same epochs and clear
 of the previous window. Decode dependencies stay private. Recheck
 the view and masks around callbacks and retain only the measured end
 of coverage across chunk boundaries. The [generated trials](verification.md#clear-activity-windows)
-tested delayed decoding and gaps. The capacity harness admits Clear
-scans to the same CPU queue as Fluent in tests.
+tested delayed decoding and gaps. The capacity harness can put Clear
+scans in the Fluent CPU queue or use a separate CPU detector in tests.
 The service still admits only preview scans. Aligning real views and
 staging visit updates remain separate checks.
 

@@ -4756,6 +4756,187 @@ overlap](../../camera-integration.md#cam-24) with exact crops, useful
 detail and draining backlog before CAM-25. No service change, live
 input, hardware trial, recognition, deployment or delivery.
 
+### Combined Clear replay
+
+CAM-24j, 2026-12-23 UTC, camera 0.35.10. **Keep Fluent and hold
+CAM-25.** With one generated camera, Clear could finish after input
+ended. Work accumulated during sustained motion even with optional
+searches off. An interval that eventually drains can still lose its
+keyframe during a longer visit.
+
+**Method.** The [combined comparison](../../../services/camera/README.md#combined-clear-replay)
+repeats the one-camera [paced trial](#paced-replay-capacity) with
+working local asyncio wake-ups. The measurements exclude an interrupted
+run where the sandbox denied writes to the wake-up socket.
+Fluent reads 1536 × 432 H.264 at 10 fps. Clear reads 7680 × 2160
+HEVC or H.264 at 20 fps and samples at 10 fps. Each stream has its
+own scanner, tracker, pinned CPU SSD session and single pending scan.
+Only the activity interval crosses streams. No Fluent boxes, identity
+or focus positions enter Clear.
+
+The [test worker](../../../services/camera/tests/replay_worker.py)
+combines [heap reuse](#native-rgb-allocation), four decoder threads
+and four resize bands with the [dedicated detector](#dedicated-clear-detector).
+One preparation thread can mask and resize the next Clear picture
+while the parent scans the current one. The child holds up to two
+masked native RGB pictures. Each 1536 × 432 preview is masked again.
+The decoder thread owns both pipes and checks the reply sequence
+before taking crops from that same native plane. At most one
+unsampled coverage marker waits behind it. The last pending sample
+drains at each keyframe transition and at end of input. Real supervised
+recovery replaces the repeated preview fixture.
+
+Limits remain 28 s / 64 MiB for compressed history, one recovery slot,
+2 s chunks, 10 s per recovery, 400 ms per scan, 1.5 GiB child address
+space and 8 MiB per preview. The Linux measurements include reader
+startup through final drain. CPU sums parent and child core-seconds.
+Recovery CPU uses the last sampled child counters. Detector time
+measures dispatch through inference and overlaps recovery. Peak MiB
+sums RSS every 50 ms, which can miss spikes and count shared pages
+twice. Model loading and fixture generation are outside timing.
+
+**Sustained motion.** The 78 runs included six sustained walks
+in group 1 and two full 36-run comparisons. Group 2 used the
+source archive. Group 3 repeated the matrix after making
+decoder release explicit at each flush and
+counting actual samples at chunk boundaries. Each validated two-second
+chunk in these fixtures yields 20 samples. The rate divides those
+samples by service time for whole chunks validated during input.
+It excludes waiting for more input and work completed after input.
+Lag measures elapsed time minus validated source end at the first
+and last such chunks. Peak pending includes work in progress.
+Waiting measures the oldest picture behind a completed chunk.
+Close projects eight seconds of quiet after the last reliable
+Fluent sighting. Negative times indicate earlier completion.
+
+| Clear run | Samples/s | Source s validated by 24 s | First / last lag s | Peak pending / oldest waiting s | From end / last / close s |
+|---|---:|---:|---:|---:|---:|
+| HEVC 1 Replay | 10.209 | 20 | 2.115 / 2.230 | 4.237 / 2.339 | 2.774 / 2.874 / -5.126 |
+| HEVC 1 Search | 7.904 | 16 | 2.515 / 6.448 | 8.448 / 8.693 | 9.759 / 9.859 / 1.859 |
+| H.264 1 Replay | 9.250 | 20 | 2.023 / 3.977 | 5.977 / 4.311 | 4.838 / 4.938 / -3.062 |
+| H.264 1 Search | 7.813 | 16 | 2.619 / 6.660 | 8.660 / 8.835 | 9.816 / 9.916 / 1.916 |
+| HEVC 2 Replay | 9.974 | 20 | 2.098 / 2.391 | 4.391 / 2.514 | 2.759 / 2.859 / -5.141 |
+| HEVC 2 Search | 7.757 | 16 | 2.492 / 6.812 | 8.812 / 9.427 | 10.486 / 10.586 / 2.586 |
+| H.264 2 Replay | 10.182 | 20 | 2.135 / 2.163 | 4.247 / 2.247 | 2.537 / 2.637 / -5.363 |
+| H.264 2 Search | 8.615 | 18 | 2.403 / 5.223 | 7.223 / 6.835 | 7.374 / 7.474 / -0.526 |
+| HEVC 3 Replay | 8.738 | 18 | 2.450 / 4.811 | 6.811 / 5.839 | 6.348 / 6.448 / -1.552 |
+| HEVC 3 Search | 7.643 | 16 | 2.703 / 7.197 | 9.197 / 8.675 | 8.927 / 9.027 / 1.027 |
+| H.264 3 Replay | 9.228 | 18 | 2.161 / 3.841 | 6.000 / 4.435 | 4.913 / 5.013 / -2.987 |
+| H.264 3 Search | 7.852 | 16 | 2.676 / 6.580 | 8.580 / 7.230 | 7.394 / 7.494 / -0.506 |
+
+Ordinary replay had little margin. On the first H.264 walk, all ten
+chunks validated during motion showed increasing lag. On repeat,
+the same codec kept roughly two seconds of lag. HEVC ran close to
+10 samples/s twice, then fell to 8.74 on the final walk. Searches
+added 42 calls and 31.5 MiB of native crops per walk. The backlog
+grew on both codecs. Timing varies on this shared host. Across
+12 sustained replays, 0, 3 and 5 finished within 1, 3 and 5 s of
+input end. From the last sighting the counts were 0, 3 and 4.
+From projected close they were 8, 12 and 12. No final-detail
+deadline has been set.
+
+**Fluent and resources.** The table shows the final walks and stalls. Each
+first-track time has one observation from measured input start.
+Person p95 starts at first visibility on each pass, with 12 passes
+in sustained motion and two in each short walk or stall. Calls
+count detector inputs, including two-tile scans and native searches.
+Recovery CPU is a subset of total CPU. Clear inference is wall time.
+
+| Case | Run | First / person p95 ms | Overwrites | Fluent / Clear calls | CPU s | Recovery CPU s | Clear inference s | Peak MiB |
+|---|---|---:|---:|---:|---:|---:|---:|---:|
+| busy | HEVC 3 Fluent | 380 / 371 | 0 | 77 / — | 11.3 | — | — | 438.5 |
+| busy | HEVC 3 Replay | 378 / 364 | 0 | 77 / 77 | 31.3 | 8.39 | 2.08 | 1024.7 |
+| busy | HEVC 3 Search | 392 / 432 | 1 | 75 / 84 | 34.7 | 8.23 | 2.38 | 1127.2 |
+| sustained | HEVC 3 Fluent | 416 / 398 | 0 | 477 / — | 76.8 | — | — | 559.4 |
+| sustained | HEVC 3 Replay | 390 / 404 | 0 | 477 / 477 | 196.4 | 49.48 | 13.28 | 1169.3 |
+| sustained | HEVC 3 Search | 410 / 455 | 0 | 477 / 519 | 205.3 | 49.30 | 14.06 | 1218.2 |
+| stall | HEVC 3 Replay | 381 / 369 | 0 | 77 / 37 | 21.8 | 3.92 | 1.02 | 1168.8 |
+| busy | H.264 3 Fluent | 378 / 376 | 0 | 77 / — | 11.2 | — | — | 589.6 |
+| busy | H.264 3 Replay | 383 / 367 | 0 | 77 / 77 | 29.8 | 6.74 | 2.07 | 1155.8 |
+| busy | H.264 3 Search | 416 / 450 | 1 | 75 / 84 | 34.5 | 7.21 | 2.53 | 1163.8 |
+| sustained | H.264 3 Fluent | 414 / 460 | 3 | 471 / — | 86.7 | — | — | 554.8 |
+| sustained | H.264 3 Replay | 423 / 495 | 1 | 475 / 477 | 183.7 | 40.02 | 12.77 | 1237.5 |
+| sustained | H.264 3 Search | 421 / 410 | 0 | 477 / 519 | 196.5 | 40.88 | 13.89 | 1282.1 |
+| stall | H.264 3 Replay | 392 / 373 | 0 | 77 / 37 | 21.0 | 3.34 | 0.97 | 1213.5 |
+
+Across all 18 sustained walks, Fluent p95 was 430 ms for first
+track and 431 ms for person confirmation over 216 passes. Six
+of 4,320 previews were overwritten, three during a Fluent-only
+control. No scan gaps. Each walk confirmed all six outbound
+passes, six returns and six moving bicycles. Excluding parked
+matches, Fluent confirmed 71–72 of 114 moving bicycle samples
+per walk. It confirmed 82–84 of 90 outbound and 29–30 of 72
+return samples, with 17–18 eligible return views.
+
+All 12 sustained Clear intervals validated 480 pictures and
+sampled 240 each. Every interval confirmed all 18 moving passes,
+with 84 outbound, 30 return and 72 moving bicycle matches.
+Each returned 84 outbound and 18 return crops. Search added six
+extra vehicle boxes per walk. Ordinary replay added none.
+The largest sampled ring was 24.5 MiB. Clear spent just 4–6 ms
+total per walk waiting for detector dispatch. The measurements
+cannot separate time waiting for the next prepared picture from
+startup, pipe transfers or the rest of the scan and crop exchange.
+
+**Quiet and short walks.** Both full comparisons kept all 40 Fluent
+previews per quiet run. One scan, no replay trigger. Across the 12
+four-second busy runs, Fluent first track was 420 ms p95 and person
+confirmation was 432 ms p95 over 24 passes. Three searches each cost
+one Fluent preview. All directions and moving bicycles still had
+confirmed matches. All eight triggered intervals covered 80 pictures
+and returned 14 outbound and three return crops each. Each search
+added seven calls, 5.25 MiB and one extra vehicle box.
+
+Ordinary detail finished 2.53–2.86 s after input end. Searches
+finished 3.12–3.45 s after input end. From input end or the last
+sighting, 0, 4 and 8 of 8 finished by 1, 3 and 5 s. All eight
+finished before projected close.
+
+**Stalls.** In all four runs the four-second Clear interruption
+tripped the reader watchdog. One two-second chunk had validated.
+The reset left the interval incomplete with no final timing.
+All 40 Fluent previews survived each stall, with both directions
+and the moving bicycle confirmed. The 14 provisional crops per
+interrupted interval cannot support a replacement.
+
+**Distant objects.** The 1.4 s drawings gave the same results on
+both codecs in each full comparison. Ordinary motion triggered the
+car at 200 ms. The fine Fluent gate triggered the bicycle and clutter
+at 300 ms. Neither ordinary replay nor adding that gate alone confirmed
+the bicycle or car. Each native search cost four extra calls and
+3 MiB. All four bicycles and four cars gained three reliable matches
+each, with the correct tentative type. All four clutter searches
+returned nothing. Of these 12 searches, 0, 12 and 12 completed within
+1, 3 and 5 s of input end. No Fluent match meant no projected close.
+
+**Picture ownership.** The [pipe tests](../../../services/camera/tests/test_replay_capacity.py)
+blocked preparation of a second picture until the first decision
+started. The first reply still read the first plane. A reply naming
+the second picture was rejected. [Reordered crossings](../../../services/camera/tests/test_clear_tracks.py)
+kept both people on their own Clear segments through the seam.
+Masked inputs and 19 crops per codec matched the serial control
+through a keyframe and final flush. Sampling every other picture
+also matched, with nine crops per codec. Expiry, reset, changed
+masks, timeout, a new session during crop transfer and cancellation
+discarded the interrupted work and freed admission.
+
+The separate [full-size diagonal check](#native-rgb-allocation)
+compared the overlapping child with the four-band heap control.
+Across both codecs and two exclusion sides, all 24 previews and
+72 native 160 × 120 crops matched byte for byte. The exposed luma
+identified each sampled picture. The exclusion edge stayed black
+across all three band joins. Skipped pictures had no crops. The
+children respected the memory cap and exited.
+
+**Decision.** Retain Fluent and keep the experiment out of the
+service. Both codecs fell behind on the final sustained walks.
+[Measure delays during overlap](../../camera-integration.md#cam-24)
+before selecting one improvement to retest. Keep the original
+deadlines, privacy limits, moving cases and both search policies.
+These CPU tests used generated video only. No physical camera,
+accelerator, recognition, visit writes, deployment or delivery.
+Longer operation and interference with chat or voice remain untested.
+
 ## Release and recovery
 
 Use the [quick start](runbook.md) for dashboard access.
