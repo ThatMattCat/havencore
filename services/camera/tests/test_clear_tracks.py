@@ -53,9 +53,9 @@ def row(center, label="person", score=0.95, width=0.08):
     return Detection(label, score, (center - width / 2, 0.42, center + width / 2, 0.58))
 
 
-def open_tracks(clock, detector, fps=10):
+def open_tracks(clock, detector, fps=10, **config):
     trigger = clock.until(1000)
-    profile = replace(camera(motion=False), masks=MASKS)
+    profile = replace(camera(motion=False, **config), masks=MASKS)
     with patch("haven_camera.ingest._now", return_value=clock.now):
         return ClearTracks(
             clock.capture, PLANE, trigger, profile, detector, fps=fps, **MARGINS
@@ -268,6 +268,64 @@ class ClearTrackTests(unittest.IsolatedAsyncioTestCase):
                         "reply",
                     ):
                         self.assertGreater(timings[stage], 0)
+
+    @unittest.skipUnless(find_spec("onnxruntime"), "requires CPU detector")
+    async def test_parallel_tiles_keep_reordered_mask_edge_crops(self):
+        if not HEAP_SUPPORTED:
+            self.skipTest("requires glibc")
+        from replay_capacity import TrialPool
+
+        from haven_camera.cpu import CpuDetector
+
+        class Tile(Recorded):
+            manifest, size = CpuDetector.manifest, CpuDetector.size
+            _busy = False
+
+            async def detect(self, image, deadline):
+                self.inputs.append(image.tobytes())
+                # Only the left tile contains the scripted person. Its native
+                # head straddles the mask edge at column 52.
+                if image.getpixel((20, 150)) == (0, 0, 0):
+                    return (row(0.21, width=0.14),)
+                return ()
+
+        async def collect(feed, parallel):
+            clock = Timeline(*feed)
+            left, right = Tile(), Tile()
+            with patch("replay_capacity.CpuDetector", return_value=right):
+                pool = TrialPool(
+                    [PLANE.camera], Path("unused"), left, parallel=parallel
+                )
+            child = experiment(True, bands=True, heap=True, overlap=True)
+            async with pool:
+                tracks = open_tracks(clock, pool, preferred="cpu", layout="tiles")
+                clock.until(4000)
+                tracks.advance(clock.start + 2000, final=True)
+                frames = []
+                with patch.object(recovery, "worker", return_value=child):
+                    self.assertFalse((await tracks.read(frames.append)).gaps)
+                self.assertTrue(tracks.complete)
+            self.assertEqual(len(pool.clear_pairs), 20)
+            self.assertEqual(tracks.counts["crops"], 19)
+            crops = []
+            for tick, frame in enumerate(frames[1:], 6):
+                (view,) = frame.views
+                self.assertEqual(view.source, frame.scan.source)
+                self.assertEqual(view.source.observed_ms, clock.start + tick * 100)
+                cut = (52 - view.region[0]) * 3
+                self.assertGreater(cut, 0)
+                self.assertEqual(view.head.rgb[:cut], bytes(cut))
+                level = round((view.head.rgb[cut] * 219 / 255 - 16) / 4)
+                self.assertEqual(level, tick)
+                crops.append((view.source.sequence, view.region, view.head))
+            if parallel:
+                return list(zip(left.inputs, right.inputs, strict=True)), crops
+            return list(zip(left.inputs[::2], left.inputs[1::2], strict=True)), crops
+
+        for codec, feed in self.feeds.items():
+            with self.subTest(codec=codec):
+                control = await collect(feed, False)
+                self.assertEqual(await collect(feed, True), control)
 
     async def check_crossing(self, feed, detector):
         clock = Timeline(*feed)

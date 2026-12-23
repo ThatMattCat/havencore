@@ -30,7 +30,7 @@ from haven_camera.clear_replay import ClearWindow
 from haven_camera.clear_tracks import ClearFrame, ClearTracks
 from haven_camera.coral import CoralPool, CoverageGap
 from haven_camera.cpu import CpuDetector
-from haven_camera.detection import Scanner
+from haven_camera.detection import Inference, Scanner, StaleFrame, infer
 from haven_camera.domain import Detection
 from haven_camera.face_views import CroppedPicture
 from haven_camera.ingest import Limits, SampleClock, Supervisor, _now
@@ -188,8 +188,11 @@ class ReadyWalk:
 class TrialPool(CoralPool):
     """One CPU FIFO, with at most one pending scan per camera and stream."""
 
-    def __init__(self, cameras: list[str], model: Path, cpu: CpuDetector):
+    def __init__(
+        self, cameras: list[str], model: Path, cpu: CpuDetector, *, parallel=False
+    ):
         super().__init__(cameras, None, model, cpu)
+        self.partner = CpuDetector(model) if parallel else None
         self.service = Counter()
         self.calls = Counter()
         self.clear_pairs = []
@@ -202,7 +205,10 @@ class TrialPool(CoralPool):
         return sum(self.waits["main"])
 
     async def detect_frame(self, source, images, current, deadline):
-        if source.stream in self.pending:
+        # Cancellation can outlive the awaiting task. CpuDetector._finished
+        # drains the native job and clears _busy. Keep both slots together.
+        draining = self.partner and (self._cpu._busy or self.partner._busy)
+        if source.stream in self.pending or draining:
             self.counts["busy"] += 1
             raise CoverageGap("busy")
         self.pending.add(source.stream)
@@ -233,15 +239,48 @@ class TrialPool(CoralPool):
         role = source.stream[1]
         start = perf_counter()
         try:
-            result = await super()._dispatch(source, images, current, deadline)
+            if self.partner and role == "main" and len(images) == 2:
+                result = await self._pair(images, current, deadline)
+                self.counts["cpu_frames"] += 1
+            else:
+                result = await super()._dispatch(source, images, current, deadline)
             self.calls[role] += len(images)
             if role == "main" and len(images) == 2:
-                # Two sequential detector calls in one Clear scan. Exclude
+                # Two detector calls in one Clear scan. Exclude
                 # single-image scans, including all native detail searches.
                 self.clear_pairs.append(perf_counter() - start)
             return result
         finally:
             self.service[role] += perf_counter() - start
+
+    async def _pair(self, images, current, deadline):
+        """Run the two windows of one Clear frame under the scanner's deadline."""
+        loop = asyncio.get_running_loop()
+        if loop.time() >= deadline:
+            raise asyncio.TimeoutError
+        jobs = [
+            asyncio.create_task(infer(cpu, (image,), current, deadline))
+            for cpu, image in zip((self._cpu, self.partner), images, strict=True)
+        ]
+        try:
+            # gather preserves window order even when the second call wins.
+            first, second = await asyncio.gather(*jobs)
+        except BaseException as error:
+            # A failure in one child does not automatically cancel its sibling.
+            for job in jobs:
+                job.cancel()
+            await asyncio.gather(*jobs, return_exceptions=True)
+            if isinstance(error, RuntimeError):
+                self.counts["cpu_unavailable"] += 1
+                raise CoverageGap("cpu_unavailable") from None
+            raise
+        if loop.time() >= deadline:
+            raise asyncio.TimeoutError
+        if current() is not True:
+            raise StaleFrame
+        if first.producer != second.producer:
+            raise ValueError("inconsistent Clear detector")
+        return Inference(first.producer, first.regions + second.regions)
 
 
 class Usage:
@@ -693,10 +732,13 @@ async def trial(
     heap: bool = False,
     dedicated: bool = False,
     combined: bool = False,
+    parallel: bool = False,
     samples: list[bytes] | None = None,
 ) -> dict:
     """Time loaded detectors through drain. Limit combined trials to one camera."""
     names = [f"cam{i}" for i in range(count)]
+    if parallel and not combined:
+        raise ValueError("parallel Clear calls require combined replay")
     if combined:
         if (
             count != 1
@@ -709,7 +751,11 @@ async def trial(
         threaded = bands = heap = dedicated = True
     elif dedicated and (mode != "scan" or count != 1 or fps != 10):
         raise ValueError("dedicated CPU requires one ready walk at 10 fps")
-    extra = TrialPool(names, model, CpuDetector(model)) if dedicated else None
+    extra = (
+        TrialPool(names, model, CpuDetector(model), parallel=parallel)
+        if dedicated
+        else None
+    )
     usage = Usage(threaded, profile, bands, heap, combined)
     begin, parent, children = perf_counter(), process_time(), child_cpu()
     monitor = asyncio.create_task(usage.monitor())
@@ -762,7 +808,8 @@ async def trial(
         "overlap_profile": usage.profile.report(cameras[0]["replay"])
         if usage.profile
         else None,
-        "cpu_sessions": len(pools),
+        "parallel_calls": parallel,
+        "cpu_sessions": len(pools) + int(parallel),
         "peak_parent_threads": usage.parent_threads,
         "clear_wait_s": round(clear_pool.clear_wait, 3),
         "clear_pair_scans": len(clear_pool.clear_pairs),
@@ -871,6 +918,7 @@ async def compare(
     fps: int,
     *,
     compare_threads: bool = False,
+    compare_calls: bool = False,
     combined: bool = False,
     profile: bool = False,
     comparison: str | None = None,
@@ -886,15 +934,14 @@ async def compare(
             if combined and case == "sustained":
                 modes += ("search",)
             for mode in modes:
-                variants = [(False, profile and not combined)]
-                if combined and profile and mode != "fluent":
-                    # Pair each measured walk with the same uninstrumented
-                    # packets. Reverse order on the second codec.
-                    order = (False, True) if codec == "hevc" else (True, False)
-                    variants = [(False, p) for p in order]
+                variants = (False,)
+                if combined and (profile or compare_calls) and mode != "fluent":
+                    # Pair each variant with the same uninstrumented packets.
+                    # Reverse order on the second codec.
+                    variants = (False, True) if codec == "hevc" else (True, False)
                 elif compare_threads and mode != "fluent":
-                    variants.append((True, profile))
-                for threaded, measured in variants:
+                    variants = (False, True)
+                for candidate in variants:
                     result = await trial(
                         model,
                         cpu,
@@ -904,8 +951,9 @@ async def compare(
                         n,
                         mode,
                         fps,
-                        threaded=threaded,
-                        profile=measured,
+                        threaded=compare_threads and candidate,
+                        profile=profile and (not combined or candidate),
+                        parallel=compare_calls and candidate,
                         combined=combined and mode != "fluent",
                     )
                     print(json.dumps(result), flush=True)
@@ -955,13 +1003,21 @@ def run() -> None:
         action="store_true",
         help="Repeat replay with four Clear decoder threads",
     )
-    parser.add_argument(
+    measurement = parser.add_mutually_exclusive_group()
+    measurement.add_argument(
         "--profile-clear", action="store_true", help="Time completed Clear exchanges"
+    )
+    measurement.add_argument(
+        "--compare-calls",
+        action="store_true",
+        help="Pair serial and parallel two-image Clear scans in --combined replay",
     )
     parser.add_argument(
         "--fps", type=int, choices=(10, 5), default=10, help="Clear only"
     )
     options = parser.parse_args()
+    if options.compare_calls and not options.combined:
+        parser.error("--compare-calls requires --combined")
     if (
         options.combined or options.comparison in ("heap", "detectors")
     ) and not HEAP_SUPPORTED:
@@ -1002,6 +1058,7 @@ def run() -> None:
                     counts,
                     options.fps,
                     compare_threads=options.compare_threads,
+                    compare_calls=options.compare_calls,
                     combined=options.combined,
                     profile=options.profile_clear,
                     comparison=options.comparison,

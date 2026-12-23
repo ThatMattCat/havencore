@@ -327,10 +327,14 @@ prepare the next masked picture while waiting for the crop decision
 on the current one. It kept both pictures private and sent only
 the requested previews and crops in presentation order. Both codecs
 accumulated lag even with searches off. [Timing the overlap](verification.md#combined-replay-delays)
-showed that regular scans took most of each chunk. The next CPU
-experiment will run the two detector calls for one Clear scan
-concurrently. Keep one pending frame, preserve input order and
-discard the whole scan if either call fails or becomes stale.
+showed that regular scans took most of each chunk. [Parallel calls](verification.md#parallel-clear-calls)
+used two Clear CPU sessions for one pending frame. The experiment
+kept input order and discarded the whole scan on failure or expiry.
+This reduced scan time, but searches still grew the backlog.
+Next, test sharing startup across at most three consecutive chunks
+of one interval. Keep one supervised slot until child exit and the
+same 10 s deadline for the entire recovery. Reset the decoder and
+check coverage at every chunk boundary.
 Require a [full retest](../../camera-integration.md#cam-24)
 at 10 samples/s before connecting the passes. Use a broad window around
 the activity, then build a self-contained result entirely on Clear.

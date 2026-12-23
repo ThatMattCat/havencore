@@ -316,12 +316,27 @@ Never transfer boxes or names between streams.
   timings, links and [commands](../services/camera/README.md#timing-combined-replay).
   Updated design, milestones, plan and board. No service or live changes.
 
-- [ ] CAM-24l · Retest parallel Clear calls
+- [x] CAM-24l · Retest parallel Clear calls
   Compare serial and parallel calls within one scan.
   Run full [combined replay](camera-integration.md#cam-24) on both
   codecs at 10 fps. Require prompt Fluent, moving coverage, exact
   masked crops, useful detail, safe stalls and stable backlog
   through drain. On failure keep Fluent, hold CAM-25 and revise.
+  **Measured.** In [76 generated runs](services/camera/verification.md#parallel-clear-calls),
+  parallel replay kept moving coverage and exact masked crops.
+  All four parallel search walks fell behind at 9.36–9.80 samples/s
+  before draining. Keep Fluent and hold CAM-25. Test bounded
+  worker reuse next. Passed 167 camera tests, 46 repeated from
+  the source archive, three queue tests and Ruff. Checked timings,
+  links and [commands](../services/camera/README.md#parallel-clear-calls).
+  Updated design, milestones, plan and board. No service or live changes.
+
+- [ ] CAM-24m · Test Clear worker reuse
+  Compare [parallel replay](camera-integration.md#cam-24) with
+  fresh and reused children. Keep one slot and 10 s total for
+  up to three chunks. Check isolation and cleanup. Retest both
+  codecs at 10 fps with and without searches. Require a full
+  pass for CAM-25. On failure keep Fluent and revise.
 
 ### CAM-25 · Improve one visit over time
 

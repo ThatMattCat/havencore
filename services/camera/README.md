@@ -707,6 +707,43 @@ person passes, live overwrites, and first track and person p95.
 A stalled reader must leave replay incomplete with no final timing.
 Compare gate and search results on the distant drawings and clutter.
 
+#### Parallel Clear calls
+
+Repeat [combined replay](#combined-clear-replay) on Linux with the
+same [pinned CPU model](#reproduce-the-benchmark). Run the matrix
+alone with working local asyncio wake-ups. It uses one generated
+camera, 10 Clear samples/s and both codecs. The second command
+repeats just the sustained walks.
+
+```sh
+out=$(mktemp -d)
+export OPENBLAS_NUM_THREADS=1 PYTHONPATH=.
+timeout --kill-after=5s 1500s python -B tests/replay_capacity.py \
+  --combined --compare-calls > "$out/full.jsonl"
+timeout --kill-after=5s 600s python -B tests/replay_capacity.py \
+  --combined --compare-calls --case sustained > "$out/repeat.jsonl"
+PYTHONPATH=.:tests python -B -m unittest -v test_replay_capacity test_clear_tracks
+```
+
+Each full comparison emits 66 JSON lines. Fluent alone runs once per
+quiet, busy and sustained case per codec. Each replay, gate or search
+pair uses identical packets. HEVC runs serial first and H.264 runs
+parallel first. Keep profiling separate. With `parallel_calls=true`,
+two of the three CPU sessions serve Clear. Each two-image submission
+still counts as one scan. `clear_pair_s` measures elapsed dispatch
+time across those scans through drain. Both calls share the frame's
+400 ms deadline. Results stay in input order. A failed, stale,
+cancelled or late pair contributes no detections. Both native calls
+must drain before another Clear submission. Fluent and single-image
+detail searches keep their own existing behavior.
+
+Check [the results](../../docs/services/camera/verification.md#parallel-clear-calls)
+against the serial control. Compare moving passes, crop ownership,
+useful search hits, Fluent first track and person p95, overwrites,
+CPU and peak RSS. Check lag throughout input as well as time to
+drain. Faster pairs alone cannot establish sustained capacity.
+The extra session is confined to the test harness.
+
 #### Timing combined replay
 
 Use the same Linux setup and pinned model as [combined replay](#combined-clear-replay).

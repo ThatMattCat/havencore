@@ -5062,6 +5062,189 @@ These walks alone cannot establish capacity or unlock CAM-25.
 No physical inputs, accelerator, recognition, visit writes, delivery
 or deployment.
 
+### Parallel Clear calls
+
+CAM-24l, 2026-12-23 UTC, camera 0.35.10. **Keep Fluent and hold
+CAM-25.** Running the two inputs of one Clear scan concurrently
+reduced detector time. All four parallel walks without searches
+exceeded 10 samples/s. With native searches enabled, both codecs
+fell behind in both groups.
+
+**Method.** The [comparison](../../../services/camera/README.md#parallel-clear-calls)
+reuses [combined replay](#combined-clear-replay) on one generated
+camera. Fluent runs independently on H.264 at 1536 × 432 and 10 fps.
+Clear reads 7680 × 2160 HEVC or H.264 at 20 fps and scans masked
+1536 × 432 previews at 10 fps. Only the activity interval crosses
+streams. Within each policy the serial and parallel runs use the
+same packets. HEVC runs serial first and H.264 runs parallel first.
+Group 1 ran all 66 trials from the checkout. Group 2 repeated
+the ten sustained walks from the source archive with fresh fixtures.
+
+The [test pool](../../../services/camera/tests/replay_capacity.py)
+loads a third copy of the pinned CPU SSD for the second Clear input.
+Each session has four intra-op threads. A single Clear frame holds
+both calls under one 400 ms deadline. The normal scanner projects
+ordered results onto its own windows. Single-image scans, including
+native searches, still use the first Clear session. The four-thread,
+four-band child can prepare one picture ahead. The 28 s / 64 MiB
+ring, one recovery at a time, two-second chunks, 10 s recovery
+deadline, 1.5 GiB child limit and 8 MiB preview cap are unchanged.
+
+**Sustained motion.** Pair time sums elapsed dispatch for the
+238 two-image submissions through drain. Throughput divides
+samples by service time for whole chunks validated during the
+24 s input. Lag is elapsed time minus validated source end at
+the first and last such chunks. Peak pending includes in-flight
+work. Oldest waiting measures age behind a validated chunk.
+The last column times completion from input end, last reliable
+Fluent sighting and projected close after eight seconds of quiet.
+Negative values mean the replay finished before close.
+
+| Walk | Pair time s | Samples/s | Source s by 24 s | First / last lag s | Peak pending / oldest waiting s | From end / last / close s |
+|---|---:|---:|---:|---:|---:|---:|
+| HEVC 1 Replay serial | 12.94 | 8.715 | 18 | 2.373 / 4.839 | 6.839 / 5.608 | 6.038 / 6.138 / -1.862 |
+| HEVC 1 Replay parallel | 7.17 | 11.010 | 22 | 1.835 / 1.903 | 4.180 / 2.180 | 1.805 / 1.905 / -6.095 |
+| HEVC 1 Search serial | 14.34 | 7.466 | 16 | 2.705 / 7.709 | 9.709 / 10.427 | 11.527 / 11.627 / 3.627 |
+| HEVC 1 Search parallel | 7.79 | 9.362 | 20 | 2.187 / 3.655 | 5.655 / 3.727 | 4.137 / 4.237 / -3.763 |
+| H.264 1 Replay parallel | 7.63 | 10.886 | 22 | 2.052 / 1.914 | 4.270 / 2.270 | 2.011 / 2.111 / -5.889 |
+| H.264 1 Replay serial | 13.80 | 8.562 | 18 | 2.484 / 5.210 | 7.210 / 6.273 | 6.799 / 6.899 / -1.101 |
+| H.264 1 Search parallel | 7.77 | 9.796 | 20 | 2.008 / 2.822 | 4.822 / 2.828 | 2.992 / 3.092 / -4.908 |
+| H.264 1 Search serial | 14.47 | 7.614 | 16 | 3.002 / 7.343 | 9.343 / 9.865 | 10.872 / 10.972 / 2.972 |
+| HEVC 2 Replay serial | 10.86 | 10.132 | 20 | 2.077 / 2.221 | 4.249 / 2.249 | 2.889 / 2.989 / -5.011 |
+| HEVC 2 Replay parallel | 7.34 | 10.796 | 20 | 1.913 / 2.034 | 4.189 / 2.189 | 2.040 / 2.140 / -5.860 |
+| HEVC 2 Search serial | 14.00 | 7.672 | 16 | 2.696 / 7.157 | 9.157 / 9.848 | 10.799 / 10.899 / 2.899 |
+| HEVC 2 Search parallel | 7.57 | 9.621 | 20 | 2.113 / 3.159 | 5.162 / 3.285 | 3.778 / 3.878 / -4.122 |
+| H.264 2 Replay parallel | 7.36 | 11.155 | 20 | 1.827 / 2.104 | 4.361 / 2.361 | 1.926 / 2.026 / -5.974 |
+| H.264 2 Replay serial | 13.99 | 8.566 | 18 | 2.411 / 5.215 | 7.215 / 6.497 | 7.148 / 7.248 / -0.752 |
+| H.264 2 Search parallel | 7.75 | 9.715 | 20 | 2.070 / 2.995 | 4.995 / 2.995 | 3.333 / 3.433 / -4.567 |
+| H.264 2 Search serial | 14.84 | 7.526 | 16 | 2.715 / 7.522 | 9.522 / 10.236 | 11.443 / 11.543 / 3.543 |
+
+Parallel replay without searches sustained 10.80–11.16 samples/s.
+Lag varied between 1.81 and 2.36 s while motion continued. Only one
+of four serial controls reached 10 samples/s. With searches, parallel
+calls cut two-image dispatch time by 46–48% and total chunk service
+time by 22–25% through drain. Throughput rose from 7.47–7.67 to
+9.36–9.80 samples/s. All four parallel search walks still gained
+0.81–1.47 s of lag during motion. They finished 2.99–4.14 s after
+input stopped. Timing varies on this shared host.
+
+Of 16 sustained replays, 0, 6 and 9 finished within 1, 3 and 5 s
+of input end. From last sighting the counts were 0, 5 and 9.
+From projected close they were 12, 14 and 16. All eight parallel
+replays finished before projected close. This does not establish
+capacity for a longer interval. No final-detail deadline was set.
+
+**Fluent and resources.** First track measures time from input
+start. Person p95 uses time from first visibility across 12 passes
+per walk. Calls count individual images. CPU sums parent and child
+core-seconds through drain. Recovery CPU uses the last sampled
+child counters and is part of the total. Peak MiB sums RSS sampled
+every 50 ms, which can miss peaks and double count shared pages.
+Timing excludes generation and model loading.
+
+| Walk | First / person p95 ms | Overwrites | Fluent / Clear calls | CPU s | Recovery CPU s | Peak MiB |
+|---|---:|---:|---:|---:|---:|---:|
+| HEVC 1 Fluent | 416 / 415 | 0 | 477 / — | 81.2 | — | 631.8 |
+| HEVC 1 Replay serial | 393 / 396 | 0 | 477 / 477 | 194.9 | 48.99 | 1250.1 |
+| HEVC 1 Replay parallel | 415 / 428 | 0 | 477 / 477 | 207.7 | 46.31 | 1305.7 |
+| HEVC 1 Search serial | 416 / 495 | 0 | 477 / 519 | 213.8 | 49.60 | 1322.4 |
+| HEVC 1 Search parallel | 421 / 821 | 2 | 473 / 519 | 221.8 | 46.81 | 1363.9 |
+| H.264 1 Fluent | 414 / 423 | 0 | 477 / — | 85.7 | — | 653.0 |
+| H.264 1 Replay parallel | 389 / 419 | 0 | 477 / 477 | 202.6 | 37.39 | 1364.4 |
+| H.264 1 Replay serial | 402 / 408 | 0 | 477 / 477 | 194.2 | 41.03 | 1399.6 |
+| H.264 1 Search parallel | 421 / 434 | 1 | 475 / 519 | 211.4 | 37.38 | 1436.3 |
+| H.264 1 Search serial | 426 / 557 | 2 | 473 / 519 | 207.1 | 41.87 | 1420.4 |
+| HEVC 2 Fluent | 382 / 377 | 0 | 477 / — | 66.8 | — | 344.9 |
+| HEVC 2 Replay serial | 379 / 417 | 0 | 477 / 477 | 179.8 | 48.96 | 1081.6 |
+| HEVC 2 Replay parallel | 414 / 434 | 0 | 477 / 477 | 209.0 | 46.42 | 1306.7 |
+| HEVC 2 Search serial | 424 / 798 | 1 | 475 / 519 | 211.9 | 49.38 | 1324.5 |
+| HEVC 2 Search parallel | 426 / 452 | 0 | 477 / 519 | 220.3 | 46.88 | 1343.5 |
+| H.264 2 Fluent | 385 / 415 | 1 | 475 / — | 72.6 | — | 625.4 |
+| H.264 2 Replay parallel | 395 / 412 | 0 | 477 / 477 | 200.4 | 38.11 | 1311.2 |
+| H.264 2 Replay serial | 415 / 423 | 0 | 477 / 477 | 194.4 | 40.90 | 1359.0 |
+| H.264 2 Search parallel | 424 / 463 | 1 | 475 / 519 | 214.0 | 38.67 | 1402.9 |
+| H.264 2 Search serial | 417 / 483 | 1 | 475 / 519 | 208.7 | 41.08 | 1404.0 |
+
+Across 20 sustained walks, Fluent p95 was 426 ms for the first
+track and 428 ms for person confirmation across 240 passes.
+Parallel runs alone gave 426 and 434 ms. One return on parallel
+HEVC search took 821 ms. Of 4,800 measured previews, nine were
+overwritten, four each on parallel and serial searches and one
+on Fluent alone. No scan gaps. All 18 moving passes per walk
+survived. Fluent confirmed 83–84 of 90 outbound samples, 28–30
+of 72 returns and 71–72 of 114 moving bicycle samples per walk.
+Each return set yielded 16–18 eligible views.
+
+Every sustained Clear interval validated 480 pictures and sampled
+240. Each had 84 outbound, 30 return and 72 moving bicycle matches,
+with 84 outbound and 18 return crops. Each search added 42 calls,
+31.5 MiB and six extra vehicle boxes. Dispatch wait totalled
+4–6 ms per walk. The largest sampled ring was 24.5 MiB. Parallel
+searches used 4.3–8.4 additional CPU seconds per walk compared
+with their serial controls. Peak parent threads rose from 12–14
+to 17 across the sustained replay runs. RSS peaked at 1,436 MiB.
+
+**Quiet and short walks.** All six quiet runs delivered 40 measured
+Fluent previews and one scan each. No replay opened. Across ten
+four-second busy walks, Fluent p95 was 431 ms for first track and
+409 ms for person confirmation across 20 passes. One preview out
+of 400 was overwritten during parallel HEVC search. All ten kept
+both directions and the moving bicycle. Each of eight Clear
+intervals validated 80 pictures and returned 14 outbound crops
+and three return crops. Each search added seven calls, 5.25 MiB
+of masked RGB and one extra vehicle box.
+
+Parallel replay finished 1.95–2.02 s after input end without
+searches and 2.30–2.35 s with them. Serial replay took 2.89–2.95 s
+and 3.73–3.81 s respectively. Of the eight replays, 0, 6 and 8
+finished within 1, 3 and 5 s of input end. From last sighting the
+counts were 0, 5 and 8. All finished before projected close.
+
+**Stalls.** All four interruptions tripped the Clear watchdog.
+Only the first two seconds validated. Each run discarded the
+incomplete interval with a reset and no final timing. The 14
+provisional crops cannot support a replacement. Fluent kept all
+160 measured previews and all moving passes. First track and
+person p95 were 418 and 486 ms respectively.
+
+**Distant objects.** Ordinary motion triggered the car at 200 ms.
+The finer Fluent check triggered the bicycle and clutter at 300 ms.
+Neither ordinary replay nor the finer trigger alone confirmed the
+distant bicycle or car. Each of the four bicycle and four car
+searches produced three confirmed matches and the correct tentative
+type. All four clutter searches returned nothing. Each search cost
+four extra single-image calls and 3 MiB. All 12 finished between
+1.175 and 2.144 s after input end, with no reliable Fluent sighting
+to project a close. These results show what the searches added on
+drawings. Their value on household footage remains untested.
+
+**Picture ownership and failure.** In the [reordering test](../../../services/camera/tests/test_clear_tracks.py)
+the scanner issued two tiles on each of 20 pictures per codec.
+The scripted person occupied the left tile. Serial and parallel
+inputs and all 19 native crops per codec matched byte for byte
+across a keyframe and the final flush. The excluded side stayed
+black. Luma on the exposed side identified each picture.
+
+The [pool tests](../../../services/camera/tests/test_replay_capacity.py)
+finished the second call first and checked input order, the shared
+deadline and a single-image follow-up. Failure cancelled the other
+call. A stale or late pair contributed no results. Cancellation
+requested termination of both simulated native calls. A new
+submission was refused until both had drained, including their
+late errors.
+
+**Decision.** Keep Fluent and leave the service unchanged. Hold
+CAM-25 and CAM-26. A parallel search chunk took 2,042–2,136 ms
+on average during motion. The [earlier profiles](#combined-replay-delays)
+measured 308–323 ms for startup and cleanup per two-second chunk.
+Sharing that cost over three chunks could save about 205–215 ms
+per chunk if the cost is similar. Test [bounded reuse](../../camera-integration.md#cam-24)
+within one activity, keeping the recovery slot and original
+deadline through exit. Measure the gain and recheck isolation.
+The tests used generated CPU video only. No live access, USB,
+recognition, visit writes, deployment or delivery. Long runs and
+contention with voice or chat remain unverified.
+
 ## Release and recovery
 
 Use the [quick start](runbook.md) for dashboard access.

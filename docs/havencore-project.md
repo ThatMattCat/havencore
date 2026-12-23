@@ -94,8 +94,10 @@ held two masked native pictures at most, kept the moving passes
 and drained after input ended. Even without optional searches,
 both codecs fell behind on the final sustained walks. Keep Fluent
 and leave the service unchanged. [Regular Clear scans](services/camera/verification.md#combined-replay-delays)
-took 59–64% of chunk time. Test running both detector calls
-for one Clear scan concurrently under the same deadline.
+took 59–64% of chunk time. [Parallel calls](services/camera/verification.md#parallel-clear-calls)
+within one scan saved time but sustained searches still fell behind.
+Test sharing child startup across consecutive chunks of one activity,
+with one recovery slot and the original deadline.
 Hold CAM-25 and CAM-26 until a full one-camera retest preserves
 useful detail and keeps up during motion on both codecs.
 If detection is slow on either pass, the [USB Coral](camera-integration.md#when-to-try-the-coral)

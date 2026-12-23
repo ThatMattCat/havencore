@@ -5,6 +5,7 @@ import os
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
+from hashlib import sha256
 from importlib.util import find_spec
 from io import BytesIO
 from pathlib import Path
@@ -13,6 +14,7 @@ from unittest.mock import AsyncMock, Mock, patch
 
 EXTRAS = all(find_spec(name) for name in ("av", "lap", "numpy", "onnxruntime", "PIL"))
 if EXTRAS:
+    from PIL import Image
     from replay_capacity import (
         MASKS,
         PLANE,
@@ -349,6 +351,36 @@ class CapacityTests(unittest.IsolatedAsyncioTestCase):
                 self.assertIs(call.args[2], scene)
                 self.assertEqual(call.kwargs["combined"], call.args[6] != "fluent")
 
+    async def test_call_comparison_reverses_order_and_keeps_one_fluent_control(self):
+        model = Path("unused")
+        scene = (model, model, [])
+        with self.assertRaisesRegex(ValueError, "require combined"):
+            await trial(model, None, scene, "busy", "hevc", 1, "replay", parallel=True)
+        for codec, order in (("hevc", (False, True)), ("h264", (True, False))):
+            with (
+                patch("replay_capacity.CpuDetector"),
+                patch("replay_capacity.trial", return_value={}) as run,
+                patch("builtins.print"),
+            ):
+                await compare(
+                    model,
+                    {"sustained": scene, "stall": scene},
+                    codec,
+                    (1,),
+                    10,
+                    combined=True,
+                    compare_calls=True,
+                )
+            self.assertEqual(
+                [(c.args[6], c.kwargs["parallel"]) for c in run.await_args_list],
+                [("fluent", False)]
+                + [(m, p) for m in ("replay", "search", "replay") for p in order],
+            )
+            for call in run.await_args_list:
+                self.assertIs(call.args[2], scene)
+                self.assertFalse(call.kwargs["profile"])
+                self.assertEqual(call.kwargs["combined"], call.args[6] != "fluent")
+
     def test_combined_profile_counts_flush_overlap_only_once(self):
         # The second preview starts before the prior search returns. Its
         # decode, ready wait and part of its transfer are already covered.
@@ -584,6 +616,151 @@ class CapacityTests(unittest.IsolatedAsyncioTestCase):
         for role in ("sub", "main"):
             self.assertEqual(result["wait_ms"][role]["samples"], 1)
             self.assertIn(role, result["inference_s"])
+
+
+@unittest.skipUnless(EXTRAS, "requires video and detection extras")
+class ParallelTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        self.model = Path("unused")
+        self.stamp = Timestamp(("test", "main"), 1, 1, 0, START, START, 1, object())
+        self.left, self.right = [
+            Mock(size=CpuDetector.size, manifest=CpuDetector.manifest, _busy=False)
+            for _ in range(2)
+        ]
+        with patch("replay_capacity.CpuDetector", return_value=self.right):
+            self.pool = TrialPool(["test"], self.model, self.left, parallel=True)
+
+    async def test_reverse_completion_one_deadline_and_single_search(self):
+        started, release = asyncio.Event(), asyncio.Event()
+        deadline = asyncio.get_running_loop().time() + 1
+
+        async def first(image, end):
+            await release.wait()
+            return (image,)
+
+        async def second(image, end):
+            started.set()
+            return (image,)
+
+        self.left.detect = AsyncMock(side_effect=first)
+        self.right.detect = AsyncMock(side_effect=second)
+        async with self.pool as pool:
+            job = asyncio.create_task(
+                pool.detect_frame(self.stamp, (1, 2), lambda: True, deadline)
+            )
+            await asyncio.wait_for(started.wait(), 1)
+            with self.assertRaisesRegex(CoverageGap, "busy"):
+                await pool.detect_frame(self.stamp, (3,), lambda: True, deadline)
+            self.assertFalse(job.done())
+            release.set()
+            self.assertEqual((await job).regions, ((1,), (2,)))
+            self.left.detect.assert_awaited_once_with(1, deadline)
+            search = await pool.detect_frame(self.stamp, (3,), lambda: True, deadline)
+            self.assertEqual(search.regions, ((3,),))
+            self.right.detect.assert_awaited_once_with(2, deadline)
+            self.assertEqual(pool.calls, {"main": 3})
+            self.assertEqual(len(pool.clear_pairs), 1)
+            self.assertEqual(pool.counts["cpu_frames"], 2)
+
+    async def test_failed_partner_cancels_sibling_and_discards_scan(self):
+        started, stopped = asyncio.Event(), asyncio.Event()
+
+        async def first(*args):
+            started.set()
+            try:
+                await asyncio.Future()
+            finally:
+                stopped.set()
+
+        async def second(*args):
+            await started.wait()
+            raise RuntimeError("native diagnostic")
+
+        self.left.detect = first
+        self.right.detect = second
+        async with self.pool as pool:
+            deadline = asyncio.get_running_loop().time() + 1
+            with self.assertRaisesRegex(CoverageGap, "^cpu_unavailable$"):
+                await pool.detect_frame(self.stamp, (1, 2), lambda: True, deadline)
+            self.assertTrue(stopped.is_set())
+            self.assertFalse(pool.pending or pool.calls or pool.clear_pairs)
+
+    async def test_both_results_lost_on_expiry_or_stale_frame(self):
+        loop = asyncio.get_running_loop()
+        self.left.detect = AsyncMock(return_value=(1,))
+        self.right.detect = AsyncMock(return_value=(2,))
+        async with self.pool as pool:
+            current = Mock(side_effect=[True, True, False])
+            with self.assertRaises(StaleFrame):
+                await pool.detect_frame(self.stamp, (1, 2), current, loop.time() + 1)
+
+            async def late(image, end):
+                await asyncio.sleep(max(0, end - loop.time()) + 0.001)
+                return (image,)
+
+            self.right.detect.side_effect = late
+            with self.assertRaises(asyncio.TimeoutError):
+                await pool.detect_frame(
+                    self.stamp, (1, 2), lambda: True, loop.time() + 0.05
+                )
+            self.assertEqual(self.right.detect.await_count, 2)
+            self.assertFalse(pool.pending or pool.calls or pool.clear_pairs)
+
+    async def test_cancel_holds_both_slots_until_last_native_call_drains(self):
+        # Exercise the real CPU adapter, including termination and late errors.
+        path = Path(__file__)
+        loop = asyncio.get_running_loop()
+        started = [asyncio.Event(), asyncio.Event()]
+        release = [Event(), Event()]
+        options = []
+
+        def block(index, run_options):
+            options.append(run_options)
+            loop.call_soon_threadsafe(started[index].set)
+            release[index].wait(3)
+            raise RuntimeError("late")
+
+        with (
+            patch(
+                "haven_camera.cpu.MODEL_SHA256", sha256(path.read_bytes()).hexdigest()
+            ),
+            patch(
+                "haven_camera.cpu.ort.InferenceSession", side_effect=[Mock(), Mock()]
+            ),
+        ):
+            left = CpuDetector(path)
+            pool = TrialPool(["test"], path, left, parallel=True)
+        left._session.run.side_effect = lambda *args: block(0, args[-1])
+        pool.partner._session.run.side_effect = lambda *args: block(1, args[-1])
+        image = Image.new("RGB", (300, 300))
+        async with pool:
+            deadline = loop.time() + 2
+            job = asyncio.create_task(
+                pool.detect_frame(self.stamp, (image, image), lambda: True, deadline)
+            )
+            try:
+                await asyncio.wait_for(asyncio.gather(*(s.wait() for s in started)), 1)
+                job.cancel()
+                with self.assertRaises(asyncio.CancelledError):
+                    await job
+                self.assertTrue(all(o.terminate for o in options))
+                self.assertFalse(pool.pending or pool.calls or pool.clear_pairs)
+                for i, cpu in enumerate((left, pool.partner)):
+                    with self.assertRaisesRegex(CoverageGap, "busy"):
+                        await pool.detect_frame(
+                            self.stamp, (image,), lambda: True, deadline
+                        )
+                    release[i].set()
+                    while cpu._busy and loop.time() < deadline:
+                        await asyncio.sleep(0.005)
+                    self.assertFalse(cpu._busy)
+                    self.assertTrue(cpu.healthy())
+                left.detect = AsyncMock(return_value=())
+                await pool.detect_frame(self.stamp, (image,), lambda: True, deadline)
+                self.assertEqual(pool.calls, {"main": 1})
+            finally:
+                for gate in release:
+                    gate.set()
 
 
 @unittest.skipUnless(EXTRAS, "requires video and detection extras")
