@@ -3198,6 +3198,48 @@ visit or settings writes, deployment or alerts. Investigate startup
 format changes offline before another separately approved
 [walk](operator.md#video-only-walk). Keep the recognition pilot off.
 
+## One-login front walk
+
+2026-12-23 UTC, camera 0.35.4. **Offline only.** The
+[front launcher](operator.md#one-login-for-the-front-camera) separates
+operator preparation from a single hidden login. The walker enters no
+address, stream URLs or settings. The same two connections check sizes
+and run timing and tracking. There is no crop option or automatic retry.
+
+- **Joining a stream.** In the [packet tests](../../../services/camera/tests/test_front_walk.py),
+  20 dependent packets preceded a keyframe with new codec parameters.
+  The previous policy reset. The walk skipped the unusable prefix and
+  kept only the keyframe. A later parameter change invalidated the old
+  packets. Size and time base changes also stopped startup. Diagnostics
+  identified the changed fields without printing parameter data.
+- **Terminal.** In the network-disabled CPU image, fake credentials and
+  an unavailable source yielded no cue. With two generated loopback
+  feeds substituted for the camera, the operator and walker each saw
+  one cue. The readers checked 1536 × 432 and 7680 × 2160 in 1,475 ms,
+  with one open per role and four leading main packets skipped. Ctrl+C
+  stopped both readers. Verified container removal.
+- **Timing.** The [generated moving scene](../../../services/camera/tests/test_walk.py)
+  at 540 × 320 and 1080 × 640 used actual CPU detection, a 40 ms injected
+  delay and no crops. The new path issued one cue, measured timing,
+  tracked the person and closed both connections. The earlier manual
+  command and both masked panorama tests also passed.
+- **Full-size HEVC.** A separate generated panorama run used the painted
+  detector and injected 20 dependent main packets before the first
+  keyframe. The first fixture clock put eight before startup, so those
+  counted as stale. With the fixture start corrected, the reader skipped
+  all 20, counted one provisional parameter change and issued one cue.
+  It covered both tracks and measured 39.4 ms of a 40 ms delay with
+  13 ms uncertainty, no packet or scan gaps and no head crops.
+
+This covers a possible explanation for the [live reset](#front-camera-walk).
+That run did not identify the changed field or first keyframe. The new
+path has no physical result. No deployment, household input or alert.
+
+Passed 22 walk checks across the full run and focused reruns, 373 other
+camera tests and three queue tests. Verified Ruff, source and wheel
+contents, both Compose configurations and the isolated CPU image smoke
+test. The CPU image is built locally. The Coral image was not rebuilt.
+
 ## Release and recovery
 
 Use the [quick start](runbook.md) for dashboard access.

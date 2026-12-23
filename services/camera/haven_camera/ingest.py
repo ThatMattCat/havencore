@@ -46,6 +46,8 @@ class Limits(Model, frozen=True):
     queue_items: int = Field(16, ge=1, le=128)
     decode_ms: int = Field(10000, ge=100, le=60000)
     decoders: int = Field(2, ge=1, le=4)
+    wait_for_keyframe: bool = False
+    reconnect: bool = True
 
 
 class Buffer:
@@ -67,6 +69,8 @@ class Buffer:
         self.pending: deque[Video] = deque()
         self.pending_bytes = 0
         self._format = None
+        self._opening_format = None
+        self.format_changes: tuple[str, ...] = ()
         self._last_order: int | None = None
         self._offset = 0
         self._slew_ms = 0
@@ -95,6 +99,7 @@ class Buffer:
         self.epoch += 1
         self.start_ms = now
         self.last_ms = self._format = self._last_order = self._next_sample = None
+        self._opening_format = None
 
     def current(self, item: Video, now: int) -> bool:
         return (
@@ -140,6 +145,24 @@ class Buffer:
             return self._stale()
         if self.last_ms is not None and arrival < self.last_ms:
             return self._stale()
+        # The walk can join mid-GOP. Until the first keyframe no main
+        # packet is usable, so don't start the clock or extend open_ms.
+        if (
+            self.limits.wait_for_keyframe
+            and self.ring is not None
+            and self.last_ms is None
+        ):
+            if self._opening_format and sample.format != self._opening_format:
+                changes = sample.changed_fields(self._opening_format)
+                if changes != ("parameters",):
+                    self.format_changes = changes
+                    self.reset("format", arrival)
+                    return False
+                self.counts["startup_parameters"] += 1
+            self._opening_format = None if h.keyframe else sample.format
+            if not h.keyframe:
+                self.counts["before_keyframe"] += 1
+                return False
         if self._last_order is not None:
             delta = order - self._last_order
             if delta <= -self.limits.stall_ms:
@@ -147,6 +170,7 @@ class Buffer:
             if delta <= 0 or now - (order + self._offset) > self.limits.max_age_ms:
                 return self._stale()
             if sample.format != self._format:
+                self.format_changes = sample.changed_fields(self._format)
                 self.reset("format", arrival)
             elif (
                 delta > self.limits.stall_ms
@@ -584,6 +608,8 @@ class Supervisor:
                 if buffer.last_ms is not None and buffer.last_ms - began >= 10000:
                     failures = 0
                 buffer.reset(reason, _now())
+                if not self._limits.reconnect:
+                    return
                 await asyncio.sleep(_backoff(failures))
                 failures += 1
         finally:

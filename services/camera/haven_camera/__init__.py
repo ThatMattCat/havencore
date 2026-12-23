@@ -1,3 +1,3 @@
 """HavenCore camera processing. Importing the package starts no workers."""
 
-__version__ = "0.35.3"
+__version__ = "0.35.4"

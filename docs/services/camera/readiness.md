@@ -21,8 +21,10 @@ The [video-only walk rehearsal](verification.md#video-only-walk-rehearsal)
 measured the injected delay and delivered masked crops for both tracks
 on each generated panorama. Physical alignment remains unverified.
 The [front-camera check](verification.md#front-camera-walk) stopped on
-a main stream format change before a preview arrived. Resolve startup
-before a separately approved [walk](operator.md#video-only-walk).
+a main stream format change before a preview arrived. The
+[one-login rehearsal](verification.md#one-login-front-walk) covered
+late codec parameters offline. Physical startup and timing need a
+separately approved [walk](operator.md#one-login-for-the-front-camera).
 Real matching needs a later decision.
 
 The worker can also retain [measured object paths](verification.md#measured-object-paths)

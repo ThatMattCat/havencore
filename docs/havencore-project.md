@@ -54,10 +54,12 @@ Keep the pilot off. Use the [one-camera checklist](services/camera/operator.md#o
 for separately approved work.
 Earlier [CAM-13 through CAM-16 checks](camera-steps-13-16.md) are archived.
 
-**Next live decision.** Investigate the main stream format reset offline
-before seeking approval for another [timed walk](services/camera/operator.md#video-only-walk).
-Verify both sizes, timing and movement alongside traffic before considering
-face selection.
+**Next live decision.** The [one-login walk](services/camera/verification.md#one-login-front-walk)
+passed offline with generated video. The operator prepares the address
+and monitors the stop. The walker enters the login once and waits for
+the cue. A separately approved [walk](services/camera/operator.md#one-login-for-the-front-camera)
+would check startup and relative feed timing before considering face
+selection. The earlier direct trial already confirmed tracking.
 The full rollout retains the CAM-15b
 [operator checks](services/camera/operator.md), [Android checklist](../../havencore-companion-app/docs/mobile-design.md#camera-release-checks)
 and [remaining gates](next-steps.md#owner-approved-rollout).
@@ -1684,7 +1686,8 @@ camera and are excluded. A separately approved check pinned the corrected
 source. The main reader reset on a format change after 21 packets at
 7680 × 2160. No preview or walk cue. [Results and cleanup](services/camera/verification.md#front-camera-walk)
 confirm removal of inputs, connections, processes and containers.
-No timing or pass result. Investigate the reset offline. A new walk and
+No timing or pass result. The [later startup checks](services/camera/verification.md#one-login-front-walk)
+used generated inputs only. A new walk and
 any later history pilot require separate decisions.
 
 **CAM-16 direct motion, 2026-12-23 UTC.** With separate authorization

@@ -1,0 +1,23 @@
+#!/usr/bin/env bash
+# The operator prepares the approved address. The walker only logs in.
+set -euo pipefail
+name=hc-front-walk
+if (( $# == 0 )); then
+    exec docker exec -it "$name" python -IB -m haven_camera.front_walk login
+fi
+if [[ $1 != prepare || $# -lt 2 || $# -gt 3 ]]; then
+    echo "Walker: $0" >&2
+    echo "Operator after approval: $0 prepare MODEL [CONFIG_DIR]" >&2
+    exit 2
+fi
+model=$(realpath -e "$2")
+config=$(realpath -e "${3:-$(dirname "$0")/fixtures/motion}")
+[[ -f $model && -f $config/settings.yaml && -f $config/inventory.yaml ]]
+exec docker run --pull never --rm --init -it --name "$name" \
+    --read-only --cap-drop ALL --security-opt no-new-privileges --log-driver none \
+    --ulimit core=0:0 --memory 2g --memory-swap 2g --pids-limit 128 --cpus 6 \
+    --mount "type=bind,src=$model,dst=/model.onnx,readonly" \
+    --mount "type=bind,src=$config/settings.yaml,dst=/config/settings.yaml,readonly" \
+    --mount "type=bind,src=$config/inventory.yaml,dst=/config/inventory.yaml,readonly" \
+    --entrypoint timeout havencore-camera:0.35.4 --kill-after=3s 840s \
+    python -IB -m haven_camera.front_walk prepare

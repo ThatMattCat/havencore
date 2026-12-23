@@ -30,15 +30,6 @@ The [device trial](havencore-project.md#device-checks) is tracked separately.
 
 ## Camera service follow-ups
 
-- **Diagnose the [front-camera startup reset](services/camera/verification.md#front-camera-walk)
-  offline.** Simulate late codec parameters and actual stream changes.
-  Identify the changed fields without logging their values. Keep the
-  stop on reset and check that no timing samples cross a format change.
-  Rehearse one private login with the approved source pinned in RAM,
-  a size check on the same connections, a walk cue after healthy scans
-  and the final aggregate reason even on early exit. Live access needs
-  separate approval.
-
 - **Protect later face views during full-resolution clip recovery.**
   In [CAM-22c](services/camera/verification.md#full-resolution-guarded-matching)
   the first clip occupied the shared decoder through two later passes on
@@ -55,8 +46,10 @@ The [device trial](havencore-project.md#device-checks) is tracked separately.
   paused pass. Repeat with and without competing motion, distance and
   lighting changes. Check the second close crop, possible animal false
   positives, parked vehicles, track fragmentation and misses by pass.
-  Use the [video-only diagnostic](services/camera/operator.md#video-only-walk)
-  only with separate approval. Compare window counts with ground truth.
+  Use the [one-login walk](services/camera/operator.md#one-login-for-the-front-camera)
+  only with separate approval. Check whether startup reaches the first
+  keyframe and record any format change by field name only.
+  Compare window counts with ground truth.
   The [offline rehearsal](services/camera/verification.md#video-only-walk-rehearsal)
   covered generated motion and crop delivery. Check true
   packet loss separately from nominal timing jitter. Verify preview and

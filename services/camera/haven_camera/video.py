@@ -216,6 +216,23 @@ class Sample:
             self.parameters,
         )
 
+    def changed_fields(self, previous: tuple) -> tuple[str, ...]:
+        """Report format changes without exposing codec headers or values."""
+        names = (
+            "codec",
+            "pixel_format",
+            "width",
+            "height",
+            "numerator",
+            "denominator",
+            "parameters",
+        )
+        return tuple(
+            name
+            for name, old, new in zip(names, previous, self.format, strict=True)
+            if old != new
+        )
+
 
 @dataclass(frozen=True)
 class Timestamp:

@@ -128,7 +128,9 @@ async def rewind(source, camera, target):
     return decoded[0] if len(decoded) == 1 and not gaps else None
 
 
-async def observe(config, source, backend, seconds, report, *, walk=None):
+async def observe(
+    config, source, backend, seconds, report, *, walk=None, on_ready=None
+):
     camera = config.camera.id
     scanner, tracker = Scanner(config, backend), Tracker(camera)
     sub, main = (source.buffers[camera, role] for role in ("sub", "main"))
@@ -137,6 +139,7 @@ async def observe(config, source, backend, seconds, report, *, walk=None):
     windows = WindowReport(report)
     previous = Counter()
     origin = millis()
+    paired = on_ready is not None
     end = origin + seconds * 1000
     tick = origin + 5000
     pre_ms = config.capture.pre_roll_s * 1000
@@ -168,6 +171,9 @@ async def observe(config, source, backend, seconds, report, *, walk=None):
     try:
         while (now := millis()) < end:
             if walk and not walk.check():
+                break
+            if paired and (not source.healthy() or (on_ready and now - origin > 8000)):
+                walk.failure = "unavailable" if not source.healthy() else "no_scan"
                 break
             if task and task.done():
                 epoch, result = task.result()
@@ -220,6 +226,9 @@ async def observe(config, source, backend, seconds, report, *, walk=None):
                 except asyncio.TimeoutError:
                     break
                 walk.observe(update, frame, scanner.activity.started_ms is not None)
+                if on_ready and counts["scans"] and source.healthy() and walk.check():
+                    on_ready()
+                    on_ready = None
             else:
                 update = await analysis
             windows.observe(scanner.activity, update)
@@ -311,21 +320,21 @@ async def run(args):
             else None,
         )
     if plane:
-        parent = resource.getrusage(resource.RUSAGE_SELF)
-        children = resource.getrusage(resource.RUSAGE_CHILDREN)
-        scale = 1 if sys.platform == "darwin" else 1024
-        report(
-            {
-                "resources": {
-                    "peak_rss_bytes": parent.ru_maxrss * scale,
-                    "largest_child_peak_rss_bytes": children.ru_maxrss * scale,
-                    "cpu_seconds": round(
-                        sum(r.ru_utime + r.ru_stime for r in (parent, children)), 3
-                    ),
-                }
-            }
-        )
+        report({"resources": resources()})
     return ok
+
+
+def resources():
+    parent = resource.getrusage(resource.RUSAGE_SELF)
+    children = resource.getrusage(resource.RUSAGE_CHILDREN)
+    scale = 1 if sys.platform == "darwin" else 1024
+    return {
+        "peak_rss_bytes": parent.ru_maxrss * scale,
+        "largest_child_peak_rss_bytes": children.ru_maxrss * scale,
+        "cpu_seconds": round(
+            sum(r.ru_utime + r.ru_stime for r in (parent, children)), 3
+        ),
+    }
 
 
 def main():

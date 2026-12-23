@@ -18,9 +18,10 @@ Never create a new branch for each item. Pushing needs a separate request.
 
 **Starting point.** See the [integration plan](camera-integration.md).
 The existing recorder, HA face capture and routines remain authoritative.
-The 0.35.3 CPU worker is built locally and off. Both direct test passes
-had confirmed person tracks. The temporary reader is gone. Face matching
-was off. Keep `AUTONOMY_CAMERA_ALERTS={}` outside isolated tests.
+The 0.35.4 CPU worker is built locally and off. The earlier direct
+test confirmed both passes. The later timing check stopped before
+the walk. The temporary reader is gone. Face matching was off.
+Keep `AUTONOMY_CAMERA_ALERTS={}` outside isolated tests.
 [Prior checks](camera-steps-13-16.md) are historical.
 
 **For each item**
@@ -218,12 +219,21 @@ outside that check.
 The [earlier trials](camera-steps-13-16.md#temporary-trials) and
 [offline rehearsal](services/camera/verification.md#video-only-walk-rehearsal)
 are complete. The [front-camera check](services/camera/verification.md#front-camera-walk)
-stopped on a main stream format change before the walk cue. Investigate
-the reset offline before seeking separate approval for another
-[timed walk](services/camera/operator.md#video-only-walk).
+stopped on a main stream format change before the walk cue.
+The [one-login rehearsal](services/camera/verification.md#one-login-front-walk)
+checked late codec parameters, paired startup, a single cue and cleanup
+on synthetic inputs. A new [timed walk](services/camera/operator.md#one-login-for-the-front-camera)
+requires separate approval. The operator prepares and monitors it.
+The walker only logs in and waits for the cue.
 Head crops require independent timing review on both feeds and separate
 approval. Review physical results before a new conversation and decision
 on a history-only recognition pilot. Keep learning and alerts separate.
+
+**Walk simplification, 2026-12-23 UTC.** Passed 395 camera tests across
+runs, three queue tests, lint, packaging, both Compose checks and isolated
+CPU smoke. Updated the camera and operator guides, verification, readiness,
+upgrade notes, board and backlog. No live access or deployment in this
+change. The cause of the physical reset remains unknown.
 
 For the full processing release use the [operator appendix](services/camera/operator.md)
 and [release criteria](services/camera/verification.md#release-and-recovery).

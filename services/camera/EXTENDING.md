@@ -132,6 +132,12 @@ missing observation require different fixes. See [scenario v1](README.md#scenari
 
 ## Upgrade or revert
 
+Camera 0.35.4 adds the [one-login walk](README.md#one-login-front-walk).
+Build the local CPU image for the matching launcher. Only this command
+requests first-keyframe startup. Existing reader defaults, models and
+schemas are unchanged. To revert, stop the disposable session and use
+the manual diagnostic from 0.35.3 with its matching image.
+
 Camera 0.35.3 adds the [video-only walk diagnostic](README.md#video-only-walk-diagnostic).
 Use the same package for the reader and recovery children. No settings,
 model, database or client migration is needed. Stop the reader before

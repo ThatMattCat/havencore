@@ -590,10 +590,12 @@ files on Linux tmpfs. It needs no camera configuration or credentials.
 
 ```sh
 OPENBLAS_NUM_THREADS=1 HAVEN_CAMERA_TEST_LOOPBACK=1 HAVEN_CAMERA_TEST_WALK=1 \
-  timeout --kill-after=3s 200s python -B -m unittest discover -s tests -p test_walk.py -v
+  timeout --kill-after=3s 220s python -B -m unittest discover -s tests -p 'test_*walk.py' -v
 ```
 
-The [tests](tests/test_walk.py) exercise the command with CPU detection,
+The [front walk tests](tests/test_front_walk.py) check startup, private
+inputs and stopping. The [video tests](tests/test_walk.py) exercise
+the command with CPU detection,
 then the supervised crop path at 7680 × 2160 with a painted detector.
 See [results and limits](../../docs/services/camera/verification.md#video-only-walk-rehearsal).
 Stop here unless the owner approves a specific [timed walk](../../docs/services/camera/operator.md#video-only-walk).
@@ -638,6 +640,37 @@ Stop here unless the owner approves a specific [timed walk](../../docs/services/
   estimate. Crop mode also requires agreement and delivery for every
   eligible track, with at least one delivery. A pass missed by the
   detector never enters that denominator. Compare with the observed walks.
+
+#### One-login front walk
+
+For a separately approved front-camera walk, follow the
+[operator instructions](../../docs/services/camera/operator.md#one-login-for-the-front-camera).
+The walker runs just `services/camera/walk` after operator preparation.
+The [launcher](walk) runs a disposable read-only Linux CPU container
+with no swap, core dumps or Docker logs. The [operator](haven_camera/front_walk.py)
+pins the approved LAN IPv4 address in the process. A single interactive
+login supplies credentials over a container-local Unix socket. Both
+video URLs use that address and the standard standalone Reolink channel
+one on port 554. The two private tmpfs files are removed before reading.
+The command has no head crop option.
+
+The same readers check Fluent at 1536 × 432 and Clear at 7680 × 2160,
+then measure timing. On this path only, the main reader skips dependent
+packets before the first keyframe. It counts them as `before_keyframe`
+and counts changes to provisional codec parameters as
+`startup_parameters`. They cannot extend the opening deadline or
+contribute to the timing window. Geometry, codec, pixel format or time
+base changes still reset the reader. After the first keyframe, any
+format change, including new parameters, stops the walk. The operator
+sees changed field names without private header contents.
+
+The walk cue requires two samples per feed, healthy readers and a
+completed detector scan. The opening deadline is eight seconds.
+Observation lasts up to 140 seconds with a 155-second session timeout
+and a 165-second hard stop from login. Ctrl+C or loss of the login
+connection cancels the session. Opening the login prompt alone cannot
+start a reader. See [offline checks](../../docs/services/camera/verification.md#one-login-front-walk)
+and the [previous physical result](../../docs/services/camera/verification.md#front-camera-walk).
 
 ### Offline alignment and crop check
 
@@ -780,10 +813,10 @@ The build needs the public artifacts or their build cache. The test runs
 offline without the USB overlay.
 
 ```sh
-docker build --target coral -t havencore-camera:0.35.3-coral services/camera
+docker build --target coral -t havencore-camera:0.35.4-coral services/camera
 HAVEN_CAMERA_TEST_MODEL=/absolute/path/to/ssd_mobilenet_v1_12.onnx \
 HAVEN_CAMERA_TEST_CORAL=/absolute/path/to/tflite-pair \
-  services/camera/test-shadow.sh havencore-camera:0.35.3-coral
+  services/camera/test-shadow.sh havencore-camera:0.35.4-coral
 ```
 
 The [image test](tests/coral_smoke.py) checks the model pair, the TFLite
@@ -1871,7 +1904,7 @@ and the PostgreSQL and Mosquitto images from Compose cached locally, run
 
 ```sh
 HOST_IP_ADDRESS=127.0.0.1 docker compose --env-file /dev/null --profile kokoro --profile camera-shadow config --quiet
-docker build -t havencore-camera:0.35.3 services/camera
+docker build -t havencore-camera:0.35.4 services/camera
 HAVEN_CAMERA_TEST_MODEL=/absolute/path/to/ssd_mobilenet_v1_12.onnx services/camera/test-shadow.sh
 ```
 
@@ -2036,7 +2069,7 @@ sound and rollback checks, with their optional variables unset.
 ```sh
 HAVEN_CAMERA_TEST_MODEL=/absolute/path/to/ssd_mobilenet_v1_12.onnx \
 HAVEN_CAMERA_TEST_AGENT_IMAGE=agent:latest HAVEN_CAMERA_TEST_RTSP=1 \
-services/camera/test-shadow.sh havencore-camera:0.35.3
+services/camera/test-shadow.sh havencore-camera:0.35.4
 ```
 
 The script creates a disposable internal network and generated H.264
@@ -2599,6 +2632,7 @@ and [upgrade steps](EXTENDING.md#upgrade-or-revert).
 
 | Package | Adapter interface | Scenario and report | Settings | Models and live contracts |
 |---|---|---|---|---|
+| 0.35.4 | One-login front walk | First keyframe startup and format diagnostics | Timing and tracking only | Existing reader defaults unchanged |
 | 0.35.3 | Optional video-only walk diagnostic | Timing, coverage, crop latency and resource counts | Existing physical timing required for crop checks | Same worker contracts and models |
 | 0.35.2 | Supervised decoder crops for pilot and replay | Original selector retained in the comparison, per-track counts and transfer sizes | No settings changes | Same matcher, timing limits, SQL and paired contracts |
 | 0.35.1 | Offline masked crop comparison | Six strategies, optional HEVC main and RGB byte counts | No settings changes | Same pilot selector, deadlines, SQL and paired contracts |

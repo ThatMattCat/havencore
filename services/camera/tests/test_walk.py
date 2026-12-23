@@ -301,7 +301,10 @@ class Loopback(unittest.IsolatedAsyncioTestCase):
     async def test_timing_only_without_calibration(self):
         await self.rehearse(crops=False)
 
-    async def rehearse(self, *, crops):
+    async def test_one_login_walk_cues_once_on_the_checked_pair(self):
+        await self.rehearse(crops=False, front=True)
+
+    async def rehearse(self, *, crops, front=False):
         from test_rtsp_visit import sequence
 
         with tempfile.TemporaryDirectory() as directory:
@@ -342,6 +345,37 @@ class Loopback(unittest.IsolatedAsyncioTestCase):
 
             async with await serve("sub", 1), await serve("main", 2):
                 original = {p: p.read_bytes() for p in root.iterdir()}
+                if front:
+                    from haven_camera import front_walk
+
+                    config, streams = trial.inputs(root, root)
+                    plane = trial.Calibration(
+                        camera=config.camera.id, sub=(540, 320), main=(1080, 640)
+                    )
+                    reports, cues = [], []
+                    with patch.object(front_walk, "report", reports.append):
+                        ok = await front_walk.measure(
+                            config,
+                            streams,
+                            trial.CpuDetector(Path(MODEL)),
+                            plane,
+                            lambda: True,
+                            lambda: cues.append(connections),
+                            seconds=9,
+                        )
+                    self.assertTrue(ok, reports)
+                    self.assertEqual(cues, [2])
+                    self.assertEqual(reports[0]["sub_size"], plane.sub)
+                    self.assertEqual(reports[0]["main_size"], plane.main)
+                    self.assertGreater(reports[-3]["total"]["person_frames"], 0)
+                    self.assertIsNone(reports[-2]["walk"]["crops"])
+                    self.assertIsNone(reports[-1]["failure"])
+                    for r in reports[-1]["readers"].values():
+                        self.assertEqual(r["counts"]["opens"], 1)
+                    await asyncio.wait_for(closed.wait(), 2)
+                    self.assertEqual(connections, 0)
+                    self.assertNotIn("canary", json.dumps(reports))
+                    return
                 process = await asyncio.create_subprocess_exec(
                     *command(root, 10, *VIEW, *(["--crops"] if crops else [])),
                     stdout=asyncio.subprocess.PIPE,

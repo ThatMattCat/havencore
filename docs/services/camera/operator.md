@@ -45,6 +45,48 @@ time limit, stop operator and whether masked crop delivery is in scope.
 Keep Frigate, HA capture, routines and alerts unchanged. No audio, gallery,
 recognition, retained media, visit writes, settings changes or deployment.
 
+#### One login for the front camera
+
+The [earlier walks](verification.md#direct-motion-trial) already established
+person tracking. This check measures whether the same movement reaches
+Fluent and Clear at different times. Diagnose startup without asking
+anyone to walk. Use this shortcut for an approved three-minute,
+timing-and-tracking-only session with the standalone front camera.
+
+**Walker.** After the operator says the prompt is ready, run
+`services/camera/walk` from the repository in an SSH tab with logging off.
+Enter the camera username and password when ready. Both are hidden.
+Leave the tab open. The operator can watch and stop the run while you
+walk. Wait for **WALK**, cross normally, stay out of view for ten seconds,
+then return with a short pause. Leave the view and let it finish.
+**STOP** before the cue means no walk is needed. Ctrl+C in either
+terminal stops the test.
+
+**Operator.** Confirm the physical camera, no pause, reviewed masks and
+the same upright view including edges and panorama seam before preparing.
+Use the locally built CPU image and [pinned model](../../../services/camera/README.md#reproduce-the-benchmark).
+With logging off, run the following command from the repository and
+enter the verified private address at the hidden prompt. Keep the
+address and credentials out of chat, command arguments and notes.
+
+```sh
+services/camera/walk prepare "$model"
+```
+
+The default [profile](../../../services/camera/fixtures/motion) is only for
+the previously measured main packet jitter and no exclusions. For other
+reviewed masks or jitter, append the directory containing the reviewed
+`settings.yaml` and `inventory.yaml` with the same role references.
+The command mounts just these two files and the model read-only.
+Check the [launcher limits](../../../services/camera/README.md#one-login-front-walk).
+Watch the terminal and stop on any pause, privacy concern or instability.
+The reader cannot see dashboard pauses. Confirm removal of
+`hc-front-walk` and service continuity. Record aggregate results and stop.
+No automatic retry. Review physical timing on both feeds and obtain
+separate approval before any head crops.
+
+#### Manual diagnostic
+
 1. **Prepare.** Use a read-only isolated CPU installation with swap, core
    dumps and persistent logging off. Check pauses and review the
    [private pair and masks](../../../services/camera/README.md#local-motion-trial).
