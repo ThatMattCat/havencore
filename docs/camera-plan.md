@@ -1,10 +1,10 @@
 # HavenCore cameras
 
 **Current work.** See [progress, estimates and remaining work](camera-integration.md#milestones).
-Keep Fluent for the first report. [Four decoder threads](services/camera/verification.md#clear-decoder-threads)
-still lost buffered Clear video during sustained motion on one generated
-camera. Check preparation and detection costs separately before
-redesigning replay. Connecting the two passes requires a full capacity pass.
+Keep Fluent for the first report. [Masked preparation and scanning](services/camera/verification.md#separate-clear-stages)
+each fell behind on one busy generated camera. Reduce preparation
+time and competition for the CPU detector before trying to run the
+stages together. Connecting the two passes requires a full capacity pass.
 The goal remains one visit with updates as better evidence arrives,
 including faces for people and supported details for other objects.
 The [active queue](next-steps.md#next-steps) ends with an isolated

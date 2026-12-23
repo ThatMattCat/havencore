@@ -4244,10 +4244,129 @@ decoder setting. Masked detector inputs and 19 native crops per
 codec matched byte for byte across a keyframe and final flush.
 
 **Decision.** Keep frame threading experimental. Measure the
-[separate preparation and scan rates](../../camera-integration.md#cam-24)
+[separate preparation and scan rates](#separate-clear-stages)
 alongside Fluent before budgeting a pipeline. Each run is a single
 synthetic comparison. Recognition, publication, hardware, competing
 services and sustained household operation remain unverified.
+
+### Separate Clear stages
+
+CAM-24g, 2026-12-23 UTC, camera 0.35.10. **Both stages fell behind.**
+On the 24 s generated walk, even with immediate crop replies, preparation
+finished only 18 s by input end. With ready previews the shared detector
+and tracker finished 18–20 s and Fluent lost 13–19 previews. Both
+stages eventually drained. Overlapping them alone cannot recover the
+required 10 samples/s. Keep Fluent and hold CAM-25.
+
+**Method.** The [repeat command](../../../services/camera/README.md#separate-clear-stages)
+uses the same one-camera [paced walks](#paced-replay-capacity) and
+pinned CPU SSD. Use a host where Python can wake its event loop from
+worker threads. The restricted environment denied local socket-pair
+writes and Fluent alone lost 15 of 40 previews. Exclude those timings.
+The 12 runs below used working local wake-ups. Each group reused the
+same generated files across three runs. Six more runs repeated the
+sustained comparisons from the source archive.
+
+1. **Fluent alone** kept the ordinary 10 fps reader, scanner and tracker.
+2. **Prepare** added the 20 fps compressed Clear reader and the
+   [four-thread recovery child](#clear-decoder-threads). Every selected
+   picture passed through native RGB conversion, masking, area resize,
+   preview masking and the pipe. The parent requested zero crops
+   immediately. No Clear inference or tracking.
+3. **Scan** repeated both readers with fresh sessions. The [harness](../../../services/camera/tests/replay_capacity.py)
+   substituted the first validated cycle of masked Clear previews for
+   decode on the identical repeating groups. It checked masks and
+   geometry before timing. Only 40 generated RGB samples of 1,990,656
+   bytes each were kept in RAM as fixtures. Each scan used the current
+   main packet stamp, its own motion history and tracker and the same
+   FIFO and detector as Fluent. No native crop selection, transfer,
+   detail searches or associations from the other feed.
+
+Both stages still required a current trigger, both reader sessions,
+epochs, masks, a retained decode prefix and all 40 packets per 2 s
+chunk. The 28 s / 64 MiB ring, 8 MiB per preview, one recovery slot,
+10 s chunk timeout and 400 ms scan deadline were unchanged. The test
+fixture is separate from the ring and included in sampled RSS. The
+[tests](../../../services/camera/tests/test_replay_capacity.py) reject
+missing, extra, malformed or unmasked fixture samples and stop a scan
+on eviction. Neither partial run produces a complete replay.
+
+**Sustained rates.** Count the 20 samples in each whole chunk validated
+by 24 s and divide by the sum of those chunks' service times. This
+includes startup and cleanup for preparation and FIFO waits for scans.
+Exclude waiting for input and work finished after input ended. Lag
+measures elapsed time minus the validated source end, first after
+2 s of coverage and then at the last chunk completed during input.
+Peak pending includes the chunk in progress. Drain starts at input end.
+
+| Clear stage | Samples/s | Validated by 24 s | First / last lag s | Peak pending s | Oldest waiting s | Drain s |
+|---|---:|---:|---:|---:|---:|---:|
+| HEVC prepare | 8.473 | 18 s | 2.58 / 5.47 | 7.47 | 6.16 | 6.52 |
+| H.264 prepare | 8.822 | 18 s | 2.46 / 4.61 | 6.61 | 5.04 | 5.31 |
+| HEVC scan | 9.293 | 20 s | 2.19 / 3.77 | 5.77 | 3.77 | 3.26 |
+| H.264 scan | 9.245 | 20 s | 2.30 / 3.88 | 5.88 | 3.88 | 3.06 |
+
+Each preparation decoded 480 pictures and sent all 240 previews.
+Every chunk took longer than 2 s. Both scan runs processed 240 samples,
+including one quiet sample each, for 239 detector submissions and
+477 model calls. HEVC spent 7.85 s waiting for admission and 13.30 s
+in dispatch. H.264 spent 7.89 and 13.15 s. Fluent dispatch alone added
+12.37 and 12.41 s respectively on the same serial detector. Even with
+live drops those dispatch totals exceed the 24 s source duration.
+
+**Fluent during sustained motion.** First track is one observation.
+Person p95 covers the 12 passes. Wait is p95 ms from requesting the
+detector to dispatch. Overwrites are out of 240 previews. CPU sums
+parent and child core-seconds through drain. Peak is summed RSS
+sampled every 50 ms, subject to shared pages and allocator reuse.
+The largest sampled ring was 24.5 MiB.
+
+| Comparison | First / person p95 ms | Wait Fluent / Clear ms | Overwrites | Fluent calls | CPU s | Peak MiB |
+|---|---:|---:|---:|---:|---:|---:|
+| HEVC control | 411 / 473 | 0.06 / — | 3 | 471 | 86.4 | 409 |
+| HEVC prepare | 417 / 434 | 0.07 / — | 0 | 477 | 132.2 | 857 |
+| HEVC scan | 415 / 550 | 42.11 / 41.53 | 17 | 443 | 115.9 | 516 |
+| H.264 control | 416 / 481 | 0.05 / — | 0 | 477 | 87.7 | 517 |
+| H.264 prepare | 414 / 419 | 0.06 / — | 0 | 477 | 122.2 | 921 |
+| H.264 scan | 412 / 526 | 42.11 / 42.46 | 18 | 441 | 115.5 | 656 |
+
+Every run confirmed all six outbound, return and moving bicycle passes
+on Fluent with no inference gaps. Score only the 19 moving bicycle
+samples per cycle. Both Clear scan runs confirmed 84/90 outbound,
+30/72 return and 72/114 moving bicycle samples. Fluent matched those
+counts during preparation. During scanning Fluent fell to 78, 26 and
+64 on HEVC and 78, 25 and 62 on H.264. Eligible Fluent return views
+fell from 18 to 15 and 13 respectively. No crops were requested.
+The first independent Clear track appeared at 2.48 and 2.52 s.
+Clear person p95 from first visibility reached 4.07 and 4.12 s.
+
+**Short walks.** All six runs confirmed every Fluent pass. First
+track took 379–386 ms. Only the two scan runs lost previews, one
+each. Both Clear scans confirmed 14 outbound, five return and 12
+moving bicycle samples with 77 calls each. Each partial run processed
+all 40 samples. Preparation drained 2.94 s after input end on HEVC
+and 2.60 s on H.264. Scanning drained in 1.84 and 1.81 s. No whole
+chunk finished while input was still arriving in these short runs.
+
+**Repeat from the source archive.** Fresh files, same settings and
+model. The harness reports the same rate calculation directly in
+`under_load_fps`. All six runs kept the critical passes. Neither
+stage reached 10 samples/s. Clear again processed all 240 samples
+only after input stopped. The two Fluent controls lost no previews.
+
+| Stage | Samples/s | Validated by 24 s | Drain s | Fluent overwrites | First track ms | CPU s | Peak MiB |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| HEVC prepare | 8.576 | 18 s | 6.24 | 0 | 382 | 115.1 | 843 |
+| H.264 prepare | 9.006 | 18 s | 4.79 | 0 | 384 | 102.8 | 836 |
+| HEVC scan | 9.491 | 20 s | 2.64 | 13 | 380 | 112.3 | 501 |
+| H.264 scan | 9.235 | 18 s | 3.56 | 19 | 377 | 115.6 | 571 |
+
+**Decision.** [Reduce preparation time and detector contention](../../camera-integration.md#cam-24)
+separately before combining them. Require sustained rates with moving
+coverage on both codecs. Even passing both partial checks leaves exact
+crops, useful detail, simultaneous load and the full paced backlog
+test open. No service changes, live inputs, USB, matching, publishing
+or delivery.
 
 ## Release and recovery
 

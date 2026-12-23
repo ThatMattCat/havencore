@@ -228,11 +228,38 @@ Never transfer boxes or names between streams.
   comparison. Updated [repeat commands](../services/camera/README.md#profile-clear-replay),
   design, camera plan, milestones and board. No live access or rollout.
 
-- [ ] CAM-24g · Check CPU capacity before redesigning replay
+- [x] CAM-24g · Check CPU capacity before redesigning replay
   Measure masked preparation and scanning separately alongside
   Fluent on [both codecs](services/camera/verification.md#clear-decoder-threads).
   Keep 10 fps, privacy and bounds. Record which stage falls behind
   and revise the queue. Only a full paced retest can unlock CAM-25.
+  Verified [18 synthetic CPU runs](services/camera/verification.md#separate-clear-stages).
+  Both stages fell behind on both codecs. Preparation reached
+  8.47–9.01 samples/s and scanning 9.24–9.49 with 13–19 Fluent
+  overwrites per sustained scan run. Keep Fluent. Improve each stage
+  before testing overlap. Passed 144 camera tests including loopback,
+  23 source archive repeats, three queue tests and Ruff. Updated
+  [repeat commands](../services/camera/README.md#separate-clear-stages),
+  design, camera plan, milestones and board. No runtime or live changes.
+
+- [ ] CAM-24h · Speed up masked Clear preparation
+  Test one CPU improvement against the [four-thread control](services/camera/verification.md#separate-clear-stages).
+  Require 10 masked previews/s alongside Fluent on both codecs.
+  Verify privacy, exact crops, moving matches, lag and bounds.
+  Keep changes experimental. Hold CAM-25 and revise on failure.
+
+- [ ] CAM-24i · Reduce competition for CPU scans
+  Compare one bounded CPU alternative with the [shared detector](services/camera/verification.md#separate-clear-stages).
+  Require 10 ready Clear scans/s alongside prompt Fluent on both
+  codecs. Measure drops, coverage, lag and resources. Test expiry
+  and cancellation. Hold CAM-25 and revise on failure.
+
+- [ ] CAM-24j · Verify combined one-camera capacity
+  After both [stages](camera-integration.md#cam-24) pass, test
+  bounded overlap. Run the full paced trial on both codecs at
+  10 fps. Require prompt Fluent, moving coverage, exact masked
+  crops, useful detail and a stable backlog that drains.
+  On failure keep Fluent, hold CAM-25 and revise the queue.
 
 ### CAM-25 · Improve one visit over time
 

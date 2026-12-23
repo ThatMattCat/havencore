@@ -9,17 +9,32 @@ from unittest.mock import AsyncMock, Mock, patch
 
 EXTRAS = all(find_spec(name) for name in ("av", "lap", "numpy", "onnxruntime", "PIL"))
 if EXTRAS:
-    from replay_capacity import Replay, Score, TrialPool, compare, timing
+    from replay_capacity import (
+        MASKS,
+        PLANE,
+        ReadyWalk,
+        Replay,
+        Score,
+        TrialPool,
+        compare,
+        timing,
+    )
     from replay_worker import frame_codec
+    from test_detection import Recorded
+    from test_ingest import stream
+    from test_ring import packet
 
     from haven_camera import unpack
+    from haven_camera.benchmark import camera
     from haven_camera.clear_replay import Chunk
     from haven_camera.coral import CoverageGap
     from haven_camera.cpu import CpuDetector
     from haven_camera.detection import Scan, StaleFrame
+    from haven_camera.ingest import Buffer, Limits, Supervisor, _now
+    from haven_camera.masking import Mask
     from haven_camera.tracking import Tracker
     from haven_camera.tracking_replay import PRODUCER, START, box
-    from haven_camera.video import Timestamp
+    from haven_camera.video import RingLimits, Timestamp
 
 
 @unittest.skipUnless(EXTRAS, "requires video and detection extras")
@@ -84,6 +99,20 @@ class CapacityTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(scores.last, 200)
         self.assertEqual(report["first_track_ms"], 320)
 
+    def test_parked_bicycle_matches_cannot_hide_a_missed_moving_pass(self):
+        target = box(0.5)
+        scores = Score([{"bicycle_0": target}] * 40)
+        tracker = Tracker("test")
+        for i in (19, 20):
+            stamp = replace(self.stamp, sequence=i + 1, observed_ms=100 * i)
+            scores.add(tracker.update(Scan(stamp, PRODUCER, "motion", 1, (target,))), 0)
+        report = scores.report()
+        self.assertEqual(report["passes"]["bicycle_0"]["confirmed"], 1)
+        moving = report["moving_bicycle"]["bicycle_0"]
+        self.assertEqual(
+            (moving["visible"], moving["skipped"], moving["confirmed"]), (19, 19, 0)
+        )
+
     def test_final_detail_uses_separate_clocks_and_never_invents_a_visit(self):
         result = timing(7000, 4000, 3600)
         self.assertEqual(result["by_seconds"], [False, True, True])
@@ -94,7 +123,7 @@ class CapacityTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(any(timing(None, 4000, 3600)["by_seconds"]))
 
     async def test_interrupted_decode_keeps_only_complete_chunk_coverage(self):
-        tracks = Mock(complete=False, counts={"samples": 23})
+        tracks = Mock(complete=False, counts={"samples": 23, "decoded": 46})
         tracks.read = AsyncMock(
             side_effect=[Chunk(0, 2000, ()), CoverageGap("cpu_unavailable")]
         )
@@ -119,6 +148,15 @@ class CapacityTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result["peak_backlog_ms"], 4000)
         self.assertEqual(result["gaps"], ["cpu_unavailable"])
         self.assertIsNone(result["from_end_ms"])
+        stage = replay.stage_report("prepare")
+        self.assertEqual(stage["unprocessed"], 17)
+        self.assertEqual(stage["covered_ms"], 2000)
+        self.assertEqual(stage["covered_during_input_ms"], 0)
+        self.assertIsNone(stage["under_load_fps"])
+        self.assertFalse(stage["stage_complete"])
+        self.assertIsNone(stage["drain_ms"])
+        self.assertNotIn("complete", stage)
+        self.assertNotIn("passes", stage)
 
     async def test_clear_waits_for_same_cpu_and_rechecks_retention(self):
         cpu = Mock(size=CpuDetector.size, manifest=CpuDetector.manifest)
@@ -151,4 +189,120 @@ class CapacityTests(unittest.IsolatedAsyncioTestCase):
                 await replay
             self.assertEqual(pool.calls, {"sub": 1})
             self.assertGreater(pool.clear_wait, 0)
+            self.assertEqual(
+                {k: len(v) for k, v in pool.waits.items()}, {"main": 1, "sub": 1}
+            )
+            self.assertFalse(pool.queued)
             cpu.detect.assert_awaited_once()
+
+
+@unittest.skipUnless(EXTRAS, "requires video and detection extras")
+class StageTests(unittest.IsolatedAsyncioTestCase):
+    """Small clocked packets. No file reader, model or camera endpoint."""
+
+    def setUp(self):
+        plane = PLANE.model_copy(update={"sub": (32, 9), "main": (64, 18)})
+        override = patch("replay_capacity.PLANE", plane)
+        override.start()
+        self.addCleanup(override.stop)
+        self.path = Path("generated.ts")
+        start = _now()
+        self.start = start + 1000
+        sub = stream(plane.camera).model_copy(
+            update={"source": self.path, "masks": MASKS}
+        )
+        main = sub.model_copy(
+            update={"role": "main", "ring": RingLimits(seconds=28, bytes=65536)}
+        )
+        self.capture = Supervisor([sub, main])
+        for source in (sub, main):
+            buf = Buffer(source, Limits(), start)
+            self.capture.buffers[source.key] = buf
+            w, h = getattr(plane, source.role)
+            for i in range(140 if source is main else 1):
+                t = start + i * 50 if source is main else self.start + 200
+                sample = packet(t, key=i < 20 or (i - 20) % 40 == 0, duration=50)
+                header = sample.header.model_copy(update={"width": w, "height": h})
+                buf.push(replace(sample, header=header), t)
+            if source is sub:
+                self.trigger = buf.take(t)
+        self.main = self.capture.buffers[main.key]
+        self.profile = replace(camera(motion=False), masks=MASKS)
+        self.detector = Recorded()
+        mask = Mask(MASKS)
+        self.samples = [
+            mask.apply(bytes([i]) * (32 * 9 * 3), *plane.sub) for i in range(40)
+        ]
+
+    def replay(self, samples=None):
+        return Replay(
+            self.start,
+            [{}] * 60,
+            self.capture,
+            self.profile,
+            self.detector,
+            self.trigger,
+            10,
+            False,
+            samples,
+        )
+
+    async def test_empty_reply_caps_fixture_and_rejects_bad_walks(self):
+        samples = []
+        prep = self.replay(samples).tracks
+        for i in range(60):
+            picture = Mock(observed_ms=self.start + i * 100, rgb=self.samples[i % 40])
+            self.assertEqual(await prep.choose(picture), ())
+        self.assertEqual(samples, self.samples)
+        self.assertEqual(prep.counts["samples"], 60)
+        self.assertFalse(self.detector.inputs)
+        for bad in (
+            samples[:-1],
+            samples + samples,
+            [b"x"] * 40,
+            [bytes([1]) * 864] * 40,
+        ):
+            with self.assertRaises(ValueError):
+                ReadyWalk(self.path, bad)
+
+    def test_rate_excludes_waiting_for_input_and_work_finished_after_input(self):
+        replay = self.replay([])
+        replay.cursor = replay.end
+        replay.chunks = [(2000, 4600), (4000, 5900), (6000, 7000)]
+        replay.service_ms = [2200, 1000, 1100]
+        report = replay.stage_report("prepare")
+        self.assertEqual(report["covered_during_input_ms"], 4000)
+        self.assertEqual(report["under_load_fps"], 12.5)
+
+    async def test_ready_samples_use_fresh_stamps_across_chunks_and_loop(self):
+        ready = ReadyWalk(self.path, self.samples)
+        replay = self.replay()
+        replay.advance(self.start + 5800, final=True)
+        with patch("haven_camera.ingest.decode", ready.decode):
+            await replay.drain()
+        report = replay.stage_report("scan")
+        self.assertTrue(report["stage_complete"])
+        self.assertNotIn("complete", report)
+        self.assertEqual(
+            (report["packets"], report["samples"], report["scans"]), (120, 60, 60)
+        )
+        self.assertEqual(len(report["service_ms"]), 3)
+        self.assertEqual(report["unprocessed"], 0)
+        self.assertEqual(len(self.detector.inputs), 60)
+        self.assertEqual(self.detector.inputs[:20], self.detector.inputs[40:])
+        self.assertNotEqual(self.detector.inputs[0], self.detector.inputs[1])
+
+    async def test_expiry_during_scan_stops_even_with_ready_pixels(self):
+        ready = ReadyWalk(self.path, self.samples)
+        replay = self.replay()
+        replay.advance(self.start + 5800, final=True)
+        self.detector.detect = AsyncMock(
+            side_effect=lambda *_: self.main.ring.clear() or ()
+        )
+        with patch("haven_camera.ingest.decode", ready.decode):
+            await replay.drain()
+        report = replay.stage_report("scan")
+        self.assertFalse(report["stage_complete"])
+        self.assertEqual(report["gaps"], ["evicted"])
+        self.assertEqual(report["unprocessed"], 60)
+        self.assertEqual(report["covered_ms"], 0)

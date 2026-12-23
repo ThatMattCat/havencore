@@ -313,9 +313,11 @@ compressed Clear packets in RAM during capture. A few seconds of delay
 is acceptable for detail. One camera fell behind until the ring
 evicted a required keyframe with [one decode thread](verification.md#paced-replay-capacity)
 and with [four](verification.md#clear-decoder-threads). Keep the
-single-threaded service decoder. Check whether preparation and detection
-can each sustain 10 samples/s alongside Fluent before trying to overlap
-them. Require a [full retest](../../camera-integration.md#cam-24)
+single-threaded service decoder. [Separate tests](verification.md#separate-clear-stages)
+found that even with no crops, masked preparation and shared CPU
+scanning each fell behind. Improve both rates independently before
+trying to overlap the stages. Keep 10 samples/s and the existing
+privacy and retention bounds. Require a [full retest](../../camera-integration.md#cam-24)
 before connecting the passes. Use a broad window around
 the activity, then build a self-contained result entirely on Clear.
 For a person, select native face views from that same track. For an

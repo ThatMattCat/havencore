@@ -372,8 +372,17 @@ camera with the same masks and a CPU detector. The Fluent trigger supplies
 timing only. The scanner and tracker start empty for each interval.
 
 ```python
-tracks = ClearTracks(capture, plane, trigger, camera, detector,
-                     fps=10, pre_ms=pre, tail_ms=tail, skew_ms=skew)
+tracks = ClearTracks(
+    capture,
+    plane,
+    trigger,
+    camera,
+    detector,
+    fps=10,
+    pre_ms=pre,
+    tail_ms=tail,
+    skew_ms=skew,
+)
 tracks.advance(end_ms, final=True)
 while chunk := await tracks.read(consume):
     if chunk.gaps:
@@ -517,6 +526,40 @@ The lock wait (`clear_wait_s`) and detector work (`inference_s.main`)
 overlap that wait. Use unprofiled runs for capacity. For each successful
 `chunks_ms` pair subtract the covered end from elapsed time to see how
 far replay trails input. Exclude a failed chunk using `covered_ms`.
+
+#### Separate Clear stages
+
+Run this [CPU check](../../docs/services/camera/verification.md#separate-clear-stages)
+on Linux with working local asyncio wake-ups and the pinned SSD. It
+compares one camera at 10 fps on the short and sustained walks. Use
+`--case sustained` for the 24 s trial alone.
+
+```sh
+out=$(mktemp -d)
+OPENBLAS_NUM_THREADS=1 PYTHONPATH=. timeout --kill-after=5s 480s \
+  python -B tests/replay_capacity.py --stages > "$out/stages.jsonl"
+```
+
+Each group starts with Fluent alone. Fluent continues in both tests.
+
+- `prepare` runs four decoder threads, masks native RGB, resizes and
+  masks the preview, then transfers it to the parent. The parent replies
+  immediately with an empty crop list. There is no Clear scan.
+- `scan` uses the same generated file and the first validated four
+  seconds of masked previews as a repeating test fixture. The fixture
+  holds 40 RGB samples (76 MiB) in RAM. Each scan uses a current
+  Clear packet, the shared CPU detector and independent Clear tracking.
+  This omits decode, preview transfer, native crops and detail searches.
+
+Read `cameras[0].stage` for each partial run. `stage_complete` means
+the tested stage reached the end. Neither test can complete a replay.
+Compare the per-chunk `service_ms` with the 2,000 ms of input it covers.
+`under_load_fps` counts the 10 samples per source second in whole
+validated chunks finished during input, divided by their service time.
+It excludes initial fill and later drain. It is null with no such chunk.
+Check lag, `unprocessed` samples, actual `scans`, gaps and Fluent
+overwrites alongside detector queue times (`wait_ms`). The
+`moving_bicycle` scores exclude the parked part of each walk.
 
 ## Private event evidence
 

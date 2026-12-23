@@ -81,8 +81,11 @@ one camera lost Clear coverage during sustained motion. [Four decode
 threads](services/camera/verification.md#clear-decoder-threads) still
 lost 6 of 24 s on HEVC and 4 s on H.264. Three cameras missed moving
 returns even on Fluent alone. Keep Fluent and postpone expansion.
-Measure picture preparation and scanning separately. Hold CAM-25
-and CAM-26 until one camera drains the full interval on both codecs.
+[Separate CPU tests](services/camera/verification.md#separate-clear-stages)
+showed growing lag during both masked preparation and scanning alongside
+Fluent. Improve each rate before trying overlap. Hold CAM-25 and CAM-26
+until full one-camera replay preserves moving coverage, yields useful
+detail and keeps up through sustained motion on both codecs.
 If detection is slow on either pass, the [USB Coral](camera-integration.md#when-to-try-the-coral)
 is available for short bursts after motion. Sustained use is unverified.
 Live trials and multi-camera production ownership remain separate.

@@ -25,16 +25,20 @@ from stream_choice import MASKS, PLANE, generate
 
 from haven_camera.benchmark import camera
 from haven_camera.clear_detail import DetailMotion, tentative_type
+from haven_camera.clear_replay import ClearWindow
 from haven_camera.clear_tracks import ClearFrame, ClearTracks
 from haven_camera.coral import CoralPool, CoverageGap
 from haven_camera.cpu import CpuDetector
 from haven_camera.detection import Scanner
 from haven_camera.domain import Detection
-from haven_camera.ingest import Limits, Supervisor, _now
+from haven_camera.face_views import CroppedPicture
+from haven_camera.ingest import Limits, SampleClock, Supervisor, _now
+from haven_camera.masking import Mask
+from haven_camera.recovery import Preview, _fields
 from haven_camera.settings import PROFILES, EffectiveCamera
 from haven_camera.shadow import analyze
 from haven_camera.tracking import Tracker, Update
-from haven_camera.video import RingLimits, Stream, Video
+from haven_camera.video import Picture, RingLimits, Stream, Video, preview_bytes
 from haven_camera.visits import DEFAULT_POLICY
 from haven_camera.walk import percentiles
 from haven_camera.worker import worker
@@ -43,6 +47,7 @@ CASES = ("quiet", "busy", "sustained", "stall", "bicycle", "weak_clutter", "car"
 Labels = list[dict[str, Detection]]
 Scene = tuple[Path, Path, Labels]
 LEAD_MS = 1000
+WALK_SAMPLES = 40
 RING = PROFILES["panoramic_yard"]
 
 
@@ -81,8 +86,8 @@ def fixtures(root: Path, codec: str, cases: Sequence[str]) -> dict[str, Scene]:
             low, high = [packets * cycles for packets in walk]
             labels = [
                 {
-                    f"{name}_{i // 40}": box
-                    for name, box in reference(i % 40, False, False).items()
+                    f"{name}_{i // WALK_SAMPLES}": box
+                    for name, box in reference(i % WALK_SAMPLES, False, False).items()
                 }
                 for i in range(len(low))
             ]
@@ -105,6 +110,74 @@ def fixtures(root: Path, codec: str, cases: Sequence[str]) -> dict[str, Scene]:
     return scenes
 
 
+class Prepare(ClearWindow):
+    """Run the normal supervised exchange with an immediate empty crop reply."""
+
+    def __init__(self, capture, plane, trigger, samples, **margins):
+        super().__init__(capture, plane, trigger, **margins)
+        self.samples = samples
+        self.start = self._cursor
+        self.counts = Counter()
+        self.clock = SampleClock(10)
+
+    async def choose(self, picture):
+        # Keep only the first cycle of this repeating generated fixture.
+        # No native RGB, timestamps, sessions or detections enter the scan run.
+        assert picture.observed_ms == self.start + 100 * self.counts["samples"]
+        if len(self.samples) < WALK_SAMPLES:
+            self.samples.append(picture.rgb)
+        self.counts["samples"] += 1
+        return ()
+
+    def receive(self, picture):
+        assert not picture.regions
+        self.counts["decoded"] += 1
+
+    async def read(self, emit):
+        preview = Preview(self._plane.sub, self.clock.take, self.choose)
+        return await self._read(self.receive, preview=preview)
+
+
+class ReadyWalk:
+    """Replace decode only for the identical closed, in-order generated groups."""
+
+    def __init__(self, path: Path, samples: list[bytes]):
+        mask = Mask(MASKS)
+        size = preview_bytes(PLANE.sub, *PLANE.main)
+        if len(samples) != WALK_SAMPLES or any(
+            len(rgb) != size or mask.apply(rgb, *PLANE.sub) != rgb for rgb in samples
+        ):
+            raise ValueError("expected one complete masked Clear walk")
+        self.path = path
+        self.samples = tuple(samples)
+        self.index = 0
+
+    async def decode(self, stream, ring, plan, emit, coverage, *, preview, **kwargs):
+        # ClearWindow still plans and checks every packet before and after
+        # inference. Never synthesize a current stamp from the fixture clock.
+        assert stream.source == self.path and stream.role == "main"
+        assert stream.masks == MASKS and preview.size == PLANE.sub
+        for seq, wanted in plan:
+            item = ring._packet(seq)
+            if item is None:
+                return
+            header = item.sample.header
+            assert wanted and seq == LEAD_MS // 50 + self.index + 1
+            assert (header.width, header.height) == PLANE.main
+            assert header.duration_ms == 50 and header.keyframe == (
+                self.index % 40 == 0
+            )
+            sampled = preview.sample(item.observed_ms)
+            assert sampled == (self.index % 2 == 0)
+            if sampled:
+                rgb = self.samples[self.index // 2 % WALK_SAMPLES]
+                picture = Picture(*_fields(item), *PLANE.sub, rgb, header.duration_ms)
+                boxes = await preview.choose(picture)
+                assert not boxes
+            await emit(CroppedPicture(*_fields(item), *PLANE.main, {}))
+            self.index += 1
+
+
 class TrialPool(CoralPool):
     """CPU only. One Clear consumer per camera joins the same FIFO as live scans."""
 
@@ -112,21 +185,37 @@ class TrialPool(CoralPool):
         super().__init__(cameras, None, model, cpu)
         self.service = Counter()
         self.calls = Counter()
-        self.clear_wait = 0.0
+        self.waits = defaultdict(list)
+        self.queued = {}
+
+    @property
+    def clear_wait(self):
+        return sum(self.waits["main"])
 
     async def detect_frame(self, source, images, current, deadline):
+        self.queued[source.stream] = perf_counter()
+        try:
+            return await self._admit(source, images, current, deadline)
+        finally:
+            # Count even an interrupted wait, without including inference.
+            if source.stream in self.queued:
+                self._waited(source.stream)
+
+    def _waited(self, stream):
+        self.waits[stream[1]].append(perf_counter() - self.queued.pop(stream))
+
+    async def _admit(self, source, images, current, deadline):
         if source.stream[1] == "sub":
             return await super().detect_frame(source, images, current, deadline)
         # Live admission intentionally accepts only sub. Keep the original
         # Clear timestamp and the shared lock, model and absolute scan deadline.
         assert source.stream[0] in self._cameras and source.stream[1] == "main"
         assert self.active == "cpu" and 1 <= len(images) <= 2
-        start = perf_counter()
         async with self._lock:
-            self.clear_wait += perf_counter() - start
             return await self._dispatch(source, images, current, deadline)
 
     async def _dispatch(self, source, images, current, deadline):
+        self._waited(source.stream)
         role = source.stream[1]
         start = perf_counter()
         try:
@@ -228,6 +317,11 @@ class Score:
     def report(self) -> dict:
         return {
             "samples": self.samples,
+            "moving_bicycle": {
+                name: summary([row for i, row in rows.items() if i % WALK_SAMPLES > 20])
+                for name, rows in self.rows.items()
+                if name.startswith("bicycle_")
+            },
             "passes": {
                 name: summary(list(rows.values())) for name, rows in self.rows.items()
             },
@@ -251,26 +345,37 @@ class Replay:
         trigger: Video,
         fps: int,
         detail: bool,
+        samples: list[bytes] | None = None,
     ):
         self.start = self.cursor = start
         self.end = start + 100 * len(labels)
         self.frames = Score(labels)
-        self.tracks = ClearTracks(
-            capture,
-            PLANE.model_copy(update={"camera": profile.camera.id}),
-            trigger,
-            profile,
-            pool,
-            fps=fps,
-            detail=detail,
-            pre_ms=trigger.observed_ms - start - 100,
-            skew_ms=100,
-            tail_ms=100,
+        plane = PLANE.model_copy(update={"camera": profile.camera.id})
+        margins = {
+            "pre_ms": trigger.observed_ms - start - 100,
+            "skew_ms": 100,
+            "tail_ms": 100,
+        }
+        self.tracks = (
+            Prepare(capture, plane, trigger, samples, **margins)
+            if samples is not None
+            else ClearTracks(
+                capture,
+                plane,
+                trigger,
+                profile,
+                pool,
+                fps=fps,
+                detail=detail,
+                **margins,
+            )
         )
         self.wake = asyncio.Event()
         self.final = False
         self.gaps = []
         self.chunks = []
+        self.service_ms = []
+        self.scans = 0
         self.oldest = self.backlog = self.waiting = 0
 
     def advance(self, at: int, final: bool = False) -> None:
@@ -281,6 +386,7 @@ class Replay:
             self.wake.set()
 
     def receive(self, frame: ClearFrame) -> None:
+        self.scans += bool(frame.scan.calls)
         self.frames.add(frame.update, self.start, frame.views)
 
     def measure(self) -> int:
@@ -303,7 +409,12 @@ class Replay:
         while True:
             await self.wake.wait()
             self.wake.clear()
-            while chunk := await self.tracks.read(self.receive):
+            while True:
+                begin = perf_counter()
+                chunk = await self.tracks.read(self.receive)
+                if not chunk:
+                    break
+                self.service_ms.append(round((perf_counter() - begin) * 1000, 2))
                 assert chunk.start_ms == self.cursor
                 elapsed = self.measure()
                 self.chunks.append((chunk.end_ms - self.start, elapsed))
@@ -319,20 +430,58 @@ class Replay:
                 assert self.tracks.complete
                 return
 
+    def progress(self) -> dict:
+        return {
+            "gaps": self.gaps,
+            "chunks_ms": self.chunks,
+            "service_ms": self.service_ms,
+            "peak_backlog_ms": self.backlog,
+            "oldest_ms": self.oldest,
+            "waiting_ms": self.waiting,
+            "covered_ms": self.cursor - self.start,
+        }
+
     def report(self, last: int | None) -> dict:
         finished = self.start + self.chunks[-1][1] if self.tracks.complete else None
         return dict(
+            **self.progress(),
             complete=self.tracks.complete,
-            gaps=self.gaps,
-            chunks_ms=self.chunks,
-            peak_backlog_ms=self.backlog,
-            oldest_ms=self.oldest,
-            waiting_ms=self.waiting,
-            covered_ms=self.cursor - self.start,
             counts=self.tracks.counts,
+            scans=self.scans,
             **timing(finished, self.end, last),
             **self.frames.report(),
         )
+
+    def stage_report(self, mode: str) -> dict:
+        # Partial experiments can never report a complete replay or visit timing.
+        counts = self.tracks.counts
+        complete = self.tracks.complete
+        # Restrict throughput to whole validated chunks while Fluent is active.
+        # Exclude both the initial fill and faster work after the last input.
+        covered = work = 0
+        for (end, elapsed), ms in zip(self.chunks, self.service_ms, strict=True):
+            if self.start + end > self.cursor or self.start + elapsed > self.end:
+                break
+            covered = end
+            work += ms
+        report = {
+            **self.progress(),
+            "stage_complete": complete,
+            "covered_during_input_ms": covered,
+            "under_load_fps": round(10 * covered / work, 3) if work else None,
+            "drain_ms": self.start + self.chunks[-1][1] - self.end
+            if complete
+            else None,
+            "samples": counts["samples"],
+            "unprocessed": len(self.frames.labels) - counts["samples"],
+        }
+        if mode == "prepare":
+            report["decoded"] = counts["decoded"]
+        else:
+            report.update(
+                self.frames.report(), scans=self.scans, packets=counts["decoded"]
+            )
+        return report
 
 
 def timing(finished: int | None, end: int, last: int | None) -> dict:
@@ -352,7 +501,13 @@ def timing(finished: int | None, end: int, last: int | None) -> dict:
 
 
 async def visit(
-    name: str, scene: Scene, pool: TrialPool, mode: str, fps: int, stall: bool
+    name: str,
+    scene: Scene,
+    pool: TrialPool,
+    mode: str,
+    fps: int,
+    stall: bool,
+    samples: list[bytes] | None = None,
 ) -> dict:
     """Follow the live camera loop with scripted bounds and no history writer."""
     low, high, labels = scene
@@ -432,6 +587,7 @@ async def visit(
                         frame,
                         fps,
                         mode == "search",
+                        samples,
                     )
                     task = asyncio.create_task(replay.drain())
             if replay:
@@ -453,6 +609,7 @@ async def visit(
         if main:
             assert main.counts["stall" if stall else "ended"], main.counts
             assert not main.counts["stale"] and peak_bytes <= main.ring.limits.bytes
+        stage = mode in ("prepare", "scan")
         return {
             "camera": name,
             "overwritten": len(labels) - live.samples,
@@ -463,7 +620,8 @@ async def visit(
             "ring_peak_bytes": peak_bytes,
             "ordinary_ms": ordinary,
             "persistent_ms": persistent,
-            "replay": replay.report(live.last) if replay else None,
+            "replay": replay.report(live.last) if replay and not stage else None,
+            "stage": replay.stage_report(mode) if replay and stage else None,
         }
 
 
@@ -479,6 +637,7 @@ async def trial(
     *,
     threaded: bool = False,
     profile: bool = False,
+    samples: list[bytes] | None = None,
 ) -> dict:
     """Run overlapping cameras against one loaded detector, including drain time."""
     names = [f"cam{i}" for i in range(count)]
@@ -493,7 +652,15 @@ async def trial(
             async with TrialPool(names, model, cpu) as pool:
                 cameras = await asyncio.gather(
                     *(
-                        visit(name, scene, pool, mode, fps, case == "stall" and i == 0)
+                        visit(
+                            name,
+                            scene,
+                            pool,
+                            mode,
+                            fps,
+                            case == "stall" and i == 0,
+                            samples,
+                        )
                         for i, name in enumerate(names)
                     )
                 )
@@ -507,8 +674,12 @@ async def trial(
         "codec": codec,
         "mode": mode,
         "fps": fps,
-        "clear_threads": 4 if threaded else 1,
+        "clear_threads": 0 if mode == "scan" else 4 if threaded else 1,
         "clear_wait_s": round(pool.clear_wait, 3),
+        "wait_ms": {
+            role: percentiles([t * 1000 for t in times])
+            for role, times in pool.waits.items()
+        },
         "clear_stages_s": {k: round(v, 3) for k, v in (usage.timings or {}).items()},
         "duration_ms": len(scene[2]) * 100,
         "wall_s": round(perf_counter() - begin, 3),
@@ -554,6 +725,26 @@ def comparisons(case: str) -> tuple[str, ...]:
     return ("replay", "gate", "search")
 
 
+async def stages(model: Path, cpu: CpuDetector, scene: Scene, case: str, codec: str):
+    """One Fluent control, then two partial runs with Fluent still active."""
+    assert case in ("busy", "sustained")
+    args = model, cpu, scene, case, codec, 1
+    print(json.dumps(await trial(*args, "fluent")), flush=True)
+    samples = []
+    prep = await trial(*args, "prepare", threaded=True, samples=samples)
+    print(json.dumps(prep), flush=True)
+    stage = prep["cameras"][0]["stage"]
+    if not stage or stage["covered_ms"] < 100 * WALK_SAMPLES:
+        raise ValueError("preparation did not validate the first generated cycle")
+    ready = ReadyWalk(scene[1], samples)
+    with (
+        patch("haven_camera.ingest.decode", ready.decode),
+        patch("haven_camera.clear_tracks.head_regions", lambda *_: {}),
+    ):
+        scan = await trial(*args, "scan")
+    print(json.dumps(scan), flush=True)
+
+
 async def compare(
     model: Path,
     scenes: dict[str, Scene],
@@ -563,10 +754,14 @@ async def compare(
     *,
     compare_threads: bool = False,
     profile: bool = False,
+    split: bool = False,
 ) -> None:
     """Use identical packets for each comparison and print one JSON line per run."""
     cpu = CpuDetector(model)
     for case, scene in scenes.items():
+        if split:
+            await stages(model, cpu, scene, case, codec)
+            continue
         for n in counts:
             for mode in comparisons(case):
                 repeat = compare_threads and mode != "fluent"
@@ -592,6 +787,11 @@ def run() -> None:
     parser.add_argument("--case", choices=CASES, action="append")
     parser.add_argument("--cameras", type=int, choices=(1, 3))
     parser.add_argument(
+        "--stages",
+        action="store_true",
+        help="Measure four-thread preparation and ready scans separately with Fluent",
+    )
+    parser.add_argument(
         "--compare-threads",
         action="store_true",
         help="Repeat replay with four Clear decoder threads",
@@ -603,6 +803,17 @@ def run() -> None:
         "--fps", type=int, choices=(10, 5), default=10, help="Clear only"
     )
     options = parser.parse_args()
+    if options.stages:
+        options.case = options.case or ["busy", "sustained"]
+        if (
+            options.cameras == 3
+            or options.fps != 10
+            or options.compare_threads
+            or options.profile_clear
+            or set(options.case) - {"busy", "sustained"}
+        ):
+            parser.error("--stages requires one camera, 10 fps and unprofiled walks")
+        options.cameras = 1
     model = Path(os.environ["HAVEN_CAMERA_TEST_MODEL"])
     counts = (options.cameras,) if options.cameras else (1, 3)
     for codec in [options.codec] if options.codec else ("hevc", "h264"):
@@ -620,6 +831,7 @@ def run() -> None:
                     options.fps,
                     compare_threads=options.compare_threads,
                     profile=options.profile_clear,
+                    split=options.stages,
                 )
             )
 
