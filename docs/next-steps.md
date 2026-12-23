@@ -257,15 +257,24 @@ Never transfer boxes or names between streams.
   [repeat commands](../services/camera/README.md#parallel-clear-resize),
   design, camera plan, milestones and board. No runtime or live changes.
 
-- [ ] CAM-24h2 · Reduce native RGB allocation cost
+- [x] CAM-24h2 · Reduce native RGB allocation cost
   Compare one CPU change with the [banded control](services/camera/verification.md#parallel-clear-resize).
   Require 10 masked previews/s with Fluent and stable lag on
   both codecs. Verify exact crops, moving matches and bounds.
   Keep it experimental. Hold CAM-25 and revise on failure.
+  **Preparation passed.** [Heap reuse](services/camera/verification.md#native-rgb-allocation)
+  reached 12.83–12.91 previews/s on HEVC and 13.82–13.84 on H.264
+  in two trials with stable lag and no Fluent overwrites. Peak memory
+  rose. Verified exact previews and crops, moving matches and cancellation.
+  Separate scans still lost Fluent previews. Keep CAM-25 on hold.
+  Passed 150 camera tests including isolated loopback, 29 source
+  archive repeats, three queue tests and Ruff. Updated
+  [repeat commands](../services/camera/README.md#native-rgb-allocation),
+  design, camera plan, milestones and board. No runtime or live changes.
 
 - [ ] CAM-24i · Reduce competition for CPU scans
-  Compare one bounded CPU alternative with the [shared detector](services/camera/verification.md#separate-clear-stages).
-  Require 10 ready Clear scans/s alongside prompt Fluent on both
+  Test one bounded CPU alternative against the [shared detector](services/camera/verification.md#native-rgb-allocation).
+  Require 10 ready Clear scans/s with prompt Fluent. Repeat both
   codecs. Measure drops, coverage, lag and resources. Test expiry
   and cancellation. Hold CAM-25 and revise on failure.
 

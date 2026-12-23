@@ -1,11 +1,11 @@
 # HavenCore cameras
 
 **Current work.** See [progress, estimates and remaining work](camera-integration.md#milestones).
-Keep Fluent for the first report. [Parallel resize](services/camera/verification.md#parallel-clear-resize)
-preserved masked pixels but Clear still fell behind on one busy
-generated camera. Test native RGB allocation and [CPU detector contention](services/camera/verification.md#separate-clear-stages)
-separately before trying to run the stages together. Connecting the
-two passes requires a full capacity pass.
+Keep Fluent for the first report. [Heap reuse in the test worker](services/camera/verification.md#native-rgb-allocation)
+let Clear prepare 10 masked previews/s alongside Fluent on one busy
+generated camera. It used more memory. Test [CPU detector contention](services/camera/verification.md#separate-clear-stages)
+next. Require both stages to keep up separately before testing them
+together. Connecting the two passes requires a full capacity pass.
 The goal remains one visit with updates as better evidence arrives,
 including faces for people and supported details for other objects.
 The [active queue](next-steps.md#next-steps) ends with an isolated

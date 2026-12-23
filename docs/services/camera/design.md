@@ -317,8 +317,10 @@ single-threaded service decoder. [Separate tests](verification.md#separate-clear
 found that even with no crops, masked preparation and shared CPU
 scanning each fell behind. [Parallel resize](verification.md#parallel-clear-resize)
 preserved masks and picture ownership but still accumulated lag.
-Test the cost of allocating native RGB separately from detector
-contention before trying overlap. Keep 10 samples/s and the existing
+With [heap reuse](verification.md#native-rgb-allocation) in each
+experimental child, preparation kept up on both codecs alongside
+Fluent. This trades memory for fewer page faults. Verify detector
+capacity next before trying overlap. Keep 10 samples/s and the existing
 privacy and retention bounds. Require a [full retest](../../camera-integration.md#cam-24)
 before connecting the passes. Use a broad window around
 the activity, then build a self-contained result entirely on Clear.

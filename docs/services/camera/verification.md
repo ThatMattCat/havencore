@@ -4508,6 +4508,137 @@ a full one-camera paced pass before connecting visits. Keep the
 single-threaded service unchanged. No live inputs, hardware access,
 recognition, publication, notifications or deployment.
 
+### Native RGB allocation
+
+CAM-24h2, 2026-12-23 UTC, camera 0.35.10. **Masked preparation passed
+on one generated camera.** Reusing heap pages in the experimental
+child sustained 10 previews/s alongside Fluent on HEVC and H.264.
+Lag stayed below two seconds after each validated chunk. Peak memory
+rose. Separate scans still cost Fluent previews. Keep Fluent and hold
+CAM-25 for a full replay test.
+
+**One change.** The [comparison](../../../services/camera/README.md#native-rgb-allocation)
+used the [four-band control](#parallel-clear-resize) twice on identical
+generated packets. For the second preparation only, the [test launcher](../../../services/camera/tests/replay_worker.py)
+set glibc 2.35's mmap and trim thresholds to 64 MiB in the recovery
+child. A 7680 × 2160 RGB24 allocation uses 47.5 MiB. Freed space can
+then serve another picture before the child exits. This policy applies
+to all allocations in the child. It leaves PyAV conversion, native
+masking, AREA resize, preview masking and crop ownership unchanged.
+
+The [separate stage method](#separate-clear-stages) used the pinned
+CPU SSD and working local asyncio wake-ups. Fluent ran at 10 fps.
+Four decoder threads read Clear at 20 fps. Every other picture
+produced one 1536 × 432 masked preview. Each preparation got immediate
+empty crop replies. The candidate had to match every control preview
+byte for byte. The separate scan used the candidate's 40-sample
+cycle, current Clear timestamps and its own tracker. No Fluent
+coordinates or identity entered Clear.
+
+**Sustained motion.** For 24 s of input, divide the sample count in
+whole chunks validated during input by their service time. This
+includes child startup and cleanup. Waiting for the next chunk and
+drain after input do not contribute. Lag is elapsed time minus
+validated source end for the first and last such chunks. Peak pending
+includes in-flight work. Oldest waiting excludes it.
+
+| Preparation | Previews/s | Validated by 24 s | First / last lag s | Peak pending s | Oldest waiting s | Drain s |
+|---|---:|---:|---:|---:|---:|---:|
+| HEVC bands | 9.168 | 20 s | 2.26 / 3.99 | 5.99 | 4.19 | 4.52 |
+| HEVC heap | 12.833 | 22 s | 1.71 / 1.66 | 3.83 | 1.83 | 1.60 |
+| H.264 bands | 9.780 | 20 s | 2.26 / 2.62 | 4.62 | 2.66 | 2.70 |
+| H.264 heap | 13.839 | 22 s | 1.63 / 1.62 | 3.66 | 1.66 | 1.41 |
+
+All four preparations decoded 480 pictures and delivered 240 previews
+without gaps. With heap reuse, all twelve 2 s chunks took 1.49–1.65 s
+on HEVC and 1.39–1.49 s on H.264. The last chunk needed the end of
+input. It alone remained to drain. The largest sampled ring was
+24.5 MiB. Limits stayed at 28 s / 64 MiB, one recovery slot, 1.5 GiB
+child address space, 8 MiB per preview, 10 s per recovery and 400 ms
+per scan.
+
+**Fluent and resources.** First track is one observation. Person
+p95 covers 12 passes. Wait is Fluent p95 time to detector dispatch.
+CPU sums core-seconds through drain. Recovery total and system CPU
+are subsets. Minor faults cover all recovery threads. These counters
+use the last available Linux process sample per child. Peak sums RSS
+every 50 ms and may count shared pages more than once.
+
+| Run | First / person p95 ms | Wait ms | Overwrites | CPU s | Recovery total / system s | Minor faults | Peak MiB |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| HEVC Fluent | 379 / 375 | 0.04 | 0 | 66.6 | — | — | 342 |
+| HEVC bands | 379 / 380 | 0.06 | 0 | 125.8 | 57.01 / 12.74 | 4,311,784 | 859 |
+| HEVC heap | 380 / 378 | 0.06 | 0 | 117.4 | 48.19 / 3.64 | 1,219,842 | 900 |
+| HEVC scan | 383 / 484 | 42.38 | 7 | 111.4 | — | — | 502 |
+| H.264 Fluent | 382 / 376 | 0.04 | 0 | 66.3 | — | — | 436 |
+| H.264 bands | 381 / 378 | 0.06 | 0 | 114.0 | 45.66 / 12.16 | 4,183,183 | 852 |
+| H.264 heap | 380 / 374 | 0.06 | 0 | 106.9 | 38.64 / 3.06 | 1,091,088 | 892 |
+| H.264 scan | 381 / 546 | 41.72 | 16 | 114.6 | — | — | 572 |
+
+**Moving coverage.** Fluent confirmed all six outbound walks, returns
+and moving bicycles in each run. During each preparation it confirmed
+84/90 outbound, 30/72 return and 72/114 moving bicycle samples, with
+18 eligible return views. Both separate Clear scans matched those
+counts with 239 submissions, one quiet sample and 477 model calls.
+The shared detector ran at 9.766 and 9.339 Clear samples/s on HEVC
+and H.264. Clear queue p95 reached 42.59 and 41.57 ms respectively.
+Fluent lost 7 and 16 previews during scanning.
+
+**Allocation profile.** Instrumented four-second walks measured 40
+samples per preparation. Minor faults and system CPU use the calling
+thread around native conversion and masking. Remaining call times
+are wall seconds. The reduction from about 12,150 to 900 faults per
+sample supports the allocation hypothesis. Preview masking also
+sped up, so the total savings cannot be attributed to RGB alone.
+
+| Preparation | Native faults | Native system s | RGB s | Mask s | Resize s | Preview mask s | Drain s |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| HEVC bands | 486,164 | 1.205 | 1.606 | 0.071 | 1.112 | 0.107 | 2.82 |
+| HEVC heap | 36,018 | 0.106 | 0.697 | 0.083 | 1.073 | 0.036 | 1.62 |
+| H.264 bands | 486,150 | 1.182 | 1.548 | 0.059 | 1.088 | 0.107 | 2.54 |
+| H.264 heap | 36,062 | 0.114 | 0.696 | 0.073 | 1.080 | 0.037 | 1.50 |
+
+**Exact pictures.** The [reordered crossing tests](../../../services/camera/tests/test_clear_tracks.py)
+checked packet stamps, subject ownership and numbered pictures on
+both codecs. Through a keyframe and final flush, detector inputs and
+19 native crops per codec matched the normal worker byte for byte.
+The candidate discarded invalid work on mask change, eviction,
+epoch reset and timeout. Cancellation during selection released the
+recovery slot after cleanup. [Capacity checks](../../../services/camera/tests/test_replay_capacity.py)
+covered the child environment, counters, geometry and control fixture.
+
+A separate full-size pipe check used 12 generated pictures per codec.
+Each successive picture increased luma by 10 and each horizontal band
+by 16. A diagonal from x = 960 to x = 6720 crossed all three joins.
+Separate runs excluded each side. For each codec and mask, six
+previews and 18 native 160 × 120 crops matched the banded control.
+Every crop row preserved its masked edge and the exposed luma marker
+identified the correct picture. Skipped pictures returned no crops.
+
+**Source archive repeat.** Eight sustained runs with fresh fixtures
+brought the total to 24 runs including the short profiles. Both
+Fluent-only runs lost zero previews. Both preparations again preserved
+every preview and moving pass on both codecs. With heap reuse all
+chunks took under 1.64 s and peak RSS rose by 40–42 MiB. Both separate
+Clear scans confirmed the same moving samples as before. Fluent still
+confirmed every pass during those scans, but HEVC person p95 exceeded
+one second despite a prompt first track. Repeat detector comparisons
+on this shared host.
+
+| Repeat | Samples/s | Validated by 24 s | First / last lag s | Drain s | Fluent overwrites | First / person p95 ms | CPU s | Peak MiB |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| HEVC bands | 9.197 | 20 s | 2.30 / 3.92 | 4.50 | 0 | 384 / 379 | 125.9 | 859 |
+| HEVC heap | 12.912 | 22 s | 1.64 / 1.72 | 1.58 | 0 | 378 / 380 | 117.0 | 899 |
+| HEVC scan | 7.628 | 16 s | 2.14 / 7.29 | 6.49 | 54 | 383 / 1118 | 129.8 | 500 |
+| H.264 bands | 9.538 | 20 s | 2.26 / 3.18 | 3.41 | 0 | 412 / 417 | 130.9 | 867 |
+| H.264 heap | 13.823 | 22 s | 1.69 / 1.70 | 1.45 | 0 | 419 / 463 | 125.3 | 909 |
+| H.264 scan | 9.269 | 20 s | 2.32 / 3.90 | 3.30 | 18 | 417 / 861 | 116.1 | 588 |
+
+**Decision.** Keep heap reuse experimental. Retest [CPU scan contention](../../camera-integration.md#cam-24)
+before any overlap. Require a complete paced run with useful detail
+before connecting visits. No service change, live inputs, hardware
+trial, recognition, delivery or deployment.
+
 ## Release and recovery
 
 Use the [quick start](runbook.md) for dashboard access.

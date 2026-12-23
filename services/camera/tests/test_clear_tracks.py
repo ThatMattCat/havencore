@@ -21,12 +21,16 @@ from haven_camera.video import preview_bytes
 
 EXTRAS = all(find_spec(n) for n in ("av", "PIL", "numpy", "lap"))
 if EXTRAS:
-    from replay_worker import experiment
+    from replay_worker import HEAP_SUPPORTED, experiment
     from test_detection import Recorded
 
     from haven_camera.benchmark import camera
     from haven_camera.clear_tracks import ClearTracks
     from haven_camera.tracking import HISTORY
+
+    VARIANTS = [(False, False), (True, False)]
+    if HEAP_SUPPORTED:
+        VARIANTS.append((True, True))
 
 
 def paint(frame, tick):
@@ -176,11 +180,13 @@ class ClearTrackTests(unittest.IsolatedAsyncioTestCase):
         for codec, feed in self.feeds.items():
             with self.subTest(codec=codec):
                 await self.check_crossing(feed, Shapes())
-            for bands in (False, True):
+            for bands, heap in VARIANTS:
                 with (
-                    self.subTest(codec=codec, threads=4, bands=bands),
+                    self.subTest(codec=codec, threads=4, bands=bands, heap=heap),
                     patch.object(
-                        recovery, "worker", return_value=experiment(True, bands=bands)
+                        recovery,
+                        "worker",
+                        return_value=experiment(True, bands=bands, heap=heap),
                     ),
                 ):
                     await self.check_crossing(feed, Shapes())
@@ -215,11 +221,14 @@ class ClearTrackTests(unittest.IsolatedAsyncioTestCase):
         for codec, feed in self.feeds.items():
             with self.subTest(codec=codec):
                 expected = await collect(feed)
-                for bands in (False, True):
+                for bands, heap in VARIANTS:
                     timings = Counter()
-                    child = experiment(True, timings, bands=bands)
+                    child = experiment(True, timings, bands=bands, heap=heap)
                     with patch.object(recovery, "worker", return_value=child):
                         self.assertEqual(await collect(feed), expected)
+                    if heap:
+                        self.assertIn("native_minor_faults", timings)
+                        self.assertIn("native_system", timings)
                     for stage in (
                         "decode",
                         "native_rgb",
@@ -324,6 +333,16 @@ class ClearTrackTests(unittest.IsolatedAsyncioTestCase):
         for cause in ("evicted", "reset", "view", "scan_timeout"):
             with self.subTest(cause=cause):
                 await self.check_invalidation(cause)
+            if HEAP_SUPPORTED:
+                with (
+                    self.subTest(cause=cause, heap=True),
+                    patch.object(
+                        recovery,
+                        "worker",
+                        return_value=experiment(True, bands=True, heap=True),
+                    ),
+                ):
+                    await self.check_invalidation(cause)
 
     async def test_changed_session_during_crop_read_discards_the_reply(self):
         clock = Timeline(*self.feeds["hevc"])
@@ -404,10 +423,11 @@ class ClearTrackTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_cancel_while_waiting_for_crop_decision_reaps_child(self):
         await self.check_cancel()
-        with patch.object(
-            recovery, "worker", return_value=experiment(True, bands=True)
-        ):
-            await self.check_cancel()
+        for bands, heap in VARIANTS:
+            if bands:
+                child = experiment(True, bands=True, heap=heap)
+                with patch.object(recovery, "worker", return_value=child):
+                    await self.check_cancel()
 
     async def check_cancel(self):
         clock = Timeline(*self.feeds["hevc"])

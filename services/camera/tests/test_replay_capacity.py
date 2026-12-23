@@ -1,6 +1,7 @@
 """Accounting and admission checks for paced comparisons without weights."""
 
 import asyncio
+import os
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
@@ -18,10 +19,11 @@ if EXTRAS:
         Replay,
         Score,
         TrialPool,
+        Usage,
         compare,
         timing,
     )
-    from replay_worker import BANDS, BandedRGB, frame_codec
+    from replay_worker import BANDS, BandedRGB, experiment, frame_codec, worker_env
     from test_detection import Recorded
     from test_ingest import stream
     from test_ring import packet
@@ -55,6 +57,50 @@ class CapacityTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(candidate.thread_type.name, "FRAME")
             self.assertEqual(candidate.options, normal.options)
             self.assertEqual(candidate.extradata, normal.extradata)
+
+    async def test_heap_policy_requires_bands_and_only_changes_child_environment(self):
+        with self.assertRaisesRegex(ValueError, "banded resize"):
+            async with experiment(True, heap=True):
+                self.fail("unexpected child")
+        with patch.dict(os.environ, {"PYTHONPATH": "tests", "OTHER": "ignored"}):
+            control = {"PYTHONPATH": "tests", "OPENBLAS_NUM_THREADS": "1"}
+            self.assertEqual(worker_env(), control)
+            with patch("replay_worker.HEAP_SUPPORTED", True):
+                self.assertEqual(
+                    worker_env(True),
+                    dict(
+                        control,
+                        MALLOC_MMAP_THRESHOLD_="67108864",
+                        MALLOC_TRIM_THRESHOLD_="67108864",
+                    ),
+                )
+            with (
+                patch("replay_worker.HEAP_SUPPORTED", False),
+                self.assertRaisesRegex(ValueError, "glibc"),
+            ):
+                worker_env(True)
+            self.assertEqual(worker_env(), control)
+
+    def test_faults_and_cpu_include_only_recovery_and_keep_last_sample(self):
+        usage = Usage(threaded=True, profile=False, bands=True, heap=True)
+        usage.children = {41: "haven_camera.decoder", 42: "haven_camera.unpack"}
+
+        def stat(pid):
+            # A name containing parentheses and spaces still occupies one field.
+            fields = {10: pid * 100, 14: pid * 2, 15: pid, 24: 20}
+            return f"{pid} (test) child) S " + " ".join(
+                str(fields.get(i, 0)) for i in range(4, 25)
+            )
+
+        with patch.object(
+            Path, "read_text", side_effect=[stat(40), stat(41), stat(42)]
+        ):
+            usage.sample()
+        usage.children.clear()
+        with patch.object(Path, "read_text", return_value=stat(40)):
+            usage.sample()
+        self.assertEqual(usage.cpu, {42: (4200, 84, 42)})
+        self.assertEqual(usage.peak, 60)
 
     def test_bands_keep_native_and_preview_mask_edges_across_every_join(self):
         import av
@@ -343,7 +389,16 @@ class StageTests(unittest.IsolatedAsyncioTestCase):
         self.assertIs(samples[0], self.samples[0])
         self.assertEqual(prep.counts["samples"], 41)
 
-    async def test_resize_comparison_uses_one_fixture_then_scans_candidate(self):
+    async def test_stage_comparisons_use_one_fixture_then_scan_candidate(self):
+        for comparison, variants in (
+            ("stages", [(False, False)]),
+            ("resize", [(False, False), (True, False)]),
+            ("heap", [(True, False), (True, True)]),
+        ):
+            with self.subTest(comparison=comparison):
+                await self.check_comparison(comparison, variants)
+
+    async def check_comparison(self, comparison, variants):
         scene = self.path, self.path, [{}] * 40
         result = {"cameras": [{"stage": {"covered_ms": 4000}}]}
         with (
@@ -353,15 +408,18 @@ class StageTests(unittest.IsolatedAsyncioTestCase):
             patch("builtins.print"),
         ):
             await compare(
-                Path("unused"), {"busy": scene}, "h264", (1,), 10, compare_resize=True
+                Path("unused"), {"busy": scene}, "h264", (1,), 10, comparison=comparison
             )
         calls = trial.await_args_list
         self.assertEqual(
-            [(c.args[6], c.kwargs.get("bands")) for c in calls],
-            [("fluent", None), ("prepare", False), ("prepare", True), ("scan", None)],
+            [c.args[6] for c in calls],
+            ["fluent"] + ["prepare"] * len(variants) + ["scan"],
+        )
+        self.assertEqual(
+            [(c.kwargs["bands"], c.kwargs["heap"]) for c in calls[1:-1]], variants
         )
         self.assertTrue(all(c.args[2] is scene for c in calls))
-        for call in calls[1:3]:
+        for call in calls[1:-1]:
             self.assertTrue(call.kwargs["threaded"])
             self.assertIs(call.kwargs["samples"], ready.call_args.args[1])
 

@@ -85,8 +85,10 @@ returns even on Fluent alone. Keep Fluent and postpone expansion.
 showed growing lag during both masked preparation and scanning alongside
 Fluent. [Parallel resize](services/camera/verification.md#parallel-clear-resize)
 kept exact masked crops and moving matches but missed 10 previews/s.
-Check native RGB allocation next. Improve preparation and detector
-rates before trying overlap. Hold CAM-25 and CAM-26
+[Reusing heap pages](services/camera/verification.md#native-rgb-allocation)
+in the experimental worker kept preparation ahead of 10 previews/s on
+both codecs with stable lag. Keep the service unchanged. Test CPU
+detector contention next before trying overlap. Hold CAM-25 and CAM-26
 until full one-camera replay preserves moving coverage, yields useful
 detail and keeps up through sustained motion on both codecs.
 If detection is slow on either pass, the [USB Coral](camera-integration.md#when-to-try-the-coral)

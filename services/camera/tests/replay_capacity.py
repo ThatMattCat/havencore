@@ -20,7 +20,7 @@ import av
 from detail_comparison import child_cpu
 from detail_comparison import generate as objects
 from focus_comparison import assign, reference, summary
-from replay_worker import BANDS, experiment
+from replay_worker import BANDS, HEAP_SUPPORTED, experiment
 from stream_choice import MASKS, PLANE, generate
 
 from haven_camera.benchmark import camera
@@ -235,9 +235,10 @@ class TrialPool(CoralPool):
 class Usage:
     """Linux RSS for this process and its own readers and recovery children."""
 
-    def __init__(self, threaded, profile, bands):
+    def __init__(self, threaded, profile, bands, heap):
         self.threaded = threaded
         self.bands = bands
+        self.heap = heap
         self.timings = Counter() if profile else None
         self.children = {}
         self.peak = 0
@@ -249,7 +250,7 @@ class Usage:
             self.threaded or self.timings is not None
         )
         async with (
-            experiment(self.threaded, self.timings, bands=self.bands)
+            experiment(self.threaded, self.timings, bands=self.bands, heap=self.heap)
             if instrument
             else worker(module)
         ) as child:
@@ -261,7 +262,7 @@ class Usage:
                 self.children.pop(child.pid)
 
     def sample(self):
-        """Read Linux stat fields 14, 15 and 24 for CPU ticks and RSS pages."""
+        """Read Linux stat fields 10, 14, 15 and 24 for faults, CPU ticks and RSS."""
         rss = 0
         for pid in (os.getpid(), *self.children):
             try:
@@ -270,8 +271,8 @@ class Usage:
             except (FileNotFoundError, ProcessLookupError):
                 continue
             rss += int(fields[21])
-            if pid in self.children:
-                self.cpu[pid] = (self.children[pid], int(fields[11]) + int(fields[12]))
+            if self.children.get(pid) == "haven_camera.unpack":
+                self.cpu[pid] = int(fields[7]), int(fields[11]), int(fields[12])
         self.peak = max(self.peak, rss)
 
     async def monitor(self):
@@ -647,11 +648,12 @@ async def trial(
     threaded: bool = False,
     profile: bool = False,
     bands: bool = False,
+    heap: bool = False,
     samples: list[bytes] | None = None,
 ) -> dict:
     """Run overlapping cameras against one loaded detector, including drain time."""
     names = [f"cam{i}" for i in range(count)]
-    usage = Usage(threaded, profile, bands)
+    usage = Usage(threaded, profile, bands, heap)
     begin, parent, children = perf_counter(), process_time(), child_cpu()
     monitor = asyncio.create_task(usage.monitor())
     try:
@@ -679,6 +681,8 @@ async def trial(
         with suppress(asyncio.CancelledError):
             await monitor
     assert not usage.children
+    hz = os.sysconf("SC_CLK_TCK")
+    timings = dict(usage.timings or {})
     return {
         "case": case,
         "codec": codec,
@@ -686,23 +690,21 @@ async def trial(
         "fps": fps,
         "clear_threads": 0 if mode == "scan" else 4 if threaded else 1,
         "resize_bands": (BANDS if bands else 1) if mode == "prepare" else None,
+        "heap_reuse": heap if mode == "prepare" else None,
         "clear_wait_s": round(pool.clear_wait, 3),
         "wait_ms": {
             role: percentiles([t * 1000 for t in times])
             for role, times in pool.waits.items()
         },
-        "clear_stages_s": {k: round(v, 3) for k, v in (usage.timings or {}).items()},
+        "native_minor_faults": timings.pop("native_minor_faults", None),
+        "clear_stages_s": {k: round(v, 3) for k, v in timings.items()},
         "duration_ms": len(scene[2]) * 100,
         "wall_s": round(perf_counter() - begin, 3),
         "parent_s": round(process_time() - parent, 3),
         "children_s": round(child_cpu() - children, 3),
-        "unpack_s": round(
-            sum(
-                t for module, t in usage.cpu.values() if module == "haven_camera.unpack"
-            )
-            / os.sysconf("SC_CLK_TCK"),
-            3,
-        ),
+        "unpack_s": round(sum(u + s for _, u, s in usage.cpu.values()) / hz, 3),
+        "unpack_system_s": round(sum(s for _, _, s in usage.cpu.values()) / hz, 3),
+        "unpack_minor_faults": sum(f for f, _, _ in usage.cpu.values()),
         "peak_mib": round(usage.peak * os.sysconf("SC_PAGE_SIZE") / 2**20, 1),
         "inference_s": {k: round(v, 3) for k, v in pool.service.items()},
         "calls": pool.calls,
@@ -742,7 +744,7 @@ async def stages(
     scene: Scene,
     case: str,
     codec: str,
-    compare_resize: bool,
+    comparison: str,
     profile: bool,
 ):
     """Fluent alone, then preparation and ready scans alongside Fluent."""
@@ -750,13 +752,20 @@ async def stages(
     args = model, cpu, scene, case, codec, 1
     print(json.dumps(await trial(*args, "fluent")), flush=True)
     samples = []
-    for bands in (False, True) if compare_resize else (False,):
+    # Each adjacent pair differs by just one experimental change.
+    variants = {
+        "stages": ("whole",),
+        "resize": ("whole", "bands"),
+        "heap": ("bands", "heap"),
+    }
+    for variant in variants[comparison]:
         prep = await trial(
             *args,
             "prepare",
             threaded=True,
             profile=profile,
-            bands=bands,
+            bands=variant != "whole",
+            heap=variant == "heap",
             samples=samples,
         )
         print(json.dumps(prep), flush=True)
@@ -781,14 +790,13 @@ async def compare(
     *,
     compare_threads: bool = False,
     profile: bool = False,
-    split: bool = False,
-    compare_resize: bool = False,
+    comparison: str | None = None,
 ) -> None:
     """Use identical packets for each comparison and print one JSON line per run."""
     cpu = CpuDetector(model)
     for case, scene in scenes.items():
-        if split or compare_resize:
-            await stages(model, cpu, scene, case, codec, compare_resize, profile)
+        if comparison:
+            await stages(model, cpu, scene, case, codec, comparison, profile)
             continue
         for n in counts:
             for mode in comparisons(case):
@@ -814,17 +822,29 @@ def run() -> None:
     parser.add_argument("--codec", choices=("hevc", "h264"))
     parser.add_argument("--case", choices=CASES, action="append")
     parser.add_argument("--cameras", type=int, choices=(1, 3))
-    parser.add_argument(
+    group = parser.add_mutually_exclusive_group()
+    group.add_argument(
         "--stages",
-        action="store_true",
+        action="store_const",
+        dest="comparison",
+        const="stages",
         help="Measure four-thread preparation and ready scans separately with Fluent",
     )
-    parser.add_argument(
+    group.add_argument(
         "--compare-resize",
-        action="store_true",
+        action="store_const",
+        dest="comparison",
+        const="resize",
         help="Repeat four-thread preparation with a four-band AREA resize before scanning",
     )
-    parser.add_argument(
+    group.add_argument(
+        "--compare-heap",
+        action="store_const",
+        dest="comparison",
+        const="heap",
+        help="Repeat four-band preparation with glibc heap reuse before scanning",
+    )
+    group.add_argument(
         "--compare-threads",
         action="store_true",
         help="Repeat replay with four Clear decoder threads",
@@ -836,12 +856,13 @@ def run() -> None:
         "--fps", type=int, choices=(10, 5), default=10, help="Clear only"
     )
     options = parser.parse_args()
-    if options.stages or options.compare_resize:
+    if options.comparison == "heap" and not HEAP_SUPPORTED:
+        parser.error("heap comparison requires Linux with glibc")
+    if options.comparison:
         options.case = options.case or ["busy", "sustained"]
         if (
             options.cameras == 3
             or options.fps != 10
-            or options.compare_threads
             or (options.profile_clear and options.case != ["busy"])
             or set(options.case) - {"busy", "sustained"}
         ):
@@ -866,8 +887,7 @@ def run() -> None:
                     options.fps,
                     compare_threads=options.compare_threads,
                     profile=options.profile_clear,
-                    split=options.stages,
-                    compare_resize=options.compare_resize,
+                    comparison=options.comparison,
                 )
             )
 

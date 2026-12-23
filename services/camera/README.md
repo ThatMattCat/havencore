@@ -594,6 +594,41 @@ time spent in conversion and resize. See the [measurements](../../docs/services/
 and run `PYTHONPATH=.:tests python -B -m unittest -v test_replay_capacity test_clear_tracks`
 for mask boundaries, crop ownership, reordering and cancellation.
 
+#### Native RGB allocation
+
+On Linux with glibc, use the [same model and environment](#separate-clear-stages).
+Run the [heap comparison](../../docs/services/camera/verification.md#native-rgb-allocation)
+sequentially. Only the unprofiled sustained walks measure capacity.
+
+```sh
+out=$(mktemp -d)
+export OPENBLAS_NUM_THREADS=1 PYTHONPATH=.
+python -B tests/replay_capacity.py --compare-heap --case sustained > "$out/heap.jsonl"
+python -B tests/replay_capacity.py --compare-heap --case busy \
+  --profile-clear > "$out/heap-profile.jsonl"
+PYTHONPATH=.:tests python -B -m unittest -v test_replay_capacity test_clear_tracks
+```
+
+Each codec runs Fluent alone, two [four-band preparations](#parallel-clear-resize)
+alongside Fluent and then the separate scan on the candidate pixels.
+The control uses the default allocator. With `heap_reuse=true` the test
+launcher sets both `MALLOC_MMAP_THRESHOLD_` and `MALLOC_TRIM_THRESHOLD_`
+to 64 MiB for each new Clear recovery child only. This lets glibc keep
+freed space for another 47.5 MiB RGB plane within the same two-second
+chunk. It affects other allocations in that child too. The child
+still converts, masks and releases each picture separately. No frame
+cache or service setting changes.
+
+Compare `unpack_minor_faults` and `unpack_system_s` across preparation
+runs. These sum the last sampled Linux counters for each recovery
+child. System CPU is included in `unpack_s`. In short profiles,
+`native_minor_faults` and `clear_stages_s.native_system` measure
+the calling thread during native conversion and masking. Compare with
+the wall times `native_rgb` and `native_mask` and check `peak_mib`
+for the cost of retaining pages. Require exact previews and crops,
+10 previews/s and stable lag with Fluent on both codecs. This checks
+preparation alone. A combined paced replay is still required.
+
 ## Private event evidence
 
 CAM-04e adds a private [PostgreSQL catalog](haven_camera/evidence.sql)

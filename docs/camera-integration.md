@@ -63,12 +63,12 @@ and its calibration checks intact.
 | Direct detection | [Both passes tracked](services/camera/verification.md#live-one-login-walk), 16 and 56 person-matched frames with a parked vehicle. No matching or visit writes in the walk. | Verify moving coverage with competing subjects. Several track starts can describe one person. |
 | Earlier integration | [CAM-21 and CAM-22](#earlier-paired-implementation) exercised generated video, recognition, review and rollback. All 19 live timing probes reached 750 ms without an estimate. | Paired timing remains unknown. This blocks projecting boxes across streams. It does not block tracking or testing replay. |
 | [CAM-23](#cam-23) · Fluent | All four offline steps complete. [Preview-only visits](services/camera/verification.md#fluent-visits) and [tracking check](services/camera/verification.md#fluent-tracking-check) passed. | Two generated passes on one connection. The return still had gaps between reliable matches. |
-| [CAM-24](#cam-24) · Buffered Clear | Eight offline checks complete. [Parallel resize](services/camera/verification.md#parallel-clear-resize) sped up preparation but lag still grew on both codecs. | Test native RGB allocation and detector contention separately. Keep Fluent and require a complete paced retest. |
+| [CAM-24](#cam-24) · Buffered Clear | Nine offline checks complete. [Heap reuse](services/camera/verification.md#native-rgb-allocation) let masked preparation keep up on both codecs alongside Fluent. | Test detector contention next. Keep Fluent and require a complete paced retest. |
 | [CAM-25](#cam-25) · One evolving report | Depends on one-camera capacity, 5 steps, 5–10 hours | Verify identity, safe updates and fallback in one isolated worker. |
 | [CAM-26](#cam-26) · Clients and release | Depends on CAM-25, 5 steps, 4–8 hours | Rehearse both clients, optional evidence and rollback for one camera. |
 | [CAM-15 to CAM-20](#from-rehearsal-to-daily-use) · Real service | Only limited trials and dashboard release completed | Approved comparison, calibration, one-camera history, selected options, stability and expansion. |
 
-**Estimate after CAM-24h.** The cost of recovering CPU capacity is open.
+**Estimate after CAM-24h2.** The cost of recovering CPU capacity is open.
 After a full one-camera capacity pass, allow **10 further sessions,
 roughly 9–18 hours** through the isolated rehearsal. New models,
 hardware trials, approval waits and rollout are additional work.
@@ -199,24 +199,23 @@ still outrun the worker.
    still took over 2 s per 2 s chunk on the first sustained walks.
    Native RGB conversion was the largest measured call after splitting
    the resize. Keep both threading experiments out of the service.
-9. **24h2 — Check native RGB allocation.** Compare one test-only
-   reduction in fresh native plane allocation against the [banded control](../services/camera/README.md#parallel-clear-resize).
-   Measure minor faults and system CPU alongside conversion time to
-   check the allocation hypothesis. Keep 7680 × 2160 at 20 fps,
-   1536 × 432 at 10 fps, native masking before resize and preview
-   masking after it. Check for stale pixels across pictures, masks,
-   reordering and flush. Verify byte equality, exact native crops,
-   cancellation and independent moving matches. Preserve the deadlines,
-   ring, pipe, child memory and single recovery slot. With Fluent on
-   both codecs, report rate during input, lag, drain, CPU, peak RSS,
-   queue time, coverage and overwrites. Require 10 previews/s with
-   stable lag. If it fails, keep Fluent and reassess the preparation
-   strategy before another capacity attempt.
+9. **24h2 — Check native RGB allocation.** [Heap reuse](services/camera/verification.md#native-rgb-allocation)
+   reduced minor faults and system CPU in the experimental child.
+   The four-band worker sustained 10 masked previews/s on both codecs
+   alongside Fluent with stable lag. It used more memory. Keep the
+   [comparison](../services/camera/README.md#native-rgb-allocation)
+   test-only. Preserve 7680 × 2160 at 20 fps, 1536 × 432 at 10 fps,
+   native masking before resize, preview masking after it, exact crops,
+   cancellation, deadlines, ring, pipe, child memory and single recovery
+   slot. These preparation runs omitted Clear inference and crop transfer.
 10. **24i — Reduce detector contention.** Compare the shared CPU
     detector with one bounded CPU alternative on the same ready
-    previews. Repeat sustained runs given the [variation in Fluent drops](services/camera/verification.md#parallel-clear-resize).
-    Measure both streams and account for any extra model,
-    threads and memory. Preserve all critical passes at 10 fps,
+    previews. Reuse the [validated candidate pixels](services/camera/verification.md#native-rgb-allocation)
+    and repeat sustained runs given the [variation in Fluent drops](services/camera/verification.md#parallel-clear-resize).
+    Report Fluent first track and person confirmation p95 separately.
+    A repeat reached 383 ms for the first track but 1,118 ms across
+    person passes. Measure both streams and account for any extra
+    model, threads and memory. Preserve all critical passes at 10 fps,
     including moving returns, without starving Fluent. Check late
     scans, cancellation and retention while queued.
 11. **24j — Retest together only if both stages keep up.** Require

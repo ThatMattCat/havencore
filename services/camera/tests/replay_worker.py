@@ -3,6 +3,7 @@
 import asyncio
 import json
 import os
+import platform
 import sys
 from contextlib import asynccontextmanager
 
@@ -10,6 +11,22 @@ from haven_camera import unpack
 from haven_camera.worker import limit_memory, subprocess_worker
 
 BANDS = 4
+HEAP_SUPPORTED = sys.platform == "linux" and platform.libc_ver()[0] == "glibc"
+
+
+def worker_env(heap=False):
+    env = {
+        "PYTHONPATH": os.environ.get("PYTHONPATH", ""),
+        "OPENBLAS_NUM_THREADS": "1",
+    }
+    if heap:
+        if not HEAP_SUPPORTED:
+            raise ValueError("heap comparison requires Linux with glibc")
+        # Keep a freed 47.5 MiB RGB plane eligible for reuse until child exit.
+        # These thresholds affect all allocations in this one recovery process.
+        threshold = str(64 << 20)
+        env.update(MALLOC_MMAP_THRESHOLD_=threshold, MALLOC_TRIM_THRESHOLD_=threshold)
+    return env
 
 
 class BandedRGB:
@@ -83,19 +100,18 @@ def stages(profile):
 
 
 @asynccontextmanager
-async def experiment(threaded, timings=None, *, bands=False):
+async def experiment(threaded, timings=None, *, bands=False, heap=False):
     """Read the timing footer only on a successful profiled test exchange."""
     if bands and not threaded:
         raise ValueError("band comparison requires frame threads")
+    if heap and not bands:
+        raise ValueError("heap comparison requires banded resize")
     async with subprocess_worker(
         sys.executable,
         __file__,
         "bands" if bands else "frame" if threaded else "serial",
         "profile" if timings is not None else "plain",
-        env={
-            "PYTHONPATH": os.environ.get("PYTHONPATH", ""),
-            "OPENBLAS_NUM_THREADS": "1",
-        },
+        env=worker_env(heap),
     ) as child:
         yield child
         if timings is not None:
@@ -106,10 +122,28 @@ async def experiment(threaded, timings=None, *, bands=False):
 def run(create):
     if sys.argv[2] == "profile":
         import cProfile
+        from collections import Counter
 
+        # Count only the calling thread through conversion and native masking.
+        # Decoder threads can still be working on subsequent pictures.
+        usage = Counter()
+        masked = unpack._masked
+
+        def measured(frame, mask):
+            before = resource.getrusage(resource.RUSAGE_THREAD)
+            rgb = masked(frame, mask)
+            after = resource.getrusage(resource.RUSAGE_THREAD)
+            usage["native_minor_faults"] += after.ru_minflt - before.ru_minflt
+            usage["native_system"] += after.ru_stime - before.ru_stime
+            return rgb
+
+        if sys.platform == "linux":
+            import resource
+
+            unpack._masked = measured
         profile = cProfile.Profile()
         profile.runcall(unpack._run, create)
-        print(json.dumps(stages(profile)), flush=True)
+        print(json.dumps({**stages(profile), **usage}), flush=True)
     else:
         unpack._run(create)
 
