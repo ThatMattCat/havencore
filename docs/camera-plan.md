@@ -9,8 +9,10 @@ reduced scan time but sustained searches still fell behind. [Worker
 reuse](services/camera/verification.md#clear-worker-reuse) kept up
 on both codecs with searches enabled. [Private staging](services/camera/verification.md#private-visit-staging)
 verified complete intervals for one generated camera. [Guarded matching](services/camera/verification.md#recognition-within-clear)
-kept synthetic identities on their own Clear observations. Next, test
-[atomic visit revisions](camera-integration.md#cam-25) in isolation.
+kept synthetic identities on their own Clear observations.
+[Atomic visit revisions](services/camera/verification.md#atomic-visit-revisions)
+updated history once per improved interval. Next, verify
+[review and deletion](camera-integration.md#cam-25) across both passes.
 Keep Fluent on failure. The running service is unchanged.
 The goal remains one visit with updates as better evidence arrives,
 including faces for people and supported details for other objects.

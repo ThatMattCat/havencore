@@ -36,14 +36,14 @@ class Command(BaseModel):
 _CANDIDATES = (
     """
 WITH subjects AS (
-    SELECT m.track_id FROM camera_visit_members m JOIN camera_visits v ON v.id=m.visit_id
+    SELECT m.track_id FROM camera_current_members m JOIN camera_visits v ON v.id=m.visit_id
     WHERE v.id=%(visit)s AND v.camera=%(camera)s
 ), decisions AS (
     SELECT m.track_id,v.id AS visit_id,v.revision,v.state,f.id,f.review_revision,
            f.result->>'outcome' AS outcome,f.result->>'person_id' AS person,
            f.result->>'reason' AS reason,f.result->'passes_review_floor'='true' AS useful,
            (f.result->>'quality')::float AS quality
-    FROM camera_visits v JOIN camera_visit_members m ON m.visit_id=v.id
+    FROM camera_visits v JOIN camera_current_members m ON m.visit_id=v.id
     JOIN camera_observations o ON o.member_id=m.id
     JOIN camera_reviewed_faces f ON f.observation_id=o.id
     WHERE v.camera=%(camera)s AND m.track_id IN (SELECT track_id FROM subjects)
@@ -140,7 +140,7 @@ def apply(feed, root, visit, evidence, command: Command):
             """SELECT r.request_hash,r.revision,f.review_revision,m.visit_id
                FROM camera_visit_reviews r JOIN camera_reviewed_faces f ON f.id=r.decision_id
                JOIN camera_observations o ON o.id=f.observation_id
-               JOIN camera_visit_members m ON m.id=o.member_id WHERE r.request_id=%s""",
+               JOIN camera_current_members m ON m.id=o.member_id WHERE r.request_id=%s""",
             (command.request_id,),
         ).fetchone()
         if prior:

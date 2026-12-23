@@ -853,8 +853,8 @@ at construction. No service creates a queue.
   Only confirmed Clear measurements retain track and segment keys.
   The default queue requests no heads. [Guarded matching](#recognition-within-clear)
   can add scalar decisions. Neither path retains pixels. Discard the
-  candidate at expiry or loss of ownership. A later writer must recheck
-  these bounds and the visit revision before any change to history.
+  candidate at expiry or loss of ownership. [Explicit publication](#atomic-visit-revisions)
+  rechecks these bounds and the visit revision before changing history.
 
 For the [generated checks](tests/test_visit_replay.py), use the
 [worker reuse](#clear-worker-reuse) prerequisites, including the pinned
@@ -910,6 +910,50 @@ OPENBLAS_NUM_THREADS=1 services/camera/test-face-pilot.sh --visit-replay
 The [checks](../../docs/services/camera/verification.md#recognition-within-clear)
 use generated files, a disposable database and synthetic face outputs.
 They require no camera, gallery files or running pilot.
+
+### Atomic visit revisions
+
+Camera 0.35.13 adds an explicit history write to the [offline queue](#private-visit-staging).
+Use generated inputs and a disposable, initialized catalog only.
+No service calls this method. Keep delivery off. Shadow and writers
+authorized for agent delivery cannot publish a Clear revision.
+
+- Call `queue.publish(staged)` on the writer with the exact object
+  returned by `await queue.process()`. Success returns the new visit
+  revision. A stale, incomplete or unhelpful candidate returns `None`.
+  Database errors propagate and roll back the write. The queue holds
+  write state for at most two completed improvements, separately from
+  the two decode slots. Release the result when finished.
+- If the visit advanced, read `feed.detail(staged.visit_id)` again.
+  For unrelated activity, retry with
+  `queue.publish(staged, expected_revision=current["revision"])`.
+  The writer compares the original observations, paths, membership and
+  padded interval again under lock. Publication cannot reapply a
+  successful revision, undo an owner edit or replace another Clear result.
+- [ClearReport](haven_camera/visit_publication.py) uses independent measured
+  paths and exact Clear face observations. Each track needs a path.
+  Keep the original if coverage gets worse or nothing useful changes.
+  An extra subject, more path points, supported animal detail, an
+  identification or a usable unmatched view can improve the report.
+  Defer replacements involving existing faces, spatial events, saved
+  evidence or regrouping. The complete replacement must fit within
+  the visit limit of 512 current observations.
+- The [feed](haven_camera/visit_feed.py) exposes the new members and
+  one history-only `amended` change together. The visit clock stays
+  fixed. Read path pages again at the new revision. Neither a new
+  arrival notice nor a review is generated. The original observations
+  stay under visit retention. See [upgrade limits](EXTENDING.md#upgrade-or-revert)
+  before changing readers.
+
+Repeat the [publication checks](../../docs/services/camera/verification.md#atomic-visit-revisions)
+with the staging prerequisites and the disposable database above.
+Run the [guarded checks](#recognition-within-clear) separately for
+the exact face and full-size cases.
+
+```sh
+OPENBLAS_NUM_THREADS=1 PYTHONPATH=.:tests python -B -Walways::ResourceWarning \
+  -m unittest -v test_visit_publication test_visit_replay
+```
 
 ## Private event evidence
 
@@ -1501,10 +1545,10 @@ The build needs the public artifacts or their build cache. The test runs
 offline without the USB overlay.
 
 ```sh
-docker build --target coral -t havencore-camera:0.35.12-coral services/camera
+docker build --target coral -t havencore-camera:0.35.13-coral services/camera
 HAVEN_CAMERA_TEST_MODEL=/absolute/path/to/ssd_mobilenet_v1_12.onnx \
 HAVEN_CAMERA_TEST_CORAL=/absolute/path/to/tflite-pair \
-  services/camera/test-shadow.sh havencore-camera:0.35.12-coral
+  services/camera/test-shadow.sh havencore-camera:0.35.13-coral
 ```
 
 The [image test](tests/coral_smoke.py) checks the model pair, the TFLite
@@ -2592,7 +2636,7 @@ and the PostgreSQL and Mosquitto images from Compose cached locally, run
 
 ```sh
 HOST_IP_ADDRESS=127.0.0.1 docker compose --env-file /dev/null --profile kokoro --profile camera-shadow config --quiet
-docker build -t havencore-camera:0.35.12 services/camera
+docker build -t havencore-camera:0.35.13 services/camera
 HAVEN_CAMERA_TEST_MODEL=/absolute/path/to/ssd_mobilenet_v1_12.onnx services/camera/test-shadow.sh
 ```
 
@@ -2757,7 +2801,7 @@ sound and rollback checks, with their optional variables unset.
 ```sh
 HAVEN_CAMERA_TEST_MODEL=/absolute/path/to/ssd_mobilenet_v1_12.onnx \
 HAVEN_CAMERA_TEST_AGENT_IMAGE=agent:latest HAVEN_CAMERA_TEST_RTSP=1 \
-services/camera/test-shadow.sh havencore-camera:0.35.12
+services/camera/test-shadow.sh havencore-camera:0.35.13
 ```
 
 The script creates a disposable internal network and generated H.264
@@ -3343,6 +3387,7 @@ and [upgrade steps](EXTENDING.md#upgrade-or-revert).
 
 | Package | Adapter interface | Scenario and report | Settings | Models and live contracts |
 |---|---|---|---|---|
+| 0.35.13 | Offline Clear publication | One history revision per improved interval | Initialize the current member view | Use matching catalog readers |
 | 0.35.12 | Guarded recognition in offline Clear replay | One private decision per reliable person segment | No settings changes | Same history, matcher and paired behavior |
 | 0.35.11 | Private visit staging | Complete Clear intervals in RAM | No settings changes | Same history and paired behavior |
 | 0.35.10 | Offline Clear object detail | Bounded motion search and tentative types | No settings changes | Same history and paired behavior |

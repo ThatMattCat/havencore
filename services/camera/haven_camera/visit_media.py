@@ -11,7 +11,7 @@ VISIBLE_MEDIA = """
 SELECT DISTINCT ON (e.start_at,e.id) e.id AS evidence_id, e.kind, e.expires_at, m.id AS member_id,
        f.id AS decision_id, e.start_at, e.end_at, e.size_bytes, e.digest
 FROM camera_visits v
-JOIN camera_visit_members m ON m.visit_id=v.id
+JOIN camera_current_members m ON m.visit_id=v.id
 JOIN camera_observations o ON o.member_id=m.id AND o.camera=v.camera
 LEFT JOIN camera_reviewed_faces f ON f.observation_id=o.id
 JOIN camera_evidence e ON e.camera=v.camera AND e.revision=v.config_revision

@@ -338,7 +338,7 @@ class EvidenceStore:
         if (
             self.db.execute(
                 """SELECT 1 FROM camera_visits v
-               JOIN camera_visit_members m ON m.visit_id=v.id
+               JOIN camera_current_members m ON m.visit_id=v.id
                JOIN camera_observations o ON o.member_id=m.id
                LEFT JOIN camera_visit_faces f ON f.observation_id=o.id
                WHERE v.camera=%(camera)s AND v.config_revision=%(revision)s

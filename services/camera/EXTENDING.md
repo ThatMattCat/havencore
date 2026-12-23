@@ -132,6 +132,19 @@ missing observation require different fixes. See [scenario v1](README.md#scenari
 
 ## Upgrade or revert
 
+Camera 0.35.13 adds [atomic visit revisions](README.md#atomic-visit-revisions)
+for isolated replay. Run the repeatable `haven-camera-settings init`
+before starting any 0.35.13 reader. It adds a nullable
+`superseded_revision` to visit members and the `camera_current_members`
+view. Existing members start current. Retention, mask withdrawal and
+erasure still reach the originals. There are no changes to settings,
+models or wire formats.
+
+Stop replay and discard pending results to return to Fluent alone.
+Keep the 0.35.13 readers for any catalog containing replacements.
+Earlier readers would show both passes. Use a fresh disposable
+catalog for 0.35.12 comparisons. No running worker uses the new write.
+
 Camera 0.35.12 adds [guarded recognition within Clear](README.md#recognition-within-clear)
 to private replay. Matching defaults off. Discard pending work before
 reverting to 0.35.11 and its matching launcher. No settings, storage,

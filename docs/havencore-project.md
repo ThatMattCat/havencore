@@ -104,9 +104,12 @@ covered up to three chunks and child exit under one 10 s deadline.
 kept the original visit and its outbox unchanged in disposable tests.
 [Guarded Clear matching](services/camera/verification.md#recognition-within-clear)
 bound synthetic results to their own track, segment and native picture,
-including after departure. The next [CAM-25 check](camera-integration.md#cam-25)
-must publish a complete improvement atomically under the original visit ID.
-Preserve later arrivals and edits. Keep Fluent on any incomplete result.
+including after departure. [Atomic revisions](services/camera/verification.md#atomic-visit-revisions)
+kept one visit and one current set of subjects through out-of-order
+updates and retries. The isolated catalog retains original observations.
+Use 0.35.13 readers after any replacement. The next [CAM-25 check](camera-integration.md#cam-25)
+covers review, erasure and restore across both passes. Keep Fluent on
+any incomplete result.
 CAM-26 depends on verifying the integrated worker in isolation.
 There is no change to processing authority or the running service.
 If detection is slow on either pass, the [USB Coral](camera-integration.md#when-to-try-the-coral)

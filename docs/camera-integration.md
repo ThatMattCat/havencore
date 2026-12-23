@@ -6,8 +6,9 @@ Everyday processing still uses the existing HA face capture and routines.
 Frigate still records. The trial reader is gone. The CPU 0.35.4 image is
 local and off. The 0.35.5 focus change, 0.35.6 Fluent walk, 0.35.7
 decoder cleanup, 0.35.8 Clear windows, 0.35.9 independent Clear
-tracks, 0.35.10 object search, 0.35.11 private visit staging and
-0.35.12 recognition within Clear have only been tested on generated inputs.
+tracks, 0.35.10 object search, 0.35.11 private visit staging, 0.35.12
+recognition within Clear and 0.35.13 atomic visit revisions have only
+been tested on generated inputs.
 No new processor owns a household camera.
 
 Use [Next steps](next-steps.md#next-steps) as the single checklist for
@@ -65,12 +66,12 @@ and its calibration checks intact.
 | Earlier integration | [CAM-21 and CAM-22](#earlier-paired-implementation) exercised generated video, recognition, review and rollback. All 19 live timing probes reached 750 ms without an estimate. | Paired timing remains unknown. This blocks projecting boxes across streams. It does not block tracking or testing replay. |
 | [CAM-23](#cam-23) · Fluent | All four offline steps complete. [Preview-only visits](services/camera/verification.md#fluent-visits) and [tracking check](services/camera/verification.md#fluent-tracking-check) passed. | Two generated passes on one connection. The return still had gaps between reliable matches. |
 | [CAM-24](#cam-24) · Buffered Clear | Fourteen offline checks complete. [Worker reuse](services/camera/verification.md#clear-worker-reuse) kept up on both codecs with and without searches. | Passed for one generated camera. Keep the experiments outside the running service. |
-| [CAM-25](#cam-25) · One evolving report | [Private staging](services/camera/verification.md#private-visit-staging) and [Clear recognition](services/camera/verification.md#recognition-within-clear) verified on generated video. Three steps remain. | Verify atomic publication, review and deletion, and fallback in one isolated worker. |
+| [CAM-25](#cam-25) · One evolving report | [Atomic revisions](services/camera/verification.md#atomic-visit-revisions) verified with generated video, including guarded Clear decisions. Two steps remain. | Verify review and deletion, then fallback in one isolated worker. |
 | [CAM-26](#cam-26) · Clients and release | Depends on CAM-25, 5 steps, 4–8 hours | Rehearse both clients, optional evidence and rollback for one camera. |
 | [CAM-15 to CAM-20](#from-rehearsal-to-daily-use) · Real service | Only limited trials and dashboard release completed | Approved comparison, calibration, one-camera history, selected options, stability and expansion. |
 
-**Estimate after CAM-25b.** One-camera CPU replay and private matching
-passed on generated video. Allow **8 further sessions, roughly 8–16 hours** through
+**Estimate after CAM-25c.** One-camera CPU replay and history updates
+passed on generated video. Allow **7 further sessions, roughly 7–14 hours** through
 the isolated rehearsal. New models, hardware trials, approval
 waits and rollout are additional work.
 The three-camera results rule out expansion on this configuration,
@@ -306,26 +307,23 @@ Finish the report once the full visit has been assessed.
    segment and exact native picture. [Synthetic checks](services/camera/verification.md#recognition-within-clear)
    covered a brief face, later improvement, crossing people, weak
    bystanders, ambiguity, no face, unmatched views and a reply after
-   exit. Preserve the model and gallery revisions. Keep this private
-   until a history transaction can revalidate the interval. The live
+   exit. Preserve the model and gallery revisions. The live
    path still checks current membership, 1 s freshness, a 750 ms work
    budget and 80 ms paired alignment.
-3. **25c — Commit each improvement once.** Reuse [visit transactions](../services/camera/haven_camera/visits.py),
-   [member records](../services/camera/haven_camera/visits.sql) and the
-   [revision feed](../services/camera/haven_camera/visit_feed.py).
-   The [live face writer](../services/camera/haven_camera/visit_tracks.py)
-   requires a current segment and active member. Test a separate
-   guarded history update for a completed interval. Prove a complete,
-   useful replacement, including measured paths, before publishing.
-   Preserve original times, gaps, later arrivals, independent sensors
-   and manual edits. Recheck the expected visit version at commit.
-   A late job cannot undo a better revision. Test retries, reordered
-   completions and readers during updates. Never combine a preliminary
-   path with a Clear identity or count a subject twice at a boundary.
-   Defer ambiguous updates until a complete result is available.
-4. **25d — Respect decisions and deletion.** Test concurrent review,
-   group edits, changed masks, pauses, restarts, switchback, expiry,
-   profile deletion, erasure and restore. Reject obsolete work. Verify
+3. **25c — Commit each improvement once.** [Explicit publication](../services/camera/README.md#atomic-visit-revisions)
+   replaces ended Fluent members with complete Clear subjects and
+   measured paths in one history transaction. [Isolated checks](services/camera/verification.md#atomic-visit-revisions)
+   preserved the visit clock, later arrivals, independent signals,
+   gaps and edits through retries and reordered completions. Require
+   the expected revision and reject any change to the covered interval.
+   Keep the current result on failure. Use matching readers for this
+   catalog. The earlier [live face writer](../services/camera/haven_camera/visit_tracks.py)
+   still requires a current segment and active member.
+4. **25d — Respect decisions and deletion.** Start with the
+   [current and superseded members](../services/camera/haven_camera/visits.sql)
+   and the [publication checks](services/camera/verification.md#atomic-visit-revisions).
+   Test concurrent review, group edits, changed masks, pauses,
+   restarts, switchback, expiry, profile deletion, erasure and restore. Reject obsolete work. Verify
    staged data is purged. No review for a preliminary or poor face.
    At most one eligible unmatched review per unresolved person under
    the existing evidence rules.

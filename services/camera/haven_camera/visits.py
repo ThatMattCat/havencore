@@ -419,7 +419,7 @@ class VisitStore:
     @staticmethod
     def _size(cur, visit_id):
         return cur.execute(
-            """SELECT count(*) AS n FROM camera_observations o JOIN camera_visit_members m
+            """SELECT count(*) AS n FROM camera_observations o JOIN camera_current_members m
                ON m.id=o.member_id WHERE m.visit_id=%s""",
             (visit_id,),
         ).fetchone()["n"]
@@ -680,7 +680,7 @@ class VisitStore:
 
             old = closed(source, expected)
             members = cur.execute(
-                """SELECT id,track_id FROM camera_visit_members WHERE visit_id=%s
+                """SELECT id,track_id FROM camera_current_members WHERE visit_id=%s
                    AND (%s::uuid IS NULL OR id=%s) ORDER BY id""",
                 (source, member_id, member_id),
             ).fetchall()
@@ -728,7 +728,7 @@ class VisitStore:
                 times = cur.execute(
                     """SELECT min(observed_at) AS first,max(observed_at) AS last,
                               count(*) AS size, count(*) FILTER (WHERE kind<>'gap') AS facts
-                       FROM camera_observations o JOIN camera_visit_members m ON m.id=o.member_id
+                       FROM camera_observations o JOIN camera_current_members m ON m.id=o.member_id
                        WHERE m.visit_id=%s""",
                     (visit["id"],),
                 ).fetchone()

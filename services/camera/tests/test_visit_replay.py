@@ -223,7 +223,7 @@ class ReplayFixture:
         self.assertEqual(staged is not None, reason == "complete")
         return staged
 
-    async def full_size(self, plane, *, pilot=None, marker=None):
+    async def full_size(self, plane, *, pilot=None, marker=None, publish=None):
         model = Path(os.environ["HAVEN_CAMERA_TEST_MODEL"])
         with tempfile.TemporaryDirectory() as tmp:
             sub, main = await asyncio.to_thread(full_feeds, Path(tmp), marker)
@@ -287,11 +287,13 @@ class ReplayFixture:
                     {r.sighting.detection.label for r in staged.observations},
                     {"person"},
                 )
+                if publish:
+                    publish(queue, staged)
                 return staged
 
 
 @unittest.skipUnless(EXTRAS and HEAP_SUPPORTED, "requires CPU, video and glibc")
-class StagingTests(ReplayFixture, PostgresCase, unittest.IsolatedAsyncioTestCase):
+class VisitReplayCase(ReplayFixture, PostgresCase, unittest.IsolatedAsyncioTestCase):
     @classmethod
     def setUpClass(cls):
         tmp = tempfile.TemporaryDirectory()
@@ -309,6 +311,8 @@ class StagingTests(ReplayFixture, PostgresCase, unittest.IsolatedAsyncioTestCase
         self.inventory = Inventory(schema_version=1, sources=[config.binding])
         self.publish(0)
 
+
+class StagingTests(VisitReplayCase):
     async def test_left_before_decode_extra_animal_closed_visit_no_pixels_or_writes(
         self,
     ):
@@ -353,6 +357,7 @@ class StagingTests(ReplayFixture, PostgresCase, unittest.IsolatedAsyncioTestCase
     async def test_long_overlap_during_replay_drains_past_ring_expiry(self):
         await self.start()
         self.pool.spans = [(10, 925, PERSON), (910, 925, DOG)]
+        animal = replace(DOG, animal_type=None)
         self.scan(10, PERSON)
         visit = self.scan(11, PERSON)
         job = self.queue._open
@@ -362,7 +367,7 @@ class StagingTests(ReplayFixture, PostgresCase, unittest.IsolatedAsyncioTestCase
             await self.queue.process()
         for tick in range(12, 925):
             self.assertEqual(
-                self.scan(tick, PERSON, *([DOG] if tick >= 910 else [])), visit
+                self.scan(tick, PERSON, *([animal] if tick >= 910 else [])), visit
             )
             if tick % 50 == 0:
                 # Simulate paced input without wall-clock waits for every frame.
@@ -391,6 +396,27 @@ class StagingTests(ReplayFixture, PostgresCase, unittest.IsolatedAsyncioTestCase
             sum(r.sighting.detection.label == "animal" for r in result.observations), 14
         )
         self.assertFalse(self.clock.capture._jobs)
+
+        # Revisit all 928 measurements without exceeding the visit's 512
+        # selected sightings. The last arrival now has species evidence.
+        revision = self.queue.publish(result)
+        self.assertEqual(revision, result.visit_revision + 1)
+        detail = self.feed.detail(visit)
+        self.assertEqual(len(detail["members"]), 2)
+        self.assertLess(len(detail["observations"]), 100)
+        self.assertTrue(all(row["source"] == "clear" for row in detail["observations"]))
+        page = self.feed.paths(PLANE.camera, visit, revision)
+        short, long = sorted(page["items"], key=lambda p: len(p["points"]))
+        self.assertEqual(len(short["points"]), 14)
+        self.assertTrue(long["simplified"])
+        self.assertEqual(len(long["points"]), 128)
+        self.assertEqual(long["points"][-1]["ms"], 91300)
+        self.assertEqual(short["points"][-1]["ms"], 1300)
+        recap = self.feed.recap(PLANE.camera, START, self.now, sound=False, clips=False)
+        self.assertEqual(
+            {r["animal_type"] for r in recap["items"] if r["label"] == "animal"},
+            {"dog"},
+        )
 
     async def test_two_visits_in_one_reader_epoch_never_share_a_child(self):
         await self.start()

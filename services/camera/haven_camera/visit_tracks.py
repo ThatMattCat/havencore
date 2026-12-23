@@ -42,20 +42,23 @@ class TrackRecorder:
         self._paths: dict[UUID, TrackPath] = {}
         self._max_gap = (self.spatial.options if self.spatial else Spatial()).max_gap_ms
 
-    def _sighting(self, cur, member, track_id, sighting, segment, facts=()):
+    def _sighting(
+        self, cur, member, track_id, sighting, segment, facts=(), *, anchor=None
+    ):
         stamp, box = sighting.source, sighting.detection
         event = f"{track_id}/{stamp.sequence}"
         return cur.execute(
             """INSERT INTO camera_observations
                (id,member_id,camera,epoch,source,source_event_id,observed_at,received_at,
                 kind,label,score,producer,validity,box,overlap,sequence,segment,timing,spatial,animal_type)
-               VALUES (%s,%s,%s,%s,'tracker',%s,%s,%s,'object',%s,%s,%s,'current',%s,%s,%s,%s,%s,%s,%s)
+               VALUES (%s,%s,%s,%s,%s,%s,%s,%s,'object',%s,%s,%s,'current',%s,%s,%s,%s,%s,%s,%s)
                RETURNING id""",
             (
-                self.store.next_id(),
+                anchor or self.store.next_id(),
                 member,
                 self.store.camera,
                 stamp.epoch,
+                "clear" if stamp.stream[1] == "main" else "tracker",
                 event,
                 stamp.observed_at,
                 stamp.received_at,
@@ -391,21 +394,30 @@ class TrackRecorder:
                 if row
                 else self._sighting(cur, member["id"], track_id, view, segment)
             )
-            decision_id = store.next_id()
-            cur.execute(
-                """INSERT INTO camera_visit_faces
-                   (id,observation_id,model_revision,gallery_revision,main_timing,crop,result)
-                   VALUES (%s,%s,%s,%s,%s,%s,%s)""",
-                (
-                    decision_id,
-                    key,
-                    model_revision,
-                    gallery_revision,
-                    Jsonb(decision.main.timing()),
-                    list(crop) if crop else None,
-                    Jsonb(reply.model_dump(mode="json", exclude_none=True)),
-                ),
+            decision_id = self._save_face(
+                cur, key, model_revision, gallery_revision, decision.main, crop, reply
             )
             visit["last_at"] = max(visit["last_at"], decision.sub.observed_at)
             store._emit(cur, visit, "updated")
             return decision_id
+
+    def _save_face(
+        self, cur, observation, model_revision, gallery_revision, stamp, crop, reply
+    ):
+        """Persist a validated decision on its exact observation within the writer transaction."""
+        decision_id = self.store.next_id()
+        cur.execute(
+            """INSERT INTO camera_visit_faces
+               (id,observation_id,model_revision,gallery_revision,main_timing,crop,result)
+               VALUES (%s,%s,%s,%s,%s,%s,%s)""",
+            (
+                decision_id,
+                observation,
+                model_revision,
+                gallery_revision,
+                Jsonb(stamp.timing()),
+                list(crop) if crop else None,
+                Jsonb(reply.model_dump(mode="json", exclude_none=True)),
+            ),
+        )
+        return decision_id

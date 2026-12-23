@@ -119,6 +119,44 @@ class ClearFaces(ReplayFixture, GuardedPilot, unittest.IsolatedAsyncioTestCase):
         self.assertAlmostEqual(a + 32, x, delta=1)
         self.assertAlmostEqual(b + 32, y, delta=1)
 
+    def check_publication(self, queue, staged):
+        revision = queue.publish(staged)
+        self.assertEqual(revision, staged.visit_revision + 1)
+        detail = self.feed.detail(staged.visit_id)
+        self.assertEqual(detail["revision"], revision)
+        self.assertFalse(detail["notice"] or detail["face_evidence"] or detail["clips"])
+        owners = {m["track_id"]: m["member_id"] for m in detail["members"]}
+        self.assertEqual(owners.keys(), {r.track_id for r in staged.observations})
+        self.assertTrue(staged.members.isdisjoint(owners.values()))
+        page = self.feed.paths(CAMERA, staged.visit_id, revision)
+        self.assertEqual({p["member_id"] for p in page["items"]}, set(owners.values()))
+        decisions = [r for r in detail["observations"] if r["decision_id"]]
+        self.assertEqual(len(decisions), len(staged.faces))
+        for face in staged.faces:
+            row = face.observation
+            timing = row.sighting.source.timing()
+            (saved,) = [
+                o
+                for o in decisions
+                if o["member_id"] == owners[row.track_id]
+                and o["segment"] == row.segment
+            ]
+            self.assertEqual(saved["source"], "clear")
+            self.assertEqual(saved["timing"], timing)
+            self.assertEqual(saved["main_timing"], timing)
+            self.assertEqual(saved["crop"], list(face.crop) if face.crop else None)
+            self.assertEqual(
+                saved["decision"],
+                face.result.model_dump(mode="json", exclude_none=True),
+            )
+            self.assertEqual(saved["model_revision"], face.revisions.model)
+            self.assertEqual(saved["gallery_revision"], face.revisions.gallery)
+        self.assertIsNone(queue.publish(staged, expected_revision=revision))
+        self.assertEqual(
+            self.db.execute("SELECT count(*) FROM camera_visit_reviews").fetchone(),
+            (0,),
+        )
+
     async def test_brief_first_face_after_exit_only_person_can_request(self):
         car = box(0.5, "vehicle")
         tags = {11: [(286, 96, KNOWN), (512, 96, KNOWN), (738, 96, KNOWN)]}
@@ -139,6 +177,7 @@ class ClearFaces(ReplayFixture, GuardedPilot, unittest.IsolatedAsyncioTestCase):
             (face,) = staged.faces
             self.check_face(staged, face, 11, "identified")
             self.check_crop(face, 286, 96)
+            self.check_publication(self.queue, staged)
             self.assertEqual((await self.command("status"))["queries"], 1)
 
     async def test_fluent_exits_while_earlier_clear_match_is_in_flight(self):
@@ -186,6 +225,7 @@ class ClearFaces(ReplayFixture, GuardedPilot, unittest.IsolatedAsyncioTestCase):
             self.check_face(staged, guest, 26, "unmatched")
             self.assertTrue(guest.result.passes_review_floor)
             self.check_crop(guest, 738, 96)
+            self.check_publication(self.queue, staged)
             self.assertEqual((await self.command("status"))["queries"], 4)
 
     async def test_crossing_withholds_overlap_then_identifies_on_opposite_side(self):
@@ -365,6 +405,7 @@ class ClearFaces(ReplayFixture, GuardedPilot, unittest.IsolatedAsyncioTestCase):
                 plane,
                 pilot=pilot,
                 marker=lambda image: checker(image, 3192, 912, KNOWN),
+                publish=self.check_publication,
             )
             (face,) = staged.faces
             self.assertIs(face.observation, staged.observations[0])

@@ -164,7 +164,7 @@ class VisitFeed:
                 return None
             rows = cur.execute(
                 """SELECT m.id AS member_id,p.anchor_id,p.simplified,p.points
-                   FROM camera_visit_members m JOIN camera_member_paths p ON p.member_id=m.id
+                   FROM camera_current_members m JOIN camera_member_paths p ON p.member_id=m.id
                    JOIN camera_observations o ON o.id=p.anchor_id AND o.member_id=m.id
                    WHERE m.visit_id=%s AND o.camera=%s AND o.kind='object'
                      AND (%s::uuid IS NULL OR m.id>=%s)
@@ -223,12 +223,12 @@ class VisitFeed:
                                     WHERE (d.scope='owner' AND d.id=m.id)
                                        OR (d.scope='evidence' AND d.id=e.id))
                           )) AS preview
-                   FROM camera_observations o JOIN camera_visit_members m ON m.id=o.member_id
+                   FROM camera_observations o JOIN camera_current_members m ON m.id=o.member_id
                    JOIN camera_visits v ON v.id=m.visit_id AND v.camera=o.camera
                    WHERE o.camera=%(camera)s AND o.observed_at>=%(since)s AND o.observed_at<%(until)s
                      AND (o.kind<>'sound' OR %(sound)s) AND o.ha_state IS DISTINCT FROM 'off'
                      AND (o.validity='current' OR (o.kind='gap' AND EXISTS (
-                        SELECT FROM camera_visit_members peer
+                        SELECT FROM camera_current_members peer
                         JOIN camera_observations a ON a.member_id=peer.id
                         WHERE peer.visit_id=v.id AND a.camera=v.camera AND a.kind<>'gap'
                           AND (a.kind<>'sound' OR %(sound)s))))
@@ -296,19 +296,22 @@ class VisitFeed:
                 position = row["position"]
             # Match whole visits. Keep the other visible labels and the full
             # interval, even if just one observation met the search criteria.
+            # Clear padding never moves a visit in time. Recompute visible
+            # bounds from source activity until an owner regroups the visit.
             rows = cur.execute(
                 """SELECT n.event_id, v.id AS visit_id, v.camera, v.revision,
-                          v.state, v.end_reason, visible.*
+                          v.state, v.end_reason, visible.labels,
+                          coalesce(source.started_at, visible.started_at) AS started_at,
+                          coalesce(source.last_at, visible.last_at) AS last_at
                    FROM camera_visit_outbox n JOIN camera_visits v ON v.id=n.visit_id
                    CROSS JOIN LATERAL (
                        SELECT min(o.observed_at) AS started_at, max(o.observed_at) AS last_at,
+                              bool_or(o.source='clear') AS refined,
                               array_agg(DISTINCT o.label ORDER BY o.label) AS labels
-                       FROM camera_visit_members m JOIN camera_observations o ON o.member_id=m.id
+                       FROM camera_current_members m JOIN camera_observations o ON o.member_id=m.id
                        LEFT JOIN camera_reviewed_faces f ON f.observation_id=o.id
                        WHERE m.visit_id=v.id AND (o.kind<>'sound' OR %(sound)s)
                        HAVING bool_and(o.camera=v.camera) AND bool_or(o.kind<>'gap')
-                         AND (%(since)s::timestamptz IS NULL OR min(o.observed_at)>=%(since)s)
-                         AND (%(until)s::timestamptz IS NULL OR min(o.observed_at)<%(until)s)
                          AND (%(label)s::text IS NULL OR bool_or(o.label=%(label)s))
                          AND (%(zone)s::text IS NULL OR bool_or(o.spatial @>
                               jsonb_build_array(jsonb_build_object('zone',%(zone)s::text))))
@@ -317,7 +320,19 @@ class VisitFeed:
                          AND bool_or((%(person)s::text IS NULL OR f.result->>'person_id'=%(person)s)
                              AND (%(outcome)s::text IS NULL OR f.result->>'outcome'=%(outcome)s))
                    ) visible
+                   CROSS JOIN LATERAL (
+                       SELECT min(o.observed_at) AS started_at, max(o.observed_at) AS last_at
+                       FROM camera_visit_members m JOIN camera_observations o ON o.member_id=m.id
+                       WHERE visible.refined AND m.visit_id=v.id AND o.source<>'clear'
+                         AND (o.kind<>'sound' OR %(sound)s)
+                         AND NOT EXISTS (SELECT FROM camera_visit_moves
+                                         WHERE from_id=v.id OR to_id=v.id)
+                   ) source
                    WHERE n.revision=1 AND v.camera=%(camera)s
+                     AND (%(since)s::timestamptz IS NULL OR
+                          coalesce(source.started_at,visible.started_at)>=%(since)s)
+                     AND (%(until)s::timestamptz IS NULL OR
+                          coalesce(source.started_at,visible.started_at)<%(until)s)
                      AND (%(position)s=0 OR n.position<%(position)s)
                    ORDER BY n.position DESC LIMIT %(count)s""",
                 {
@@ -380,7 +395,7 @@ class VisitFeed:
             visit["schema_version"] = 1
             visit["members"] = cur.execute(
                 """SELECT id AS member_id, track_id, state, end_reason
-                   FROM camera_visit_members WHERE visit_id=%s ORDER BY id""",
+                   FROM camera_current_members WHERE visit_id=%s ORDER BY id""",
                 (visit_id,),
             ).fetchall()
             visit["observations"] = cur.execute(
@@ -390,7 +405,7 @@ class VisitFeed:
                           o.overlap, o.sequence, o.segment, o.timing, o.sound_group_id, o.spatial,
                           f.id AS decision_id, f.model_revision, f.gallery_revision,
                           f.main_timing, f.crop, f.result AS decision
-                   FROM camera_observations o JOIN camera_visit_members m ON m.id=o.member_id
+                   FROM camera_observations o JOIN camera_current_members m ON m.id=o.member_id
                    LEFT JOIN camera_reviewed_faces f ON f.observation_id=o.id
                    WHERE m.visit_id=%s ORDER BY o.observed_at,o.sequence,o.id""",
                 (visit_id,),

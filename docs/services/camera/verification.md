@@ -17,7 +17,7 @@ household activity out of published test results.
 [Sizing](#first-sizing-calculation) · [CPU](#cpu-detection-baseline) · [Coral](#direct-usb-coral-trial) · [Coral image](#coral-image-and-fallback) ·
 [Tracking](#tracker-comparison) · [Face selection](#track-face-selection) · [Shadow](#shadow-comparison) ·
 [Extension kit](#extension-kit) · [Release rehearsal](#isolated-release-rehearsal) · [Test scenes](#required-scenarios) · [Scorecard](#scorecard) ·
-[Vision comparison](#video-model-experiment) · [Connected rehearsal](#connected-system-rehearsal) · [Clear worker reuse](#clear-worker-reuse) · [Private staging](#private-visit-staging) · [Rollout](#release-and-recovery)
+[Vision comparison](#video-model-experiment) · [Connected rehearsal](#connected-system-rehearsal) · [Clear worker reuse](#clear-worker-reuse) · [Private staging](#private-visit-staging) · [Atomic revisions](#atomic-visit-revisions) · [Rollout](#release-and-recovery)
 
 ## Single-server budget
 
@@ -5547,6 +5547,67 @@ Starlette and Pydantic deprecation warnings. See the
 These checks establish ownership on generated inputs. They do not measure
 real recognition accuracy, sustained matching cost or safe publication.
 No household data, real gallery, device access or deployment.
+
+### Atomic visit revisions
+
+CAM-25c, 2026-12-23 UTC, camera 0.35.13. The [offline writer](../../../services/camera/README.md#atomic-visit-revisions)
+published complete Clear intervals from generated video to disposable
+PostgreSQL 15. Each success advanced the same visit by one revision.
+The feed retained the original event position and exposed one
+history-only amendment. The [publication tests](../../../services/camera/tests/test_visit_publication.py)
+used independent database connections, a simulated reader clock,
+scripted detections and the supervised CPU replay adapter.
+
+- **One report.** A quiet-closed visit gained a dog alongside the
+  person. Both Clear members had independent three-point paths. The
+  original Fluent observation and path remained in storage. Detail,
+  paths, activity and recap returned the current subjects. The earlier
+  notice stopped resolving and the fake publisher had no second send.
+- **Long activity.** The [92-second simulation](../../../services/camera/tests/test_visit_replay.py)
+  carried 914 person measurements and 14 for an animal arriving after
+  90 seconds. Clear supported a dog refinement. Fewer than 100
+  observations were needed. The person path retained 128 points
+  spanning 91.3 seconds. The dog kept all 14 points spanning 1.3 seconds.
+  A separate case withheld a denser path with a missing middle sample.
+- **Order and edits.** Two complete intervals under one ID finished
+  staging at the same revision. Publishing the second first and then
+  retrying the first against fresh history kept the second, an active
+  third arrival, a gap and an independent HA signal. The third track
+  continued recording. A second decode of the same interval could
+  never supersede the winner. A split, a seeded owner correction,
+  a late neighbor, incomplete copies, no gain, capacity exhaustion,
+  a mask change, a reset and stale writers all kept the current result.
+- **Atomicity.** A failure after the outbox insert rolled back the
+  members, observations, paths, revision and cursor. A retry committed
+  once. Expiry inside the transaction also rolled back. A separate
+  reader saw only the old report before commit. A detail request
+  paused after reading the header still saw its original members
+  after commit. The next read saw both new members. Old path requests
+  failed the revision check.
+- **Guarded recognition.** The [synthetic face cases](../../../services/camera/tests/visit_faces_smoke.py)
+  published after a quiet exit, with a better view in a later chunk,
+  and from full-size 7680 × 2160 HEVC video using independent CPU
+  detectors. Each saved result retained its Clear track, segment,
+  native timing, crop and model and gallery revisions. The matching
+  path belonged to the same Clear member. No photos, reviews or
+  additional broker notices were created.
+
+Across runs, 326 distinct camera checks passed. The 0.35.13 wheel
+passed all 40 replay checks, including 11 publication tests, 19
+staging tests and ten guarded cases. The broader checks included
+visit history, settings, media, paths, tracking, spatial rules,
+shadow restrictions and the isolated broker. The test environment
+reported an existing Starlette test client deprecation warning.
+
+The [upgrade check](../../../services/camera/tests/test_object_paths.py)
+initialized an older schema twice without changing the original
+visit. [Keep matching readers](../../../services/camera/EXTENDING.md#upgrade-or-revert)
+after publication. Existing faces, spatial facts, media and regrouping
+can veto replacement. Rechecking current gallery state, concurrent
+review, retention, erasure and restore across both passes remains
+[CAM-25d work](../../camera-integration.md#cam-25). This exercise
+did not measure sustained matching cost or enable an integrated
+worker, pilot, client update, live capture or delivery.
 
 ## Release and recovery
 

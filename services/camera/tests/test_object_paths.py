@@ -337,6 +337,11 @@ class PathTests(PostgresCase):
         detail = self.feed.detail(visit)
         self.assertEqual(len(detail["observations"]), 1)
         self.db.execute("DROP TABLE camera_member_paths")
+        self.db.execute("DROP VIEW camera_current_members")
+        self.db.execute(
+            "ALTER TABLE camera_visit_members DROP COLUMN superseded_revision"
+        )
+        self.store.initialize()
         self.store.initialize()
         self.assertEqual(detail, self.feed.detail(visit))
         self.assertEqual(self.paths(visit), [])

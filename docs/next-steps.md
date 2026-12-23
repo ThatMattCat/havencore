@@ -382,17 +382,28 @@ Isolated CPU stack, generated feeds and disposable data. Pilot off.
   milestones and board. Synthetic only. No publication, deployment,
   real gallery, accuracy or sustained matching measurements.
 
-- [ ] CAM-25c · Publish a better revision atomically
+- [x] CAM-25c · Publish a better revision atomically
   Reuse StagedInterval, the visit writer and feed. Publish complete
   Clear results under the same visit ID. Preserve later arrivals
   and owner edits. Test long visits, reordered updates, retries,
   failure, concurrent reads and no duplicate subjects or notices.
+  **Verified in isolation.** [Atomic revisions](services/camera/verification.md#atomic-visit-revisions)
+  passed on a 92 s visit, competing completions, expiry, rollback,
+  owner edits and concurrent reads. Passed 326 distinct camera checks
+  across runs, including 40 on the 0.35.13 wheel. Queue tests, Ruff,
+  Compose parsing, shell syntax and links passed. Updated the
+  [service guide](../services/camera/README.md#atomic-visit-revisions),
+  upgrade notes, design, operator version, plan, milestones and board.
+  Earlier readers can show both passes. History only. No service
+  activation, deployment, live access, client changes or real alerts.
 
 - [ ] CAM-25d · Keep reviews and deletion consistent
   Exercise review eligibility, grouping edits, retention, erasure,
   revocation, restore and guard loss during and after replay. Check
   masks and revisions again at write. No provisional face review,
   overwritten correction or resurrected evidence.
+  Use [atomic revisions](services/camera/verification.md#atomic-visit-revisions).
+  Check both current and superseded members and pending results.
 
 - [ ] CAM-25e · Integrate both passes in one guarded worker
   Add explicit opt-in and test real readers with generated inputs.

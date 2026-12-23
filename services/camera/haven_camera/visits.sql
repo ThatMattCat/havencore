@@ -37,6 +37,15 @@ CREATE TABLE IF NOT EXISTS camera_visit_members (
     CHECK ((track_id IS NULL) = (state IS NULL))
 );
 
+-- Keep first-pass evidence under the same visit, mask and retention rules.
+-- Current projections and grouping edits see only one version of each burst.
+ALTER TABLE camera_visit_members ADD COLUMN IF NOT EXISTS superseded_revision bigint
+    CHECK (superseded_revision IS NULL OR
+        (superseded_revision > 0 AND track_id IS NOT NULL AND state='ended'));
+CREATE OR REPLACE VIEW camera_current_members AS
+    SELECT id, visit_id, track_id, state, end_reason
+    FROM camera_visit_members WHERE superseded_revision IS NULL;
+
 CREATE TABLE IF NOT EXISTS camera_observations (
     id uuid PRIMARY KEY,
     schema_version smallint NOT NULL DEFAULT 1,

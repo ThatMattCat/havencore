@@ -433,8 +433,38 @@ The private result points directly to a Clear measurement. This allows
 matching to finish after departure without a Fluent association, a live
 membership exception or a second decode. The decision retains no pixels.
 The [live writer](../../../services/camera/haven_camera/visit_tracks.py)
-still requires an active paired member. Publishing historical evidence
-needs a separate transaction with fresh ownership and revision checks.
+still requires an active paired member.
+
+**Atomic visit revisions.** Only the queue that produced an intact
+[staged interval](../../../services/camera/README.md#atomic-visit-revisions)
+can publish it. Use an independent recorder for Clear measurements.
+Apply the usual segmentation, bystander, mask, gap, spatial and path
+limits while every detection is available. Each Clear subject needs
+a measured path. Compare the retained Fluent sample times with the
+safe Clear measurements before simplification, within the configured
+skew. Reject a missing point or a shorter stored series. Require an
+extra subject, a path gain, a supported animal refinement or a useful
+face. Keep the whole first pass if the result loses known animal
+detail or would supersede existing faces, spatial facts or media.
+
+A [single writer transaction](../../../services/camera/haven_camera/visit_publication.py)
+locks settings, the camera writer and the original visit. Recheck
+the expected revision, reader sessions, epochs, mask, expiry, guard,
+neighboring visits and all original object rows in the interval. A
+retry against a newer revision requires an unchanged interval. Hold
+off after regrouping. Only ended Fluent members can be superseded.
+Keep their observations and paths under the original retention and
+mask rules. The current member view excludes those rows across
+history, paths, recaps, review and media reads. Keep activity bounds
+on the original visible input times until a grouping edit.
+
+Insert fresh Clear members, selected sightings, exact decisions and
+paths together. Preserve gaps, sensor rows, unrelated live tracks,
+the visit ID, clock and lifecycle. Emit one history-only amendment
+under the existing feed cursor. Failed writes roll back that cursor
+too. The [read checks](verification.md#atomic-visit-revisions) cover
+a request spanning commit. An old path revision requires a fresh
+read. There is no service integration or delivery change.
 
 **Distant objects, offline.** The [optional search](../../../services/camera/README.md#distant-animals-and-vehicles)
 compares successive masked luma images up to 640 × 180. Use the
