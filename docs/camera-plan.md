@@ -1,10 +1,11 @@
 # HavenCore cameras
 
 **Current work.** See [progress, estimates and remaining work](camera-integration.md#milestones).
-First improve independent detection on Fluent. Then test a delayed
-second pass over buffered Clear video. Update the same visit as
-completed analysis improves the report. Select faces for people and
-check other objects for supported details.
+Keep Fluent for the first report. The [paced CPU trial](services/camera/verification.md#paced-replay-capacity)
+lost buffered Clear video during sustained motion on one generated
+camera. Test a faster replay path before connecting the two passes.
+The goal remains one visit with updates as better evidence arrives,
+including faces for people and supported details for other objects.
 The [active queue](next-steps.md#next-steps) ends with an isolated
 rehearsal. The [one-camera check](services/camera/operator.md#one-camera-checklist)
 needs separate approval.

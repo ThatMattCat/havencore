@@ -69,22 +69,23 @@ def assumptions():
     }
 
 
-def encoder(main, crf):
-    enc = av.CodecContext.create("libx265" if main else "libx264", "w")
+def encoder(main, crf, *, codec="hevc"):
+    hevc = main and codec == "hevc"
+    enc = av.CodecContext.create("libx265" if hevc else "libx264", "w")
     enc.width, enc.height = PLANE.main if main else PLANE.sub
     enc.pix_fmt = "yuv420p"
     enc.thread_count = 2
     enc.time_base = Fraction(1, 20 if main else 10)
     enc.framerate = 1 / enc.time_base
     options = {"preset": "ultrafast", "bf": "0", "tune": "zerolatency", "crf": str(crf)}
-    if main:
+    if hevc:
         options.update(g="40")
         options["x265-params"] = (
             "pools=none:frame-threads=1:wpp=0:log-level=error:"
             "open-gop=0:scenecut=0:bframes=0"
         )
     else:
-        options.update(g="10", sc_threshold="0")
+        options.update(g="40" if main else "10", sc_threshold="0")
     enc.options = options
     return enc
 
@@ -99,8 +100,8 @@ def walker(i, *, pause=True):
     return None
 
 
-def generate(texture, crf=None, *, pause=True):
-    high = encoder(True, crf) if crf is not None else None
+def generate(texture, crf=None, *, pause=True, codec="hevc"):
+    high = encoder(True, crf, codec=codec) if crf is not None else None
     low = encoder(False, 23)
     bg = Image.new("RGB", PLANE.main, "#b9bec1")
     draw = ImageDraw.Draw(bg)
@@ -112,7 +113,7 @@ def generate(texture, crf=None, *, pause=True):
         .repeat(4, 0)
         .repeat(4, 1)
     )
-    hevc, h264 = [], []
+    main_packets, sub_packets = [], []
     for i in range(0, 80, 1 if high else 2):
         img = bg.copy()
         draw = ImageDraw.Draw(img)
@@ -124,16 +125,16 @@ def generate(texture, crf=None, *, pause=True):
         y[:] = y + noise
         frame.pts = i
         if high:
-            hevc.extend(high.encode(frame))
+            main_packets.extend(high.encode(frame))
         if i % 2 == 0:
             small = frame.reformat(*PLANE.sub)
             small.pts, small.time_base = i // 2, low.time_base
-            h264.extend(low.encode(small))
+            sub_packets.extend(low.encode(small))
     if high:
-        hevc.extend(high.encode(None))
-        assert [p.pts for p in hevc if p.is_keyframe] == [0, 40]
-    h264.extend(low.encode(None))
-    return h264, hevc
+        main_packets.extend(high.encode(None))
+        assert [p.pts for p in main_packets if p.is_keyframe] == [0, 40]
+    sub_packets.extend(low.encode(None))
+    return sub_packets, main_packets
 
 
 def previews(codec, packets, threads=1):

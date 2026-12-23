@@ -456,6 +456,38 @@ Fluent gate opened and the experiment supplied a trigger for comparison.
 Exclude those cases from event-driven gains. See the [measurements and
 misses](../../docs/services/camera/verification.md#distant-objects).
 
+### Paced replay capacity
+
+Run the [Linux comparison](tests/replay_capacity.py) in `services/camera`
+with the [pinned SSD and extras](#reproduce-the-benchmark). It generates
+temporary transport streams and removes them after each codec. Allow
+several minutes for the full matrix. Keep other benchmarks idle.
+
+```sh
+PYTHONPATH=.:tests python -B -m unittest -v test_replay_capacity
+out=$(mktemp -d)
+OPENBLAS_NUM_THREADS=1 PYTHONPATH=. timeout --kill-after=5s 1200s \
+  python -B tests/replay_capacity.py > "$out/capacity.jsonl"
+```
+
+For a shorter run add `--codec hevc --case busy --cameras 1`.
+Repeat `--case` to include more scenes. Check the moving return at
+10 fps first. `--fps 5` changes Clear sampling only. Both feeds keep
+their source cadence. The [results](../../docs/services/camera/verification.md#paced-replay-capacity)
+use one or three independent supervisors and one CPU detector.
+The test shares its FIFO between live and replay scans. The service
+pool still admits Fluent alone. No live inputs, USB, matching, visit
+writes or delivery.
+
+Each JSON line reports one run. `fluent` omits the main reader.
+`replay` adds the compressed ring and independently tracks a triggered
+interval. `gate` also checks finer motion on Fluent. `search` adds
+the native object searches on Clear. A missing replay means no window
+opened. Require `complete` before using any replay result. Compare
+per-pass confirmation and eligible views alongside latency. A lost
+pass has no timing sample. `overwritten` excludes the one-second
+reader warm-up. The raw preview counters include it.
+
 ## Private event evidence
 
 CAM-04e adds a private [PostgreSQL catalog](haven_camera/evidence.sql)

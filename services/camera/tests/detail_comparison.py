@@ -42,10 +42,10 @@ CASES = {
 SAMPLES = 14
 
 
-def generate(case):
+def generate(case, *, codec="hevc"):
     paint, h, dx = CASES[case]
-    low, high = encoder(False, 23), encoder(True, 29)
-    h264, hevc, labels = [], [], []
+    low, high = encoder(False, 23), encoder(True, 29, codec=codec)
+    sub_packets, main_packets, labels = [], [], []
     bg = Image.new("RGB", PLANE.main, "#b9bec1")
     bg.paste("#648150", (0, 700, 7680, 1400))
     bg.paste("#87877f", (0, 1400, 7680, 2160))
@@ -64,16 +64,16 @@ def generate(case):
                 image.paste("#414141", (x, y, x + h, y + h))
         frame = av.VideoFrame.from_image(image).reformat(format="yuv420p")
         frame.pts = tick
-        hevc.extend(high.encode(frame))
+        main_packets.extend(high.encode(frame))
         if tick % 2 == 0:
             small = frame.reformat(*PLANE.sub)
             small.pts, small.time_base = tick // 2, low.time_base
-            h264.extend(low.encode(small))
+            sub_packets.extend(low.encode(small))
             labels.append(truth)
-    h264.extend(low.encode(None))
-    hevc.extend(high.encode(None))
-    assert len(hevc) == SAMPLES * 2
-    return h264, hevc, labels
+    sub_packets.extend(low.encode(None))
+    main_packets.extend(high.encode(None))
+    assert len(main_packets) == SAMPLES * 2
+    return sub_packets, main_packets, labels
 
 
 def score(counts, truth, rows, calls):

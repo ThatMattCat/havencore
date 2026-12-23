@@ -194,7 +194,7 @@ Never transfer boxes or names between streams.
   upgrade notes, operator guide, design, board and CAM-24 handoff.
   Unpaced CPU only. No image build, hardware, rollout or alerts.
 
-- [ ] CAM-24e · Measure whether replay can keep up
+- [x] CAM-24e · Measure whether replay can keep up
   Compare Fluent alone and both passes at one and three cameras.
   Pace quiet, busy and sustained motion. Measure coverage, backlog,
   [preview overwrites](services/camera/verification.md#fluent-visits),
@@ -205,11 +205,26 @@ Never transfer boxes or names between streams.
   Check the moving return before reducing the rate. Measure
   [optional object searches](services/camera/verification.md#distant-objects)
   separately, including weak motion and clutter.
+  Verified [70 paced comparisons](services/camera/verification.md#paced-replay-capacity).
+  One camera lost Clear coverage after 12 of 24 s on HEVC and
+  18 on H.264. At 5 fps neither confirmed the return. Keep Fluent
+  and retest capacity before CAM-25. Passed 135 camera and three
+  queue tests, Ruff, nine source archive repeats and the packaged
+  HEVC walk. Updated the [repeat command](../services/camera/README.md#paced-replay-capacity),
+  design, camera plan, milestones and board. Generated CPU only.
+  Visit closure projected. No hardware, deployment or alerts.
+
+- [ ] CAM-24f · Recover one-camera replay capacity
+  Profile Clear and test one CPU fix on [both codecs](services/camera/verification.md#paced-replay-capacity).
+  Keep 10 fps moving coverage, masks, bounds and exact crops.
+  Require prompt Fluent, useful detail and a draining backlog
+  before CAM-25. On failure keep Fluent and revise the plan.
 
 ### CAM-25 · Improve one visit over time
 
 Read CAM-25 in docs/camera-integration.md. Isolated CPU stack,
 generated feeds and disposable data only. Leave the pilot off.
+Require [one-camera capacity](camera-integration.md#cam-24) first.
 
 - [ ] CAM-25a · Stage complete intervals for the same visit
   Bind replay to the first visit and covered interval. Stage Clear

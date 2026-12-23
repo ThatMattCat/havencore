@@ -3924,8 +3924,8 @@ decoder startup, masking, transfer, scanning and tracking. Parent
 CPU went from 17.15 to 22.08 s and decoder CPU from 22.48 to
 22.56 s. Each four-call burst transferred 3 MiB, 21 MiB total.
 Generation and model loading are excluded. These unpaced trials
-already exceeded the 14 s input duration. Measure the optional
-bursts separately under load in CAM-24e.
+already exceeded the 14 s input duration. See the [paced tests](#paced-replay-capacity)
+for the cost of the extra triggers and searches under load.
 
 **Mixed scene.** The installed wheel repeated all ten Fluent trigger
 and Clear search outcomes. On the [moving walker and bicycle](#independent-clear-tracks)
@@ -3939,6 +3939,219 @@ overlaps, the four-call limit, lost segments, truncated history, quiet
 people, timeout and session reset. Non-person tracks had no identity
 keys. Even a person label from the extra search cannot request a face.
 No live input, USB, face service, visit writes, rollout or alerts.
+
+### Paced replay capacity
+
+CAM-24e, 2026-12-23 UTC, camera 0.35.10. **Keep Fluent. Rework
+replay before CAM-25.** One camera confirmed both directions promptly,
+but the 28 s ring lost a required keyframe during sustained motion.
+Only 12 of 24 s on HEVC and 18 of 24 s on H.264 passed chunk validation.
+Neither interval was complete. Three synchronized cameras missed
+moving returns even on Fluent alone. Defer expansion.
+
+**Method.** The [paced comparison](../../../services/camera/README.md#paced-replay-capacity)
+covered 70 runs and 138 camera cases, including two reduced-rate controls,
+on Linux with PyAV 16.1.0 and the pinned ONNX CPU SSD. Each camera
+has its own [supervisor](../../../services/camera/haven_camera/ingest.py),
+fixture readers, one pending preview, scanner and tracker. Fluent
+is 1536 × 432 H.264 at 10 fps throughout. Clear is 7680 × 2160 at
+20 fps with 10 samples/s unless stated. The [test harness](../../../services/camera/tests/replay_capacity.py)
+adds one Clear consumer per camera to the same FIFO lock and CPU
+detector used by live scans. The service accepts Fluent alone in
+that pool. No boxes, focus positions, track keys or names cross feeds.
+
+- Allow one second of repeated keyframes for startup. Then pace
+  identical files concurrently across cameras. Use the [uninterrupted
+  walk](#independent-clear-tracks) at texture 6 and CRF 32, once or
+  six times without a break. The bicycle starts parked and moves
+  during the return. The class and drawing must match at IoU ≥ 0.5.
+  Score overwritten and missed passes against all drawn samples.
+- Ordinary motion or detection can trigger replay. Use the first
+  current preview from 200 through 2,000 ms with a trigger, padding
+  back to the start. Advance the scripted bounds during the walk and
+  finalize at file end with 100 ms tail and 100 ms skew. Each two-second
+  chunk starts at a keyframe. Each camera retains at most 64 MiB for
+  28 s. The 400 ms scan and 10 s recovery deadlines still apply.
+  The stall case delays one main feed by 4 s at 2.5 s, with no retry.
+- First track measures wall time from the start of measured input to
+  the first confirmed drawing. Person latency starts at each pass's
+  first visible sample. Both are nearest-rank p95 in ms over successes.
+  First track has only one or three samples per row. One return has
+  12 visible samples and the outbound pass has 15. A pass needs at
+  least one confirmed match. Count eligible return views separately.
+- CPU is parent plus reaped child core-seconds through drain, including
+  reader startup. Peak is summed RSS in MiB sampled every 50 ms, including
+  the loaded model, readers and recovery children. Shared pages can
+  count twice, short spikes can be missed and retained allocations
+  can carry into later cases. Generation and model loading are untimed.
+  These are individual runs. Timing and surviving measurements vary.
+
+**Quiet.** Each four-second run kept 40 previews per camera, scanned
+once per camera, and opened no window. No overwrites or gaps. Across
+the two codec runs one camera used 1.2 CPU s on Fluent alone and
+1.6–1.7 with buffering. Three used 3.5–3.6 and 4.9–5.1 respectively.
+Combined RSS ranged from 352 to 1,182 MiB. These repeated keyframes
+exercise the quiet gate without estimating a household bitrate.
+
+**Short activity.** Fluent alone is the control for each Clear codec.
+Both means ordinary replay. Search adds the fine Fluent gate and
+native Clear searches. All outbound passes and bicycles were confirmed,
+with zero live inference gaps. Each camera offered 40 measured previews.
+
+| Clear comparison | Cameras | Mode | First / person ms | Fluent returns / expected | Eligible return views | Overwrites | CPU s | Peak MiB |
+|---|---:|---|---:|---:|---:|---:|---:|---:|
+| HEVC | 1 | Fluent | 388 / 398 | 1 / 1 | 3 | 0 | 13.8 | 377 |
+| HEVC | 1 | Both | 413 / 393 | 1 / 1 | 3 | 0 | 33.9 | 701 |
+| HEVC | 1 | Search | 423 / 447 | 1 / 1 | 3 | 0 | 36.0 | 703 |
+| HEVC | 3 | Fluent | 836 / 636 | 0 / 3 | 0 | 55 | 20.8 | 530 |
+| HEVC | 3 | Both | 867 / 667 | 0 / 3 | 0 | 56 | 76.1 | 1,513 |
+| HEVC | 3 | Search | 816 / 1,254 | 1 / 3 | 0 | 50 | 84.7 | 1,563 |
+| H.264 | 1 | Fluent | 375 / 373 | 1 / 1 | 3 | 0 | 11.1 | 660 |
+| H.264 | 1 | Both | 378 / 365 | 1 / 1 | 3 | 0 | 30.2 | 906 |
+| H.264 | 1 | Search | 378 / 367 | 1 / 1 | 3 | 0 | 31.7 | 905 |
+| H.264 | 3 | Fluent | 844 / 1,376 | 1 / 3 | 0 | 54 | 20.4 | 807 |
+| H.264 | 3 | Both | 836 / 1,484 | 1 / 3 | 1 | 57 | 70.3 | 1,542 |
+| H.264 | 3 | Search | 818 / 1,438 | 2 / 3 | 1 | 49 | 76.7 | 1,551 |
+
+All 16 short Clear intervals covered 80 pictures, confirmed both
+directions and returned 14 outbound and three return crops each.
+Search spent seven extra calls and 5.25 MiB per camera and produced
+one extra vehicle box per interval. Ordinary replay produced none.
+Fluent had one extra vehicle box in each three-camera Both run.
+
+**Time to detail.** A completed interval ends at the last validated
+chunk, including child cleanup. Columns show the slowest camera in
+seconds. The second chunk waited behind the first. Its age at handoff
+is measured from its first picture. All four seconds could be pending
+at once. Last sighting uses the last reliable Fluent drawing match.
+Close projects the current eight seconds of quiet from that sighting.
+Negative values mean detail was already available at projected close.
+
+| Codec | Cameras | Mode | Waiting | From input end | From last sighting | From close |
+|---|---:|---|---:|---:|---:|---:|
+| HEVC | 1 | Both | 5.52 | 8.87 | 8.97 | 0.97 |
+| HEVC | 1 | Search | 5.84 | 9.69 | 9.79 | 1.79 |
+| HEVC | 3 | Both | 6.36 | 9.65 | 9.75 | 1.75 |
+| HEVC | 3 | Search | 6.84 | 11.32 | 11.42 | 3.42 |
+| H.264 | 1 | Both | 4.91 | 7.37 | 7.47 | −0.53 |
+| H.264 | 1 | Search | 4.92 | 7.87 | 7.97 | −0.03 |
+| H.264 | 3 | Both | 5.78 | 8.31 | 8.41 | 0.41 |
+| H.264 | 3 | Search | 6.09 | 9.63 | 9.73 | 1.73 |
+
+At 1, 3 and 5 s after input end or the last sighting, **0 of 16**
+were complete at each point. After projected close the counts were
+**5, 8 and 8 of 8** for ordinary replay and **1, 5 and 8 of 8** for
+search. These checkpoints are descriptive. There is no agreed final
+detail deadline.
+
+**Sustained motion.** Each camera offered 240 previews, six outbound
+and six return passes. Every bicycle was confirmed. First track stayed
+under 1 s, including at three cameras. That measure hides missed and
+late returns. The two three-camera Fluent controls already spent
+about 24 s each in the serial detector during 24 s of input.
+
+| Clear comparison | Cameras | Mode | First / person ms | Fluent outbound / returns | Eligible return views | Overwrites / gaps | CPU s | Peak MiB |
+|---|---:|---|---:|---:|---:|---:|---:|---:|
+| HEVC | 1 | Fluent | 382 / 374 | 6 / 6 | 18 | 0 / 0 | 66.9 | 463 |
+| HEVC | 1 | Both | 383 / 435 | 6 / 6 | 15 | 7 / 0 | 137.6 | 800 |
+| HEVC | 3 | Fluent | 837 / 1,368 | 18 / 2 | 1 | 349 / 0 | 114.7 | 631 |
+| HEVC | 3 | Both | 817 / 1,188 | 13 / 7 | 1 | 438 / 3 | 159.2 | 1,659 |
+| H.264 | 1 | Fluent | 390 / 381 | 6 / 6 | 18 | 0 / 0 | 66.2 | 679 |
+| H.264 | 1 | Both | 381 / 506 | 6 / 6 | 16 | 7 / 0 | 152.7 | 925 |
+| H.264 | 3 | Fluent | 823 / 1,358 | 18 / 4 | 4 | 336 / 0 | 114.3 | 824 |
+| H.264 | 3 | Both | 876 / 1,506 | 16 / 2 | 2 | 382 / 2 | 123.9 | 1,575 |
+
+No person changed track ID within a pass at one camera. Across
+three cameras the number of such changes rose from 15 to 51 in the
+HEVC comparison and 13 to 23 in the H.264 comparison. Repeated starts
+can fragment one person. There were three extra live vehicle boxes
+across these eight runs.
+
+| Replay | Completed seconds per camera | Peak source seconds pending | Oldest waiting / in progress s | Fluent / Clear calls | Recovery CPU s | Clear detector wall s |
+|---|---|---:|---:|---:|---:|---:|
+| HEVC × 1 | 12 | 18 | 24.11 / 28.12 | 463 / 269 | 23.42 | 8.58 |
+| HEVC × 3 | 8, 2, 2 | 20 | 24.76 / 28.05 | 549 / 307 | 27.21 | 9.63 |
+| H.264 × 1 | 18 | 16 | 24.82 / 28.05 | 463 / 387 | 25.70 | 11.36 |
+| H.264 × 3 | 0, 0, 0 | 9.53 | No handoff / 9.53 | 663 / 85 | 6.90 | 2.65 |
+
+Pending time includes the current chunk until validation. Ages use
+the oldest unvalidated picture, at successful handoff and at completion
+or failure respectively. The table gives maxima across cameras. All
+eight intervals failed. The HEVC trio saw eviction, a busy CPU after
+cancellation and a scan timeout. The H.264 trio lost two scans to
+CPU unavailability and one to timeout before finishing the first
+chunk. Counts include work on failed intervals. No final time or
+usable replacement can be claimed from partial crops.
+
+**Bottleneck.** On one camera, the first two seconds of HEVC finished
+at 8.02 s and the first twelve at 36.11 s. H.264 reached two at
+6.64 s and eighteen at 42.82 s. The largest sampled ring was 24.5 MiB.
+Age alone was sufficient for eviction. The chunks already start at
+keyframes, so repeating a decode prefix does not explain the growth.
+For the ordinary four-second walks the recovery child alone used
+6.95 CPU s on HEVC and 5.34 on H.264, including startup, decode,
+masking, resize and transfer. The 77 Clear calls occupied the shared
+detector for another 2.54 and 2.63 wall seconds respectively. Detector
+time measures dispatch through inference, excluding queue wait.
+Recovery CPU uses sampled Linux process ticks. These measures can
+overlap. Faster inference alone would leave the serial picture
+exchange too slow. No USB trial is implied.
+
+**Stall.** In four runs the stalled reader reset after the 3 s
+watchdog. Every interrupted interval had zero validated chunks. All
+four unaffected peers completed in the two three-camera runs. Fluent
+kept running with no inference gaps. One camera lost one preview on
+HEVC and none on H.264. Three lost 49 and 57 respectively. Only
+two of six returns were confirmed across the three-camera runs.
+
+**Reduced-rate control.** After checking the moving return at 10 fps,
+repeat the short one-camera walk on the same packets with Clear at
+5 fps. Both codecs still covered all 80 pictures. Each took 20 samples,
+used 39 calls, supplied five outbound crops and lost all confirmation
+in the six sampled return frames. Fluent kept its three return views.
+HEVC finished 5.25 s after input end and H.264 took 3.78 s. Reject the
+lower rate. A complete packet interval can still miss a critical pass.
+
+**Optional searches.** Repeat three scenes from the [distant object trial](#distant-objects)
+independently for 1.4 s each. Compare ordinary triggering,
+adding the fine motion gate alone, then adding native searches on
+the same Clear pictures. Ordinary motion opened the car window at
+200 ms. It missed the 128 px bicycle and 72 px square entirely.
+The fine gate opened both at 300 ms. Each cost a full replay even
+when the search was disabled. No forced windows. The table shows
+total CPU core-seconds under each policy, the slowest completion
+after input end and peak MiB with search.
+
+| Drawing | Codec | Cameras | CPU ordinary / gate / search | Gate / search s | Peak MiB |
+|---|---|---:|---:|---:|---:|
+| Bicycle | HEVC | 1 | 1.3 / 4.3 / 5.3 | 2.49 / 2.70 | 522 |
+| Bicycle | HEVC | 3 | 3.7 / 12.6 / 15.1 | 2.61 / 2.90 | 1,052 |
+| Bicycle | H.264 | 1 | 1.4 / 3.8 / 4.8 | 2.01 / 2.18 | 527 |
+| Bicycle | H.264 | 3 | 3.9 / 11.2 / 13.3 | 2.19 / 2.47 | 944 |
+| Clutter | HEVC | 1 | 1.3 / 4.2 / 5.1 | 2.39 / 2.68 | 549 |
+| Clutter | HEVC | 3 | 3.8 / 12.4 / 14.7 | 2.60 / 2.94 | 1,067 |
+| Clutter | H.264 | 1 | 1.4 / 3.9 / 4.8 | 2.04 / 2.25 | 552 |
+| Clutter | H.264 | 3 | 4.0 / 11.5 / 13.7 | 2.21 / 2.39 | 944 |
+| Car | HEVC | 1 | 11.1 / 11.5 / 12.1 | 3.36 / 3.66 | 558 |
+| Car | HEVC | 3 | 27.4 / 27.9 / 29.6 | 3.72 / 4.24 | 1,078 |
+| Car | H.264 | 1 | 10.5 / 10.8 / 12.0 | 2.86 / 3.33 | 551 |
+| Car | H.264 | 3 | 25.5 / 25.3 / 27.6 | 3.20 / 3.71 | 944 |
+
+Each search used four calls and 3 MiB per interval. All eight bicycles
+and eight cars gained one start and three reliable matches apiece,
+supporting likely bicycle or car. Neither control confirmed an object.
+All eight clutter bursts returned nothing. The 24 searches finished
+0, 16 and 24 intervals within 1, 3 and 5 s of input end. No live
+match meant no projected visit close. Only the three-camera car runs
+overwrote previews, 12–16 of 42. Keep the searches optional.
+
+**Decision and limits.** The [next capacity check](../../camera-integration.md#cam-24)
+must retain the moving return and show a draining backlog without
+extending retention. Keep the current service off. The measurements
+stop at private tracks, type suggestions and exact-picture crops.
+They exclude a matcher, visit writer, notifications, network inputs,
+competing chat and voice measurements, physical accuracy and soak
+testing. No USB access, real media, service deployment or device changes.
 
 ## Release and recovery
 

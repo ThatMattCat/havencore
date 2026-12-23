@@ -76,11 +76,12 @@ and [distant object searches](services/camera/verification.md#distant-objects)
 offline. Keep 10 fps for comparison. At 5 fps the returning walker lost
 all confirmed matches. Tight crops recovered an animal, bicycle and
 car. The animal type remained uncertain. Vehicle types are provisional
-and in memory only. Next measure whether replay keeps up alongside
-Fluent, including the cost of optional four-call bursts.
-If feasible, CAM-25 and CAM-26 connect the worker, dashboard and phone
-in isolation. Start on CPU. If object detection is slow on either
-pass, the [USB Coral](camera-integration.md#when-to-try-the-coral)
+and in memory only. In the [paced CPU trial](services/camera/verification.md#paced-replay-capacity)
+one camera lost Clear coverage during sustained motion. Three cameras
+missed moving returns even on Fluent alone. Keep Fluent, postpone
+expansion and retest one-camera capacity before CAM-25 and CAM-26
+connect the worker, dashboard and phone in isolation. If detection
+is slow on either pass, the [USB Coral](camera-integration.md#when-to-try-the-coral)
 is available for short bursts after motion. Sustained use is unverified.
 Live trials and multi-camera production ownership remain separate.
 The full rollout retains the CAM-15b

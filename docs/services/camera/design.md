@@ -310,8 +310,11 @@ new arrival. Keep a degraded sensor-only path when video is unavailable.
 
 **Planned two-pass visit.** Use Fluent for the first report. Buffer
 compressed Clear packets in RAM during capture. A few seconds of delay
-is acceptable for detail, so [test replay](../../camera-integration.md#cam-24)
-before continuous high-resolution decoding. Use a broad window around
+is acceptable for detail. The [paced CPU comparison](verification.md#paced-replay-capacity)
+found that even one camera's replay fell behind until the ring
+evicted a required keyframe.
+Keep Fluent and [retest capacity](../../camera-integration.md#cam-24)
+before connecting the passes. Use a broad window around
 the activity, then build a self-contained result entirely on Clear.
 For a person, select native face views from that same track. For an
 animal or vehicle, check masked detail regions and preserve uncertainty.
@@ -341,8 +344,10 @@ window back to its presentation time within the same epochs and clear
 of the previous window. Decode dependencies stay private. Recheck
 the view and masks around callbacks and retain only the measured end
 of coverage across chunk boundaries. The [generated trials](verification.md#clear-activity-windows)
-tested delayed decoding and gaps. Aligning real views, staging visit
-updates and measuring throughput remain separate checks.
+tested delayed decoding and gaps. The capacity harness admits Clear
+scans to the same CPU queue as Fluent in tests.
+The service still admits only preview scans. Aligning real views and
+staging visit updates remain separate checks.
 
 | Choice | What it can establish | Cost or limitation |
 |---|---|---|
