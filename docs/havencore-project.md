@@ -12,9 +12,9 @@ transcripts, private server details and credentials stay out of Git.
 at `/cameras` lists Home Assistant camera entities without a manual
 inventory. [Live discovery](services/camera/verification.md#live-dashboard-release)
 passed. The owner selected dashboard stills. Phone and display grants
-are unchanged. The [companion update](../../havencore-companion-app/docs/companion-roadmap.md#implementation-handoff)
-is installed on the phone and tablet. The temporary comparison ended
-with the original services restored.
+are unchanged. Both devices have the [lakeside design](../../havencore-companion-app/docs/companion-roadmap.md#implementation-handoff).
+The tablet also has the [Kiosk power and banner update](#deployment-and-hardware-evidence).
+The temporary comparison ended with the original services restored.
 Keep Frigate recording, the existing face service and routines
 authoritative, the new processor off and
 `AUTONOMY_CAMERA_ALERTS={}`. The [continuous recording plan](camera-plan.md#continuous-recording-plan)
@@ -370,6 +370,16 @@ loopback HTTPS comparison of synthetic HEVC video and AAC audio. See
 [Android checks](../../havencore-companion-app/docs/companion-roadmap.md#implementation-handoff).
 
 ### Deployment and hardware evidence
+
+- **Kiosk power and banner, 2026-12-23 UTC.** Updated only the Android 16
+  tablet in place and verified the signed build by SHA-256. Kiosk now
+  keeps the screen awake on external power when charging pauses. Phone
+  reports retain the original charging meaning. The [moonlit header](../../havencore-companion-app/docs/kiosk-design.md#native-device-grid)
+  uses bundled art. The earlier build released its screen hold on AC at
+  a charge limit. Verified battery operation on the updated tablet.
+  The charge pause passed in simulation and awaits a powered device check.
+  See the [Android checks](../../havencore-companion-app/docs/companion-roadmap.md#implementation-handoff).
+  The extended mounted trial remains open.
 
 - **Lakeside phone and tablet updates, 2026-12-23 UTC.** Updated the Android 17
   phone and Android 16 tablet in place with companion `8ede938`. Both installed APKs
