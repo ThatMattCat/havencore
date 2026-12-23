@@ -317,9 +317,13 @@ coordinates from one pass to the other. If the interval is ambiguous
 or the second analysis loses important coverage, keep the best existing
 report.
 
-**Current code.** The [service](../../../services/camera/haven_camera/shadow.py)
-can open only the preview with zero pre-roll and media and recognition
-disabled. The walk launcher requires both feeds. Pilot recognition uses
+**Current code.** With zero pre-roll and media and recognition disabled,
+the [shadow service](../../../services/camera/haven_camera/shadow.py)
+can open the preview alone. [Generated Fluent visits](verification.md#fluent-visits)
+confirmed class filtering, measured paths and zone events without a main
+connection or external trigger. Count overwritten previews separately from
+failed scans when comparing coverage. The walk launcher requires both
+feeds. Pilot recognition uses
 the calibrated paired path. The [delayed replay check](verification.md#delayed-replay-check)
 shows why retrospective work needs its own validation. The
 [stream comparison](verification.md#front-stream-comparison) did not

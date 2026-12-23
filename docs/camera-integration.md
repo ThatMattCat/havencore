@@ -60,16 +60,17 @@ and its calibration checks intact.
 | Existing service and clients | [Discovery deployed](services/camera/verification.md#live-dashboard-release). Agent, dashboard and phone builds include [visit playback](services/camera/verification.md#connected-visit-playback). | Connect the two passes through to both clients. |
 | Direct detection | [Both passes tracked](services/camera/verification.md#live-one-login-walk), 16 and 56 person-matched frames with a parked vehicle. No matching or visit writes in the walk. | Verify moving coverage with competing subjects. Several track starts can describe one person. |
 | Earlier integration | [CAM-21 and CAM-22](#earlier-paired-implementation) exercised generated video, recognition, review and rollback. All 19 live timing probes reached 750 ms without an estimate. | Paired timing remains unknown. This blocks projecting boxes across streams. It does not block tracking or testing replay. |
-| [CAM-23](#cam-23) · Fluent | [Consecutive moving matches](services/camera/verification.md#fluent-second-look) on generated returns, 2 of 4 steps verified, 1–2 hours remaining | Verify independent visits and a bounded tracking check. |
+| [CAM-23](#cam-23) · Fluent | [Preview-only visits](services/camera/verification.md#fluent-visits) verified on generated video, 3 of 4 steps complete, ½–1 hour remaining | Verify a bounded tracking check independent of Clear. |
 | [CAM-24](#cam-24) · Buffered Clear | Queued, 5 steps, 3–6 hours | Measure replay coverage, useful detail and capacity against Fluent alone. |
 | [CAM-25](#cam-25) · One evolving report | Queued, 5 steps, 5–10 hours | Verify identity, safe updates and fallback in one isolated worker. |
 | [CAM-26](#cam-26) · Clients and release | Queued, 5 steps, 4–8 hours | Rehearse both clients, optional evidence and rollback for one camera. |
 | [CAM-15 to CAM-20](#from-rehearsal-to-daily-use) · Real service | Only limited trials and dashboard release completed | Approved comparison, calibration, one-camera history, selected options, stability and expansion. |
 
-**Estimate after CAM-23b.** Allow **17 more coding sessions, roughly
-13–26 focused hours** through the isolated one-camera rehearsal.
-The next seven steps give a feasibility result in about 4–8 hours.
-The focus change fits the current CPU call budget. The biggest uncertainty is
+**Estimate after CAM-23c.** Allow **16 more coding sessions, roughly
+13–25 focused hours** through the isolated one-camera rehearsal.
+The next six steps give a feasibility result in about 4–7 hours.
+The CPU stayed within the call budget but sometimes fell behind at
+10 fps on generated Fluent alone. The biggest uncertainty is
 updating a visit safely when subjects, corrections or permissions
 change during replay. Re-estimate after CAM-24e. New models,
 failed capacity checks, physical trials, approval waits and rollout are
@@ -113,6 +114,9 @@ through all four phases.
    one writer. Exercise quiet periods, continued visits, reconnects,
    masked crossings and a stalled peer. Compare paths to measurements,
    including [gaps between reliable segments](services/camera/verification.md#fluent-second-look).
+   The [shadow checks](services/camera/verification.md#fluent-visits)
+   passed. Count preview overwrites separately from failed scans in
+   the tracking check and replay capacity trial.
 4. **23d — Prepare a simple check.** The [launcher](../services/camera/haven_camera/front_walk.py)
    currently requires both feeds. Reuse its hidden login, startup
    validation, one cue and time limit. A tracking run should finish

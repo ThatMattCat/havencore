@@ -8,7 +8,7 @@ from pathlib import Path
 from unittest.mock import Mock, patch
 
 from test_ha import BINDINGS, TOKEN, message
-from test_rtsp import encode
+from test_rtsp import encode, rtp_units
 from test_settings_store import PostgresCase
 from test_shadow import EXTRAS, MIRROR, READ, auth, until
 from test_stream_source import KEY, inputs, publisher
@@ -269,8 +269,17 @@ class VisitTests(PostgresCase):
             self.assertTrue(row["box"][0] < x / WIDTH < row["box"][2])
 
     def test_scan_timeouts_then_silent_reader_with_healthy_peer(self):
+        from focus_comparison import held_out
+
         self.camera.capture.pre_roll_s = 0
         self.camera.detector.motion = False
+        self.camera.masks = []
+        self.host.sources[0] = Binding(
+            camera=KEY,
+            adapter="rtsp",
+            ref=self.camera.source.ref,
+            rtsp={"sub": {"endpoint_ref": "low_feed"}},
+        )
         peer = Camera(
             id="peer",
             profile="entry",
@@ -287,7 +296,11 @@ class VisitTests(PostgresCase):
                 rtsp={"sub": {"endpoint_ref": "peer_feed"}},
             )
         )
-        asyncio.run(self.interrupt(sequence([244] * FPS)))
+        # Hold the second Fluent keyframe so only the injected failures
+        # interrupt association. Neither camera has a main or HA binding.
+        packets, _ = held_out("dusk")
+        self.assertTrue(packets[10].is_keyframe)
+        asyncio.run(self.interrupt([rtp_units(packets[10])] * FPS))
 
     async def interrupt(self, frames):
         resume = asyncio.Event()
@@ -354,6 +367,16 @@ class VisitTests(PostgresCase):
             self.assertIsNone(reader["timing"])
             self.assertGreater(reader["observed_at"], closed["last_at"])
             self.assertFalse(any(o["spatial"] for o in closed["observations"]))
+            (path,) = self.feed.paths(KEY, key, closed["revision"])["items"]
+            self.assertEqual(path["member_id"], old["member_id"])
+            first, resumed = [p for p in path["points"] if p["start"]]
+            origin = closed["observations"][0]["timing"]["observed_ms"]
+            gap_ms = scan["timing"]["observed_ms"] - origin
+            self.assertLess(first["ms"], gap_ms)
+            self.assertGreater(resumed["ms"], gap_ms)
+            self.assertFalse(
+                any(gap_ms <= p["ms"] < resumed["ms"] for p in path["points"])
+            )
 
             progress = self.feed.detail(other["visit_id"])["revision"]
             await until(

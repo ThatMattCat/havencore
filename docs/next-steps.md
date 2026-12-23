@@ -97,17 +97,27 @@ No USB, live walk or face service.
   [estimate](camera-integration.md#milestones). No image build, device
   access, face service or deployment.
 
-- [ ] CAM-23c · Verify visits with only a preview reader
+- [x] CAM-23c · Verify visits with only a preview reader
   Exercise the actual shadow supervisor on generated Fluent alone
   through tracking, paths, zones, history and health. Verify person,
   animal and vehicle filters, gaps, pause and restart without HA
   triggers, main input, identity, retained media or alert authority.
+  Verified five [Fluent visit cases](services/camera/verification.md#fluent-visits)
+  within 137 passing camera tests, plus three queue tests. The mixed
+  8 fps run saved all 48 measured points. At 10 fps four previews
+  were overwritten despite zero inference gaps. Updated the
+  [repeat command](../services/camera/README.md#fluent-visits-on-loopback),
+  [design](services/camera/design.md#choosing-a-stream-for-the-front-camera)
+  and [milestones](camera-integration.md#milestones). Synthetic CPU
+  and disposable PostgreSQL only. No runtime change or deployment.
 
 - [ ] CAM-23d · Make the tracking check independent of Clear
   Add a one-login Fluent-only option to the bounded front diagnostic.
   Verify one connection, cue, pass counts, masks, safe stop and
   cleanup on synthetic inputs. Keep paired mode explicit and report
   timing timeouts separately from inconclusive motion.
+  Distinguish [preview overwrites](services/camera/verification.md#fluent-visits)
+  from failed scans.
 
 ### CAM-24 · Replay buffered Clear video
 
@@ -141,6 +151,7 @@ Never transfer boxes or names between streams.
 - [ ] CAM-24e · Measure whether replay can keep up
   Compare Fluent alone and both passes at one and three cameras.
   Pace quiet, busy and sustained motion. Measure coverage, backlog,
+  [preview overwrites](services/camera/verification.md#fluent-visits),
   CPU, memory and time to final details. Apply the plan's capacity
   decision. If detection is slow, Coral bursts after motion are an
   option for either pass. No USB access.

@@ -636,6 +636,8 @@ call counts on every preview. Each JSON line compares one case.
 means no confirmation. `scan_ms` measures elapsed time for scanning
 and tracking. `cpu_s` totals process CPU time across threads for that
 work. Both exclude decoding, drawing and scoring.
+To exercise the same drawings through the shadow reader, tracker and
+private history, run the [Fluent visit checks](#fluent-visits-on-loopback).
 
 ### Video-only walk diagnostic
 
@@ -2169,10 +2171,33 @@ from `services/camera`.
 HAVEN_CAMERA_TEST_LOOPBACK=1 python -B -m unittest discover -s tests -p test_rtsp_visit.py -v
 ```
 
-Expect two passes. Missing prerequisites skip these tests. The publishers
-serve generated H.264 on loopback. The HA reports are synthetic and the
-broker is disconnected. The test reads masked main frames from RAM
-without enabling recording, recognition or delivery.
+Expect three tests. Missing prerequisites skip these checks. The paired
+walk uses synthetic HA reports and reads masked main frames from RAM.
+The short local walk needs no sensor. The interruption test uses only
+previews. All publishers serve generated H.264 on loopback with the
+broker disconnected and recording, recognition and delivery off.
+
+### Fluent visits on loopback
+
+For the [preview-only checks](../../docs/services/camera/verification.md#fluent-visits),
+use the same [CPU environment](#reproduce-the-benchmark), pinned
+`HAVEN_CAMERA_TEST_MODEL` and disposable PostgreSQL 15
+`HAVEN_CAMERA_TEST_DSN` as above. From `services/camera` run
+
+```sh
+OPENBLAS_NUM_THREADS=1 HAVEN_CAMERA_TEST_LOOPBACK=1 PYTHONPATH=.:tests \
+  python -B -m unittest -v test_fluent_visit \
+  test_rtsp_visit.VisitTests.test_scan_timeouts_then_silent_reader_with_healthy_peer
+```
+
+Expect five tests. The [shadow cases](tests/test_fluent_visit.py) set
+`capture.pre_roll_s` to zero and use only the generated 1536 × 432
+preview. They check the mixed visit and individual inventory class
+filters, masked crossings, continuation, restart and pause. The
+[interruption case](tests/test_rtsp_visit.py) holds one frame steady
+on two independent readers to separate failed scans from a silent
+publisher. Check `stream.overwritten` as well as `stream.gaps`.
+A newer preview can replace a queued frame before inference starts.
 
 ### Dashboard camera setup
 

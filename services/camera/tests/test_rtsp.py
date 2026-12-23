@@ -19,6 +19,41 @@ SDP = (
 )
 
 
+def rtp_units(packet):
+    """Keep each interleaved RTP packet within its 16-bit length field."""
+    payload = 65535 - 12  # RTP header
+    chunk = payload - 2  # FU indicator and header
+    units = []
+    for nal in re.split(b"\0\0\0?\x01", bytes(packet))[1:]:
+        if len(nal) <= payload:
+            units.append(nal)
+            continue
+        # Large Fluent keyframes need H.264 FU-A fragments. Only the
+        # final fragment of the last NAL gets the RTP marker in play().
+        for offset in range(1, len(nal), chunk):
+            header = nal[0] & 31
+            if offset == 1:
+                header |= 0x80
+            if offset + chunk >= len(nal):
+                header |= 0x40
+            units.append(
+                bytes([(nal[0] & 0xE0) | 28, header]) + nal[offset : offset + chunk]
+            )
+    return units
+
+
+class PacketTests(unittest.TestCase):
+    def test_large_keyframe_preserves_nal_order_and_payload(self):
+        data = b"x" * 140000
+        small, *parts = rtp_units(b"\0\0\1\x67abc\0\0\0\1\x65" + data)
+        self.assertEqual(small, b"\x67abc")
+        self.assertEqual(
+            [p[:2] for p in parts], [b"\x7c\x85", b"\x7c\x05", b"\x7c\x45"]
+        )
+        self.assertTrue(all(len(p) + 12 <= 65535 for p in parts))
+        self.assertEqual(b"".join(p[2:] for p in parts), data)
+
+
 def encode(frames, width, height, fps):
     import av
 
@@ -35,7 +70,7 @@ def encode(frames, width, height, fps):
     for tick, frame in enumerate(frames):
         frame.pts = tick
         for packet in codec.encode(frame):
-            yield re.split(b"\0\0\0?\x01", bytes(packet))[1:]
+            yield rtp_units(packet)
 
 
 def pictures(width=96):

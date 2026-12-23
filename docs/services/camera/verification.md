@@ -3497,6 +3497,68 @@ unpaced runs exclude decoding, generation and scoring. They do not establish
 live throughput or service latency. Synthetic only. No USB, live
 camera, face service, deployment or notifications.
 
+### Fluent visits
+
+CAM-23c, 2026-12-23 UTC, camera 0.35.5. **One preview reader produced
+one anonymous visit across two bursts of activity.** The
+[loopback checks](../../../services/camera/README.md#fluent-visits-on-loopback)
+ran the shadow supervisor, decoder children, pinned CPU SSD and SQL
+writer against disposable PostgreSQL 15. The [publisher](../../../services/camera/tests/test_rtsp.py)
+split large H.264 units into RTP fragments to carry the original
+1536 × 432 drawings without re-encoding. No detections were injected.
+
+**Measured paths.** The [visit tests](../../../services/camera/tests/test_fluent_visit.py)
+used the competing return at texture 6 followed by three empty seconds
+and the cat and bicycle scene. The first burst entered the path, crossed
+the gate and exited. On the return, the two reliable pairs on opposite
+sides of the gate stayed separate. No reverse crossing was inferred.
+The cat joined the settling visit. A second settling interval ended in
+quiet closure. There was one opening and one closure.
+
+These are individual paced runs with the same encoded scenes. The
+tests compare each path point against the bottom center and time of
+a reliable tracker measurement relative to its first saved sighting.
+The 8 fps mixed run stored 48 points on seven tracks alongside 23 selected
+object observations. Several tracks can represent the same subject.
+
+| Preview rate and selection | Scans | Mean scan ms | Overwritten | Person / animal / vehicle matches | Saved points |
+|---|---:|---:|---:|---:|---:|
+| 10 fps, all three | 58 | 101 | 4 | 18 / 7 / 19 | 44 |
+| 8 fps, all three | 61 | 98 | 0 | 21 / 7 / 20 | 48 |
+| 8 fps, person with gate masked | 61 | 99 | 0 | 22 / 0 / 0 | 20 |
+| 8 fps, animal | 61 | 101 | 0 | 0 / 9 / 0 | 9 |
+
+All four runs had zero inference gaps. At 10 fps, the reader sometimes
+replaced pending previews while analysis was busy. This can change
+which matches survive and where a new track starts. The repeat test
+paces these scenes at 8 fps for CPU headroom. The configured ceiling
+remains 10 fps. These short runs do not establish sustained capacity.
+Check both counters in the [capacity trial](../../camera-integration.md#cam-24).
+History queries returned only the selected classes. The masked run
+omitted two measurements inside the exclusion and broke the path across it
+without recording a crossing.
+
+**Lifecycle and isolation.** At 10 fps the vehicle-only run kept the
+parked car and excluded the walker. A four-second test limit linked
+the continuation to the first visit with the same track and a new path
+anchor. A concurrent supervisor could not acquire the writer. Restart
+closed the interrupted visit as history and started a separate run.
+Pausing through private setup withdrew paths, stopped the reader and
+retired the writer. Restarting from the original seed kept it paused.
+The [interruption test](../../../services/camera/tests/test_rtsp_visit.py)
+repeated one Fluent keyframe at 5 fps. Two forced inference timeouts
+made one tracker gap and a new path segment. A subsequent stall made
+a reader gap and closed that visit. Reconnection started a new epoch,
+track and visit while the peer kept updating its original visit.
+
+With zero pre-roll, only the preview endpoint was looked up. No main
+reader, ring, timing probe, alignment, recovery, HA input or external
+trigger was required. The camera reported running while the disconnected
+broker left overall health degraded. Shadow history carried no delivery
+authority. The media volume contained no files and the evidence and face
+tables stayed empty. Synthetic only. No USB, household input, face service,
+deployment or real notifications.
+
 ### Location and time
 
 - Two simulated edges moved at 200 preview pixels/s. The walk estimator
