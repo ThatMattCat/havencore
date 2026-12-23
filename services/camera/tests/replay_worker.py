@@ -9,6 +9,46 @@ from contextlib import asynccontextmanager
 from haven_camera import unpack
 from haven_camera.worker import limit_memory, subprocess_worker
 
+BANDS = 4
+
+
+class BandedRGB:
+    """Expose the same masked plane to crop reads. Split only its AREA resize."""
+
+    def __init__(self, rgb, pool):
+        self.rgb, self.pool = rgb, pool
+        self.width, self.height, self.planes = rgb.width, rgb.height, rgb.planes
+
+    def reformat(self, width, height, *, format, interpolation):
+        import av
+        import numpy as np
+
+        # Restrict this experiment to packed RGB and integral sampling grids.
+        # Each band owns whole output rows, with no filter crossing a join.
+        if (
+            format != "rgb24"
+            or self.rgb.format.name != format
+            or interpolation != "AREA"
+            or self.planes[0].line_size != self.width * 3
+            or height % BANDS
+            or self.height % height
+            or self.width % width
+        ):
+            raise ValueError("unsupported band geometry")
+
+        def resize(rows):
+            band = av.VideoFrame.from_numpy_buffer(rows, format=format)
+            small = band.reformat(
+                width, height // BANDS, format=format, interpolation=interpolation
+            )
+            return small.to_ndarray()
+
+        # Packed RGB24 gives NumPy views of the already masked native picture.
+        # map preserves row order and finishes before the normal preview mask.
+        rows = np.split(self.rgb.to_ndarray(), BANDS)
+        data = np.concatenate(list(self.pool.map(resize, rows)))
+        return av.VideoFrame.from_numpy_buffer(data, format=format)
+
 
 def frame_codec(header, parameters):
     # Queue compressed frames inside the codec. The worker still masks, scans
@@ -43,14 +83,19 @@ def stages(profile):
 
 
 @asynccontextmanager
-async def experiment(threaded, timings=None):
+async def experiment(threaded, timings=None, *, bands=False):
     """Read the timing footer only on a successful profiled test exchange."""
+    if bands and not threaded:
+        raise ValueError("band comparison requires frame threads")
     async with subprocess_worker(
         sys.executable,
         __file__,
-        "frame" if threaded else "serial",
+        "bands" if bands else "frame" if threaded else "serial",
         "profile" if timings is not None else "plain",
-        env={"PYTHONPATH": os.environ.get("PYTHONPATH", "")},
+        env={
+            "PYTHONPATH": os.environ.get("PYTHONPATH", ""),
+            "OPENBLAS_NUM_THREADS": "1",
+        },
     ) as child:
         yield child
         if timings is not None:
@@ -58,9 +103,7 @@ async def experiment(threaded, timings=None):
             timings.update(json.loads(line))
 
 
-if __name__ == "__main__":
-    limit_memory()
-    create = frame_codec if sys.argv[1] == "frame" else unpack._codec
+def run(create):
     if sys.argv[2] == "profile":
         import cProfile
 
@@ -69,3 +112,16 @@ if __name__ == "__main__":
         print(json.dumps(stages(profile)), flush=True)
     else:
         unpack._run(create)
+
+
+if __name__ == "__main__":
+    limit_memory()
+    if sys.argv[1] == "bands":
+        from concurrent.futures import ThreadPoolExecutor
+
+        masked = unpack._masked
+        with ThreadPoolExecutor(max_workers=BANDS) as pool:
+            unpack._masked = lambda frame, mask: BandedRGB(masked(frame, mask), pool)
+            run(frame_codec)
+    else:
+        run(frame_codec if sys.argv[1] == "frame" else unpack._codec)

@@ -63,12 +63,12 @@ and its calibration checks intact.
 | Direct detection | [Both passes tracked](services/camera/verification.md#live-one-login-walk), 16 and 56 person-matched frames with a parked vehicle. No matching or visit writes in the walk. | Verify moving coverage with competing subjects. Several track starts can describe one person. |
 | Earlier integration | [CAM-21 and CAM-22](#earlier-paired-implementation) exercised generated video, recognition, review and rollback. All 19 live timing probes reached 750 ms without an estimate. | Paired timing remains unknown. This blocks projecting boxes across streams. It does not block tracking or testing replay. |
 | [CAM-23](#cam-23) · Fluent | All four offline steps complete. [Preview-only visits](services/camera/verification.md#fluent-visits) and [tracking check](services/camera/verification.md#fluent-tracking-check) passed. | Two generated passes on one connection. The return still had gaps between reliable matches. |
-| [CAM-24](#cam-24) · Buffered Clear | Seven offline checks complete. [Preparation and scanning](services/camera/verification.md#separate-clear-stages) each fell behind alongside Fluent. | Reduce the cost of each stage before trying overlap. Keep Fluent and require a complete paced retest. |
+| [CAM-24](#cam-24) · Buffered Clear | Eight offline checks complete. [Parallel resize](services/camera/verification.md#parallel-clear-resize) sped up preparation but lag still grew on both codecs. | Test native RGB allocation and detector contention separately. Keep Fluent and require a complete paced retest. |
 | [CAM-25](#cam-25) · One evolving report | Depends on one-camera capacity, 5 steps, 5–10 hours | Verify identity, safe updates and fallback in one isolated worker. |
 | [CAM-26](#cam-26) · Clients and release | Depends on CAM-25, 5 steps, 4–8 hours | Rehearse both clients, optional evidence and rollback for one camera. |
 | [CAM-15 to CAM-20](#from-rehearsal-to-daily-use) · Real service | Only limited trials and dashboard release completed | Approved comparison, calibration, one-camera history, selected options, stability and expansion. |
 
-**Estimate after CAM-24g.** The cost of recovering CPU capacity is open.
+**Estimate after CAM-24h.** The cost of recovering CPU capacity is open.
 After a full one-camera capacity pass, allow **10 further sessions,
 roughly 9–18 hours** through the isolated rehearsal. New models,
 hardware trials, approval waits and rollout are additional work.
@@ -194,23 +194,32 @@ still outrun the worker.
    previews the shared detector processed 18–20 s and cost Fluent 13–19
    overwrites. Both partial tests drained after input stopped.
    Overlap alone cannot fix these rates.
-8. **24h — Reduce masked preparation time.** Compare one test-only
-   CPU improvement with the four-thread [preparation control](../services/camera/README.md#separate-clear-stages).
-   Start with the measured native conversion and resize costs. Keep
-   7680 × 2160 at 20 fps, 1536 × 432 at 10 fps, native masking before
-   resize and preview masking after it. Keep exact masked native
-   crops available. Verify mask edges, ownership through reordering
-   and flush, and independent moving matches on the resulting previews.
-   Use both codecs with Fluent. Report stage rate during input, lag
-   growth, drain, CPU, peak RSS, queue time, coverage and overwrites.
-   Keep the existing deadlines, ring, pipe and worker bounds.
-9. **24i — Reduce detector contention.** Compare the shared CPU
-   detector with one bounded CPU alternative on the same ready
-   previews. Measure both streams and account for any extra model,
-   threads and memory. Preserve all critical passes at 10 fps,
-   including moving returns, without starving Fluent. Check late
-   scans, cancellation and retention while queued.
-10. **24j — Retest together only if both stages keep up.** Require
+8. **24h — Reduce masked preparation time.** [Four parallel bands](services/camera/verification.md#parallel-clear-resize)
+   preserved masked pixels, exact crops and moving passes. Preparation
+   still took over 2 s per 2 s chunk on the first sustained walks.
+   Native RGB conversion was the largest measured call after splitting
+   the resize. Keep both threading experiments out of the service.
+9. **24h2 — Check native RGB allocation.** Compare one test-only
+   reduction in fresh native plane allocation against the [banded control](../services/camera/README.md#parallel-clear-resize).
+   Measure minor faults and system CPU alongside conversion time to
+   check the allocation hypothesis. Keep 7680 × 2160 at 20 fps,
+   1536 × 432 at 10 fps, native masking before resize and preview
+   masking after it. Check for stale pixels across pictures, masks,
+   reordering and flush. Verify byte equality, exact native crops,
+   cancellation and independent moving matches. Preserve the deadlines,
+   ring, pipe, child memory and single recovery slot. With Fluent on
+   both codecs, report rate during input, lag, drain, CPU, peak RSS,
+   queue time, coverage and overwrites. Require 10 previews/s with
+   stable lag. If it fails, keep Fluent and reassess the preparation
+   strategy before another capacity attempt.
+10. **24i — Reduce detector contention.** Compare the shared CPU
+    detector with one bounded CPU alternative on the same ready
+    previews. Repeat sustained runs given the [variation in Fluent drops](services/camera/verification.md#parallel-clear-resize).
+    Measure both streams and account for any extra model,
+    threads and memory. Preserve all critical passes at 10 fps,
+    including moving returns, without starving Fluent. Check late
+    scans, cancellation and retention while queued.
+11. **24j — Retest together only if both stages keep up.** Require
     each stage to sustain 10 samples/s during motion on both codecs
     with prompt Fluent. If either falls short, keep Fluent and revise
     the queue before trying overlap. Otherwise test a bounded

@@ -561,6 +561,39 @@ Check lag, `unprocessed` samples, actual `scans`, gaps and Fluent
 overwrites alongside detector queue times (`wait_ms`). The
 `moving_bicycle` scores exclude the parked part of each walk.
 
+#### Parallel Clear resize
+
+Use the same Python environment and pinned model as for the
+[separate stages](#separate-clear-stages). Run the two commands
+sequentially. Use the unprofiled sustained walks for capacity.
+
+```sh
+out=$(mktemp -d)
+export OPENBLAS_NUM_THREADS=1 PYTHONPATH=.
+python -B tests/replay_capacity.py --compare-resize > "$out/resize.jsonl"
+python -B tests/replay_capacity.py --compare-resize --case busy \
+  --profile-clear > "$out/resize-profile.jsonl"
+```
+
+For each codec and walk, read the four JSON lines in order. They cover
+Fluent alone, two preparation runs with Fluent, then a separate scan
+of ready Clear previews alongside Fluent. Both preparations use four
+frame threads and reply with no crops. With `resize_bands=1` the
+worker resizes the whole masked picture. With `resize_bands=4` four
+additional threads resize horizontal bands of that picture in parallel.
+The [experimental worker](tests/replay_worker.py) requires tightly
+packed RGB24, integer scaling and four equal output bands. It keeps
+the masked native plane available for exact crops. The service still
+uses one decoder thread and a whole-picture resize.
+
+Each candidate preview must match the corresponding control bytes.
+The first 40 replace the control in the same bounded fixture. Later
+cycles must repeat exactly. The scan checks independent Clear matches
+on those pixels. Use `clear_stages_s` in the short profile to compare
+time spent in conversion and resize. See the [measurements](../../docs/services/camera/verification.md#parallel-clear-resize)
+and run `PYTHONPATH=.:tests python -B -m unittest -v test_replay_capacity test_clear_tracks`
+for mask boundaries, crop ownership, reordering and cancellation.
+
 ## Private event evidence
 
 CAM-04e adds a private [PostgreSQL catalog](haven_camera/evidence.sql)

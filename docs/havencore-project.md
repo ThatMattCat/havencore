@@ -83,7 +83,10 @@ lost 6 of 24 s on HEVC and 4 s on H.264. Three cameras missed moving
 returns even on Fluent alone. Keep Fluent and postpone expansion.
 [Separate CPU tests](services/camera/verification.md#separate-clear-stages)
 showed growing lag during both masked preparation and scanning alongside
-Fluent. Improve each rate before trying overlap. Hold CAM-25 and CAM-26
+Fluent. [Parallel resize](services/camera/verification.md#parallel-clear-resize)
+kept exact masked crops and moving matches but missed 10 previews/s.
+Check native RGB allocation next. Improve preparation and detector
+rates before trying overlap. Hold CAM-25 and CAM-26
 until full one-camera replay preserves moving coverage, yields useful
 detail and keeps up through sustained motion on both codecs.
 If detection is slow on either pass, the [USB Coral](camera-integration.md#when-to-try-the-coral)

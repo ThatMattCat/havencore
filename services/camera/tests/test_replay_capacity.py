@@ -2,8 +2,10 @@
 
 import asyncio
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from importlib.util import find_spec
+from io import BytesIO
 from pathlib import Path
 from unittest.mock import AsyncMock, Mock, patch
 
@@ -19,7 +21,7 @@ if EXTRAS:
         compare,
         timing,
     )
-    from replay_worker import frame_codec
+    from replay_worker import BANDS, BandedRGB, frame_codec
     from test_detection import Recorded
     from test_ingest import stream
     from test_ring import packet
@@ -32,6 +34,7 @@ if EXTRAS:
     from haven_camera.detection import Scan, StaleFrame
     from haven_camera.ingest import Buffer, Limits, Supervisor, _now
     from haven_camera.masking import Mask
+    from haven_camera.settings import Region
     from haven_camera.tracking import Tracker
     from haven_camera.tracking_replay import PRODUCER, START, box
     from haven_camera.video import RingLimits, Timestamp
@@ -52,6 +55,67 @@ class CapacityTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(candidate.thread_type.name, "FRAME")
             self.assertEqual(candidate.options, normal.options)
             self.assertEqual(candidate.extradata, normal.extradata)
+
+    def test_bands_keep_native_and_preview_mask_edges_across_every_join(self):
+        import av
+        import numpy as np
+
+        # A diagonal exclusion crosses all three joins and cuts through the
+        # 5 x 5 filter cells. The full-size crop must retain its native edge.
+        masks = (Region(polygon=[[0, 0], [0.12, 0], [0.88, 1], [0, 1]]),)
+        raw = np.random.default_rng(17).integers(1, 256, (80, 160, 3), dtype=np.uint8)
+        native = Mask(masks).apply(raw.tobytes(), 160, 80)
+        masked = unpack._masked
+
+        def exchange():
+            out = BytesIO()
+            unpack._preview(
+                BytesIO(b"[3, [[0, 0, 160, 80]]]\n"),
+                out,
+                3,
+                av.VideoFrame.from_ndarray(raw),
+                Mask(masks),
+                Mask(masks),
+                (32, 16),
+            )
+            out.seek(0)
+            self.assertEqual(out.readline(), b"[3, [32, 16]]\n")
+            small = out.read(32 * 16 * 3)
+            self.assertEqual(Mask(masks).apply(small, 32, 16), small)
+            self.assertTrue(any(small))
+            self.assertEqual(out.readline(), b"[3, [[0, 0, 160, 80]]]\n")
+            self.assertEqual(out.read(), native)
+            return small
+
+        def bands(frame, mask):
+            rgb = masked(frame, mask)
+            self.assertEqual(bytes(rgb.planes[0]), native)
+            return BandedRGB(rgb, pool)
+
+        expected = exchange()
+        with (
+            ThreadPoolExecutor(max_workers=BANDS) as pool,
+            patch.object(unpack, "_masked", bands),
+        ):
+            self.assertEqual(exchange(), expected)
+
+    def test_bands_reject_partial_rows_padded_planes_and_fractional_grids(self):
+        import av
+
+        for source, target in (
+            ((160, 80), (32, 10)),
+            ((155, 80), (31, 16)),
+            ((160, 80), (31, 16)),
+            ((160, 80), (32, 12)),
+        ):
+            frame = av.VideoFrame(*source, "rgb24")
+            with (
+                self.subTest(source=source, target=target),
+                self.assertRaises(ValueError),
+            ):
+                BandedRGB(frame, None).reformat(
+                    *target, format="rgb24", interpolation="AREA"
+                )
 
     async def test_thread_comparison_reuses_packets_and_runs_fluent_once(self):
         scene = object()
@@ -264,6 +328,42 @@ class StageTests(unittest.IsolatedAsyncioTestCase):
         ):
             with self.assertRaises(ValueError):
                 ReadyWalk(self.path, bad)
+
+    async def test_candidate_checks_control_then_every_repeated_picture(self):
+        samples = [bytes(bytearray(rgb)) for rgb in self.samples]
+        prep = self.replay(samples).tracks
+        for i in range(41):
+            picture = Mock(observed_ms=self.start + i * 100, rgb=self.samples[i % 40])
+            if i in (0, 40):
+                wrong = Mock(observed_ms=picture.observed_ms, rgb=self.samples[1])
+                with self.assertRaisesRegex(ValueError, "control walk"):
+                    await prep.choose(wrong)
+            self.assertEqual(await prep.choose(picture), ())
+        self.assertEqual(samples, self.samples)
+        self.assertIs(samples[0], self.samples[0])
+        self.assertEqual(prep.counts["samples"], 41)
+
+    async def test_resize_comparison_uses_one_fixture_then_scans_candidate(self):
+        scene = self.path, self.path, [{}] * 40
+        result = {"cameras": [{"stage": {"covered_ms": 4000}}]}
+        with (
+            patch("replay_capacity.CpuDetector"),
+            patch("replay_capacity.trial", return_value=result) as trial,
+            patch("replay_capacity.ReadyWalk") as ready,
+            patch("builtins.print"),
+        ):
+            await compare(
+                Path("unused"), {"busy": scene}, "h264", (1,), 10, compare_resize=True
+            )
+        calls = trial.await_args_list
+        self.assertEqual(
+            [(c.args[6], c.kwargs.get("bands")) for c in calls],
+            [("fluent", None), ("prepare", False), ("prepare", True), ("scan", None)],
+        )
+        self.assertTrue(all(c.args[2] is scene for c in calls))
+        for call in calls[1:3]:
+            self.assertTrue(call.kwargs["threaded"])
+            self.assertIs(call.kwargs["samples"], ready.call_args.args[1])
 
     def test_rate_excludes_waiting_for_input_and_work_finished_after_input(self):
         replay = self.replay([])

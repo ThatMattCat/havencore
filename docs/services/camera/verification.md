@@ -4368,6 +4368,146 @@ crops, useful detail, simultaneous load and the full paced backlog
 test open. No service changes, live inputs, USB, matching, publishing
 or delivery.
 
+### Parallel Clear resize
+
+CAM-24h, 2026-12-23 UTC, camera 0.35.10. **Capacity failed on both
+codecs.** Four horizontal bands sped up masked preparation. Even
+without Clear inference or crop transfer it still fell short of
+10 previews/s during sustained motion. On each codec the backlog
+drained only after input stopped. Keep Fluent and hold CAM-25.
+
+**One experimental change.** The [comparison](../../../services/camera/README.md#parallel-clear-resize)
+reused the [separate stage method](#separate-clear-stages), including
+the pinned CPU SSD, working local asyncio wake-ups, the same generated
+packets within each comparison and four Clear decoder threads. The
+[test worker](../../../services/camera/tests/replay_worker.py) added a
+pool of four threads inside the same supervised child. Each resized
+one 7680 × 540 view of the same masked RGB plane to 1536 × 108 with
+PyAV AREA. Each output row covers five whole native rows. The worker
+joined the results in order, applied the preview mask and served crops
+from the original masked picture. Only one picture could be awaiting
+a reply. No new queue of frames or raw RGB ring.
+
+Clear arrived at 20 fps and sampled at 10 fps alongside 10 fps Fluent.
+The 28 s / 64 MiB ring, one recovery slot, 1.5 GiB child address cap,
+8 MiB preview limit, 2 s chunks, 10 s recovery timeout and 400 ms scan
+deadline stayed in force. Each preparation sent 1,990,656 bytes per
+preview and got an empty crop reply. The parent compared every candidate
+preview byte for byte with the control. Both runs checked repeated
+cycles against the first 40 samples. The separate scan used the
+candidate's cycle in those same 40 slots and fresh Clear timestamps,
+motion history and tracks. No Fluent box or identity entered Clear.
+
+**Sustained motion.** Count whole validated chunks finished during
+the 24 s input and divide their sample count by their service time,
+including startup and cleanup. Lag is elapsed time minus validated
+source end at the first and last such chunks. Pending includes the
+chunk in progress. Waiting excludes it. Drain starts at input end.
+
+| Clear preparation | Previews/s | Validated by 24 s | First / last lag s | Peak pending s | Oldest waiting s | Drain s |
+|---|---:|---:|---:|---:|---:|---:|
+| HEVC control | 8.506 | 18 s | 2.52 / 5.39 | 7.39 | 6.12 | 6.53 |
+| HEVC bands | 8.969 | 18 s | 2.49 / 4.34 | 6.34 | 4.81 | 5.15 |
+| H.264 control | 8.841 | 18 s | 2.48 / 4.57 | 6.57 | 5.08 | 5.32 |
+| H.264 bands | 9.594 | 20 s | 2.33 / 3.04 | 5.04 | 3.20 | 3.30 |
+
+Each preparation decoded 480 pictures and delivered all 240 previews.
+Every two-second chunk took longer than two seconds. The largest
+sampled ring was 24.5 MiB. First Fluent track is one observation,
+person p95 covers 12 passes and wait is p95 time to detector dispatch.
+CPU sums process core-seconds through drain. Recovery CPU is sampled
+separately and included in total CPU. Peak sums RSS every 50 ms and
+can count shared pages more than once.
+
+| Run | First / person p95 ms | Fluent wait ms | Overwrites | CPU s | Recovery CPU s | Peak MiB |
+|---|---:|---:|---:|---:|---:|---:|
+| HEVC Fluent alone | 418 / 440 | 0.04 | 0 | 87.3 | — | 405 |
+| HEVC control | 417 / 406 | 0.07 | 0 | 133.1 | 46.2 | 857 |
+| HEVC bands | 409 / 473 | 0.07 | 0 | 142.0 | 57.3 | 875 |
+| H.264 Fluent alone | 416 / 497 | 0.05 | 2 | 87.0 | — | 448 |
+| H.264 control | 415 / 415 | 0.07 | 0 | 121.3 | 35.2 | 845 |
+| H.264 bands | 416 / 422 | 0.07 | 0 | 132.4 | 47.0 | 862 |
+
+**Moving coverage.** Every run confirmed all six outbound walks,
+returns and moving bicycles on Fluent. During preparation Fluent
+confirmed 84/90 outbound, 30/72 return and 72/114 moving bicycle
+samples with 18 eligible return views. Separate Clear scans matched
+those counts on each codec, using 477 model calls for 239 submissions
+and one quiet sample. The shared detector still fell behind at 9.447
+and 9.438 samples/s on HEVC and H.264. Clear queue p95 reached 42.10
+and 42.95 ms. Fluent lost 14 and 15 previews respectively during
+scanning. Neither partial test measures a combined replay.
+
+**Short walks and ownership.** The four-second walks preserved every
+pass. Each preparation delivered all 40 previews. Drain fell from
+2.89 to 2.69 s on HEVC and 2.55 to 2.42 s on H.264. No chunk finished
+during input. The [mask test](../../../services/camera/tests/test_replay_capacity.py)
+checked a sloped exclusion across every join at 5:1 scaling, including
+the native pixels before resize and the masked preview and crop after
+the exchange. Padded planes, partial bands, fractional grids and changed
+fixture pixels failed closed. [Reordered marker tests](../../../services/camera/tests/test_clear_tracks.py)
+verified crossing subjects, frame numbers and source stamps. Detector
+inputs and 19 native crops per codec matched the normal worker byte for
+byte across a keyframe and final flush. Cancelling during crop selection
+released the recovery slot after child cleanup.
+
+An additional pipe check used six generated 7680 × 2160 pictures
+per codec at 20 fps. Four-thread control and candidate sampled
+every other picture and returned three 160 × 120 native crops per
+preview, centered on the three band joins. All three previews and
+nine crops per codec matched byte for byte, including the numbered
+luma levels and masked edges. The diagonal ran from x = 960 to
+x = 6720 over the picture height. It crosses three pixels in the
+first row of each new band. All three must be black before the
+first uncovered pixel.
+
+**Repeat from the source archive.** Eight more sustained runs on
+fresh files brought the total to 32 runs including eight profiled
+short walks. Both Fluent-only runs lost zero previews. All critical
+passes survived. Both preparations again delivered all 240 masked
+samples per run and lag grew on every chunk. Even the fastest H.264
+banded chunk took 2,001 ms. The separate scans confirmed the same
+Clear samples but Fluent overwrites varied substantially, especially
+on HEVC. Treat these as individual observations on a shared host.
+
+| Repeat | Samples/s | Validated by 24 s | First / last lag s | Drain s | Fluent overwrites | First / person p95 ms | CPU s | Peak MiB |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| HEVC control | 8.547 | 18 s | 2.47 / 5.23 | 6.31 | 0 | 380 / 379 | 115.3 | 844 |
+| HEVC bands | 9.057 | 18 s | 2.36 / 4.05 | 4.84 | 0 | 376 / 379 | 126.6 | 859 |
+| HEVC ready scan | 7.544 | 16 s | 2.11 / 7.52 | 6.85 | 55 | 374 / 930 | 130.8 | 502 |
+| H.264 control | 8.969 | 18 s | 2.40 / 4.25 | 4.93 | 0 | 382 / 379 | 103.1 | 838 |
+| H.264 bands | 9.811 | 20 s | 2.19 / 2.55 | 2.72 | 0 | 382 / 385 | 114.4 | 856 |
+| H.264 ready scan | 9.157 | 18 s | 2.18 / 3.89 | 3.62 | 20 | 383 / 870 | 115.8 | 576 |
+
+**Profile.** Separate instrumented four-second walks timed selected
+calls in the child. Values are wall seconds over 40 samples. Banded
+resize includes NumPy import, thread startup, waiting and assembly.
+It saved about 0.54 s per walk while native RGB conversion took
+0.22–0.26 s longer. These runs exclude startup outside the measured
+calls and do not establish the cause of the conversion slowdown.
+
+| Preparation | Decode | RGB | Native mask | Resize | Preview mask | Writes | Reply |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| HEVC control | 0.422 | 1.340 | 0.071 | 1.627 | 0.103 | 0.169 | 0.069 |
+| HEVC bands | 0.433 | 1.563 | 0.069 | 1.087 | 0.107 | 0.169 | 0.028 |
+| H.264 control | 0.236 | 1.313 | 0.060 | 1.622 | 0.102 | 0.188 | 0.060 |
+| H.264 bands | 0.236 | 1.569 | 0.061 | 1.084 | 0.109 | 0.175 | 0.034 |
+
+In a separate allocation probe, repeatedly converting a constant
+generated 7680 × 2160 YUV420P frame with `unpack._masked` and releasing
+each RGB result incurred about 12,150 minor page faults per picture
+(`getrusage`, two groups of 20). That is one fault per 4 KiB of native
+RGB. The whole-picture control spent about 24 ms of system CPU in
+33 ms of conversion and masking per sample. This probe omitted decode,
+Fluent and pipes. Check allocation cost under paced load before
+attributing the remaining lag to it.
+
+**Decision.** [Test native RGB allocation](../../camera-integration.md#cam-24)
+before trying overlap. Check detector contention separately and require
+a full one-camera paced pass before connecting visits. Keep the
+single-threaded service unchanged. No live inputs, hardware access,
+recognition, publication, notifications or deployment.
+
 ## Release and recovery
 
 Use the [quick start](runbook.md) for dashboard access.

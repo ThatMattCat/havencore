@@ -315,8 +315,10 @@ evicted a required keyframe with [one decode thread](verification.md#paced-repla
 and with [four](verification.md#clear-decoder-threads). Keep the
 single-threaded service decoder. [Separate tests](verification.md#separate-clear-stages)
 found that even with no crops, masked preparation and shared CPU
-scanning each fell behind. Improve both rates independently before
-trying to overlap the stages. Keep 10 samples/s and the existing
+scanning each fell behind. [Parallel resize](verification.md#parallel-clear-resize)
+preserved masks and picture ownership but still accumulated lag.
+Test the cost of allocating native RGB separately from detector
+contention before trying overlap. Keep 10 samples/s and the existing
 privacy and retention bounds. Require a [full retest](../../camera-integration.md#cam-24)
 before connecting the passes. Use a broad window around
 the activity, then build a self-contained result entirely on Clear.

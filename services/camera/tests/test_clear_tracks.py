@@ -176,11 +176,14 @@ class ClearTrackTests(unittest.IsolatedAsyncioTestCase):
         for codec, feed in self.feeds.items():
             with self.subTest(codec=codec):
                 await self.check_crossing(feed, Shapes())
-            with (
-                self.subTest(codec=codec, threads=4),
-                patch.object(recovery, "worker", lambda _: experiment(True)),
-            ):
-                await self.check_crossing(feed, Shapes())
+            for bands in (False, True):
+                with (
+                    self.subTest(codec=codec, threads=4, bands=bands),
+                    patch.object(
+                        recovery, "worker", return_value=experiment(True, bands=bands)
+                    ),
+                ):
+                    await self.check_crossing(feed, Shapes())
 
     async def test_threaded_masked_pixels_through_keyframe_and_flush(self):
         async def collect(feed):
@@ -212,21 +215,21 @@ class ClearTrackTests(unittest.IsolatedAsyncioTestCase):
         for codec, feed in self.feeds.items():
             with self.subTest(codec=codec):
                 expected = await collect(feed)
-                timings = Counter()
-                with patch.object(
-                    recovery, "worker", return_value=experiment(True, timings)
-                ):
-                    self.assertEqual(await collect(feed), expected)
-                for stage in (
-                    "decode",
-                    "native_rgb",
-                    "native_mask",
-                    "resize",
-                    "preview_mask",
-                    "write",
-                    "reply",
-                ):
-                    self.assertGreater(timings[stage], 0)
+                for bands in (False, True):
+                    timings = Counter()
+                    child = experiment(True, timings, bands=bands)
+                    with patch.object(recovery, "worker", return_value=child):
+                        self.assertEqual(await collect(feed), expected)
+                    for stage in (
+                        "decode",
+                        "native_rgb",
+                        "native_mask",
+                        "resize",
+                        "preview_mask",
+                        "write",
+                        "reply",
+                    ):
+                        self.assertGreater(timings[stage], 0)
 
     async def check_crossing(self, feed, detector):
         clock = Timeline(*feed)
@@ -250,10 +253,12 @@ class ClearTrackTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(len(frame.views), 0 if tick in (5, 11, 12) else 2)
             for view in frame.views:
                 self.assertEqual(view.source, stamp)
-                l, t, r, b = view.region
+                left, top, right, bottom = view.region
                 head = view.head
-                self.assertEqual((head.width, head.height), (r - l, b - t))
-                self.assertEqual(len(head.rgb), (r - l) * (b - t) * 3)
+                self.assertEqual(
+                    (head.width, head.height), (right - left, bottom - top)
+                )
+                self.assertEqual(len(head.rgb), head.width * head.height * 3)
                 self.assertNotIn("rgb", repr(view))
                 # Gray before the shoulder identifies the exact picture.
                 number = round((head.rgb[3 * (head.width // 2)] * 219 / 255 - 16) / 4)
@@ -263,7 +268,9 @@ class ClearTrackTests(unittest.IsolatedAsyncioTestCase):
                 east = level > 220
                 self.assertEqual(owners.setdefault(view.key, east), east)
                 x = 126 + (tick - 5) * 20
-                self.assertAlmostEqual((l + r) / 2, x if east else 512 - x, delta=3)
+                self.assertAlmostEqual(
+                    (left + right) / 2, x if east else 512 - x, delta=3
+                )
                 seen.append((tick, east))
 
         chunk = await tracks.read(inspect)
@@ -396,6 +403,13 @@ class ClearTrackTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(await tracks.read(self.fail))
 
     async def test_cancel_while_waiting_for_crop_decision_reaps_child(self):
+        await self.check_cancel()
+        with patch.object(
+            recovery, "worker", return_value=experiment(True, bands=True)
+        ):
+            await self.check_cancel()
+
+    async def check_cancel(self):
         clock = Timeline(*self.feeds["hevc"])
         detector = Recorded()
         entered = asyncio.Event()

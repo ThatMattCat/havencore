@@ -242,11 +242,26 @@ Never transfer boxes or names between streams.
   [repeat commands](../services/camera/README.md#separate-clear-stages),
   design, camera plan, milestones and board. No runtime or live changes.
 
-- [ ] CAM-24h · Speed up masked Clear preparation
+- [x] CAM-24h · Speed up masked Clear preparation
   Test one CPU improvement against the [four-thread control](services/camera/verification.md#separate-clear-stages).
   Require 10 masked previews/s alongside Fluent on both codecs.
   Verify privacy, exact crops, moving matches, lag and bounds.
   Keep changes experimental. Hold CAM-25 and revise on failure.
+  **Capacity failed.** [Parallel resize](services/camera/verification.md#parallel-clear-resize)
+  preserved masked pixels, exact native crops and moving passes.
+  In two sustained trials preparation reached 8.97–9.06 previews/s
+  on HEVC and 9.59–9.81 on H.264. Lag grew despite zero Fluent
+  overwrites in preparation. Separate scans still lost previews.
+  Keep Fluent. Passed 148 camera tests including isolated loopback,
+  27 source archive repeats, three queue tests and Ruff. Updated
+  [repeat commands](../services/camera/README.md#parallel-clear-resize),
+  design, camera plan, milestones and board. No runtime or live changes.
+
+- [ ] CAM-24h2 · Reduce native RGB allocation cost
+  Compare one CPU change with the [banded control](services/camera/verification.md#parallel-clear-resize).
+  Require 10 masked previews/s with Fluent and stable lag on
+  both codecs. Verify exact crops, moving matches and bounds.
+  Keep it experimental. Hold CAM-25 and revise on failure.
 
 - [ ] CAM-24i · Reduce competition for CPU scans
   Compare one bounded CPU alternative with the [shared detector](services/camera/verification.md#separate-clear-stages).

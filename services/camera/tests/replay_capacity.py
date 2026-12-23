@@ -20,7 +20,7 @@ import av
 from detail_comparison import child_cpu
 from detail_comparison import generate as objects
 from focus_comparison import assign, reference, summary
-from replay_worker import experiment
+from replay_worker import BANDS, experiment
 from stream_choice import MASKS, PLANE, generate
 
 from haven_camera.benchmark import camera
@@ -123,9 +123,15 @@ class Prepare(ClearWindow):
     async def choose(self, picture):
         # Keep only the first cycle of this repeating generated fixture.
         # No native RGB, timestamps, sessions or detections enter the scan run.
-        assert picture.observed_ms == self.start + 100 * self.counts["samples"]
+        index = self.counts["samples"]
+        assert picture.observed_ms == self.start + 100 * index
         if len(self.samples) < WALK_SAMPLES:
             self.samples.append(picture.rgb)
+        elif picture.rgb != self.samples[index % WALK_SAMPLES]:
+            raise ValueError("Clear preview differs from the control walk")
+        elif index < WALK_SAMPLES:
+            # Reuse the same 40 slots for the candidate's subsequent scan.
+            self.samples[index] = picture.rgb
         self.counts["samples"] += 1
         return ()
 
@@ -229,8 +235,9 @@ class TrialPool(CoralPool):
 class Usage:
     """Linux RSS for this process and its own readers and recovery children."""
 
-    def __init__(self, threaded, profile):
+    def __init__(self, threaded, profile, bands):
         self.threaded = threaded
+        self.bands = bands
         self.timings = Counter() if profile else None
         self.children = {}
         self.peak = 0
@@ -242,7 +249,9 @@ class Usage:
             self.threaded or self.timings is not None
         )
         async with (
-            experiment(self.threaded, self.timings) if instrument else worker(module)
+            experiment(self.threaded, self.timings, bands=self.bands)
+            if instrument
+            else worker(module)
         ) as child:
             self.children[child.pid] = module
             try:
@@ -637,11 +646,12 @@ async def trial(
     *,
     threaded: bool = False,
     profile: bool = False,
+    bands: bool = False,
     samples: list[bytes] | None = None,
 ) -> dict:
     """Run overlapping cameras against one loaded detector, including drain time."""
     names = [f"cam{i}" for i in range(count)]
-    usage = Usage(threaded, profile)
+    usage = Usage(threaded, profile, bands)
     begin, parent, children = perf_counter(), process_time(), child_cpu()
     monitor = asyncio.create_task(usage.monitor())
     try:
@@ -675,6 +685,7 @@ async def trial(
         "mode": mode,
         "fps": fps,
         "clear_threads": 0 if mode == "scan" else 4 if threaded else 1,
+        "resize_bands": (BANDS if bands else 1) if mode == "prepare" else None,
         "clear_wait_s": round(pool.clear_wait, 3),
         "wait_ms": {
             role: percentiles([t * 1000 for t in times])
@@ -725,17 +736,33 @@ def comparisons(case: str) -> tuple[str, ...]:
     return ("replay", "gate", "search")
 
 
-async def stages(model: Path, cpu: CpuDetector, scene: Scene, case: str, codec: str):
-    """One Fluent control, then two partial runs with Fluent still active."""
+async def stages(
+    model: Path,
+    cpu: CpuDetector,
+    scene: Scene,
+    case: str,
+    codec: str,
+    compare_resize: bool,
+    profile: bool,
+):
+    """Fluent alone, then preparation and ready scans alongside Fluent."""
     assert case in ("busy", "sustained")
     args = model, cpu, scene, case, codec, 1
     print(json.dumps(await trial(*args, "fluent")), flush=True)
     samples = []
-    prep = await trial(*args, "prepare", threaded=True, samples=samples)
-    print(json.dumps(prep), flush=True)
-    stage = prep["cameras"][0]["stage"]
-    if not stage or stage["covered_ms"] < 100 * WALK_SAMPLES:
-        raise ValueError("preparation did not validate the first generated cycle")
+    for bands in (False, True) if compare_resize else (False,):
+        prep = await trial(
+            *args,
+            "prepare",
+            threaded=True,
+            profile=profile,
+            bands=bands,
+            samples=samples,
+        )
+        print(json.dumps(prep), flush=True)
+        stage = prep["cameras"][0]["stage"]
+        if not stage or stage["covered_ms"] < 100 * WALK_SAMPLES:
+            raise ValueError("preparation did not validate the first generated cycle")
     ready = ReadyWalk(scene[1], samples)
     with (
         patch("haven_camera.ingest.decode", ready.decode),
@@ -755,12 +782,13 @@ async def compare(
     compare_threads: bool = False,
     profile: bool = False,
     split: bool = False,
+    compare_resize: bool = False,
 ) -> None:
     """Use identical packets for each comparison and print one JSON line per run."""
     cpu = CpuDetector(model)
     for case, scene in scenes.items():
-        if split:
-            await stages(model, cpu, scene, case, codec)
+        if split or compare_resize:
+            await stages(model, cpu, scene, case, codec, compare_resize, profile)
             continue
         for n in counts:
             for mode in comparisons(case):
@@ -792,6 +820,11 @@ def run() -> None:
         help="Measure four-thread preparation and ready scans separately with Fluent",
     )
     parser.add_argument(
+        "--compare-resize",
+        action="store_true",
+        help="Repeat four-thread preparation with a four-band AREA resize before scanning",
+    )
+    parser.add_argument(
         "--compare-threads",
         action="store_true",
         help="Repeat replay with four Clear decoder threads",
@@ -803,16 +836,18 @@ def run() -> None:
         "--fps", type=int, choices=(10, 5), default=10, help="Clear only"
     )
     options = parser.parse_args()
-    if options.stages:
+    if options.stages or options.compare_resize:
         options.case = options.case or ["busy", "sustained"]
         if (
             options.cameras == 3
             or options.fps != 10
             or options.compare_threads
-            or options.profile_clear
+            or (options.profile_clear and options.case != ["busy"])
             or set(options.case) - {"busy", "sustained"}
         ):
-            parser.error("--stages requires one camera, 10 fps and unprofiled walks")
+            parser.error(
+                "stages require one camera and 10 fps walks. Profile --case busy only"
+            )
         options.cameras = 1
     model = Path(os.environ["HAVEN_CAMERA_TEST_MODEL"])
     counts = (options.cameras,) if options.cameras else (1, 3)
@@ -832,6 +867,7 @@ def run() -> None:
                     compare_threads=options.compare_threads,
                     profile=options.profile_clear,
                     split=options.stages,
+                    compare_resize=options.compare_resize,
                 )
             )
 
