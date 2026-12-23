@@ -2474,6 +2474,84 @@ Both Compose variants validated. The local CPU build
 `havencore-camera:0.34.1` passed the standalone shadow smoke test.
 No physical camera, gallery, Coral device or production service was used.
 
+## Paired timing and crop cost
+
+CAM-21b, 2026-12-23 UTC. [Repeat the offline check](../../../services/camera/README.md#offline-alignment-and-crop-check)
+with camera 0.34.2. This is a reference workload for the
+[integration plan](../../camera-integration.md). **The full panorama did
+not reliably deliver a head within the existing deadline.** Keep physical
+alignment, recognition and rollout separate.
+
+The [generated pair](../../../services/camera/haven_camera/alignment_fixture.py)
+uses a common field at 1536 × 432 and 10 fps, and 7680 × 2160 and
+20 fps. A larger moving vehicle competes with a brief pass and a second
+pass that pauses across a simulated reconnect. A mask crosses the head
+region. The scanner and tracker run against masked, decoded previews.
+A fixture detector reads the shapes in the actual padded windows.
+Only the main marker carries a frame number. The in-memory sink checks
+the owned region against the decoded packet's presentation timestamp
+and counts each code once. Usable here means an intact synthetic marker.
+There is no face inference or gallery.
+
+**Timing.** Main sampling starts 20 ms later. Simulated transport delays
+are 20 ms for preview and 60 ms for main. The diagnostic independently
+interpolates main arrival at each preview marker position. It needs three
+distinct crossings with clear left-to-right travel and skips holes.
+The uncertainty is the largest deviation from the median plus two
+preview pixels of localization error converted to time and 2 ms for
+rounding. Treat this as a fixture allowance only.
+
+| Interval | Crossings | Estimated main delay relative to preview |
+|---|---:|---:|
+| Brief pass | 5 | 40 ± 11 ms |
+| Second pass before packet loss | 4 | 38 ± 14 ms |
+| Stationary after reset | 0 | Undetermined |
+| Last second with increasing delay | 9 | 107.2 ± 67 ms |
+
+The selector uses fixed fixture delays and 4 ms uncertainty per role,
+plus rounding and observed clock residuals. No estimate goes into
+settings. The 80 ms limit covers both errors and frame separation.
+The [tests](../../../services/camera/tests/test_alignment.py) also reject
+an extra millisecond, missing timing, ambiguous movement, wrong geometry,
+an excluded marker and reuse across a reset. A dropped packet at 1.65 s
+left six dependent packets unusable. Both inputs began a new epoch at 2 s.
+
+**Processing.** One Linux x86-64 CPython 3.10.12 wheel run with PyAV
+16.1.0 took 19.93 s including generation. Parent peak RSS and the
+largest child high-water mark were each 337.6 MiB. These process peaks
+can include memory inherited at fork. They do not measure concurrent
+stack memory. Each pass saw 34 eligible observations on three tracks,
+36 alternating focus selections, one packet gap and no scan gaps.
+The decoder ran in a real subprocess under the pilot's 750 ms deadline.
+
+| Strategy | Batches timed out | Batch p50 / p95 ms | Checks and copy p50 / p95 ms | Unique crops | Tracks without a crop |
+|---|---:|---:|---:|---:|---:|
+| Pilot selector | 2 of 5 | 654.68 / 764.83 | 0.74 / 1.90 | 0 | 3 |
+| Shared keyframe decoding | 3 of 5 | 776.02 / 795.17 | 0.84 / 0.93 | 0 | 3 |
+| Newest preview only | 0 of 5 | 646.85 / 667.28 | 0.84 / 0.97 | 2 | 2 |
+
+Nearest-rank batch times include immediate refusals and cleanup after
+cancellation. The separate 220 ms wait precedes the drain. Only two,
+three and two pictures respectively yielded a head copy before any
+later rejection. The newest-only run superseded 23 pending samples.
+Its two verified crops took 683 and 715 ms from preview receipt.
+Scheduling and host load affect the counts. These small samples cannot
+establish recall or sustained throughput.
+
+The installed CPU image on Python 3.11.14 produced identical timing
+estimates and the same counts of timeouts and usable crops. This isolated
+run used a read-only filesystem with a 16 MiB temporary mount, no network,
+a 2 GiB memory limit and a 60 s cutoff. It finished in 20.24 s. The
+standalone shadow smoke test passed separately. No deployment or hardware
+test took place.
+
+Both alternatives are offline comparisons. Sharing a prefix still
+transfers up to 49,766,400 RGB bytes per full picture. Test bounded
+masked cropping inside the decoder before considering a larger budget.
+Keep the existing pilot unchanged. This run used synthetic H.264 and
+injected clocks. Actual HEVC delay, packet loss, common view, CPU model
+latency, matching and simultaneous service load remain unverified.
+
 ## Release and recovery
 
 Use the [quick start](runbook.md) for dashboard access.

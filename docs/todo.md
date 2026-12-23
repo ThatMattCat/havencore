@@ -30,6 +30,15 @@ The [device trial](havencore-project.md#device-checks) is tracked separately.
 
 ## Camera service follow-ups
 
+- **Reduce panorama recovery cost before a recognition trial.** The
+  [paired reference run](services/camera/verification.md#paired-timing-and-crop-cost)
+  missed the pilot deadline even with shared keyframe decoding.
+  Compare masked cropping inside the decoder against the
+  [offline baseline](../services/camera/README.md#offline-alignment-and-crop-check).
+  Recheck exact ownership, mask edges, packet eviction, epoch changes,
+  missed tracks and latency under the existing limits. Keep physical
+  timing checks and any change to the pilot separate.
+
 - **Validate direct tracking before expanding CAM-16.** The
   [temporary motion trial](services/camera/verification.md#direct-motion-trial)
   confirmed both walks. The moving pass had much less coverage than the

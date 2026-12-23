@@ -69,6 +69,10 @@ def benchmark(command: str, model: Path | None = None) -> dict:
         from . import resource_benchmark
 
         results, measurements = resource_benchmark.run(model)
+    elif command == "alignment":
+        from . import alignment_benchmark
+
+        results, measurements = alignment_benchmark.run()
     elif command == "video":
         from selene_agent.services import scene_media
 
@@ -111,6 +115,9 @@ def main() -> int:
     )
     commands.add_parser(
         "video", help="compare sampling using the agent checkout on PYTHONPATH"
+    )
+    commands.add_parser(
+        "alignment", help="measure timing and crop deadlines on generated video only"
     )
     scan = commands.add_parser(
         "resources", help="compare scanner policies and packet ring usage"

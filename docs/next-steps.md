@@ -18,7 +18,7 @@ Never create a new branch for each item. Pushing needs a separate request.
 
 **Starting point.** See the [integration plan](camera-integration.md).
 The existing recorder, HA face capture and routines remain authoritative.
-The 0.34.1 CPU worker is built locally and off. Both direct test passes
+The 0.34.2 CPU worker is built locally and off. Both direct test passes
 had confirmed person tracks. The temporary reader is gone. Face matching
 was off. Keep `AUTONOMY_CAMERA_ALERTS={}` outside isolated tests.
 [Prior checks](camera-steps-13-16.md) are historical.
@@ -78,10 +78,18 @@ streams, household gallery, deployment or delivery.
     README, upgrade and verification notes. No live run, deployment,
     real recognition, client change or new grant.
 
-- [ ] CAM-21b · Measure alignment and crop cost
+- [x] CAM-21b · Measure alignment and crop cost
   Add an offline, bounded paired-stream timing and head-crop check.
   Exercise synthetic panoramic video, competing motion, drift, resets
   and real decoder deadlines. No face queries or automatic calibration.
+  - 2026-12-23 UTC. [Offline results](services/camera/verification.md#paired-timing-and-crop-cost)
+    reproduced the 40 ms offset. Full-size batches missed deadlines
+    even with shared decoding. Kept pilot limits unchanged. The 343-test
+    camera suite, six final alignment checks, three queue tests, lint,
+    both Compose checks, wheel, local CPU 0.34.2 build and isolated smoke
+    passed. Updated the [plan](camera-integration.md), board, backlog,
+    [camera guide](../services/camera/README.md#offline-alignment-and-crop-check),
+    upgrade and verification notes. Synthetic only. No deployment or client change.
 
 - [ ] CAM-21c · Connect the read-only face service
   Test the real private matcher and guarded pilot together with synthetic

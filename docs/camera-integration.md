@@ -14,7 +14,7 @@ after 90 seconds should still be visible in the same ongoing activity.
 
 | Stage | What exists | Remaining proof |
 |---|---|---|
-| Capture | Independent preview motion, periodic scanning and compressed main video in RAM | Relative stream timing, crop cost and competing subjects |
+| Capture | Independent preview motion, periodic scanning and compressed main video in RAM | [Generated timing and crop costs](services/camera/verification.md#paired-timing-and-crop-cost) measured. Full-size coverage and physical alignment remain open |
 | Tracking | Per-camera object tracks, measured boxes, line crossings, dwell and zone facts | Replayable paths with gaps and erasure |
 | Identity | Head selection, private matcher, quality and ambiguity gates, revisioned decisions | End-to-end quality and gallery behavior with the actual matcher |
 | Visit | History, review, evidence, scene and sound features and policy checks | One coherent view on web and phone, then one isolated rehearsal |
@@ -58,9 +58,16 @@ decoding or cropping in the decoder before widening any limit. Provide
 a repeatable no-gallery check for a separately approved trial. Never
 write inferred timing into operator settings automatically.
 
+The [offline check](../services/camera/README.md#offline-alignment-and-crop-check)
+exposed timeouts even with shared keyframe decoding. Trying only the
+newest preview produced crops for one of three tracks. Measure masked
+cropping inside the decoder separately before a panoramic recognition trial.
+
 ## CAM-21c · Connect the read-only face service
 
-Combine the generated pilot with the [real socket listener](../services/face-recognition/app/track_socket.py)
+Keep the [panorama limits](services/camera/verification.md#paired-timing-and-crop-cost)
+unchanged. Combine the [small generated pilot](services/camera/verification.md#motion-to-face-handoff)
+with the [real socket listener](../services/face-recognition/app/track_socket.py)
 and [matcher](../services/face-recognition/app/track_matcher.py).
 Use deterministic synthetic detections, embeddings and isolated gallery
 fixtures at the model and database boundaries. Verify known, distant,

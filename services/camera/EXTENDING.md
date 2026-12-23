@@ -25,6 +25,7 @@ haven-camera-kit manifest > "$out/manifest.json"
 haven-camera-kit reference > "$out/api.json"
 haven-camera-settings schema > "$out/settings.json"
 haven-camera-kit resources > "$out/resources.json"
+timeout --kill-after=3s 60s haven-camera-kit alignment > "$out/alignment.json"
 PYTHONPATH=../agent haven-camera-kit video > "$out/video.json"
 python -m unittest discover -s tests -p test_adapter_contract.py -v
 python -m unittest discover -s tests -p test_kit.py -v
@@ -69,6 +70,10 @@ PY
   and one warm-up frame. p50 and p95 use nearest rank on scanned frames.
   The time per call includes gate cost. Count skipped, unsupported and
   missed boxes separately. Compare classes only where both models support them.
+- [`alignment`](README.md#offline-alignment-and-crop-check) generates
+  a paired panorama. Compare the fixed marker timing in `results`.
+  Coverage and costs in `measurements` depend on actual deadlines.
+  The child peak is the largest individual high-water mark.
 - `video` reports decoded source frame numbers, payload bytes, action
   order and misses for four sampling policies. Each nested list is one
   proposed request. Three windows stay separate. The synthetic marker
@@ -123,6 +128,10 @@ To trace an unexpected visit, use seed 42 in `replay.json`. Follow
 missing observation require different fixes. See [scenario v1](README.md#scenario-v1).
 
 ## Upgrade or revert
+
+Camera 0.34.2 adds the offline [paired timing check](README.md#offline-alignment-and-crop-check).
+The pilot retains its timing, decoder policy, model and reader contracts.
+Reverting removes the kit command. No configuration or data migration.
 
 Camera 0.34.1 validates the [timing budget](README.md#face-selection)
 for enabled pilot recognition. Check previously published timing before

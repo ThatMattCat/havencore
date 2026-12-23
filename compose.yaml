@@ -522,7 +522,7 @@ services:
   camera-shadow:
     profiles: ["camera-shadow"]
     build: ./services/camera
-    image: havencore-camera:0.34.1
+    image: havencore-camera:0.34.2
     networks: [camera_private]
     read_only: true
     cap_drop: [ALL]

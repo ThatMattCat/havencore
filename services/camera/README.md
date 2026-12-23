@@ -562,6 +562,57 @@ The same [analysis function](haven_camera/shadow.py) drives the service.
   and scanning. Compare visits with independent ground truth separately.
   See [trial results](../../docs/services/camera/verification.md#direct-motion-trial).
 
+### Offline alignment and crop check
+
+Use the [kit environment](EXTENDING.md#first-run) with the video and
+detection extras. From `services/camera`, run the generated check in a
+fresh Linux process. No network, model, gallery or settings are needed.
+
+```sh
+export OPENBLAS_NUM_THREADS=1
+timeout --kill-after=3s 60s python -B -m haven_camera.kit alignment
+python -B -m unittest discover -s tests -p test_alignment.py -v
+```
+
+[The generator](haven_camera/alignment_fixture.py) draws both views on
+one upright panorama. It makes two four-second H.264 files in a private
+temporary directory and removes them on normal exit. The command takes
+no input options. Each of three passes has a 15 s limit, one latest
+preview, a five-second, 8 MiB packet ring and one active recovery job.
+The outer timeout covers generation, native libraries and shutdown.
+The [benchmark](haven_camera/alignment_benchmark.py) uses the motion
+trial's window reports, scanner and tracker with a painted-shape detector.
+It gives the real selector an in-memory marker reader in the matcher
+slot. No face query, visit, retained crop, alert or settings write occurs.
+
+- `results.timing` measures main minus preview arrival time at the same
+  moving marker positions. Positive means the main picture arrives later.
+  Null means insufficient evidence. A stopped or competing marker cannot
+  establish timing. The uncertainty describes this fixture only.
+- `measurements.selector` follows the pilot. `shared` decodes each
+  required keyframe prefix once per batch. `latest` tries just the newest
+  pending preview. Both alternatives run only in this command. All use
+  the same 220 ms wait, 750 ms batch deadline and 80 ms alignment budget
+  including both timestamp errors. Packet jitter cannot enlarge it.
+- Compare `eligible_tracks`, `tracks_without_crop` and `unique_usable_crops`.
+  A crop counts once per correct frame code visible inside the owned
+  region. A decoded picture can still lose its track or miss the deadline.
+  Inspect gaps, stale samples, superseded work and timeouts separately.
+  A successful exit means the measurement ran. Zero usable views is a
+  coverage failure even when the decoder reports no errors.
+- `batch_ms` includes unsuccessful drains and cancellation cleanup.
+  `crop_ms` measures the checks and copy after the masked picture arrives.
+  `arrival_to_crop_ms` covers successful views from preview receipt.
+  Empty percentiles are null. Compare process and largest child peak RSS
+  separately. See [results and trial limits](../../docs/services/camera/verification.md#paired-timing-and-crop-cost).
+
+**Before a separately approved camera trial**, repeat the offline check
+on the intended host. Verify the actual common field, orientation, masks
+and seam independently. Equal aspect ratios alone are insufficient.
+Keep the [video-only trial](#local-motion-trial) separate. It verifies
+tracking and rewind only. Do not transfer synthetic offsets, automate
+calibration or enable the pilot from this result.
+
 ## USB Coral worker
 
 The [local scheduler](haven_camera/coral.py) shares one USB
@@ -634,10 +685,10 @@ The build needs the public artifacts or their build cache. The test runs
 offline without the USB overlay.
 
 ```sh
-docker build --target coral -t havencore-camera:0.34.1-coral services/camera
+docker build --target coral -t havencore-camera:0.34.2-coral services/camera
 HAVEN_CAMERA_TEST_MODEL=/absolute/path/to/ssd_mobilenet_v1_12.onnx \
 HAVEN_CAMERA_TEST_CORAL=/absolute/path/to/tflite-pair \
-  services/camera/test-shadow.sh havencore-camera:0.34.1-coral
+  services/camera/test-shadow.sh havencore-camera:0.34.2-coral
 ```
 
 The [image test](tests/coral_smoke.py) checks the model pair, the TFLite
@@ -1575,7 +1626,7 @@ and the PostgreSQL and Mosquitto images from Compose cached locally, run
 
 ```sh
 HOST_IP_ADDRESS=127.0.0.1 docker compose --env-file /dev/null --profile kokoro --profile camera-shadow config --quiet
-docker build -t havencore-camera:0.34.1 services/camera
+docker build -t havencore-camera:0.34.2 services/camera
 HAVEN_CAMERA_TEST_MODEL=/absolute/path/to/ssd_mobilenet_v1_12.onnx services/camera/test-shadow.sh
 ```
 
@@ -1740,7 +1791,7 @@ sound and rollback checks, with their optional variables unset.
 ```sh
 HAVEN_CAMERA_TEST_MODEL=/absolute/path/to/ssd_mobilenet_v1_12.onnx \
 HAVEN_CAMERA_TEST_AGENT_IMAGE=agent:latest HAVEN_CAMERA_TEST_RTSP=1 \
-services/camera/test-shadow.sh havencore-camera:0.34.1
+services/camera/test-shadow.sh havencore-camera:0.34.2
 ```
 
 The script creates a disposable internal network and generated H.264
@@ -2298,6 +2349,7 @@ and [upgrade steps](EXTENDING.md#upgrade-or-revert).
 
 | Package | Adapter interface | Scenario and report | Settings | Models and live contracts |
 |---|---|---|---|---|
+| 0.34.2 | Generated paired panorama in the offline kit | Arrival offset and selector costs | No settings changes | Same pilot deadlines, model, SQL and paired contracts |
 | 0.34.1 | Existing private face matcher | Pilot face stage counters | Validate timing for enabled pilot recognition | Same model, SQL and paired contracts |
 | 0.34.0 | Shared scanner and bounded motion trial | Optional segment and detector counts | Optional `detector.activity` and private `packet_jitter_ms` | Same model, SQL and paired contracts |
 | 0.33.0 | Private health reports configured policy facts | Replay unchanged | Settings and inventory unchanged | Agent checks exact zone and class timers before activation |

@@ -255,6 +255,10 @@ class FaceSelector:
         eligible = [k for k in self._live if any(k in s.regions for s in samples)]
         self.counts["capacity"] += max(0, len(eligible) - MAX_PEOPLE)
         batches: dict[IdentityKey, list[_View]] = {k: [] for k in eligible[:MAX_PEOPLE]}
+        await self._recover(samples, batches)
+        return batches
+
+    async def _recover(self, samples, batches):
         for sample in samples:
             sub = sample.sub
             keys = batches.keys() & sample.regions.keys() & self._live.keys()
@@ -266,28 +270,31 @@ class FaceSelector:
             except (ValueError, OSError, EOFError):
                 self.counts["decode_error"] += 1
                 continue
-            if main is None or not aligned(sub, main):
-                self.counts["unaligned"] += 1
-                continue
-            if (main.width, main.height) != self._plane.main or len(
-                main.rgb
-            ) != main.width * main.height * 3:
-                self.counts["geometry"] += 1
-                continue
-            if not self._capture.current(main) or not self._capture.current(sub):
-                self.counts["stale"] += 1
-                continue
-            self.counts["aligned"] += 1
-            stamp = main.timestamp()
-            for key in keys & self._live.keys():
-                if any(v.main == stamp for v in batches[key]):
-                    continue
-                region, owner = sample.regions[key]
-                head = extract(main, region, owner)
-                batches[key].append(_View(sub, stamp, region, head))
+            self._append(sample, main, batches)
             del main
 
-        return batches
+    def _append(self, sample, main, batches):
+        sub = sample.sub
+        keys = batches.keys() & sample.regions.keys()
+        if main is None or not aligned(sub, main):
+            self.counts["unaligned"] += 1
+            return
+        if (main.width, main.height) != self._plane.main or len(
+            main.rgb
+        ) != main.width * main.height * 3:
+            self.counts["geometry"] += 1
+            return
+        if not self._capture.current(main) or not self._capture.current(sub):
+            self.counts["stale"] += 1
+            return
+        self.counts["aligned"] += 1
+        stamp = main.timestamp()
+        for key in keys & self._live.keys():
+            if any(v.main == stamp for v in batches[key]):
+                continue
+            region, owner = sample.regions[key]
+            head = extract(main, region, owner)
+            batches[key].append(_View(sub, stamp, region, head))
 
     async def _batch(self, samples, results, deadline, generation):
         if not self._matcher.healthy():

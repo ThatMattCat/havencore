@@ -34,6 +34,8 @@ from .visit_tracks import TrackRecorder
 from .visits import VisitStore
 
 SCAN_MS = 400
+FACE_WAIT_MS = 220
+FACE_BATCH_MS = 750
 TICK_S = 0.5
 SWEEP_S = 60
 
@@ -272,9 +274,9 @@ class CameraWorker:
     async def _resolve_faces(self):
         while self.faces.pending:
             # Allow another preview and the corresponding main packets to arrive.
-            await asyncio.sleep(0.22)
+            await asyncio.sleep(FACE_WAIT_MS / 1000)
             await self.faces.resolve(
-                deadline=asyncio.get_running_loop().time() + 0.75,
+                deadline=asyncio.get_running_loop().time() + FACE_BATCH_MS / 1000,
                 cycle=self.cycle,
                 save=self._save_face,
             )

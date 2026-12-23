@@ -401,6 +401,24 @@ class Supervisor:
         self, sub: Video, tolerance_ms: int = FACE_ALIGNMENT_MS
     ) -> Picture | None:
         """Only pair a current sub frame with a sufficiently certain main picture."""
+        at = self.aligned_time(sub, tolerance_ms)
+        if at is None:
+            return None
+        frames = []
+        gaps = await self.recover(sub.stream[0], at, at + 1, frames.append)
+        if (
+            gaps
+            or len(frames) != 1
+            or not self.current(sub)
+            or not self.current(frames[0])
+        ):
+            return None
+        return frames[0]
+
+    def aligned_time(
+        self, sub: Video, tolerance_ms: int = FACE_ALIGNMENT_MS
+    ) -> int | None:
+        """Plan only. Recheck both frames for freshness after decoding."""
         camera, role = sub.stream
         if role != "sub" or not 0 <= tolerance_ms <= 250:
             raise ValueError("expected substream and 0-250 ms tolerance")
@@ -416,16 +434,7 @@ class Supervisor:
         at = main.ring.nearest(sub.observed_ms, tolerance_ms - sub.uncertainty_ms)
         if at is None or at < self.buffers[sub.stream].start_ms:
             return None
-        frames = []
-        gaps = await self.recover(camera, at, at + 1, frames.append)
-        if (
-            gaps
-            or len(frames) != 1
-            or not self.current(sub)
-            or not self.current(frames[0])
-        ):
-            return None
-        return frames[0]
+        return at
 
     def _expire(self, camera: str, ring: PacketRing):
         """Enforce the time cap even during a stall or after EOF."""
