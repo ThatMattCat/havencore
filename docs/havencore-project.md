@@ -38,7 +38,11 @@ erasure and an exclusive switchback. This ends the CAM-21 coding queue.
 The [CAM-22a follow-up](services/camera/verification.md#full-resolution-head-recovery)
 compares masked decoder crops and prioritizing a first view with the
 existing selector on synthetic H.264 and HEVC panoramas. The new
-strategies remain offline. Pilot integration and a live check are separate.
+strategies remain offline. [CAM-22b through CAM-22d](camera-integration.md#cam-22b--integrate-supervised-decoder-crops)
+use successive fresh conversations for supervised integration, guarded
+recognition and a video-only diagnostic rehearsal. The automatic queue
+ends before the live walk. Use separate conversations for that walk
+and any later history-only pilot, each with its own approval.
 Keep the pilot off. Use the [one-camera checklist](services/camera/operator.md#one-camera-checklist)
 for separately approved work.
 Earlier [CAM-13 through CAM-16 checks](camera-steps-13-16.md) are archived.

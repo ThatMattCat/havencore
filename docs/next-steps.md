@@ -144,7 +144,9 @@ streams, household gallery, deployment or delivery.
 
 ### CAM-22 · Full-resolution head recovery
 
-Keep the pilot unchanged. See the [offline follow-up](camera-integration.md#cam-22a--full-resolution-head-recovery).
+Read your CAM-22 section in docs/camera-integration.md. Use one
+fresh conversation per step. Run the new worker only in isolation.
+Live walks and recognition are separate owner decisions.
 
 - [x] CAM-22a · Recover masked crops inside the decoder offline
   Compare against the three existing strategies. Preserve exact masks,
@@ -160,6 +162,21 @@ Keep the pilot unchanged. See the [offline follow-up](camera-integration.md#cam-
     Synthetic only. Pilot integration, physical checks and release remain
     separate. No live access, deployment, client change or delivery.
 
+- [ ] CAM-22b · Integrate supervised decoder crops
+  Use first views in the actual pilot code. Share decoder limits with
+  media recovery and verify cleanup, masks, ownership and deadlines.
+  Compare H.264 and HEVC with the original selector on generated video.
+
+- [ ] CAM-22c · Verify the full-resolution recognition path
+  Exercise the supervised pilot with the private matcher, synthetic
+  gallery and evidence writes. Measure deadlines, later views, erasure,
+  competing people and safe recovery under load.
+
+- [ ] CAM-22d · Prepare the front-camera walk test
+  Build and verify a bounded video-only timing and crop diagnostic
+  on generated inputs. Document start, stop and cleanup. End the
+  queue before any real stream, matching or deployment.
+
 ## Owner-approved rollout
 
 These are separate decisions outside the automatic queue. Record actual
@@ -170,9 +187,12 @@ inventory is needed for discovery. Live images and location edits are
 outside that check.
 
 [The two temporary trials](camera-steps-13-16.md#temporary-trials) have
-ended. The next live decision is a bounded check of stream alignment,
-competing motion and crop latency on one chosen camera, with approval
-for that scope. Keep real matching, learning and alerts separate.
+ended. After [walk preparation](camera-integration.md#cam-22d--prepare-the-front-camera-walk-test),
+use a fresh conversation for a separately approved, timed front-camera
+check of stream alignment, competing motion and crop latency. Review
+those results before starting another conversation for a history-only
+recognition pilot. Neither trial is part of the automatic queue.
+Keep learning and alerts separate.
 
 For the full processing release use the [operator appendix](services/camera/operator.md)
 and [release criteria](services/camera/verification.md#release-and-recovery).

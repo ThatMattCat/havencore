@@ -170,3 +170,71 @@ and cancellation behavior alongside clip and still recovery. Repeat
 the guarded matcher checks with these views, including crossing people,
 and measure the time left for inference. Keep physical alignment and
 any camera trial separate. No synthetic offset configures a camera.
+
+## CAM-22b · Integrate supervised decoder crops
+
+Bring the [first-view strategy](services/camera/verification.md#full-resolution-head-recovery)
+into the worker used by the isolated pilot. Share the implementation
+with the comparison so the benchmark exercises the actual selector.
+Keep the original whole-picture baseline reproducible. Keep fixture
+detectors, markers and clocks out of the service.
+
+- Use [Supervisor](../services/camera/haven_camera/ingest.py) for decoder
+  admission, including preparation during the existing wait. Respect
+  per-camera and global limits alongside stills, clips and rewind. Test
+  busy, cancellation, stop, stalled child, reset and failed startup.
+  Check for leaked children and slots. Keep scanning responsive.
+- Preserve [selection](../services/camera/haven_camera/faces.py) and
+  [pilot](../services/camera/haven_camera/shadow.py) safeguards. Check
+  exact packet and preview freshness, geometry, mask edges, ambiguous
+  crossings and track ownership through delivery. A failed crop must
+  leave the person visit intact. Keep whole frames available to
+  authorized evidence recovery. Leave existing settings compatible.
+- Repeat the [generated comparisons](../services/camera/README.md#offline-alignment-and-crop-check).
+  Check all three tracks on each codec, early and later views, gaps,
+  transfer size and latency. Keep the 220 ms wait, 750 ms batch and
+  80 ms alignment limits. Investigate any coverage regression before
+  handing off. Keep real capture off.
+
+## CAM-22c · Verify the full-resolution recognition path
+
+Use the integrated selector from CAM-22b in the [guarded rehearsal](services/camera/verification.md#guarded-face-matching).
+Exercise the real private socket and matching logic with generated
+video, isolated storage, synthetic model outputs and a disposable
+gallery. Check how much of the batch remains for matching and writing.
+Separate protocol measurements from real model performance.
+
+- Test a short pass with traffic, a pause, a distant or turned face
+  followed by a clearer view, crossing people and a genuinely unknown
+  visitor. Verify the right person owns each view, decision and path.
+  Check that a poor view cannot create an unknown review and that a
+  later match belongs to the existing visit.
+- Exercise competing still and clip work, erasure, revision changes,
+  slow or missing matcher, guard loss and switchback. Check no stale
+  decisions, duplicate writers or delivery. Compare useful views per
+  track and missed passes under load on both panorama codecs. Document
+  any remaining limits and the reversible history-only pilot procedure.
+
+## CAM-22d · Prepare the front-camera walk test
+
+Extend the [video-only trial](../services/camera/README.md#local-motion-trial)
+to measure timing and supervised crop delivery without a gallery. Test
+with generated streams only. Keep the original motion check usable
+without calibration. Use independent moving features to check relative
+delay and uncertainty. Require a verified common field and orientation
+for crop measurements. Report insufficient evidence for ambiguous or
+static views, drift and resets. Never apply inferred settings automatically.
+
+Verify private endpoint handling, masks, pauses, RAM-only buffers,
+automatic stop, cancellation and cleanup. Report aggregate timing,
+track coverage, crop counts, gaps and resource use. Keep credentials,
+pixels and identities out of output. No audio, saved media, gallery,
+visit writes, settings changes or notifications. Exercise both the
+success and refusal paths with synthetic inputs.
+
+Update the [one-camera checklist](services/camera/operator.md#one-camera-checklist)
+with a short terminal procedure covering a moving pass, a pause and
+incidental competing motion. Stop after the offline rehearsal. The
+next conversation needs separate approval for a specific camera,
+time limit and scope. A later history-only recognition pilot needs
+its own decision after reviewing the walk and rollout checks.
