@@ -8,18 +8,18 @@ transcripts, private server details and credentials stay out of Git.
 
 ## Current project
 
-**Camera first run, 2026-12-23 UTC.** [All cameras](services/camera/runbook.md#first-run)
-uses existing Home Assistant metadata. No manual inventory is needed to
-list cameras, set locations or enable dashboard stills individually.
-Phone and display grants are independent. [Verification](services/camera/verification.md#dashboard-first-run)
-was synthetic. No live access or release. Keep Frigate recording, the
-face service and routines authoritative, processing off and
+**Camera dashboard live, 2026-12-23 UTC.** [All cameras](services/camera/runbook.md#first-run)
+at `/cameras` lists Home Assistant camera entities without a manual
+inventory. [Live discovery](services/camera/verification.md#live-dashboard-release)
+passed. Stills remain off and phone and display grants are unchanged.
+Keep Frigate recording, the existing face service and routines
+authoritative, the new processor off and
 `AUTONOMY_CAMERA_ALERTS={}`. The [continuous recording plan](camera-plan.md#continuous-recording-plan)
 is future work.
 
-**Next decision.** The owner can separately authorize a dashboard release
-and a metadata-only check. Media and changes to routines require their
-own scope. The full processing rollout retains the CAM-15b
+**Next decision.** The owner can try the synthetic Calibration tab and
+choose whether to share stills for an individual view. Location changes
+can affect routines. The full processing rollout retains the CAM-15b
 [operator checks](services/camera/operator.md), [Android checklist](../../havencore-companion-app/docs/mobile-design.md#camera-release-checks)
 and [remaining gates](next-steps.md#owner-approved-rollout).
 
@@ -330,6 +330,15 @@ loopback HTTPS comparison of synthetic HEVC video and AAC audio. See
 [Android checks](../../havencore-companion-app/docs/companion-roadmap.md#implementation-handoff).
 
 ### Deployment and hardware evidence
+
+- **Camera dashboard, 2026-12-23 UTC.** Deployed server `46bedfe` with
+  new dashboard assets on the rehearsed agent runtime. Recreated only
+  face recognition, MCP tools and the agent. Reloaded nginx. The switch
+  took 35 seconds. All 15 services running, ten healthy checks, 11
+  connected MCP servers and 69 tools. Verified live HA discovery over
+  HTTPS and the synthetic calibration controls. See the [release and
+  recovery evidence](services/camera/verification.md#live-dashboard-release).
+  No new processing, live media test, notification test or client install.
 
 - **Web UI, 2026-12-21 UTC.** Recreated only the agent, first with the
   dashboard from `a46ef90`, then with the WebP and WOFF2 media types from
@@ -1607,6 +1616,13 @@ household media, real notifications and deployment remain separate.
     device changes or real notifications.
 
 ## Device checks
+
+**Camera dashboard, 2026-12-23 UTC.** The approved release and metadata
+check passed. Every linked HA camera device had an available view.
+Disabled entities stayed disabled. The next owner check is the
+[first run](services/camera/runbook.md#first-run). No camera setting
+change, physical phone or kiosk check, live recognition trial or
+processing cutover was part of this check.
 
 **USB Coral, 2026-12-22.** The [synthetic hardware check](services/camera/verification.md#usb-coral-results)
 verified delegated inference and 55.53–56.58 tiled calls/s. All 72 scans

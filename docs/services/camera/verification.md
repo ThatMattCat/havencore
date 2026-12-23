@@ -5,8 +5,9 @@
 These are proposed experiments and release criteria. The
 [offline smoke test](../../../services/camera/README.md#offline-smoke-test)
 covers synthetic logic only. The [USB check](#usb-coral-results) used
-generated pixels. Extended trials, camera installation and rollout remain
-pending. Use generated fixtures and isolated data stores for coding.
+generated pixels. [Dashboard discovery](#live-dashboard-release) is live.
+Extended trials and the new processor rollout remain pending.
+Use generated fixtures and isolated data stores for coding.
 Record hardware checks,
 deployment, phone installation and owner observations separately on the
 board. Keep images, private audio, addresses, device IDs, names and
@@ -2288,6 +2289,48 @@ can enumerate all HA camera entities on a default install.
 - No deployment, mobile changes beyond documentation, device tests,
   live media or delivery. Worker settings, pins and Frigate were untouched.
   The earlier release rehearsal predates this change.
+
+## Live dashboard release
+
+2026-12-23 UTC. The owner approved the dashboard and supporting services
+from server `46bedfe` and a metadata check. The existing face service
+remains the sole capture path for face recognition. Frigate was left alone.
+
+- Built from a clean Git export. All 59 intercepted dashboard tests
+  passed. Packaged the updated agent and static assets on the
+  [rehearsed runtime](#pinned-release-rehearsal) with PyAV 16.1.0.
+  Local image `agent:web-46bedfe` has SHA-256
+  `c2b358b2f4a67723764ee2329e74b159d29ca70d1354c5dca56fb0d66993f56e`.
+  The face sources and dependencies matched the rehearsed face image
+  `49a89f8dc886`. Both services retain the standard Compose code mounts.
+- Preserved prior image tags, source exports and configuration privately.
+  Stopped application writers for the final database, gallery, snapshot
+  and vector backup. Verified file checksums. Restored PostgreSQL offline,
+  ran both schema upgrades twice and verified record totals and review
+  eligibility. Restored face vectors into isolated Qdrant and compared
+  IDs, payloads and embeddings. The private backup includes sensitive files
+  outside normal retention. Reconcile later deletions and revoked access
+  before any recovery. No live rollback or remote recorder backup.
+- Validated and reloaded nginx. Recreated face recognition, MCP tools
+  and the agent in that order. Verified CUDA, database, vector store,
+  MQTT topics, model and tool availability. Checked unchanged camera and
+  location mappings, routine selections, roles, display rules, existing
+  grants and revocations. New camera permissions and policies were empty.
+- Matched four HTTPS routes and all 111 release files. The overview
+  rejected missing dashboard headers and cross-site requests and returned
+  private, non-cacheable metadata. Both HA discovery sources and the
+  settings store responded. Every linked camera device had an available
+  view. No dashboard still permissions were enabled.
+- Chromium at 1440 and 390 px rendered the live list without horizontal
+  overflow. Filtering, refresh and enabled controls matched discovery.
+  The synthetic calibration example applied and restored a simulated
+  setting. Other APIs and WebSockets were intercepted. No media request,
+  location edit, hardware setting change, test alert or Android install.
+
+This verifies access to the dashboard. Recognition accuracy and missed
+visitors still require a separate trial. The new worker, shadow, pilot
+and camera alert map remain off. The full processing release still needs
+the [operator checks](operator.md).
 
 ## Release and recovery
 

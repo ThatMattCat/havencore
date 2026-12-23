@@ -370,15 +370,21 @@ Use disposable environments only.
     owner and service guides, board, [operator appendix](services/camera/operator.md)
     and the future [recording plan](camera-plan.md#continuous-recording-plan).
     Synthetic only. No deployment, live inventory, device access or alerts.
+  - **Separate live release, 2026-12-23 UTC.** Deployed `46bedfe` and
+    verified [discovery and recovery](services/camera/verification.md#live-dashboard-release).
+    Updated the [quick start](services/camera/runbook.md), [board](havencore-project.md#deployment-and-hardware-evidence)
+    and rollout status. Live metadata only. Stills and the new processor
+    remain off. The agent camera alert map is empty. No Android install
+    or physical device trial.
 
 ## Owner-approved rollout
 
 These are separate decisions outside the automatic queue. Record actual
 scope, results and the next decision under [device checks](havencore-project.md#device-checks).
-For the [camera list](services/camera/runbook.md#first-run), decide on
-a dashboard release and a metadata-only check separately. Leave Frigate
-recording. No manual inventory is needed for discovery. Live images and
-location edits are outside that check.
+The [camera list](services/camera/runbook.md#first-run) is deployed and
+the metadata-only check passed. Leave Frigate recording. No manual
+inventory is needed for discovery. Live images and location edits are
+outside that check.
 
 For the full processing release use the [operator appendix](services/camera/operator.md)
 and [release criteria](services/camera/verification.md#release-and-recovery).

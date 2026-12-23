@@ -1,18 +1,20 @@
 # Camera quick start
 
-**Leave Frigate recording.** Keep the existing face service and routines
-in charge. New processing stays off. The following steps describe the
-updated dashboard after an approved release. Verification so far used
-[synthetic cameras only](verification.md#dashboard-first-run).
+**Open Cameras → All cameras** in HavenCore at `/cameras`. If you had
+the old dashboard open, press **Ctrl+F5** on Windows. The
+[dashboard release](verification.md#live-dashboard-release) passed live
+discovery on 2026-12-23. Frigate remains the recorder. The existing
+face service and routines remain in charge. New processing stays off.
 
 ## First run
 
-1. Open **Cameras → All cameras**. The agent uses its existing Home
-   Assistant connection. No inventory file, camera service, RTSP URL or
-   person sensor is needed. Opening the page reads metadata only.
+1. Check the **available** count. It counts Home Assistant camera
+   entities. One device can have several views and disabled entries.
+   The agent reads metadata using its existing connection. No inventory
+   file, camera worker, RTSP URL or person sensor is needed.
 2. Find a camera by name, entity ID or location. Check the exact ID.
-   Different views of one device can have separate rows. Choose
-   **Refresh cameras** after adding or renaming a camera in Home Assistant.
+   Choose **Refresh cameras** after adding or renaming a camera in
+   Home Assistant.
 3. Optional **Set location** assigns a zone for existing routines. Save
    the zone and optional label. Select the location to edit it. Clear
    the zone and save to remove it. This can change how routines respond.
@@ -24,6 +26,8 @@ updated dashboard after an approved release. Verification so far used
 
 Stop here for normal use. These controls leave processing, recordings,
 phone grants, kiosk streams and notification settings alone.
+To try settings without changing a camera, open **Calibration**.
+It runs a simulation on labeled examples.
 
 | What you see | What to check |
 |---|---|
