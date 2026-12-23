@@ -39,9 +39,13 @@ erasure and an exclusive switchback. This ends the CAM-21 coding queue.
 integrates the [offline first-view strategy](services/camera/verification.md#full-resolution-head-recovery)
 into the pilot. The selector covered all three generated tracks on both
 H.264 and HEVC. Decoder preparation shares the media recovery limits.
-[CAM-22c and CAM-22d](camera-integration.md#cam-22c--verify-the-full-resolution-recognition-path)
-use successive fresh conversations for full-resolution guarded recognition
-and a video-only diagnostic rehearsal. The automatic queue
+[CAM-22c](services/camera/verification.md#full-resolution-guarded-matching)
+carried three generated person tracks through the private matcher and
+visit writer on both codecs. With stills and clips together, only the
+first person reached the matcher. Keep media off for a future
+[history-only pilot](services/camera/operator.md#history-only-recognition-pilot).
+[CAM-22d](camera-integration.md#cam-22d--prepare-the-front-camera-walk-test)
+rehearses a video-only diagnostic on generated inputs. The automatic queue
 ends before the live walk. Use separate conversations for that walk
 and any later history-only pilot, each with its own approval.
 Keep the pilot off. Use the [one-camera checklist](services/camera/operator.md#one-camera-checklist)

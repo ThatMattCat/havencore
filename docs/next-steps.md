@@ -177,10 +177,20 @@ Live walks and recognition are separate owner decisions.
     only. Full-resolution matching and writes remain CAM-22c. No live
     access, deployment, client change or delivery.
 
-- [ ] CAM-22c · Verify the full-resolution recognition path
+- [x] CAM-22c · Verify the full-resolution recognition path
   Exercise the supervised pilot with the private matcher, synthetic
   gallery and evidence writes. Measure deadlines, later views, erasure,
   competing people and safe recovery under load.
+  - 2026-12-23 UTC. Both [panorama checks](services/camera/verification.md#full-resolution-guarded-matching)
+    passed. History and stills covered three people on each codec.
+    Clip recovery left two anonymous on each. No scan gaps or timeouts
+    in 67 measured batches. Passed 113 focused camera tests, six guarded
+    checks, four connected checks on rerun, three queue tests, lint and
+    packaging. Updated the service guides, verification, readiness,
+    [pilot procedure](services/camera/operator.md#history-only-recognition-pilot),
+    plan, board and [clip backlog](todo.md#camera-service-follow-ups).
+    Synthetic only. Real alignment, recognition and capacity remain
+    open. No live access, deployment, client change or delivery.
 
 - [ ] CAM-22d · Prepare the front-camera walk test
   Build and verify a bounded video-only timing and crop diagnostic

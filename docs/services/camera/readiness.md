@@ -13,9 +13,12 @@ recognition accuracy and delivery remain outside that check.
 The pilot and [panorama comparison](verification.md#supervised-decoder-crops)
 now share a selector that transfers masked head regions and gives each
 person a first view. Evidence recovery still requests whole pictures.
-The generated full-resolution comparison uses an in-memory marker reader.
-Measure the guarded matcher and writer under load before considering
-recognition. Physical alignment requires its own approved check.
+The [full-resolution guarded rehearsal](verification.md#full-resolution-guarded-matching)
+also exercised matching and writes. With clips enabled, one recovery
+occupied the decoder through both later passes. All paths survived.
+Keep clips off for the [history-only pilot](operator.md#history-only-recognition-pilot).
+Physical alignment, real model latency and recognition still require
+separate approval and checks.
 
 The worker can also retain [measured object paths](verification.md#measured-object-paths)
 with private visit history, including when media saving is off.

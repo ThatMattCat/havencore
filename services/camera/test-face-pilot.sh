@@ -1,9 +1,11 @@
 #!/usr/bin/env bash
 # Run only the generated pilot and a disposable gallery. No Compose or host ports.
 set -euo pipefail
-: "${HAVEN_CAMERA_TEST_MODEL:?Set the path to the pinned CPU SSD model}"
-export HAVEN_CAMERA_TEST_MODEL
-HAVEN_CAMERA_TEST_MODEL=$(realpath -e "$HAVEN_CAMERA_TEST_MODEL")
+if [[ ${1:-} != --panorama ]]; then
+    : "${HAVEN_CAMERA_TEST_MODEL:?Set the path to the pinned CPU SSD model}"
+    export HAVEN_CAMERA_TEST_MODEL
+    HAVEN_CAMERA_TEST_MODEL=$(realpath -e "$HAVEN_CAMERA_TEST_MODEL")
+fi
 if [[ ${1:-} == --connected ]]; then
     : "${HAVEN_CAMERA_TEST_AGENT_IMAGE:?Set a cached agent image with PyAV}"
     : "${HAVEN_CAMERA_TEST_YAMNET:?Set the path to the pinned YAMNet model}"
@@ -27,6 +29,11 @@ for attempt in {1..30}; do
     sleep 1
 done
 export HAVEN_CAMERA_TEST_DSN="host=$socket dbname=cam_test user=postgres"
+if [[ ${1:-} == --panorama ]]; then
+    shift
+    PYTHONPATH="$PWD" python -B tests/panorama_pilot_smoke.py -v "$@"
+    exit
+fi
 export HAVEN_CAMERA_TEST_LOOPBACK=1
 if [[ ${1:-} == --connected ]]; then
     PYTHONPATH="$PWD:$PWD/tests" python -B -m unittest -v \

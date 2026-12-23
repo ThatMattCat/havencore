@@ -14,7 +14,7 @@ after 90 seconds should still be visible in the same ongoing activity.
 
 | Stage | What exists | Remaining proof |
 |---|---|---|
-| Capture | Independent preview motion, periodic scanning, compressed main video in RAM and [supervised decoder crops](services/camera/verification.md#supervised-decoder-crops) | Full-resolution matching under load, physical alignment and coverage |
+| Capture | Independent preview motion, periodic scanning, compressed main video in RAM and [supervised decoder crops](services/camera/verification.md#supervised-decoder-crops) | [Clip contention](services/camera/verification.md#full-resolution-guarded-matching), physical alignment and coverage |
 | Tracking | Per-camera tracks, [measured paths](services/camera/verification.md#measured-object-paths), line crossings, dwell and zone facts | Physical timing and coverage |
 | Identity | [Guarded matcher](services/camera/verification.md#guarded-face-matching), quality and ambiguity gates, revisioned decisions | Physical alignment, model accuracy and latency with real workloads require separate trials |
 | Visit | [Dashboard and granted phone playback](services/camera/verification.md#connected-visit-playback) and [connected rehearsal](services/camera/verification.md#connected-system-rehearsal) | Physical timing, accuracy, resource limits and separately approved rollout |
@@ -213,7 +213,16 @@ Separate protocol measurements from real model performance.
   track and missed passes under load on both panorama codecs. Document
   any remaining limits and the reversible history-only pilot procedure.
 
+The [full-resolution rehearsal](services/camera/verification.md#full-resolution-guarded-matching)
+found a coverage loss when clips occupied the decoder. Keep media off
+for any later [history-only pilot](services/camera/operator.md#history-only-recognition-pilot).
+The next diagnostic excludes matching, recording and visit writes.
+
 ## CAM-22d · Prepare the front-camera walk test
+
+Use the [supervised crop results](services/camera/verification.md#supervised-decoder-crops)
+for the timing baseline. Keep the [guarded rehearsal](services/camera/verification.md#full-resolution-guarded-matching)
+separate from this diagnostic.
 
 Extend the [video-only trial](../services/camera/README.md#local-motion-trial)
 to measure timing and supervised crop delivery without a gallery. Test

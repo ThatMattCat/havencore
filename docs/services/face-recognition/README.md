@@ -258,8 +258,10 @@ the locked producer before processing and before returning a decision.
 Replay omits the field and uses a separate unguarded test listener.
 The [guarded rehearsal](../../../services/camera/README.md#rehearse-the-guarded-matcher)
 checks both ownership modes, changed references and in-flight erasure
-with disposable inputs. Only the synthetic review case deletes a
-fixture profile through the [visit erasure hook](#visit-erasure).
+with disposable inputs. The synthetic review case and
+[full-resolution rehearsal](../camera/verification.md#full-resolution-guarded-matching)
+delete a fixture profile through the [visit erasure hook](#visit-erasure).
+The latter checks that a different visitor's review and path survive.
 
 Each connection carries one newline-terminated JSON header up to 1,024
 bytes with `schema_version=1`, a fresh UUID `request_id`, the logical

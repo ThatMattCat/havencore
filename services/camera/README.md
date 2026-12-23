@@ -1066,6 +1066,35 @@ Run `services/camera/test-face-pilot.sh` without arguments for all
 [six checks](../../docs/services/camera/verification.md#guarded-face-matching),
 including a separate review case with temporary synthetic stills.
 
+### Rehearse full-resolution matching
+
+Use the [guarded matcher environment](#rehearse-the-guarded-matcher)
+and an idle host. This variation needs no SSD weights or RTSP server.
+From the repository root run both panorama codecs or select one test.
+
+```sh
+services/camera/test-face-pilot.sh --panorama
+services/camera/test-face-pilot.sh --panorama Panorama.test_hevc
+```
+
+The [rehearsal](tests/panorama_pilot_smoke.py) substitutes local files
+for the two endpoints. It replays the same seven seconds with history
+alone, with stills, then with stills and clips. It uses a common file
+clock, painted objects, synthetic face detections and vector hits. The
+pilot guard, decoder processes, private socket, quality and matching
+logic, SQL writes, media recovery and erasure run in isolation. Temporary
+media and the gallery disappear on exit. No camera settings are needed.
+
+Read the three counts in each `views` and `usable` array in order of
+short pass, pausing walker and unknown visitor. Compare missing views
+with scan gaps and busy refusals. The before and after fields show
+milliseconds left in the batch. Socket and write fields measure elapsed
+time. Stills and clips run separately. The [measurements](../../docs/services/camera/verification.md#full-resolution-guarded-matching)
+show why clip contention needs more work before a recording trial.
+Passing verifies the safety checks even when some people remain anonymous.
+Keep the deployed processor off. See the [operator checklist](../../docs/services/camera/operator.md#one-camera-checklist)
+for the separate decisions on a walk and a history-only pilot.
+
 ### Rehearse a connected visit
 
 Use the [guarded matcher prerequisites](#rehearse-the-guarded-matcher)
@@ -1230,8 +1259,12 @@ private volume and validated inventory. It starts no capture or delivery.
 from haven_camera.service import review_application
 
 app = review_application(
-    dsn, read_token, review_token=review_token, erase_token=erase_token,
-    media_root=media_path, inventory=inventory,
+    dsn,
+    read_token,
+    review_token=review_token,
+    erase_token=erase_token,
+    media_root=media_path,
+    inventory=inventory,
 )
 ```
 

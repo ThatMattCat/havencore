@@ -12,6 +12,7 @@ change. See [rollout decisions](../../next-steps.md#owner-approved-rollout).
 ## One camera checklist
 
 1. **Rehearse offline.** Run the [connected check](../../../services/camera/README.md#rehearse-a-connected-visit)
+   and [panorama check](../../../services/camera/README.md#rehearse-full-resolution-matching)
    with generated inputs. Record missed passes, unknown reviews, gaps,
    stale frames, resource use and whether erasure survived restart.
    Stop here without approval for a specific camera, scope and time limit.
@@ -33,6 +34,35 @@ change. See [rollout decisions](../../next-steps.md#owner-approved-rollout).
    If eligible, verify zero pilot readers and fresh legacy permission
    on the same binding. Otherwise stay stopped. Record aggregate results
    separately from the rehearsal.
+
+### History-only recognition pilot
+
+This needs a separate owner decision after the video-only walk. Agree
+on one camera, a time limit, a stop operator and how to retain or erase
+the trial history. History with recognition can contain identity links
+and movement paths even with every media option off.
+
+1. Verify the common view, masks and measured timing for both streams.
+   Keep the 80 ms alignment budget. Stop if calibration or the
+   [switchback prerequisites](#rollback-and-switchback) are unresolved.
+   Review the previous settings, erasure ledger and recovery checkpoint.
+2. Follow [startup order](#startup-order) and [publish a reviewed change](#publish-a-reviewed-pilot-change).
+   Use `delivery: dry_run`, `owner: pilot`, a calibrated recognition
+   profile and the read-only matcher. Leave recording, sound, review
+   writes, gallery learning and alerts off. Verify a single current run,
+   working deletion, no legacy permission and no delivery authority.
+3. Compare person passes, paths, aligned views, matching requests and
+   decisions on [private health](../../api-reference.md#private-camera-visits)
+   and private history. Count anonymous passes separately from missed
+   tracks. Watch busy refusals and timeouts. A missing matcher can leave
+   history running without decisions. Guard loss must stop the writer.
+   [Full-size clip recovery](verification.md#full-resolution-guarded-matching)
+   can occupy the decoder for an entire pass.
+4. At the agreed limit or any [stop condition](#stop-controls), stop
+   and drain the pilot. Verify that neither owner can capture. Use the
+   [guarded switchback](#rollback-and-switchback) only if eligible and
+   approved. Check erasures and delivery again after the handoff. If
+   blocked, stay stopped and keep the guard and deletion service available.
 
 ## Stop controls
 

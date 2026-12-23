@@ -2618,8 +2618,9 @@ from the cached image. The camera source archive includes the runner.
 The wheel's runtime files are unchanged.
 
 The [panorama limits](#paired-timing-and-crop-cost) remain unchanged.
-InsightFace accuracy, hardware alignment, real vector search latency
-and full-resolution coverage remain unverified. No deployment, household
+See the later [full-resolution rehearsal](#full-resolution-guarded-matching)
+for synthetic coverage. InsightFace accuracy, hardware alignment and
+real vector search latency remain unverified. No deployment, household
 access, learning, client changes or real notifications.
 
 ## Measured object paths
@@ -2977,9 +2978,115 @@ also passed, including all seven virtual-clock cases with no missed
 passes, false reviews, stale results or scan gaps.
 
 **Scope.** These full-size measurements end at the in-memory reader.
-[CAM-22c](../../camera-integration.md#cam-22c--verify-the-full-resolution-recognition-path)
-covers guarded matching and writes at panorama size. No live capture,
+[CAM-22c](#full-resolution-guarded-matching) covers guarded matching
+and writes at panorama size. No live capture,
 model accuracy trial, deployment or delivery took place.
+
+## Full-resolution guarded matching
+
+CAM-22c, 2026-12-23 UTC. The [panorama rehearsal](../../../services/camera/README.md#rehearse-full-resolution-matching)
+used the camera 0.35.2 pilot on Python 3.10.12 with PyAV 16.1.0.
+It replayed a seven-second scene through the supervised file readers,
+scanner, tracker, selector, [guarded private socket](../face-recognition/README.md#private-track-matcher)
+and PostgreSQL writer. The face process and PostgreSQL 15 ran in
+network-disabled containers. The SQL gallery, media directory and
+guard were disposable. The broker client stayed disconnected.
+
+**Inputs.** A 1,536 × 432 H.264 preview at 10 fps and a 7,680 × 2,160
+main at 20 fps shared a file clock. This unmasked fixture was eligible
+for a legacy handoff. See [decoder checks](#supervised-decoder-crops)
+for mask edges and [alignment measurements](#full-resolution-head-recovery)
+for independent clocks. A short pass shared the view with traffic.
+Two more people crossed, separated and paused. The detector read
+painted channels. Only the main video carried checkerboards for the
+[synthetic face detector and vector search](../../../services/face-recognition/app/tests/pilot_gallery.py).
+The face service applied its actual ownership, quality, matching and
+gallery checks. This measures the protocol with synthetic model output.
+It cannot predict InsightFace accuracy, GPU or real vector search cost.
+
+**Results.** Each row covers one replay. Other isolated checks ran on
+the same host. Counts in each triple follow
+the short pass, pausing walker and unknown visitor. Views count tagged
+heads in completed socket calls. Usable counts the clear markers among
+them, including later views that need no new decision. Missed counts
+person tracks without a usable view. Busy means refused face batches.
+
+| Main | Saving | Views | Usable | Missed | Busy | Batches | Batch p50 / p95 ms |
+|---|---|---|---|---:|---:|---:|---|
+| H.264 | Off | 1, 13, 19 | 1, 3, 9 | 0 | 0 | 9 | 388 / 493 |
+| H.264 | Stills | 1, 13, 13 | 1, 3, 3 | 0 | 4 | 11 | 178 / 480 |
+| H.264 | Stills and clips | 1, 0, 0 | 1, 0, 0 | 2 | 14 | 15 | 1 / 175 |
+| HEVC | Off | 1, 7, 13 | 1, 2, 8 | 0 | 0 | 8 | 440 / 631 |
+| HEVC | Stills | 1, 7, 7 | 1, 2, 2 | 0 | 5 | 10 | 2 / 644 |
+| HEVC | Stills and clips | 1, 0, 0 | 1, 0, 0 | 2 | 13 | 14 | 1 / 284 |
+
+**Deadlines.** Batch times start at the end of the 220 ms wait and
+include immediate refusals and cleanup. The alignment limit stayed at
+80 ms. The low medians under contention reflect refusals. None of 67
+batches timed out across these six replays. HEVC reported three stale
+samples with saving off and three with stills. The writer accepted
+no stale decisions. These small samples put nearest-rank p95 at the maximum.
+
+| Main | Saving | Requests / writes | Minimum ms left before socket / before write / after write | Socket p50 / p95 ms | Write p50 / p95 ms |
+|---|---|---:|---|---|---|
+| H.264 | Off | 13 / 6 | 311 / 317 / 308 | 53 / 61 | 7 / 11 |
+| H.264 | Stills | 11 / 5 | 324 / 334 / 323 | 42 / 64 | 11 / 11 |
+| H.264 | Stills and clips | 1 / 1 | 606 / 585 / 575 | 21 / 21 | 11 / 11 |
+| HEVC | Off | 9 / 5 | 205 / 164 / 157 | 34 / 53 | 6 / 12 |
+| HEVC | Stills | 7 / 5 | 180 / 129 / 124 | 34 / 45 | 5 / 10 |
+| HEVC | Stills and clips | 1 / 1 | 508 / 474 / 466 | 32 / 32 | 8 / 8 |
+
+Remaining time uses the same 750 ms deadline for all requests and
+decision writes in a batch. Each minimum is independent. A request can
+produce no change. Socket time includes the pilot check and both sides
+of the call. Write time includes SQL and queuing any authorized still.
+The selector charges waiting for the writer lock to the batch before
+the write starts. A transaction already admitted can finish late.
+With saving off, elapsed time from the selected preview to a committed
+decision was 463 / 607 ms at p50 / p95 for H.264 and 537 / 784 ms for
+HEVC. These times include the wait.
+
+**Media contention.** With stills alone each replay saved three pairs
+of PNGs. From queuing to publication the median / maximum times were
+638 / 1,243 ms for H.264 and 753 / 1,484 ms for HEVC. With clips also
+enabled the short pass saved one still pair in 634 and 629 ms respectively.
+At ten seconds of configured pre-roll and one of post-roll, recovery
+and publication of the first silent clip took 8.42 and 6.98 seconds.
+The first clip occupied the shared decoder through both later passes.
+The short pass kept its match and still. All four paths survived with
+no scan gap. Later people stayed anonymous. The rehearsal waits for
+the first clip interval, then stops with more work queued. It checks
+release of reader tasks and the recovery slot. This gives no sustained
+recording rate. An earlier run on both codecs had the same coverage.
+It left as little as 84 ms after a decision write, and one additional
+HEVC still was unavailable. A usable review survived. See the
+[follow-up](../../todo.md#camera-service-follow-ups).
+Keep recording off in a future [history-only pilot](operator.md#history-only-recognition-pilot).
+
+**Ownership and recovery.** Each replay produced one visit. The two
+overlapping head regions withheld 14 opportunities across seven previews.
+Paths broke at the overlap. With the decoder available the turned and
+small markers produced no face, no crop and no review. Clear views on
+the same members and segments produced an identification and an
+unmatched decision. Stills allowed one unknown review after closure.
+Known corrections were separate. The checks compared selected packet
+numbers, markers, crop coordinates, stored revisions and path positions.
+
+Each active writer rejected a competitor and denied legacy capture.
+An in-flight gallery edit discarded the pending match. A new settings
+revision stopped the writer and the old pin failed. Explicit switchback
+closed history, left zero pilot readers and admitted a fresh legacy
+permission check. The deletion hook removed the matched tracks' links,
+paths, stills, thumbnails and clip. Their files disappeared and fresh
+evidence reads returned 404. The other visitor's path and review survived
+restart. Erasure follows ownership and cannot redact an incidental
+appearance in a different track's clip.
+
+In separate fault runs a held query timed out, the occupied matcher
+refused work and the listener went offline. Person scans continued
+without decisions or false offers. Losing the guard stopped the pilot
+and returned 503 on health. No delivery authority or publish call,
+live access, deployment, client change or hardware trial.
 
 ## Release and recovery
 

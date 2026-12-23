@@ -30,14 +30,15 @@ The [device trial](havencore-project.md#device-checks) is tracked separately.
 
 ## Camera service follow-ups
 
-- **Check full-resolution recognition before a trial.**
-  [CAM-22b](services/camera/verification.md#supervised-decoder-crops)
-  integrated masked first views with the supervisor. Use the
-  [CAM-22c rehearsal](camera-integration.md#cam-22c--verify-the-full-resolution-recognition-path)
-  to measure matcher protocol and writing costs with synthetic gallery
-  data. Check later views, competing media, erasure and ownership under
-  load on both codecs. Keep the pilot off and verify physical alignment
-  separately.
+- **Protect later face views during full-resolution clip recovery.**
+  In [CAM-22c](services/camera/verification.md#full-resolution-guarded-matching)
+  the first clip occupied the shared decoder through two later passes on
+  both codecs. Before considering clips alongside matching, compare shorter
+  interruptible recovery windows with the current worker in the
+  [generated rehearsal](../services/camera/README.md#rehearse-full-resolution-matching).
+  Measure coverage, unavailable stills, clip gaps, CPU and peak memory.
+  Preserve mask edges, deadlines, erasure and decoder limits. Keep media
+  out of the separately approved history-only trial.
 
 - **Validate direct tracking before expanding CAM-16.** The
   [temporary motion trial](services/camera/verification.md#direct-motion-trial)
