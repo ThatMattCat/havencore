@@ -161,6 +161,14 @@ class ConnectedPilot(PilotCase):
         self.assertEqual(detail["camera"], CAMERA)
         return detail
 
+    async def paths(self, visit):
+        response = await self.http.get(
+            f"visits/{self.key}/paths",
+            params={"camera": CAMERA, "revision": visit["revision"]},
+        )
+        self.assertEqual(response.status_code, 200)
+        return {row["member_id"]: row["points"] for row in response.json()["items"]}
+
     async def offers(self, visit):
         response = await self.http.get(
             f"visits/{self.key}/reviews",
@@ -273,6 +281,8 @@ class ConnectedPilot(PilotCase):
                 self.assertEqual(closed["state"], "closed")
                 self.assertIsNone(closed["notice"])
                 self.assertEqual(decisions(closed), rows)
+                path = (await self.paths(closed))[rows[-1]["member_id"]]
+                self.assertGreater(path[-1]["x"], path[0]["x"])
                 self.assertEqual(await self.offers(closed), [])
                 await self.erase()
 
@@ -288,6 +298,7 @@ class ConnectedPilot(PilotCase):
             await until(lambda: self.feed.detail(self.key)["state"] == "closed", 14)
             closed = await self.visit()
             rows = decisions(closed)
+            self.assertIn(rows[0]["member_id"], await self.paths(closed))
             self.assertEqual(rows[0]["decision"]["reason"], "large_pose_angle")
             self.assertIsNone(rows[0]["crop"])
             misses = rows[1:]
@@ -445,7 +456,8 @@ class ConnectedPilot(PilotCase):
             self.assertEqual((await self.command("status"))["queries"], 2)
             (summary,) = self.feed.visits(CAMERA)["items"]
             self.key = summary["visit_id"]
-            rows = decisions(await self.visit())
+            visit = await self.visit()
+            rows = decisions(visit)
             self.assertEqual([r["sequence"] for r in rows], [2, 2, 5, 5])
             left, right = sorted(rows[:2], key=lambda r: r["box"][0])
             guest, known = sorted(rows[2:], key=lambda r: r["box"][0])
@@ -456,6 +468,16 @@ class ConnectedPilot(PilotCase):
             self.assertEqual(known["decision"]["person_id"], self.person)
             self.assertEqual(guest["decision"]["outcome"], "unmatched")
             self.assertNotIn("person_id", guest["decision"])
+            paths = await self.paths(visit)
+            self.assertEqual(set(paths), {known["member_id"], guest["member_id"]})
+            for before, after in ((left, known), (right, guest)):
+                points = paths[before["member_id"]]
+                self.assertEqual([p["ms"] for p in points], [0, 800])
+                for point, row in zip(points, (before, after), strict=True):
+                    self.assertTrue(point["start"])
+                    x, _, u, y = row["box"]
+                    self.assertAlmostEqual(point["x"], (x + u) / 2)
+                    self.assertAlmostEqual(point["y"], y)
 
     def test_revisions_segment_change_and_erasure(self):
         asyncio.run(self.revisions())
@@ -555,6 +577,7 @@ class ConnectedPilot(PilotCase):
             {r["decision"]["reason"] for r in decisions(erased)}, {"identity_removed"}
         )
         self.assertEqual(await self.offers(erased), [])
+        self.assertFalse(await self.paths(erased))
         self.assertFalse(erased["face_evidence"] or list(self.media.rglob("*.blob")))
 
 

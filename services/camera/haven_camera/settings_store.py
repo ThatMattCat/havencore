@@ -202,6 +202,17 @@ class SettingsStore:
         )
         # Never revive a revoked derivative or lengthen an existing deadline,
         # even if two revisions are published between maintenance runs.
+        visible = {
+            key: c.mask_revision
+            for key, c in cameras.items()
+            if c.camera.enabled and c.binding.video
+        }
+        self.db.execute(
+            """DELETE FROM camera_member_paths p USING camera_visit_members m,camera_visits v
+               WHERE p.member_id=m.id AND m.visit_id=v.id
+                 AND p.mask_revision IS DISTINCT FROM (%s::jsonb ->> v.camera)""",
+            (Jsonb(visible),),
+        )
         self.db.execute(
             "UPDATE camera_evidence SET blocked = true WHERE camera <> ALL(%s)",
             (list(cameras),),

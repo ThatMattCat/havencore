@@ -485,7 +485,10 @@ class EvidenceStore:
                     except MissingMedia:
                         damaged.append(key)
             # Drain visit writers and grouping edits after file readers.
-            with self._active(exclusive=bool(history or checkpoint or profile)):
+            owner = erase and erase[0] == "owner"
+            with self._active(
+                exclusive=bool(history or checkpoint or profile or owner)
+            ):
                 with self.db.cursor(row_factory=dict_row) as cur:
                     if profile:
                         from .visit_review import erase_profile
@@ -536,6 +539,12 @@ class EvidenceStore:
             return Cleanup(len(pending), orphans, len(damaged))
 
     def _apply_erasures(self):
+        self.db.execute(
+            """DELETE FROM camera_member_paths p USING camera_visit_members m
+               WHERE m.id=p.member_id AND EXISTS (
+                   SELECT FROM camera_evidence_erased d WHERE d.scope='owner'
+                     AND d.id IN (m.id,m.visit_id,m.track_id))"""
+        )
         self.db.execute(
             """UPDATE camera_evidence e SET state='deleting'
                FROM camera_evidence_erased d WHERE d.scope='evidence' AND d.id=e.id"""

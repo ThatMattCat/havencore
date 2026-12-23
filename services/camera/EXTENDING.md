@@ -129,6 +129,17 @@ missing observation require different fixes. See [scenario v1](README.md#scenari
 
 ## Upgrade or revert
 
+Camera 0.35.0 adds [measured paths](README.md#measured-object-paths).
+Run the repeatable `haven-camera-settings init` against the private
+catalog before using the new readers or publishing settings. Old
+members have no path. The existing visit, notice and paired formats
+are unchanged. Older workers ignore the new table and cannot enforce
+path withdrawals on mask changes or erasure. For rollback, stop the
+new readers and keep the new maintenance and erasure code in place,
+or discard the path data before reverting those components. Use the
+[latest recovery checkpoint](README.md#recover-a-history-backup)
+before reopening restored history.
+
 Camera 0.34.2 adds the offline [paired timing check](README.md#offline-alignment-and-crop-check).
 The pilot retains its timing, decoder policy, model and reader contracts.
 Reverting removes the kit command. No configuration or data migration.

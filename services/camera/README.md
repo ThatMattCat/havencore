@@ -9,7 +9,8 @@ The package supports local logic replay, versioned settings, supervised
 video ingest, masked frame recovery, opt-in event storage, CPU and
 [USB Coral detection](#usb-coral-worker), [tracking](#object-tracking),
 [face selection](#face-selection), [spatial rules](#spatial-rules),
-[local sound](#local-sound), [private visit history](#visit-history-v1)
+[local sound](#local-sound), [measured paths](#measured-object-paths),
+[private visit history](#visit-history-v1)
 and [cross-camera links](#cross-camera-links).
 The [shadow service](#shadow-service) compares object tracks with coarse
 legacy burst outcomes. A separate [private RTSP source](#private-rtsp-inputs)
@@ -685,10 +686,10 @@ The build needs the public artifacts or their build cache. The test runs
 offline without the USB overlay.
 
 ```sh
-docker build --target coral -t havencore-camera:0.34.2-coral services/camera
+docker build --target coral -t havencore-camera:0.35.0-coral services/camera
 HAVEN_CAMERA_TEST_MODEL=/absolute/path/to/ssd_mobilenet_v1_12.onnx \
 HAVEN_CAMERA_TEST_CORAL=/absolute/path/to/tflite-pair \
-  services/camera/test-shadow.sh havencore-camera:0.34.2-coral
+  services/camera/test-shadow.sh havencore-camera:0.35.0-coral
 ```
 
 The [image test](tests/coral_smoke.py) checks the model pair, the TFLite
@@ -1190,7 +1191,7 @@ can review when enabled.** Keep the dashboard private.
   Dismissal is final. Reviews never enroll anyone, trigger an alert or
   train recognition.
 - Profile deletion retires linked tracks in all cameras, including their
-  earlier views, thumbnails and member clips. A corrected sighting keeps
+  earlier views, thumbnails, member clips and paths. A corrected sighting keeps
   its new label when a superseded profile is deleted. Unrelated tracks
   keep their media. Always take a fresh [checkpoint](#recover-a-history-backup)
   after a change. To stop review, remove the agent review credential.
@@ -1223,7 +1224,9 @@ psycopg connection with `autocommit=True` to each worker or request.
    for **every** tracker update in order and `end(track)` for explicit
    exits and stop. A reliable match opens activity. Record transitions,
    producer changes, gaps and roughly one sighting per second per track.
-   Drop the remaining boxes after the bounded face selection window.
+   With the published inventory the recorder also keeps
+   [measured paths](#measured-object-paths). Drop the remaining boxes
+   after the bounded face selection window.
 4. In replay or the pilot, forward selector changes to `face(decision, model_revision=..., gallery_revision=...)`
    using the exact revisions from the matcher.
    Keep observations under their own member ID. A face belongs to a
@@ -1250,8 +1253,48 @@ psycopg connection with `autocommit=True` to each worker or request.
    also supply `target` and `target_revision`. Pass `None` for the member
    with an explicit target to merge the entire source. Both sides must belong to
    the same camera run, epoch and settings revision. Each edit revises
-   both visits and records the move. The member keeps its observations
-   and decisions. An emptied source remains available by ID for history.
+   both visits and records the move. The member keeps its observations,
+   decisions and path. An emptied source remains available by ID for history.
+
+### Measured object paths
+
+Camera 0.35.0 adds a [bounded path](haven_camera/object_paths.py) for
+each confirmed video track in a visit. The supervisor and private replay
+supply the published inventory to `VisitStore`. Without it a standalone
+writer cannot check host exclusions and saves no paths. Spatial rules,
+recognition and media storage are optional. A path contains sensitive
+location history even when neither stills nor clips are enabled.
+
+- Use the [private paths read](../../docs/api-reference.md#private-camera-visits)
+  with the exact camera, visit and revision. Match the member and its
+  anchor observation in that same detail. Each position is the bottom
+  center of a reliable detection in normalized source coordinates.
+  Time is measured in milliseconds from the anchor on the preview clock.
+  Moving the member between visits leaves those offsets intact.
+- Start a new stroke at each `start=true`. Never connect across strokes
+  or visits. Lost coverage, weak matches, skipped detections, overlapping
+  same-class boxes and overlapping calibrated person crops interrupt the
+  path. Quiet samples add no point. The maximum measured step before
+  simplification is `spatial.max_gap_ms` or 1,250 ms by default.
+  Mask interiors and edges exclude points. Both measured steps and
+  shortcuts must clear every camera and inventory mask. A reset or
+  continuation starts fresh even when a track or profile looks familiar.
+- The recorder retains at most 128 measurements per member. At capacity
+  it removes the interior sample with least position error at its time,
+  favoring turns and protecting stroke ends, spatial events and crossing
+  steps. If no safe shortcut fits, it cuts an interval near the beginning.
+  `simplified` signals omitted samples. Use the stored spatial facts for
+  crossings and dwell. Never infer a new event from a simplified line.
+- Each changed series replaces one row alongside an existing visit
+  revision. A normal close flushes the tail. A crash or writer replacement
+  can lose samples since the last revision. A path alone cannot advance
+  the visit clock, generate a notice or extend a retention deadline.
+  A final point can be later than the last selected box.
+- Visit expiry, member erasure and profile deletion remove linked paths.
+  Disabling or removing a camera or changing its mask revision discards
+  affected paths at publication. Restoring the old settings cannot bring
+  them back. Refresh before use even if the visit revision is unchanged.
+  See [synthetic checks](../../docs/services/camera/verification.md#measured-object-paths).
 
 ### Cross-camera links
 
@@ -1361,7 +1404,7 @@ discarded rows.
   includes merged entries and paused or removed cameras. Active and
   settling visits and the last five minutes remain protected. Use the
   preview to monitor a backlog after a shorter policy or extended outage.
-- The same transaction removes owned observations, decisions, route
+- The same transaction removes owned observations, paths, decisions, route
   endpoints, moves and changes. It clears references to expired segments
   and preserves members moved elsewhere. A surviving crossing cannot
   acquire a new match because a competing endpoint expired. The latest
@@ -1399,10 +1442,12 @@ haven-camera-settings history-restore latest.history.gz --inventory inventory.ya
 Switch the private DSN between environments. Keep readers, capture and
 delivery stopped. Supply the inventory matching the restored publication
 and the media parent directory containing the catalog's volume UUID.
-The checkpoint holds opaque visit and current event IDs, replay cutoffs,
+The checkpoint holds opaque visit, path member and current event IDs, replay cutoffs,
 incomplete route markers, the change position, volume ID, erased profile
 fingerprints and all media erasure records. These fingerprints fence late
-matcher replies and label attempts. The checkpoint holds no profile names.
+matcher replies and label attempts. The checkpoint holds no profile names
+or path coordinates. A path absent from the checkpoint is discarded,
+including on recovery from a pre-0.35.0 checkpoint.
 Protect it like the database. A valid file and matching volume cannot
 prove this is the latest checkpoint.
 
@@ -1659,7 +1704,7 @@ and the PostgreSQL and Mosquitto images from Compose cached locally, run
 
 ```sh
 HOST_IP_ADDRESS=127.0.0.1 docker compose --env-file /dev/null --profile kokoro --profile camera-shadow config --quiet
-docker build -t havencore-camera:0.34.2 services/camera
+docker build -t havencore-camera:0.35.0 services/camera
 HAVEN_CAMERA_TEST_MODEL=/absolute/path/to/ssd_mobilenet_v1_12.onnx services/camera/test-shadow.sh
 ```
 
@@ -1824,7 +1869,7 @@ sound and rollback checks, with their optional variables unset.
 ```sh
 HAVEN_CAMERA_TEST_MODEL=/absolute/path/to/ssd_mobilenet_v1_12.onnx \
 HAVEN_CAMERA_TEST_AGENT_IMAGE=agent:latest HAVEN_CAMERA_TEST_RTSP=1 \
-services/camera/test-shadow.sh havencore-camera:0.34.2
+services/camera/test-shadow.sh havencore-camera:0.35.0
 ```
 
 The script creates a disposable internal network and generated H.264
@@ -2382,6 +2427,7 @@ and [upgrade steps](EXTENDING.md#upgrade-or-revert).
 
 | Package | Adapter interface | Scenario and report | Settings | Models and live contracts |
 |---|---|---|---|---|
+| 0.35.0 | Bounded measured paths on confirmed tracks | Same visit events | Published inventory required for paths | Additive SQL and private paths read, unchanged paired contracts |
 | 0.34.2 | Generated paired panorama in the offline kit | Arrival offset and selector costs | No settings changes | Same pilot deadlines, model, SQL and paired contracts |
 | 0.34.1 | Existing private face matcher | Pilot face stage counters | Validate timing for enabled pilot recognition | Same model, SQL and paired contracts |
 | 0.34.0 | Shared scanner and bounded motion trial | Optional segment and detector counts | Optional `detector.activity` and private `packet_jitter_ms` | Same model, SQL and paired contracts |

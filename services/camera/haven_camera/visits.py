@@ -10,6 +10,7 @@ from psycopg.types.json import Jsonb
 from pydantic import Field, TypeAdapter, model_validator
 
 from .domain import Signal
+from .object_paths import ObjectPath
 from .routes import visit_links
 from .scenario import HA_CLASSES, SOUNDS
 from .settings import Id, Inventory, Model, Unit, resolve
@@ -155,13 +156,10 @@ class VisitStore:
         self.media_config = None
         self.audio_config = None
         self.spatial_config = None
+        self.path_config = None
+        self.object_paths: dict[UUID, ObjectPath] = {}
         media = config.media.save_clips or config.media.save_stills
-        if (
-            pilot
-            or config.spatial
-            or config.recognition.enabled
-            or (inventory and media)
-        ):
+        if inventory or pilot or config.spatial or config.recognition.enabled:
             # A draft alone omits the operator's masks. Bind the same host
             # policy that was checked at publication before evaluating geometry.
             if inventory is None:
@@ -173,6 +171,9 @@ class VisitStore:
             if row != (revision, host.media_revision):
                 raise RevisionConflict("reload camera settings")
             resolved = resolve(settings, host)[camera]
+            if resolved.binding.video:
+                self.path_config = resolved
+                self.path_mask_revision = resolved.mask_revision
             if config.spatial:
                 self.spatial_config = resolved
             if config.recognition.enabled:
@@ -281,7 +282,13 @@ class VisitStore:
             (self.camera,),
         ).fetchone()
 
-    def _emit(self, cur, visit, change: Change, *, history=False):
+    def _emit(self, cur, visit, change: Change, *, history=False, paths=None):
+        # A tick, signal or reset can close a visit between tracker heartbeats.
+        # Only flush a tail belonging to the current writer, never on recovery.
+        if change not in HISTORY and visit["end_reason"] != "restart":
+            for path in (self.object_paths if paths is None else paths).values():
+                if path.dirty:
+                    path.save(cur, visit["id"], self.path_mask_revision)
         return emit_revision(
             cur,
             visit,

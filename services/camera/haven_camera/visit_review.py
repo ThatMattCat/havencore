@@ -237,6 +237,8 @@ def erase_profile(cur, person):
             WHERE o.member_id IN (SELECT id FROM forgotten);
         INSERT INTO camera_evidence_erased(scope,id)
             SELECT 'owner',id FROM forgotten UNION SELECT 'owner',id FROM forgotten_faces
+            UNION SELECT 'owner',track_id FROM camera_visit_members
+                WHERE id IN (SELECT id FROM forgotten) AND track_id IS NOT NULL
             ON CONFLICT DO NOTHING;
         DELETE FROM camera_visit_reviews WHERE decision_id IN (SELECT id FROM forgotten_faces)
     """)

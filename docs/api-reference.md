@@ -672,13 +672,29 @@ project [authorized activity](#authorized-camera-visits).
 | `/v1/health` | Supervisor only. Mode, status, revision, observed and expiry times, active backend and reason, pool counters, storage and broker state, paused camera IDs, per-camera producer, timestamps, counts, comparison totals and [health metrics](#camera-health). |
 | `/v1/visits?camera={id}` | Visit IDs, revisions, state, source time range and end reason for one camera, newest creation first. Merged empty entries are omitted. |
 | `/v1/visits/{visit_id}` | Current revision and settings revision, previous segment, members, ordered observations with spatial facts, sound context, direct links, decisions with timing and crop, available face evidence IDs, latest 100 moves and nullable current notice. Unknown IDs return 404. |
+| `/v1/visits/{visit_id}/paths?camera={id}&revision={n}` | Camera 0.35.0. [Measured object paths](../services/camera/README.md#measured-object-paths) for one exact visit revision. Up to 16 members per page. Unknown visit, mismatched camera, stale revision or unavailable cursor returns 404. |
 | `/v1/cameras` | Configured and historical camera service IDs in `cameras`. Version 0.18.0 adds `edit_cameras` for active writers with editing enabled. No source bindings. |
 | `/v1/activity?camera={id}&sound={bool}` | Visit page with distinct labels. Echoes the requested `sound` flag. Filters sound before computing intervals and pagination. Omits empty and gap-only entries. Version 0.18.0 also accepts the [dashboard filters](#dashboard-activity) and sets `filtered` when any are applied. |
 | `/v1/recap?camera={id}&since={time}&until={time}&sound={bool}&clips={bool}` | Camera 0.21.0. One observation window up to 24 hours, inclusive start and exclusive end with offsets. Echoes scope and times. Returns up to 4,096 current sightings and gaps, newest first, in `items` with a `partial` flag. Filters sound before limiting. Includes private stream, member and observation IDs, optional detector `animal_type` and score, plus a candidate clip flag only with `clips`. No face joins or media. |
 | `/v1/visits/{visit_id}/evidence/{evidence_id}?camera={id}&revision={n}` | Full PNG or silent MP4 for a single exact visit owner. Returns 404 on stale revision or unavailable media. |
 | `/v1/changes` | [Revision notices](services/camera/design.md#transport-and-recovery) in commit order across cameras, including history-only changes. |
 
-Paged reads return `{schema_version, items, next}`. Supply `limit` (1–100,
+The paths response has `schema_version: 1`, `camera`, `visit_id`, `revision`,
+`items` and a nullable `next`. Pass `next` as `after` with the same camera,
+visit and revision. The page size is fixed. Each item contains `member_id`,
+`anchor_id` (an object observation in that member), `simplified` (boolean)
+and 1–128 ordered `points`. Each point has `ms` (nonnegative integer
+offset from the anchor's preview time), normalized bottom-center `x`
+and `y` in [0, 1] from the top left, and a boolean `start`. Begin a
+separate stroke at every true value, including the first point. A stroke
+can be a single sighting. Never connect gaps, members or continuations.
+The initial offset can be positive if the anchor was obscured.
+Pre-upgrade visits, erased paths and visits without eligible measurements
+return an empty list. Mask changes can withdraw paths without a visit
+revision change. Read again before use and discard unavailable data.
+This separate read adds no fields to detail, notices or paired responses.
+
+Other paged reads return `{schema_version, items, next}`. Supply `limit` (1–100,
 default 50) and pass the opaque `next` UUID as `after` with the same
 query. An unknown or expired cursor returns 400. Restart the query
 without `after`. Camera 0.27.0 can [limit private history](../services/camera/README.md#bound-visit-history).

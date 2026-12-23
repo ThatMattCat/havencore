@@ -159,6 +159,7 @@ _CHECKPOINT = """
             FROM camera_settings_state CROSS JOIN camera_visit_cursor
         UNION ALL SELECT 'visit',v.id::text,o.event_id::text FROM camera_visits v
             JOIN camera_visit_outbox o ON o.visit_id=v.id AND o.revision=v.revision
+        UNION ALL SELECT 'path',member_id::text,'' FROM camera_member_paths
         UNION ALL SELECT 'profile',encode(fingerprint,'hex'),'' FROM camera_erased_profiles
         UNION ALL SELECT 'incomplete',observation_id::text,route_id
             FROM camera_route_passages WHERE incomplete
@@ -236,6 +237,10 @@ def restore(cur, path, policy: VisitHistory | None, now):
             _limits(policy, now),
         )
     _remove(cur)
+    # Mask changes can withdraw geometry without revising the visit. Never
+    # restore a withdrawn path, even from an otherwise matching older backup.
+    cur.execute("""DELETE FROM camera_member_paths p WHERE NOT EXISTS (
+        SELECT FROM recovery r WHERE r.kind='path' AND r.key=p.member_id::text)""")
     _compact_edits(cur)
     cur.execute(
         "UPDATE camera_visit_cursor SET position=%s, discarded_through=%s",

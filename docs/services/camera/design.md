@@ -353,6 +353,17 @@ Commit the [facts](../../api-reference.md#private-camera-visits) with
 the confirming sighting, then advance in-memory state. Mode, scheduling
 and delivery decisions remain separate.
 
+The [object path](../../../services/camera/README.md#measured-object-paths)
+uses the same reliable matches in source coordinates even when spatial
+rules are off. The writer stages up to 128 samples per active track.
+An existing visit revision commits changed paths alongside the selected
+observations. Each path follows its member through moves and is anchored
+to a measured observation in that member. Recheck both host and camera
+masks before simplifying. Suppress ambiguous intervals independently
+of face decisions. The [private read](../../api-reference.md#private-camera-visits)
+requires a matching visit revision and never supplies identity or media.
+Path erasure follows visit retention and the owner and profile ledger.
+
 CAM-07b adds [directed routes](../../../services/camera/README.md#cross-camera-links).
 Index each configured crossing with the confirming observation in the
 same writer transaction. The shared supervisor session scopes monotonic

@@ -12,6 +12,7 @@ from psycopg.rows import dict_row
 from pydantic import AwareDatetime, Field
 
 from . import visit_media
+from .object_paths import PAGE_SIZE
 from .routes import visit_links
 from .settings import Id, Model, Version
 from .settings_store import SettingsStore
@@ -149,6 +150,45 @@ class VisitFeed:
 
     def visits(self, camera: str, after: UUID | None = None, limit: int = 50):
         return self._page(after, limit, camera)
+
+    def paths(
+        self, camera: str, visit_id: UUID, revision: int, after: UUID | None = None
+    ):
+        """Read a single revision. An empty page is valid for pre-path history."""
+        with transaction(self.db) as cur:
+            cur.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
+            if not cur.execute(
+                "SELECT 1 FROM camera_visits WHERE id=%s AND camera=%s AND revision=%s",
+                (visit_id, camera, revision),
+            ).fetchone():
+                return None
+            rows = cur.execute(
+                """SELECT m.id AS member_id,p.anchor_id,p.simplified,p.points
+                   FROM camera_visit_members m JOIN camera_member_paths p ON p.member_id=m.id
+                   JOIN camera_observations o ON o.id=p.anchor_id AND o.member_id=m.id
+                   WHERE m.visit_id=%s AND o.camera=%s AND o.kind='object'
+                     AND (%s::uuid IS NULL OR m.id>=%s)
+                     AND NOT EXISTS (SELECT FROM camera_evidence_erased d
+                         WHERE d.scope='owner' AND d.id IN (m.id,m.visit_id,m.track_id))
+                   ORDER BY m.id LIMIT %s""",
+                (
+                    visit_id,
+                    camera,
+                    after,
+                    after,
+                    PAGE_SIZE + 1 + int(after is not None),
+                ),
+            ).fetchall()
+        if after and (not rows or rows.pop(0)["member_id"] != after):
+            return None
+        return {
+            "schema_version": 1,
+            "camera": camera,
+            "visit_id": visit_id,
+            "revision": revision,
+            "items": rows[:PAGE_SIZE],
+            "next": rows[PAGE_SIZE - 1]["member_id"] if len(rows) > PAGE_SIZE else None,
+        }
 
     def cameras(self):
         """History can outlive an active camera. Never include settings or bindings."""

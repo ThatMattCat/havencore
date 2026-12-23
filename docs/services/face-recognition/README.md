@@ -196,6 +196,8 @@ gallery deletion. A missing credential, timeout or mismatched reply
 returns 503. Retry deletion while keeping access restricted. The camera
 can already have completed its part, which is idempotent. Do not bypass
 this path with SQL or remove the setting while linked history survives.
+Camera 0.35.0 removes [measured paths](../../../services/camera/README.md#measured-object-paths)
+for the linked physical tracks, including their retained continuations.
 The matcher remains read-only. Review adds no gallery image or vector.
 
 ### Pilot ownership

@@ -75,6 +75,18 @@ CREATE INDEX IF NOT EXISTS camera_observation_fallback
     ON camera_observations (camera,source,epoch,label,observed_at) WHERE source_event_id IS NULL;
 CREATE INDEX IF NOT EXISTS camera_member_history ON camera_observations (member_id,observed_at);
 
+-- One bounded series follows the member through grouping edits. Older
+-- observations have no series. Never backfill a path from selected boxes.
+CREATE TABLE IF NOT EXISTS camera_member_paths (
+    member_id uuid PRIMARY KEY REFERENCES camera_visit_members ON DELETE CASCADE,
+    anchor_id uuid NOT NULL REFERENCES camera_observations ON DELETE CASCADE,
+    mask_revision text NOT NULL,
+    simplified boolean NOT NULL,
+    points jsonb NOT NULL CHECK (jsonb_array_length(points) BETWEEN 1 AND 128
+        AND octet_length(points::text) <= 32768)
+);
+CREATE INDEX IF NOT EXISTS camera_path_anchor ON camera_member_paths (anchor_id);
+
 CREATE TABLE IF NOT EXISTS camera_visit_faces (
     id uuid PRIMARY KEY,
     observation_id uuid NOT NULL UNIQUE REFERENCES camera_observations,

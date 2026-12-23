@@ -248,6 +248,16 @@ class FaceReplayTests(PostgresCase):
         self.assertNotIn("person_id", guest["decision"])
         self.assertEqual(known["decision"]["person_id"], str(PERSON))
         self.assertEqual(len(self.peer.requests), 4)
+        visit = self.detail()
+        page = self.feed.paths(ENTRY, visit["visit_id"], visit["revision"])
+        paths = {item["member_id"]: item["points"] for item in page["items"]}
+        self.assertEqual(set(paths), {known["member_id"], guest["member_id"]})
+        for row, xs in ((known, (0.32, 0.68)), (guest, (0.68, 0.32))):
+            points = paths[row["member_id"]]
+            self.assertEqual([p["ms"] for p in points], [0, 800])
+            self.assertTrue(all(p["start"] for p in points))
+            for point, x in zip(points, xs, strict=True):
+                self.assertAlmostEqual(point["x"], x)
 
     def test_scan_loss_while_matching_rejects_stale_reply_on_resumed_track(self):
         async def run():

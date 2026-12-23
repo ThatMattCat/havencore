@@ -27,9 +27,11 @@ used real CPU detection and scripted matcher replies.
 found missed crop deadlines even with shared decoding. The
 [guarded matcher](services/camera/verification.md#guarded-face-matching)
 ran with generated small streams and a disposable gallery. Review,
-erasure and switchback stayed isolated. Keep the pilot off. The
-[next step](next-steps.md#next-steps) is to record measured object
-paths with gaps.
+erasure and switchback stayed isolated. [Measured paths](services/camera/verification.md#measured-object-paths)
+now follow individual visit members. The [bounded read](api-reference.md#private-camera-visits)
+is private to the camera service. Keep the pilot off. The
+[next step](next-steps.md#next-steps) covers dashboard and granted
+phone playback, including missing paths and revocation.
 Earlier [CAM-13 through CAM-16 checks](camera-steps-13-16.md) are archived.
 
 **Next live decision.** The [direct trial](services/camera/verification.md#direct-motion-trial)

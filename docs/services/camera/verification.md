@@ -2622,6 +2622,59 @@ InsightFace accuracy, hardware alignment, real vector search latency
 and full-resolution coverage remain unverified. No deployment, household
 access, learning, client changes or real notifications.
 
+## Measured object paths
+
+CAM-21d, 2026-12-23 UTC. Camera 0.35.0 used generated tracks and
+disposable PostgreSQL. Run the [path tests](../../../services/camera/tests/test_object_paths.py)
+from `services/camera` with the [camera test dependencies and disposable DSN](../../../services/camera/README.md#publish-and-restore)
+and the detection, video and API extras.
+
+```sh
+python -B -m unittest discover -s tests -p test_object_paths.py -v
+python -B -m unittest discover -s tests -p test_visits.py -k profile_erasure -v
+```
+
+- **Long visit.** A 5 fps person track crossed a line twice, turned
+  and stayed in view through the five-minute limit. An animal joined
+  after 90 seconds in the same visit. The first person path retained
+  128 points, including both crossing steps and the turn. The visit
+  had fewer than 320 observations and revisions over 1,500 scan intervals.
+  The continuation had a fresh member and five measurements from 0 to
+  800 ms. A separate full 512-observation visit flushed its earlier
+  measurements and reanchored both subjects on rollover.
+- **Discontinuities.** Weak detections, misses, timeouts, a long quiet
+  interval and a preview reset left breaks. Camera and inventory masks
+  excluded edges, interiors and connecting lines even with spatial
+  rules off. Simplification retained an unmarked reversal and cut a
+  shortcut through an exclusion. A merged detection ended both old
+  tracks. The [guarded crossing](../../../services/camera/tests/face_pilot_smoke.py)
+  preserved two members as they swapped sides. Both had separate
+  measurements at 0 and 800 ms with no stroke across the overlap.
+- **History.** An outbox failure rolled back the path. Retrying twice
+  committed each point once. A replacement writer kept the last
+  committed series and fenced the old writer. The uncommitted tail was
+  lost. Split and merge preserved membership and relative times.
+  Expiry removed paths. Erasure blocked pending writes and later
+  continuations of the same physical track while preserving the other
+  person. An offline restore discarded geometry withdrawn by new masks
+  even after the original settings returned.
+- **Private read.** Seventeen paths paged as 16 and one. Missing authority
+  returned 401. A wrong camera, stale revision or invalid member cursor
+  returned 404. Repeating schema initialization left older visits
+  readable without inventing points. Visit detail and notices stayed
+  unchanged. See the [private contract](../../api-reference.md#private-camera-visits).
+
+The camera suite passed 355 tests. Two more cases covered the full
+observation limit and an unmarked reversal. The installed wheel passed
+all 12 path tests and the profile erasure test. All six [guarded matcher
+checks](#guarded-face-matching) passed, including generated video,
+switchback and profile deletion. Checked the source archive, private
+API descriptions, Ruff and both Compose variants with synthetic settings.
+Built `havencore-camera:0.35.0` locally. Its isolated shadow smoke test
+returned a measured person path, one dwell and one stop. No deployment,
+live camera, household gallery, device test or delivery. Playback,
+public authorization checks and physical accuracy remain unverified.
+
 ## Release and recovery
 
 Use the [quick start](runbook.md) for dashboard access.

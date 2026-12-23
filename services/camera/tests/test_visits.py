@@ -975,6 +975,44 @@ class TrackVisitTests(VisitCase):
                 self.save(known)
         self.assertNotIn(str(known.result.person_id), str(self.feed.detail(visit)))
 
+    def test_profile_erasure_cuts_paths_across_continuations_and_pending_writes(self):
+        from haven_camera.evidence import EvidenceStore
+
+        self.writer = self.start(
+            inventory=self.inventory,
+            policy=VisitPolicy(settle_s=1, quiet_s=2, maximum_s=3, reorder_s=1),
+        )
+        self.record = TrackRecorder(self.writer, self.plane)
+        self.scan(0, SEAM, RIGHT)
+        first = self.scan(200, SEAM, RIGHT)
+        known, _ = self.decisions(KNOWN, MISS)
+        self.save(known)
+
+        def paths(visit):
+            revision = self.feed.detail(visit)["revision"]
+            return self.feed.paths(ENTRY, visit, revision)["items"]
+
+        for ms in range(400, 3600, 200):
+            second = self.scan(ms, SEAM, RIGHT)
+        self.assertNotEqual(first, second)
+        for visit in (first, second):
+            self.assertEqual(len(paths(visit)), 2)
+        with tempfile.TemporaryDirectory() as root:
+            files = EvidenceStore(
+                self.db, Path(root), self.inventory, 1, clock=self.now
+            )
+            files.erase_profile(known.result.person_id)
+        for ms in range(3600, 6800, 200):
+            third = self.scan(ms, SEAM, RIGHT)
+        self.assertNotEqual(third, second)
+        self.writer.finish_replay()
+        for visit in (first, second, third):
+            (other,) = paths(visit)
+            self.assertTrue(all(p["x"] > 0.8 for p in other["points"]))
+        self.assertEqual(
+            self.db.execute("SELECT count(*) FROM camera_member_paths").fetchone(), (3,)
+        )
+
     def test_two_people_selected_timestamps_and_reversible_grouping(self):
         self.assertIsNone(self.scan(0, SEAM, RIGHT))
         visit = self.scan(200, SEAM, RIGHT)

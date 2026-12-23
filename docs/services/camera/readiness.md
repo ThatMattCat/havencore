@@ -10,6 +10,11 @@ used generated streams, synthetic detections and vector hits with the
 actual matcher and disposable SQL references. Physical timing, real
 recognition accuracy and delivery remain outside that check.
 
+The worker can also retain [measured object paths](verification.md#measured-object-paths)
+with private visit history, including when media saving is off. The new
+read is confined to the camera service. Dashboard and phone playback
+remain separate work.
+
 **Leave `AUTONOMY_CAMERA_ALERTS` at its default `{}` outside isolated tests.**
 CAM-13d closes the [delivery gap](#delivery-boundary) found in CAM-13a.
 The updated agent requires explicit production authority on both the

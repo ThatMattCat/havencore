@@ -18,7 +18,7 @@ Never create a new branch for each item. Pushing needs a separate request.
 
 **Starting point.** See the [integration plan](camera-integration.md).
 The existing recorder, HA face capture and routines remain authoritative.
-The 0.34.2 CPU worker is built locally and off. Both direct test passes
+The 0.35.0 CPU worker is built locally and off. Both direct test passes
 had confirmed person tracks. The temporary reader is gone. Face matching
 was off. Keep `AUTONOMY_CAMERA_ALERTS={}` outside isolated tests.
 [Prior checks](camera-steps-13-16.md) are historical.
@@ -102,10 +102,18 @@ streams, household gallery, deployment or delivery.
     face guides, readiness, plan, board and backlog. Synthetic only.
     No deployment, client change or accuracy claim. Panorama limits unchanged.
 
-- [ ] CAM-21d · Record object paths
+- [x] CAM-21d · Record object paths
   Keep bounded measured path points for confirmed tracks, with breaks for
   gaps, masks and ambiguity. Test long visits, retention and deletion.
   Expose a private projection without changing public grants.
+  - 2026-12-23 UTC. [Measured path checks](services/camera/verification.md#measured-object-paths)
+    passed with 355 camera tests, 13 installed-wheel checks including
+    two additional cases, six guarded checks and three queue tests.
+    Ruff, links, archive, both Compose variants and the local 0.35.0
+    CPU image smoke passed. Updated the [worker guide](../services/camera/README.md#measured-object-paths),
+    [private API](api-reference.md#private-camera-visits), design, upgrade,
+    readiness, erasure, integration plan and board. A restart can lose
+    the uncommitted tail. Synthetic only. No public, Android or live change.
 
 - [ ] CAM-21e · Show the connected visit
   Add accessible path playback and decision explanations in the dashboard

@@ -1,15 +1,17 @@
 """Reduce ordered tracker updates to visit transitions and selected sightings."""
 
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from datetime import timedelta
 from uuid import UUID
 
 from psycopg.types.json import Jsonb
 
 from .detection import StaleFrame
-from .face_views import Calibration, Head, Reply
+from .face_views import Calibration, Head, Reply, intersects
 from .faces import Decision, aligned
+from .object_paths import ObjectPath
 from .routes import record_passages
+from .settings import Spatial
 from .spatial import SpatialRules, TrackPath
 from .tracking import HISTORY, IdentityKey, Sighting, Track, Update, check_order
 from .video import Timestamp
@@ -38,6 +40,7 @@ class TrackRecorder:
             else None
         )
         self._paths: dict[UUID, TrackPath] = {}
+        self._max_gap = (self.spatial.options if self.spatial else Spatial()).max_gap_ms
 
     def _sighting(self, cur, member, track_id, sighting, segment, facts=()):
         stamp, box = sighting.source, sighting.detection
@@ -87,6 +90,7 @@ class TrackRecorder:
                 self.store._emit(cur, visit, "updated")
         self._saved.pop(track.track_id, None)
         self._paths.pop(track.track_id, None)
+        self.store.object_paths.pop(track.track_id, None)
         self._eligible = {
             k: v for k, v in self._eligible.items() if k[0] != track.track_id
         }
@@ -125,6 +129,15 @@ class TrackRecorder:
         paths, events = {}, {}
         if self.spatial:
             matched, paths, events = self.spatial.advance(update, matched, self._paths)
+        elif store.path_config:
+            matched = [
+                a
+                for a in matched
+                if not any(
+                    m.contains(*a.track.last.foot, boundary=True)
+                    for m in store.path_config.masks
+                )
+            ]
         with store._write() as cur:
             if not store._epoch(cur, stamp.epoch, observed_at=stamp.observed_at):
                 raise StaleFrame
@@ -157,13 +170,26 @@ class TrackRecorder:
                     saved = {}
                     keep = matched
             recorded = {}
+            trails = {}
             if visit:
-                recorded = self._record(cur, visit, update, saved, keep, change, events)
+                if visit["id"] == self._visit:
+                    trails = store.object_paths.copy()
+                recorded, changed = self._record(
+                    cur, visit, update, saved, keep, events, trails
+                )
+                if store.path_config:
+                    self._measure(update, matched, trails, paths, events)
+                if recorded or changed:
+                    store._emit(cur, visit, change, paths=trails)
+                    trails = {k: replace(p, dirty=False) for k, p in trails.items()}
+                for track in update.ended:
+                    trails.pop(track.track_id, None)
 
         # Publish new in-memory state only after SQL commits. Never pool two
         # segments or carry a pending decision into a continuation visit.
         current = visit["id"] if visit else None
         self.recorded = recorded
+        store.object_paths = trails
         self._paths = paths
         if current != self._visit:
             self._eligible.clear()
@@ -187,7 +213,43 @@ class TrackRecorder:
         )
         return current
 
-    def _record(self, cur, visit, update, saved, keep, change, events):
+    def _measure(self, update, matched, trails, paths, events):
+        masks = self.store.path_config.masks
+
+        # Even an unassociated bystander can obscure the measured crossing.
+        # Use the face selector's padded regions too when calibrated.
+        def region(a):
+            if self.calibration and a.detection.label == "person":
+                return self.calibration.region(a.detection)[0]
+            return a.detection.box
+
+        regions = [(a, region(a)) for a in update.associations]
+        for a in matched:
+            track = a.track
+            key = track.track_id
+            own = region(a)
+            if track.segment is None or any(
+                b is not a
+                and a.detection.label == b.detection.label
+                and (
+                    intersects(own, other)
+                    or intersects(a.detection.box, b.detection.box)
+                )
+                for b, other in regions
+            ):
+                continue
+            # Protect both ends of an actual crossing step, even when the
+            # spatial evaluator is still waiting for direction confirmation.
+            path = paths.get(key)
+            pending = path and any(
+                line.at is not None and line.at >= track.trail[-2].source.observed_ms
+                for line in path.lines.values()
+            )
+            trails[key] = trails[key].measure(
+                track, masks, self._max_gap, pin=key in events or bool(pending)
+            )
+
+    def _record(self, cur, visit, update, saved, keep, events, trails):
         changed = False
         recorded = {}
         for track in (*update.ended, *update.tracks):
@@ -216,6 +278,10 @@ class TrackRecorder:
                 segment,
                 facts,
             )
+            if self.store.path_config and track.track_id not in trails:
+                trails[track.track_id] = ObjectPath(
+                    member["id"], sighting_id, update.source.observed_ms
+                )
             if facts and self.store.routes:
                 record_passages(cur, self.store, sighting_id, a.detection.label, facts)
             saved[track.track_id] = (track.last, segment)
@@ -224,9 +290,7 @@ class TrackRecorder:
             self._coverage != "gap" or self._visit != visit["id"]
         ):
             changed |= self.store._gap(cur, visit, update.source)
-        if keep or changed:
-            self.store._emit(cur, visit, change)
-        return recorded
+        return recorded, changed
 
     def face(
         self, decision: Decision, *, model_revision: str, gallery_revision: str

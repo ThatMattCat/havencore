@@ -15,7 +15,7 @@ after 90 seconds should still be visible in the same ongoing activity.
 | Stage | What exists | Remaining proof |
 |---|---|---|
 | Capture | Independent preview motion, periodic scanning and compressed main video in RAM | [Generated timing and crop costs](services/camera/verification.md#paired-timing-and-crop-cost) measured. Full-size coverage and physical alignment remain open |
-| Tracking | Per-camera object tracks, measured boxes, line crossings, dwell and zone facts | Replayable paths with gaps and erasure |
+| Tracking | Per-camera tracks, [measured paths](services/camera/verification.md#measured-object-paths), line crossings, dwell and zone facts | Granted playback and revocation checks |
 | Identity | [Guarded matcher](services/camera/verification.md#guarded-face-matching), quality and ambiguity gates, revisioned decisions | Physical alignment, model accuracy and latency with real workloads require separate trials |
 | Visit | History, review, evidence, scene and sound features and policy checks | One coherent view on web and phone, then one isolated rehearsal |
 
@@ -103,7 +103,17 @@ long activity across reporting boundaries, continuation visits, moves,
 deletion, retention, recovery and older visits without points. Keep the
 private read projection bounded. Avoid one SQL event per video frame.
 
+Camera 0.35.0 keeps a [bounded series](../services/camera/README.md#measured-object-paths)
+per visit member. The [synthetic checks](services/camera/verification.md#measured-object-paths)
+cover compaction, crossing ownership, retention and recovery.
+
 ## CAM-21e · Show the connected visit
+
+Use the [separate private paths read](api-reference.md#private-camera-visits).
+Match the member and anchor observation to the same visit revision.
+Draw only within each stroke. An older service can lack the route,
+and settings changes can remove a path without changing the visit
+revision. Keep an image-free fallback and recheck before playback.
 
 Use existing Activity and Camera visits surfaces. Show the route per
 object, gaps, direction, duration, zone crossings, face outcome and

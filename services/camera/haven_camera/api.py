@@ -9,8 +9,9 @@ from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
 
 from . import visit_media
 from .media_volume import MissingMedia
+from .object_paths import MAX_POINTS, PAGE_SIZE
 from .scenario import HAClass, ObjectClass, SoundClass
-from .settings import Id
+from .settings import Id, Model, Unit, Version
 from .visit_feed import VisitFeed
 
 
@@ -27,6 +28,29 @@ class ActivityQuery(BaseModel):
     direction: Literal["negative_to_positive", "positive_to_negative"] | None = None
     person_id: UUID | None = None
     outcome: Literal["identified", "no_face", "uncertain", "unmatched"] | None = None
+
+
+class PathPoint(Model):
+    ms: int = Field(ge=0)
+    x: Unit
+    y: Unit
+    start: bool
+
+
+class MemberPath(Model):
+    member_id: UUID
+    anchor_id: UUID
+    simplified: bool
+    points: list[PathPoint] = Field(min_length=1, max_length=MAX_POINTS)
+
+
+class PathPage(Model):
+    schema_version: Version
+    camera: Id
+    visit_id: UUID
+    revision: int
+    items: list[MemberPath] = Field(max_length=PAGE_SIZE)
+    next: UUID | None
 
 
 def create_app(
@@ -106,6 +130,19 @@ def create_app(
         if not visit:
             raise HTTPException(404, "unknown visit")
         return visit
+
+    @app.get("/v1/visits/{visit_id}/paths")
+    def paths(
+        camera: Id,
+        visit_id: UUID,
+        revision: int = Query(ge=1, le=2**63 - 1),
+        after: UUID | None = None,
+        feed: VisitFeed = dependency,
+    ) -> PathPage:
+        page = feed.paths(camera, visit_id, revision, after)
+        if page is None:
+            raise HTTPException(404, "paths unavailable")
+        return page
 
     @app.get("/v1/visits/{visit_id}/evidence/{evidence_id}")
     def evidence(

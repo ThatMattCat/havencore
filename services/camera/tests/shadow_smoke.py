@@ -77,7 +77,17 @@ facts = [
 fallback = any(Path("/models").glob("*_edgetpu.tflite"))
 if not fallback:
     assert facts == [("person", "path", "dwell"), ("person", "path", "stop")]
-    print("One dwell and one stop for the person on the path.")
+    assert "paths" not in detail
+    page = request(
+        f"visits/{detail['visit_id']}/paths?camera=demo_entry&revision={detail['revision']}"
+    )
+    people = {
+        o["member_id"]
+        for o in detail["observations"]
+        if o["label"] == "person" and o["kind"] == "object"
+    }
+    assert any(p["member_id"] in people and len(p["points"]) > 1 for p in page["items"])
+    print("Measured person path, one dwell and one stop.")
 if Path("/config/ha").is_file():
     signals = [o for o in detail["observations"] if o["kind"] == "ha"]
     assert sorted(o["label"] for o in signals) == [
