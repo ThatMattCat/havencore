@@ -80,7 +80,6 @@ No USB, live walk or face service.
   against the original with the same CPU budget. Require a confirmed
   moving return before the pause, preserve the other subjects and
   report misses, false positives, fragmentation and latency.
-  Log detector demand after motion for CAM-24e.
 
 - [ ] CAM-23c · Verify visits with only a preview reader
   Exercise the actual shadow supervisor on generated Fluent alone
@@ -126,9 +125,9 @@ Never transfer boxes or names between streams.
 - [ ] CAM-24e · Measure whether replay can keep up
   Compare Fluent alone and both passes at one and three cameras.
   Pace quiet, busy and sustained motion. Measure coverage, backlog,
-  CPU, memory and time to final details. Simulate Coral bursts
-  after motion for Fluent, Clear and both. No USB access.
-  Apply the plan's capacity decision.
+  CPU, memory and time to final details. Apply the plan's capacity
+  decision. If detection is slow, Coral bursts after motion are an
+  option for either pass. No USB access.
 
 ### CAM-25 · Improve one visit over time
 

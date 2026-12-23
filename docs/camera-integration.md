@@ -100,9 +100,7 @@ through all four phases.
    scans. Test separate held-out speeds, directions, distance, lighting,
    two people, a stationary car, an animal and a moving vehicle. Check
    false starts, ID switches, first confirmation and longest reliable run.
-   Record detector calls and burst lengths after motion for the
-   [Coral comparison](#when-to-try-the-coral) in CAM-24e. Avoid
-   changing identity thresholds to improve tracking counts.
+   Avoid changing identity thresholds to improve tracking counts.
 3. **23c — Verify the service.** Start with the [generated RTSP visit](services/camera/verification.md#generated-rtsp-visit)
    and disposable storage. Use preview only with zero pre-roll. Assert
    no main endpoint lookup, timing request or external trigger, and
@@ -180,13 +178,11 @@ still outrun the worker.
 
 ### When to try the Coral
 
-**Keep the existing USB Coral available to both passes.** Start with
-CPU as the baseline and fallback. In CAM-24e, explicitly evaluate short
-bursts of object detection after motion, even if CPU keeps up. Compare
-Fluent live scans, Clear replay of selected regions and sharing the
-device between them. Give fresh scans priority when both need it.
-Record the expected benefit for each pass and what needs a hardware
-check. Use simulated scheduling and faults only in the coding queue.
+**Optional acceleration for either pass.** Start on CPU. If object
+detection slows the first report or delays better details, the existing
+USB Coral could handle short bursts after motion on Fluent, Clear or
+both. CPU alone is sufficient when it meets the timing and coverage
+goals. No Coral comparison or hardware trial is required.
 
 The [earlier USB trial](services/camera/verification.md#usb-coral-results)
 measured about 55–57 tiled detector calls/s against about 38 for ONNX

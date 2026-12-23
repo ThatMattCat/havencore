@@ -46,10 +46,9 @@ and release rehearsal](camera-integration.md#cam-26).
   Test independent guards, revocation, erasure and switchback while
   other cameras keep running. Check shared scanner fairness.
 
-- **USB Coral hardware follow-up.** Use the CAM-24e measurements to
-  plan a separately approved [burst trial](camera-integration.md#when-to-try-the-coral)
-  for Fluent, Clear or both after motion. Evaluate continuous use
-  separately.
+- **Optional speedup.** If CPU detection is slow on Fluent or Clear,
+  consider [short Coral bursts after motion](camera-integration.md#when-to-try-the-coral).
+  Any hardware trial needs separate approval.
 
 - **Validate direct tracking before expanding CAM-16.** The
   [temporary motion trial](services/camera/verification.md#direct-motion-trial)
