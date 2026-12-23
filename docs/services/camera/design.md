@@ -326,8 +326,12 @@ each stream still admitted one scan at a time. The test child could
 prepare the next masked picture while waiting for the crop decision
 on the current one. It kept both pictures private and sent only
 the requested previews and crops in presentation order. Both codecs
-accumulated lag even with searches off. Measure the delays during
-overlap and require a [full retest](../../camera-integration.md#cam-24)
+accumulated lag even with searches off. [Timing the overlap](verification.md#combined-replay-delays)
+showed that regular scans took most of each chunk. The next CPU
+experiment will run the two detector calls for one Clear scan
+concurrently. Keep one pending frame, preserve input order and
+discard the whole scan if either call fails or becomes stale.
+Require a [full retest](../../camera-integration.md#cam-24)
 at 10 samples/s before connecting the passes. Use a broad window around
 the activity, then build a self-contained result entirely on Clear.
 For a person, select native face views from that same track. For an

@@ -6,6 +6,7 @@ import os
 import platform
 import sys
 from contextlib import asynccontextmanager
+from time import monotonic_ns
 
 from haven_camera import unpack
 from haven_camera.worker import limit_memory, subprocess_worker
@@ -78,9 +79,15 @@ def frame_codec(header, parameters):
 class Lookahead:
     """Prepare one more Clear picture while the parent scans the previous one."""
 
-    def __init__(self, pool):
+    def __init__(self, pool, trace=None):
         self.pool = pool
+        self.trace = trace
         self.pending = self.skipped = None
+
+    def tick(self):
+        # Relative microseconds keep the two-second fixture's timing footer
+        # within the existing 4096-byte line limit. Linux shares this clock.
+        return monotonic_ns() // 1000 - self.trace["ready"]
 
     def codec(self, header, parameters):
         if self.pending is not None or self.skipped is not None:
@@ -89,19 +96,31 @@ class Lookahead:
         return self
 
     def decode(self, packet):
-        yield from self.decoder.decode(packet)
+        if self.trace is not None:
+            start = self.tick()
+        frames = self.decoder.decode(packet)
+        if self.trace is not None:
+            # The generator can suspend across a whole preview round trip.
+            self.trace["decode"].append((start, self.tick()))
+        yield from frames
         if packet is None:
             # Release this group before the next keyframe. Deliver the last
             # delayed picture before acknowledging a new group or plan end.
             self.decoder = None
             self.finish()
 
-    @staticmethod
-    def prepare(frame, mask, small_mask, size):
+    def prepare(self, frame, mask, small_mask, size):
+        if self.trace is not None:
+            start = self.tick()
         unpack.preview_bytes(size, frame.width, frame.height)
         rgb = unpack._masked(frame, mask)
+        if self.trace is not None:
+            masked = self.tick()
         small = rgb.reformat(*size, format="rgb24", interpolation="AREA")
-        return rgb, small_mask.apply(unpack._rgb(small), *size)
+        data = small_mask.apply(unpack._rgb(small), *size)
+        if self.trace is not None:
+            self.trace["prepare"].append((start, masked, self.tick()))
+        return rgb, data
 
     def preview(self, source, output, sequence, frame, mask, small_mask, size):
         if size is None:
@@ -123,7 +142,11 @@ class Lookahead:
             return
         source, output, sequence, size, future = self.pending
         self.pending = None
+        if self.trace is not None:
+            start = self.tick()
         rgb, data = future.result()
+        if self.trace is not None:
+            self.trace["wait"].append((sequence, start, self.tick()))
         # Only the decoder thread touches either pipe. One preview, decision
         # and crop response at a time, bound to this exact masked plane.
         output.write(json.dumps([sequence, size]).encode() + b"\n")
@@ -174,9 +197,11 @@ async def experiment(threaded, timings=None, *, bands=False, heap=False, overlap
         raise ValueError("band comparison requires frame threads")
     if heap and not bands:
         raise ValueError("heap comparison requires banded resize")
-    if overlap and (not heap or timings is not None):
-        raise ValueError("overlap requires unprofiled heap preparation")
+    if overlap and not heap:
+        raise ValueError("overlap requires heap preparation")
     variant = "bands" if bands else "frame" if threaded else "serial"
+    if overlap and timings is not None:
+        timings["launch"] = monotonic_ns() // 1000
     async with subprocess_worker(
         sys.executable,
         __file__,
@@ -188,6 +213,8 @@ async def experiment(threaded, timings=None, *, bands=False, heap=False, overlap
         if timings is not None:
             line = await asyncio.wait_for(child.stdout.readline(), 1)
             timings.update(json.loads(line))
+    if overlap and timings is not None:
+        timings["reaped"] = monotonic_ns() // 1000
 
 
 def run(create):
@@ -229,9 +256,24 @@ if __name__ == "__main__":
             unpack._masked = lambda frame, mask: BandedRGB(masked(frame, mask), pool)
             if sys.argv[1] == "overlap":
                 with ThreadPoolExecutor(max_workers=1) as preparation:
-                    pipeline = Lookahead(preparation)
+                    trace = None
+                    if sys.argv[2] == "profile":
+                        import av  # noqa: F401 - include unpack's import in startup
+
+                        trace = {
+                            "ready": monotonic_ns() // 1000,
+                            "decode": [],
+                            "prepare": [],
+                            "wait": [],
+                        }
+                    pipeline = Lookahead(preparation, trace)
                     unpack._preview = pipeline.preview
-                    run(pipeline.codec)
+                    if trace is None:
+                        run(pipeline.codec)
+                    else:
+                        unpack._run(pipeline.codec)
+                        trace["done"] = monotonic_ns() // 1000
+                        print(json.dumps(trace, separators=(",", ":")), flush=True)
             else:
                 run(frame_codec)
     else:

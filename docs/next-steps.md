@@ -302,19 +302,26 @@ Never transfer boxes or names between streams.
   design, plan, milestones and board. No service or live changes.
   Keep Fluent. Hold CAM-25 for CAM-24k and CAM-24l.
 
-- [ ] CAM-24k · Measure delays during combined replay
+- [x] CAM-24k · Measure delays during combined replay
   Profile [bounded overlap](camera-integration.md#cam-24) on both
   codecs with and without searches. Separate startup, preparation,
   pipe, scans, crops and cleanup. Check against unprofiled walks.
   Select one CPU change from measured delays. Keep Fluent and
   hold CAM-25 for a full retest.
+  **Measured.** Across [20 generated walks](services/camera/verification.md#combined-replay-delays)
+  regular Clear scans took 59–64% of profiled chunk time. All
+  search walks fell behind. Test parallel calls within one scan.
+  Keep Fluent and hold CAM-25. Passed 161 camera tests, 40 repeated
+  from the source archive, three queue tests and Ruff. Checked
+  timings, links and [commands](../services/camera/README.md#timing-combined-replay).
+  Updated design, milestones, plan and board. No service or live changes.
 
-- [ ] CAM-24l · Retest one measured improvement
-  Compare the 24k choice with [combined replay](camera-integration.md#cam-24).
-  Repeat the full trial on both codecs at 10 fps.
-  Require prompt Fluent, moving coverage, exact masked crops, useful
-  detail, safe stalls and stable backlog through drain. On failure
-  keep Fluent, hold CAM-25 and revise the queue.
+- [ ] CAM-24l · Retest parallel Clear calls
+  Compare serial and parallel calls within one scan.
+  Run full [combined replay](camera-integration.md#cam-24) on both
+  codecs at 10 fps. Require prompt Fluent, moving coverage, exact
+  masked crops, useful detail, safe stalls and stable backlog
+  through drain. On failure keep Fluent, hold CAM-25 and revise.
 
 ### CAM-25 · Improve one visit over time
 

@@ -707,6 +707,48 @@ person passes, live overwrites, and first track and person p95.
 A stalled reader must leave replay incomplete with no final timing.
 Compare gate and search results on the distant drawings and clutter.
 
+#### Timing combined replay
+
+Use the same Linux setup and pinned model as [combined replay](#combined-clear-replay).
+Run the [timing comparison](../../docs/services/camera/verification.md#combined-replay-delays)
+on an otherwise idle test host with local asyncio wake-ups enabled.
+
+```sh
+out=$(mktemp -d)
+OPENBLAS_NUM_THREADS=1 PYTHONPATH=. timeout --kill-after=5s 600s \
+  python -B tests/replay_capacity.py --combined --profile-clear \
+  --case sustained > "$out/pairs.jsonl"
+PYTHONPATH=.:tests python -B -m unittest -v test_replay_capacity test_clear_tracks
+```
+
+Each codec uses one generated 24 s walk. After Fluent alone, replay
+the same packets twice without searches and twice with searches.
+HEVC runs each control first. H.264 runs each profile first. Check
+coverage and timing against the adjacent control. A null
+`overlap_profile` means no instrumentation. An empty list means no
+complete replay. Only this one-camera 10 fps case supports combined
+profiling. The separate [serial timing](#profile-clear-replay)
+still uses cProfile.
+
+For a complete profile, match each row to the corresponding
+`cameras[0].replay.service_ms` and `chunks_ms` entry. Use only
+chunks validated by 24,000 ms to measure sustained throughput.
+
+- `wall_ms` divides elapsed service time among child startup, packet
+  decode, waiting for prepared pixels, preview transfer, scanning,
+  choosing crops, the crop round trip, optional native search,
+  receiving results, cleanup and remaining work. The pipe timings
+  include copies and validation. The remainder includes sending
+  compressed packets and acknowledgements.
+- `work_ms` reports overlapping activity. Native conversion and masking
+  precede resize and preview masking. `during_scan` measures how much
+  preparation ran during regular scans. `first_wait` is part of
+  `wall_ms.wait`. Never add these times to the chunk total.
+- `clear_pair_scans` and `clear_pair_s` count two-image Clear submissions
+  and their dispatch time through drain, a subset of `inference_s.main`.
+  One pending frame can require two serial model calls. The optional
+  native search uses a separate single-image submission.
+
 ## Private event evidence
 
 CAM-04e adds a private [PostgreSQL catalog](haven_camera/evidence.sql)

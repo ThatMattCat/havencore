@@ -4,8 +4,9 @@
 Keep Fluent for the first report. [Combined CPU replay](services/camera/verification.md#combined-clear-replay)
 kept the moving subjects and returned exact Clear crops on one
 generated camera. Work still accumulated during sustained motion,
-especially with optional detail searches. Measure where time goes
-under load and repeat the capacity check before connecting visits.
+especially with optional detail searches. [Regular Clear scans](services/camera/verification.md#combined-replay-delays)
+took 59–64% of chunk time. Test running both model calls for one
+scan concurrently and repeat the capacity check before connecting visits.
 The goal remains one visit with updates as better evidence arrives,
 including faces for people and supported details for other objects.
 The [active queue](next-steps.md#next-steps) ends with an isolated

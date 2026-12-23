@@ -20,6 +20,7 @@ import av
 from detail_comparison import child_cpu
 from detail_comparison import generate as objects
 from focus_comparison import assign, reference, summary
+from replay_profile import OverlapProfile
 from replay_worker import BANDS, HEAP_SUPPORTED, experiment
 from stream_choice import MASKS, PLANE, generate
 
@@ -191,6 +192,7 @@ class TrialPool(CoralPool):
         super().__init__(cameras, None, model, cpu)
         self.service = Counter()
         self.calls = Counter()
+        self.clear_pairs = []
         self.waits = defaultdict(list)
         self.queued = {}
         self.pending = set()
@@ -233,6 +235,10 @@ class TrialPool(CoralPool):
         try:
             result = await super()._dispatch(source, images, current, deadline)
             self.calls[role] += len(images)
+            if role == "main" and len(images) == 2:
+                # Two sequential detector calls in one Clear scan. Exclude
+                # single-image scans, including all native detail searches.
+                self.clear_pairs.append(perf_counter() - start)
             return result
         finally:
             self.service[role] += perf_counter() - start
@@ -246,7 +252,8 @@ class Usage:
         self.bands = bands
         self.heap = heap
         self.overlap = overlap
-        self.timings = Counter() if profile else None
+        self.profile = OverlapProfile() if profile and overlap else None
+        self.timings = Counter() if profile and not overlap else None
         self.children = {}
         self.peak = 0
         self.parent_threads = 0
@@ -260,7 +267,7 @@ class Usage:
         async with (
             experiment(
                 self.threaded,
-                self.timings,
+                self.profile.child if self.profile else self.timings,
                 bands=self.bands,
                 heap=self.heap,
                 overlap=self.overlap,
@@ -694,7 +701,7 @@ async def trial(
         if (
             count != 1
             or fps != 10
-            or profile
+            or (profile and case != "sustained")
             or samples is not None
             or mode not in ("replay", "gate", "search")
         ):
@@ -710,6 +717,9 @@ async def trial(
         with (
             patch("haven_camera.ingest.worker", usage.watch),
             patch("haven_camera.recovery.worker", usage.watch),
+            patch("haven_camera.ingest.decode", usage.profile.decode)
+            if usage.profile
+            else nullcontext(),
         ):
             async with (
                 TrialPool(names, model, cpu) as pool,
@@ -749,9 +759,14 @@ async def trial(
         else None,
         "heap_reuse": heap if mode == "prepare" or combined else None,
         "combined": combined,
+        "overlap_profile": usage.profile.report(cameras[0]["replay"])
+        if usage.profile
+        else None,
         "cpu_sessions": len(pools),
         "peak_parent_threads": usage.parent_threads,
         "clear_wait_s": round(clear_pool.clear_wait, 3),
+        "clear_pair_scans": len(clear_pool.clear_pairs),
+        "clear_pair_s": round(sum(clear_pool.clear_pairs), 3),
         "wait_ms": {
             role: percentiles([t * 1000 for t in times])
             for lane in pools
@@ -871,8 +886,15 @@ async def compare(
             if combined and case == "sustained":
                 modes += ("search",)
             for mode in modes:
-                repeat = compare_threads and mode != "fluent"
-                for threaded in (False, True) if repeat else (False,):
+                variants = [(False, profile and not combined)]
+                if combined and profile and mode != "fluent":
+                    # Pair each measured walk with the same uninstrumented
+                    # packets. Reverse order on the second codec.
+                    order = (False, True) if codec == "hevc" else (True, False)
+                    variants = [(False, p) for p in order]
+                elif compare_threads and mode != "fluent":
+                    variants.append((True, profile))
+                for threaded, measured in variants:
                     result = await trial(
                         model,
                         cpu,
@@ -883,7 +905,7 @@ async def compare(
                         mode,
                         fps,
                         threaded=threaded,
-                        profile=profile,
+                        profile=measured,
                         combined=combined and mode != "fluent",
                     )
                     print(json.dumps(result), flush=True)
@@ -945,10 +967,12 @@ def run() -> None:
     ) and not HEAP_SUPPORTED:
         parser.error("heap comparison requires Linux with glibc")
     if options.combined:
-        if options.cameras == 3 or options.fps != 10 or options.profile_clear:
-            parser.error(
-                "combined replay requires one camera at 10 fps without profiling"
-            )
+        if options.cameras == 3 or options.fps != 10:
+            parser.error("combined replay requires one camera at 10 fps")
+        if options.profile_clear:
+            options.case = options.case or ["sustained"]
+            if options.case != ["sustained"]:
+                parser.error("combined profiling requires --case sustained")
         options.cameras = 1
     if options.comparison:
         options.case = options.case or ["busy", "sustained"]

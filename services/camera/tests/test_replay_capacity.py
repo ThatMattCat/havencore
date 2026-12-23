@@ -25,6 +25,7 @@ if EXTRAS:
         timing,
         trial,
     )
+    from replay_profile import OverlapProfile, account
     from replay_worker import (
         BANDS,
         BandedRGB,
@@ -289,7 +290,6 @@ class CapacityTests(unittest.IsolatedAsyncioTestCase):
         for n, mode, fps, kwargs in (
             (3, "replay", 10, {}),
             (1, "replay", 5, {}),
-            (1, "replay", 10, {"profile": True}),
             (1, "replay", 10, {"samples": []}),
             (1, "scan", 10, {}),
         ):
@@ -309,6 +309,100 @@ class CapacityTests(unittest.IsolatedAsyncioTestCase):
             [("fluent", False), ("replay", True), ("search", True)],
         )
         self.assertTrue(all(c.args[2] is scene for c in run.await_args_list))
+
+    async def test_combined_profiles_pair_both_policies_on_identical_packets(self):
+        model = Path("unused")
+        scene = (model, model, [])
+        with self.assertRaisesRegex(ValueError, "one full"):
+            await trial(
+                model,
+                None,
+                scene,
+                "busy",
+                "hevc",
+                1,
+                "replay",
+                combined=True,
+                profile=True,
+            )
+        for codec, order in (("hevc", (False, True)), ("h264", (True, False))):
+            with (
+                patch("replay_capacity.CpuDetector"),
+                patch("replay_capacity.trial", return_value={}) as run,
+                patch("builtins.print"),
+            ):
+                await compare(
+                    model,
+                    {"sustained": scene},
+                    codec,
+                    (1,),
+                    10,
+                    combined=True,
+                    profile=True,
+                )
+            self.assertEqual(
+                [(c.args[6], c.kwargs["profile"]) for c in run.await_args_list],
+                [("fluent", False)]
+                + [(mode, p) for mode in ("replay", "search") for p in order],
+            )
+            for call in run.await_args_list:
+                self.assertIs(call.args[2], scene)
+                self.assertEqual(call.kwargs["combined"], call.args[6] != "fluent")
+
+    def test_combined_profile_counts_flush_overlap_only_once(self):
+        # The second preview starts before the prior search returns. Its
+        # decode, ready wait and part of its transfer are already covered.
+        child = {
+            "launch": 40,
+            "ready": 100,
+            "done": 395,
+            "reaped": 410,
+            "decode": [(10, 20), (148, 155)],
+            "prepare": [(20, 40, 50), (55, 110, 175)],
+            "wait": [(8, 30, 55), (6, 155, 180)],
+        }
+        choices = [(8, 160, 240), (6, 290, 370)]
+        receipts = [(8, 250, 285), (6, 380, 385)]
+        scans = [(170, 230), (300, 360)]
+        searches = [(252, 282)]
+        wall, work = account(child, choices, receipts, scans, searches)
+        self.assertEqual(
+            wall,
+            {
+                "startup": 60,
+                "cleanup": 15,
+                "decode": 10,
+                "wait": 25,
+                "preview_pipe": 10,
+                "crop_pipe": 20,
+                "choose": 40,
+                "receive": 10,
+                "scan": 120,
+                "search": 30,
+            },
+        )
+        self.assertEqual(
+            work,
+            {
+                "first_wait": 25,
+                "decode": 17,
+                "native": 75,
+                "resize": 75,
+                "during_scan": 60,
+            },
+        )
+        profile = OverlapProfile()
+        profile.chunks.append((wall, work))
+        self.assertEqual(profile.report({"complete": False}), [])
+        (row,) = profile.report({"complete": True, "service_ms": [0.4]})
+        self.assertAlmostEqual(sum(row["wall_ms"].values()), 0.4)
+        self.assertEqual(row["wall_ms"]["other"], 0.06)
+        with self.assertRaisesRegex(ValueError, "overlapping"):
+            profile.report({"complete": True, "service_ms": [0.3]})
+        with self.assertRaisesRegex(ValueError, "inconsistent"):
+            account(child, choices, receipts[::-1], scans, searches)
+        with self.assertRaisesRegex(ValueError, "incomplete"):
+            account(child, choices, receipts, scans[:-1], searches)
 
     def test_dropped_passes_and_delayed_first_match_count_from_visibility(self):
         target = box(0.5)
@@ -483,6 +577,8 @@ class CapacityTests(unittest.IsolatedAsyncioTestCase):
             result = await trial(*args, 1, "scan", dedicated=True)
         load.assert_called_once_with(model)
         self.assertEqual(result["cpu_sessions"], 2)
+        self.assertEqual(result["clear_pair_scans"], 1)
+        self.assertLessEqual(result["clear_pair_s"], result["inference_s"]["main"])
         self.assertEqual(result["calls"], {"sub": 1, "main": 2})
         self.assertEqual(result["pool"], {"busy": 1, "cpu_frames": 2})
         for role in ("sub", "main"):

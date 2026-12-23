@@ -4937,6 +4937,131 @@ These CPU tests used generated video only. No physical camera,
 accelerator, recognition, visit writes, deployment or delivery.
 Longer operation and interference with chat or voice remain untested.
 
+### Combined replay delays
+
+CAM-24k, 2026-12-23 UTC, camera 0.35.10. **Keep Fluent and hold
+CAM-25.** Regular Clear scans took most of each two-second chunk.
+The next CPU experiment will run two detector calls for the same
+Clear scan in parallel. No change to the service.
+
+**Method.** The [paired timing runs](../../../services/camera/README.md#timing-combined-replay)
+repeat [combined replay](#combined-clear-replay) on one generated
+camera with working local asyncio wake-ups. Each codec starts with
+Fluent alone. Each pair uses identical packets for an unprofiled
+control and a profile. The control ran first on HEVC and second on
+H.264. Group 1 used the checkout. Group 2 regenerated the fixtures
+from the source archive and added a counter for two-image detector
+submissions in both runs. Model loading and generation are outside
+the 24 s walk. Clear still samples 10 of 20 pictures/s. Only the
+activity interval crosses streams.
+
+**Controls.** Read paired numbers as control / profile. Count only
+whole chunks validated during input for throughput, coverage and
+first → last lag. Lag is elapsed time minus validated source end.
+Drain starts when input ends. The last column compares the sum of
+all 12 chunk service times including drain. A positive value means
+the profile took longer. Shared host load can change between walks.
+
+| Group and policy | Samples/s | Source s by 24 s | Control lag s | Profile lag s | Drain s | Change |
+|---|---:|---:|---:|---:|---:|---:|
+| 1 HEVC replay | 10.18 / 9.97 | 20 / 20 | 2.01 → 2.24 | 2.21 → 2.29 | 2.70 / 2.96 | +2.6% |
+| 1 HEVC search | 8.13 / 7.68 | 16 / 16 | 2.35 → 6.00 | 2.81 → 7.08 | 9.41 / 8.12 | -3.9% |
+| 1 H.264 replay | 9.09 / 9.62 | 18 / 20 | 2.15 → 4.04 | 2.26 → 2.96 | 5.32 / 3.83 | -5.3% |
+| 1 H.264 search | 7.95 / 7.85 | 16 / 16 | 2.77 → 6.34 | 2.79 → 6.58 | 9.12 / 9.64 | +1.7% |
+| 2 HEVC replay | 9.53 / 8.80 | 20 / 18 | 2.06 → 3.65 | 2.35 → 4.65 | 4.76 / 4.90 | +2.3% |
+| 2 HEVC search | 7.77 / 7.46 | 16 / 16 | 2.48 → 6.78 | 2.54 → 7.64 | 10.47 / 10.85 | +1.2% |
+| 2 H.264 replay | 8.93 / 8.73 | 18 / 18 | 2.38 → 4.37 | 2.15 → 4.83 | 4.99 / 6.57 | +5.9% |
+| 2 H.264 search | 8.26 / 7.74 | 18 / 16 | 2.41 → 6.00 | 2.80 → 6.85 | 8.74 / 9.26 | +1.7% |
+
+Profiles varied from 5.3% faster to 5.9% slower than their controls
+through drain. This comparison cannot isolate small profiling costs.
+The first HEVC pair straddled 10 samples/s. In group 2 even ordinary
+replay fell behind on both codecs. With searches on,
+lag grew in all eight walks even though all drained.
+
+**Coverage.** All 16 Clear walks validated 480 pictures and sampled
+240. Each profile matched its control on all moving passes and crop
+counts. Each walk confirmed 84 outbound, 30 return and 72 moving
+bicycle samples and returned 102 person crops. Each search walk
+added 42 native calls, 31.5 MiB and six vehicle boxes. On smaller
+[reordered inputs](../../../services/camera/tests/test_clear_tracks.py),
+profiled previews and exact masked crops matched the serial control
+on both codecs at full and half cadence through flush.
+
+Across 20 walks including four Fluent-only controls, Fluent p95 was
+420 ms for the first track and 409 ms for person confirmation over
+240 passes. The first HEVC search pair lost two previews in the
+control and one in the profile, the only overwrites in 4,800
+measured previews. All moving passes survived. Combined walks
+used 177–211 CPU seconds through drain. Sampled peak RSS reached
+1,320 MiB and the largest sampled ring was 24.5 MiB.
+
+**Where each chunk spent time.** Means in ms over the indicated
+number of profiled chunks validated during input. The [profiler](../../../services/camera/tests/replay_profile.py)
+matches child and parent events by Clear packet sequence on the same
+Linux monotonic clock. Columns partition wall time before rounding.
+
+| Group and policy | Chunks | Total | Start / cleanup | Decode / wait | Preview / crop pipes | Scan | Choose / receive | Search | Other |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 1 HEVC replay | 10 | 2006 | 228 / 90 | 212 / 108 | 93 / 27 | 1194 | 14 / 3 | 0 | 37 |
+| 1 HEVC search | 8 | 2605 | 230 / 94 | 213 / 110 | 109 / 47 | 1543 | 111 / 5 | 114 | 30 |
+| 1 H.264 replay | 10 | 2079 | 230 / 78 | 145 / 128 | 86 / 27 | 1273 | 13 / 3 | 0 | 96 |
+| 1 H.264 search | 8 | 2547 | 231 / 85 | 141 / 76 | 116 / 46 | 1541 | 118 / 5 | 118 | 69 |
+| 2 HEVC replay | 9 | 2273 | 229 / 93 | 207 / 103 | 98 / 28 | 1456 | 13 / 3 | 0 | 44 |
+| 2 HEVC search | 8 | 2682 | 228 / 90 | 213 / 102 | 123 / 49 | 1583 | 119 / 5 | 128 | 41 |
+| 2 H.264 replay | 9 | 2291 | 228 / 87 | 151 / 100 | 96 / 32 | 1467 | 13 / 3 | 0 | 114 |
+| 2 H.264 search | 8 | 2583 | 230 / 90 | 141 / 82 | 117 / 48 | 1564 | 109 / 5 | 115 | 82 |
+
+- Start runs from launch through the PyAV import. Cleanup includes
+  the timing footer, pipe closure and child reaping. Decode times
+  the packet and flush calls. Frame threads can continue in parallel.
+  Wait measures blocking on the next masked picture.
+- Preview runs from the child starting its write to the parent choosing
+  crops. Crop runs from returning the decision through receiving the
+  masked bytes, including copying and validation. At flush a new wait
+  or transfer can start while the parent consumes the previous result.
+  Charge that overlap once to the parent.
+- Scan includes motion, window preparation and ordinary detection.
+  Choose covers tracking and crop selection, including the finer
+  motion gate with searches on. Receive covers remaining tracking,
+  view extraction and scoring. Search isolates native refinement.
+  Other includes compressed packet input, acknowledgements, codec
+  setup, scheduling gaps and final validation.
+
+**Work hidden by overlap.** The same eight profiles averaged
+415–721 ms per chunk converting and masking native RGB and
+531–564 ms resizing and masking the preview. Of the combined
+946–1,271 ms, 75–80% ran during ordinary scans. Adding preparation
+to the table would count that time twice. The first picture alone
+accounted for 68–103 ms of visible wait. All subsequent waits
+together averaged 4–59 ms. Startup and cleanup together cost
+308–323 ms, less than the 547–682 ms shortfall with searches.
+
+**Why target ordinary scans.** Across 70 profiled chunks validated
+during motion, regular scans accounted for 59–64% of each walk's
+mean service time. Each walk had 239 regular detector submissions.
+The [repeat counter](../../../services/camera/tests/replay_capacity.py)
+measured 238 two-image submissions per Clear walk. Those calls
+consumed 12.13–14.20 s through drain, 91.4–99.8% of Clear detector
+dispatch time including optional searches. Waiting for dispatch
+took just 4–6 ms per profiled walk.
+
+**Decision for CAM-24l.** Test concurrent execution of the two
+[serial detector calls](../../../services/camera/haven_camera/detection.py)
+within one Clear scan. Give the second input its own pinned CPU
+session. Keep the same images, ordered results, one pending frame
+and one deadline. Leave Fluent and the optional search unchanged.
+
+The HEVC search repeat illustrates the risk. Two-image dispatch
+took 14.09 s across 12 profiled chunks. Even halving that time with
+all else fixed would lower mean service through drain from 2,723
+to 2,135 ms per two-second chunk. Faster scans could also expose
+more preparation waits. Measure CPU contention, memory
+and Fluent losses in the [full retest](../../camera-integration.md#cam-24).
+These walks alone cannot establish capacity or unlock CAM-25.
+No physical inputs, accelerator, recognition, visit writes, delivery
+or deployment.
+
 ## Release and recovery
 
 Use the [quick start](runbook.md) for dashboard access.

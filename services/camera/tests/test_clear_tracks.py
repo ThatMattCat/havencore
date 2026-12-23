@@ -21,6 +21,7 @@ from haven_camera.video import preview_bytes
 
 EXTRAS = all(find_spec(n) for n in ("av", "PIL", "numpy", "lap"))
 if EXTRAS:
+    from replay_profile import OverlapProfile
     from replay_worker import HEAP_SUPPORTED, experiment
     from test_detection import Recorded
 
@@ -235,6 +236,20 @@ class ClearTrackTests(unittest.IsolatedAsyncioTestCase):
                             child = experiment(True, **variant)
                             with patch.object(recovery, "worker", return_value=child):
                                 self.assertEqual(await collect(feed, fps), control)
+                            profile = OverlapProfile()
+                            child = experiment(True, profile.child, **variant)
+                            with (
+                                patch.object(recovery, "worker", return_value=child),
+                                patch("haven_camera.ingest.decode", profile.decode),
+                            ):
+                                self.assertEqual(await collect(feed, fps), control)
+                            self.assertEqual(len(profile.child["wait"]), 2 * fps)
+                            ((wall, work),) = profile.chunks
+                            self.assertGreater(wall["startup"], 0)
+                            self.assertGreater(wall["cleanup"], 0)
+                            self.assertGreater(wall["scan"], 0)
+                            self.assertGreater(work["native"], 0)
+                            self.assertGreater(work["resize"], 0)
                         continue
                     timings = Counter()
                     child = experiment(True, timings, **variant)
