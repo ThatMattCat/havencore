@@ -533,13 +533,23 @@ Isolated tests only. Keep existing grants and the worker history-only.
   [milestone](camera-integration.md#milestones) and [backlog](todo.md#camera-service-follow-ups).
   Synthetic only. No runtime or grant changes, hardware, delivery or rollout.
 
-- [ ] CAM-26e · Package the CPU candidate and record readiness
+- [x] CAM-26e · Package the CPU candidate and record readiness
   Rehearse upgrade, simulated load, recovery and emergency stop.
   Verify operator commands on disposable inputs. Check the independent
   CPU package and the [test-only Coral path](../services/camera/README.md#coral-image-and-device-free-check)
   without USB. Record versions, measured limits and unresolved gates
   in the milestone record. Stop before any hardware, household input,
   install or deployment.
+  - [CPU 0.35.18](services/camera/verification.md#two-pass-release-rehearsal)
+    passed upgrade, a virtual day of buffer load, emergency stop and
+    restore after erasure. Coral fell back to CPU without USB. Verified
+    [operator commands](services/camera/operator.md#disposable-command-checks),
+    553 camera tests, three guarded runs, 50 current agent tests, an
+    older reader, three queue tests, Ruff, shell, links and checksums.
+    Updated the [milestone](camera-integration.md#milestones), guides,
+    [readiness](services/camera/readiness.md), board and backlog.
+    Roll back to 0.35.4 only for compatible shadow history. Keep
+    two-pass processing off and history-only. No hardware or rollout.
 
 ### CAM-21 · Connect direct video to camera visits
 

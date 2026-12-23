@@ -26,6 +26,8 @@ writer with a guard on both legacy trigger paths. The pilot and its
 is an explicit history-only option for one generated camera.
 Use the [two-pass rehearsal](#rehearse-two-passes-through-the-agent) to
 check one generated camera through the agent and back to legacy ownership.
+The [CPU candidate](../../docs/services/camera/verification.md#two-pass-release-rehearsal)
+has passed isolated release checks. Keep processing off.
 The [paired rehearsal](#rehearse-a-connected-visit) covers optional consumers.
 The [private preflight](../../docs/services/camera/preflight.md) compares
 a local worksheet with settings and inventory. Run the synthetic example
@@ -2708,6 +2710,16 @@ using a separate ONNX session. Neither case needs a USB device or the Coral imag
 OPENBLAS_NUM_THREADS=1 services/camera/test-face-pilot.sh --two-pass
 ```
 
+The CPU loopback case also checks [recovery after erasure](tests/two_pass_smoke.py).
+After switchback, the driver backs up the stopped camera schema and
+matching media directory. It erases the synthetic profile from camera
+history and saves a newer checkpoint. In a fresh database on the
+driver's disposable PostgreSQL server it restores the old dump, then
+runs `init` and `history-restore` twice. Expect one erased profile
+fingerprint and no stale visit, paths, face decisions or notices.
+The test excludes the gallery. Keep [coordinated recovery](../../docs/services/camera/preflight.md#recovery-evidence)
+separate.
+
 For the [agent contract check](../../docs/services/camera/verification.md#two-pass-agent-reads),
 set `HAVEN_CAMERA_TEST_REPORTS` to a new file under a private temporary
 directory before running this command. The H.264 case exports three
@@ -2944,7 +2956,7 @@ USB or GPU are needed. See the [results and limitations](../../docs/services/cam
 
 ### Rehearse an upgrade and rollback
 
-Use the [rehearsal pins](../../docs/services/camera/verification.md#pinned-release-rehearsal)
+Use the [rehearsal pins](../../docs/services/camera/verification.md#two-pass-release-rehearsal)
 or build from the corresponding clean Git exports. Use `docker build
 --iidfile` for each image and keep the IDs with the local package inventories.
 The test mounts the checked-out agent code read-only, so match that source
@@ -2981,12 +2993,21 @@ reviewed history, erased profiles or retention cutoffs, follow the
 [reader restrictions](EXTENDING.md#upgrade-or-revert) and the
 [guarded switchback](#stop-or-switch-back).
 
-For the separate 24-hour virtual reader test use the camera Python
-environment with the test extras and run
-`python services/camera/tests/day_replay.py`. This exercises the real
-buffers with generated packets and a simulated consumer. It opens no
-streams. Expect eight stalls per camera, stale packet rejection, at most
-one pending preview per camera and empty rings after stop.
+For the separate 24-hour virtual reader test, use a clean export or
+the unpacked source archive. Set `tests` to its absolute camera tests
+directory. Run against the CPU image by ID without a worker, streams
+or model files.
+
+```sh
+docker run --pull never --rm --network none --read-only --cap-drop ALL \
+  --security-opt no-new-privileges -v "${tests:?}:/checks:ro" \
+  --entrypoint python "$(cat "$trial/cpu.id")" -Bu /checks/day_replay.py
+```
+
+Expect eight stalls per camera, stale packet rejection, at most one
+pending preview per camera and empty rings after stop. This exercises
+the real buffers with a simulated consumer. Check decoding and inference
+separately with the [guarded worker](#guarded-two-pass-worker).
 
 ### Operator configuration
 

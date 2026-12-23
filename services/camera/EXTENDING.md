@@ -132,6 +132,18 @@ missing observation require different fixes. See [scenario v1](README.md#scenari
 
 ## Upgrade or revert
 
+**CPU candidate from 0.35.4.** The [0.35.18 rehearsal](../../docs/services/camera/verification.md#two-pass-release-rehearsal)
+used an older shadow catalog. Stop all writers, preserve the matching
+volume and take a checkpoint. Run `haven-camera-settings init` offline
+and compare active and known-good revisions before starting any reader.
+Reconcile an older copy with the latest [history checkpoint](README.md#recover-a-history-backup).
+Only the compatible shadow fixture went back to 0.35.4. That reader
+rejects enabled `clear_replay` and predates hidden first-pass members.
+Keep current readers and cleanup tools on two-pass history, even after
+[switchback](README.md#stop-or-switch-back). Upgrade the agent before
+exposing report stages to clients. Older agents can show different
+times in the list and detail after Clear replaces a path.
+
 Camera 0.35.18 adds [private load counters](README.md#private-load-counters)
 in memory. Restarting with 0.35.17 after a normal stop clears the
 counters and removes the optional health field. No model, settings,

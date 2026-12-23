@@ -84,7 +84,7 @@ The [optional camera service](services/camera/README.md) groups related observat
 
 **Direct video processing is experimental and off by default.** A [temporary camera trial](docs/services/camera/verification.md#live-one-login-walk) tracked a person on both walks past the camera. Timing between streams remains unverified. The trial ran without face matching or saving visits. The [end-to-end rehearsal](docs/services/camera/verification.md#connected-system-rehearsal) used generated inputs. Keep new camera alerts disabled with `AUTONOMY_CAMERA_ALERTS={}` outside isolated tests.
 
-The [next step](docs/camera-integration.md#goal--one-visit-in-two-passes) is to show activity quickly from the lower-resolution feed, then replay buffered high-resolution video in the background. The goal is one visit that gains detail as better views arrive.
+In [two-pass tests](docs/camera-integration.md#cam-26), the lower-resolution feed produced the first report. Buffered high-resolution video then added detail to the same visit. The [CPU candidate](docs/services/camera/verification.md#two-pass-release-rehearsal) passed isolated upgrade and recovery checks. Live comparison and calibration still need separate approval.
 
 ---
 

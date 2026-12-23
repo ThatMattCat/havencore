@@ -3,21 +3,29 @@
 import asyncio
 import json
 import os
+import shutil
+import subprocess
 import unittest
 from contextlib import asynccontextmanager
 from datetime import timedelta
 from pathlib import Path
 from unittest.mock import patch
+from uuid import UUID
 
+import psycopg
 from face_pilot_smoke import KNOWN, GuardedPilot, checker, decisions
 from fastapi.encoders import jsonable_encoder
+from psycopg.conninfo import make_conninfo
 from test_pilot import CAMERA
 from test_rtsp_visit import FPS, MODEL, sequence
+from test_settings import cli
 from test_shadow import until
 from test_two_pass import opt_in
 from test_visit_replay import FULL, MASKS, full_feeds
 
+from haven_camera.evidence import EvidenceStore
 from haven_camera.settings import Recognition
+from haven_camera.visit_feed import VisitFeed
 
 
 @asynccontextmanager
@@ -72,9 +80,102 @@ class TwoPass(GuardedPilot):
 
     def test_rtsp_history_and_switchback(self):
         self.rtsp_history()
+        if pg := os.getenv("HAVEN_CAMERA_TEST_PG"):
+            self.restore_after_erasure(pg)
         if output := os.getenv("HAVEN_CAMERA_TEST_REPORTS"):
             with Path(output).open("x") as file:
                 json.dump(jsonable_encoder(self.reports), file)
+
+    def restore_after_erasure(self, pg):
+        """Apply a newer checkpoint to the stopped pilot's older camera copy."""
+
+        # test-face-pilot.sh supplies its own disposable PostgreSQL container.
+        # Only copy this test schema. The synthetic gallery is a separate store.
+        def postgres(*args, data=b""):
+            return subprocess.run(
+                ["docker", "exec", "-iu", "postgres", pg, *args],
+                input=data,
+                stdout=subprocess.PIPE,
+                timeout=30,
+                check=True,
+            ).stdout
+
+        def settings(dsn, *args):
+            result = cli(*args, env={"HAVEN_CAMERA_SETTINGS_DSN": dsn})
+            self.assertEqual(result.returncode, 0, result.stderr)
+            return json.loads(result.stdout)
+
+        closed = self.reports[-1]["detail"]
+        key = closed["visit_id"]
+        schema = self.db.execute("SELECT current_schema()").fetchone()[0]
+        backup = postgres(
+            "pg_dump",
+            "-Fc",
+            "-n",
+            schema,
+            "--exclude-table=*.people",
+            "--exclude-table=*.face_*",
+            "--exclude-table=*.cameras",
+            "cam_test",
+        )
+        copy = self.root / "copy"
+        shutil.copytree(self.media, copy)
+        inventory = self.root / "inventory.yaml"
+        inventory.write_text(self.inventory.model_dump_json())
+        point = self.root / "latest.history.gz"
+        active = self.store.status().active
+        files = EvidenceStore(self.db, self.media, self.inventory, active)
+        files.erase_profile(UUID(self.person))
+        erased = self.feed.detail(key)
+        self.assertGreater(erased["revision"], closed["revision"])
+        self.assertNotIn(self.person, str(erased))
+        self.assertEqual(
+            settings(self.dsn, "history-checkpoint", point), {"saved": True}
+        )
+
+        postgres("createdb", "-T", "template0", "recovered")
+        postgres("pg_restore", "--exit-on-error", "-d", "recovered", data=backup)
+        dsn = make_conninfo(self.dsn, dbname="recovered")
+        with psycopg.connect(dsn, autocommit=True) as db:
+            # The old copy still has both paths and the synthetic identity.
+            paths = db.execute("""
+                SELECT count(*), count(m.superseded_revision)
+                FROM camera_member_paths p JOIN camera_visit_members m ON m.id=p.member_id
+            """).fetchone()
+            self.assertEqual(paths, (2, 1))
+            self.assertEqual(
+                db.execute(
+                    "SELECT result->>'person_id' FROM camera_visit_faces"
+                ).fetchall(),
+                [(self.person,)],
+            )
+            feed = VisitFeed(db)
+            for _ in range(2):
+                self.assertEqual(settings(dsn, "init")["active"], active)
+                result = settings(
+                    dsn,
+                    "history-restore",
+                    point,
+                    "--inventory",
+                    inventory,
+                    "--media-root",
+                    copy,
+                )
+                self.assertEqual(result, {"removed": 0, "orphans": 0, "damaged": 0})
+                self.assertIsNone(feed.detail(key))
+                self.assertFalse(feed.changes()["items"])
+                counts = db.execute("""
+                    SELECT (SELECT count(*) FROM camera_erased_profiles),
+                           (SELECT count(*) FROM camera_visit_faces),
+                           (SELECT count(*) FROM camera_member_paths),
+                           (SELECT count(*) FROM camera_visit_members),
+                           (SELECT count(*) FROM camera_observations),
+                           (SELECT count(*) FROM camera_visit_outbox)
+                """).fetchone()
+                self.assertEqual(counts, (1, 0, 0, 0, 0, 0))
+        print(
+            "Applied newer erasure twice to an older two-pass copy. No stale visit or paths."
+        )
 
     def test_simulated_coral_history_and_switchback(self):
         self.camera.detector.preferred = "coral_usb"

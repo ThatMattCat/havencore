@@ -135,8 +135,11 @@ walks. The private supervisor counters stay out of client responses.
 verified both agent routes through simulated detector loss, recovery,
 switchback, deletion and expiry on generated H.264 and HEVC. Both
 paired clip strategies missed later usable views. Keep media off.
-[CAM-26e](camera-integration.md#cam-26) covers isolated release and
-recovery checks. Keep expansion separate.
+[CAM-26e](services/camera/verification.md#two-pass-release-rehearsal)
+closes the coding queue. CPU 0.35.18 passed isolated upgrade, virtual
+load, stop, restore and erasure checks. Only compatible shadow data
+went back to 0.35.4. Retain current readers for two-pass history.
+No live processing, client installation or grant change.
 The earlier [one-camera comparison](services/camera/verification.md#two-pass-coral-comparison)
 used generated video. Physical three-camera throughput and sustained
 use remain unverified. Schedule the [USB load check](next-steps.md#coral-load-check)

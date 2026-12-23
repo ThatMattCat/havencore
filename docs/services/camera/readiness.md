@@ -45,7 +45,16 @@ kept one visit across simulated Coral loss, CPU fallback and Clear
 recovery on both codecs. The agent checked both readers through
 switchback, erasure and expiry. A separate paired trial still missed
 later usable faces when clip recovery yielded every 200 ms. Keep the
-two-pass worker off and history-only. Release checks remain open.
+two-pass worker off and history-only.
+
+**CAM-26e update.** [CPU 0.35.18](verification.md#two-pass-release-rehearsal)
+is packaged locally. The isolated upgrade, stop, virtual day and
+restore checks passed. An older dump could not bring back a withdrawn
+identity or either path. Use the current agent for matching list and
+detail times. Keep 0.35.4 away from two-pass history. Coral passed
+device-free tests only in this rehearsal. The [rollout gates](../../next-steps.md#owner-approved-rollout)
+remain separate, including private recovery, calibration, hardware
+checks and sustained load. No approval to start a worker.
 
 The paired pilot and [panorama comparison](verification.md#supervised-decoder-crops)
 now share a selector that transfers masked head regions and gives each

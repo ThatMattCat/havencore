@@ -17,7 +17,7 @@ household activity out of published test results.
 [Sizing](#first-sizing-calculation) · [CPU](#cpu-detection-baseline) · [Coral](#direct-usb-coral-trial) · [Coral image](#coral-image-and-fallback) ·
 [Tracking](#tracker-comparison) · [Face selection](#track-face-selection) · [Shadow](#shadow-comparison) ·
 [Extension kit](#extension-kit) · [Release rehearsal](#isolated-release-rehearsal) · [Test scenes](#required-scenarios) · [Scorecard](#scorecard) ·
-[Vision comparison](#video-model-experiment) · [Connected rehearsal](#connected-system-rehearsal) · [Clear worker reuse](#clear-worker-reuse) · [Private staging](#private-visit-staging) · [Atomic revisions](#atomic-visit-revisions) · [Two-pass rehearsal](#connected-two-pass-rehearsal) · [Rollout](#release-and-recovery)
+[Vision comparison](#video-model-experiment) · [Connected rehearsal](#connected-system-rehearsal) · [Clear worker reuse](#clear-worker-reuse) · [Private staging](#private-visit-staging) · [Atomic revisions](#atomic-visit-revisions) · [Two-pass rehearsal](#connected-two-pass-rehearsal) · [CPU candidate](#two-pass-release-rehearsal) · [Rollout](#release-and-recovery)
 
 ## Single-server budget
 
@@ -6232,6 +6232,147 @@ The seven optional consumer cases also passed on the updated driver.
 Checked both tables against the logs, Ruff, shell syntax, queue
 selection and documentation links. No changes to the service runtime,
 paired contract or Android checkout.
+
+### Two-pass release rehearsal
+
+CAM-26e, 2026-12-23 UTC. **CPU 0.35.18 passed the isolated checks.
+Keep processing off.** Linux x86-64, server runtime `7cfa53b`, generated
+inputs and disposable PostgreSQL 15. The release change adds test code
+and documentation only. Android stayed at `a7e8923`. No household inputs,
+USB, GPU, installation, deployment or real delivery.
+
+**Local artifacts.** These are SHA-256 values. Docker IDs identify local
+images, which may change on rebuild. The agent and face tests mounted
+the exported server code read-only over the cached dependencies.
+
+| Artifact | SHA-256 |
+|---|---|
+| Local `services/camera/dist/cam-26e/SHA256SUMS` | `796843b003b400d857f0cb35c8d356a63b68b26486b3293524d0f4dd28c3efcb` |
+| CPU 0.35.18 image ID | `0332cc23befe5b1e904e664be201f72f44b92dfa5799fc9e3e8ca5c11d597f0f` |
+| CPU 0.35.18 compressed Docker archive | `b4f8ff0d7a9005a2a466439a0ac5c61f5193ceb0506e549217432e842e3581b4` |
+| Source archive with CAM-26e checks | `c6ecabe79d92f56227e3f25bf48a873ad573545ffb223ae53e79dba192f54eae` |
+| Wheel rebuilt from that archive | `47c5d555b99b385b49d7b7255487bc79deadcd19794ac0f250e68609c2568b26` |
+| Previous CPU 0.35.4 image ID | `a8d248f49dd8594ff1c0eec61926c95e738677bb5b444375c3175611b133fdcc` |
+| Test-only Coral 0.35.18 image ID | `88bef23139408465ebc2078adb726ceadcbf83517d119d580ca7c5301768a0fa` |
+| Agent dependency image ID | `3d4295e743998b3e0b6e26400b907e899e365cfb36375fdc69457a440b6fff39` |
+| Face dependency image ID | `49a89f8dc886f19f2cc0d6d9c1c714dc8ce355848d155b00756d4205160cf08d` |
+
+Git ignores the local package directory. Check the manifest digest
+above before running `sha256sum --check SHA256SUMS` there.
+The independent default build passed verification of its saved image
+configuration and nine layer digests. It ran as UID 1883 without the Coral
+interpreter, native library or TFLite runtime. The two targets and
+previous CPU image passed `pip check`. The CPU image used CPython
+3.11.14, PyAV 16.1.0, ONNX Runtime 1.23.2 and NumPy 2.2.6. The
+[kit](../../../services/camera/EXTENDING.md#first-run) manifest, settings
+schema and API reference matched the unpacked wheel on CPython 3.10.12.
+Compared with 0.35.4, the settings schema added only `clear_replay`
+defaulting to false. Profiles, inventory, model pins, notices and
+generated routes matched apart from version numbers. Response fields
+are covered by the [reader checks](#two-pass-agent-reads).
+
+**Upgrade and stop.** Ran the [image rehearsal](../../../services/camera/README.md#rehearse-an-upgrade-and-rollback)
+from 0.35.4 with synthetic HA and sound. Seed 42 matched and two
+migrations preserved revision 1 and its checkpoint. A generated burst,
+six HA classes and one alarm produced one visit. After edits and pause
+at revision 6, the previous worker could not claim the lease. Following
+shutdown, dump, restore and read key rotation, it read the same compatible
+shadow history, moves and change cursor. Both masks and pause held.
+The old key and unsafe restore failed. The agent rechecked setup,
+sound and visit grants. A separate generated RTSP pair on an internal
+bridge passed both setup routes, CPU scans and pause.
+
+The [operator commands](operator.md#disposable-command-checks) validated
+the paused RTSP example with two masks. The incomplete preflight exited
+1 and matched the blocked report byte for byte. Kokoro listed 16 services
+without shadow. Ran only the three isolated shadow services from a
+temporary project. Private health reported six CPU scans from 13 samples,
+zero gaps and zero overwrites. Stop took about one second and the
+supervisor exited with code 0. Verified the dump, matching media archive
+and checkpoint checksums. Restored on a second empty PostgreSQL server.
+Revision 1 and one visit survived with no damage, orphans, media or
+pending notice.
+
+**Emergency stop.** The [guarded failure test](../../../services/camera/tests/test_two_pass.py)
+stopped the worker during Clear recovery, restarted it, then published
+a pause during the next decode. The capture lock stayed held through
+shutdown. The child exited, both readers drained and the ring and
+queues emptied without publishing the interrupted result. Restarting
+paused left zero writers, no legacy permission and no broker sends.
+The earlier Fluent report survived.
+
+**Switchback and erasure.** With the supervisor stopped, the CLI imported
+an enabled two-pass CPU revision, an eligible unmasked legacy revision
+without the flag, then pilot and pause. Direct switchback from pause
+failed with exit 2 and left revision 4 active. The old CLI accepted the
+legacy draft and refused the two-pass flag. Never run 0.35.4 against
+two-pass history. It predates the view that hides superseded members.
+Keep the [current guard, readers and cleanup](operator.md#rollback-and-switchback).
+
+All three [guarded checks](../../../services/camera/README.md#guarded-two-pass-worker)
+passed from the final source archive. H.264 loopback on CPU and simulated
+Coral each retained 23 Clear path points without overwrites. Full-size
+HEVC on CPU retained nine and overwrote two previews before the first
+report. All three had zero scan gaps.
+
+The [CPU loopback test](../../../services/camera/tests/two_pass_smoke.py)
+backed up a closed visit after guarded switchback. It then erased the
+synthetic profile in the camera catalog and checkpointed the newer
+revision. The old dump contained a named decision and two paths, one
+superseded. In an empty database, each of two `init` and `history-restore`
+passes retained the erasure fingerprint and removed the obsolete visit
+from view. No members, observations, paths, decisions or outbox entries
+remained. Recovery discards the stale revision. It cannot reconstruct
+the newer anonymous report or restore the separate gallery.
+
+**Readers.** Passed 50 current agent tests for visits, history and
+recaps with the generated preliminary, improved and complete reports.
+One additional compatibility test used unchanged agent code from
+`ac90fc9` with assertions for the older response. Both API routes
+kept one visit, served the replacement path and rejected stale versions.
+The phone still needed people access for identity. The older agent
+omitted stages. After replacement its detail ended about 200 ms later
+than the list on both routes. The current reader aligned both times.
+See the separate [dashboard](#two-pass-dashboard) and [phone](#two-pass-phone)
+simulations.
+
+**Measured limits.** The [virtual day](../../../services/camera/tests/day_replay.py)
+in the CPU image drove three main and preview pairs at 10 Hz. Each
+reader received 863,200 of 864,000 packets after eight ten-second
+stalls. Each preview rejected eight stale packets, replaced 258,951
+waiting samples and flushed nine. At most one waited per feed.
+Each ring reached 20,000,000 bytes and emptied on stop. Peak process
+RSS was 97,828 KiB. This measured buffers without decoding or inference.
+
+One [CPU benchmark](../../../services/camera/EXTENDING.md#first-run)
+per image returned identical results across six policies. On 24
+generated panoramas the ungated two-tile scanner found 20/21 people,
+12/18 animals and 17/18 vehicles with zero false positives and four
+unsupported parcel examples. Scan p95 was 51.15 ms on 0.35.4 and
+52.60 ms on 0.35.18. Process peak RSS across all policies and ring
+work was 256.7 and 257.3 MiB respectively. Other tests ran concurrently.
+These short runs cannot establish a speed change or sustained capacity.
+
+**Coral stays test-only.** The [device-free check](../../../services/camera/README.md#coral-image-and-device-free-check)
+passed on the optional target. Runtime 14 loaded with CPython 3.9.23,
+NumPy 1.26.4 and TFLite Runtime 2.11.0. Swapped models failed and
+the TFLite CPU control detected the generated person.
+Delegation failed without a device. Three simulated cameras each made
+three ONNX scans and hit three rate limits through loss and reconnect.
+The unmodified shadow worker with Coral preferred reported degraded
+CPU coverage with seven scans, six rate-limited gaps and zero timeouts
+from 13 samples. Keep the independent CPU image. Runtime terms,
+Python 3.9 support and [physical load](../../next-steps.md#coral-load-check)
+remain open. No Coral binary was included in the CPU archive.
+
+**Regression checks.** All 553 camera tests passed on the first
+unpacked wheel with the source archive's tests, isolated PostgreSQL
+and Mosquitto sockets, CPU models, loopback and generated walks.
+Starlette warned about deprecated HTTPX use in its test client.
+All 85 wheel files matched the final build byte for byte. The only
+changed test file was the separate two-pass driver, rerun in all
+three configurations above. Three queue tests, Ruff, shell syntax,
+documentation links and package checksums passed.
 
 ## Release and recovery
 

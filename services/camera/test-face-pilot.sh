@@ -38,7 +38,7 @@ if [[ ${1:-} == --connected-replay ]]; then
 fi
 if [[ ${1:-} == --two-pass ]]; then
     shift
-    PYTHONPATH="$PWD" python -B tests/two_pass_smoke.py -v "$@"
+    HAVEN_CAMERA_TEST_PG="$pg" PYTHONPATH="$PWD" python -B tests/two_pass_smoke.py -v "$@"
     exit
 fi
 if [[ ${1:-} == --visit-replay ]]; then

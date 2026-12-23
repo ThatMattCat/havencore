@@ -19,7 +19,8 @@ change. See [rollout decisions](../../next-steps.md#owner-approved-rollout).
    with generated inputs. For independent Clear replay use the
    [isolated worker](../../../services/camera/README.md#guarded-two-pass-worker)
    and [agent rehearsal](../../../services/camera/README.md#rehearse-two-passes-through-the-agent)
-   with disposable inputs and history only. Leave the pilot off.
+   with disposable inputs and history only. Check the [CPU package and
+   recovery limits](verification.md#two-pass-release-rehearsal). Leave the pilot off.
    Record missed passes, unknown reviews, gaps,
    stale frames, resource use and whether erasure survived restart.
    Stop here without approval for a specific camera, scope and time limit.
@@ -154,8 +155,11 @@ on one camera, a time limit, a stop operator and how to retain or erase
 the trial history. History with recognition can contain identity links
 and movement paths even with every media option off.
 
-1. Verify the common view, masks and measured timing for both streams.
-   Keep the 80 ms alignment budget. Stop if calibration or the
+1. Verify the common view and masks. The paired selector requires
+   measured timing within the 80 ms alignment budget. For independent
+   [Clear replay](../../../services/camera/README.md#guarded-two-pass-worker),
+   verify interval coverage, backlog, gaps and native crop ownership.
+   Keep every name on its own Clear track. Stop if calibration or the
    [switchback prerequisites](#rollback-and-switchback) are unresolved.
    Review the previous settings, erasure ledger and recovery checkpoint.
 2. Follow [startup order](#startup-order) and [publish a reviewed change](#publish-a-reviewed-pilot-change).
@@ -209,8 +213,9 @@ unaffected cameras on their verified path.
   mirror or HA forwarding. Block setup probes too. They can sample a
   paused stream.
 - **Pilot.** Stop the `haven-camera-pilot` supervisor and prevent automatic
-  restart. Keep the face guard and lock files. Confirm readers, matcher
-  calls and recording have drained and neither trigger path can capture.
+  restart. Keep the face guard and lock files. Confirm both readers,
+  Clear replay, matcher calls and recording have drained. Check for a
+  surviving decoder or delegate and verify neither trigger path can capture.
   For a persistent stop publish a new pilot revision with `enabled: false`,
   audio off and `delivery: dry_run`. Re-pin and restart in maintenance
   only. Expect no writer or legacy permission. Disabling can permanently
@@ -266,10 +271,9 @@ unknown. Never generate activity to fill a gap.
 Proceed only within an approved recovery window. Record the actual
 previous and candidate images, mounted code, models, package inventories,
 schema readers, profiles, overrides and client builds. Preserve local
-artifacts and verify checksums. The [full image IDs and version limits](verification.md#pinned-release-rehearsal)
-identify local builds from server `7b54d23`, including camera CPU 0.33.0,
-face and agent with dashboard. Verify installed versions independently.
-These pins predate the HA dashboard change.
+artifacts and verify checksums. Use the [two-pass CPU candidate](verification.md#two-pass-release-rehearsal)
+for the disposable checks below. The [earlier stack rehearsal](verification.md#pinned-release-rehearsal)
+predates the HA dashboard change. Verify installed versions independently.
 Use local IDs only with cached images. Recheck any rebuild. Keep Coral test-only
 and out of deployment and redistribution. The runtime terms and unsupported
 worker interpreter remain constraints.
@@ -378,20 +382,22 @@ and data. Switch producers without rewinding the database.
 - **Shadow.** Stop the supervisor, detach optional integrations and
   recreate affected services with their approved previous configuration.
   Keep isolated volumes private. Verify one legacy consumer and routine
-  set. CPU 0.32.0 (`af12f8b`) and 0.23.0 (`628b41b`) read only compatible
+  set. CPU 0.35.4, 0.32.0 and 0.23.0 read only compatible
   synthetic shadow history without retained evidence or retention cuts
   in rehearsal. Apply the [reader limits](../../../services/camera/EXTENDING.md#upgrade-or-revert).
   Never point 0.23.0 at RTSP, reviewed, expired or pilot state. Keep
-  older dispatchers away from all restored feeds.
+  all three away from two-pass history. Keep older dispatchers away
+  from all restored feeds.
 - **Guarded pilot.** After drain, require the same enabled, unmasked
   camera, source, inventory and media permissions. A pause, mask, changed
   binding or unmet privacy restriction blocks switchback. Leave capture
   stopped. Otherwise explicitly import a new production revision with
-  `owner: legacy`, sound off and `delivery: dry_run`. Re-pin and start
-  the **same guarded service and catalog**. Retain current review and
-  erasure support. Verify zero pilot readers and writers, fresh legacy
-  permission only, and no queued deliveries. Check one fresh synthetic
-  burst in isolation. Never remove locks or rely on automatic failover.
+  `owner: legacy`, `clear_replay` omitted, sound off and `delivery: dry_run`.
+  Re-pin and start the **same guarded service and catalog**.
+  Retain current review and erasure support. Verify zero pilot readers
+  and writers, fresh legacy permission only, and no queued deliveries.
+  Check one fresh synthetic burst in isolation. Never remove locks or
+  rely on automatic failover.
   [Re-entry](../../../services/camera/README.md#stop-or-switch-back) needs
   a new approved revision and writer.
 
@@ -403,7 +409,7 @@ Publish only reviewed aggregate findings. Keep private evidence local.
 
 These examples use Bash and synthetic inputs only. Stop on any unexpected
 exit or result. Do not paste the sequence into a household stack.
-See [command results and limits](verification.md#operator-command-checks).
+See the [current command results and limits](verification.md#two-pass-release-rehearsal).
 
 ### Offline inputs
 
@@ -429,7 +435,7 @@ services only. All subsequent commands use this disposable project.
 ```bash
 set -euo pipefail
 trial=$(mktemp -d)
-git archive 7b54d23 .env.example compose.yaml services/camera | tar -x -C "$trial"
+git archive 7cfa53b .env.example compose.yaml services/camera | tar -x -C "$trial"
 cd "$trial"
 cp .env.example .env
 project="camcheck$(python3 -c 'import secrets; print(secrets.token_hex(6))')"
@@ -443,11 +449,23 @@ render=(env -i PATH="$PATH" HOME="$trial" HOST_IP_ADDRESS=127.0.0.1
 Check the generated file for exactly three services, fresh project-scoped
 volumes, bind paths under the export, internal networking and no host
 ports. Remove the worker's `build` entry and set its image to the
-[pinned local CPU ID](verification.md#pinned-release-rehearsal) with
+[pinned local CPU ID](verification.md#two-pass-release-rehearsal) with
 its `sha256:` prefix. Stage the [synthetic legacy fixture](../../../services/camera/fixtures/shadow.yaml),
 matching inventory, empty fixtures directory, generated credentials and
 SSD as in [operator configuration](../../../services/camera/README.md#operator-configuration).
-Do not attach the face service. The empty database should seed revision 1.
+Do not attach the face service. For the generated burst below, add
+these fields to the single camera in the disposable settings copy,
+as in [test-shadow.sh](../../../services/camera/test-shadow.sh).
+
+```yaml
+    zones:
+      - id: path
+        polygon: [[0.40, 0.60], [0.65, 0.60], [0.65, 1], [0.40, 1]]
+    spatial: {dwell_s: 1, stop_s: 1, max_gap_ms: 1600}
+```
+
+The empty database should seed revision 1. The burst should produce
+one visit with a measured path, a dwell and a stop.
 
 ```bash
 shadow=(docker compose --env-file /dev/null -p "${project:?}" -f "${file:?}" --profile camera-shadow)
@@ -455,6 +473,7 @@ shadow=(docker compose --env-file /dev/null -p "${project:?}" -f "${file:?}" --p
 "${shadow[@]}" up -d --no-build --pull never --wait camera-shadow-db camera-shadow-broker
 "${shadow[@]}" up -d --no-build --pull never --wait camera-shadow
 "${shadow[@]}" exec -T camera-shadow haven-camera-shadow health
+"${shadow[@]}" exec -T camera-shadow python - < services/camera/tests/shadow_smoke.py
 ```
 
 Exit 0 checks API availability. Inspect [fresh health](../../api-reference.md#private-camera-visits)
@@ -479,12 +498,13 @@ print(json.dumps(dict(load=report.get("load"), streams=streams), indent=2))
 PY
 ```
 
-After the check, expect
-`exited` and confirm no supervisor remains before touching state.
+After the check, expect `exited` and exit code 0. Confirm no supervisor
+remains before touching state.
 
 ```bash
 "${shadow[@]}" stop camera-shadow
 "${shadow[@]}" ps --all --format "{{.State}}" camera-shadow
+"${shadow[@]}" ps --all --format "{{.ExitCode}}" camera-shadow
 ```
 
 ### Restore a camera copy
@@ -536,6 +556,10 @@ resurrected evidence and no pending notices. Repeat the [withdrawal
 checks](#backup-and-restore) before considering any restored data usable.
 The [image rehearsal](../../../services/camera/README.md#rehearse-an-upgrade-and-rollback)
 separately exercises older clients and rejection of an unsafe restore.
+Use the current [two-pass driver](../../../services/camera/README.md#guarded-two-pass-worker)
+from the CAM-26e source archive with its sibling face fixture to test a
+newer profile erasure against an older two-pass dump. The pinned Compose
+export above predates that test.
 
 ### Publish a reviewed pilot change
 

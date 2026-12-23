@@ -20,12 +20,13 @@ preserved one visit across replacement. The [dashboard](services/camera/verifica
 updated that report in place with generated visits. [Simulated Coral on Fluent](services/camera/verification.md#fluent-coral-with-cpu-clear)
 kept Clear on CPU through detector changes. The [overlap comparison](services/camera/verification.md#simultaneous-camera-activity)
 used generated video outside the pilot. The [personal phone](services/camera/verification.md#two-pass-phone)
-updated the same visit with a fake server. Next is the [connected rehearsal](camera-integration.md#cam-26).
-The running service is unchanged.
+updated the same visit with a fake server. The [connected rehearsal](services/camera/verification.md#connected-two-pass-rehearsal)
+checked recovery on both codecs. The [CPU 0.35.18 package](services/camera/verification.md#two-pass-release-rehearsal)
+passed isolated upgrade, stop and restore tests. The running service is unchanged.
 The goal remains one visit with updates as better evidence arrives,
 including faces for people and supported details for other objects.
-The [active queue](next-steps.md#next-steps) ends with an isolated
-rehearsal. The [one-camera check](services/camera/operator.md#one-camera-checklist)
+The [coding queue](next-steps.md#next-steps) is complete.
+The [one-camera check](services/camera/operator.md#one-camera-checklist)
 needs separate approval.
 
 **Start with [All cameras](services/camera/runbook.md#first-run).** The

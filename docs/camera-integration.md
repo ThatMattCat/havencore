@@ -12,7 +12,9 @@ review and deletion checks, the 0.35.15 guarded two-pass worker,
 0.35.16 history reads, 0.35.17 split detection and 0.35.18 load
 counters have only been tested on generated inputs. The
 [connected rehearsal](services/camera/verification.md#connected-two-pass-rehearsal)
-simulated Coral and kept the worker history-only.
+simulated Coral and kept the worker history-only. The [0.35.18 CPU
+candidate](services/camera/verification.md#two-pass-release-rehearsal)
+is packaged locally and off.
 No new processor owns a household camera.
 
 Use [Next steps](next-steps.md#next-steps) as the single checklist for
@@ -65,19 +67,34 @@ and its calibration checks intact.
 
 | Milestone | Status | What completes it |
 |---|---|---|
-| Existing service and clients | [Discovery deployed](services/camera/verification.md#live-dashboard-release). Agent, dashboard and phone builds include [visit playback](services/camera/verification.md#connected-visit-playback). | Connect the two passes through to both clients. |
+| Existing service and clients | [Discovery deployed](services/camera/verification.md#live-dashboard-release). Agent, dashboard and phone builds include [visit playback](services/camera/verification.md#connected-visit-playback). | Both clients updated one report in simulation. Physical checks remain separate. |
 | Direct detection | [Both passes tracked](services/camera/verification.md#live-one-login-walk), 16 and 56 person-matched frames with a parked vehicle. No matching or visit writes in the walk. | Verify moving coverage with competing subjects. Several track starts can describe one person. |
 | Earlier integration | [CAM-21 and CAM-22](#earlier-paired-implementation) exercised generated video, recognition, review and rollback. All 19 live timing probes reached 750 ms without an estimate. | Paired timing remains unknown. This blocks projecting boxes across streams. It does not block tracking or testing replay. |
 | [CAM-23](#cam-23) · Fluent | All four offline steps complete. [Preview-only visits](services/camera/verification.md#fluent-visits) and [tracking check](services/camera/verification.md#fluent-tracking-check) passed. | Two generated passes on one connection. The return still had gaps between reliable matches. |
 | [CAM-24](#cam-24) · Buffered Clear | Fourteen offline checks complete. [Worker reuse](services/camera/verification.md#clear-worker-reuse) kept up on both codecs with and without searches. | Passed for one generated camera. Only the opt-in worker uses the tested reuse policy. |
 | [CAM-25](#cam-25) · One evolving report | All five offline steps complete. [One worker](services/camera/verification.md#guarded-two-pass-worker) updated the same history entry on both codecs. | Fluent survived Clear failure. Keep the pilot off. |
-| [CAM-26](#cam-26) · Detection, clients and release | [Agent reads](services/camera/verification.md#two-pass-agent-reads), [dashboard](services/camera/verification.md#two-pass-dashboard), [phone](services/camera/verification.md#two-pass-phone), [simulated Coral](services/camera/verification.md#fluent-coral-with-cpu-clear), [concurrent demand](services/camera/verification.md#simultaneous-camera-activity) and [connected recovery](services/camera/verification.md#connected-two-pass-rehearsal) checked in isolation. | Check packaging, upgrade, simulated load and rollback. Keep media off. |
+| [CAM-26](#cam-26) · Detection, clients and release | All seven offline steps complete. [Connected recovery](services/camera/verification.md#connected-two-pass-rehearsal) and [CPU release checks](services/camera/verification.md#two-pass-release-rehearsal) passed. | Keep the worker off and history-only. No hardware or rollout approval. |
 | [CAM-15 to CAM-20](#from-rehearsal-to-daily-use) · Real service | Only limited trials and dashboard release completed | Approved comparison, calibration, one-camera history, selected options, stability and expansion. |
 
-**Estimate after CAM-26d.** Allow **one further coding session**
-for isolated release and recovery checks.
-The [USB load check](next-steps.md#coral-load-check) and rollout
-are separate. Earlier three-camera CPU results leave expansion blocked.
+**CAM-26e · Coding complete, 2026-12-23 UTC.** Server runtime `7cfa53b`,
+camera CPU 0.35.18, CPython 3.11.14, PyAV 16.1.0, ONNX Runtime 1.23.2.
+The [release record](services/camera/verification.md#two-pass-release-rehearsal)
+pins the independent image, source, wheel and previous CPU 0.35.4.
+The virtual day held three 20 MB rings within their limits at 10 Hz
+through eight stalls per feed. The process peaked at 95.5 MiB RSS
+without decoding or inference.
+Two-pass recovery kept erasures. Only compatible shadow history went
+back to the old reader. Keep the current agent for consistent list and
+detail times.
+
+**Remaining gates.** With monitoring on, [one generated CPU camera](services/camera/verification.md#simultaneous-camera-activity)
+confirmed 12/12 person passes. Three confirmed 27/36 and the slowest
+Clear rate fell to 9.88 samples/s. Expansion stays blocked. The Coral
+image passed device-free checks with runtime 14 on CPython 3.9.23.
+Keep it test-only pending runtime and usage review. Schedule the
+[USB load check](next-steps.md#coral-load-check)
+and [rollout stages](#from-rehearsal-to-daily-use) separately. Private
+recovery, real coverage, calibration and the 72-hour soak remain open.
 
 **What can wait.** A useful first version needs paths, object classes,
 person recognition when supported and one updated history entry. Sound,
@@ -414,12 +431,11 @@ No real gallery, subscribers, hardware or delivery.
    views with clips, even with shorter, interruptible recovery.
    Keep the worker history-only. [Recording work](todo.md#camera-service-follow-ups)
    is separate from release.
-7. **26e — Package and stop.** Refresh the [release rehearsal](services/camera/verification.md#release-and-recovery)
-   with isolated services. Verify the optional Coral path without a
-   device. Check the independent CPU image, source and wheel,
-   upgrade, older readers, a 24-hour simulated load, emergency stop,
-   backup restore and erasure. Record operator procedures, measured
-   limits, gaps and rollback before any real trial.
+7. **26e — Package and stop.** The [CPU candidate](services/camera/verification.md#two-pass-release-rehearsal)
+   passed upgrade, older reader, virtual day, emergency stop, backup,
+   restore and erasure checks. The [operator commands](services/camera/operator.md#disposable-command-checks)
+   used disposable catalogs. Two-pass rollback keeps current readers,
+   the guard and the erasure ledger. No processor was deployed.
 
 ## From rehearsal to daily use
 
