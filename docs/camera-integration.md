@@ -100,7 +100,9 @@ through all four phases.
    scans. Test separate held-out speeds, directions, distance, lighting,
    two people, a stationary car, an animal and a moving vehicle. Check
    false starts, ID switches, first confirmation and longest reliable run.
-   Avoid changing identity thresholds to improve tracking counts.
+   Record detector calls and burst lengths after motion for the
+   [Coral comparison](#when-to-try-the-coral) in CAM-24e. Avoid
+   changing identity thresholds to improve tracking counts.
 3. **23c — Verify the service.** Start with the [generated RTSP visit](services/camera/verification.md#generated-rtsp-visit)
    and disposable storage. Use preview only with zero pre-roll. Assert
    no main endpoint lookup, timing request or external trigger, and
@@ -178,15 +180,23 @@ still outrun the worker.
 
 ### When to try the Coral
 
-CPU remains the baseline. The [earlier USB trial](services/camera/verification.md#usb-coral-results)
+**Keep the existing USB Coral available to both passes.** Start with
+CPU as the baseline and fallback. In CAM-24e, explicitly evaluate short
+bursts of object detection after motion, even if CPU keeps up. Compare
+Fluent live scans, Clear replay of selected regions and sharing the
+device between them. Give fresh scans priority when both need it.
+Record the expected benefit for each pass and what needs a hardware
+check. Use simulated scheduling and faults only in the coding queue.
+
+The [earlier USB trial](services/camera/verification.md#usb-coral-results)
 measured about 55–57 tiled detector calls/s against about 38 for ONNX
 CPU on drawings. The models differ. Three busy cameras at ten scans/s
 and two calls per scan could demand **60 calls/s**. Quiet scenes usually
 need less. Measure actual demand and fairness before choosing a backend.
 
-Use simulated faults in the queue. If object inference limits coverage,
-plan a separately approved standard-clock USB comparison with realistic
-quiet and busy intervals, then sustained load. Check errors, latency,
+For a separately approved standard-clock USB trial, measure time to
+first result after idle, coverage, CPU savings and replay delay during
+bursts. Evaluate sustained use separately. Check errors, latency,
 heat where observable, disconnect, restart, reduced-rate CPU fallback
 and recovery. Confirm the [runtime and packaging constraints](services/camera/verification.md#pinned-release-rehearsal)
 before considering deployment. Short runs leave continuous reliability

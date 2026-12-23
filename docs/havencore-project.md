@@ -69,7 +69,9 @@ estimate](camera-integration.md#milestones) and [queue](next-steps.md#next-steps
 CAM-23 tackles [competing motion](services/camera/verification.md#front-stream-comparison).
 CAM-24 measures [replay](services/camera/verification.md#delayed-replay-check).
 If feasible, CAM-25 and CAM-26 connect the worker, dashboard and phone
-in isolation. Start on CPU. Sustained USB operation remains unverified.
+in isolation. Start on CPU. Keep the [USB Coral](camera-integration.md#when-to-try-the-coral)
+available for object detection on either pass, starting with short
+bursts after motion. Sustained USB operation remains unverified.
 Live trials and multi-camera production ownership remain separate.
 The full rollout retains the CAM-15b
 [operator checks](services/camera/operator.md), [Android checklist](../../havencore-companion-app/docs/mobile-design.md#camera-release-checks)

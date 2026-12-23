@@ -44,9 +44,12 @@ and release rehearsal](camera-integration.md#cam-26).
 
 - **After the one-camera pilot**, queue [multi-camera ownership](camera-integration.md#from-rehearsal-to-daily-use).
   Test independent guards, revocation, erasure and switchback while
-  other cameras keep running. Check shared scanner fairness. Consider a
-  separate [Coral endurance trial](camera-integration.md#when-to-try-the-coral)
-  only if detection throughput limits coverage.
+  other cameras keep running. Check shared scanner fairness.
+
+- **USB Coral hardware follow-up.** Use the CAM-24e measurements to
+  plan a separately approved [burst trial](camera-integration.md#when-to-try-the-coral)
+  for Fluent, Clear or both after motion. Evaluate continuous use
+  separately.
 
 - **Validate direct tracking before expanding CAM-16.** The
   [temporary motion trial](services/camera/verification.md#direct-motion-trial)
