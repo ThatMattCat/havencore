@@ -48,18 +48,16 @@ first person reached the matcher. Keep media off for a future
 [CAM-22d](services/camera/verification.md#video-only-walk-rehearsal)
 completed the automatic queue. On both generated panoramas the video-only
 reader measured 39.4 ms of a 40 ms delay and delivered masked crops for
-both tracks. The [front-camera check](services/camera/verification.md#front-camera-walk)
-stopped on a stream format change. Physical alignment remains unknown.
+both tracks. The [live one-login walk](services/camera/verification.md#live-one-login-walk)
+confirmed both passes. Physical alignment remains unknown.
 Keep the pilot off. Use the [one-camera checklist](services/camera/operator.md#one-camera-checklist)
 for separately approved work.
 Earlier [CAM-13 through CAM-16 checks](camera-steps-13-16.md) are archived.
 
-**Next live decision.** The [one-login walk](services/camera/verification.md#one-login-front-walk)
-passed offline with generated video. The operator prepares the address
-and monitors the stop. The walker enters the login once and waits for
-the cue. A separately approved [walk](services/camera/operator.md#one-login-for-the-front-camera)
-would check startup and relative feed timing before considering face
-selection. The earlier direct trial already confirmed tracking.
+**Next live decision.** Investigate the [timing timeouts](todo.md#camera-service-follow-ups)
+offline before requesting another live check. Keep head crops and
+recognition off until physical timing is reviewed and the owner approves
+each step.
 The full rollout retains the CAM-15b
 [operator checks](services/camera/operator.md), [Android checklist](../../havencore-companion-app/docs/mobile-design.md#camera-release-checks)
 and [remaining gates](next-steps.md#owner-approved-rollout).
@@ -1679,6 +1677,16 @@ household media, real notifications and deployment remain separate.
     device changes or real notifications.
 
 ## Device checks
+
+**One-login front walk, 2026-12-23 UTC.** One approved timing and
+tracking run reached both verified sizes, with no resets in 140 s.
+[Both passes](services/camera/verification.md#live-one-login-walk)
+corresponded to person tracks, with 16 and 56 matched frames. The
+vehicle was stationary. All 19 timing attempts timed out, leaving
+feed alignment unresolved. Verified removal of the temporary reader
+and its inputs. Investigate offline. No head crops, matching, retention,
+deployment or alerts.
+
 
 **Front camera walk, 2026-12-23 UTC.** The owner approved video timing
 and tracking only, up to three minutes. Two initial starts used the wrong

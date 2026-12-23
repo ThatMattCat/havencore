@@ -3232,13 +3232,63 @@ and run timing and tracking. There is no crop option or automatic retry.
   13 ms uncertainty, no packet or scan gaps and no head crops.
 
 This covers a possible explanation for the [live reset](#front-camera-walk).
-That run did not identify the changed field or first keyframe. The new
-path has no physical result. No deployment, household input or alert.
+That run did not identify the changed field or first keyframe. The
+rehearsal involved no deployment, household input or alert. See the
+[separate physical run](#live-one-login-walk).
 
 Passed 22 walk checks across the full run and focused reruns, 373 other
 camera tests and three queue tests. Verified Ruff, source and wheel
 contents, both Compose configurations and the isolated CPU image smoke
 test. The CPU image is built locally. The Coral image was not rebuilt.
+
+## Live one-login walk
+
+2026-12-23 UTC, camera 0.35.4. The owner approved one
+[front-only session](operator.md#one-login-for-the-front-camera) for
+video timing and person tracking, up to three minutes. The assistant
+monitored the stop. The owner confirmed two passes past a stationary
+vehicle and no moving traffic.
+
+**Startup and tracking passed.** Fluent at 1536 × 432 and Clear at
+7680 × 2160 were ready in 2,311 ms. The main reader skipped 19 packets
+before the first keyframe and counted one provisional parameter change.
+Each feed opened once. No reset occurred. This is consistent with the
+[rehearsal](#one-login-front-walk). The cause of the earlier reset
+cannot be established retrospectively.
+
+| Pass | Activity samples | Person-matched frames | Longest consecutive run |
+|---|---:|---:|---:|
+| Across | 240 | 16 | 5 |
+| Return with pause | 277 | 56 | 46 |
+
+The two activity windows corresponded to the two passes. Across 72
+matched frames the mean from preview arrival to decision was 71.7 ms.
+This excludes upstream camera delay. Nine tentative person starts and
+eight eligible tracks do not count distinct people. The 100 vehicle
+associations are compatible with repeated views of a parked vehicle.
+Moving traffic, continuous tracking and recall remain unverified.
+
+**Relative timing unresolved.** All 19 timing attempts timed out under
+the [750 ms limit](../../../services/camera/haven_camera/walk.py). No
+bursts yielded an offset or uncertainty. No work remained pending.
+The [summary](../../../services/camera/haven_camera/walk_timing.py)
+uses the generic reason `motion` for too few estimates, even after
+timeouts. The incomplete exit concerns timing. There was no reader
+failure. Reproduce the timeouts offline before another live request.
+
+**Health and cleanup.** All 28 reports were healthy over 140 seconds.
+There were 602 scans, five stale preview samples and no reported scan
+or packet gaps. The ring counted 2,772 jitter events under the reviewed
+75 ms allowance. These checks cannot exclude all loss. Combined CPU
+time was 217.9 s. Parent and largest child peak RSS were 256 and 252 MiB
+respectively. These peaks need not coincide.
+
+The reader exited and the disposable container, its processes, private
+network namespace and RAM inputs were removed. The local agent and face
+service remained running. Frigate and HA were left unchanged and were
+not independently health-checked. No trial audio, head crops, identity
+matching, saved media, visit or settings writes, deployment or alerts.
+Leave recognition off. Any further live access requires separate approval.
 
 ## Release and recovery
 

@@ -18,9 +18,9 @@ Never create a new branch for each item. Pushing needs a separate request.
 
 **Starting point.** See the [integration plan](camera-integration.md).
 The existing recorder, HA face capture and routines remain authoritative.
-The 0.35.4 CPU worker is built locally and off. The earlier direct
-test confirmed both passes. The later timing check stopped before
-the walk. The temporary reader is gone. Face matching was off.
+The 0.35.4 CPU worker is built locally and off. The latest front walk
+confirmed both passes but returned no timing estimate. The temporary
+reader is gone. Face matching was off.
 Keep `AUTONOMY_CAMERA_ALERTS={}` outside isolated tests.
 [Prior checks](camera-steps-13-16.md) are historical.
 
@@ -222,9 +222,10 @@ are complete. The [front-camera check](services/camera/verification.md#front-cam
 stopped on a main stream format change before the walk cue.
 The [one-login rehearsal](services/camera/verification.md#one-login-front-walk)
 checked late codec parameters, paired startup, a single cue and cleanup
-on synthetic inputs. A new [timed walk](services/camera/operator.md#one-login-for-the-front-camera)
-requires separate approval. The operator prepares and monitors it.
-The walker only logs in and waits for the cue.
+on synthetic inputs. The [physical run](services/camera/verification.md#live-one-login-walk)
+then covered both passes with a stationary vehicle. All 19 relative
+timing attempts timed out. Investigate offline before requesting another
+[timed walk](services/camera/operator.md#one-login-for-the-front-camera).
 Head crops require independent timing review on both feeds and separate
 approval. Review physical results before a new conversation and decision
 on a history-only recognition pilot. Keep learning and alerts separate.

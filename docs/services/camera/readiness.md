@@ -23,9 +23,9 @@ on each generated panorama. Physical alignment remains unverified.
 The [front-camera check](verification.md#front-camera-walk) stopped on
 a main stream format change before a preview arrived. The
 [one-login rehearsal](verification.md#one-login-front-walk) covered
-late codec parameters offline. Physical startup and timing need a
-separately approved [walk](operator.md#one-login-for-the-front-camera).
-Real matching needs a later decision.
+late codec parameters offline. The [physical run](verification.md#live-one-login-walk)
+started both readers and tracked both passes. All 19 timing attempts
+timed out. Resolve timing before considering head crops or matching.
 
 The worker can also retain [measured object paths](verification.md#measured-object-paths)
 with private visit history, including when media saving is off.

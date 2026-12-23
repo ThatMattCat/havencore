@@ -30,6 +30,14 @@ The [device trial](havencore-project.md#device-checks) is tracked separately.
 
 ## Camera service follow-ups
 
+- **Reproduce the [live timing timeouts](services/camera/verification.md#live-one-login-walk)
+  offline.** All 19 attempts exceeded the 750 ms limit. Use generated
+  panoramas with realistic packet sizes, keyframe spacing and jitter.
+  Measure decoder startup, packet replay and masked row recovery
+  separately. Distinguish a timeout from lack of motion in the summary.
+  Preserve alignment bounds and test without a further live walk.
+
+
 - **Protect later face views during full-resolution clip recovery.**
   In [CAM-22c](services/camera/verification.md#full-resolution-guarded-matching)
   the first clip occupied the shared decoder through two later passes on
@@ -47,8 +55,8 @@ The [device trial](havencore-project.md#device-checks) is tracked separately.
   lighting changes. Check the second close crop, possible animal false
   positives, parked vehicles, track fragmentation and misses by pass.
   Use the [one-login walk](services/camera/operator.md#one-login-for-the-front-camera)
-  only with separate approval. Check whether startup reaches the first
-  keyframe and record any format change by field name only.
+  only with separate approval. The first full run covered a parked
+  vehicle. Competing moving traffic remains untested.
   Compare window counts with ground truth.
   The [offline rehearsal](services/camera/verification.md#video-only-walk-rehearsal)
   covered generated motion and crop delivery. Check true
