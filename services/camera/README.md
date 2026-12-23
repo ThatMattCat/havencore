@@ -326,6 +326,45 @@ Check stderr for unclosed transports and unobserved exceptions as well
 as the test result. The [stream comparison](#compare-front-camera-sources-offline)
 exercises timing-dependent cancellation on generated HEVC.
 
+### Buffered Clear activity
+
+[ClearReplay](haven_camera/clear_replay.py) is an offline library check.
+No service starts it. Use a single supervisor with a buffered main input
+and an explicit [common view](haven_camera/face_views.py) for that camera.
+Matching dimensions alone cannot establish that the views agree.
+
+1. Open one replay on the **current** Fluent trigger. Pass `pre_ms`,
+   `tail_ms` and `skew_ms` explicitly. The skew margin pads both ends.
+   Each padded side must fit one chunk. The replay keeps the trigger's
+   timestamp and checks both reader sessions, epochs, sizes and masks.
+2. Call `advance(end_ms)` with the exclusive end of ongoing activity on
+   the supervisor clock. Drain `await replay.read(emit)` in one background
+   consumer until it returns `None`. Repeat during activity. Each read
+   attempts at most two seconds or half the ring duration, whichever is
+   smaller. It leaves the skew margin at the growing end. The decoder
+   can also need the preceding keyframe and intervening packets.
+3. Use the same margins for neighboring activity. Pass the preceding
+   activity's exclusive `previous_end_ms` at open. After the tail and
+   enough quiet to rule out overlap with the next pre-roll, call
+   `advance(end_ms, final=True, next_start_ms=...)` and drain again.
+   Use `None` for an absent neighbor. The caller supplies the boundaries.
+   Overlapping padded visits invalidate the result. A read never waits
+   for future packets.
+4. Consume one masked Clear picture at a time. Keep results private.
+   Check each returned chunk's `gaps` and the final `replay.complete`.
+   A late backlog, missing picture, busy slot or invalidated window
+   prevents complete coverage. Discard provisional work on cancellation
+   or failure. Never use interval coverage for paired selection.
+
+Run the [generated tests](tests/test_clear_replay.py) with the video extra.
+The [results](../../docs/services/camera/verification.md#clear-activity-windows)
+use small panoramas and full masked pictures. Full-size scanning and
+native crops inside the decoder are separate work.
+
+```sh
+PYTHONPATH=.:tests python -B -Walways::ResourceWarning -m unittest -v test_clear_replay
+```
+
 ## Private event evidence
 
 CAM-04e adds a private [PostgreSQL catalog](haven_camera/evidence.sql)
@@ -916,10 +955,10 @@ The build needs the public artifacts or their build cache. The test runs
 offline without the USB overlay.
 
 ```sh
-docker build --target coral -t havencore-camera:0.35.7-coral services/camera
+docker build --target coral -t havencore-camera:0.35.8-coral services/camera
 HAVEN_CAMERA_TEST_MODEL=/absolute/path/to/ssd_mobilenet_v1_12.onnx \
 HAVEN_CAMERA_TEST_CORAL=/absolute/path/to/tflite-pair \
-  services/camera/test-shadow.sh havencore-camera:0.35.7-coral
+  services/camera/test-shadow.sh havencore-camera:0.35.8-coral
 ```
 
 The [image test](tests/coral_smoke.py) checks the model pair, the TFLite
@@ -2007,7 +2046,7 @@ and the PostgreSQL and Mosquitto images from Compose cached locally, run
 
 ```sh
 HOST_IP_ADDRESS=127.0.0.1 docker compose --env-file /dev/null --profile kokoro --profile camera-shadow config --quiet
-docker build -t havencore-camera:0.35.7 services/camera
+docker build -t havencore-camera:0.35.8 services/camera
 HAVEN_CAMERA_TEST_MODEL=/absolute/path/to/ssd_mobilenet_v1_12.onnx services/camera/test-shadow.sh
 ```
 
@@ -2172,7 +2211,7 @@ sound and rollback checks, with their optional variables unset.
 ```sh
 HAVEN_CAMERA_TEST_MODEL=/absolute/path/to/ssd_mobilenet_v1_12.onnx \
 HAVEN_CAMERA_TEST_AGENT_IMAGE=agent:latest HAVEN_CAMERA_TEST_RTSP=1 \
-services/camera/test-shadow.sh havencore-camera:0.35.7
+services/camera/test-shadow.sh havencore-camera:0.35.8
 ```
 
 The script creates a disposable internal network and generated H.264
@@ -2758,6 +2797,7 @@ and [upgrade steps](EXTENDING.md#upgrade-or-revert).
 
 | Package | Adapter interface | Scenario and report | Settings | Models and live contracts |
 |---|---|---|---|---|
+| 0.35.8 | Offline Clear activity windows | Ordered masked pictures and coverage gaps | No settings changes | Same live freshness and paired timing limits |
 | 0.35.7 | Supervised worker shutdown | Same recovery results and deadlines | No settings changes | Same models, protocols and admission limits |
 | 0.35.6 | One-login Fluent or paired walk | Matched windows, preview overwrites, scan gaps and timing timeouts | Explicit launcher mode | Same CPU model and worker contracts |
 | 0.35.5 | Second look for competing motion | Original and revised Fluent comparisons | Existing whole-scene focus option | Same CPU model, thresholds and contracts |

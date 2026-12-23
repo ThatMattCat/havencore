@@ -149,17 +149,25 @@ Never transfer boxes or names between streams.
   750 ms probe still timed out 15 times in 16 attempts. No image
   build, live access, hardware trial, deployment or alerts.
 
-- [ ] CAM-24b · Recover a short activity window from Clear
+- [x] CAM-24b · Recover a short activity window from Clear
   Reuse the main packet ring. Verify delayed recovery from before
   motion through the tail, masks, reordering, gaps, eviction, resets
   and adjacent visits on both codecs. Bound work for long activity.
   Keep live freshness and paired timing checks intact.
+  [Verified offline](services/camera/verification.md#clear-activity-windows)
+  with generated H.264 and HEVC. Both returned 14 masked pictures
+  three seconds after onset and 103 across six incremental reads.
+  Passed 117 camera tests, 32 repeats from the wheel, three queue
+  tests, Ruff and offline Compose checks. Updated the [reader guide](../services/camera/README.md#buffered-clear-activity),
+  upgrade notes, design, operator guide, board and CAM-24 handoff.
+  Small panoramas only. No live input, image build, deployment or alerts.
 
 - [ ] CAM-24c · Track and crop within Clear
   Reuse detection and tracking on a masked copy during replay.
   Request native crops from the exact same pictures. Test moving
   people, crossings, seam, masks, frame markers, expiry and memory.
   Use original frame times. No matcher or visit writes.
+  Build on [ClearReplay](../services/camera/README.md#buffered-clear-activity).
 
 - [ ] CAM-24d · Check detail for distant animals and vehicles
   Compare preview, whole Clear and selected native regions with the

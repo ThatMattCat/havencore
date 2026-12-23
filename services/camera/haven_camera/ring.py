@@ -132,6 +132,17 @@ class PacketRing:
             return item.timestamp(), item.sample.header
         return None
 
+    def covering_start(self, at: int) -> int:
+        """Include the picture already on screen at a replay boundary, if known."""
+        previous = max(
+            (p for p in self._packets.values() if p.observed_ms <= at),
+            key=lambda p: p.observed_ms,
+            default=None,
+        )
+        if previous and at < previous.observed_ms + previous.sample.header.duration_ms:
+            return previous.observed_ms
+        return at
+
     def nearest(self, at: int, tolerance: int) -> int | None:
         """Return the closest presentation time, charging uncertainty to the budget."""
         item = min(

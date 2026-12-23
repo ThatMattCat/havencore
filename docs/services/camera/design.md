@@ -329,10 +329,20 @@ connection or external trigger. Count overwritten previews separately from
 failed scans when comparing coverage. The [walk launcher](operator.md#one-login-for-the-front-camera)
 can now check tracking on Fluent alone. Only paired mode opens Clear
 and measures relative timing. Pilot recognition uses
-the calibrated paired path. The [delayed replay check](verification.md#delayed-replay-check)
-shows why retrospective work needs its own validation. The
-[stream comparison](verification.md#front-stream-comparison) did not
-test a completed second pass.
+the calibrated paired path. The [stream comparison](verification.md#front-stream-comparison)
+did not test a completed second pass.
+
+**Offline interval recovery.** [ClearReplay](../../../services/camera/README.md#buffered-clear-activity)
+pins a current Fluent trigger to both reader sessions and epochs. Its
+only input from tracking is the time interval. The caller supplies
+neighboring activity and a skew margin. Refuse overlapping padded
+windows. A Clear picture already covering the start can extend the
+window back to its presentation time within the same epochs and clear
+of the previous window. Decode dependencies stay private. Recheck
+the view and masks around callbacks and retain only the measured end
+of coverage across chunk boundaries. The [generated trials](verification.md#clear-activity-windows)
+tested delayed decoding and gaps. Aligning real views, staging visit
+updates and measuring throughput remain separate checks.
 
 | Choice | What it can establish | Cost or limitation |
 |---|---|---|

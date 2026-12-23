@@ -132,6 +132,11 @@ missing observation require different fixes. See [scenario v1](README.md#scenari
 
 ## Upgrade or revert
 
+Camera 0.35.8 adds [buffered Clear activity](README.md#buffered-clear-activity)
+for offline tests. No service wiring, model, client or data migration.
+The 0.35.7 package and matching launcher retain supervised shutdown
+without the activity replay helper.
+
 Camera 0.35.7 keeps ownership of subprocesses through cancellation and
 [pipe cleanup](README.md#reader-contract). No schema, model or client
 migration is needed. After stopping the worker, reverting to the 0.35.6

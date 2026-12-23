@@ -70,7 +70,8 @@ CAM-23 verified [Fluent visits](services/camera/verification.md#fluent-visits)
 and a [one-reader tracking check](services/camera/verification.md#fluent-tracking-check)
 on generated video. The operator now selects Fluent or paired timing
 explicitly. CAM-24 verified [decoder shutdown](services/camera/verification.md#decoder-shutdown)
-offline. Next measure [buffered replay](services/camera/verification.md#delayed-replay-check).
+and [delayed Clear windows](services/camera/verification.md#clear-activity-windows)
+offline. Next test independent Clear tracks and exact-frame crops.
 If feasible, CAM-25 and CAM-26 connect the worker, dashboard and phone
 in isolation. Start on CPU. If object detection is slow on either
 pass, the [USB Coral](camera-integration.md#when-to-try-the-coral)

@@ -3737,6 +3737,52 @@ checks freshness and current segments. The [writer](../../../services/camera/hav
 also requires an active member and uses a [default two-second reorder window](../../../services/camera/haven_camera/visits.py).
 Raising a diagnostic timeout alone cannot provide [delayed analysis](../../camera-integration.md#cam-25).
 
+### Clear activity windows
+
+CAM-24b, 2026-12-23 UTC, camera 0.35.8. The [generated tests](../../../services/camera/tests/test_clear_replay.py)
+extend the [packet check](#delayed-replay-check) through the supervised
+decoder. CPU only, Python 3.10.12 and PyAV 16.1.0. The fixture pairs
+256 × 72 H.264 preview video with 512 × 144 H.264 or HEVC panoramas.
+Both main encoders use two B-frames and closed groups every two seconds.
+The test checks the gray frame number, moving marker and both excluded
+edges on the recovered pixels.
+
+- At 10 fps the six-second ring held 41 packets at 4,000 ms.
+  Motion covered 1,000 through 1,400 ms, end exclusive. Adding 300 ms
+  before and after plus 200 ms for skew on each side requested
+  [500, 1,900) ms. Both codecs decoded from the keyframe at zero
+  and returned 14 ordered pictures, including all four moving frames.
+  With 15 ms arrival jitter, the shared fixture clock gave frames
+  5–18. Removing that clock and leaving timing unknown gave 3–16
+  because packet reordering shifted the mapped times by 200 ms.
+  Paired lookup refused the uncalibrated pair. In a separate paced
+  run with one reader per role, both reads started 3,001 ms after
+  the trigger and recovered the same 14 shared-clock samples. The
+  preview had expired for live use.
+- Dropping the eleventh packet lost [1,000, 2,000) ms. Age or byte
+  eviction instead lost [500, 2,000) ms. Both recovered the next
+  four pictures through 2,400 ms. The byte cap included each codec's
+  actual parameters and payload for the last 21 packets. Eviction in
+  the last callback invalidated the entire chunk. A reset of either
+  reader, changed session or edited mask also invalidated work.
+- Touching padded visits split at 1,900 ms without a repeated picture.
+  A one-millisecond overlap refused both windows. An off-cadence
+  start used the picture covering that instant only if it did not
+  cross a prior visit or reset. Duplicate presentation times failed.
+- A simulated ongoing interval drained four two-second chunks before
+  closure and two more chunks at the end. All 103 pictures in
+  [500, 10,800) ms arrived once, even as the first keyframe expired.
+  A 125 ms picture covered the first 25 ms of the next chunk.
+  A busy slot reported a gap. A simulated hour of unserved work
+  collapsed to one late gap and three bounded reads of the remaining
+  six seconds.
+
+The [library](../../../services/camera/haven_camera/clear_replay.py)
+uses the existing masked picture sink. These margins are fixture
+choices. They cannot establish physical skew or identify a subject
+across feeds. No native-size capacity result, tracking in replay,
+recognition, visit publication, live input or deployment.
+
 ## Release and recovery
 
 Use the [quick start](runbook.md) for dashboard access.
