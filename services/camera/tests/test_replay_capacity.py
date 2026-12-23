@@ -9,8 +9,10 @@ from unittest.mock import AsyncMock, Mock, patch
 
 EXTRAS = all(find_spec(name) for name in ("av", "lap", "numpy", "onnxruntime", "PIL"))
 if EXTRAS:
-    from replay_capacity import Replay, Score, TrialPool, timing
+    from replay_capacity import Replay, Score, TrialPool, compare, timing
+    from replay_worker import frame_codec
 
+    from haven_camera import unpack
     from haven_camera.clear_replay import Chunk
     from haven_camera.coral import CoverageGap
     from haven_camera.cpu import CpuDetector
@@ -24,6 +26,44 @@ if EXTRAS:
 class CapacityTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         self.stamp = Timestamp(("test", "sub"), 1, 1, 0, START, START, 1, object())
+
+    def test_frame_threads_are_test_only_and_keep_decoder_guards(self):
+        for codec in ("hevc", "h264"):
+            header = Mock(codec=codec, width=7680, height=2160)
+            normal = unpack._codec(header, b"parameters")
+            candidate = frame_codec(header, b"parameters")
+            self.assertEqual(normal.thread_count, 1)
+            self.assertEqual(candidate.thread_count, 4)
+            self.assertEqual(candidate.thread_type.name, "FRAME")
+            self.assertEqual(candidate.options, normal.options)
+            self.assertEqual(candidate.extradata, normal.extradata)
+
+    async def test_thread_comparison_reuses_packets_and_runs_fluent_once(self):
+        scene = object()
+        with (
+            patch("replay_capacity.CpuDetector"),
+            patch("replay_capacity.trial", return_value={}) as run,
+            patch("builtins.print"),
+        ):
+            await compare(
+                Path("unused"),
+                {"sustained": scene},
+                "hevc",
+                (1,),
+                10,
+                compare_threads=True,
+            )
+        self.assertEqual(
+            [
+                (c.args[2], c.args[6], c.args[7], c.kwargs["threaded"])
+                for c in run.await_args_list
+            ],
+            [
+                (scene, "fluent", 10, False),
+                (scene, "replay", 10, False),
+                (scene, "replay", 10, True),
+            ],
+        )
 
     def test_dropped_passes_and_delayed_first_match_count_from_visibility(self):
         target = box(0.5)
@@ -110,4 +150,5 @@ class CapacityTests(unittest.IsolatedAsyncioTestCase):
             with self.assertRaises(StaleFrame):
                 await replay
             self.assertEqual(pool.calls, {"sub": 1})
+            self.assertGreater(pool.clear_wait, 0)
             cpu.detect.assert_awaited_once()

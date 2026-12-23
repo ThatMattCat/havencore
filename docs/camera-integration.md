@@ -63,17 +63,17 @@ and its calibration checks intact.
 | Direct detection | [Both passes tracked](services/camera/verification.md#live-one-login-walk), 16 and 56 person-matched frames with a parked vehicle. No matching or visit writes in the walk. | Verify moving coverage with competing subjects. Several track starts can describe one person. |
 | Earlier integration | [CAM-21 and CAM-22](#earlier-paired-implementation) exercised generated video, recognition, review and rollback. All 19 live timing probes reached 750 ms without an estimate. | Paired timing remains unknown. This blocks projecting boxes across streams. It does not block tracking or testing replay. |
 | [CAM-23](#cam-23) · Fluent | All four offline steps complete. [Preview-only visits](services/camera/verification.md#fluent-visits) and [tracking check](services/camera/verification.md#fluent-tracking-check) passed. | Two generated passes on one connection. The return still had gaps between reliable matches. |
-| [CAM-24](#cam-24) · Buffered Clear | Five offline checks complete. [Paced replay](services/camera/verification.md#paced-replay-capacity) lost coverage on one camera during sustained motion. | Keep Fluent. Test a lower-cost replay path before integrating. |
+| [CAM-24](#cam-24) · Buffered Clear | Six offline checks complete. [Four decoder threads](services/camera/verification.md#clear-decoder-threads) still lost coverage on one busy camera. | Keep Fluent. Measure whether picture preparation and scans can each keep up before changing how they run together. |
 | [CAM-25](#cam-25) · One evolving report | Depends on one-camera capacity, 5 steps, 5–10 hours | Verify identity, safe updates and fallback in one isolated worker. |
 | [CAM-26](#cam-26) · Clients and release | Depends on CAM-25, 5 steps, 4–8 hours | Rehearse both clients, optional evidence and rollback for one camera. |
 | [CAM-15 to CAM-20](#from-rehearsal-to-daily-use) · Real service | Only limited trials and dashboard release completed | Approved comparison, calibration, one-camera history, selected options, stability and expansion. |
 
-**Estimate after CAM-24e.** Allow one more offline capacity experiment
-(roughly 1–3 focused hours). If it passes, allow **10 further sessions,
-roughly 9–18 hours** through the isolated one-camera rehearsal. A
-redesign, new models, hardware trials, approval waits and rollout are
-additional work. The three-camera results rule out expansion on this
-configuration, even with Fluent alone.
+**Estimate after CAM-24f.** The cost of redesigning replay is open.
+After a full one-camera capacity pass, allow **10 further sessions,
+roughly 9–18 hours** through the isolated rehearsal. New models,
+hardware trials, approval waits and rollout are additional work.
+The three-camera results rule out expansion on this configuration,
+even with Fluent alone.
 
 **What can wait.** A useful first version needs paths, object classes,
 person recognition when supported and one updated history entry. Sound,
@@ -182,17 +182,27 @@ still outrun the worker.
      windows first. Consider continuous Clear with its own small
      preview if repeat decoding dominates. Avoid building both modes
      without evidence.
-6. **24f — Recover capacity on one camera.** The [paced comparison](services/camera/verification.md#paced-replay-capacity)
-   found the current serial exchange too slow. Keep Fluent as the
-   first result and hold CAM-25. Reuse the [same inputs and clocks](../services/camera/README.md#paced-replay-capacity).
-   Isolate the cost of decode, native masking, resize, pipe transfers
-   and waiting for scans. Try one measured improvement on CPU. Keep
-   the moving samples, privacy and exact-picture checks. The reference
-   already starts chunks on keyframes. A larger ring alone only
-   postpones loss. Verify that sustained backlog stops growing,
-   the complete interval drains, the first track stays under the p95
-   target and the critical passes and useful detail survive. If this
-   still fails, keep Fluent and revisit the route before integration.
+6. **24f — Test one CPU improvement.** [Frame threading](services/camera/verification.md#clear-decoder-threads)
+   let Clear decode ahead during scans. HEVC validated 18 of 24 s
+   and H.264 validated 20 s. Both lost a required keyframe. The worker
+   still spends most of its time converting and resizing native
+   pictures and waiting for scan results. Keep the experiment out
+   of the service. Keep Fluent and hold CAM-25.
+7. **24g — Check the cost of each stage before redesign.** Reuse the
+   [paced fixtures](../services/camera/README.md#profile-clear-replay)
+   on both codecs. Measure two independent limits under load from
+   Fluent. Can the worker prepare 10 masked previews/s from 20
+   pictures/s with an immediate crop reply? Can the shared CPU
+   detector handle 10 independent Clear scans/s alongside Fluent
+   when given ready Clear previews? Use generated inputs, bound
+   memory and count skipped work, queue time, CPU, peak RSS, latency
+   and moving matches. Keep the normal masks, deadlines and retention.
+   Each measurement omits work. A pass only justifies trying to
+   overlap the stages. If either falls short, identify which cost
+   must change before building a pipeline. Record the decision and
+   update the queue. Do not advance to CAM-25 without a complete
+   paced retest including exact crops, useful detail and a backlog
+   that stops growing during motion and drains on both codecs.
 
 ### When to try the Coral
 
@@ -218,7 +228,7 @@ unproven. The Coral does not decode HEVC, track objects or match faces.
 
 ## CAM-25
 
-Start only after the [one-camera capacity check](#cam-24) passes.
+On hold until the full [one-camera capacity check](#cam-24) passes.
 Use the measured replay policy. Do not assume the live detector pool
 admits Clear or that a partial decode can replace a report.
 

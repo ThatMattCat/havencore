@@ -214,17 +214,32 @@ Never transfer boxes or names between streams.
   design, camera plan, milestones and board. Generated CPU only.
   Visit closure projected. No hardware, deployment or alerts.
 
-- [ ] CAM-24f · Recover one-camera replay capacity
+- [x] CAM-24f · Recover one-camera replay capacity
   Profile Clear and test one CPU fix on [both codecs](services/camera/verification.md#paced-replay-capacity).
   Keep 10 fps moving coverage, masks, bounds and exact crops.
   Require prompt Fluent, useful detail and a draining backlog
   before CAM-25. On failure keep Fluent and revise the plan.
+  Verified [24 generated CPU runs](services/camera/verification.md#clear-decoder-threads).
+  **Capacity failed.** Four decoder threads validated 18 of 24 s
+  on HEVC and 20 on H.264. Both lost a keyframe. Fluent kept all
+  critical passes. Keep Fluent and the single-threaded service default.
+  Passed 139 camera checks including isolated loopback, three queue
+  tests, Ruff, 18 source archive repeats and the packaged H.264
+  comparison. Updated [repeat commands](../services/camera/README.md#profile-clear-replay),
+  design, camera plan, milestones and board. No live access or rollout.
+
+- [ ] CAM-24g · Check CPU capacity before redesigning replay
+  Measure masked preparation and scanning separately alongside
+  Fluent on [both codecs](services/camera/verification.md#clear-decoder-threads).
+  Keep 10 fps, privacy and bounds. Record which stage falls behind
+  and revise the queue. Only a full paced retest can unlock CAM-25.
 
 ### CAM-25 · Improve one visit over time
 
 Read CAM-25 in docs/camera-integration.md. Isolated CPU stack,
 generated feeds and disposable data only. Leave the pilot off.
-Require [one-camera capacity](camera-integration.md#cam-24) first.
+On hold pending a complete [one-camera capacity pass](camera-integration.md#cam-24)
+with useful detail and draining backlog on both codecs.
 
 - [ ] CAM-25a · Stage complete intervals for the same visit
   Bind replay to the first visit and covered interval. Stage Clear

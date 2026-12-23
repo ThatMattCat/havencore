@@ -488,6 +488,36 @@ per-pass confirmation and eligible views alongside latency. A lost
 pass has no timing sample. `overwritten` excludes the one-second
 reader warm-up. The raw preview counters include it.
 
+#### Profile Clear replay
+
+Use the same model and environment as above. The [test worker](tests/replay_worker.py)
+compares one decode thread with four PyAV frame threads on the same
+packets. Only Clear recovery changes. Fluent runs once per control.
+The normal worker still uses one thread. The [comparison](../../docs/services/camera/verification.md#clear-decoder-threads)
+lost coverage with both settings.
+
+```sh
+export OPENBLAS_NUM_THREADS=1 PYTHONPATH=.
+out=$(mktemp -d)
+python -B tests/replay_capacity.py --cameras 1 --compare-threads \
+  --case busy --profile-clear > "$out/profile.jsonl"
+python -B tests/replay_capacity.py --cameras 1 --compare-threads \
+  --case busy --case sustained --case stall > "$out/walks.jsonl"
+python -B tests/replay_capacity.py --cameras 1 --compare-threads \
+  --case bicycle --case weak_clutter --case car > "$out/objects.jsonl"
+```
+
+Use `--profile-clear` on short, complete walks. It adds child profiling
+and a timing reply after each exchange. `clear_stages_s` sums wall
+seconds in selected calls. `decode` measures time inside the decoder
+call. Frame threads can keep running while the worker prepares a
+preview or waits. `write` covers preview and crop writes. `reply`
+includes the parent's scan and the round trip for crop selection.
+The lock wait (`clear_wait_s`) and detector work (`inference_s.main`)
+overlap that wait. Use unprofiled runs for capacity. For each successful
+`chunks_ms` pair subtract the covered end from elapsed time to see how
+far replay trails input. Exclude a failed chunk using `covered_ms`.
+
 ## Private event evidence
 
 CAM-04e adds a private [PostgreSQL catalog](haven_camera/evidence.sql)

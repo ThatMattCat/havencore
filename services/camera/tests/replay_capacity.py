@@ -20,6 +20,7 @@ import av
 from detail_comparison import child_cpu
 from detail_comparison import generate as objects
 from focus_comparison import assign, reference, summary
+from replay_worker import experiment
 from stream_choice import MASKS, PLANE, generate
 
 from haven_camera.benchmark import camera
@@ -111,6 +112,7 @@ class TrialPool(CoralPool):
         super().__init__(cameras, None, model, cpu)
         self.service = Counter()
         self.calls = Counter()
+        self.clear_wait = 0.0
 
     async def detect_frame(self, source, images, current, deadline):
         if source.stream[1] == "sub":
@@ -119,7 +121,9 @@ class TrialPool(CoralPool):
         # Clear timestamp and the shared lock, model and absolute scan deadline.
         assert source.stream[0] in self._cameras and source.stream[1] == "main"
         assert self.active == "cpu" and 1 <= len(images) <= 2
+        start = perf_counter()
         async with self._lock:
+            self.clear_wait += perf_counter() - start
             return await self._dispatch(source, images, current, deadline)
 
     async def _dispatch(self, source, images, current, deadline):
@@ -136,14 +140,21 @@ class TrialPool(CoralPool):
 class Usage:
     """Linux RSS for this process and its own readers and recovery children."""
 
-    def __init__(self):
+    def __init__(self, threaded, profile):
+        self.threaded = threaded
+        self.timings = Counter() if profile else None
         self.children = {}
         self.peak = 0
         self.cpu = {}
 
     @asynccontextmanager
     async def watch(self, module):
-        async with worker(module) as child:
+        instrument = module == "haven_camera.unpack" and (
+            self.threaded or self.timings is not None
+        )
+        async with (
+            experiment(self.threaded, self.timings) if instrument else worker(module)
+        ) as child:
             self.children[child.pid] = module
             try:
                 yield child
@@ -465,10 +476,13 @@ async def trial(
     count: int,
     mode: str,
     fps: int = 10,
+    *,
+    threaded: bool = False,
+    profile: bool = False,
 ) -> dict:
     """Run overlapping cameras against one loaded detector, including drain time."""
     names = [f"cam{i}" for i in range(count)]
-    usage = Usage()
+    usage = Usage(threaded, profile)
     begin, parent, children = perf_counter(), process_time(), child_cpu()
     monitor = asyncio.create_task(usage.monitor())
     try:
@@ -493,6 +507,9 @@ async def trial(
         "codec": codec,
         "mode": mode,
         "fps": fps,
+        "clear_threads": 4 if threaded else 1,
+        "clear_wait_s": round(pool.clear_wait, 3),
+        "clear_stages_s": {k: round(v, 3) for k, v in (usage.timings or {}).items()},
         "duration_ms": len(scene[2]) * 100,
         "wall_s": round(perf_counter() - begin, 3),
         "parent_s": round(process_time() - parent, 3),
@@ -538,15 +555,35 @@ def comparisons(case: str) -> tuple[str, ...]:
 
 
 async def compare(
-    model: Path, scenes: dict[str, Scene], codec: str, counts: tuple[int, ...], fps: int
+    model: Path,
+    scenes: dict[str, Scene],
+    codec: str,
+    counts: tuple[int, ...],
+    fps: int,
+    *,
+    compare_threads: bool = False,
+    profile: bool = False,
 ) -> None:
     """Use identical packets for each comparison and print one JSON line per run."""
     cpu = CpuDetector(model)
     for case, scene in scenes.items():
         for n in counts:
             for mode in comparisons(case):
-                result = await trial(model, cpu, scene, case, codec, n, mode, fps)
-                print(json.dumps(result), flush=True)
+                repeat = compare_threads and mode != "fluent"
+                for threaded in (False, True) if repeat else (False,):
+                    result = await trial(
+                        model,
+                        cpu,
+                        scene,
+                        case,
+                        codec,
+                        n,
+                        mode,
+                        fps,
+                        threaded=threaded,
+                        profile=profile,
+                    )
+                    print(json.dumps(result), flush=True)
 
 
 def run() -> None:
@@ -554,6 +591,14 @@ def run() -> None:
     parser.add_argument("--codec", choices=("hevc", "h264"))
     parser.add_argument("--case", choices=CASES, action="append")
     parser.add_argument("--cameras", type=int, choices=(1, 3))
+    parser.add_argument(
+        "--compare-threads",
+        action="store_true",
+        help="Repeat replay with four Clear decoder threads",
+    )
+    parser.add_argument(
+        "--profile-clear", action="store_true", help="Time completed Clear exchanges"
+    )
     parser.add_argument(
         "--fps", type=int, choices=(10, 5), default=10, help="Clear only"
     )
@@ -566,7 +611,17 @@ def run() -> None:
                 scenes = executor.submit(
                     fixtures, Path(root), codec, options.case or CASES
                 ).result()
-            asyncio.run(compare(model, scenes, codec, counts, options.fps))
+            asyncio.run(
+                compare(
+                    model,
+                    scenes,
+                    codec,
+                    counts,
+                    options.fps,
+                    compare_threads=options.compare_threads,
+                    profile=options.profile_clear,
+                )
+            )
 
 
 if __name__ == "__main__":

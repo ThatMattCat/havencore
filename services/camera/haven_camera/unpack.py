@@ -65,7 +65,19 @@ def _preview(source, output, sequence, frame, mask, small_mask, size):
     output.flush()
 
 
-def _run():
+def _codec(header, parameters):
+    import av
+
+    codec = av.CodecContext.create(header.codec, "r")
+    codec.thread_count = 1
+    codec.options = {"max_pixels": str(MAX_PIXELS), "err_detect": "explode"}
+    codec.width, codec.height = header.width, header.height
+    if parameters:
+        codec.extradata = parameters
+    return codec
+
+
+def _run(make_codec=_codec):
     import av
 
     source, output = sys.stdin.buffer, sys.stdout.buffer
@@ -130,12 +142,7 @@ def _run():
             dimensions = header.width, header.height
             first = True
             key_pts = header.pts
-            codec = av.CodecContext.create(header.codec, "r")
-            codec.thread_count = 1
-            codec.options = {"max_pixels": str(MAX_PIXELS), "err_detect": "explode"}
-            codec.width, codec.height = dimensions
-            if parameters:
-                codec.extradata = parameters
+            codec = make_codec(header, parameters)
         if codec is not None:
             packet = av.Packet(data)
             packet.pts, packet.dts = header.pts, header.dts

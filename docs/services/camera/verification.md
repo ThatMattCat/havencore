@@ -4145,13 +4145,109 @@ All eight clutter bursts returned nothing. The 24 searches finished
 match meant no projected visit close. Only the three-camera car runs
 overwrote previews, 12–16 of 42. Keep the searches optional.
 
-**Decision and limits.** The [next capacity check](../../camera-integration.md#cam-24)
-must retain the moving return and show a draining backlog without
-extending retention. Keep the current service off. The measurements
+**Decision and limits.** The [decoder thread comparison](#clear-decoder-threads)
+checks the moving return and backlog without extending retention.
+Keep the current service off. The measurements
 stop at private tracks, type suggestions and exact-picture crops.
 They exclude a matcher, visit writer, notifications, network inputs,
 competing chat and voice measurements, physical accuracy and soak
 testing. No USB access, real media, service deployment or device changes.
+
+### Clear decoder threads
+
+CAM-24f, 2026-12-23 UTC, camera 0.35.10. **Keep Fluent and hold CAM-25.**
+Four frame threads reduced the time spent waiting for Clear decode.
+They still left **6 s of HEVC and 4 s of H.264 unvalidated** during
+24 s of sustained motion. Neither result can replace a visit.
+
+**One change.** The 24 runs repeated the [paced method](#paced-replay-capacity)
+with fresh files, reusing the same packets within each comparison.
+The [test worker](../../../services/camera/tests/replay_worker.py)
+allows PyAV to decode frames concurrently inside the existing recovery
+child. The normal launcher uses one thread. No change to the two-second
+chunks, single recovery slot per camera, 28 s / 64 MiB ring, 1.5 GiB
+child address limit, 8 MiB preview cap, deadlines or shared CPU detector.
+Clear still decodes 20 pictures/s of source and samples 10/s. Each
+scan and crop exchange holds one masked native RGB picture.
+
+**Profile.** In four [instrumented walks](../../../services/camera/README.md#profile-clear-replay)
+of four seconds each, cProfile measured wall seconds in the recovery
+children across two chunks. RGB is conversion before masking. Writes
+cover preview and region pipe writes. Reply is the wait for crop
+instructions, including the scan. The CPU lock wait and detector
+dispatch are parts of this time. These are selected calls, excluding
+startup and cleanup. Background frame decoding can overlap other
+work, so the decode column alone cannot measure CPU consumption.
+
+| Codec | Threads | Decode | RGB | Native mask | Resize | Preview mask | Writes | Reply | Lock / detector |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| HEVC | 1 | 2.875 | 1.296 | 0.060 | 1.631 | 0.102 | 0.163 | 3.572 | 0.124 / 2.540 |
+| HEVC | 4 | 0.425 | 1.758 | 0.074 | 1.689 | 0.103 | 0.174 | 3.729 | 0.083 / 2.650 |
+| H.264 | 1 | 1.258 | 1.362 | 0.060 | 1.637 | 0.103 | 0.175 | 3.465 | 0.010 / 2.610 |
+| H.264 | 4 | 0.230 | 1.705 | 0.064 | 1.672 | 0.101 | 0.192 | 3.560 | 0.103 / 2.476 |
+
+**Sustained motion without profiling.** All six runs confirmed every
+Fluent outbound, return and bicycle with zero live inference gaps.
+First track has one observation per run. Person p95 covers 12 passes.
+CPU includes work through completion or eviction. Peak is sampled
+combined RSS. The largest sampled ring was 24.5 MiB.
+
+| Clear comparison | Threads | First / person p95 ms | Overwrites | Eligible Fluent return views | CPU s | Peak MiB | Clear validated s | Peak pending s |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| HEVC control | Fluent alone | 378 / 372 | 0 | 18 | 66.4 | 342 | — | — |
+| HEVC | 1 | 385 / 457 | 0 | 18 | 136.9 | 695 | 12 | 18 |
+| HEVC | 4 | 381 / 411 | 0 | 18 | 169.6 | 825 | 18 | 16 |
+| H.264 control | Fluent alone | 383 / 376 | 0 | 18 | 67.0 | 372 | — | — |
+| H.264 | 1 | 379 / 524 | 9 | 15 | 154.0 | 642 | 18 | 16 |
+| H.264 | 4 | 380 / 471 | 4 | 16 | 168.7 | 795 | 20 | 16 |
+
+With four threads, HEVC was 4.52 s behind after validating the first
+2 s and 12.10 s behind after validating 8 s. H.264 fell from 4.41 to
+11.53 s behind at those points. At input end each had validated only
+8 s. The oldest waiting picture reached 24.62 and 25.41 s respectively.
+Eviction interrupted the next chunk at ages 28.08 and 28.15 s.
+All four replays failed. No completion time applies. The single
+detector spent 26.15 and 27.23 s dispatching both feeds through the
+threaded failures, including work after input ended. Even with less
+time in decode, RGB conversion, resize and waiting for scans together
+already took over 6 s per four-second profiled walk.
+
+**Short walks without profiling.** All six replays validated 80
+pictures, sampled 40, confirmed both directions and the bicycle,
+and returned 14 outbound and three return crops. No lost Fluent
+previews. Each optional search used seven more calls and 5.25 MiB
+and produced one extra vehicle box. Times below are seconds from
+input end, last reliable Fluent match and projected quiet close.
+
+| Codec | Threads | Search | End | Last | Close | Recovery CPU s |
+|---|---:|---|---:|---:|---:|---:|
+| HEVC | 1 | Off | 8.81 | 8.91 | 0.91 | 6.86 |
+| HEVC | 4 | Off | 6.90 | 7.00 | −1.00 | 8.26 |
+| HEVC | 4 | On | 7.40 | 7.50 | −0.50 | 8.30 |
+| H.264 | 1 | Off | 7.49 | 7.59 | −0.41 | 5.30 |
+| H.264 | 4 | Off | 6.67 | 6.77 | −1.23 | 6.24 |
+| H.264 | 4 | On | 7.09 | 7.19 | −0.81 | 6.38 |
+
+At 1, 3 and 5 s after input end or last match, zero of six were
+complete at each point. All six finished within 1 s of projected
+close or earlier. With a stalled main reader both four-thread runs
+reset with zero validated chunks. Fluent kept all 40 previews.
+
+**Detail and ownership.** Six separate four-thread searches on the
+1.4 s scenes gave three reliable matches apiece for the bicycle and
+car on both codecs, supporting the likely type where Fluent had no
+match. Clutter returned nothing. Each used four extra calls and
+3 MiB. All six completed 2.03–2.79 s after input end. The [reordered
+picture tests](../../../services/camera/tests/test_clear_tracks.py)
+checked both crossing markers and their frame numbers with each
+decoder setting. Masked detector inputs and 19 native crops per
+codec matched byte for byte across a keyframe and final flush.
+
+**Decision.** Keep frame threading experimental. Measure the
+[separate preparation and scan rates](../../camera-integration.md#cam-24)
+alongside Fluent before budgeting a pipeline. Each run is a single
+synthetic comparison. Recognition, publication, hardware, competing
+services and sustained household operation remain unverified.
 
 ## Release and recovery
 

@@ -4,6 +4,7 @@ import asyncio
 import tempfile
 import unittest
 import weakref
+from collections import Counter
 from dataclasses import replace
 from importlib.util import find_spec
 from io import BytesIO
@@ -20,6 +21,7 @@ from haven_camera.video import preview_bytes
 
 EXTRAS = all(find_spec(n) for n in ("av", "PIL", "numpy", "lap"))
 if EXTRAS:
+    from replay_worker import experiment
     from test_detection import Recorded
 
     from haven_camera.benchmark import camera
@@ -174,6 +176,57 @@ class ClearTrackTests(unittest.IsolatedAsyncioTestCase):
         for codec, feed in self.feeds.items():
             with self.subTest(codec=codec):
                 await self.check_crossing(feed, Shapes())
+            with (
+                self.subTest(codec=codec, threads=4),
+                patch.object(recovery, "worker", lambda _: experiment(True)),
+            ):
+                await self.check_crossing(feed, Shapes())
+
+    async def test_threaded_masked_pixels_through_keyframe_and_flush(self):
+        async def collect(feed):
+            clock = Timeline(*feed)
+            detector = Recorded(*([(row(0.12),)] * 20))
+            detector.size = 256
+            tracks = open_tracks(clock, detector)
+            clock.until(4000)
+            tracks.advance(clock.start + 2000, final=True)
+            frames = []
+            self.assertFalse((await tracks.read(frames.append)).gaps)
+            self.assertTrue(tracks.complete)
+            self.assertEqual(tracks.counts["decoded"], 20)
+            self.assertEqual(tracks.counts["crops"], 19)
+            pixels = []
+            for image, frame in zip(detector.inputs, frames, strict=True):
+                self.assertEqual(image.getpixel((24, 128)), (0, 0, 0))
+                views = []
+                for view in frame.views:
+                    self.assertEqual(view.source, frame.scan.source)
+                    cut = (52 - view.region[0]) * 3
+                    self.assertGreater(cut, 0)
+                    self.assertEqual(view.head.rgb[:cut], bytes(cut))
+                    self.assertGreater(view.head.rgb[cut], 0)
+                    views.append((view.region, view.head))
+                pixels.append((frame.scan.source.sequence, image.tobytes(), views))
+            return pixels
+
+        for codec, feed in self.feeds.items():
+            with self.subTest(codec=codec):
+                expected = await collect(feed)
+                timings = Counter()
+                with patch.object(
+                    recovery, "worker", return_value=experiment(True, timings)
+                ):
+                    self.assertEqual(await collect(feed), expected)
+                for stage in (
+                    "decode",
+                    "native_rgb",
+                    "native_mask",
+                    "resize",
+                    "preview_mask",
+                    "write",
+                    "reply",
+                ):
+                    self.assertGreater(timings[stage], 0)
 
     async def check_crossing(self, feed, detector):
         clock = Timeline(*feed)
