@@ -254,6 +254,10 @@ In guard mode, configure only the mapped camera and entity. A pilot
 request adds the current UUID `run_id`. The listener checks it against
 the locked producer before processing and before returning a decision.
 Replay omits the field and uses a separate unguarded test listener.
+The [guarded rehearsal](../../../services/camera/README.md#rehearse-the-guarded-matcher)
+checks both ownership modes, changed references and in-flight erasure
+with disposable inputs. Only the synthetic review case deletes a
+fixture profile through the [visit erasure hook](#visit-erasure).
 
 Each connection carries one newline-terminated JSON header up to 1,024
 bytes with `schema_version=1`, a fresh UUID `request_id`, the logical

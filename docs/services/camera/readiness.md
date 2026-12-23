@@ -5,8 +5,10 @@ CAM-13a · 2026-12-22 UTC · Server `153d435` (camera 0.23.0) · Android `7c3f60
 **Keep the existing face service authoritative.** The new worker can
 write visits and serve them to clients in isolation. Since CAM-14f a
 [separate pilot](../../../services/camera/README.md#single-camera-pilot)
-can guard one selected camera. This has only been exercised with
-generated streams, synthetic face results and fake recipients.
+can guard one selected camera. The [guarded matcher rehearsal](verification.md#guarded-face-matching)
+used generated streams, synthetic detections and vector hits with the
+actual matcher and disposable SQL references. Physical timing, real
+recognition accuracy and delivery remain outside that check.
 
 **Leave `AUTONOMY_CAMERA_ALERTS` at its default `{}` outside isolated tests.**
 CAM-13d closes the [delivery gap](#delivery-boundary) found in CAM-13a.

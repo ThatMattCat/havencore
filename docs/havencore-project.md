@@ -24,9 +24,12 @@ to recognition, measured object paths and a shared visit experience.
 The first [generated handoff](services/camera/verification.md#motion-to-face-handoff)
 used real CPU detection and scripted matcher replies.
 [Panorama replay](services/camera/verification.md#paired-timing-and-crop-cost)
-found missed crop deadlines even with shared decoding. Keep the pilot
-off and test the matcher separately on generated inputs. No live
-recognition or path playback was enabled. Continue in the [short queue](next-steps.md#next-steps).
+found missed crop deadlines even with shared decoding. The
+[guarded matcher](services/camera/verification.md#guarded-face-matching)
+ran with generated small streams and a disposable gallery. Review,
+erasure and switchback stayed isolated. Keep the pilot off. The
+[next step](next-steps.md#next-steps) is to record measured object
+paths with gaps.
 Earlier [CAM-13 through CAM-16 checks](camera-steps-13-16.md) are archived.
 
 **Next live decision.** The [direct trial](services/camera/verification.md#direct-motion-trial)

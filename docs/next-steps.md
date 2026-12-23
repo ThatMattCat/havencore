@@ -91,10 +91,16 @@ streams, household gallery, deployment or delivery.
     [camera guide](../services/camera/README.md#offline-alignment-and-crop-check),
     upgrade and verification notes. Synthetic only. No deployment or client change.
 
-- [ ] CAM-21c · Connect the read-only face service
+- [x] CAM-21c · Connect the read-only face service
   Test the real private matcher and guarded pilot together with synthetic
   gallery results, quality gates, a better later view, ownership changes
   and erasure. Verify visit review behavior and matching diagnostics.
+  - 2026-12-23 UTC. Six [guarded matcher checks](services/camera/verification.md#guarded-face-matching),
+    344 camera, 253 face and three queue tests passed. Repeated all 16
+    pilot tests. Lint, links, source archive and wheel passed. Updated
+    the [rehearsal](../services/camera/README.md#rehearse-the-guarded-matcher),
+    face guides, readiness, plan, board and backlog. Synthetic only.
+    No deployment, client change or accuracy claim. Panorama limits unchanged.
 
 - [ ] CAM-21d · Record object paths
   Keep bounded measured path points for confirmed tracks, with breaks for

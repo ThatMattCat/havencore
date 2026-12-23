@@ -38,14 +38,14 @@ WIDTH, HEIGHT = 540, 320
 WALK = range(148, 389, 12)
 
 
-def sequence(positions, *, scale=1):
+def sequence(positions, *, scale=1, marker=None):
     import av
     from PIL import Image, ImageDraw
 
     from haven_camera.panorama import person
 
     def frames():
-        for x in positions:
+        for tick, x in enumerate(positions):
             image = Image.new("RGB", (WIDTH, HEIGHT), "#b9bec1")
             draw = ImageDraw.Draw(image)
             draw.rectangle((0, 99, WIDTH, 202), fill="#648150")
@@ -54,7 +54,9 @@ def sequence(positions, *, scale=1):
                 person(draw, x - 28, 141, 150)
             if scale != 1:
                 image = image.resize((WIDTH * scale, HEIGHT * scale))
-                if x is not None:
+                if x is not None and marker:
+                    marker(image, tick, x * scale, 160 * scale)
+                elif x is not None:
                     # Only the larger feed carries this color in the head region.
                     ImageDraw.Draw(image).rectangle(
                         ((x - 6) * scale, 151 * scale, (x + 6) * scale, 161 * scale),

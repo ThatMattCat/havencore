@@ -16,7 +16,7 @@ after 90 seconds should still be visible in the same ongoing activity.
 |---|---|---|
 | Capture | Independent preview motion, periodic scanning and compressed main video in RAM | [Generated timing and crop costs](services/camera/verification.md#paired-timing-and-crop-cost) measured. Full-size coverage and physical alignment remain open |
 | Tracking | Per-camera object tracks, measured boxes, line crossings, dwell and zone facts | Replayable paths with gaps and erasure |
-| Identity | Head selection, private matcher, quality and ambiguity gates, revisioned decisions | End-to-end quality and gallery behavior with the actual matcher |
+| Identity | [Guarded matcher](services/camera/verification.md#guarded-face-matching), quality and ambiguity gates, revisioned decisions | Physical alignment, model accuracy and latency with real workloads require separate trials |
 | Visit | History, review, evidence, scene and sound features and policy checks | One coherent view on web and phone, then one isolated rehearsal |
 
 The [direct trial](services/camera/verification.md#direct-motion-trial)
@@ -78,6 +78,10 @@ matching fails. Require exact camera, track segment, selected crop, run
 and revisions. A poor view cannot train, alert or create an unknown review.
 Document the smallest reversible, history-only rehearsal.
 
+The [repeatable rehearsal](../services/camera/README.md#rehearse-the-guarded-matcher)
+uses a disposable gallery and generated video. See [verification](services/camera/verification.md#guarded-face-matching)
+for the loopback video and controlled crossing and timing cases.
+
 ## CAM-21d · Record object paths
 
 [Tracking](../services/camera/haven_camera/tracking.py) currently keeps
@@ -85,6 +89,10 @@ up to 32 recent sightings per object. [Visit recording](../services/camera/haven
 saves selected boxes roughly once a second on a reliable track, plus
 changes, spatial events and selected face observations. These can miss
 turns. The temporary trial saved none.
+
+The [generated scan series](../services/camera/tests/test_face_replay.py)
+can drive exact timestamps and gaps. The [guarded crossing](../services/camera/tests/face_pilot_smoke.py)
+checks which member owns each observation before and after overlap.
 
 Retain a bounded series of measured, normalized bottom-center positions
 and relative times per confirmed track. Preserve turns and crossings

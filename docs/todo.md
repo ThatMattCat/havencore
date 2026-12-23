@@ -50,8 +50,9 @@ The [device trial](havencore-project.md#device-checks) is tracked separately.
   main geometry, relative delay and uncertainty before testing the existing
   face selector. Keep weak, distant and rear views out of unknown reviews.
   The earlier burst cannot be reconstructed from single saved stills.
-  [CAM-21](camera-integration.md) owns the implementation and generated
-  checks. Record separately authorized trials under
+  The [guarded rehearsal](services/camera/verification.md#guarded-face-matching)
+  checked visit decisions with generated inputs. Actual model accuracy
+  and gallery query costs remain open. Record separately authorized trials under
   [device checks](havencore-project.md#device-checks).
 
 Follow the [active queue](next-steps.md) for production readiness.

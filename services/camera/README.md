@@ -943,7 +943,8 @@ out a crop. Do not substitute the synthetic fixture timings. The
 [motion trial](#local-motion-trial) does not require calibration and
 cannot recognize anyone.
 
-For the [integrated check](../../docs/services/camera/verification.md#motion-to-face-handoff),
+For the [generated handoff](../../docs/services/camera/verification.md#motion-to-face-handoff)
+and [guarded matcher rehearsal](#rehearse-the-guarded-matcher),
 follow `person_frames`, `face_eligible`, `face_queued`, `face_aligned`,
 `face_requests`, `face_views` and decision counts in the pilot's private
 [health response](../../docs/api-reference.md#private-camera-visits).
@@ -997,6 +998,38 @@ and `video` extras installed and the face test images cached.
 python -m unittest discover -s services/camera/tests -p test_faces.py -v
 services/face-recognition/test.sh -k 'track_matcher or track_socket'
 ```
+
+### Rehearse the guarded matcher
+
+Use a Linux checkout with both service trees, Docker, the camera
+[`api,detection,video,test` extras](EXTENDING.md#first-run) and the
+[pinned CPU SSD](#reproduce-the-benchmark) in `HAVEN_CAMERA_TEST_MODEL`.
+Cache `postgres:15-alpine` and `face-recognition:latest` first. From the
+repository root, the smallest history-only check is
+
+```sh
+services/camera/test-face-pilot.sh ConnectedPilot.test_history_only_walk_and_switchback
+```
+
+The [runner](test-face-pilot.sh) creates its own PostgreSQL database.
+Both containers have networking disabled. The camera process serves
+generated H.264 on loopback. The face process owns the real guard and
+matcher socket. Only the main feed carries the checkerboard that the
+[synthetic detector](../face-recognition/app/tests/pilot_gallery.py)
+reads. The test uses a disposable SQL reference and synthetic vector
+results. It needs no Compose settings, camera addresses or gallery files.
+
+Expect one person track, two rejected views and a later identification.
+Stills, clips, audio and delivery stay off. The test stops the pilot,
+checks that legacy capture is still denied, then explicitly switches
+the unmasked fixture to the legacy owner in the same catalog. It checks
+permission without capturing a burst and erases the link. Test exit
+discards the temporary files and database. Keep the
+[operational switchback checks](#stop-or-switch-back) separate.
+
+Run `services/camera/test-face-pilot.sh` without arguments for all
+[six checks](../../docs/services/camera/verification.md#guarded-face-matching),
+including a separate review case with temporary synthetic stills.
 
 ### Private face replay
 

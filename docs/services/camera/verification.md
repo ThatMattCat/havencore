@@ -2451,7 +2451,8 @@ belong to one visit member and one uninterrupted segment. No unmatched
 decision, stored image, clip or delivery authorization results.
 This proves the handoff. It does not establish real matching accuracy,
 actual camera alignment or the cost of decoding the full panorama.
-The real face service with synthetic gallery data belongs to CAM-21c.
+The [guarded matcher rehearsal](#guarded-face-matching) adds the
+face service with synthetic gallery data.
 
 To repeat from `services/camera`, use the [test dependencies](../../../services/camera/README.md#reproduce-the-benchmark)
 with the pinned model in `HAVEN_CAMERA_TEST_MODEL` and a disposable
@@ -2551,6 +2552,75 @@ masked cropping inside the decoder before considering a larger budget.
 Keep the existing pilot unchanged. This run used synthetic H.264 and
 injected clocks. Actual HEVC delay, packet loss, common view, CPU model
 latency, matching and simultaneous service load remain unverified.
+
+## Guarded face matching
+
+CAM-21c, 2026-12-23 UTC. [Repeat the rehearsal](../../../services/camera/README.md#rehearse-the-guarded-matcher)
+with camera 0.34.2. The [camera tests](../../../services/camera/tests/face_pilot_smoke.py)
+start a separate [face process](../../../services/face-recognition/app/tests/pilot_gallery.py)
+with the real guard, Unix listener, quality checks, matcher and SQL
+reference checks. A colored tag on a generated checkerboard supplies
+the detector geometry, pose and embedding. Search returns fixture hits
+or an empty list. The model revision uses fixture bytes. Each case
+starts with one disposable reference and checks for unintended changes
+and face detection rows at shutdown.
+
+Four checks used two loopback H.264 feeds at 5 fps, the same 540 × 320
+preview and 1080 × 640 main dimensions as the [earlier walk](#motion-to-face-handoff),
+local motion, the pinned CPU detector and the supervised visit writer.
+
+- **History and switchback.** A 20 px face and a 55 degree turn produced
+  `small_crop` and `large_pose_angle`. The clear view made the only gallery
+  lookup. All three decisions belonged to one member and segment with
+  the same model and gallery revisions. There was no unknown review,
+  saved media or delivery authority. The listener rejected the wrong
+  camera, missing or incorrect run and retired run. Legacy permission
+  stayed closed through shutdown.
+  Explicit switchback allowed a fresh permission check with no pilot reader.
+- **Review and deletion.** A separate still-enabled run rejected the turn.
+  A usable miss fell below the synthetic review floor. A clearer unmatched
+  view passed it. Only the best qualifying still was offered after closure.
+  Labeling the visit left the gallery revision unchanged. Deleting the
+  fixture person called the pilot erasure route over a temporary Unix
+  HTTP connection. History retained the person sighting without the link.
+  Stills, thumbnails and offers disappeared. Reusing the old command
+  returned 409.
+- **Outage.** Holding a vector query beyond the camera deadline, then
+  stopping just the listener, advanced `face_timeout`, `face_busy` and
+  `face_unavailable`. Scanning continued on the person visit without
+  a face decision. The disconnected test broker makes overall health
+  `degraded` even when the worker reports `running`. The
+  [private counters](../../api-reference.md#private-camera-visits)
+  remained numeric and the test broker received no publication.
+- **Ownership loss.** Replacing the writer UUID during lookup stopped
+  the supervisor. Health returned 503. The person visit remained without
+  a match or current notice. The guard still denied legacy capture.
+
+Two additional checks injected scan positions, clock values and main
+pictures to control timing precisely. They used the same guard, socket,
+tracker, selector and SQL visit writer.
+
+- Two people reversed screen order. The selector withheld four overlapping
+  regions. Only the original left-hand track received the identity on
+  the right. The other track had a genuine gallery miss.
+- An in-place SQL reference edit invalidated an in-flight match. A gap
+  discarded another reply from the previous segment. The next three-view
+  batch selected its middle crop at (928, 128, 992, 192) on preview 7,
+  main 57, segment 5 with the new gallery revision. A close score tie
+  on a later segment returned `ambiguous_identity` without a crop or
+  name. Erasing the profile during a subsequent lookup prevented the
+  delayed result from restoring it.
+
+All six connected checks passed. The camera suite passed 344 tests.
+All 16 pilot tests passed again after sharing the paired feed fixture.
+The face suite passed 253 tests with nine Pydantic deprecation warnings
+from the cached image. The camera source archive includes the runner.
+The wheel's runtime files are unchanged.
+
+The [panorama limits](#paired-timing-and-crop-cost) remain unchanged.
+InsightFace accuracy, hardware alignment, real vector search latency
+and full-resolution coverage remain unverified. No deployment, household
+access, learning, client changes or real notifications.
 
 ## Release and recovery
 

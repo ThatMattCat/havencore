@@ -212,6 +212,12 @@ a disposable PostgreSQL instance. Tests use temporary images and fake
 capture, detection and MQTT. Gallery search uses synthetic matches and in-memory Qdrant. No camera, GPU, production
 database or service restart is needed. See the [detection migration](../../docs/services/face-recognition/README.md#detection-outcomes-and-review-eligibility).
 
+To check the private listener, pilot guard and visit erasure together,
+run the [guarded matcher rehearsal](../camera/README.md#rehearse-the-guarded-matcher).
+It uses the same cached images and generated camera feeds. The test
+fixture supplies face geometry, embeddings and search hits. The service
+checks quality, ranks identities and verifies the SQL reference.
+
 ### Compare face quality offline
 
 From the repository root, run the cached image with the checkout mounted

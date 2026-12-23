@@ -6,6 +6,7 @@ import hashlib
 import os
 import tempfile
 import unittest
+from contextlib import asynccontextmanager
 from pathlib import Path
 from unittest.mock import Mock, patch
 from uuid import uuid4
@@ -106,7 +107,16 @@ class PilotCase(PostgresCase):
             .fetchone()[0]
             .hex
         )
-        self.guard = (self.root / "guard.lock").open("wb")
+        self.guard_root = self.root
+        self.arm_guard()
+        self.client = Mock()
+        self.client.is_connected.return_value = True
+        self.client.publish.return_value.rc = 0
+        self.client.publish.return_value.is_published.return_value = True
+        self.feed = VisitFeed(self.db)
+
+    def arm_guard(self):
+        self.guard = (self.guard_root / "guard.lock").open("wb")
         self.addCleanup(self.guard.close)
         fcntl.flock(self.guard, fcntl.LOCK_EX)
         self.instance = uuid4().hex
@@ -114,13 +124,8 @@ class PilotCase(PostgresCase):
             f"{CAMERA} {ENTITY} {self.catalog} {hashlib.sha256(ERASE.encode()).hexdigest()} {self.instance}".encode()
         )
         self.guard.flush()
-        self.lock = self.root / "capture.lock"
+        self.lock = self.guard_root / "capture.lock"
         self.lock.touch()
-        self.client = Mock()
-        self.client.is_connected.return_value = True
-        self.client.publish.return_value.rc = 0
-        self.client.publish.return_value.is_published.return_value = True
-        self.feed = VisitFeed(self.db)
 
     def supervisor(self, **changes):
         fields = {
@@ -129,7 +134,7 @@ class PilotCase(PostgresCase):
             "revision": self.store.status().active,
             "catalog": self.catalog,
         }
-        pilot = Pilot(Approval(**(fields | changes)), self.root, ERASE)
+        pilot = Pilot(Approval(**(fields | changes)), self.guard_root, ERASE)
         return Shadow(
             self.dsn,
             self.draft,
@@ -143,11 +148,31 @@ class PilotCase(PostgresCase):
         return self.supervisor(**changes).supervise(self.root, self.root, self.client)
 
     async def ticket(self):
-        reader, writer = await asyncio.open_unix_connection(self.root / "legacy.sock")
+        reader, writer = await asyncio.open_unix_connection(
+            self.guard_root / "legacy.sock"
+        )
         try:
             return (await reader.readline()).decode().split()
         finally:
             writer.close()
+
+    @asynccontextmanager
+    async def paired_feeds(self, low, high):
+        ready = asyncio.Event()
+        waiting = 0
+
+        async def together():
+            nonlocal waiting
+            waiting += 1
+            if waiting == 2:
+                ready.set()
+            await ready.wait()
+
+        async with (
+            publisher(self.root / "low_feed", low, fps=FPS, start=together) as preview,
+            publisher(self.root / "high_feed", high, fps=FPS, start=together) as main,
+        ):
+            yield preview, main
 
     def api(self, supervisor):
         return httpx.AsyncClient(
@@ -184,20 +209,9 @@ class PilotTests(PilotCase):
         ]
         positions = [None] * (FPS * 3) + list(range(154, 340, 6)) + [None] * (FPS * 4)
         low, high = sequence(positions), sequence(positions, scale=2)
-        ready = asyncio.Event()
-        waiting = 0
-
-        async def together():
-            nonlocal waiting
-            waiting += 1
-            if waiting == 2:
-                ready.set()
-            await ready.wait()
-
         async with (
             await peer.start(),
-            publisher(self.root / "low_feed", low, fps=FPS, start=together),
-            publisher(self.root / "high_feed", high, fps=FPS, start=together),
+            self.paired_feeds(low, high),
             self.start() as server,
             self.api(server) as api,
         ):
@@ -401,20 +415,9 @@ class PilotTests(PilotCase):
         peer.replies = [{"result": dict(MISS, box=(11, 16, 32, 39))}] * 32
         blank = sequence([None] * FPS)
         frames = blank * 3 + sequence([244] * (FPS * 3)) + blank * 13
-        ready = asyncio.Event()
-        waiting = 0
-
-        async def together():
-            nonlocal waiting
-            waiting += 1
-            if waiting == 2:
-                ready.set()
-            await ready.wait()
-
         async with (
             await peer.start(),
-            publisher(self.root / "low_feed", frames, fps=FPS, start=together) as low,
-            publisher(self.root / "high_feed", frames, fps=FPS, start=together) as high,
+            self.paired_feeds(frames, frames) as (low, high),
             self.start() as server,
             self.api(server) as api,
         ):

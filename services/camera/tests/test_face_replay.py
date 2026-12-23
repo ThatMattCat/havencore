@@ -109,6 +109,36 @@ class ProtocolTests(unittest.IsolatedAsyncioTestCase):
                 self.assertFalse(peer.client.healthy())
 
 
+class ScanSeries:
+    """Inject timed detections or a scan timeout into a real camera worker."""
+
+    def __init__(self, worker, clock):
+        self.worker = worker
+        self.clock = clock
+        self.base, _ = scene(0, object())
+        self.sequence = 0
+
+    async def step(self, ms, *boxes):
+        self.clock.advance_to(ms)
+        self.sequence += 1
+        sub = replace(
+            self.base,
+            stream=(self.worker.store.camera, "sub"),
+            sequence=self.sequence,
+            epoch=1,
+            observed_at=self.clock.now(),
+            received_at=self.clock.now(),
+            observed_ms=ms,
+            uncertainty_ms=2,
+        )
+        self.worker.scanner.scan = AsyncMock(
+            return_value=Scan(sub.timestamp(), PRODUCER, "motion", 1, boxes),
+            side_effect=None if boxes else asyncio.TimeoutError,
+        )
+        async with self.worker.cycle:
+            await self.worker.process(sub)
+
+
 @unittest.skipUnless(EXTRAS, "requires camera extras")
 class FaceReplayTests(PostgresCase):
     def setUp(self):
@@ -124,8 +154,6 @@ class FaceReplayTests(PostgresCase):
         self.camera.recognition = Recognition(
             enabled=True, sub=[960, 320], main=[1920, 640]
         )
-        self.base, _ = scene(0, object())
-        self.sequence = 0
 
     def worker(self):
         self.publish(0)
@@ -136,7 +164,7 @@ class FaceReplayTests(PostgresCase):
         capture = Capture()
         capture.override["stream"] = (ENTRY, "main")
         detector = Mock(manifest=CpuDetector.manifest, size=300)
-        self.worker_ = CameraWorker(
+        worker = CameraWorker(
             store.face_config,
             capture,
             detector,
@@ -145,27 +173,8 @@ class FaceReplayTests(PostgresCase):
             [],
             matcher=self.peer.client,
         )
-        return self.worker_
-
-    async def step(self, ms, *boxes):
-        self.clock.advance_to(ms)
-        self.sequence += 1
-        sub = replace(
-            self.base,
-            stream=(ENTRY, "sub"),
-            sequence=self.sequence,
-            epoch=1,
-            observed_at=self.clock.now(),
-            received_at=self.clock.now(),
-            observed_ms=ms,
-            uncertainty_ms=2,
-        )
-        self.worker_.scanner.scan = AsyncMock(
-            return_value=Scan(sub.timestamp(), PRODUCER, "motion", 1, boxes),
-            side_effect=None if boxes else asyncio.TimeoutError,
-        )
-        async with self.worker_.cycle:
-            await self.worker_.process(sub)
+        self.step = ScanSeries(worker, self.clock).step
+        return worker
 
     def detail(self):
         (visit,) = self.feed.visits(ENTRY)["items"]
