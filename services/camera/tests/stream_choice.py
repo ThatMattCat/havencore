@@ -26,6 +26,7 @@ from haven_camera.face_views import Head, intersects
 from haven_camera.faces import aligned
 from haven_camera.ingest import Buffer, Limits, Supervisor, _now
 from haven_camera.masking import Mask
+from haven_camera.motion import MotionWindow
 from haven_camera.panorama import bike, person, scene
 from haven_camera.shadow import FACE_BATCH_MS, SCAN_MS
 from haven_camera.tracking import Tracker
@@ -174,11 +175,11 @@ class TraceScanner(Scanner):
     regions = ()
 
     async def _detect(self, frame, source, current, deadline, windows):
-        result, detections = await super()._detect(
+        result, detections, detail_hit = await super()._detect(
             frame, source, current, deadline, windows
         )
         self.regions = tuple(zip(windows, result.regions, strict=True))
-        return result, detections
+        return result, detections, detail_hit
 
     def views(self, x):
         views = []
@@ -272,13 +273,23 @@ def summarize(rows, floor):
     }
 
 
-async def coverage(codec, packets, model, *, parked=False, pause=True, trace=False):
+class AlternatingMotion(MotionWindow):
+    """CAM-23a control. Only the original person/animal retry, no crop feedback."""
+
+    def detail_hit(self, stamp):
+        pass
+
+
+def make_scanner(model, original, trace=False):
     profile = camera(preferred="cpu", layout="whole", activity={"focus": True})
     scanner = (TraceScanner if trace else Scanner)(replace(profile, masks=MASKS), model)
-    tracker = Tracker(PLANE.camera)
+    if original:
+        scanner.activity = AlternatingMotion(profile.camera.detector.activity)
+    return scanner
+
+
+def preview_frames(codec, packets, parked=False):
     base, _ = scene(0, object())
-    hits, durations = [], []
-    samples, segments = [], set()
     for i, data in previews(codec, packets):
         # Hold only the bicycle side still. The returning walker stays beyond x=670.
         if parked and i >= 20:
@@ -297,13 +308,26 @@ async def coverage(codec, packets, model, *, parked=False, pause=True, trace=Fal
                 "size": len(data),
             }
         )
-        frame = replace(
-            base,
-            sequence=i + 1,
-            observed_ms=at,
-            uncertainty_ms=None,
-            sample=Sample(header, b"", data),
+        yield (
+            i,
+            replace(
+                base,
+                sequence=i + 1,
+                observed_ms=at,
+                uncertainty_ms=None,
+                sample=Sample(header, b"", data),
+            ),
         )
+
+
+async def coverage(
+    codec, packets, model, *, parked=False, pause=True, trace=False, original=False
+):
+    scanner = make_scanner(model, original, trace)
+    tracker = Tracker(PLANE.camera)
+    hits, durations = [], []
+    samples, segments = [], set()
+    for i, frame in preview_frames(codec, packets, parked):
         start = asyncio.get_running_loop().time()
         scan = await scanner.scan(
             frame, current=lambda _: True, deadline=start + SCAN_MS / 1000
@@ -326,10 +350,10 @@ async def coverage(codec, packets, model, *, parked=False, pause=True, trace=Fal
     report = {"eligible": hits, "scan_ms": percentiles(durations)}
     if trace:
         assert [r["sample"] for r in samples] == list(range(40))
-        report["min_score"] = profile.min_score
+        report["min_score"] = scanner._camera.min_score
         report["passes"] = {
             name: summarize(
-                [r for r in samples if r["pass"] == name], profile.min_score
+                [r for r in samples if r["pass"] == name], report["min_score"]
             )
             for name in ("outbound", "return")
         }
@@ -337,18 +361,25 @@ async def coverage(codec, packets, model, *, parked=False, pause=True, trace=Fal
     return report
 
 
-async def fluent_trace():
+async def fluent_trace(original):
     model = CpuDetector(Path(os.environ["HAVEN_CAMERA_TEST_MODEL"]))
     for texture in (6, 8):
         for pause in (True, False):
             low, _ = generate(texture, pause=pause)
             for parked in (False, True):
                 report = await coverage(
-                    "h264", low, model, parked=parked, pause=pause, trace=True
+                    "h264",
+                    low,
+                    model,
+                    parked=parked,
+                    pause=pause,
+                    trace=True,
+                    original=original,
                 )
                 print(
                     json.dumps(
                         {
+                            "original": original,
                             "texture": texture,
                             "pause": pause,
                             "bicycle": "parked" if parked else "moving",
@@ -438,7 +469,7 @@ async def bursts(packets):
     return {"timed_out_at": timeouts, "completed_ms": elapsed}
 
 
-async def run():
+async def run(original):
     print(json.dumps(assumptions()), flush=True)
     model = CpuDetector(Path(os.environ["HAVEN_CAMERA_TEST_MODEL"]))
     print(json.dumps({"startup_ms": [await startup() for _ in range(3)]}), flush=True)
@@ -453,8 +484,10 @@ async def run():
                     cost(codec, packets, n)
                     for n in ((1, 2) if codec == "hevc" else (1,))
                 ],
-                "moving": await coverage(codec, packets, model),
-                "parked": await coverage(codec, packets, model, parked=True),
+                "moving": await coverage(codec, packets, model, original=original),
+                "parked": await coverage(
+                    codec, packets, model, parked=True, original=original
+                ),
             }
             print(json.dumps(report), flush=True)
         print(
@@ -473,4 +506,10 @@ if __name__ == "__main__":
     parser.add_argument(
         "--fluent-trace", action="store_true", help="trace H.264 walks only"
     )
-    asyncio.run(fluent_trace() if parser.parse_args().fluent_trace else run())
+    parser.add_argument(
+        "--original", action="store_true", help="use CAM-23a alternation"
+    )
+    args = parser.parse_args()
+    asyncio.run(
+        fluent_trace(args.original) if args.fluent_trace else run(args.original)
+    )

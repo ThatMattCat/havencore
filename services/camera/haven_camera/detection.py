@@ -87,13 +87,17 @@ def iou(a, b) -> float:
     return x * y / (area - x * y)
 
 
+def _overlaps(item: Detection, others: list[Detection]) -> bool:
+    return any(
+        item.label == other.label and iou(item.box, other.box) >= 0.5
+        for other in others
+    )
+
+
 def _merge(candidates: list[Detection]) -> tuple[Detection, ...]:
     kept = []
     for item in sorted(candidates, key=lambda d: -d.score):
-        if not any(
-            item.label == other.label and iou(item.box, other.box) >= 0.5
-            for other in kept
-        ):
+        if not _overlaps(item, kept):
             kept.append(item)
     return tuple(kept)
 
@@ -254,7 +258,7 @@ class Scanner:
             self._run(frame, source, current, deadline, reason)
         )
         try:
-            thumb, fingerprint, result, detections, reason = await asyncio.wait_for(
+            thumb, fingerprint, scan, detail_hit = await asyncio.wait_for(
                 self._active, deadline - loop.time()
             )
         finally:
@@ -263,24 +267,18 @@ class Scanner:
             raise asyncio.TimeoutError
         if self._stopped or current(frame) is not True:
             raise StaleFrame
-        repeated = self._fingerprint == fingerprint
         self._fingerprint = fingerprint
         self._last = source
-        calls = len(result.regions)
-        if calls:
+        if scan.calls:
             self._reference = thumb
-        if self.activity and any(d.label in ("person", "animal") for d in detections):
-            self.activity.candidate(source)
-        if reason in ("initial", "periodic"):
+        if self.activity:
+            if any(d.label in ("person", "animal") for d in scan.detections):
+                self.activity.candidate(source)
+            if detail_hit:
+                self.activity.detail_hit(source)
+        if scan.reason in ("initial", "periodic"):
             self._periodic = frame.observed_ms
-        return Scan(
-            self._last,
-            result.producer,
-            reason,
-            calls,
-            detections,
-            repeated,
-        )
+        return scan
 
     def _prepared(self, job: asyncio.Future) -> None:
         self._preparing = False
@@ -295,11 +293,12 @@ class Scanner:
         )
         if self._stopped or current(frame) is not True:
             raise StaleFrame
+        repeated = fingerprint == self._fingerprint
         if reason is None and change in ("global", "local"):
             reason = "motion"
         if self.activity:
             following = self.activity.observe(source, change, centers)
-            if fingerprint == self._fingerprint:
+            if repeated:
                 reason = None
             elif reason is None and change == "exposure":
                 reason = "exposure"
@@ -309,9 +308,8 @@ class Scanner:
             return (
                 thumb,
                 fingerprint,
-                Inference(self._backend.manifest, ()),
-                (),
-                "quiet",
+                Scan(source, self._backend.manifest, "quiet", 0, (), repeated),
+                False,
             )
         windows = await self._prepare_job(
             _windows,
@@ -320,10 +318,13 @@ class Scanner:
             self._config.layout == "tiles",
             self.activity.focus() if self.activity else None,
         )
-        result, detections = await self._detect(
+        result, detections, detail_hit = await self._detect(
             frame, source, current, deadline, windows
         )
-        return thumb, fingerprint, result, detections, reason
+        scan = Scan(
+            source, result.producer, reason, len(result.regions), detections, repeated
+        )
+        return thumb, fingerprint, scan, detail_hit
 
     async def _prepare_job(self, func, *args):
         job = asyncio.get_running_loop().run_in_executor(None, func, *args)
@@ -342,6 +343,7 @@ class Scanner:
         else:
             result = await infer(self._backend, images, fresh, deadline)
         candidates = []
+        overview = None
         for window, rows in zip(windows, result.regions, strict=True):
             for row in rows:
                 if (
@@ -351,4 +353,11 @@ class Scanner:
                     projected = window.project(row)
                     if projected is not None:
                         candidates.append(projected)
-        return result, _merge(candidates)
+            if window.width == window.frame_width and len(windows) == 2:
+                overview = candidates.copy()
+        detections = _merge(candidates)
+        # Only spend a second look on a box the overview missed.
+        detail_hit = overview is not None and any(
+            not _overlaps(d, overview) for d in detections
+        )
+        return result, detections, detail_hit

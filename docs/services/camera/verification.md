@@ -3355,7 +3355,7 @@ CAM-23a, 2026-12-23 UTC. **The scanner misses the returning walker at
 2.1 s when the close view goes to the bicycle.** It still sees
 motion and scans the whole scene. At that scale the person scores
 0.363 or 0.368 across the two textures, below the 0.50 filter. The
-[focus policy](../../../services/camera/haven_camera/motion.py) alternates
+original [focus policy](../../../services/camera/haven_camera/motion.py) alternates
 between two peaks. Its first crop covers columns 0–539, missing the
 torso at x = 924.6. With the bicycle parked the crop covers 642–1181.
 The same walker scores 0.861 or 0.915 and starts a track.
@@ -3402,12 +3402,100 @@ observation in the same [segment](../../../services/camera/README.md#tracker-v1)
   yields an eligible view. During the pause the crop reaches the walker
   at 36 and a new track yields eligible views at 37 and 38.
 
-For CAM-23b, compare consecutive close looks within the two-call
-budget. Check continuity while moving since a single confirmed frame
-already passes on the baseline. Scan and track p95 was 60.2–61.3 ms per
+See the [second look comparison](#fluent-second-look) for the change.
+In this baseline, scan and track p95 was 60.2–61.3 ms per
 run across 40 unpaced previews, excluding decoding and trace assembly.
 This measures generated Fluent only. No detector, tracker or threshold
 changed. No face inference, device trial or service rollout ran.
+
+### Fluent second look
+
+CAM-23b, 2026-12-23 UTC, camera 0.35.5. **The moving walker now has
+two pairs of consecutive reliable matches on both textures**, before
+the pause and on the uninterrupted return. The [scanner](../../../services/camera/haven_camera/detection.py)
+still scans the whole scene first. When two peaks compete and the crop
+adds a detection absent from the overview, the [motion window](../../../services/camera/haven_camera/motion.py)
+follows the nearer peak on the next preview, then switches. A box is
+new if no overview box of its class overlaps it at IoU ≥ 0.5.
+No score, association or identity threshold changed.
+
+[Repeat the comparison](../../../services/camera/README.md#compare-front-camera-sources-offline)
+with the checksum-pinned CPU SSD. All eight original traces reproduced
+CAM-23a observations apart from elapsed times. Scan reasons, call counts
+and overview scores matched across policies. The parked controls were
+unchanged. For each texture the outbound walker kept 14 eligible samples
+of 15, the parked return 13 of 18 or 11 of 12 without the pause.
+
+**Competing return, original → second look.** First confirmation uses
+the observation clock from appearance. The longest run counts adjacent
+`match` results on one track and segment, excluding tentative starts.
+Breaks count lost segments while visible, including tentative segments.
+The first row covers the moving part of the second row as well as the
+entire return in the no-pause case.
+
+| Subject | Scanned | Misses | Confirmed | Eligible | Longest | Breaks | First ms |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Moving walker | 12 | 5 → 5 | 4 → 5 | 0 → 3 | 1 → 2 | 4 → 2 | 500 → 300 |
+| Walker including pause | 18 | 8 → 8 | 6 → 7 | 2 → 5 | 2 → 2 | 5 → 3 | 500 → 300 |
+| Bicycle from motion onset | 19 | 6 → 6 | 12 → 12 | — | 7 → 7 | 6 → 3 | 200 → 100 |
+
+The first crop still goes to the bicycle. The walker starts at sample 23
+and confirms at 24. A weak association at 25 breaks continuity.
+Samples 27–28 share a segment and 31–32 share another on the same
+track. Each pair supplies one eligible observation. The pause still
+costs a track change at 36, followed by eligible views at 37–38.
+The small bicycle was invisible to the detector while parked, including
+all four parked controls. Both policies confirmed all 16 walker passes
+and all four moving bicycles.
+
+**Other subjects.** Six separate two-second H.264 scenes used the same
+masked 1536 × 432 preview at 10 fps. Walker heights of 150–228 pixels
+simulate distance, with horizontal steps of 10–24 pixels in both
+directions. The two dimmer scenes scale RGB to 62% and 78%. These
+drawings do not measure physical range or infrared performance.
+Repeating every crop hit initially cost one extra miss in the two-person
+scene. Requiring a detection absent from the overview restored both
+walkers' counts. The final two scenes were held out from that choice.
+
+| Scene and subject | Scanned | Misses | Confirmed | Longest | Breaks | First ms |
+|---|---:|---:|---:|---:|---:|---:|
+| Two walkers, east | 16 | 0 | 15 | 15 | 0 | 100 |
+| Two walkers, west | 16 | 3 | 11 | 3 | 4 | 100 |
+| Dim, smaller walker | 16 | 0 | 12 | 5 | 3 | 100 → 200 |
+| Dim, bicycle | 16 | 8 → 5 | 7 → 10 | 1 → 2 | 8 → 5 | 200 → 100 |
+| Parked car | 19 | 0 | 18 | 18 | 0 | 200 |
+| Walker beside car | 16 | 5 | 8 | 7 | 2 | 600 |
+| Cat beside bicycle | 16 | 8 | 7 | 1 → 2 | 8 → 4 | 200 → 100 |
+| Bicycle beside cat | 16 | 8 | 7 | 1 → 2 | 7 → 3 | 300 |
+| Reverse, walker | 16 | 0 | 14 → 13 | 9 | 1 → 2 | 100 |
+| Reverse, bicycle | 16 | 8 → 5 | 7 → 10 | 1 → 2 | 8 → 5 | 200 → 100 |
+| Dusk, cat | 16 | 8 → 5 | 7 → 10 | 1 → 2 | 8 → 5 | 200 → 100 |
+| Dusk, walker | 16 | 0 | 14 | 9 | 1 | 100 |
+
+Single numbers held for both policies. Both confirmed all 12 subjects.
+The reverse walker lost one reliable match and two eligible views
+despite detection on every frame. The car had one skipped repeat.
+
+**Totals and cost.** The [scorer](../../../services/camera/tests/focus_comparison.py)
+matches same-class detections to drawn silhouettes one-to-one in score
+order at IoU ≥ 0.5. Across 756 labeled subject samples, 35 were skipped.
+Misses on 721 scanned samples fell from 316 to 307. Person misses held
+at 34 of 328, vehicle misses fell from 266 to 260 of 361 and animal
+misses from 16 to 13 of 32. Neither run produced a false positive,
+false start or transfer of a track between subjects. Segment breaks
+fell from 92 to 56. Both had 35 track starts and three changes of ID
+for the same visible subject, two on paused returns and one beside
+the car.
+
+Each policy used 796 SSD calls over the same 440 previews, at most
+two per scan with four CPU threads and a shared 400 ms deadline.
+The final run reproduced all counts after capping the second look at
+the motion window's end. Total scan and track CPU time was 95.39 s
+with alternation and 95.69 s with the change. Per-case p95 elapsed
+time ranged from 59.3–62.2 ms and 59.3–61.4 ms respectively. These
+unpaced runs exclude decoding, generation and scoring. They do not establish
+live throughput or service latency. Synthetic only. No USB, live
+camera, face service, deployment or notifications.
 
 ### Location and time
 

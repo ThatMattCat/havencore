@@ -75,11 +75,14 @@ class MotionWindow:
         self.segment = 0
         self._epoch = None
         self._until = self._retry = 0
+        self._repeat_until = 0
+        self._second_look = False
 
     def reset(self):
         self.center = self.started_ms = self._epoch = None
         self._centers = ()
-        self.segment = self._until = self._retry = 0
+        self.segment = self._until = self._retry = self._repeat_until = 0
+        self._second_look = False
 
     def observe(
         self, stamp: Timestamp, change: str, centers: tuple[float, ...] = ()
@@ -89,6 +92,10 @@ class MotionWindow:
         if stamp.epoch != self._epoch:
             self.reset()
             self._epoch = stamp.epoch
+        # Spend the opportunity on the next preview, even on a repeat or
+        # timeout. Source sequence numbers can skip at the configured fps.
+        self._second_look = now < self._repeat_until
+        self._repeat_until = 0
         if self.started_ms is not None and now >= self._until:
             self.center = self.started_ms = None
             self._centers = ()
@@ -110,15 +117,21 @@ class MotionWindow:
         return now < self._retry
 
     def focus(self) -> float | None:
-        """Alternate by position even if the two peaks swap strength."""
+        """Follow a hit once, then switch peaks even if their strengths swap."""
         if not self._centers:
             return None
         if len(self._centers) == 2 and self.center is not None:
             self.counts["split_focus"] += 1
-            self.center = max(self._centers, key=lambda x: abs(x - self.center))
+            choose = min if self._second_look else max
+            self.center = choose(self._centers, key=lambda x: abs(x - self.center))
         else:
             self.center = self._centers[0]
         return self.center
+
+    def detail_hit(self, stamp: Timestamp):
+        """Give a close-only detection one more view during competition."""
+        if len(self._centers) == 2 and not self._second_look:
+            self._repeat_until = min(stamp.observed_ms + 500, self._until)
 
     def candidate(self, stamp: Timestamp):
         """A periodic person/animal hit gets more chances even without motion."""

@@ -521,8 +521,13 @@ Periodic scans still run. A person or animal candidate earns up to two
 seconds of follow-up checks, renewable on another candidate. Exact
 consecutive repeats cannot confirm a new sighting. `focus: true` requires
 `layout: whole`. It keeps the full scene and adds one full-height crop
-about 1.25 times as wide as it is tall when that fits. Two distant motion
-peaks alternate close views. Both calls share a deadline, masks and
+about 1.25 times as wide as it is tall when that fits. With two distant
+motion peaks, switch sides unless the last crop found a box the overview
+missed. In that case follow the nearer peak once, then switch. This
+applies equally to all enabled classes. A higher score for the same box
+doesn't earn another look. The opportunity expires on the next preview,
+after 500 ms, at the end of the motion window or on an epoch change,
+whichever comes first. Both calls share a deadline, masks and
 camera-plane deduplication. Motion alone cannot write a person visit,
 establish identity or generate an unknown-face review.
 
@@ -584,7 +589,7 @@ decoders. It opens no camera, network connection, gallery or database.
 
 ```sh
 OPENBLAS_NUM_THREADS=1 PYTHONPATH=. timeout --kill-after=3s 360s \
-  python -B tests/stream_choice.py
+  python -B tests/stream_choice.py --original
 ```
 
 Compare eligible sample indices with and without competing motion.
@@ -599,7 +604,7 @@ command prints just the pass counts.
 
 ```sh
 OPENBLAS_NUM_THREADS=1 PYTHONPATH=. timeout --kill-after=3s 180s \
-  python -B tests/stream_choice.py --fluent-trace > fluent.jsonl
+  python -B tests/stream_choice.py --fluent-trace --original > fluent.jsonl
 jq -c '{texture,pause,bicycle,passes}' fluent.jsonl
 ```
 
@@ -613,6 +618,24 @@ score means no such box. An empty list means no scan. `people` records
 the surviving boxes on that walker and how the tracker associated them.
 Track and segment starts refer to sample indices. Eligibility only
 checks for a grouping key. No face service runs.
+
+Omit `--original` for the current policy. To compare both on identical
+Fluent frames, including the [additional scenes](../../docs/services/camera/verification.md#fluent-second-look),
+run the following from the same directory.
+
+```sh
+OPENBLAS_NUM_THREADS=1 PYTHONPATH=. timeout --kill-after=3s 240s \
+  python -B tests/focus_comparison.py > focus.jsonl
+```
+
+The [comparison](tests/focus_comparison.py) checks scan reasons and
+call counts on every preview. Each JSON line compares one case.
+`moving_return` covers samples 21–32 with or without a later pause.
+`longest` counts adjacent reliable matches on the same track and segment.
+`first_ms` measures observation time since appearance. A null value
+means no confirmation. `scan_ms` measures elapsed time for scanning
+and tracking. `cpu_s` totals process CPU time across threads for that
+work. Both exclude decoding, drawing and scoring.
 
 ### Video-only walk diagnostic
 
@@ -856,10 +879,10 @@ The build needs the public artifacts or their build cache. The test runs
 offline without the USB overlay.
 
 ```sh
-docker build --target coral -t havencore-camera:0.35.4-coral services/camera
+docker build --target coral -t havencore-camera:0.35.5-coral services/camera
 HAVEN_CAMERA_TEST_MODEL=/absolute/path/to/ssd_mobilenet_v1_12.onnx \
 HAVEN_CAMERA_TEST_CORAL=/absolute/path/to/tflite-pair \
-  services/camera/test-shadow.sh havencore-camera:0.35.4-coral
+  services/camera/test-shadow.sh havencore-camera:0.35.5-coral
 ```
 
 The [image test](tests/coral_smoke.py) checks the model pair, the TFLite
@@ -1947,7 +1970,7 @@ and the PostgreSQL and Mosquitto images from Compose cached locally, run
 
 ```sh
 HOST_IP_ADDRESS=127.0.0.1 docker compose --env-file /dev/null --profile kokoro --profile camera-shadow config --quiet
-docker build -t havencore-camera:0.35.4 services/camera
+docker build -t havencore-camera:0.35.5 services/camera
 HAVEN_CAMERA_TEST_MODEL=/absolute/path/to/ssd_mobilenet_v1_12.onnx services/camera/test-shadow.sh
 ```
 
@@ -2112,7 +2135,7 @@ sound and rollback checks, with their optional variables unset.
 ```sh
 HAVEN_CAMERA_TEST_MODEL=/absolute/path/to/ssd_mobilenet_v1_12.onnx \
 HAVEN_CAMERA_TEST_AGENT_IMAGE=agent:latest HAVEN_CAMERA_TEST_RTSP=1 \
-services/camera/test-shadow.sh havencore-camera:0.35.4
+services/camera/test-shadow.sh havencore-camera:0.35.5
 ```
 
 The script creates a disposable internal network and generated H.264
@@ -2675,6 +2698,7 @@ and [upgrade steps](EXTENDING.md#upgrade-or-revert).
 
 | Package | Adapter interface | Scenario and report | Settings | Models and live contracts |
 |---|---|---|---|---|
+| 0.35.5 | Second look for competing motion | Original and revised Fluent comparisons | Existing whole-scene focus option | Same CPU model, thresholds and contracts |
 | 0.35.4 | One-login front walk | First keyframe startup and format diagnostics | Timing and tracking only | Existing reader defaults unchanged |
 | 0.35.3 | Optional video-only walk diagnostic | Timing, coverage, crop latency and resource counts | Existing physical timing required for crop checks | Same worker contracts and models |
 | 0.35.2 | Supervised decoder crops for pilot and replay | Original selector retained in the comparison, per-track counts and transfer sizes | No settings changes | Same matcher, timing limits, SQL and paired contracts |

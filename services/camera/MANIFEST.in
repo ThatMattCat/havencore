@@ -1,7 +1,7 @@
 # Contributor sources. Only versioned synthetic inputs belong in this archive.
 include README.md EXTENDING.md Dockerfile .dockerignore coral-requirements.txt
 include 99-haven-camera-coral.rules.example test-shadow.sh shadow-broker.conf shadow-db.sql shadow-hba.conf
-include walk test-face-pilot.sh tests/*_smoke.py tests/synthetic_coral.py tests/stream_choice.py
+include walk test-face-pilot.sh tests/*_smoke.py tests/synthetic_coral.py tests/stream_choice.py tests/focus_comparison.py
 include fixtures/smoke.json fixtures/settings.yaml fixtures/inventory.yaml
 include fixtures/ha-bindings.json fixtures/routes.yaml
 include fixtures/shadow.yaml fixtures/shadow-inventory.yaml fixtures/shadow-ha.yaml

@@ -80,12 +80,22 @@ No USB, live walk or face service.
   matches and no eligible views while moving. Synthetic CPU runs only.
   No runtime changes, devices, face service or rollout.
 
-- [ ] CAM-23b · Keep the moving person in view
+- [x] CAM-23b · Keep the moving person in view
   Fix [alternating focus](services/camera/verification.md#fluent-focus-trace).
   Compare to the original at the same CPU budget. Require consecutive
   reliable observations on one segment before the pause and on the
   no-pause return. Preserve other subjects. Report misses, false
   positives, fragmentation and latency.
+  Verified [second looks](services/camera/verification.md#fluent-second-look)
+  in 14 synthetic CPU comparisons, 67 camera tests and three queue
+  tests. Both Compose configs validated offline. Moving returns gained
+  three eligible views at the same call count. The pause still splits
+  the track. One held-out walker lost a reliable match. Updated the
+  [guide](../services/camera/README.md#compare-front-camera-sources-offline),
+  [design](services/camera/design.md#capture-and-timing),
+  [upgrade notes](../services/camera/EXTENDING.md#upgrade-or-revert) and
+  [estimate](camera-integration.md#milestones). No image build, device
+  access, face service or deployment.
 
 - [ ] CAM-23c · Verify visits with only a preview reader
   Exercise the actual shadow supervisor on generated Fluent alone

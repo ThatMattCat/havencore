@@ -132,6 +132,12 @@ missing observation require different fixes. See [scenario v1](README.md#scenari
 
 ## Upgrade or revert
 
+Camera 0.35.5 changes [motion focus](README.md#local-motion-trial) when
+two peaks compete. The [Fluent comparison](README.md#compare-front-camera-sources-offline)
+runs the previous and current policies on the same previews. No model,
+setting, database or client migration is needed. To restore alternating
+crops, stop the worker and use the 0.35.4 package and matching launcher.
+
 Camera 0.35.4 adds the [one-login walk](README.md#one-login-front-walk).
 Build the local CPU image for the matching launcher. Only this command
 requests first-keyframe startup. Existing reader defaults, models and

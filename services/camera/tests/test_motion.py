@@ -80,31 +80,115 @@ class LocalMotion(unittest.IsolatedAsyncioTestCase):
             (await scan(scanner, self.frame(4, level=101))).reason, "quiet"
         )
 
+    def competing(self, i, step=20):
+        frame = self.frame(i)
+        image = Image.new("RGB", (640, 180), (15, 15, 15))
+        if i:
+            # Strong, wide motion at the left. Small, narrow motion at the right.
+            x, u = step * i, 630 - 8 * i
+            image.paste("red", (x, 70, x + 120, 140))
+            image.paste("white", (u, 88, u + 8, 124))
+        data = image.tobytes()
+        header = frame.sample.header.model_copy(
+            update={"width": 640, "height": 180, "size": len(data)}
+        )
+        return replace(frame, sample=replace(frame.sample, header=header, data=data))
+
     async def test_vehicle_cannot_monopolize_close_views_of_a_distant_walker(self):
         backend = Recorded()
         scanner = Scanner(camera(activity={"focus": True}), backend)
         for i in range(5):
-            frame = self.frame(i)
-            image = Image.new("RGB", (640, 180), (15, 15, 15))
-            if i:
-                # Strong, wide motion at the left. Small, narrow motion at the right.
-                x, u = 20 * i, 630 - 8 * i
-                image.paste("red", (x, 70, x + 120, 140))
-                image.paste("white", (u, 88, u + 8, 124))
-            data = image.tobytes()
-            header = frame.sample.header.model_copy(
-                update={"width": 640, "height": 180, "size": len(data)}
-            )
-            result = await scan(
-                scanner,
-                replace(frame, sample=replace(frame.sample, header=header, data=data)),
-            )
+            result = await scan(scanner, self.competing(i))
             self.assertEqual(result.calls, 2 if i else 1)
             if i:
                 overview, detail = backend.inputs[-2:]
                 self.assertGreater(overview.getextrema()[1][1], 140)
                 self.assertEqual(detail.getextrema()[1][1] > 140, i % 2 == 0)
         self.assertEqual(scanner.activity.counts["split_focus"], 3)
+
+    async def test_second_look_keeps_overview_periodic_scan_and_other_subject(self):
+        # A hit on the right of the overview cannot hold the empty left crop.
+        right = Detection("person", 0.9, (0.9, 0.4, 0.95, 0.6))
+        close = Detection("animal", 0.9, (0.3, 0.3, 0.6, 0.6))
+        vehicle = replace(close, label="vehicle")
+        animal_view = [(), (close,)]
+        vehicle_view = [(), (vehicle,)]
+        backend = Recorded(
+            (),
+            (right,),
+            (),
+            *animal_view,
+            *animal_view,
+            *vehicle_view,
+            *vehicle_view,
+            (),
+            (),
+        )
+        scanner = Scanner(camera(activity={"focus": True}, periodic_ms=600), backend)
+        await scan(scanner, self.competing(0))
+        for i, expect_right in enumerate([False, True, True, False, False, True], 1):
+            # Keep the wide shape entirely in the left crop for all six steps.
+            result = await scan(scanner, self.competing(i, step=16))
+            self.assertEqual(result.calls, 2)
+            self.assertEqual(result.reason, "periodic" if i % 3 == 0 else "motion")
+            overview, detail = backend.inputs[-2:]
+            self.assertGreater(overview.getextrema()[1][1], 140)
+            self.assertEqual(detail.getextrema()[1][1] > 140, expect_right)
+
+    async def test_higher_score_for_overview_box_does_not_earn_second_look(self):
+        # Same left-hand subject after undoing both letterboxes. A second,
+        # below-threshold row in the close view must not hold the crop either.
+        full = Detection("person", 0.7, (0.11, 0.42, 0.21, 0.57))
+        close = Detection("person", 0.9, (0.31, 0.29, 0.60, 0.72))
+        low = Detection("animal", 0.49, close.box)
+        backend = Recorded((), (full,), (close, low), (), ())
+        scanner = Scanner(camera(activity={"focus": True}), backend)
+        await scan(scanner, self.competing(0))
+        result = await scan(scanner, self.competing(1))
+        self.assertEqual([d.score for d in result.detections], [0.9])
+        await scan(scanner, self.competing(2))
+        self.assertGreater(backend.inputs[-1].getextrema()[1][1], 140)
+
+    def test_second_look_follows_position_until_timeout_or_epoch_change(self):
+        window = MotionWindow(Activity(focus=True))
+        stamp = self.frame(0).timestamp()
+        for elapsed, epoch, expected in [(100, 1, 0.23), (600, 1, 0.8), (100, 2, 0.8)]:
+            window.reset()
+            window.observe(stamp, "local", (0.2, 0.8))
+            self.assertEqual(window.focus(), 0.2)
+            window.detail_hit(stamp)
+            later = replace(stamp, observed_ms=elapsed, epoch=epoch, sequence=4)
+            window.observe(later, "local", (0.8, 0.23))
+            self.assertEqual(window.focus(), expected)
+
+    async def test_exact_repeat_consumes_second_look_without_scanning(self):
+        hit = Detection("person", 0.9, (0.3, 0.3, 0.6, 0.6))
+        backend = Recorded((), (), (hit,), (), ())
+        scanner = Scanner(camera(activity={"focus": True}), backend)
+        await scan(scanner, self.competing(0))
+        first = self.competing(1)
+        await scan(scanner, first)
+        repeat = replace(first, sequence=3, observed_ms=400)
+        self.assertEqual((await scan(scanner, repeat)).calls, 0)
+        await scan(scanner, self.competing(3))
+        self.assertGreater(backend.inputs[-1].getextrema()[1][1], 140)
+
+    def test_second_look_does_not_cross_motion_windows(self):
+        window = MotionWindow(Activity(focus=True, quiet_ms=300))
+        peaks = (0.2, 0.8)
+        window.observe(self.frame(0).timestamp(), "local", peaks)
+        self.assertEqual(window.focus(), 0.2)
+        late = self.frame(1).timestamp()
+        window.observe(late, "quiet")
+        self.assertEqual(window.focus(), 0.8)
+        window.detail_hit(late)
+        # The old window closed at 300 ms. This hit starts a new pair.
+        fresh = self.frame(2).timestamp()
+        window.observe(fresh, "local", peaks)
+        self.assertEqual(window.focus(), 0.2)
+        window.detail_hit(fresh)
+        window.observe(self.frame(3).timestamp(), "local", peaks)
+        self.assertEqual(window.focus(), 0.2)
 
     async def test_periodic_hit_gets_a_second_look_without_motion(self):
         person = Detection("person", 0.9, (0.1, 0.3, 0.2, 0.6))

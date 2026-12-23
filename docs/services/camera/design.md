@@ -264,11 +264,13 @@ timing calibration on hardware remain separate.
 - The [direct motion trial](verification.md#direct-motion-trial) uses
   ten preview samples/s with a one-second periodic scan. Masked local
   change or a candidate can raise inference to the preview rate.
-  Track the full scene and, when useful, a close crop. Apply the same
-  score and association rules to both. Anonymous motion windows can
-  continue across one-minute reporting intervals. Only a confirmed
-  object can start a tracker visit. The database keeps its existing
-  quiet period and continuation policy.
+  Track the full scene and, when useful, a close crop. With competing
+  motion, give a subject seen only in the crop [one more look](verification.md#fluent-second-look)
+  before switching. Apply the same score and association rules to both
+  views. Anonymous motion windows can continue across one-minute
+  reporting intervals. Only a confirmed object can start a tracker
+  visit. The database keeps its existing quiet period and continuation
+  policy.
 - Buffer the main stream as compressed video packets in RAM, bounded by
   bytes and seconds. Index timestamps, keyframes and codec parameters.
   Start decoding from a preceding usable [keyframe](https://ffmpeg.org/ffmpeg-formats.html).

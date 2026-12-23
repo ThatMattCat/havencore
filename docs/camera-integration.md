@@ -4,7 +4,8 @@
 The new worker has tracked two front-camera passes in a temporary trial.
 Everyday processing still uses the existing HA face capture and routines.
 Frigate still records. The trial reader is gone. The CPU 0.35.4 image is
-local and off. No new processor owns a household camera.
+local and off. The 0.35.5 focus change has synthetic source checks only.
+No new processor owns a household camera.
 
 Use [Next steps](next-steps.md#next-steps) as the single checklist for
 the [camera plan](camera-plan.md).
@@ -59,17 +60,18 @@ and its calibration checks intact.
 | Existing service and clients | [Discovery deployed](services/camera/verification.md#live-dashboard-release). Agent, dashboard and phone builds include [visit playback](services/camera/verification.md#connected-visit-playback). | Connect the two passes through to both clients. |
 | Direct detection | [Both passes tracked](services/camera/verification.md#live-one-login-walk), 16 and 56 person-matched frames with a parked vehicle. No matching or visit writes in the walk. | Verify moving coverage with competing subjects. Several track starts can describe one person. |
 | Earlier integration | [CAM-21 and CAM-22](#earlier-paired-implementation) exercised generated video, recognition, review and rollback. All 19 live timing probes reached 750 ms without an estimate. | Paired timing remains unknown. This blocks projecting boxes across streams. It does not block tracking or testing replay. |
-| [CAM-23](#cam-23) · Fluent | [First loss traced](services/camera/verification.md#fluent-focus-trace), 1 of 4 steps verified, 2–4 hours originally estimated | Independent tracking, visits and a bounded tracking check. |
+| [CAM-23](#cam-23) · Fluent | [Consecutive moving matches](services/camera/verification.md#fluent-second-look) on generated returns, 2 of 4 steps verified, 1–2 hours remaining | Verify independent visits and a bounded tracking check. |
 | [CAM-24](#cam-24) · Buffered Clear | Queued, 5 steps, 3–6 hours | Measure replay coverage, useful detail and capacity against Fluent alone. |
 | [CAM-25](#cam-25) · One evolving report | Queued, 5 steps, 5–10 hours | Verify identity, safe updates and fallback in one isolated worker. |
 | [CAM-26](#cam-26) · Clients and release | Queued, 5 steps, 4–8 hours | Rehearse both clients, optional evidence and rollback for one camera. |
 | [CAM-15 to CAM-20](#from-rehearsal-to-daily-use) · Real service | Only limited trials and dashboard release completed | Approved comparison, calibration, one-camera history, selected options, stability and expansion. |
 
-**Initial estimate.** Allow **19 coding sessions, roughly 14–28 focused hours**
-through the isolated one-camera rehearsal. The first nine steps give
-a feasibility result in about 5–10 hours. The biggest uncertainty is
+**Estimate after CAM-23b.** Allow **17 more coding sessions, roughly
+13–26 focused hours** through the isolated one-camera rehearsal.
+The next seven steps give a feasibility result in about 4–8 hours.
+The focus change fits the current CPU call budget. The biggest uncertainty is
 updating a visit safely when subjects, corrections or permissions
-change during replay. Re-estimate after CAM-23b and CAM-24e. New models,
+change during replay. Re-estimate after CAM-24e. New models,
 failed capacity checks, physical trials, approval waits and rollout are
 additional work.
 
@@ -102,12 +104,15 @@ through all four phases.
    scans. Test separate held-out speeds, directions, distance, lighting,
    two people, a stationary car, an animal and a moving vehicle. Check
    false starts, ID switches, first confirmation and longest reliable run.
-   Avoid changing identity thresholds to improve tracking counts.
+   The [second look](services/camera/verification.md#fluent-second-look)
+   produced consecutive matches without changing any threshold. Gaps
+   and a new track during the pause remain visible.
 3. **23c — Verify the service.** Start with the [generated RTSP visit](services/camera/verification.md#generated-rtsp-visit)
    and disposable storage. Use preview only with zero pre-roll. Assert
    no main endpoint lookup, timing request or external trigger, and
    one writer. Exercise quiet periods, continued visits, reconnects,
-   masked crossings and a stalled peer. Compare paths to measurements.
+   masked crossings and a stalled peer. Compare paths to measurements,
+   including [gaps between reliable segments](services/camera/verification.md#fluent-second-look).
 4. **23d — Prepare a simple check.** The [launcher](../services/camera/haven_camera/front_walk.py)
    currently requires both feeds. Reuse its hidden login, startup
    validation, one cue and time limit. A tracking run should finish
