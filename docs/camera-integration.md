@@ -15,7 +15,7 @@ after 90 seconds should still be visible in the same ongoing activity.
 | Stage | What exists | Remaining proof |
 |---|---|---|
 | Capture | Independent preview motion, periodic scanning, compressed main video in RAM and [supervised decoder crops](services/camera/verification.md#supervised-decoder-crops) | [Clip contention](services/camera/verification.md#full-resolution-guarded-matching), physical alignment and coverage |
-| Tracking | Per-camera tracks, [measured paths](services/camera/verification.md#measured-object-paths), line crossings, dwell and zone facts | Physical timing and coverage |
+| Tracking | Per-camera tracks, [measured paths](services/camera/verification.md#measured-object-paths), line crossings, dwell and zone facts | Coverage with competing motion, track breaks and sample age |
 | Identity | [Guarded matcher](services/camera/verification.md#guarded-face-matching), quality and ambiguity gates, revisioned decisions | Physical alignment, model accuracy and latency with real workloads require separate trials |
 | Visit | [Dashboard and granted phone playback](services/camera/verification.md#connected-visit-playback) and [connected rehearsal](services/camera/verification.md#connected-system-rehearsal) | Physical timing, accuracy, resource limits and separately approved rollout |
 
@@ -23,6 +23,12 @@ The [direct trial](services/camera/verification.md#direct-motion-trial)
 had no visit writer or face matcher. Normal production still uses the
 existing face service and recorder. Retain those until an approved pilot.
 No model purchase or replacement is needed to run these checks.
+
+**Front camera review, 2026-12-23 UTC.** The [stream comparison](services/camera/verification.md#front-stream-comparison)
+separates tracking from selecting a face. Prioritize competing motion on
+Fluent. For per-person native detail, evaluate a [preview from Clear](services/camera/design.md#choosing-a-stream-for-the-front-camera)
+offline before pursuing another calibration walk. The paired work below
+documents the existing implementation. Its safeguards remain in force.
 
 ## CAM-21a · Verify the motion-to-face handoff
 

@@ -3274,7 +3274,8 @@ bursts yielded an offset or uncertainty. No work remained pending.
 The [summary](../../../services/camera/haven_camera/walk_timing.py)
 uses the generic reason `motion` for too few estimates, even after
 timeouts. The incomplete exit concerns timing. There was no reader
-failure. Reproduce the timeouts offline before another live request.
+failure. See the [offline comparison](#front-stream-comparison) before
+considering another live request.
 
 **Health and cleanup.** All 28 reports were healthy over 140 seconds.
 There were 602 scans, five stale preview samples and no reported scan
@@ -3289,6 +3290,126 @@ service remained running. Frigate and HA were left unchanged and were
 not independently health-checked. No trial audio, head crops, identity
 matching, saved media, visit or settings writes, deployment or alerts.
 Leave recognition off. Any further live access requires separate approval.
+
+## Front stream comparison
+
+2026-12-23 UTC. [Repeat the offline comparison](../../../services/camera/README.md#compare-front-camera-sources-offline)
+with the pinned CPU object detector. **Prioritize tracking with competing
+motion.** Both preview sources lost most opportunities on the return
+when a bicycle moved. No cross-stream timing enters that result.
+See [stream choices](design.md#choosing-a-stream-for-the-front-camera)
+for the separate question of assigning a native crop to a track.
+
+### Tracking on one input
+
+The [script](../../../services/camera/tests/stream_choice.py) draws
+four seconds of video with two levels of static texture and compression.
+It compares H.264 at 1536 × 432 and 10 fps with HEVC at 7680 × 2160 and
+20 fps. Each HEVC preview is a 1536 × 432 copy of every other decoded
+picture. Both sources use the same drawing times, mask, motion focus,
+scanner and tracker. The bicycle stays parked on the first pass. For
+the return, the control freezes the bicycle side of the decoded preview
+while preserving the walker pixels. The walker pauses near the end.
+
+Counts are samples with a reliable person segment eligible for face
+selection. Each counted box contained the drawn torso center. These
+counts exclude tentative starts, weak associations and skipped repeats.
+They differ from the walk's person-matched frame count. No face
+detection, matching or gallery was involved.
+
+| Preview source | First pass, 15 visible samples | Return parked, 18 visible | Return moving, 18 visible |
+|---|---:|---:|---:|
+| H.264 at 1.66 Mbit/s | 14 | 13 | 2 |
+| From HEVC at 6.14 Mbit/s | 14 | 12 | 2 |
+| H.264 at 2.07 Mbit/s | 14 | 13 | 2 |
+| From HEVC at 14.92 Mbit/s | 14 | 13 | 2 |
+
+With competition both eligible return samples came during the pause,
+at 3.7 and 3.8 s. Neither main keyframe (0 and 2 s) showed the walker.
+This illustrates the risk of checking only keyframes. Trace which close
+views were offered, person detections and consecutive associations before
+changing the tracker. This short synthetic scene cannot predict traffic
+performance or explain the [physical passes](#live-one-login-walk).
+
+**Preparation cost.** One unpaced CPU run with Python 3.10.12 and PyAV
+16.1.0. Decode, resize, mask and pack 40 previews. Times exclude fixture
+generation, scanning and interprocess transfer.
+
+| Source | One thread, wall / CPU seconds | Two frame threads, wall / CPU seconds |
+|---|---:|---:|
+| H.264, both runs | 0.072–0.075 / 0.072–0.075 | Unmeasured |
+| HEVC, 6.14 Mbit/s | 3.29 / 3.35 | 2.50 / 3.96 |
+| HEVC, 14.92 Mbit/s | 3.88 / 3.94 | 3.21 / 5.01 |
+
+Separate scan and tracker p95 times were 60–62 ms on H.264 and
+86–89 ms on HEVC-derived previews. The test submits every preview
+with a synthetic clock. It cannot measure queue loss, decoder lag, mask
+edges after resampling, native picture lifetime or sustained service
+capacity. Even two threads leave little room to process everything
+serially. Check a bounded pipeline under load before choosing Clear
+for continuous tracking.
+
+### Location and time
+
+- Two simulated edges moved at 200 preview pixels/s. The walk estimator
+  returned 40 ± 12 ms for a 40 ms delay. Moving the main features eight
+  preview pixels ahead returned **0 ± 12 ms** with the same delay. A
+  consistent estimate can hide a geometry error. This does not establish
+  a physical shift.
+- Two 32-pixel person boxes centered at 600 and 648 had disjoint padded
+  regions. The [alignment check](../../../services/camera/haven_camera/faces.py)
+  accepted 70 ms separation plus 5 ms uncertainty per input. A 70-pixel
+  native marker starting at the first center passed the first
+  [owner check](../../../services/camera/haven_camera/face_views.py).
+  After 21 preview pixels of travel it passed neither. After 48 it
+  passed only the second. These are geometry counterexamples with no
+  identity decision. Timing and padding alone cannot prove ownership.
+
+### Timing probe cost
+
+The [walk](../../../services/camera/haven_camera/walk.py) applies the
+pilot's 750 ms batch limit to a separate diagnostic. Each attempt
+starts a cold child, replays from a keyframe and recovers four masked
+rows from each of three pictures. The [child](../../../services/camera/haven_camera/unpack.py)
+converts each selected picture to full RGB before masking and slicing.
+The paired selector can prepare a child during its 220 ms wait and
+choose one initial picture. Its batch must also allow for matching
+and writer contention. **A diagnostic timeout leaves the delay between
+feeds unknown.** It cannot predict whether the face batch would have
+succeeded.
+
+Generated HEVC used closed two-second groups, no B-frames and timestamp
+perturbations from −8 to +6 ms with no reported gap. Median packet
+sizes were 17,891 and 39,880 bytes, maxima 1,017,316 and 1,883,960.
+These are stress cases. The live group length and packet sizes were
+not established. Eight starts spaced 250 ms apart in the first group
+required 5 to 40 packets. Empty preview features deliberately prevent
+any offset estimate. Timed-out requests were rerun individually under
+the supervisor's 10 s watchdog to measure completion.
+
+| HEVC | Timed out at 750 ms | Completed attempts including reruns | Local decode of 5 / 25 / 40 packets | Three conversions, masks and row copies |
+|---|---:|---:|---:|---:|
+| 6.14 Mbit/s | 7 of 8 | 670–1,522 ms | 206 / 747 / 1,235 ms | 32 ms |
+| 14.92 Mbit/s | 8 of 8 | 770–1,885 ms | 326 / 1,027 / 1,598 ms | 31–32 ms |
+
+An empty child took 225–232 ms to acknowledge startup. The local
+stage measurements exclude pipes and process management. They do
+not sum to the supervised times. Replay length mattered far more than
+copying strips. All recovery slots cleared. Four unhandled
+`BrokenPipeError` future warnings appeared during the heavier run.
+Track [decoder shutdown](../../todo.md#camera-service-follow-ups)
+separately. This reproduces the timeout symptom without identifying the
+cause of the 19 physical timeouts.
+
+**Deadline decision.** Keep the existing face batch bounded. The 220 ms
+wait and 750 ms budget already total 970 ms before counting the first
+sample's prior age. The selector can use fresher observations and still
+checks the 1,000 ms preview age, stream epochs and active segment.
+There is no demonstrated need for a 750 ms limit on retrospective
+calibration. Skip it for tracking. If calibration is needed, bound its
+work separately by retention, the session stop and decoder capacity,
+and report timeouts separately from inconclusive motion. Never convert
+a longer processing budget into a wider alignment tolerance.
 
 ## Release and recovery
 

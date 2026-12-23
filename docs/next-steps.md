@@ -237,11 +237,20 @@ The [one-login rehearsal](services/camera/verification.md#one-login-front-walk)
 checked late codec parameters, paired startup, a single cue and cleanup
 on synthetic inputs. The [physical run](services/camera/verification.md#live-one-login-walk)
 then covered both passes with a stationary vehicle. All 19 relative
-timing attempts timed out. Investigate offline before requesting another
-[timed walk](services/camera/operator.md#one-login-for-the-front-camera).
-Head crops require independent timing review on both feeds and separate
+timing attempts timed out. The [timed walk](services/camera/operator.md#one-login-for-the-front-camera)
+tests both streams. Tracking alone does not require it.
+Paired head crops require independent timing review on both feeds and separate
 approval. Review physical results before a new conversation and decision
 on a history-only recognition pilot. Keep learning and alerts separate.
+
+**Stream review, 2026-12-23 UTC.** The [generated comparison](services/camera/verification.md#front-stream-comparison)
+reproduced timing timeouts and reduced coverage with competing motion.
+Prioritize Fluent tracking, then test [one Clear decode](services/camera/design.md#choosing-a-stream-for-the-front-camera)
+offline for per-person detail. Passed 54 focused camera and three queue
+tests, lint and package checks. Updated the service and integration
+guides, readiness, board and [backlog](todo.md#camera-service-follow-ups).
+Physical timing, sustained capacity and cancellation warnings remain
+open. No runtime change, live access, matching or deployment.
 
 **Walk simplification, 2026-12-23 UTC.** Passed 395 camera tests across
 runs, three queue tests, lint, packaging, both Compose checks and isolated

@@ -60,10 +60,12 @@ Keep the pilot off. Use the [one-camera checklist](services/camera/operator.md#o
 for separately approved work.
 Earlier [CAM-13 through CAM-16 checks](camera-steps-13-16.md) are archived.
 
-**Next live decision.** Investigate the [timing timeouts](todo.md#camera-service-follow-ups)
-offline before requesting another live check. Keep head crops and
-recognition off until physical timing is reviewed and the owner approves
-each step.
+**Front camera review, 2026-12-23 UTC.** The [offline comparison](services/camera/verification.md#front-stream-comparison)
+reproduced timing timeouts. Prioritize tracking with competing motion
+on Fluent. Test a [preview from Clear](services/camera/design.md#choosing-a-stream-for-the-front-camera)
+offline before investing in another calibration walk. The existing
+paired path still needs verified timing. Keep head crops and recognition
+off pending separate approval for each step.
 The full rollout retains the CAM-15b
 [operator checks](services/camera/operator.md), [Android checklist](../../havencore-companion-app/docs/mobile-design.md#camera-release-checks)
 and [remaining gates](next-steps.md#owner-approved-rollout).

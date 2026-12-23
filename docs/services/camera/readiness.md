@@ -25,7 +25,9 @@ a main stream format change before a preview arrived. The
 [one-login rehearsal](verification.md#one-login-front-walk) covered
 late codec parameters offline. The [physical run](verification.md#live-one-login-walk)
 started both readers and tracked both passes. All 19 timing attempts
-timed out. Resolve timing before considering head crops or matching.
+timed out. The [offline comparison](verification.md#front-stream-comparison)
+separates tracking coverage from paired timing. The current paired
+selector still needs verified timing before any head crops or matching.
 
 The worker can also retain [measured object paths](verification.md#measured-object-paths)
 with private visit history, including when media saving is off.

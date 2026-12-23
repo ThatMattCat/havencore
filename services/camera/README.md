@@ -574,6 +574,24 @@ The same [analysis function](haven_camera/shadow.py) drives the service.
   and scanning. Compare visits with independent ground truth separately.
   See [trial results](../../docs/services/camera/verification.md#direct-motion-trial).
 
+### Compare front camera sources offline
+
+For the [stream choice](../../docs/services/camera/design.md#choosing-a-stream-for-the-front-camera)
+review, run the [generated comparison](tests/stream_choice.py) from
+`services/camera` with the [pinned SSD and Python extras](#reproduce-the-benchmark).
+The script uses in-memory drawings, local CPU inference and disposable
+decoders. It opens no camera, network connection, gallery or database.
+
+```sh
+OPENBLAS_NUM_THREADS=1 PYTHONPATH=. timeout --kill-after=3s 360s \
+  python -B tests/stream_choice.py
+```
+
+Compare eligible sample indices with and without competing motion.
+Preparation times exclude scanning. Cancelled timing samples run again
+under the supervisor watchdog to measure completion cost. Empty preview
+features isolate row recovery. See [measurements and limits](../../docs/services/camera/verification.md#front-stream-comparison).
+
 ### Video-only walk diagnostic
 
 The [walk mode](haven_camera/walk.py) of the local motion trial measures
@@ -616,7 +634,10 @@ Stop here unless the owner approves a specific [timed walk](../../docs/services/
   sets. Up to 12 pending bursts retain their own window references in RAM.
   The supervisor returns only the requested masked strips. A nearby
   keyframe can shorten the decode. Crop work goes first when the decoder
-  is free. Long passes can displace timing work.
+  is free. Long passes can displace timing work. Check `timeouts` even
+  when the summary says `motion`. The walk also applies the 750 ms face
+  batch deadline to each timing attempt. A timeout gives no evidence
+  of relative delay or absence of movement.
 - Positive `walk.timing.main_minus_sub_ms` means main arrived later.
   The median and `uncertainty_ms` reflect observed spread, two preview
   pixels of localization error and rounding. These are estimates under
