@@ -72,9 +72,11 @@ from video. SMB and possible best-effort live identification can wait.
 CAM-27a [verified the private writer](services/camera/verification.md#single-reader-event-recording)
 and CAM-27b [verified visit storage](services/camera/verification.md#visit-recording-recovery)
 with generated video. The visit owns the recording across track
-replacement. [CAM-27c](next-steps.md#next-steps) connects recording to
-Fluent under the pilot guard. No change to clients or grants. The
-existing history-only worker remains off.
+replacement. [CAM-27c](services/camera/verification.md#guarded-event-recording)
+connected recording to Fluent under the pilot guard with generated
+inputs. Both modes remain off. [CAM-28](camera-integration.md#cam-28)
+can now start from closed visits and finalized media. No change to
+clients or grants.
 
 **Earlier two-pass work.**
 CAM-23 verified [Fluent visits](services/camera/verification.md#fluent-visits)

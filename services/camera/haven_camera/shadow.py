@@ -31,6 +31,7 @@ from .sound_context import SoundGroups
 from .tracking import Tracker
 from .video import bind_stream
 from .visit_feed import VisitFeed, mqtt_publisher, utcnow
+from .visit_recording import VisitRecording
 from .visit_replay import PilotReplay
 from .visit_tracks import TrackRecorder
 from .visits import VisitStore
@@ -165,6 +166,17 @@ class CameraWorker:
             or not isinstance(source, Supervisor)
         ):
             raise ValueError("Clear replay requires a private history-only supervisor")
+        if config.camera.local_recording and (
+            not store.pilot
+            or config != store.path_config
+            or config.masks
+            or not store.history_only
+            or evidence is None
+            or matcher is not None
+            or clear is not None
+            or not isinstance(source, Supervisor)
+        ):
+            raise ValueError("local recording requires an unmasked private pilot")
         if matcher is not None:
             if (
                 not private
@@ -200,6 +212,7 @@ class CameraWorker:
         self.started_at = utcnow()
         self.last_sample = self.last_scan = self.lag_ms = None
         self.recording = None
+        self.events = None
         self.evidence = evidence
         if evidence is not None and (
             not private
@@ -268,6 +281,8 @@ class CameraWorker:
                 self.load.reported(self.store.camera)
             if self.replay:
                 self.replay.observe(frame, update)
+            if self.events:
+                self.events.observe(visit, update, self.recorder.recorded, millis())
             if self.recording:
                 self.recording.observe(visit, update, self.recorder.recorded)
             if self.faces:
@@ -314,14 +329,18 @@ class CameraWorker:
             )
 
     async def run(self, stopping):
-        if self.evidence is not None:
+        if self.config.camera.local_recording:
+            self.events = VisitRecording(
+                self.source, self.evidence, self.config, stopping
+            )
+        elif self.evidence is not None:
             self.recording = ReplayEvidence(
                 self.source, self.evidence, self.config, stopping
             )
         try:
             await self._scan_loop(stopping)
         except BaseException:
-            if self.recording:
+            if self.recording or self.events:
                 stopping.set()
             raise
         finally:
@@ -336,6 +355,8 @@ class CameraWorker:
                     await asyncio.gather(self._face_job, return_exceptions=True)
             if self.recording:
                 await self.recording.finish()
+            if self.events:
+                await self.events.finish()
         self.ha.pending.clear()
         if self.source is not None and not self.retired and not self.store.pilot:
             for track in self.tracker.stop():
@@ -355,7 +376,11 @@ class CameraWorker:
                 await self.microphone.drain(self.store)
                 if not stopping.is_set() and loop.time() >= tick:
                     preview = self.epoch if self.producer == "rtsp" else None
-                    await asyncio.to_thread(self.store.tick, preview_epoch=preview)
+                    live = await asyncio.to_thread(
+                        self.store.tick, preview_epoch=preview
+                    )
+                    if self.events:
+                        self.events.tick(live, millis())
                     if self.replay:
                         await self.replay.check_pending()
                     tick = loop.time() + TICK_S
@@ -445,6 +470,10 @@ class CameraWorker:
         ):
             status = "stalled"
         counts = dict(self.counts)
+        if self.events:
+            counts.update(
+                {f"recording_{key}": n for key, n in self.events.health().items()}
+            )
         if self.replay:
             counts.update({f"clear_{key}": n for key, n in self.replay.counts.items()})
         if self.faces:
@@ -494,7 +523,7 @@ class Shadow:
         self.sources = {}
         self.tasks = []
         self.failure = None
-        self.history_only = any(c.clear_replay for c in settings.cameras)
+        self.history_only = any(c.history_only for c in settings.cameras)
         self.broker = "offline"
         self.storage = "pending"
         self.sweeps = 0
@@ -530,6 +559,10 @@ class Shadow:
             or any(
                 worker.config.camera.clear_replay
                 and (not worker.replay or not worker.replay.backend.healthy())
+                for worker in self.cameras.values()
+            )
+            or any(
+                worker.events and worker.events.main is None
                 for worker in self.cameras.values()
             )
             or self.storage != "ok"
@@ -666,10 +699,10 @@ class Shadow:
             try:
                 main = bind("main")
             except SettingsError:
-                if not config.camera.clear_replay:
+                if not config.camera.history_only:
                     raise
             else:
-                if not config.camera.clear_replay or main.source != streams[0].source:
+                if not config.camera.history_only or main.source != streams[0].source:
                     streams.append(main)
         return streams
 
@@ -719,7 +752,7 @@ class Shadow:
             source = Supervisor(
                 streams,
                 Limits(decoders=1, wait_for_keyframe=True)
-                if writer.clear_replay
+                if writer.history_only
                 else None,
             )
         return CameraWorker(
@@ -730,7 +763,7 @@ class Shadow:
             self.sound_groups,
             self.inlet(config.binding),
             matcher=SocketMatcher(self.pilot.directory, pilot=self.pilot)
-            if self.pilot and writer.face_config and not writer.clear_replay
+            if self.pilot and writer.face_config and not writer.history_only
             else None,
             evidence=evidence,
             clear=clear,

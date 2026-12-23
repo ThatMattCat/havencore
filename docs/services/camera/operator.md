@@ -20,7 +20,10 @@ change. See [rollout decisions](../../next-steps.md#owner-approved-rollout).
    [isolated worker](../../../services/camera/README.md#guarded-two-pass-worker)
    and [agent rehearsal](../../../services/camera/README.md#rehearse-two-passes-through-the-agent)
    with disposable inputs and history only. Check the [CPU package and
-   recovery limits](verification.md#two-pass-release-rehearsal). Leave the pilot off.
+   recovery limits](verification.md#two-pass-release-rehearsal). Rehearse
+   [original recording](../../../services/camera/README.md#guarded-event-recording)
+   separately with generated, unmasked video and disposable storage.
+   Leave the pilot off.
    Record missed passes, unknown reviews, gaps,
    stale frames, resource use and whether erasure survived restart.
    Stop here without approval for a specific camera, scope and time limit.
@@ -392,7 +395,8 @@ and data. Switch producers without rewinding the database.
   camera, source, inventory and media permissions. A pause, mask, changed
   binding or unmet privacy restriction blocks switchback. Leave capture
   stopped. Otherwise explicitly import a new production revision with
-  `owner: legacy`, `clear_replay` omitted, sound off and `delivery: dry_run`.
+  `owner: legacy`, sound off and `delivery: dry_run`. Omit both
+  `clear_replay` and `local_recording`.
   Re-pin and start the **same guarded service and catalog**.
   Retain current review and erasure support. Verify zero pilot readers
   and writers, fresh legacy permission only, and no queued deliveries.

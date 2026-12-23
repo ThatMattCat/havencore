@@ -30,9 +30,9 @@ The [CPU candidate](../../docs/services/camera/verification.md#two-pass-release-
 has passed isolated release checks. Keep processing off.
 The [next architecture](../../docs/camera-integration.md#local-event-recording)
 copies original Clear video to local storage and defers detailed
-analysis until the event closes. The [private writer](#local-event-recording)
-and [visit storage](#visit-recording-storage) work with generated inputs.
-There is no live setting for them yet.
+analysis until the event closes. The [guarded recorder](#guarded-event-recording)
+uses the [private writer](#local-event-recording) and [visit storage](#visit-recording-storage)
+on generated inputs. It defaults off. Deferred analysis is still planned.
 The [paired rehearsal](#rehearse-a-connected-visit) covers optional consumers.
 The [private preflight](../../docs/services/camera/preflight.md) compares
 a local worksheet with settings and inventory. Run the synthetic example
@@ -85,7 +85,7 @@ haven-camera-settings validate fixtures/settings.yaml --inventory fixtures/inven
 
 `schema` generates JSON Schema for both inputs, including capture units,
 bounds, expected restart costs and preset overrides. `validate` reports
-effective capture, score and `clear_replay` settings in camera order.
+effective capture, score, `clear_replay` and `local_recording` settings in camera order.
 The first example inherits a 64 MiB ring from its profile, sets five
 samples/s explicitly and combines two masks. The second inherits a 12 s post-roll.
 
@@ -2652,9 +2652,9 @@ The worker sends no user notifications.
 
 ### Local event recording
 
-Camera 0.35.19 adds an internal [recording API](haven_camera/recording.py)
-for generated tests. No setting, service or client invokes it. The existing
-history-only worker stays available. For a writer-only test, use one
+Camera 0.35.19 introduced the internal [recording API](haven_camera/recording.py).
+Camera 0.35.21 connects it to [guarded event recording](#guarded-event-recording).
+The history-only worker stays available. For a writer-only test, use one
 buffered, unmasked main stream and a private temporary directory on local
 disk. For [visit storage](#visit-recording-storage), reserve space first.
 
@@ -2705,11 +2705,11 @@ reopen the recordings after removing the originals. See the
 
 #### Visit recording storage
 
-Camera 0.35.20 adds [private publication](haven_camera/recording_store.py)
-for unmasked replay fixtures only. Run `haven-camera-settings init` on the
+Camera 0.35.20 introduced [private publication](haven_camera/recording_store.py)
+for unmasked replay fixtures. Run `haven-camera-settings init` on the
 disposable catalog. Use the [private local volume and clip limits](#fixture-settings-and-limits).
 The binding must allow clips and the enabled camera must request them.
-Neither flag starts an original recorder. The history-only pilot is unchanged.
+Neither flag alone starts an original recorder. The history-only pilot is unchanged.
 
 1. Open an [EvidenceStore](#worker-contract-and-recovery) with the matching
    inventory, settings revision and `visit_run=writer.run_id`. Reconcile
@@ -2764,6 +2764,71 @@ PYTHONPATH=.:tests python -B -m unittest test_recording_store test_event_recordi
 
 See [visit recording recovery](../../docs/services/camera/verification.md#visit-recording-recovery)
 for coverage and remaining limits.
+
+### Guarded event recording
+
+Camera 0.35.21 adds `local_recording` to camera settings v1. It defaults
+off and is omitted from portable templates. No shipped profile enables it.
+Use only generated streams, the [disposable catalog](#prepare-a-disposable-catalog)
+and a private local volume. Keep one paired RTSP binding with
+`main_stream: true` and `allow_clips: true`. Both the binding and camera
+must be free of masks. Never remove required exclusions to enable recording.
+Use `mode: production`, `owner: pilot` and `delivery: dry_run` with a fresh
+approval pin. These camera fields illustrate the isolated test setup.
+
+```yaml
+local_recording: true
+media: {save_clips: true}
+capture: {detect_fps: 10, pre_roll_s: 3, post_roll_s: 1, ring_mib: 64}
+detector: {preferred: cpu, motion: true, activity: {focus: true}}
+```
+
+- Leave `clear_replay`, recognition, stills and sound off. The broker
+  stays offline. Fluent uses the usual zones, motion, periodic scans
+  and tracker with CPU or the warm Coral pool and CPU fallback. Clear
+  supplies only compressed video. There is no face request, RGB clip
+  encoder, Clear detector or post-event job in this mode.
+- The [coordinator](haven_camera/visit_recording.py) subscribes on the
+  first committed confirmed object. It requests the configured pre-roll
+  and renews the tail on each confirmed match, including those between
+  stored heartbeats. A zero tail includes the confirming instant.
+  Packets past the current tail wait in RAM. A later arrival in the
+  same visit can release them in decode order. Only necessary reference
+  pictures can extend the stored video past the final review interval.
+- The visit writer decides closure, including silent ticks, resets and
+  continuations. Publication waits for closure and the tail, allowing
+  one second for delayed packets. A continuation gets its own prefix
+  and tail. One writer drains at a time. One additional prefix can
+  wait while it finishes. Each queue has the [packet and byte bounds](#local-event-recording)
+  above. Budget for both queues and the ring. Reservation, sealing
+  and cleanup use a separate catalog connection off the reader loop.
+- A full queue drops packets through the next usable key. Check the
+  [private index](#visit-recording-storage) for exact missing intervals.
+  Missing or duplicate main endpoints, exhausted space, a third overlapping
+  visit or failed writes can leave a visit without any recording. The
+  Fluent report stays in history. Only one attempt runs per visit.
+  The authenticated camera health counts include `recording_triggered`,
+  `recording_in_flight`, `recording_started`, `recording_published`,
+  `recording_failed`, `recording_busy`, `recording_storage_pressure`,
+  `recording_dropped`, `recording_gaps` and `recording_missing_ms`.
+  Pending bytes and packets sum both queues. Peaks are per queue.
+- [Stop or switch back](#stop-or-switch-back) before changing ownership.
+  Stop cancels unfinished writes and drains catalog work under the guard.
+  Use 0.35.21 or later to read revisions containing this option. To return
+  to [history-only replay](#guarded-two-pass-worker), publish a reviewed
+  revision without `local_recording` and disable clip saving. Disabling
+  clips withdraws existing originals. Keep current cleanup tools.
+
+For [generated checks](tests/test_visit_recording.py) use the camera extras,
+a disposable `HAVEN_CAMERA_TEST_DSN` and the pinned CPU SSD path in
+`HAVEN_CAMERA_TEST_MODEL`. The test replaces the USB delegate with a
+separate CPU session. Run from `services/camera`.
+
+```sh
+HAVEN_CAMERA_TEST_LOOPBACK=1 PYTHONPATH=.:tests python -B -m unittest -v test_visit_recording test_two_pass
+```
+
+See [guarded recording results](../../docs/services/camera/verification.md#guarded-event-recording).
 
 ### Guarded two-pass worker
 
@@ -2966,7 +3031,7 @@ HAVEN_CAMERA_TEST_LOOPBACK=1 python -B -m unittest discover -s tests -p test_pil
   and delivery work. Stop the pilot and wait for the readers, matcher
   requests and media writer to finish. Publish a fresh production
   revision with `owner: legacy`, `delivery: dry_run`, sound disabled
-  and `clear_replay` omitted.
+  and both `clear_replay` and `local_recording` omitted.
   Keep the camera enabled, same ID, source, host inventory and media
   permissions. The legacy HA path cannot honor masks. A pause, existing
   mask or changed binding blocks the handoff. Leave capture off if the
@@ -3839,6 +3904,7 @@ and [upgrade steps](EXTENDING.md#upgrade-or-revert).
 
 | Package | Adapter interface | Scenario and report | Settings | Models and live contracts |
 |---|---|---|---|---|
+| 0.35.21 | [Guarded event recording](#guarded-event-recording) | Generated CPU and simulated Coral visits | Camera `local_recording` defaults off | Same models and client routes |
 | 0.35.20 | [Visit recording storage](#visit-recording-storage) | Generated originals and recovery | Initialize the recording catalog | Same pilot and client routes |
 | 0.35.19 | Original packet durations and private [local recording](#local-event-recording) | Generated H.264 and HEVC, staged files only | No changes | Same history-only pilot |
 | 0.35.18 | Private motion, queue and Clear counters | Generated [overlap comparison](#compare-simultaneous-motion) | No changes | Optional private health query, same grants |

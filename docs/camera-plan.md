@@ -31,7 +31,9 @@ checked recovery on both codecs. The [CPU 0.35.18 package](services/camera/verif
 passed isolated upgrade, stop and restore tests. The running service is unchanged.
 The goal remains one visit with updates as better evidence arrives,
 including faces for people and supported details for other objects.
-The [coding queue](next-steps.md#next-steps) continues with CAM-27.
+The [guarded recorder](services/camera/verification.md#guarded-event-recording)
+saved original video during generated Fluent visits. The
+[coding queue](next-steps.md#next-steps) continues with CAM-28.
 The [one-camera check](services/camera/operator.md#one-camera-checklist)
 needs separate approval.
 

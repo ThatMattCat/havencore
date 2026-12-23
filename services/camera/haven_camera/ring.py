@@ -6,7 +6,7 @@ from typing import TYPE_CHECKING
 from .video import Gap, Header, RingLimits, Timestamp, Video
 
 if TYPE_CHECKING:
-    from .recording import Recording
+    from .recording import PacketQueue, Recording
 
 MAX_PACKETS = 4096
 
@@ -19,6 +19,7 @@ class PacketRing:
         self._packets: OrderedDict[int, Video] = OrderedDict()
         self._restarts: set[int] = set()
         self.recording: Recording | None = None
+        self.waiting: PacketQueue | None = None
         self.size = 0
         self.counts: Counter[str] = Counter()
         self._need_key = True
@@ -76,7 +77,7 @@ class PacketRing:
                 return
         # A running writer still owns the prefix. Keep checking DTS even
         # when a long group outlives the entire pre-roll ring.
-        if self.recording is None:
+        if self.recording is None and self.waiting is None:
             self.discontinuity()
 
     @property
@@ -120,7 +121,9 @@ class PacketRing:
             # A drop immediately before a key need not leave a sequence hole.
             self._restarts.add(item.sequence)
         if self.recording is not None:
-            self.recording._offer(item, self._need_key)
+            self.recording.queue.offer(item, self._need_key)
+        if self.waiting is not None:
+            self.waiting.offer(item, self._need_key)
         self._need_key = False
         self._next_dts = order + h.duration_ms if h.duration_ms else None
         if not self._packets and not h.keyframe:

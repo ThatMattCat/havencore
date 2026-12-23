@@ -6478,6 +6478,68 @@ client grant. The crash tests simulated interruptions on local disk.
 Power loss and sustained write capacity remain unverified. No household
 inputs, physical USB, SMB, deployment or real notifications.
 
+### Guarded event recording
+
+CAM-27c, 2026-12-23 UTC. Camera 0.35.21, CPython 3.10.12, PyAV 16.1.0,
+ONNX Runtime 1.23.2 and disposable PostgreSQL. Repeat the
+[generated checks](../../../services/camera/tests/test_visit_recording.py)
+with the [guarded recorder procedure](../../../services/camera/README.md#guarded-event-recording).
+An isolated pilot held the local capture lock and used private temporary
+storage. Both settings and inventory masks independently blocked opt-in.
+
+| Paced input in the camera suite | Fluent | Original Clear video |
+|---|---|---|
+| H.264 over loopback RTSP, CPU with motion and focus | 25 scans, no preview overwrites or gaps. First report 303 ms from motion. | 31 packets and 15,846 bytes at peak. No writer drops. Four missing intervals totaling 801 ms. |
+| Generated HEVC file, simulated Coral with a separate CPU SSD session | 53 tiled scans, two preview overwrites, no scan gaps. | 42 packets and 344,250 bytes at peak. No writer drops. The requested pre-roll began 1,400 ms before available video. |
+
+Both cases opened each reader once. The initial report was visible
+while the recording was still private and unfinished. The final report
+stayed on the same visit at `first_pass_only`. Silent MP4 segments
+decoded after publication. No Clear detector, recovery call, Clear scan,
+paired clip encoder or face request ran at any point. The broker stayed
+offline and every revision stayed in history. The HEVC fixture used a
+7,680 × 2,160 main stream and a repeated pose on Fluent. The whole-frame
+trial did not confirm that pose. The passing run used the existing
+panorama tiles and scanned every sample. The quiet timer closed the
+visit after both files ended.
+
+The timed tests used generated packets and scripted detections with
+the normal tracker, visit writer, reservation and muxer.
+
+- A single tentative box created no visit or file. A person confirmed
+  at 3.5 s, then an animal and a vehicle arrived during separate quiet
+  periods. The final match at 35.2 s fell between SQL heartbeats.
+  A six-second ring yielded continuous review from 0.5 to 38.2 s with
+  500 ms of keyframe lead-in and no dropped packets.
+- A ten-second visit limit produced a linked continuation. Independent
+  recordings covered 0.5–15.5 s and 10.5–17.5 s without gaps. With
+  20-second tails, a third simultaneous request kept its report and
+  incremented the busy count. The first two recordings finished.
+- With the muxer held, the test queue stayed at 64 packets within
+  64 KiB. More than ten visit revisions committed during the stall.
+  After 96 packet drops the recording resumed on the 16 s keyframe.
+  The index preserved the gap. Blocking the free-space check also let
+  Fluent advance. Low space, duplicate endpoints and a simulated writer
+  timeout each preserved a single report without retrying on heartbeats.
+- A pause during writing reaped the child and discarded staging before
+  releasing the lock. Restart closed the interrupted visit as history.
+  Guard loss during sealing prevented publication and left no original.
+
+All 594 camera cases passed across the 592-test suite and two additional
+cases for guard loss and long overlapping tails. The source archive and
+wheel built. All 49 recording, storage and two-pass checks passed against
+the unpacked wheel. Compared with 0.35.18 the settings schema added only
+`local_recording`, default false. The API and event reference changed
+only in version numbers. Ruff, the README example, local links and the
+three queue tests passed.
+
+**Limits.** These timings are individual synthetic runs. Missing review
+time includes unavailable startup footage and clock gaps. A zero drop
+count alone cannot prove full coverage. There is no deferred analysis
+or client playback of originals yet. Sustained disk capacity and hardware
+timing remain unverified. No household inputs, physical USB, SMB, live
+access, deployment or notifications.
+
 ## Release and recovery
 
 Use the [quick start](runbook.md) for dashboard access.

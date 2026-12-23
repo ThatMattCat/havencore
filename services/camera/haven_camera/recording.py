@@ -111,6 +111,79 @@ async def _exchange(child, item: Video | None, *, setup=False):
         raise RecordingError("packet write failed")
 
 
+class PacketQueue:
+    """One bounded decode-order prefix. Only packets needed for the tail may reach disk."""
+
+    def __init__(self, buffer: "Buffer", start_ms, now, limits, *, until_ms=None):
+        ring = buffer.ring
+        if ring is None or buffer.stream.masks:
+            raise ValueError("expected unmasked buffered video")
+        self.buffer = buffer
+        self.start_ms = start_ms
+        self.limits = limits
+        self.until_ms = until_ms
+        self.pending: deque[tuple[Video, bool]] = deque()
+        self.ready = asyncio.Event()
+        self.closed = False
+        self._need_key = True
+        self._count = self.writable = 0
+        self.pending_bytes = self.dropped = 0
+        self.peak_bytes = self.peak_packets = 0
+        ring.expire(now)
+        for item, restart in ring._pre_roll(start_ms):
+            self.offer(item, restart)
+
+    def extend(self, until_ms):
+        # A later confirmation releases intervening packets, including future
+        # reference pictures preceding a wanted B-frame in decode order.
+        if self.closed or until_ms <= self.until_ms:
+            return
+        self.until_ms = until_ms
+        for index, (item, _) in enumerate(reversed(self.pending)):
+            if item.observed_ms < until_ms:
+                self.writable = len(self.pending) - index
+                self.ready.set()
+                break
+
+    def close(self):
+        self.closed = True
+        self.ready.set()
+
+    def discard(self):
+        self.close()
+        self.pending.clear()
+        self.pending_bytes = self.writable = 0
+
+    def offer(self, item: Video, restart: bool):
+        """Never wait on the muxer. A dropped reference invalidates dependents."""
+        if self.closed:
+            return
+        h = item.sample.header
+        self._need_key |= restart
+        if (
+            (self._need_key and not h.keyframe)
+            or h.codec not in {"h264", "hevc"}
+            or not item.sample.parameters
+            or h.dts is None
+            or not h.duration_ticks
+            or len(self.pending) >= self.limits.queue_packets
+            or self.pending_bytes + item.size > self.limits.queue_bytes
+            or self._count >= self.limits.packets
+        ):
+            self.dropped += 1
+            self._need_key = True
+            return
+        self.pending.append((item, self._need_key))
+        self.pending_bytes += item.size
+        self._count += 1
+        self._need_key = False
+        self.peak_bytes = max(self.peak_bytes, self.pending_bytes)
+        self.peak_packets = max(self.peak_packets, len(self.pending))
+        if self.until_ms is None or item.observed_ms < self.until_ms:
+            self.writable = len(self.pending)
+            self.ready.set()
+
+
 class Recording:
     """One nonblocking producer, one cancellable writer and no RGB queue."""
 
@@ -121,70 +194,55 @@ class Recording:
         start_ms: int,
         now: int,
         limits: RecordingLimits,
+        *,
+        prefix: PacketQueue | None = None,
     ):
         ring = buffer.ring
         if ring is None or buffer.stream.masks:
             raise ValueError("expected unmasked buffered video")
-        if ring.recording is not None:
+        if ring.recording is not None or ring.waiting is not prefix:
             raise RuntimeError("already recording")
-        ring.expire(now)
+        if prefix is not None and (
+            prefix.buffer is not buffer
+            or prefix.start_ms != start_ms
+            or prefix.limits.model_copy(update={"file_bytes": limits.file_bytes})
+            != limits
+        ):
+            raise ValueError("invalid recording prefix")
+        self.queue = prefix or PacketQueue(buffer, start_ms, now, limits)
         self._start = start_ms
         self._camera = buffer.stream.camera
         self._end: int | None = None
         self._limits = limits
-        self._pending: deque[tuple[Video, bool]] = deque()
-        self._ready = asyncio.Event()
-        self._need_key = True
-        self._count = 0
-        self.pending_bytes = self.dropped = 0
 
         def release(task):
             ring.recording = None
-            if not ring:
+            if not ring and ring.waiting is None:
                 ring.discontinuity()
-            self._pending.clear()
-            self.pending_bytes = 0
+            self.queue.discard()
             if not task.cancelled():
                 # Observe early failures even if capture stops before finish.
                 task.exception()
 
         self.task = asyncio.create_task(self._run(root))
         self.task.add_done_callback(release)
+        ring.waiting = None
         ring.recording = self
-        for item, restart in ring._pre_roll(start_ms):
-            self._offer(item, restart)
 
-    def _offer(self, item: Video, restart: bool):
-        """Never wait on the muxer. A dropped reference invalidates dependents."""
-        if self._end is not None or self.task.done():
-            return
-        h = item.sample.header
-        self._need_key |= restart
-        if (
-            (self._need_key and not h.keyframe)
-            or h.codec not in {"h264", "hevc"}
-            or not item.sample.parameters
-            or h.dts is None
-            or not h.duration_ticks
-            or len(self._pending) >= self._limits.queue_packets
-            or self.pending_bytes + item.size > self._limits.queue_bytes
-            or self._count >= self._limits.packets
-        ):
-            self.dropped += 1
-            self._need_key = True
-            return
-        self._pending.append((item, self._need_key))
-        self.pending_bytes += item.size
-        self._count += 1
-        self._need_key = False
-        self._ready.set()
+    @property
+    def pending_bytes(self):
+        return self.queue.pending_bytes
+
+    @property
+    def dropped(self):
+        return self.queue.dropped
 
     async def finish(self, end_ms: int) -> StagedRecording:
         """Stop admission now. Keep all decode dependencies outside the review window."""
         if self._end is not None or end_ms <= self._start:
             raise ValueError("invalid recording end")
         self._end = end_ms
-        self._ready.set()
+        self.queue.close()
         return await self.task
 
     async def cancel(self):
@@ -192,21 +250,21 @@ class Recording:
         await asyncio.gather(self.task, return_exceptions=True)
 
     async def _available(self):
-        while not self._pending and self._end is None:
-            self._ready.clear()
-            await self._ready.wait()
-        return bool(self._pending)
+        while not self.queue.writable and self._end is None:
+            self.queue.ready.clear()
+            await self.queue.ready.wait()
+        return bool(self.queue.writable)
 
     async def _segment(self, path, remaining):
         timeout = self._limits.write_ms / 1000
         times = []
-        first = self._pending[0][0]
+        first = self.queue.pending[0][0]
         epoch, header = first.epoch, first.sample.header
         del first
         async with worker("haven_camera.remux") as child:
             child.stdin.write(json.dumps([str(path), remaining]).encode() + b"\n")
             while True:
-                item, setup = self._pending[0]
+                item, setup = self.queue.pending[0]
                 await asyncio.wait_for(_exchange(child, item, setup=setup), timeout)
                 h = item.sample.header
                 times.append(
@@ -219,10 +277,11 @@ class Recording:
                         item.uncertainty_ms,
                     )
                 )
-                self._pending.popleft()
-                self.pending_bytes -= item.size
+                self.queue.pending.popleft()
+                self.queue.pending_bytes -= item.size
+                self.queue.writable -= 1
                 del item
-                if not await self._available() or self._pending[0][1]:
+                if not await self._available() or self.queue.pending[0][1]:
                     break
             size, width, height = await asyncio.wait_for(
                 _exchange(child, None), timeout

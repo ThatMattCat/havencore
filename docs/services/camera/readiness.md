@@ -56,13 +56,16 @@ device-free tests only in this rehearsal. The [rollout gates](../../next-steps.m
 remain separate, including private recovery, calibration, hardware
 checks and sustained load. No approval to start a worker.
 
-**CAM-27a and CAM-27b update.** The [private writer](verification.md#single-reader-event-recording)
+**CAM-27 update.** The [private writer](verification.md#single-reader-event-recording)
 preserved original video from one generated reader through ring eviction.
 Camera 0.35.20 [recovered recordings](verification.md#visit-recording-recovery)
 after track replacement and respected later deletions on restore.
+The [guarded recorder](verification.md#guarded-event-recording) in
+0.35.21 kept Fluent reports during simulated write failures and saved
+both codecs with CPU or simulated Coral on Fluent. It defaults off.
 The [local event workflow](../../camera-integration.md#local-event-recording)
-still needs guarded capture, post-closure analysis and playback checks.
-The history-only release cannot save these originals.
+still needs post-closure analysis and playback checks. The history-only
+release cannot save these originals.
 
 The paired pilot and [panorama comparison](verification.md#supervised-decoder-crops)
 now share a selector that transfers masked head regions and gives each

@@ -140,6 +140,7 @@ class EvidenceStore:
         if (
             not policy
             or not policy.camera.enabled
+            or policy.camera.local_recording
             or not policy.camera.media.permits(kind)
             or current(picture) is not True
         ):

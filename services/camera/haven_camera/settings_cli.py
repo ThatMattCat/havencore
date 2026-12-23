@@ -106,6 +106,7 @@ def _run(args: argparse.Namespace) -> str:
                             "mask_count": len(c.masks),
                             "recognition": c.camera.recognition.enabled,
                             "clear_replay": c.camera.clear_replay,
+                            "local_recording": c.camera.local_recording,
                             "media": c.camera.media.model_dump(),
                             "enabled": c.camera.enabled,
                         }

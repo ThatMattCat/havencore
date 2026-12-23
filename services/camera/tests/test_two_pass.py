@@ -42,7 +42,7 @@ def opt_in(camera, *, recognize=False, scale=2):
 
 class ReplaySettings(unittest.TestCase):
     @unittest.skipUnless(EXTRAS and find_spec("paho"), "requires API and MQTT extras")
-    def test_entry_point_omits_broker_only_for_two_pass(self):
+    def test_entry_point_omits_broker_for_both_history_modes(self):
         from haven_camera import service
         from haven_camera.pilot import Approval
 
@@ -56,15 +56,22 @@ class ReplaySettings(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             (root / "pilot.yaml").write_text(pin.model_dump_json())
-            (root / "inventory.yaml").write_text(host.model_dump_json())
             (root / "read").write_text("r" * 48)
             (root / "erase").write_text("e" * 48)
-            for enabled in (False, True):
-                if enabled:
+            for mode in ("paired", "clear_replay", "local_recording"):
+                if mode == "clear_replay":
                     opt_in(camera)
+                if mode == "local_recording":
+                    camera.clear_replay = False
+                    camera.local_recording = True
+                    camera.masks.clear()
+                    host.sources[0].masks.clear()
+                    host.sources[0].allow_clips = True
+                    camera.media.save_clips = True
+                (root / "inventory.yaml").write_text(host.model_dump_json())
                 (root / "settings.yaml").write_text(draft.model_dump_json())
                 with (
-                    self.subTest(enabled=enabled),
+                    self.subTest(mode=mode),
                     patch.object(service, "CONFIG", root),
                     patch.object(
                         service.Shadow, "supervise", return_value=nullcontext()
@@ -81,7 +88,7 @@ class ReplaySettings(unittest.TestCase):
                         client.disconnect,
                         client.loop_stop,
                     ):
-                        self.assertEqual(action.call_count, int(not enabled))
+                        self.assertEqual(action.call_count, int(mode == "paired"))
 
     def test_v1_default_and_explicit_restrictions(self):
         draft, host = inputs()

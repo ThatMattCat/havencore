@@ -87,8 +87,10 @@ def _report_stage(row, *, fluent, clear):
 # does not distinguish the paired selector from the two-pass worker.
 _TWO_PASS = """EXISTS (
     SELECT FROM camera_settings_revisions r WHERE r.revision=v.config_revision
-    AND r.document->'cameras' @> jsonb_build_array(
+    AND (r.document->'cameras' @> jsonb_build_array(
         jsonb_build_object('id',v.camera,'clear_replay',true))
+      OR r.document->'cameras' @> jsonb_build_array(
+        jsonb_build_object('id',v.camera,'local_recording',true)))
 ) AS two_pass"""
 
 

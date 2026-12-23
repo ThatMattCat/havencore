@@ -2,9 +2,9 @@
 
 **Current direction.** [Record Clear locally during the event](#local-event-recording).
 Fluent supplies the immediate report. Detailed tracking and recognition
-wait for closure. The [queue](next-steps.md#next-steps) starts with CAM-27c.
+wait for closure. The [queue](next-steps.md#next-steps) starts with CAM-28a.
 
-**Through CAM-26e, 2026-12-23 UTC.** The dashboard is live.
+**Through CAM-27c, 2026-12-23 UTC.** The dashboard is live.
 The new worker has tracked two front-camera passes in a temporary trial.
 Everyday processing still uses the existing HA face capture and routines.
 Frigate still records. The trial reader is gone. The CPU 0.35.4 image is
@@ -18,7 +18,9 @@ counters have only been tested on generated inputs. The
 [connected rehearsal](services/camera/verification.md#connected-two-pass-rehearsal)
 simulated Coral and kept the worker history-only. The [0.35.18 CPU
 candidate](services/camera/verification.md#two-pass-release-rehearsal)
-is packaged locally and off.
+is packaged locally and off. The [0.35.21 guarded recorder](services/camera/verification.md#guarded-event-recording)
+uses the 0.35.19 writer and 0.35.20 storage. All three were tested only
+on generated inputs.
 No new processor owns a household camera.
 
 Use [Next steps](next-steps.md#next-steps) as the single checklist for
@@ -77,7 +79,7 @@ and its calibration checks intact.
 | [CAM-24](#cam-24) · Buffered Clear | Fourteen offline checks complete. [Worker reuse](services/camera/verification.md#clear-worker-reuse) kept up on both codecs with and without searches. | Passed for one generated camera. Only the opt-in worker uses the tested reuse policy. |
 | [CAM-25](#cam-25) · One evolving report | All five offline steps complete. [One worker](services/camera/verification.md#guarded-two-pass-worker) updated the same history entry on both codecs. | Fluent survived Clear failure. Keep the pilot off. |
 | [CAM-26](#cam-26) · Detection, clients and release | All seven offline steps complete. [Connected recovery](services/camera/verification.md#connected-two-pass-rehearsal) and [CPU release checks](services/camera/verification.md#two-pass-release-rehearsal) passed. | Keep the worker off and history-only. No hardware or rollout approval. |
-| [CAM-27](#cam-27) · Local event video | [Single-reader staging](services/camera/verification.md#single-reader-event-recording) and [visit storage](services/camera/verification.md#visit-recording-recovery) verified with generated H.264 and HEVC. | Connect capture, pre-roll and tail to Fluent in the guarded worker. |
+| [CAM-27](#cam-27) · Local event video | All three offline steps complete. [Guarded recording](services/camera/verification.md#guarded-event-recording) kept generated H.264 and HEVC through activity, late arrivals and continuation. | Keep recording off. Use finalized media and closed visits for the next phase. |
 | [CAM-28](#cam-28) · Deferred analysis | Planned. | Process only closed events, then revise the same report with Clear tracks, boxes and recognition. |
 | [CAM-29](#cam-29) · Event review | Planned. | Review a path overview and playable video with optional overlays on both clients. Rehearse recovery. |
 | [CAM-15 to CAM-20](#from-rehearsal-to-daily-use) · Real service | Only limited trials and dashboard release completed | Approved comparison, calibration, one-camera history, selected options, stability and expansion. |
@@ -102,8 +104,8 @@ Keep it test-only pending runtime and usage review. Schedule the
 and [rollout stages](#from-rehearsal-to-daily-use) separately. Private
 recovery, real coverage, calibration and the 72-hour soak remain open.
 
-**Remaining scope.** Seven coding steps cover local event recording,
-analysis and review. Live testing, deployment, SMB, continuous recording,
+**Remaining scope.** Six coding steps cover post-event analysis and
+review. Live testing, deployment, SMB, continuous recording,
 sound, scene summaries, notifications and learning remain separate.
 A parcel needs [separate scene evidence](services/camera/design.md#compare-doorstep-visits).
 
@@ -158,6 +160,11 @@ Keep enough pre-roll to review what led up to confirmation.
    directly. If a different configuration requires exclusions, decline
    original packet storage for that source. Existing masks elsewhere
    and access restrictions still apply.
+   Camera 0.35.21 [verified guarded capture](services/camera/verification.md#guarded-event-recording).
+   [Local recording](../services/camera/README.md#guarded-event-recording)
+   keeps one writer and one waiting prefix. Either queue can drop packets
+   under pressure. Check the sealed index for missing intervals. A failed
+   recording can leave the Fluent visit alone.
 
 ### CAM-28
 

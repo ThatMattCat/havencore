@@ -249,6 +249,18 @@ One segment can cross many ring evictions. Loss or a new reader epoch
 requires a fresh keyframe and a separate file. Only the requested
 review interval contributes to coverage.
 
+**Guarded capture.** The [0.35.21 recorder](../../../services/camera/README.md#guarded-event-recording)
+uses one unmasked, dry-run pilot. The first committed Fluent object
+starts a bounded packet queue before any disk wait. Later confirmed
+matches extend the tail, even between stored object heartbeats.
+Keep intervening packets in memory during quiet time. Release them
+in decode order if a subject returns before visit closure. A second
+queue can retain an overlapping visit while the first writer drains.
+Never wait for a free slot on the Fluent loop. Recheck ownership and
+closure at publication. If recording fails, retain the Fluent report.
+The [generated checks](verification.md#guarded-event-recording) cover
+the capture side. Post-event analysis remains separate.
+
 **Visit storage.** In the [generated rehearsal](verification.md#visit-recording-recovery)
 one immutable UUID identifies the recording revision. Its owner is the
 visit. The catalog keeps the visit revision at reservation for context.

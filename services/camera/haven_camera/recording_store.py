@@ -38,17 +38,21 @@ class Reservation:
             milliseconds=ms - self.trigger.observed_ms
         )
 
-    def _owner(self):
+    def _owner(self, *, publishing=False):
         """Under the settings lock. Serialize with writer replacement and grouping edits."""
         store = self.store
         policy = store.recording_config(self.camera, self.revision)
         if (
-            store.production
-            or not policy.camera.enabled
+            not policy.camera.enabled
             or policy.masks
             or not policy.camera.media.save_clips
-            or policy.binding.adapter != "fixture"
         ):
+            raise Unavailable
+        if store.production:
+            if not policy.camera.local_recording or not store.pilot:
+                raise Unavailable
+            store.pilot.check(self.camera, self.revision, store.visit_run)
+        elif policy.binding.adapter != "fixture":
             raise Unavailable
         if not store.db.execute(
             "SELECT 1 FROM camera_visit_streams WHERE camera=%s AND run_id=%s FOR SHARE",
@@ -56,7 +60,7 @@ class Reservation:
         ).fetchone():
             raise Unavailable
         row = store.db.execute(
-            """SELECT v.revision FROM camera_visits v
+            """SELECT v.revision, v.state FROM camera_visits v
                WHERE v.id=%s AND v.camera=%s AND v.run_id=%s AND v.config_revision=%s
                  AND EXISTS (SELECT FROM camera_visit_members m
                      JOIN camera_observations o ON o.member_id=m.id
@@ -76,14 +80,14 @@ class Reservation:
                 Jsonb(self.trigger.timing()),
             ),
         ).fetchone()
-        if not row:
+        if not row or (store.production and publishing and row[1] != "closed"):
             raise Unavailable
         return policy, row[0]
 
     def _reserve(self, volume, *, flexible):
         store = self.store
         with store._active(self.revision):
-            policy, visit_revision = self._owner()
+            policy = store.recording_config(self.camera, self.revision)
             start = self._wall(self.start_ms)
             deadline = start + timedelta(seconds=policy.camera.media.clip.seconds)
             pre_roll = self.trigger.observed_ms - self.start_ms
@@ -102,6 +106,8 @@ class Reservation:
             )
             self.limits = self.limits.model_copy(update={"file_bytes": budget})
             store._space(volume, [budget], segments=self.limits.segments)
+            # Do not hold the visit writer's row lock across a disk check.
+            _, visit_revision = self._owner()
             store.db.execute(
                 """INSERT INTO camera_evidence
                    (id,camera,kind,revision,mask_revision,epoch,start_at,end_at,
@@ -135,7 +141,7 @@ class Reservation:
                 ),
             )
 
-    def record(self, capture) -> Recording:
+    def record(self, capture, *, prefix=None) -> Recording:
         """Only this step runs on the reader loop. Require the confirming Fluent session."""
         sub = capture.buffers.get(self.trigger.stream)
         if (
@@ -147,7 +153,7 @@ class Reservation:
         ):
             raise Unavailable
         self._job = capture.record(
-            self.camera, self.directory, self.start_ms, self.limits
+            self.camera, self.directory, self.start_ms, self.limits, prefix=prefix
         )
         return self._job
 
@@ -173,7 +179,7 @@ class Reservation:
             os.fsync(volume.fd)
             store._space(volume, [], finishing=self.id)
             with store._active(self.revision):
-                policy, _ = self._owner()
+                policy, _ = self._owner(publishing=True)
                 start = self._wall(video.start_ms - video.lead_in_ms)
                 expires = start + timedelta(seconds=policy.camera.media.clip.seconds)
                 now = store.clock()
@@ -208,6 +214,8 @@ class Reservation:
                     != 1
                 ):
                     raise Unavailable
+                if store.production:
+                    store.pilot.check(self.camera, self.revision, store.visit_run)
         return self.id
 
 

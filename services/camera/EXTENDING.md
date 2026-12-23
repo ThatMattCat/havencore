@@ -144,6 +144,15 @@ Keep current readers and cleanup tools on two-pass history, even after
 exposing report stages to clients. Older agents can show different
 times in the list and detail after Clear replaces a path.
 
+Camera 0.35.21 adds [guarded event recording](README.md#guarded-event-recording).
+The v1 camera setting `local_recording` defaults off and is omitted when
+false. Keep the 0.35.20 storage migration and use 0.35.21 or later for
+catalogs with the new setting. Stop and drain the recorder before a new
+approved import. Leave both recording modes off for legacy ownership.
+Keep the same clip permissions for switchback. Turning off clip permission
+or disabling the camera blocks retained originals. No new model or client
+contract.
+
 Camera 0.35.20 adds [visit recording storage](README.md#visit-recording-storage)
 for generated inputs. Initialize the additive `camera_recordings` table
 before use. Keep writers, readers and restore tools together. Earlier

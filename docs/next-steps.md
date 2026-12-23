@@ -103,17 +103,28 @@ Keep history-only mode available and the new mode off.
   design, readiness, rollback, board and milestones. Generated fixtures
   only. No pilot change, household input, deployment or client access.
 
-- [ ] CAM-27c · Record during Fluent activity in the guarded worker
+- [x] CAM-27c · Record during Fluent activity in the guarded worker
   Add an explicit local recording option for one unmasked camera.
   Confirm subjects, include pre-roll and tail, extend through late
   arrivals and preserve the first report on failure. Verify bounded
   writes under load and safe shutdown. Prove zero Clear analysis and
   zero face requests before closure. Check CPU and simulated Coral.
 
+  Camera 0.35.21 [verified guarded recording](services/camera/verification.md#guarded-event-recording)
+  on generated H.264 and HEVC. All 594 camera cases passed across runs,
+  plus 49 wheel repeats, Ruff, queue tests, example and link checks.
+  Updated the [worker guide](../services/camera/README.md#guarded-event-recording),
+  design, readiness, rollback, board and milestones. Off by default.
+  No live or USB checks, deployment, deferred analysis or client playback.
+
 ### CAM-28 · Improve the same visit after recording
 
 Read [CAM-28](camera-integration.md#cam-28) and the [recording contract](camera-integration.md#cam-27).
-Use sealed local recordings and disposable services. Keep live work first.
+Use [guarded capture](../services/camera/README.md#guarded-event-recording),
+[private recording reads](../services/camera/README.md#visit-recording-storage)
+and the [generated checks](services/camera/verification.md#guarded-event-recording).
+Use generated H.264 and HEVC with disposable services. Keep capture first.
+No SMB or physical USB. Leave the pilot off.
 
 - [ ] CAM-28a · Replay closed recordings in a restartable background job
   Require visit closure and finalized media. Read by recorded timestamps

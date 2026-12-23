@@ -464,11 +464,16 @@ class Camera(Model):
     media: Media = Field(default_factory=Media)
     recognition: Recognition = Field(default_factory=Recognition)
     clear_replay: bool = Field(False, exclude_if=lambda value: not value)
+    local_recording: bool = Field(False, exclude_if=lambda value: not value)
     min_score: Unit = Field(0.5, description="Object score fraction, hot")
     modes: list[ModeOverride] = Field(default_factory=list, max_length=3)
     zones: list[Zone] = Field(default_factory=list, max_length=16)
     spatial: Spatial | None = None
     masks: list[Region] = Field(default_factory=list, max_length=16)
+
+    @property
+    def history_only(self):
+        return self.clear_replay or self.local_recording
 
     @field_validator("ha_inputs")
     @classmethod
@@ -694,6 +699,20 @@ def resolve(settings: Settings, inventory: Inventory) -> dict[str, EffectiveCame
                 settings.owner != "pilot" or not camera.enabled
             ):
                 raise SettingsError("delivery requires an enabled pilot")
+        if camera.local_recording and (
+            not production
+            or settings.owner != "pilot"
+            or settings.delivery != "dry_run"
+            or not camera.media.save_clips
+            or camera.media.save_stills
+            or result[camera.id].masks
+            or camera.audio.enabled
+            or camera.recognition.enabled
+            or camera.clear_replay
+        ):
+            raise SettingsError(
+                f"{path}.local_recording requires an unmasked dry-run pilot with clips alone"
+            )
         if camera.clear_replay:
             from .video import preview_bytes
 

@@ -140,6 +140,7 @@ class VisitStore:
         self._rtsp = config.source.adapter == "rtsp"
         self.mode = settings.mode
         self.clear_replay = config.clear_replay
+        self.history_only = config.history_only
         self.pilot = pilot
         self.origin = None
         if settings.mode == "production":
@@ -295,7 +296,7 @@ class VisitStore:
             cur,
             visit,
             change,
-            history=history or self.clear_replay,
+            history=history or self.history_only,
             notice_s=self.policy.notice_s,
             clock=self.clock,
             next_id=self.next_id,
@@ -336,7 +337,8 @@ class VisitStore:
             # visit as soon as the watchdog advances the preview epoch.
             if self._rtsp and preview_epoch is not None:
                 self._epoch(cur, preview_epoch)
-            self._advance(cur, self.clock())
+            live = self._advance(cur, self.clock())
+            return live["id"] if live else None
 
     def finish_replay(self):
         """A finite input ended. Close as history without assuming a departure."""
