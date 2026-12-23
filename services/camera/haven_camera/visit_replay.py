@@ -754,7 +754,7 @@ class PilotReplay(VisitReplay):
 
     _check_on_start = False  # Tick and post-maintenance checks hold the writer lock.
 
-    def __init__(self, recorder, capture, backend, cycle):
+    def __init__(self, recorder, capture, backend, cycle, *, load=None):
         store = recorder.store
         camera = store.path_config.camera
         if (
@@ -776,6 +776,7 @@ class PilotReplay(VisitReplay):
             recognize=camera.recognition.enabled,
         )
         self.cycle = cycle
+        self.load = load
 
     async def check_pending(self):
         """Called under cycle. Decoding can still progress during a catalog read."""
@@ -788,7 +789,7 @@ class PilotReplay(VisitReplay):
                 self._discard(job, reason)
 
     async def _drain(self, job):
-        adapter = ClearRecovery(self.capture)
+        adapter = ClearRecovery(self.capture, load=self.load)
         job._capture = adapter
         try:
             reason = await adapter.run(job, job.wake, job.receive)
@@ -815,5 +816,7 @@ class PilotReplay(VisitReplay):
                 async with self.cycle:
                     revision = await asyncio.to_thread(self.publish, staged)
                     self.counts["published" if revision else "unchanged"] += 1
+                    if self.load:
+                        self.load.finish.add(max(0, ingest._now() - staged.end_ms))
                     self._release(staged)
                 del staged

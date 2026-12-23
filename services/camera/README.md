@@ -820,6 +820,61 @@ the warm delegate process. Startup is measured separately. Check each
 moving pass and label before interpreting speed. See the
 [hardware results](../../docs/services/camera/verification.md#two-pass-coral-comparison).
 
+#### Compare simultaneous motion
+
+Run [overlap.py](tests/overlap.py) from `services/camera` with the
+[combined replay environment](#combined-clear-replay) and the
+[pinned CPU model](#reproduce-the-benchmark). Set `models` to the local
+model directory. Use Linux with glibc and working local sockets for
+asyncio. The default run needs no
+USB device, endpoints, database, gallery or pilot. It opens independent
+readers on the same generated packets and writes JSON lines to stdout.
+
+```sh
+out=$(mktemp -d)
+OPENBLAS_NUM_THREADS=1 PYTHONPATH=.:tests python -B tests/overlap.py \
+  --cpu-model "$models/ssd_mobilenet_v1_12.onnx" > "$out/overlap.jsonl"
+```
+
+One camera, then three together. Each group uses configured CPU,
+then simulated Coral on Fluent, with [load counters](#private-load-counters)
+off and on for each. Two competing CPU threads run through drain.
+Each camera uses two CPU sessions for Clear with extra searches off.
+Six repeats of a four-second walk give one 24-second activity window.
+`--case busy` shortens the input to four seconds, often too short
+to validate a full Clear chunk under load.
+
+The simulation waits at least 18 ms per image and reuses pinned CPU
+answers only for identical generated tiles. `sim_cpu_misses` counts
+new crops requiring ONNX in the timed part. It tests queue behavior.
+See [results and interpretation](../../docs/services/camera/verification.md#simultaneous-camera-activity)
+for the limits of the comparison.
+
+**Separately approved USB check.** With the [pinned worker and models](#runtime-and-model-pins)
+available, use the command below once in place of the simulation.
+Set `worker` to the worker interpreter. Both Coral paths and `--usb`
+are required together. Four monitored rows compare the same generated
+walk on CPU and one warm USB delegate for each camera count. A failed
+start, reconnect, fallback or unused delegate invalidates the comparison.
+
+```sh
+out=$(mktemp -d)
+OPENBLAS_NUM_THREADS=1 PYTHONPATH=.:tests python -B tests/overlap.py \
+  --cpu-model "$models/ssd_mobilenet_v1_12.onnx" --usb \
+  --coral-python "$worker" \
+  --coral-model "$models/ssd_mobilenet_v1_coco_quant_postprocess_edgetpu.tflite" \
+  > "$out/usb.jsonl"
+```
+
+Check every camera's `missed_passes`, `confirmed`, `overwritten` and
+`gaps` before comparing `slowest_person` (worst observed confirmation
+from first drawn visibility), `person_ms.samples` and `load` waits and
+calls. An unconfirmed pass has no latency. Check Clear completion,
+validated `under_load_fps`, backlog and `from_end_ms`. An interrupted
+replay can have partial tracks and no finish time. Compare `cpu_s`
+including child work, excluding model setup and separately reported
+competing work. Follow the [hardware handoff](../../docs/next-steps.md#coral-load-check).
+
 #### Timing combined replay
 
 Use the same Linux setup and pinned model as [combined replay](#combined-clear-replay).
@@ -1617,10 +1672,10 @@ The build needs the public artifacts or their build cache. The test runs
 offline without the USB overlay.
 
 ```sh
-docker build --target coral -t havencore-camera:0.35.17-coral services/camera
+docker build --target coral -t havencore-camera:0.35.18-coral services/camera
 HAVEN_CAMERA_TEST_MODEL=/absolute/path/to/ssd_mobilenet_v1_12.onnx \
 HAVEN_CAMERA_TEST_CORAL=/absolute/path/to/tflite-pair \
-  services/camera/test-shadow.sh havencore-camera:0.35.17-coral
+  services/camera/test-shadow.sh havencore-camera:0.35.18-coral
 ```
 
 The [image test](tests/coral_smoke.py) checks the model pair, the TFLite
@@ -2799,6 +2854,42 @@ unknown. An idle legacy mirror waits for the next independent burst.
   result. The shadow worker never runs another recognition pass for
   health. With no mirror the metric is unavailable.
 
+#### Private load counters
+
+In camera 0.35.18 request `GET /v1/health?load=1` from the private
+supervisor with the existing read credential. See the [operator check](../../docs/services/camera/operator.md#start-and-stop-shadow).
+Only this query adds `load`. A null value means no detector pool.
+Counters reset with a new pool, normally on supervisor restart.
+Polling, camera retuning and detector reconnects preserve totals.
+Compare the existing worker's `stream` gaps, timeouts, rate limits
+and overwritten previews over the same period. Worker resets can
+occur independently.
+
+- `motion` counts cameras with a local or global motion window.
+  It starts when the scanner detects movement and runs to the source
+  quiet deadline, reset or stop. Cameras without the activity policy
+  contribute only to detector demand. `outstanding` counts admitted
+  Fluent scans including the one in service. Periodic scans count too.
+  Each group gives the current and peak count, disjoint time and
+  entries for one, two and three or more, plus continuous periods
+  at two or more in `overlaps` and `overlap_ms`. A brief overlap
+  remains visible even after both cameras go quiet.
+- `load.cameras` gives per-camera count, mean and maximum milliseconds
+  for waits through lock acquisition or cancellation, and for the
+  first saved observation after a motion window starts. This latency
+  includes processing from the triggering sample through commit.
+  Compare samples with `motion_windows`. Missing reports add no latency.
+  The no-writer benchmark uses first confirmed association instead.
+  `coral_calls`, `cpu_calls` and `clear_cpu_calls` count attempted
+  image calls, including failed tiles. `fallback_scans` counts complete
+  CPU substitutions only.
+- Clear reports validated samples per second of chunk work, peak
+  requested backlog at chunk completion including that chunk, and
+  time from activity end through the history publication decision.
+  Successful chunks can precede an abandoned interval. Check existing
+  `clear_*` counts for interruptions. The benchmark measures through
+  replay completion and also reports throughput during input alone.
+
 ### Isolated image check
 
 From the repository root with the [pinned CPU model](#reproduce-the-benchmark)
@@ -2806,7 +2897,7 @@ and the PostgreSQL and Mosquitto images from Compose cached locally, run
 
 ```sh
 HOST_IP_ADDRESS=127.0.0.1 docker compose --env-file /dev/null --profile kokoro --profile camera-shadow config --quiet
-docker build -t havencore-camera:0.35.17 services/camera
+docker build -t havencore-camera:0.35.18 services/camera
 HAVEN_CAMERA_TEST_MODEL=/absolute/path/to/ssd_mobilenet_v1_12.onnx services/camera/test-shadow.sh
 ```
 
@@ -2971,7 +3062,7 @@ sound and rollback checks, with their optional variables unset.
 ```sh
 HAVEN_CAMERA_TEST_MODEL=/absolute/path/to/ssd_mobilenet_v1_12.onnx \
 HAVEN_CAMERA_TEST_AGENT_IMAGE=agent:latest HAVEN_CAMERA_TEST_RTSP=1 \
-services/camera/test-shadow.sh havencore-camera:0.35.17
+services/camera/test-shadow.sh havencore-camera:0.35.18
 ```
 
 The script creates a disposable internal network and generated H.264
@@ -3566,6 +3657,7 @@ and [upgrade steps](EXTENDING.md#upgrade-or-revert).
 
 | Package | Adapter interface | Scenario and report | Settings | Models and live contracts |
 |---|---|---|---|---|
+| 0.35.18 | Private motion, queue and Clear counters | Generated [overlap comparison](#compare-simultaneous-motion) | No changes | Optional private health query, same grants |
 | 0.35.17 | Warm Fluent pool and independent CPU Clear | Generated history and simulated delegate faults | Existing detector preference selects Fluent | Same pins, one history-only pilot |
 | 0.35.16 | Two-pass history reads | Generated revision snapshots through the agent | Optional stage and private object times | Same grants, notice and storage |
 | 0.35.15 | Guarded two-pass CPU worker | Generated RTSP and HEVC file pair | Camera `clear_replay` defaults off | History only, same reader and erasure contracts |

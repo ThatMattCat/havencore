@@ -126,12 +126,13 @@ There is no change to processing authority or the running service.
 for Fluent and CPU for Clear](camera-integration.md#when-to-try-the-coral)
 with CPU fallback. [CAM-26b1](services/camera/verification.md#fluent-coral-with-cpu-clear)
 verified the split with a simulated delegate. The single-camera
-history worker remains off. CAM-26b2 measures
-[overlapping triggers](camera-integration.md#measuring-overlapping-motion)
-and monitoring overhead before CAM-26c resumes phone work.
+history worker remains off. [CAM-26b2](services/camera/verification.md#simultaneous-camera-activity)
+measured overlapping triggers and monitoring overhead with generated
+walks. The private supervisor counters stay out of client responses.
+CAM-26c can proceed with the phone. Keep expansion separate.
 The earlier [one-camera comparison](services/camera/verification.md#two-pass-coral-comparison)
-used generated video. Three-camera throughput and sustained use remain
-unverified. Schedule the [USB load check](next-steps.md#coral-load-check)
+used generated video. Physical three-camera throughput and sustained
+use remain unverified. Schedule the [USB load check](next-steps.md#coral-load-check)
 separately. Live trials and multi-camera ownership remain separate.
 
 The full rollout retains the CAM-15b

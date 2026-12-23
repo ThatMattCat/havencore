@@ -179,6 +179,7 @@ class ShadowTests(PostgresCase):
                 for path in (
                     "/v1/changes",
                     "/v1/health",
+                    "/v1/health?load=1",
                     "/v1/visits?camera=demo_entry",
                     "/v1/visits/" + str(uuid4()),
                 ):
@@ -233,6 +234,17 @@ class ShadowTests(PostgresCase):
                     lambda: shadow.sources["entry_burst"].counts["unknown/person"]
                 )
                 health = (await api.get("/v1/health", headers=auth(READ))).json()
+                self.assertNotIn("load", health)
+                measured = (
+                    await api.get("/v1/health?load=1", headers=auth(READ))
+                ).json()
+                stats = measured["load"]["cameras"]["demo_entry"]
+                self.assertEqual(stats["cpu_calls"], 4)
+                self.assertEqual(stats["fallback_scans"], 0)
+                self.assertEqual(stats["wait_ms"]["samples"], 2)
+                self.assertEqual(stats["motion_windows"], 0)
+                self.assertEqual(stats["first_report_ms"]["samples"], 0)
+                self.assertNotIn(ticket, str(measured))
                 self.assertEqual(
                     (health["backend"], health["reason"]), ("cpu", "cpu_selected")
                 )
@@ -258,6 +270,8 @@ class ShadowTests(PostgresCase):
                     "items"
                 ]
                 detail = (await reader.get("/v1/visits/" + visit["visit_id"])).json()
+                self.assertNotIn("load", detail)
+                self.assertNotIn("first_report_ms", str(detail))
                 self.assertTrue(detail["observations"])
                 self.assertTrue(
                     all(row["decision"] is None for row in detail["observations"])
@@ -280,6 +294,7 @@ class ShadowTests(PostgresCase):
         self.assertTrue(all(task.done() for task in shadow.tasks))
         self.assertEqual(shadow.health()["status"], "stopped")
         async with self.start() as new:
+            self.assertEqual(new.pool.load.read()["outstanding"]["peak"], 0)
             with self.assertRaises(RevisionConflict):
                 # The old run ID cannot write through a fresh database session.
                 first.db = self.db

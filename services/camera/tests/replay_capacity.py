@@ -401,6 +401,7 @@ class Replay:
         detail: bool,
         samples: list[bytes] | None = None,
         reuse: bool = False,
+        load=None,
     ):
         self.start = self.cursor = start
         self.end = start + 100 * len(labels)
@@ -411,7 +412,7 @@ class Replay:
             "skew_ms": 100,
             "tail_ms": 100,
         }
-        self.reuse = Reuse(capture) if reuse else None
+        self.reuse = Reuse(capture, load=load) if reuse else None
         self.tracks = (
             Prepare(capture, plane, trigger, samples, **margins)
             if samples is not None
@@ -589,6 +590,8 @@ async def visit(
     stall: bool,
     samples: list[bytes] | None = None,
     reuse: bool = False,
+    *,
+    load=None,
 ) -> dict:
     """Follow the live camera loop with scripted bounds and no history writer."""
     low, high, labels = scene
@@ -622,7 +625,7 @@ async def visit(
     clear_profile = (
         profile if pool.manifest == clear_pool.manifest else profile_for(clear_pool)
     )
-    scanner = Scanner(profile, pool)
+    scanner = Scanner(profile, pool, load=load)
     gate = (
         DetailMotion(profile.camera.detector.delta)
         if mode in ("gate", "search")
@@ -648,6 +651,8 @@ async def visit(
                     frame, capture.current, scanner, tracker, counts, now, now - at
                 )
                 live.add(update, start)
+                if load and any(a.reason == "match" for a in update.associations):
+                    load.reported(name)
                 if ordinary is None and (
                     scanner.activity.started_ms is not None or update.associations
                 ):
@@ -679,11 +684,16 @@ async def visit(
                         mode == "search",
                         samples,
                         reuse,
+                        load=load.cameras[name] if load else None,
                     )
                     task = asyncio.create_task(replay.drain())
+            if load:
+                load.observe(name, None, 0)
             if replay:
                 replay.advance(replay.end - 200, final=True)
                 await task
+                if load and replay.tracks.complete:
+                    load.cameras[name].finish.add(max(0, _now() - replay.end))
         finally:
             scanner.stop()
             tracker.stop()

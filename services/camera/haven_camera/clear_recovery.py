@@ -15,13 +15,15 @@ from .worker import subprocess_worker
 class ClearRecovery:
     """Private capture adapter for exactly one ClearTracks consumer."""
 
-    def __init__(self, capture):
+    def __init__(self, capture, *, load=None):
         if capture._limits.decode_ms > 10000:
             raise ValueError("recovery deadline exceeds 10 s")
         self.capture = capture
         self.buffers = capture.buffers
         self.current = capture.current
         self.tracks = self.child = None
+        self.load = load
+        self._samples = 0
 
     def launch(self):
         return subprocess_worker(
@@ -29,7 +31,7 @@ class ClearRecovery:
         )
 
     async def run(self, tracks, wake, receive, record=None):
-        """Drain one interval. Only the capacity comparison records chunk timings."""
+        """Drain one interval. Optionally account for validated chunk service time."""
         if self.tracks is not None or tracks._capture is not self:
             raise RuntimeError("expected a new private interval")
         # Tracks own this adapter. A strong back-reference keeps the previous
@@ -93,8 +95,7 @@ class ClearRecovery:
                         if chunk.gaps or tracks.complete or index == MAX_CHUNKS - 1:
                             last = chunk
                             return
-                        if record:
-                            record(chunk, begin)
+                        self._record(chunk, begin, record)
                 finally:
                     self.child = None
 
@@ -104,11 +105,22 @@ class ClearRecovery:
         if failure:
             return failure
         if last:
-            if record:
-                record(last, begin)
+            self._record(last, begin, record)
             if last.gaps:
                 return last.gaps[0].reason
         return None
+
+    def _record(self, chunk, begin, record):
+        if self.load and not chunk.gaps:
+            tracks = self.tracks
+            count = tracks.counts["samples"]
+            end = tracks._activity_end + (tracks._after if tracks._closed else 0)
+            self.load.chunk(
+                count - self._samples, perf_counter() - begin, end - chunk.start_ms
+            )
+            self._samples = count
+        if record:
+            record(chunk, begin)
 
     async def recover_batch(self, camera, ready, select, emit, *, prepare, preview):
         """ClearWindow still selects, verifies and commits each chunk separately."""

@@ -1400,6 +1400,17 @@ metrics and applicable detector state. The dashboard can also inspect
 shared storage and broker status. No health reading produces a visit,
 alert, camera request or settings change.
 
+CAM-26b2 adds [private load counters](../../../services/camera/README.md#private-load-counters)
+to the supervisor. The detector pool owns fixed counters for its
+configured cameras. Use the monotonic clock at motion, admission,
+dispatch, completion and validated replay boundaries. Expire quiet
+windows in deadline order on the next change or read. Record actual
+image attempts before awaiting the detector so a failed tile and the
+whole CPU retry both count. Only the authenticated operator query
+builds the summary. No polling task, copies, extra inference, storage
+or detector selection by load. Keep the [multi-camera comparison](verification.md#simultaneous-camera-activity)
+outside the single-owner pilot.
+
 ### Retention
 
 CAM-14c2 adds [optional visit limits](../../../services/camera/README.md#bound-visit-history)

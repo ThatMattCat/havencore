@@ -28,8 +28,12 @@ requests. The phone update and connected rehearsal remain open.
 
 **CAM-26b1 update.** The [simulated Coral check](verification.md#fluent-coral-with-cpu-clear)
 kept one visit during Fluent fallback and reconnect. Clear stayed on
-CPU. The optional package remains test-only. Overlapping camera demand
-and sustained USB performance still need separate checks.
+CPU. The optional package remains test-only.
+
+**CAM-26b2 update.** The [generated load comparison](verification.md#simultaneous-camera-activity)
+supports continuing one-camera rehearsals. Keep multi-camera ownership
+blocked. The [physical comparison](../../next-steps.md#coral-load-check)
+and sustained USB use still need separate checks.
 
 The paired pilot and [panorama comparison](verification.md#supervised-decoder-crops)
 now share a selector that transfers masked head regions and gives each

@@ -4,6 +4,7 @@ from collections import Counter
 
 from PIL import Image
 
+from .load import Load
 from .settings import Activity, Detector
 from .video import Timestamp
 
@@ -66,8 +67,9 @@ def movement(
 class MotionWindow:
     """One camera, one epoch. Keep constant space even across hours of activity."""
 
-    def __init__(self, policy: Activity):
+    def __init__(self, policy: Activity, load: Load | None = None, camera: str = ""):
         self.policy = policy
+        self._load, self._camera = load, camera
         self.counts = Counter()
         self.center: float | None = None
         self._centers: tuple[float, ...] = ()
@@ -79,6 +81,8 @@ class MotionWindow:
         self._second_look = False
 
     def reset(self):
+        if self._load and self.started_ms is not None:
+            self._load.observe(self._camera, None, 0)
         self.center = self.started_ms = self._epoch = None
         self._centers = ()
         self.segment = self._until = self._retry = self._repeat_until = 0
@@ -107,6 +111,8 @@ class MotionWindow:
                 self.started_ms = now
                 self.counts["motion_windows"] += 1
             self._until = now + self.policy.quiet_ms
+            if self._load:
+                self._load.observe(self._camera, self.started_ms, self._until)
         elif change == "exposure":
             self.counts["exposure"] += 1
         if self.started_ms is not None:

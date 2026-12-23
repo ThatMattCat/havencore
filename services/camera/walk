@@ -20,5 +20,5 @@ exec docker run --pull never --rm --init -it --name "$name" \
     --mount "type=bind,src=$model,dst=/model.onnx,readonly" \
     --mount "type=bind,src=$config/settings.yaml,dst=/config/settings.yaml,readonly" \
     --mount "type=bind,src=$config/inventory.yaml,dst=/config/inventory.yaml,readonly" \
-    --entrypoint timeout havencore-camera:0.35.17 --kill-after=3s 840s \
+    --entrypoint timeout havencore-camera:0.35.18 --kill-after=3s 840s \
     python -IB -m haven_camera.front_walk prepare "$mode"

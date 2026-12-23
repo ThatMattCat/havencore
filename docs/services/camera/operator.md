@@ -69,7 +69,7 @@ terminal stops the test.
 **Operator.** Confirm the physical camera, no pause, reviewed masks and
 1536 × 432 Fluent view. For paired mode also verify the same upright view
 including edges and panorama seam on 7680 × 2160 Clear. Use the matching
-local 0.35.17 CPU image and [pinned model](../../../services/camera/README.md#reproduce-the-benchmark).
+local 0.35.18 CPU image and [pinned model](../../../services/camera/README.md#reproduce-the-benchmark).
 With logging off, choose **one** command below from the repository.
 Enter the verified private address at the hidden prompt. Keep the address
 and credentials out of chat, command arguments and notes.
@@ -456,7 +456,27 @@ shadow=(docker compose --env-file /dev/null -p "${project:?}" -f "${file:?}" --p
 
 Exit 0 checks API availability. Inspect [fresh health](../../api-reference.md#private-camera-visits)
 for the revision, mode, camera list, backend, gaps, storage and broker.
-Even degraded health can return HTTP 200. After the check, expect
+Even degraded health can return HTTP 200. For a running disposable
+supervisor, read the [private load counters](../../../services/camera/README.md#private-load-counters)
+on demand. Keep the output private. This uses the existing read file
+inside the container and prints only aggregate load and stream metrics.
+
+```bash
+"${shadow[@]}" exec -T camera-shadow python - <<'PY'
+import json
+from urllib.request import Request, urlopen
+from haven_camera.service import CONFIG, credential
+
+request = Request("http://127.0.0.1:6070/v1/health?load=1")
+request.add_header("Authorization", credential((CONFIG / "read").read_text().strip()))
+with urlopen(request, timeout=2) as response:
+    report = json.load(response)
+streams = {k: v["stream"] for k, v in report["cameras"].items()}
+print(json.dumps(dict(load=report.get("load"), streams=streams), indent=2))
+PY
+```
+
+After the check, expect
 `exited` and confirm no supervisor remains before touching state.
 
 ```bash

@@ -670,6 +670,7 @@ project [authorized activity](#authorized-camera-visits).
 | Camera service GET | Version 1 result |
 |---|---|
 | `/v1/health` | Supervisor only. Mode, status, revision, observed and expiry times, active backend and reason, pool counters, storage and broker state, paused camera IDs, per-camera producer, timestamps, counts, comparison totals and [health metrics](#camera-health). |
+| `/v1/health?load=1` | Camera 0.35.18. Same read credential. Adds [private load counters](../services/camera/README.md#private-load-counters) under `load`, null without a pool. No change to the agent, dashboard or phone response. |
 | `/v1/visits?camera={id}` | Visit IDs, revisions, state, source time range and end reason for one camera, newest creation first. Merged empty entries are omitted. |
 | `/v1/visits/{visit_id}` | Current revision and settings revision, previous segment, members, ordered observations with spatial facts, sound context, direct links, decisions with timing and crop, available face evidence IDs, latest 100 moves and nullable current notice. Unknown IDs return 404. |
 | `/v1/visits/{visit_id}/paths?camera={id}&revision={n}` | Camera 0.35.0. [Measured object paths](../services/camera/README.md#measured-object-paths) for one exact visit revision. Up to 16 members per page. Unknown visit, mismatched camera, stale revision or unavailable cursor returns 404. |

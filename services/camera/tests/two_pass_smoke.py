@@ -215,6 +215,14 @@ class TwoPass(GuardedPilot):
             )
             counts = (await server.checked_health())["cameras"][CAMERA]["counts"]
             self.assertEqual(counts["clear_published"], 1)
+            stats = server.pool.load.read()["cameras"][CAMERA]
+            self.assertGreater(stats["clear_cpu_calls"], 0)
+            self.assertGreater(stats["clear_samples"], 0)
+            self.assertGreater(stats["clear_samples_s"], 0)
+            self.assertGreater(stats["clear_peak_backlog_ms"], 0)
+            self.assertEqual(stats["clear_finish_ms"]["samples"], 1)
+            self.assertGreater(stats["clear_finish_ms"]["max"], 0)
+            self.assertNotIn("clear_samples_s", str(self.reports))
             self.assertNotIn(self.person, str(counts))
             self.assertEqual(worker.counts["gap"], 0)
             self.client.publish.assert_not_called()

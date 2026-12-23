@@ -18,8 +18,8 @@ updated the same visit on both codecs and kept Fluent during Clear
 loss. [Agent reads](services/camera/verification.md#two-pass-agent-reads)
 preserved one visit across replacement. The [dashboard](services/camera/verification.md#two-pass-dashboard)
 updated that report in place with generated visits. [Simulated Coral on Fluent](services/camera/verification.md#fluent-coral-with-cpu-clear)
-kept Clear on CPU through detector changes. Measure [overlapping motion](camera-integration.md#measuring-overlapping-motion)
-before the [phone update](camera-integration.md#cam-26).
+kept Clear on CPU through detector changes. The [overlap comparison](services/camera/verification.md#simultaneous-camera-activity)
+used generated video outside the pilot. Next is the [phone update](camera-integration.md#cam-26).
 The running service is unchanged.
 The goal remains one visit with updates as better evidence arrives,
 including faces for people and supported details for other objects.

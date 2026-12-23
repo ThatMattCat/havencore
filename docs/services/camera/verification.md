@@ -5961,8 +5961,123 @@ Passed 125 camera tests from the checkout and repeated 28 against
 the unpacked wheel with tests from the source archive. Checked both
 Compose variants with synthetic settings, Ruff, shell syntax, queue
 selection and documentation links. No image build. Keep the worker
-off. [Overlapping demand](../../camera-integration.md#measuring-overlapping-motion)
-and [physical load](../../next-steps.md#coral-load-check) remain separate.
+off. See [generated overlap](#simultaneous-camera-activity) below and the
+separate [physical comparison](../../next-steps.md#coral-load-check).
+
+### Simultaneous camera activity
+
+CAM-26b2, 2026-12-23 UTC, camera 0.35.18. The [paced comparison](../../../services/camera/README.md#compare-simultaneous-motion)
+ran the same generated 24-second walk on one feed and three starting
+together. Each had 240 Fluent previews, six outbound and six moving
+return passes, and six moving bicycle passes. Same masks, dimensions,
+codecs and sampling as the [earlier walk](#two-pass-coral-comparison).
+One FIFO pool handled whole Fluent scans. Each feed had two CPU
+sessions for Clear and one recovery slot. No extra searches. Two
+threads continuously computed checksums on synthetic blocks through
+drain. This was a scheduling comparison without a writer or pilot.
+
+**Simulation.** A separate ONNX session seeded replies on a four-second
+walk. The fake warm delegate waited at least 18 ms per tile and used
+the exact generated image to look up a reply. A new focus crop used
+ONNX, included in measured CPU. Each timed case started from the
+same cache. No Coral hardware, speed or accuracy claim. CPU rows
+used configured CPU at full rate. Discarded an initial attempt where
+the sandbox denied asyncio socket wakeups. All rows below used
+working local sockets.
+
+**Monitoring cost.** Each pair ran once with the counters off, then on.
+CPU core-seconds include readers and recovery and exclude model setup,
+input generation and the competing threads. Person time is the worst
+observed confirmation from first drawn visibility. Counts cover all
+feeds. The last two columns show the slowest Clear rate during input
+and longest drain after input across those feeds.
+
+| Fluent | Feeds | Counters | CPU core-s | Person passes | Worst ms | Overwrites | Clear samples/s | Drain ms |
+|---|---:|---|---:|---:|---:|---:|---:|---:|
+| CPU | 1 | Off | 197.68 | 12/12 | 401 | 0 | 12.88 | 1,752 |
+| CPU | 1 | On | 198.30 | 12/12 | 406 | 0 | 13.95 | 1,566 |
+| Simulated | 1 | Off | 144.80 | 12/12 | 375 | 0 | 11.61 | 1,711 |
+| Simulated | 1 | On | 147.54 | 12/12 | 378 | 0 | 11.08 | 1,537 |
+| CPU | 3 | Off | 496.61 | 27/36 | 1,398 | 319 | 9.93 | 2,220 |
+| CPU | 3 | On | 494.43 | 27/36 | 1,427 | 321 | 9.88 | 2,364 |
+| Simulated | 3 | Off | 402.66 | 36/36 | 920 | 95 | 10.90 | 1,806 |
+| Simulated | 3 | On | 401.86 | 36/36 | 893 | 95 | 10.91 | 1,840 |
+
+All moving bicycles were confirmed. No extra boxes, scan gaps, timeouts,
+rate limits or backend switches occurred in these eight cases. Every
+Clear replay finished with 240 samples and all moving passes. Each
+monitored feed made 477 Clear image calls.
+The rate uses validated samples divided by chunk service time for work
+completed during input. Incomplete chunks at input end contribute only
+to drain. Simulated runs needed three new CPU replies each for one
+camera, then 25 and 23 for three. The end-to-end CPU differences ranged
+from −0.44% to +1.90%. Per-frame confirmations varied with dropped
+previews. These single pairs cannot separate monitor cost from scheduling
+variation.
+
+A separate counter check alternated off/on and on/off twice. Each block
+sent 30,000 two-tile scans round-robin through the real pool with fixed
+empty replies, a renewed motion window and no detector work. The
+difference between median process CPU times was 5.81 microseconds per
+scan. Reading and JSON encoding the three-camera summary took 45.7
+microseconds of CPU on average in the median block of 1,000 reads.
+No HTTP or storage work in that measurement.
+
+**Per-camera results with counters enabled.** Wait includes one sample
+per admission. First report uses one motion onset to the first matched
+association per feed. Person latency uses all matched passes from
+first visibility. A missed pass contributes no time. Backlog includes
+the in-flight chunk and measures the distance from the input head to
+the last validated cursor.
+
+| Fluent | Feed | Wait samples | Mean / max wait ms | Image calls | First report ms | Returns | Worst person ms (n) | Clear samples/s | Peak backlog / drain ms |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| CPU | Alone | 239 | 0.02 / 0.03 | 477 | 218 | 6/6 | 406 (12) | 13.95 | 3,916 / 1,566 |
+| Simulated | Alone | 239 | 0.02 / 0.03 | 477 | 171 | 6/6 | 378 (12) | 11.08 | 4,129 / 1,537 |
+| CPU | 0 | 132 | 94 / 127 | 263 | 321 | 4/6 | 1,305 (10) | 9.88 | 4,719 / 2,364 |
+| CPU | 1 | 132 | 98 / 141 | 263 | 695 | 2/6 | 1,304 (8) | 10.11 | 4,710 / 1,914 |
+| CPU | 2 | 132 | 93 / 128 | 263 | 394 | 3/6 | 1,427 (9) | 10.06 | 4,705 / 2,044 |
+| Simulated | 0 | 207 | 52 / 76 | 413 | 242 | 6/6 | 889 (12) | 10.98 | 4,347 / 1,835 |
+| Simulated | 1 | 208 | 52 / 87 | 415 | 205 | 6/6 | 893 (12) | 11.01 | 4,351 / 1,779 |
+| Simulated | 2 | 207 | 52 / 95 | 413 | 279 | 6/6 | 580 (12) | 10.91 | 4,367 / 1,840 |
+
+**Limit before expansion.** Each triple produced one overlapping motion
+burst, 23.96 s on CPU and 23.86 s in simulation. Two or more outstanding
+scans occurred in two and 17 separate periods respectively. All three
+held slots for a total of 13.49 and 8.22 s. No camera starved. The
+shared serial Fluent detector could not serve three full-rate feeds.
+The single-feed work would require about 60 image calls/s for three.
+Actual totals were 789 CPU or 1,241 simulated calls in 24 seconds.
+CPU lost nine returns. Feed 2 had the slowest confirmed person on CPU,
+feed 1 in simulation. Clear on CPU also fell just below 10 samples/s
+on one feed with CPU Fluent. Before expansion, compare bounded parallel
+CPU Fluent and recheck Clear headroom. Keep one-camera work moving
+without changing scan policy, ownership or automatic recovery.
+
+**Faults and access.** [Scripted scheduler tests](../../../services/camera/tests/test_coral.py)
+verified FIFO order under a flood, expired and cancelled waits, and a
+second-tile fault. Each of three scanners received three CPU fallback
+scans and three rate limits before simulated Coral returned. The
+[guarded history test](../../../services/camera/tests/test_two_pass.py)
+counted ten calls to each detector, including two failed-scan Coral
+attempts and the whole CPU retry. A rate-limited gap interrupted
+the interval. [Private health tests](../../../services/camera/tests/test_shadow.py)
+checked authentication, isolation from ordinary health and visits,
+and reset on restart. [Counter tests](../../../services/camera/tests/test_load.py)
+covered silence, brief overlap between polls, four active cameras and
+10,000 renewals.
+
+**Separate worker rehearsal.** Passed 155 checkout tests including
+three [guarded history cases](../../../services/camera/tests/two_pass_smoke.py)
+with a disposable catalog and synthetic gallery. All three confirmed
+positive Clear sample, call and backlog counters and one timed
+publication decision. The full-size CPU pair with HEVC Clear lost
+three previews by first report and one later. Both H.264 loopback
+cases (CPU and simulated Coral) had no overwrites. None had scan gaps.
+Repeated 33 tests from the source archive on the unpacked 0.35.18
+wheel. Checked Ruff, both offline Compose variants, shell syntax,
+the operator example with mock HTTP, queue selection and links.
+No image build, deployment, household access, USB or delivery.
 
 ## Release and recovery
 

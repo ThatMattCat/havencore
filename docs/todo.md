@@ -32,7 +32,7 @@ The [device trial](havencore-project.md#device-checks) is tracked separately.
 
 [One evolving visit](camera-integration.md#cam-25) and dashboard updates
 passed on generated inputs. The [coding queue](next-steps.md#next-steps)
-covers Fluent on Coral, overlap measurements, the phone and
+covers the phone and
 [release rehearsal](camera-integration.md#cam-26).
 
 - **If paired timing is still needed**, build on the [timeout reporting](services/camera/verification.md#fluent-tracking-check)
@@ -43,9 +43,10 @@ covers Fluent on Coral, overlap measurements, the phone and
 
 - **After the one-camera pilot**, queue [multi-camera ownership](camera-integration.md#from-rehearsal-to-daily-use).
   Test independent guards, revocation, erasure and switchback while
-  other cameras keep running. Use the [overlap measurements](camera-integration.md#measuring-overlapping-motion)
-  and [USB load check](next-steps.md#coral-load-check) to decide whether
-  to compare parallel CPU detection during simultaneous triggers.
+  other cameras keep running. Before expansion, compare bounded parallel
+  CPU detection for Fluent against the [overlap measurements](services/camera/verification.md#simultaneous-camera-activity)
+  and [USB load check](next-steps.md#coral-load-check). Check Clear
+  headroom at the same time.
   Review [runtime and packaging](../services/camera/README.md#coral-image-and-device-free-check)
   and continuous reliability before considering Coral for daily use.
 

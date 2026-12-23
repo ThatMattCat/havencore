@@ -8,13 +8,15 @@ from .cpu import CpuDetector
 from .detection import Inference, StaleFrame, infer
 
 
-async def infer_pair(first_cpu, second_cpu, images, current, deadline, counts):
+async def infer_pair(
+    first_cpu, second_cpu, images, current, deadline, counts, calls=None
+):
     """Run the two windows of one Clear frame under the scanner's deadline."""
     loop = asyncio.get_running_loop()
     if loop.time() >= deadline:
         raise asyncio.TimeoutError
     jobs = [
-        asyncio.create_task(infer(cpu, (image,), current, deadline))
+        asyncio.create_task(infer(cpu, (image,), current, deadline, calls))
         for cpu, image in zip((first_cpu, second_cpu), images, strict=True)
     ]
     try:
@@ -42,12 +44,13 @@ class ClearDetector:
     manifest = CpuDetector.manifest
     size = CpuDetector.size
 
-    def __init__(self, camera, model):
+    def __init__(self, camera, model, *, calls=None):
         self.camera = camera
         self.left = CpuDetector(model)
         self.right = CpuDetector(model)
         self.pending = False
         self.counts = Counter()
+        self.calls = calls
 
     def healthy(self):
         return self.left.healthy() and self.right.healthy()
@@ -62,8 +65,14 @@ class ClearDetector:
         try:
             if len(images) == 2:
                 return await infer_pair(
-                    self.left, self.right, images, current, deadline, self.counts
+                    self.left,
+                    self.right,
+                    images,
+                    current,
+                    deadline,
+                    self.counts,
+                    self.calls,
                 )
-            return await infer(self.left, images, current, deadline)
+            return await infer(self.left, images, current, deadline, self.calls)
         finally:
             self.pending = False

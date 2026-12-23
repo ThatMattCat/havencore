@@ -482,7 +482,7 @@ Isolated tests only. Keep existing grants and the worker history-only.
   design, operator notes, readiness, plan, milestones and board.
   No physical USB, image build, deployment, grants or delivery changes.
 
-- [ ] CAM-26b2 · Measure simultaneous camera activity with low overhead
+- [x] CAM-26b2 · Measure simultaneous camera activity with low overhead
   Reuse [camera health](../services/camera/README.md#camera-health).
   Start from the [split detector checks](services/camera/verification.md#fluent-coral-with-cpu-clear).
   Follow the [measurement plan](camera-integration.md#measuring-overlapping-motion).
@@ -491,6 +491,15 @@ Isolated tests only. Keep existing grants and the worker history-only.
   Coral. Keep multi-camera ownership outside the pilot. Supply a short
   repeatable [hardware comparison](next-steps.md#coral-load-check) for separate use.
   Record capacity limits once. Avoid an automatic tuning loop.
+
+  [Eight generated comparisons](services/camera/verification.md#simultaneous-camera-activity)
+  found fair service and lost previews with three feeds. Keep one
+  owner. Passed 155 camera tests including three guarded rehearsals,
+  33 wheel repeats, Ruff, offline Compose, shell, queue and link checks.
+  Updated the [private health guide](../services/camera/README.md#private-load-counters),
+  [separate USB procedure](#coral-load-check), API reference, design,
+  operator and upgrade notes, readiness, backlog, plan and board.
+  No physical USB, live access, image build, deployment or grant changes.
 
 - [ ] CAM-26c · Update the granted phone visit in place
   Follow companion guidance. Handle the same revisions, older
@@ -683,14 +692,15 @@ outside that check.
 
 ### Coral load check
 
-After CAM-26b2, schedule a short USB comparison separately with the
-owner. Use [generated inputs only](camera-integration.md#measuring-overlapping-motion)
-and the integrated Fluent pool. Compare a warm Coral against configured
-CPU with Clear on CPU in both cases. Check one camera and three starting
-together under the same competing load. Record actual detector use,
-coverage and the slowest camera alongside CPU cost and replay lag on
-the [board](havencore-project.md#device-checks). Keep this separate
-from live trials, continuous use and rollout. No automatic reruns.
+Schedule separately with the owner. Run the [four-case USB command](../services/camera/README.md#compare-simultaneous-motion)
+once with the pinned worker and models. Keep the generated walk,
+two competing CPU tasks and CPU Clear fixed. Check one and three
+cameras on CPU and warm USB. Stop if the delegate fails. Compare
+actual calls, missed passes, slowest confirmation and wait with
+sample counts, overwrites, gaps, CPU cost, Clear rate and lag.
+Record aggregate results on the [board](havencore-project.md#device-checks)
+apart from the [simulation](services/camera/verification.md#simultaneous-camera-activity).
+No automatic reruns, live inputs, ownership change or rollout.
 
 ### Camera rollout
 

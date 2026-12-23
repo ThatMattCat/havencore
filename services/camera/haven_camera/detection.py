@@ -2,6 +2,7 @@
 
 import asyncio
 import math
+from collections import Counter
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from typing import Protocol, runtime_checkable
@@ -9,6 +10,7 @@ from typing import Protocol, runtime_checkable
 from PIL import Image, ImageChops
 
 from .domain import Adapter, Detection, Manifest
+from .load import Load
 from .masking import Mask
 from .motion import MotionWindow, movement
 from .settings import EffectiveCamera
@@ -55,11 +57,14 @@ async def infer(
     images: tuple[Image.Image, ...],
     current: Callable[[], bool],
     deadline: float,
+    calls: Counter | None = None,
 ) -> Inference:
     regions = []
     for image in images:
         if current() is not True:
             raise StaleFrame
+        if calls is not None:
+            calls[backend.manifest.adapter_id] += 1
         rows = await backend.detect(image, deadline)
         if len(rows) > 128:
             raise ValueError("too many detector outputs")
@@ -189,6 +194,7 @@ class Scanner:
         backend: RegionDetector | FrameDetector,
         *,
         replay: bool = False,
+        load: Load | None = None,
     ):
         manifest = backend.manifest
         if not camera.camera.enabled or (
@@ -201,7 +207,7 @@ class Scanner:
         self._replay = replay
         self._config = camera.camera.detector
         policy = self._config.activity
-        self.activity = MotionWindow(policy) if policy else None
+        self.activity = MotionWindow(policy, load, camera.camera.id) if policy else None
         self._mask = Mask(camera.masks)
         self._backend = backend
         self._classes = set(camera.objects).intersection(manifest.classes)

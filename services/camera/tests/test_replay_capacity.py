@@ -1,9 +1,11 @@
 """Accounting and admission checks for paced comparisons without weights."""
 
 import asyncio
+import io
 import os
 import unittest
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import redirect_stderr
 from dataclasses import replace
 from hashlib import sha256
 from importlib.util import find_spec
@@ -14,6 +16,7 @@ from unittest.mock import AsyncMock, Mock, patch
 
 EXTRAS = all(find_spec(name) for name in ("av", "lap", "numpy", "onnxruntime", "PIL"))
 if EXTRAS:
+    import overlap
     from coral_replay import SharedUSB
     from PIL import Image
     from replay_capacity import (
@@ -59,6 +62,61 @@ if EXTRAS:
 class CapacityTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         self.stamp = Timestamp(("test", "sub"), 1, 1, 0, START, START, 1, object())
+
+    def test_overlap_rejects_implicit_or_incomplete_usb_before_fixtures(self):
+        for options in (
+            ["--usb"],
+            ["--coral-model", "unused", "--coral-python", "unused"],
+            ["--usb", "--coral-python", "unused"],
+        ):
+            with (
+                patch("sys.argv", ["overlap", "--cpu-model", "unused", *options]),
+                patch.object(
+                    overlap, "ProcessPoolExecutor", side_effect=AssertionError
+                ),
+                redirect_stderr(io.StringIO()),
+                self.assertRaises(SystemExit) as error,
+            ):
+                overlap.main()
+            self.assertEqual(error.exception.code, 2)
+
+    async def test_hardware_comparison_keeps_four_monitored_cases_and_no_simulation(
+        self,
+    ):
+        args = Mock(usb=True, case="sustained")
+        scene = object()
+        with (
+            patch.object(overlap, "Simulated", side_effect=AssertionError),
+            patch.object(overlap, "measure", return_value={}) as run,
+            patch("builtins.print") as output,
+        ):
+            await overlap.compare(args, {"sustained": scene})
+        self.assertEqual(output.call_count, 4)
+        self.assertEqual(
+            [call.args for call in run.await_args_list],
+            [
+                (args, scene, n, mode, True, None)
+                for n in (1, 3)
+                for mode in ("cpu", "usb")
+            ],
+        )
+
+    def test_overlap_keeps_unconfirmed_passes_out_of_latency(self):
+        score = {
+            "samples": 3,
+            "extra": {},
+            "passes": {
+                "outbound_0": {"visible": 2, "confirmed": 1},
+                "return_0": {"visible": 1, "confirmed": 0},
+            },
+            "moving_bicycle": {"bicycle_0": {"visible": 1, "confirmed": 0}},
+            "first_ms": {"outbound_0": 135, "bicycle_0": 900},
+        }
+        row = overlap.coverage(score)
+        self.assertEqual(row["person_ms"]["samples"], 1)
+        self.assertEqual(row["person_ms"]["p100"], 135)
+        self.assertEqual(row["missed_passes"], ["return_0", "bicycle_0"])
+        self.assertIsNone(overlap.coverage(None))
 
     async def test_usb_comparison_serializes_whole_scans_and_counts_by_role(self):
         detector = Recorded()

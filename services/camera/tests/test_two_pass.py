@@ -163,6 +163,11 @@ class ReplayFailure(PilotCase):
         self.assertFalse(worker.faces or worker.recording)
         self.assertEqual(worker.counts["gap"], 0)
         self.assertGreater(worker.counts["motion_windows"], 0)
+        stats = worker.load.read()["cameras"][CAMERA]
+        self.assertGreater(stats["first_report_ms"]["samples"], 0)
+        self.assertLessEqual(
+            stats["first_report_ms"]["samples"], stats["motion_windows"]
+        )
         self.assertEqual(worker.source.buffers[CAMERA, "sub"].counts["opens"], 1)
         self.client.publish.assert_not_called()
         self.assertFalse(list(self.media.rglob("*.blob")))
@@ -394,6 +399,11 @@ class SplitDetection(PilotCase):
                 self.assertEqual(pool.counts["starts"], 3)
                 self.assertEqual(pool.counts["coral_frames"], 4)
                 self.assertEqual(pool.counts["cpu_frames"], 5)
+                stats = pool.load.read()["cameras"][CAMERA]
+                self.assertEqual(stats["coral_calls"], 10)
+                self.assertEqual(stats["cpu_calls"], 10)
+                self.assertEqual(stats["fallback_scans"], 5)
+                self.assertEqual(stats["wait_ms"]["samples"], 10)
                 self.assertEqual(len(cpu.inputs), 10)
                 self.assertEqual(worker.counts["gap"], 1)
                 self.assertEqual(worker.counts["rate_limited"], 1)

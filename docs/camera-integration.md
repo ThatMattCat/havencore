@@ -9,8 +9,9 @@ decoder cleanup, 0.35.8 Clear windows, 0.35.9 independent Clear
 tracks, 0.35.10 object search, 0.35.11 private visit staging, 0.35.12
 recognition within Clear, 0.35.13 atomic visit revisions, 0.35.14
 review and deletion checks, the 0.35.15 guarded two-pass worker,
-0.35.16 history reads and 0.35.17 split detection have only been
-tested on generated inputs. The latest worker check simulated Coral.
+0.35.16 history reads, 0.35.17 split detection and 0.35.18 load
+counters have only been tested on generated inputs. The latest
+comparison simulated Coral.
 No new processor owns a household camera.
 
 Use [Next steps](next-steps.md#next-steps) as the single checklist for
@@ -69,12 +70,11 @@ and its calibration checks intact.
 | [CAM-23](#cam-23) · Fluent | All four offline steps complete. [Preview-only visits](services/camera/verification.md#fluent-visits) and [tracking check](services/camera/verification.md#fluent-tracking-check) passed. | Two generated passes on one connection. The return still had gaps between reliable matches. |
 | [CAM-24](#cam-24) · Buffered Clear | Fourteen offline checks complete. [Worker reuse](services/camera/verification.md#clear-worker-reuse) kept up on both codecs with and without searches. | Passed for one generated camera. Only the opt-in worker uses the tested reuse policy. |
 | [CAM-25](#cam-25) · One evolving report | All five offline steps complete. [One worker](services/camera/verification.md#guarded-two-pass-worker) updated the same history entry on both codecs. | Fluent survived Clear failure. Keep the pilot off. |
-| [CAM-26](#cam-26) · Detection, clients and release | [Agent reads](services/camera/verification.md#two-pass-agent-reads), [dashboard updates](services/camera/verification.md#two-pass-dashboard) and [simulated Coral on Fluent](services/camera/verification.md#fluent-coral-with-cpu-clear) verified in isolation. Four steps remain. | Measure overlap, update the phone, rehearse both clients and check packaging and rollback. |
+| [CAM-26](#cam-26) · Detection, clients and release | [Agent reads](services/camera/verification.md#two-pass-agent-reads), [dashboard updates](services/camera/verification.md#two-pass-dashboard), [simulated Coral](services/camera/verification.md#fluent-coral-with-cpu-clear) and [concurrent demand](services/camera/verification.md#simultaneous-camera-activity) checked in isolation. Three steps remain. | Update the phone, rehearse both clients and check packaging and rollback. |
 | [CAM-15 to CAM-20](#from-rehearsal-to-daily-use) · Real service | Only limited trials and dashboard release completed | Approved comparison, calibration, one-camera history, selected options, stability and expansion. |
 
-**Estimate after CAM-26b1.** Allow **four further coding sessions**
-through packaging. Measure overlapping camera activity before the phone,
-connected rehearsal and release checks.
+**Estimate after CAM-26b2.** Allow **three further coding sessions**
+for the phone, connected rehearsal and release checks.
 The [USB load check](next-steps.md#coral-load-check) and rollout
 are separate. Earlier three-camera CPU results leave expansion blocked.
 
@@ -287,7 +287,9 @@ Coral does not decode HEVC, track objects or match faces.
 
 ### Measuring overlapping motion
 
-**CAM-26b2.** Three active feeds at ten scans/s and two tiles per
+**CAM-26b2.** See the [generated comparison](services/camera/verification.md#simultaneous-camera-activity)
+and [private counters](../services/camera/README.md#private-load-counters).
+Three active feeds at ten scans/s and two tiles per
 scan could need 60 calls/s. The [earlier USB trial](services/camera/verification.md#usb-coral-results)
 measured 55–57. Count actual demand. The shared CPU pool also queues
 whole scans serially. Multiple cores alone do not prove three cameras
@@ -397,8 +399,8 @@ No real gallery, subscribers, hardware or delivery.
    match. Check access and filters again. Keep administration separate.
 3. **26b1 — Split detection.** The [warm Fluent detector](#when-to-try-the-coral)
    and CPU Clear passed isolated tests with a simulated delegate.
-4. **26b2 — Overlap.** Verify [low-overhead measurements](#measuring-overlapping-motion)
-   and rehearse simultaneous triggers without changing pilot ownership.
+4. **26b2 — Overlap.** [Generated walks](services/camera/verification.md#simultaneous-camera-activity)
+   measured one and three triggers outside the pilot. Keep one owner.
 5. **26c — Phone.** Exercise the same transition under separate history,
    face and media grants, older clients and servers, offline refresh,
    large text and revocation. No kiosk visit access. Keep API and

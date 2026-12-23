@@ -140,8 +140,10 @@ class CameraWorker:
         matcher=None,
         clear=None,
         evidence=None,
+        load=None,
     ):
         self.config = config
+        self.load = load
         self.cycle = asyncio.Lock()
         self.retired = False
         self.tasks = []
@@ -174,11 +176,17 @@ class CameraWorker:
             plane = config.camera.recognition.calibration(store.camera)
             self.faces = FaceSelector(plane, source, matcher)
         if source is not None:
-            self.scanner = Scanner(config, pool)
+            self.scanner = Scanner(config, pool, load=load)
             self.tracker = Tracker(store.camera)
             self.recorder = TrackRecorder(store, plane)
         if clear is not None:
-            self.replay = PilotReplay(self.recorder, source, clear, self.cycle)
+            self.replay = PilotReplay(
+                self.recorder,
+                source,
+                clear,
+                self.cycle,
+                load=load.cameras[store.camera] if load else None,
+            )
         self.ha = (
             HAInbox(config.camera.ha_inputs, inlet)
             if store.mode == "shadow"
@@ -256,6 +264,8 @@ class CameraWorker:
             if self.faces:
                 self.faces.reset()
         else:
+            if self.load and self.recorder.recorded:
+                self.load.reported(self.store.camera)
             if self.replay:
                 self.replay.observe(frame, update)
             if self.recording:
@@ -315,6 +325,8 @@ class CameraWorker:
                 stopping.set()
             raise
         finally:
+            if self.load and self.source is not None:
+                self.load.observe(self.store.camera, None, 0)
             if self.replay:
                 async with self.cycle:
                     self.replay.stop()
@@ -677,6 +689,7 @@ class Shadow:
                 Path("/opt/coral/bin/python") if backend == "coral_usb" else None,
                 self.models / "ssd_mobilenet_v1_coco_quant_postprocess_edgetpu.tflite",
                 cpu,
+                monitor=True,
             )
         )
 
@@ -721,6 +734,7 @@ class Shadow:
             else None,
             evidence=evidence,
             clear=clear,
+            load=self.pool.load if self.pool and source is not None else None,
         )
 
     async def _start(self, worker):
@@ -918,7 +932,10 @@ class Shadow:
                 if writer.clear_replay and len(streams) == 2:
                     try:
                         clear = await asyncio.to_thread(
-                            ClearDetector, key, self.models / "ssd_mobilenet_v1_12.onnx"
+                            ClearDetector,
+                            key,
+                            self.models / "ssd_mobilenet_v1_12.onnx",
+                            calls=self.pool.load.cameras[key].clear_calls,
                         )
                     except Exception:  # noqa: BLE001 - native session errors stay private
                         # The independent Fluent model is already loaded.

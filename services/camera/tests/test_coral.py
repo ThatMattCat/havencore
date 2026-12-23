@@ -209,6 +209,7 @@ class SchedulerTests(unittest.IsolatedAsyncioTestCase):
             Path("ssd"),
             self.cpu,
             clock=lambda: self.clock,
+            monitor=True,
         )
 
     async def scan(self, scanner, index, *, epoch=1, current=lambda _: True):
@@ -293,6 +294,11 @@ class SchedulerTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(result.source.sequence, 7)
             self.assertEqual(pool.counts["starts"], 2)
             self.assertEqual(pool.counts["coral_frames"], 1)
+            stats = pool.load.read()["cameras"]["panorama"]
+            self.assertEqual(stats["coral_calls"], 4)  # Includes the failed pair.
+            self.assertEqual(stats["cpu_calls"], 8)
+            self.assertEqual(stats["fallback_scans"], 4)
+            self.assertEqual(stats["wait_ms"]["samples"], 6)
         self.assertEqual(self.closed, [first, second])
         self.assertEqual(pool.active, "closed")
 
@@ -325,6 +331,7 @@ class SchedulerTests(unittest.IsolatedAsyncioTestCase):
             await asyncio.wait_for(hung.started.wait(), 1)
             queued = asyncio.create_task(self.submit("b", 2))
             await asyncio.sleep(0)
+            self.clock = 0.012
             queued.cancel()
             with self.assertRaises(asyncio.CancelledError):
                 await queued
@@ -334,6 +341,11 @@ class SchedulerTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual((pool.active, pool.reason), ("cpu", "cancelled"))
             self.assertFalse(self.cpu.calls)
             self.assertEqual(len(hung.writes), 1)
+            load = pool.load.read()
+            self.assertEqual(load["outstanding"]["current"], 0)
+            self.assertEqual(load["outstanding"]["overlap_ms"], 12)
+            self.assertEqual(load["cameras"]["b"]["wait_ms"]["max"], 12)
+            self.assertEqual(load["cameras"]["b"]["coral_calls"], 0)
             self.assertEqual((await self.submit("b", 3)).producer.adapter_id, "cpu")
 
     async def test_one_slot_per_camera_fifo_under_flood_and_expiry(self):
@@ -351,6 +363,7 @@ class SchedulerTests(unittest.IsolatedAsyncioTestCase):
                     await self.submit("panorama", 99)
             with self.assertRaises(ValueError):
                 await self.submit("d", 4)
+            self.clock = 0.025
             device.stdout.feed_data(reply(1))
             await first
             await asyncio.gather(self.submit("panorama", 4), b, c)
@@ -358,6 +371,14 @@ class SchedulerTests(unittest.IsolatedAsyncioTestCase):
                 [buf[wire.REQUEST.size] for buf in device.writes], [1, 2, 3, 4]
             )
             self.assertEqual(pool.counts["busy"], 12)
+            load = pool.load.read()
+            self.assertEqual(load["outstanding"]["peak"], 3)
+            self.assertEqual(load["outstanding"]["bands"]["three_plus"]["ms"], 25)
+            self.assertEqual(load["motion"]["overlaps"], 0)
+            self.assertEqual(load["cameras"]["panorama"]["wait_ms"]["samples"], 2)
+            for name in ("b", "c"):
+                self.assertEqual(load["cameras"][name]["wait_ms"]["mean"], 25)
+                self.assertEqual(load["cameras"][name]["coral_calls"], 1)
             with self.assertRaises(StaleFrame):
                 await self.submit("c", 5, fresh=lambda: False)
             self.assertEqual(len(device.writes), 4)
@@ -434,6 +455,11 @@ class SchedulerTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(
                     [x.producer.adapter_id for x in results], ["coral_usb"] * 3
                 )
+                for camera_load in pool.load.read()["cameras"].values():
+                    self.assertEqual(camera_load["wait_ms"]["samples"], 7)
+                    self.assertEqual(camera_load["cpu_calls"], 6)
+                    self.assertEqual(camera_load["fallback_scans"], 3)
+                    self.assertEqual(camera_load["coral_calls"], 2)
 
     async def test_missing_device_and_cpu_backoff_without_inventing_detections(self):
         self.cpu.ready = False

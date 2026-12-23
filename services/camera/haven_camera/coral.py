@@ -12,6 +12,7 @@ from PIL import Image
 
 from .detection import Inference, RegionDetector, StaleFrame, infer
 from .edgetpu import SIZE
+from .load import Load
 from .tflite import WorkerError, manifest, tflite
 from .video import Timestamp
 
@@ -34,6 +35,7 @@ class CoralPool:
         cpu: RegionDetector | None,
         *,
         clock: Callable[[], float] = time.monotonic,
+        monitor: bool = False,
     ):
         if not 1 <= len(cameras) <= 32 or len(set(cameras)) != len(cameras):
             raise ValueError("expected unique camera IDs")
@@ -51,6 +53,7 @@ class CoralPool:
                 raise ValueError("CPU mode requires a detector")
             self.manifest = cpu.manifest
         self._clock = clock
+        self.load = Load(cameras, clock) if monitor else None
         self._lock = asyncio.Lock()
         self._admitted: set[str] = set()
         self._last_cpu: dict[str, tuple[object, int, int]] = {}
@@ -142,8 +145,14 @@ class CoralPool:
         # at most one place including the frame in service. Scanner owns the
         # absolute timeout, including waiting, and cancels on camera stop.
         self._admitted.add(camera)
+        if self.load:
+            queued = self._clock() * 1000
+            self.load.outstanding.change(1, queued)
         try:
             async with self._lock:
+                if self.load:
+                    self.load.cameras[camera].waits.add(self._clock() * 1000 - queued)
+                    queued = None
                 if not self._open:
                     raise CoverageGap("closed")
                 if (
@@ -156,12 +165,18 @@ class CoralPool:
                 return await self._dispatch(source, images, current, deadline)
         finally:
             self._admitted.remove(camera)
+            if self.load:
+                now = self._clock() * 1000
+                self.load.outstanding.change(-1, now)
+                if queued is not None:  # Cancelled while waiting for the lock.
+                    self.load.cameras[camera].waits.add(now - queued)
 
     async def _dispatch(self, source, images, current, deadline):
         camera = source.stream[0]
+        calls = self.load.cameras[camera].calls if self.load else None
         if self._edge:
             try:
-                result = await infer(self._edge, images, current, deadline)
+                result = await infer(self._edge, images, current, deadline, calls)
             except (WorkerError, asyncio.TimeoutError, asyncio.CancelledError) as error:
                 if isinstance(error, asyncio.CancelledError):
                     reason = "cancelled"
@@ -205,9 +220,11 @@ class CoralPool:
             raise asyncio.TimeoutError
         self._last_cpu[camera] = (source.session, source.epoch, source.observed_ms)
         try:
-            result = await infer(self._cpu, images, current, deadline)
+            result = await infer(self._cpu, images, current, deadline, calls)
         except RuntimeError:
             self.counts["cpu_unavailable"] += 1
             raise CoverageGap("cpu_unavailable") from None
         self.counts["cpu_frames"] += 1
+        if self.load and self._python is not None:
+            self.load.cameras[camera].fallback += 1
         return result

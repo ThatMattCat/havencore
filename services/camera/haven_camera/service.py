@@ -160,6 +160,11 @@ def _health(app, supervisor, read_token):
     async def health(request: Request, response: Response):
         authorize(request, read)
         result = await supervisor.checked_health()
+        if request.query_params.get("load") == "1":
+            pool = supervisor.pool
+            result["load"] = (
+                pool.load.read(result["cameras"]) if pool and pool.load else None
+            )
         if supervisor.stopping.is_set():
             response.status_code = 503
         return result

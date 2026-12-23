@@ -132,6 +132,12 @@ missing observation require different fixes. See [scenario v1](README.md#scenari
 
 ## Upgrade or revert
 
+Camera 0.35.18 adds [private load counters](README.md#private-load-counters)
+in memory. Restarting with 0.35.17 after a normal stop clears the
+counters and removes the optional health field. No model, settings,
+catalog or client migration. The [comparison](README.md#compare-simultaneous-motion)
+runs outside the pilot.
+
 Camera 0.35.17 accepts `coral_usb` for Fluent in the
 [guarded two-pass worker](README.md#guarded-two-pass-worker). Clear
 uses separate CPU sessions. No schema, model or grant changes. Keep
