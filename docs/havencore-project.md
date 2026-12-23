@@ -52,7 +52,7 @@ visit writer on both codecs. With stills and clips together, only the
 first person reached the matcher. Keep media off for a future
 [history-only pilot](services/camera/operator.md#history-only-recognition-pilot).
 [CAM-22d](services/camera/verification.md#video-only-walk-rehearsal)
-completed the automatic queue. On both generated panoramas the video-only
+closed the previous queue. On both generated panoramas the video-only
 reader measured 39.4 ms of a 40 ms delay and delivered masked crops for
 both tracks. The [live one-login walk](services/camera/verification.md#live-one-login-walk)
 confirmed both passes. Physical alignment remains unknown.
@@ -60,12 +60,17 @@ Keep the pilot off. Use the [one-camera checklist](services/camera/operator.md#o
 for separately approved work.
 Earlier [CAM-13 through CAM-16 checks](camera-steps-13-16.md) are archived.
 
-**Front camera review, 2026-12-23 UTC.** The [offline comparison](services/camera/verification.md#front-stream-comparison)
-reproduced timing timeouts. Prioritize tracking with competing motion
-on Fluent. Test a [preview from Clear](services/camera/design.md#choosing-a-stream-for-the-front-camera)
-offline before investing in another calibration walk. The existing
-paired path still needs verified timing. Keep head crops and recognition
-off pending separate approval for each step.
+**Camera direction, 2026-12-23 UTC.** The owner wants one visit in
+two passes. Show Fluent paths and classes promptly. Allow a few seconds
+for buffered Clear analysis, including faces for people and more detail
+for animals and vehicles. Update the same report as completed analysis
+improves it. Keep the best result on failure. Follow the [milestones and
+estimate](camera-integration.md#milestones) and [queue](next-steps.md#next-steps).
+CAM-23 tackles [competing motion](services/camera/verification.md#front-stream-comparison).
+CAM-24 measures [replay](services/camera/verification.md#delayed-replay-check).
+If feasible, CAM-25 and CAM-26 connect the worker, dashboard and phone
+in isolation. Start on CPU. Sustained USB operation remains unverified.
+Live trials and multi-camera production ownership remain separate.
 The full rollout retains the CAM-15b
 [operator checks](services/camera/operator.md), [Android checklist](../../havencore-companion-app/docs/mobile-design.md#camera-release-checks)
 and [remaining gates](next-steps.md#owner-approved-rollout).

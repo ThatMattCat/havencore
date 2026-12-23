@@ -30,38 +30,23 @@ The [device trial](havencore-project.md#device-checks) is tracked separately.
 
 ## Camera service follow-ups
 
-- **Check competing motion on Fluent first.** In the [offline comparison](services/camera/verification.md#front-stream-comparison),
-  the moving bicycle reduced eligible views on both preview sources.
-  Trace close-window placement, detector hits and track breaks separately.
-  Compare the current alternating crop with retaining a close look at a
-  recently detected person. Keep the full scene and periodic scans.
-  Check two people, pauses, brief passes, misses, fragmentation and CPU.
-  A tracking-only diagnostic should need one reader and no timing probe.
-  The existing walk commands require the pair.
+The [coding queue](next-steps.md#next-steps) now covers
+[competing motion](camera-integration.md#cam-23), [decoder shutdown
+and Clear replay](camera-integration.md#cam-24), [recognition and visit
+replacement](camera-integration.md#cam-25) and [clients, clip contention
+and release rehearsal](camera-integration.md#cam-26).
 
-- **Test one source for track and crop.** Before investing in feed
-  calibration, try the [same-picture design](services/camera/design.md#choosing-a-stream-for-the-front-camera)
-  on generated Clear video. Pace the input and overlap scanning with
-  decode. Measure sustained headroom, drops, age and native frame memory
-  with one and three cameras. Verify masks, exact frame ownership, short
-  and later views, expiry, ambiguity and stop without a matcher. Keep
-  Fluent-only tracking available if the main path cannot keep up.
-
-- **If retaining the paired diagnostic**, distinguish timeouts and
-  incomplete recovery from inconclusive motion in its summary. Give
-  timing its own bounded work budget and stop promptly. Retain the
-  selector limits. [Synthetic replay](services/camera/verification.md#front-stream-comparison)
+- **If paired timing is still needed**, build on the timeout reporting
+  in CAM-23d. Give diagnostic recovery its own measured, bounded work
+  budget and stop promptly. Retain the selector limits.
+  [Synthetic replay](services/camera/verification.md#timing-probe-cost)
   reproduced timeouts but cannot establish their physical cause.
 
-- **Protect later face views during full-resolution clip recovery.**
-  In [CAM-22c](services/camera/verification.md#full-resolution-guarded-matching)
-  the first clip occupied the shared decoder through two later passes on
-  both codecs. Before considering clips alongside matching, compare shorter
-  interruptible recovery windows with the current worker in the
-  [generated rehearsal](../services/camera/README.md#rehearse-full-resolution-matching).
-  Measure coverage, unavailable stills, clip gaps, CPU and peak memory.
-  Preserve mask edges, deadlines, erasure and decoder limits. Keep media
-  out of the separately approved history-only trial.
+- **After the one-camera pilot**, queue [multi-camera ownership](camera-integration.md#from-rehearsal-to-daily-use).
+  Test independent guards, revocation, erasure and switchback while
+  other cameras keep running. Check shared scanner fairness. Consider a
+  separate [Coral endurance trial](camera-integration.md#when-to-try-the-coral)
+  only if detection throughput limits coverage.
 
 - **Validate direct tracking before expanding CAM-16.** The
   [temporary motion trial](services/camera/verification.md#direct-motion-trial)
@@ -69,16 +54,16 @@ The [device trial](havencore-project.md#device-checks) is tracked separately.
   paused pass. Repeat with and without competing motion, distance and
   lighting changes. Check the second close crop, possible animal false
   positives, parked vehicles, track fragmentation and misses by pass.
-  The [one-login walk](services/camera/operator.md#one-login-for-the-front-camera)
-  also measures paired timing and requires separate approval. The first
-  full run covered a parked vehicle. Moving traffic remains unverified
-  on the front camera.
+  The [one-login walk](services/camera/verification.md#live-one-login-walk)
+  covered a parked vehicle. Moving traffic remains unverified on the
+  front camera. Any new live comparison requires separate approval.
   Compare window counts with ground truth.
   The [offline rehearsal](services/camera/verification.md#video-only-walk-rehearsal)
   covered generated motion and crop delivery. Check true
-  packet loss separately from nominal timing jitter. Verify preview and
-  main geometry, relative delay and uncertainty before testing the existing
-  face selector. Keep weak, distant and rear views out of unknown reviews.
+  packet loss separately from nominal timing jitter. For the paired
+  selector, verify preview and main geometry, delay and uncertainty
+  on each role before testing crops. Keep weak, distant and rear views
+  out of unknown reviews.
   The earlier burst cannot be reconstructed from single saved stills.
   The [guarded rehearsal](services/camera/verification.md#guarded-face-matching)
   checked visit decisions with generated inputs. The [connected replay](services/camera/verification.md#connected-system-rehearsal)
@@ -99,14 +84,6 @@ could discard a second person or a better face.
   Keep Frigate recording. Prototype weeks of playback on ZFS over SMB,
   bounded outage buffering and verified recovery with generated video.
   Schedule separately from event processing and release work.
-- **Decoder shutdown.** The [release rehearsal](services/camera/verification.md#pinned-release-rehearsal)
-  reported an unclosed asyncio child transport during the full camera
-  run. The [generated timing test](services/camera/verification.md#timing-probe-cost)
-  also reported unhandled broken-pipe futures during the timeout run.
-  Check cancellation during a pending packet write with resource
-  warnings enabled. The two warnings may have different causes.
-  Exercise cancellation during EOF and shutdown. Verify the reader
-  closes its pipes and waits for the child before the event loop exits.
 - **Retained per-camera status for outside subscribers.** CAM-12a
   includes health and freshness for HavenCore clients. If an external
   HA card needs status on reconnect, evaluate retained per-camera

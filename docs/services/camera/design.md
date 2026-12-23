@@ -302,24 +302,35 @@ new arrival. Keep a degraded sensor-only path when video is unavailable.
 
 ### Choosing a stream for the front camera
 
-**Recommendation after the [offline comparison](verification.md#front-stream-comparison).**
-Use one tracker. For paths and visits, start with Fluent alone. The
-[service](../../../services/camera/haven_camera/shadow.py) already opens
-only the preview with zero pre-roll and media and recognition disabled.
-The walk launcher explicitly requires both inputs. For high-resolution
-evidence tied to a person, first test whether Clear can provide both
-the preview and its original picture within the CPU budget.
-These are separate operating choices. Never switch the source under a
-live track. The current pilot still requires two calibrated inputs.
+**Planned two-pass visit.** Use Fluent for the first report. Buffer
+compressed Clear packets in RAM during capture. A few seconds of delay
+is acceptable for detail, so [test replay](../../camera-integration.md#cam-24)
+before continuous high-resolution decoding. Use a broad window around
+the activity, then build a self-contained result entirely on Clear.
+For a person, select native face views from that same track. For an
+animal or vehicle, check masked detail regions and preserve uncertainty.
+Verify the interval and coverage before [publishing a revision](../../camera-integration.md#cam-25).
+Keep one visit as results improve. Never transfer a face, track ID or
+coordinates from one pass to the other. If the interval is ambiguous
+or the second analysis loses important coverage, keep the best existing
+report.
+
+**Current code.** The [service](../../../services/camera/haven_camera/shadow.py)
+can open only the preview with zero pre-roll and media and recognition
+disabled. The walk launcher requires both feeds. Pilot recognition uses
+the calibrated paired path. The [delayed replay check](verification.md#delayed-replay-check)
+shows why retrospective work needs its own validation. The
+[stream comparison](verification.md#front-stream-comparison) did not
+test a completed second pass.
 
 | Choice | What it can establish | Cost or limitation |
 |---|---|---|
 | Fluent alone | Motion, confirmed people, paths, stops and crossings | Keep periodic and close scans. At these sizes a feature 100 pixels wide on Clear spans only 20 on Fluent for equal framing. Test native detail against the camera's quality gates before ruling it in or out for faces. |
 | One Clear decode | Detect on a small copy and select native pixels from the **same picture** | Avoid a second feed and the need to estimate relative delay. Decode dependencies still cost CPU even when sampling. Check capacity and frame drops under load. |
-| Fluent triggers independent Clear analysis | A broad activity window can request a closer look, including buffered pre-roll | A face in that window has no proven link to a Fluent path. A Clear tracker could own its own observations. Starting late, sampling only keyframes or taking one snapshot can miss a short pass or a later useful view. |
+| Fluent triggers independent Clear analysis | Replay the buffered activity and replace the preliminary result with complete Clear tracks and their own evidence | Must bound the backlog and separate neighboring visits. A face in that window has no proven link to a Fluent path. Starting late, sampling only keyframes or taking one snapshot can miss a short pass or a later useful view. |
 | Project Fluent boxes onto Clear | Reuse the existing selector with less continuous main decoding | Requires verified common crop, orientation and seam, bounded timing error and unique ownership. A second detector on Clear can reject a bad crop but linking two sets of detections still requires proving which person is which. |
 
-**Same-picture prototype.** Decode once inside the supervised worker.
+**Same-picture prototype for replay.** Decode each window in the supervised worker.
 Prevent excluded pixels from bleeding into the resized image. Send
 only a masked 1536 × 432 preview to the scanner. Keep a bounded
 number of native frames private while scans are in flight. Request a
@@ -332,11 +343,14 @@ The [reader](../../../services/camera/haven_camera/decoder.py) caps preview
 RGB at 8 MiB. A native panorama is 47.5 MiB in RGB. Swapping the roles
 or declaring zero delay cannot implement this design.
 
-**Timing depends on the claim.** Tracking needs ordered samples, elapsed
-time, freshness and explicit gaps within its source. Rewind needs a
-decodable packet history. Neither needs the offset between feeds.
-Attributing a separate picture or synchronizing a path precisely with
-other footage does. The walk measures relative arrival, which includes
+**Timing depends on the claim.** Live tracking needs ordered samples,
+elapsed time, freshness and explicit gaps within its source. Rewind needs
+a decodable packet history. Neither needs the offset between feeds.
+Choosing the right visit for replay still needs a bounded time window
+and evidence that it covers the event without conflating adjacent visits.
+Attributing a separate picture to a path or synchronizing that path
+precisely with other footage requires a measured offset between feeds.
+The walk measures relative arrival, which includes
 preview decoding on one side and packet receipt on the other. It cannot
 give both capture delays or establish a common field of view. The paired
 selector still requires measured delays and uncertainties on both roles

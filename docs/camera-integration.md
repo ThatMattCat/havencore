@@ -1,34 +1,316 @@
-# From motion to one camera visit
+# HavenCore camera progress and remaining work
 
-Use the [short coding queue](next-steps.md#next-steps) for status and
-`fresh next`. This is the integration plan for the
-[camera architecture](camera-plan.md). The separate
-[rollout decisions](next-steps.md#owner-approved-rollout) govern live work.
+**2026-12-23 UTC · Starting revision `744f7ef`.** The dashboard is live.
+The new worker has tracked two front-camera passes in a temporary trial.
+Everyday processing still uses the existing HA face capture and routines.
+Frigate still records. The trial reader is gone. The CPU 0.35.4 image is
+local and off. No new processor owns a household camera.
 
-A person walks across the yard while a vehicle passes. The camera worker
-should catch the walk, show where each object went and keep looking for
-a clear face while the person is in view. Turning away should leave a
-person sighting with no identity. A later useful match should explain
-the visit without creating an extra unknown-person task. A dog arriving
-after 90 seconds should still be visible in the same ongoing activity.
+Use [Next steps](next-steps.md#next-steps) as the single checklist for
+the [camera plan](camera-plan.md).
+`haven-next --show` previews the first open item. `fresh next` in Codex
+starts the sequence. Each verified item gets its own commit and hands
+off once. Stop on a blocker or an empty queue. Update the milestone
+below when a phase finishes or the route changes. Keep measurements in
+[verification](services/camera/verification.md) and separately approved
+physical results on the [board](havencore-project.md#device-checks).
 
-| Stage | What exists | Remaining proof |
+## Goal · One visit in two passes
+
+1. **Show activity promptly.** HavenCore watches the lower-resolution
+   Fluent feed. Motion prompts a closer look. Periodic scans catch
+   things motion missed. Detect the selected classes, follow each
+   person, animal or vehicle, and show the path and time in one visit.
+   No HA, MQTT, Frigate event or face result is needed to get started.
+2. **Improve the same report as better evidence arrives.** While Fluent
+   runs, keep a short, bounded history of compressed Clear video in
+   RAM. Replay the relevant interval at higher resolution in the
+   background. Rebuild tracks from Clear, select useful native views
+   and run recognition only for people. Refine other object labels
+   where supported. Publish each completed analysis as a revision of
+   the **same visit**. Keep the best available result if replay fails.
+3. **Keep the record honest.** A person who turns away is still a
+   person. A later useful view can identify them without creating a
+   premature unknown-person review. A vehicle crossing during the walk
+   has its own path. A dog joining 90 seconds into continuous activity
+   must still appear. The finished visit must explain gaps. Never
+   double-count the two passes or repeat an alert for the same arrival.
+
+For example, the phone could first show “Person and animal in the
+driveway” with their paths. The same entry could later show a recognized
+person and “likely dog.” If the person turns away, keep “Person.” If
+the connection drops, the earlier report and its time still stand.
+
+**Why this direction.** A few seconds of delay is acceptable for
+detail. The [stream comparison](services/camera/verification.md#front-stream-comparison)
+originally considered continuous Clear decoding to keep live paths and
+face crops on the same picture. Buffered replay can do that during the
+second pass alone. It also gives us the earlier frames of a brief visit.
+A Clear track owns its own evidence. Never place a Clear name on a
+Fluent path just because they happened together. Confirm the same
+camera and activity interval before replacing the preliminary result.
+Keep the [older paired selector](services/camera/design.md#choosing-a-stream-for-the-front-camera)
+and its calibration checks intact.
+
+## Milestones
+
+| Milestone | Status | What completes it |
 |---|---|---|
-| Capture | Independent preview motion, periodic scanning, compressed main video in RAM and [supervised decoder crops](services/camera/verification.md#supervised-decoder-crops) | [Clip contention](services/camera/verification.md#full-resolution-guarded-matching), physical alignment and coverage |
-| Tracking | Per-camera tracks, [measured paths](services/camera/verification.md#measured-object-paths), line crossings, dwell and zone facts | Coverage with competing motion, track breaks and sample age |
-| Identity | [Guarded matcher](services/camera/verification.md#guarded-face-matching), quality and ambiguity gates, revisioned decisions | Physical alignment, model accuracy and latency with real workloads require separate trials |
-| Visit | [Dashboard and granted phone playback](services/camera/verification.md#connected-visit-playback) and [connected rehearsal](services/camera/verification.md#connected-system-rehearsal) | Physical timing, accuracy, resource limits and separately approved rollout |
+| Existing service and clients | [Discovery deployed](services/camera/verification.md#live-dashboard-release). Agent, dashboard and phone builds include [visit playback](services/camera/verification.md#connected-visit-playback). | Connect the two passes through to both clients. |
+| Direct detection | [Both passes tracked](services/camera/verification.md#live-one-login-walk), 16 and 56 person-matched frames with a parked vehicle. No matching or visit writes in the walk. | Verify moving coverage with competing subjects. Several track starts can describe one person. |
+| Earlier integration | [CAM-21 and CAM-22](#earlier-paired-implementation) exercised generated video, recognition, review and rollback. All 19 live timing probes reached 750 ms without an estimate. | Paired timing remains unknown. This blocks projecting boxes across streams. It does not block tracking or testing replay. |
+| [CAM-23](#cam-23) · Fluent | Queued, 4 steps, 2–4 hours | Independent tracking, visits and a bounded tracking check. |
+| [CAM-24](#cam-24) · Buffered Clear | Queued, 5 steps, 3–6 hours | Measure replay coverage, useful detail and capacity against Fluent alone. |
+| [CAM-25](#cam-25) · One evolving report | Queued, 5 steps, 5–10 hours | Verify identity, safe updates and fallback in one isolated worker. |
+| [CAM-26](#cam-26) · Clients and release | Queued, 5 steps, 4–8 hours | Rehearse both clients, optional evidence and rollback for one camera. |
+| [CAM-15 to CAM-20](#from-rehearsal-to-daily-use) · Real service | Only limited trials and dashboard release completed | Approved comparison, calibration, one-camera history, selected options, stability and expansion. |
 
-The [direct trial](services/camera/verification.md#direct-motion-trial)
-had no visit writer or face matcher. Normal production still uses the
-existing face service and recorder. Retain those until an approved pilot.
-No model purchase or replacement is needed to run these checks.
+**Estimate.** Allow **19 coding sessions, roughly 14–28 focused hours**
+through the isolated one-camera rehearsal. The first nine steps give
+a feasibility result in about 5–10 hours. The biggest uncertainty is
+updating a visit safely when subjects, corrections or permissions
+change during replay. Re-estimate after CAM-23b and CAM-24e. New models,
+failed capacity checks, physical trials, approval waits and rollout are
+additional work.
 
-**Front camera review, 2026-12-23 UTC.** The [stream comparison](services/camera/verification.md#front-stream-comparison)
-separates tracking from selecting a face. Prioritize competing motion on
-Fluent. For per-person native detail, evaluate a [preview from Clear](services/camera/design.md#choosing-a-stream-for-the-front-camera)
-offline before pursuing another calibration walk. The paired work below
-documents the existing implementation. Its safeguards remain in force.
+**What can wait.** A useful first version needs paths, object classes,
+person recognition when supported and one updated history entry. Sound,
+scene summaries, cross-camera routes, stills, clips, notifications,
+learning and continuous recording are separate options. Preserve existing
+behavior where connected. A parcel needs [separate scene evidence](services/camera/design.md#compare-doorstep-visits).
+
+## CAM-23
+
+**Fluent-only detection.** Reuse the [CPU comparison](../services/camera/README.md#compare-front-camera-sources-offline),
+[scanner](../services/camera/haven_camera/detection.py), [motion windows](../services/camera/haven_camera/motion.py)
+and [tracker](../services/camera/haven_camera/tracking.py). Keep the
+original generated case reproducible. Use the [scorecard](services/camera/verification.md#scorecard)
+through all four phases.
+
+1. **23a — Measure the loss.** On the [reference return](services/camera/verification.md#tracking-on-one-input),
+   only 2 of 18 visible samples were eligible with a moving bicycle,
+   both during the pause. Fluent had 13 with it parked. Trace the
+   full-scene and focus decisions against drawing truth through detector
+   scores, association and segment breaks. Count missed passes even
+   when no track starts. Distinguish unscanned, missed, weak, confirmed
+   and eligible. Include an uninterrupted moving pass with no pause.
+2. **23b — Fix the demonstrated cause.** If alternating focus loses
+   consecutive observations, compare giving a recent candidate a second
+   look within the existing two calls per scan. Preserve full and periodic
+   scans. Test separate held-out speeds, directions, distance, lighting,
+   two people, a stationary car, an animal and a moving vehicle. Check
+   false starts, ID switches, first confirmation and longest reliable run.
+   Avoid changing identity thresholds to improve tracking counts.
+3. **23c — Verify the service.** Start with the [generated RTSP visit](services/camera/verification.md#generated-rtsp-visit)
+   and disposable storage. Use preview only with zero pre-roll. Assert
+   no main endpoint lookup, timing request or external trigger, and
+   one writer. Exercise quiet periods, continued visits, reconnects,
+   masked crossings and a stalled peer. Compare paths to measurements.
+4. **23d — Prepare a simple check.** The [launcher](../services/camera/haven_camera/front_walk.py)
+   currently requires both feeds. Reuse its hidden login, startup
+   validation, one cue and time limit. A tracking run should finish
+   independently of rewind, synchronization and face work. Report
+   counts and gaps without secrets, pixels or track IDs. Preserve
+   explicit paired mode. Rehearse stop, disconnect and cleanup offline.
+
+## CAM-24
+
+**Test the cheapest useful second pass.** Reuse the [compressed ring](../services/camera/haven_camera/ring.py)
+and [supervised recovery](../services/camera/haven_camera/ingest.py).
+Reading compressed packets continuously costs network and RAM. Decode
+only requested windows. [Unpaced HEVC](services/camera/verification.md#tracking-on-one-input)
+already took 3.29–3.88 s for four seconds on one thread before detection.
+A few seconds of allowed delay can absorb a burst. Sustained motion can
+still outrun the worker.
+
+1. **24a — Shutdown.** Reproduce the [broken pipes](services/camera/verification.md#timing-probe-cost)
+   and earlier [transport warning](services/camera/verification.md#pinned-release-rehearsal)
+   separately. Cancel pending writes. Exercise blocked reads, startup
+   and EOF with resource warnings enabled. Check pipes, child exit and
+   admission release without hiding errors.
+2. **24b — Bound the window.** Use a camera-local activity interval,
+   pre-roll and tail with a margin for feed skew. Check compatible
+   views, session, both epochs, masks, coverage and neighboring activity.
+   No precise pixel projection is needed. Replay in presentation order
+   from a preceding keyframe. Exercise the [three-second example](services/camera/verification.md#delayed-replay-check)
+   with generated panoramas, jitter, loss and eviction. Start processing
+   during long activity in bounded chunks so the beginning cannot expire
+   while waiting for the end. Preserve continuity or mark a gap.
+3. **24c — Build independent Clear tracks.** Use the same scanner and
+   tracker code with a replay clock. Start with 7680 × 2160 at 20 fps
+   and 1536 × 432 masked samples at 10 fps. Compare cheaper sampling
+   against short moving passes. Use a single decode per window where
+   possible. Mask before resizing. Test first and later native crops
+   keyed by camera, session, epoch and exact frame. Keep native frames
+   private and bounded in the child. A full RGB picture is 47.5 MiB.
+   Preserve the 8 MiB preview limit. Never reuse a nearby frame.
+4. **24d — Demonstrate better detail.** The [CPU](../services/camera/haven_camera/cpu.py)
+   and [USB](../services/camera/haven_camera/edgetpu.py) detectors see
+   300 × 300 inputs. Resizing the whole panorama can lose the extra
+   detail. Compare masked native regions and tiles for distant targets
+   against the same preview. Try a bounded look at persistent motion
+   even when Fluent cannot classify it. Count missed small objects and
+   false triggers. If neither motion nor a periodic scan sees a target,
+   an event-driven second pass can miss it entirely. Record that limit.
+   Current outputs include [tentative animal types](services/camera/design.md#wildlife-encounters)
+   and a broad vehicle class. Check retaining supported vehicle types
+   before adding models. Never infer a specific animal or vehicle from
+   an unsupported label.
+5. **24e — Decide from measurements.** Pace one and three simulated
+   cameras on both codecs through the [shared CPU pool](../services/camera/haven_camera/coral.py).
+   Compare no motion, short passes, overlapping activity, long visits
+   and stalls. Measure first-track latency, live drops, coverage, time
+   from last useful frame and visit close to final detail, CPU, peak
+   memory and oldest waiting work. Separate decode and inference.
+   Use the [scorecard](services/camera/verification.md#scorecard).
+   Keep live p95 first track under 1 s. Report replay completion at
+   1, 3 and 5 s as test points. Allow for the current 8 s quiet period
+   when reporting time from the last sighting. No hard deadline for
+   final detail has been agreed.
+   - Continue if one camera preserves critical passes, shows a useful
+     gain, respects masks and bounds and drains its backlog. A miss at
+     three cameras limits expansion.
+   - If one fails, keep Fluent, record the bottleneck and revise
+     dependent steps before handoff. Compare fewer samples or smaller
+     windows first. Consider continuous Clear with its own small
+     preview if repeat decoding dominates. Avoid building both modes
+     without evidence.
+
+### When to try the Coral
+
+CPU remains the baseline. The [earlier USB trial](services/camera/verification.md#usb-coral-results)
+measured about 55–57 tiled detector calls/s against about 38 for ONNX
+CPU on drawings. The models differ. Three busy cameras at ten scans/s
+and two calls per scan could demand **60 calls/s**. Quiet scenes usually
+need less. Measure actual demand and fairness before choosing a backend.
+
+Use simulated faults in the queue. If object inference limits coverage,
+plan a separately approved standard-clock USB comparison with realistic
+quiet and busy intervals, then sustained load. Check errors, latency,
+heat where observable, disconnect, restart, reduced-rate CPU fallback
+and recovery. Confirm the [runtime and packaging constraints](services/camera/verification.md#pinned-release-rehearsal)
+before considering deployment. Short runs leave continuous reliability
+unproven. The Coral does not decode HEVC, track objects or match faces.
+
+## CAM-25
+
+**One visit, one current result.** Preserve original observations under
+existing retention and privacy rules. For a short visit, publish the
+finished second pass together. During long activity, publish improvements
+for complete intervals while new activity stays visible. Never show
+half-written results or wait for recognition to report a new arrival.
+Finish the report once the full visit has been assessed.
+
+1. **25a — Stage privately.** Bind work to the same camera, writer run,
+   visit ID, input epochs, covered interval, settings and mask revisions.
+   Coalesce overlapping requests. Bound queue length, memory and age.
+   Refuse replacement for mixed visits, interrupted coverage, a lost
+   significant subject or unresolved conflicts. Test a person who leaves
+   before processing finishes, a second visitor during analysis, two
+   adjacent visits and an extra
+   animal visible only in Clear. Never treat a timeout as no activity.
+2. **25b — Recognize people within Clear.** Adapt the [selector](../services/camera/haven_camera/faces.py)
+   and [guarded matcher rehearsal](services/camera/verification.md#guarded-face-matching)
+   to validate the exact native picture for each reliable Clear segment.
+   Check first and better later views, crossings, weak bystanders,
+   ambiguity and no usable face. Keep model and gallery revisions.
+   Use generated views and synthetic model outputs only. The existing
+   live path checks current membership, 1 s freshness, a 750 ms work
+   budget and 80 ms paired alignment. Do not relax it to accept replay.
+3. **25c — Commit each improvement once.** Reuse [visit transactions](../services/camera/haven_camera/visits.py),
+   [member records](../services/camera/haven_camera/visits.sql) and the
+   [revision feed](../services/camera/haven_camera/visit_feed.py).
+   The [live face writer](../services/camera/haven_camera/visit_tracks.py)
+   requires a current segment and active member. Test a separate
+   guarded history update for a completed interval. Prove a complete,
+   useful replacement, including measured paths, before publishing.
+   Preserve original times, gaps, later arrivals, independent sensors
+   and manual edits. Recheck the expected visit version at commit.
+   A late job cannot undo a better revision. Test retries, reordered
+   completions and readers during updates. Never combine a preliminary
+   path with a Clear identity or count a subject twice at a boundary.
+   Defer ambiguous updates until a complete result is available.
+4. **25d — Respect decisions and deletion.** Test concurrent review,
+   group edits, changed masks, pauses, restarts, switchback, expiry,
+   profile deletion, erasure and restore. Reject obsolete work. Verify
+   staged data is purged. No review for a preliminary or poor face.
+   At most one eligible unmatched review per unresolved person under
+   the existing evidence rules.
+5. **25e — Run the worker.** Explicitly opt one generated camera into
+   both passes in isolation. Use one reader per feed and one writer.
+   Keep shadow unable to match or deliver. Exercise settings migration,
+   loss of Clear, overload, cleanup and switchback. Track independently
+   during detail failures. Keep the first pilot history-only.
+
+## CAM-26
+
+**Make the result useful.** Reuse [visit playback](services/camera/verification.md#connected-visit-playback)
+and the [connected rehearsal](services/camera/verification.md#connected-system-rehearsal).
+No real gallery, subscribers, hardware or delivery.
+
+1. **26a — Serve one revision.** Update only the necessary contracts.
+   Verify coherent path pages, search, routes, presence, recaps and
+   review across replacement. Avoid counting both passes. Preserve
+   immediate activity rules. Treat late analysis as history by default.
+   Test any explicit identity rule separately for freshness, deduplication
+   and revocation. Never replay old activity as a new arrival.
+2. **26b — Dashboard.** Update the same visit in place. Distinguish
+   preliminary, finished and first-pass-only results. Preserve focus,
+   selection and playback position where valid. Test stale pages,
+   permission changes and no media. Keep administration separate.
+3. **26c — Phone.** Exercise the same transition under separate history,
+   face and media grants, older clients and servers, offline refresh,
+   large text and revocation. No kiosk visit access. Keep API and
+   Android wire contracts in step.
+4. **26d — Rehearse together.** Repeat the [clip contention case](services/camera/verification.md#full-resolution-guarded-matching)
+   with both codecs. Compare the [existing worker](../services/camera/README.md#rehearse-full-resolution-matching)
+   with shorter, interruptible recovery. Check later views, stills, clip
+   gaps, CPU and memory. Verify evidence ownership, deletion and rollback.
+   Keep media off for the history pilot. Test optional sound and scene
+   consumers only with disposable inputs.
+5. **26e — Package and stop.** Refresh the [release rehearsal](services/camera/verification.md#release-and-recovery)
+   with isolated services. Check the CPU image, source and wheel,
+   upgrade, older readers, a 24-hour simulated load, emergency stop,
+   backup restore and erasure. Record operator procedures, measured
+   limits, gaps and rollback before any real trial.
+
+## From rehearsal to daily use
+
+Each [rollout stage](next-steps.md#owner-approved-rollout) needs separate
+owner approval. An empty coding queue gives no authority to switch a
+camera over.
+
+| Stage | Remaining evidence or work |
+|---|---|
+| CAM-15 · Prepare | Inventory real sources, masks, permissions, routines and subscribers. Verify backups and isolated restore, pin a rollback and release with processing off. |
+| CAM-16 · Compare | Start with an authorized tracking-only check and isolated shadow history. Measure moving traffic, misses and gaps. Check HA, Frigate and kiosk continuity. Separately compare Clear coverage and delay. Leave legacy in charge. |
+| CAM-17 · Calibrate | Test distance, lighting, night mode, occlusion, two people and adjacent visits. Verify interval coverage, masks, crop ownership and camera quality before recognition. Review any hardware trial separately. |
+| CAM-18 · Pilot | Transfer one camera under the guard for history first. Verify one producer, pause, erasure and switchback. Add recognition only after separate approval and measure real errors. |
+| CAM-19 · Enable options | Check review, stills, clips, audio, scene analysis and alerts individually. Confirm each authorized phone and display behavior, accessibility and revocation. Keep learning separate. |
+| CAM-20 · Stabilize | Run an approved 72-hour soak, compare chat and voice load, storage, coverage and recovery against the scorecard. Review failures before expanding. |
+
+**Beyond one camera.** Reserve roughly **6–12 more coding sessions**
+for follow-up fixes and expansion, subject to pilot findings. The
+[production settings](../services/camera/haven_camera/settings.py)
+require one camera and the [guard](../services/camera/haven_camera/pilot.py)
+pins one owner. Three simultaneous test readers cannot grant production
+ownership. After the pilot, queue per-camera ownership and switchback,
+guard and erasure isolation, fair shared workloads and independent
+failure recovery. Rehearse migration of remaining legacy consumers
+and permission checks. Repeat the release checks per camera before
+retiring any old producer. Allow calendar time for day and night
+observations and the soak in addition to coding.
+
+**Continuous recording is separate.** Keep Frigate until the
+[recorder project](camera-plan.md#continuous-recording-plan) delivers
+continuous segments, bounded local buffering, ZFS/SMB backfill, retention,
+playback, export and a proven return path. Independent detection and
+visits can operate while Frigate records. Recorder replacement is outside
+the estimates above.
+
+## Earlier paired implementation
+
+CAM-21 and CAM-22 below document the baseline to preserve during this work.
 
 ## CAM-21a · Verify the motion-to-face handoff
 
@@ -237,8 +519,8 @@ occur. Timing estimates never configure a reader.
 
 The [offline rehearsal](services/camera/verification.md#video-only-walk-rehearsal)
 covered both panorama codecs, competing motion, a pause, bounded
-loopback reads and refusal and cleanup paths. This ends the coding
-queue. In a fresh conversation, obtain explicit approval for the camera,
+loopback reads and refusal and cleanup paths. This closed CAM-22.
+In a fresh conversation, obtain explicit approval for the camera,
 scope and time limit before following the [walk procedure](services/camera/operator.md#video-only-walk).
 Review physical results and rollout prerequisites before a separate
 decision on the [history-only pilot](services/camera/operator.md#history-only-recognition-pilot).

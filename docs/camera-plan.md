@@ -1,10 +1,13 @@
 # HavenCore cameras
 
-**Current work.** The [integration plan](camera-integration.md) connects
-direct motion, tracking, face matching and visits. Repeat the
-[synthetic rehearsal](../services/camera/README.md#rehearse-a-connected-visit)
-before a separately approved [one-camera check](services/camera/operator.md#one-camera-checklist).
-The [active queue](next-steps.md#next-steps) tracks each verified step.
+**Current work.** See [progress, estimates and remaining work](camera-integration.md#milestones).
+First improve independent detection on Fluent. Then test a delayed
+second pass over buffered Clear video. Update the same visit as
+completed analysis improves the report. Select faces for people and
+check other objects for supported details.
+The [active queue](next-steps.md#next-steps) ends with an isolated
+rehearsal. The [one-camera check](services/camera/operator.md#one-camera-checklist)
+needs separate approval.
 
 **Start with [All cameras](services/camera/runbook.md#first-run).** The
 dashboard discovers Home Assistant camera entities without a worksheet
@@ -19,13 +22,14 @@ alerts disabled for shadow data. Live comparison, hardware trials and
 rollout are separate decisions.
 
 **Direct motion, 2026-12-23 UTC.** The target is independent camera
-capture. HavenCore watches a small preview, keeps recent compressed
-main video in RAM, checks the full scene and follows movement with
-a closer crop. HA and MQTT signals can add context. A person sensor
-is no longer a prerequisite for this path. The
+capture. HavenCore checks the full preview and follows movement with
+a closer crop. Tracking can run on the preview alone. The paired path
+already keeps recent compressed main video in RAM. HA and MQTT signals
+can add context. A person sensor is optional. The
 [first temporary trial](services/camera/verification.md#direct-motion-trial)
-confirmed both test passes. Keep the old service authoritative until
-stream alignment and the face path are verified separately.
+confirmed both test passes. Keep the old service authoritative.
+The [choice of source](services/camera/design.md#choosing-a-stream-for-the-front-camera)
+determines what needs calibration before recognition.
 
 The [camera package](../services/camera/README.md)
 supports offline replay, versioned fixture settings and concurrent

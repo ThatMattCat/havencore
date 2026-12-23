@@ -3411,6 +3411,27 @@ work separately by retention, the session stop and decoder capacity,
 and report timeouts separately from inconclusive motion. Never convert
 a longer processing budget into a wider alignment tolerance.
 
+### Delayed replay check
+
+2026-12-23 UTC, source `744f7ef`. Tested the [packet index](../../../services/camera/haven_camera/ring.py)
+with the synthetic [ring helpers](../../../services/camera/tests/test_ring.py).
+Push 41 ten-byte samples at 100 ms intervals from 0 through 4,000 ms,
+keyframes every 2 s, six seconds of retention. At 4,000 ms look up the
+packet at 1,000 ms and ask for its one-millisecond interval.
+
+| Byte cap | Timing | Indexed decode plan | Eligible as live |
+|---|---|---|---|
+| 1,024 | Synthetic calibration | 11 packets back to the first keyframe | No |
+| 1,024 | Unknown | Same plan in the main clock. Paired lookup refused. | No |
+| 260 | Either | None. Byte pressure evicted the group. | No |
+
+Reset cleared every plan. Fourteen ring, mask and input buffer tests
+also passed. This checks packet availability only. No video decoding,
+recognition, USB or live input. The [live selector](../../../services/camera/haven_camera/faces.py)
+checks freshness and current segments. The [writer](../../../services/camera/haven_camera/visit_tracks.py)
+also requires an active member and uses a [default two-second reorder window](../../../services/camera/haven_camera/visits.py).
+Raising a diagnostic timeout alone cannot provide [delayed analysis](../../camera-integration.md#cam-25).
+
 ## Release and recovery
 
 Use the [quick start](runbook.md) for dashboard access.

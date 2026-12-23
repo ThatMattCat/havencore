@@ -16,11 +16,11 @@ checkout uses that fallback, continue on it in both checkouts across
 handoffs. Preserve unrelated work and report any branch conflict.
 Never create a new branch for each item. Pushing needs a separate request.
 
-**Starting point.** See the [integration plan](camera-integration.md).
-The existing recorder, HA face capture and routines remain authoritative.
-The 0.35.4 CPU worker is built locally and off. The latest front walk
-confirmed both passes but returned no timing estimate. The temporary
-reader is gone. Face matching was off.
+**Starting point.** See [camera status and remaining work](camera-integration.md).
+CAM-23 through CAM-26 cover a fast Fluent result and updates to the
+same visit from buffered Clear video. Use CPU and generated inputs. No
+USB Coral access. Frigate, HA face capture and routines remain
+authoritative. The new processor stays off.
 Keep `AUTONOMY_CAMERA_ALERTS={}` outside isolated tests.
 [Prior checks](camera-steps-13-16.md) are historical.
 
@@ -46,6 +46,8 @@ Keep `AUTONOMY_CAMERA_ALERTS={}` outside isolated tests.
    the affected open item or its section guidance so the next chat can
    skip completed notes. Update the shared board for cross-repository
    decisions, changed handoffs and rollout evidence.
+   For CAM-23 through CAM-26, update the [milestone record](camera-integration.md#milestones)
+   at phase boundaries or when the evidence changes the route.
    Keep secrets and household data out. Review and commit each changed
    checkout separately.
 
@@ -60,6 +62,141 @@ instructions to read and follow it. If the action is unavailable, point
 the user to `haven-next` in the terminal. Never start two chats for one item.
 
 ## Next steps
+
+### CAM-23 · Independent detection on Fluent
+
+Read CAM-23 in docs/camera-integration.md. Pinned CPU SSD only.
+No USB, live walk or face service.
+
+- [ ] CAM-23a · Locate missed people during competing motion
+  Extend services/camera/tests/stream_choice.py. Compare moving and
+  parked bicycles on identical Fluent walks. Count windows, scans,
+  close views, detections, confirmed frames, track breaks and eligible
+  views by pass. Verify the baseline and explain the first loss before
+  changing behavior.
+
+- [ ] CAM-23b · Keep the moving person in view
+  Use the CAM-23a trace to fix the earliest demonstrated loss. Compare
+  against the original with the same CPU budget. Require a confirmed
+  moving return before the pause, preserve the other subjects and
+  report misses, false positives, fragmentation and latency.
+
+- [ ] CAM-23c · Verify visits with only a preview reader
+  Exercise the actual shadow supervisor on generated Fluent alone
+  through tracking, paths, zones, history and health. Verify person,
+  animal and vehicle filters, gaps, pause and restart without HA
+  triggers, main input, identity, retained media or alert authority.
+
+- [ ] CAM-23d · Make the tracking check independent of Clear
+  Add a one-login Fluent-only option to the bounded front diagnostic.
+  Verify one connection, cue, pass counts, masks, safe stop and
+  cleanup on synthetic inputs. Keep paired mode explicit and report
+  timing timeouts separately from inconclusive motion.
+
+### CAM-24 · Replay buffered Clear video
+
+Read CAM-24 in docs/camera-integration.md. Generated CPU video only.
+Never transfer boxes or names between streams.
+
+- [ ] CAM-24a · Close decoder pipes cleanly
+  Reproduce the stream comparison cancellation warnings and test
+  shutdown at EOF, blocked writes and startup. Fix confirmed leaks
+  or unobserved errors. Check children, tasks, buffers and admission
+  slots on success, timeout, reset and stop.
+
+- [ ] CAM-24b · Recover a short activity window from Clear
+  Reuse the main packet ring. Verify delayed recovery from before
+  motion through the tail, masks, reordering, gaps, eviction, resets
+  and adjacent visits on both codecs. Bound work for long activity.
+  Keep live freshness and paired timing checks intact.
+
+- [ ] CAM-24c · Track and crop within Clear
+  Reuse detection and tracking on a masked copy during replay.
+  Request native crops from the exact same pictures. Test moving
+  people, crossings, seam, masks, frame markers, expiry and memory.
+  Use original frame times. No matcher or visit writes.
+
+- [ ] CAM-24d · Check detail for distant animals and vehicles
+  Compare preview, whole Clear and selected native regions with the
+  pinned detector. Check small targets, weak motion, class filters,
+  conflicting labels and cost. Keep only supported details. Never
+  request a face for a non-person.
+
+- [ ] CAM-24e · Measure whether replay can keep up
+  Compare Fluent alone and both passes at one and three cameras.
+  Pace quiet, busy and sustained motion. Measure coverage, backlog,
+  CPU, memory and time to final details. Apply the decision in the
+  plan before integrating. No USB.
+
+### CAM-25 · Improve one visit over time
+
+Read CAM-25 in docs/camera-integration.md. Isolated CPU stack,
+generated feeds and disposable data only. Leave the pilot off.
+
+- [ ] CAM-25a · Stage complete intervals for the same visit
+  Bind replay to the first visit and covered interval. Stage Clear
+  results privately. Test brief, long, back-to-back and overlapping
+  activity, gaps, unresolved boundaries, extra or missing subjects
+  and expiry. Never publish a partial replacement.
+
+- [ ] CAM-25b · Recognize only people in the second pass
+  Use the guarded matcher with synthetic outputs. Prove Clear frame
+  and track ownership. Test a brief face, a better later view,
+  crossing people, no face, unknown and delay past exit. Preserve
+  the existing live selector safeguards. No real gallery.
+
+- [ ] CAM-25c · Publish a better revision atomically
+  Reuse the visit writer and feed. Publish finished Clear results
+  under the same visit ID. Preserve later arrivals and owner edits.
+  Test long visits, reordered updates, retries, failure, concurrent
+  reads and no duplicate subjects or notices.
+
+- [ ] CAM-25d · Keep reviews and deletion consistent
+  Exercise review eligibility, grouping edits, retention, erasure,
+  revocation, restore and guard loss during and after replay. Check
+  masks and revisions again at write. No provisional face review,
+  overwritten correction or resurrected evidence.
+
+- [ ] CAM-25e · Integrate both passes in one guarded worker
+  Add explicit opt-in and test real readers with generated inputs.
+  Keep tracking independent during Clear loss, overload, restart,
+  pause and switchback. Check single ownership and history alone.
+  No default activation, saved media or delivery.
+
+### CAM-26 · Connect and rehearse the two passes
+
+Read CAM-26 in docs/camera-integration.md. Isolated tests only.
+Keep existing grants. Follow both repositories' instructions.
+
+- [ ] CAM-26a · Serve one current visit through the agent
+  Verify preliminary and complete revisions, path reads, search,
+  recaps, reviews, grants and stale cursors. Test policy timing,
+  distinct arrivals and no duplicate or expired delivery with fake
+  recipients. Keep API and wire docs aligned.
+
+- [ ] CAM-26b · Update the dashboard visit in place
+  Show preliminary, improved and final results in the same report.
+  Test paths, counts, identity visibility, filters, privacy, review,
+  refresh races, access loss and keyboard use with generated visits.
+  Check mobile coverage. No new administration rights.
+
+- [ ] CAM-26c · Update the granted phone visit in place
+  Follow companion guidance. Handle the same revisions, older
+  servers, offline refresh, mixed permissions, revocation and
+  accessibility. Test with fake visits. Keep shared displays out
+  of visit history. No device install.
+
+- [ ] CAM-26d · Rehearse both passes end to end
+  Run the connected stack with generated panoramas and fake
+  recipients. Compare history, stills and clips under contention.
+  Verify late arrivals, review, evidence ownership, expiry, failure
+  and rollback. Keep unsafe media combinations disabled.
+
+- [ ] CAM-26e · Package the CPU candidate and record readiness
+  Rehearse upgrade, simulated load, recovery and emergency stop.
+  Verify operator commands on disposable inputs. Record versions,
+  limits and unresolved gates in the milestone record. End the queue
+  before any hardware, household input, install or deployment.
 
 ### CAM-21 · Connect direct video to camera visits
 
@@ -203,7 +340,7 @@ Live walks and recognition are separate owner decisions.
     tests, lint, links, packages, both Compose checks and isolated CPU
     image smoke. Updated the [camera guide](../services/camera/README.md#video-only-walk-diagnostic),
     [operator steps](services/camera/operator.md#video-only-walk), upgrade,
-    readiness, plan, board and backlog. Coding ends here. Physical timing
+    readiness, plan, board and backlog. This closed CAM-22. Physical timing
     is unverified. No live access, real matching, deployment, client
     change or delivery.
 
@@ -243,6 +380,14 @@ Paired head crops require independent timing review on both feeds and separate
 approval. Review physical results before a new conversation and decision
 on a history-only recognition pilot. Keep learning and alerts separate.
 
+**Two-pass plan, 2026-12-23 UTC.** The [new milestones](camera-integration.md#milestones)
+allow details to arrive later in the same report. Test buffered Clear
+replay before continuous decoding. The [packet check](services/camera/verification.md#delayed-replay-check),
+14 ring, mask and buffer tests and three queue tests passed. Simulated
+all 19 handoffs through an empty queue. Updated the plan, design,
+verification, board, docs index and backlog. Coding starts at CAM-23a.
+No runtime change, new live test or deployment.
+
 **Stream review, 2026-12-23 UTC.** The [generated comparison](services/camera/verification.md#front-stream-comparison)
 reproduced timing timeouts and reduced coverage with competing motion.
 Prioritize Fluent tracking, then test [one Clear decode](services/camera/design.md#choosing-a-stream-for-the-front-camera)
@@ -268,8 +413,8 @@ events or unstable resource use.
 | Stage | Scope after explicit authorization |
 |---|---|
 | CAM-15 full service release | Complete the [private inventory](services/camera/preflight.md) of actual sources, rules and subscribers. Verify backups, deletions and isolated restore. Deploy server and dashboard first with new processing off. Check [phone and display](../../havencore-companion-app/docs/mobile-design.md#camera-release-checks) separately. |
-| CAM-16 comparison | Shadow one chosen camera with isolated metadata. Keep legacy authoritative. No new learning, retained media, settings writes or alerts. Check HA and kiosk continuity. |
-| CAM-17 calibration | Compare day and infrared, distance and pose, useful reviews per 100 visits, missed visitors and wrong names. Test USB recovery and competing voice workloads. Review settings changes separately. |
+| CAM-16 comparison | Check Fluent tracking alone, including competing motion. Separately compare buffered Clear coverage and lag in isolation. Keep legacy authoritative. No new learning, retained media, settings writes or alerts. Check HA and kiosk continuity. |
+| CAM-17 calibration | Verify visit boundaries, masks and Clear crop ownership. Compare day and infrared, distance and pose, useful reviews per 100 visits, missed subjects, wrong names and competing voice workloads. Review settings changes and any [Coral trial](camera-integration.md#when-to-try-the-coral) separately. |
 | CAM-18 pilot | Switch one chosen camera to history first. Verify one producer, emergency stop and switchback. Keep other cameras unchanged. |
 | CAM-19 features | Enable review, clips, audio, scene analysis and notifications individually. Check authorized phone and display behavior separately. |
-| CAM-20 stability | Monitor memory, coverage, latency, storage and recovery for 72 hours. Review the scorecard before expanding. Retire legacy only after subscriber and rollback checks. |
+| CAM-20 stability | Monitor memory, coverage, latency, storage and recovery for 72 hours. Review the scorecard and [multi-camera requirements](camera-integration.md#from-rehearsal-to-daily-use) before expanding. Retire legacy only after subscriber and rollback checks. |
