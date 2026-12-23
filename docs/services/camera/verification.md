@@ -2803,6 +2803,98 @@ delivery. Use the [one-camera checklist](operator.md#one-camera-checklist)
 for separately authorized work. No household access, deployment, device
 change or real notification.
 
+## Full-resolution head recovery
+
+CAM-22a, 2026-12-23 UTC. Camera 0.35.1 adds three offline alternatives
+to the [paired timing baseline](#paired-timing-and-crop-cost). The
+[two commands](../../../services/camera/README.md#offline-alignment-and-crop-check)
+use a 1536 × 432 H.264 preview at 10 fps with a 7680 × 2160 main at
+20 fps. The HEVC variant changes only the main encoding. Both use
+generated motion, half-second keyframe spacing, a competing vehicle,
+a partial mask, injected delay and drift, a dropped packet and a reset.
+There are two walks and three eligible tracks because the reset splits
+the second walk. A useful crop contains the intact frame code in the
+expected owner's region. All comparisons retain the 220 ms wait,
+750 ms batch deadline, 80 ms alignment limit and original freshness checks.
+
+**Why the first view matters.** In an HEVC trace, the first two pictures
+in a batch arrived at 1,873 and 1,958 ms. The third arrived at 2,021 ms.
+The 2,000 ms reset invalidated the whole batch before the matcher could
+use either earlier view. The [first-view strategy](../../../services/camera/haven_camera/alignment_benchmark.py)
+prioritizes one aligned picture per admitted person when any of them
+is new. It picks the shortest decode prefix with newest first on ties.
+The next batch can again consider several views. Starting a disposable
+decoder during the wait gives it a head start on imports. It receives
+no packets until the batch has been selected.
+
+**Isolated CPU image.** Ran each command once, sequentially, with
+Python 3.11.14 and PyAV 16.1.0 in the local read-only CPU image, no
+network, a 16 MiB temporary mount, 2 GiB memory cap and 90 s process
+cutoff. Both reproduced the original offset estimates. Each pass
+had 34 eligible observations with no scan gaps or decoder errors.
+Batch times include cleanup, immediate refusals and timeouts. With
+five to nine batches per row, nearest-rank p95 is the maximum.
+
+| Main | Strategy | Timed out | Batch p50 / p95 ms | Useful views | Tracks covered |
+|---|---|---:|---:|---:|---:|
+| H.264 | Pilot selector | 3 / 5 | 757 / 763 | 0 | 0 / 3 |
+| H.264 | Shared decoding | 3 / 5 | 787 / 792 | 0 | 0 / 3 |
+| H.264 | Newest only | 0 / 5 | 654 / 691 | 2 | 1 / 3 |
+| H.264 | Decoder crops | 0 / 7 | 527 / 590 | 9 | 2 / 3 |
+| H.264 | Prepared decoder | 0 / 8 | 323 / 370 | 13 | 3 / 3 |
+| H.264 | First view per person | 0 / 9 | 198 / 314 | 6 | 3 / 3 |
+| HEVC | Pilot selector | 3 / 5 | 810 / 830 | 0 | 0 / 3 |
+| HEVC | Shared decoding | 3 / 5 | 803 / 821 | 0 | 0 / 3 |
+| HEVC | Newest only | 3 / 5 | 801 / 820 | 0 | 0 / 3 |
+| HEVC | Decoder crops | 0 / 5 | 645 / 710 | 5 | 1 / 3 |
+| HEVC | Prepared decoder | 0 / 7 | 462 / 575 | 9 | 2 / 3 |
+| HEVC | First view per person | 0 / 8 | 268 / 500 | 5 | 3 / 3 |
+
+Prioritizing the first view gave the widest coverage across both codecs
+at the cost of fewer samples for later quality selection. Time from
+preview arrival to a usable crop was 416 / 511 ms at p50 / p95 on H.264
+and 544 / 737 ms on HEVC. For those two passes, completed RGB transfers
+were 17,841,600 and 16,354,800 bytes respectively. The same pictures
+would take 597,196,800 and 547,430,400 bytes as full RGB, a 97% reduction
+for these head sizes. This measures the decoder pipe only. Both streams
+still require compressed input and native decoding.
+
+The commands took 34.35 and 54.92 seconds. Parent and largest child peak
+RSS were each 341.4 MiB for H.264 and 951.7 MiB for HEVC. Peaks include
+generation and can reflect inherited memory. They cannot establish total
+simultaneous memory or the cost of a camera feed without generation.
+
+**Repeatability.** On Python 3.10.12 with PyAV 16.1.0, three additional
+runs of the first-view strategy per codec covered all three tracks
+each time. The six runs delivered 33 useful views with zero timeouts
+in 51 batches. Maximum batch times ranged from 376 to 394 ms on H.264
+and 482 to 521 ms on HEVC. Worst preview arrival to usable crop was
+698 ms, including the wait. Each run reported the injected packet gap,
+six dependent packets skipped and a new epoch on both streams. Some
+runs overlapped isolated tests. This is a short replay of the same
+scene, with no sustained capacity or real-world recall estimate.
+
+**Pixel integrity.** The [decoder](../../../services/camera/haven_camera/unpack.py)
+masks the full RGB plane including conservative polygon edges, respects
+the actual row stride and transfers only the requested rectangles. One
+batch can request up to three main pictures and twelve head regions.
+The parent keeps ownership and timing, checks the echoed sequence and
+regions, reads exact sizes and checks packet retention after receipt.
+[Recovery tests](../../../services/camera/tests/test_recovery.py)
+matched both masked crops byte for byte with whole-picture extraction
+on reordered frames. Wrong regions, short reads, expiry and reset
+during transfer produced no partial pictures. [Selector checks](../../../services/camera/tests/test_alignment.py)
+cover shared targets, per-person admission, tie order, subsequent views
+and geometry changes. Missing and masked frame codes remain unusable.
+
+**Scope.** Only the kit requests regions. The supervised pilot still
+uses its original selector. Generated packets lack real camera jitter
+and scene complexity. The fixture uses shape detection and an in-memory
+marker reader. It cannot measure facial recognition accuracy or remaining
+time under a real matcher workload. See [integration follow-up](../../todo.md#camera-service-follow-ups)
+before trialing recognition. No live camera, gallery, device, deployment
+or notification was involved.
+
 ## Release and recovery
 
 Use the [quick start](runbook.md) for dashboard access.

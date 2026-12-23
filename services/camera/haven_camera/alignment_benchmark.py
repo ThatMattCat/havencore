@@ -6,6 +6,7 @@ import resource
 import sys
 import tempfile
 from collections import Counter
+from contextlib import nullcontext
 from dataclasses import replace
 from itertools import pairwise
 from pathlib import Path
@@ -28,6 +29,7 @@ from .alignment_fixture import (
 )
 from .benchmark import camera
 from .detection import Scanner
+from .face_views import CroppedPicture
 from .faces import FaceSelector
 from .ingest import Supervisor, _decoder, _read
 from .legacy import millis
@@ -37,6 +39,7 @@ from .settings import FACE_ALIGNMENT_MS, Timing
 from .shadow import FACE_BATCH_MS, FACE_WAIT_MS, analyze
 from .tracking import Tracker
 from .video import RingLimits, Stream
+from .worker import worker
 
 
 def estimate(sub, main):
@@ -150,6 +153,8 @@ class Meter:
         self.latency = []
         self.crop_ms = []
         self.mismatches = 0
+        self.received_bytes = 0
+        self.full_picture_bytes = 0
 
     def healthy(self):
         return True
@@ -171,6 +176,9 @@ class Meter:
 
 class MeasuredSelector(FaceSelector):
     """Keep only scalar ground truth for the current batch at the sink."""
+
+    prepare_decoder = False
+    prepared = None
 
     def _append(self, sample, main, batches):
         # Include final freshness and geometry checks and the RGB copy. A
@@ -210,11 +218,16 @@ class LatestSelector(MeasuredSelector):
 class SharedSelector(MeasuredSelector):
     """Offline alternative. One decode process and one prefix per keyframe."""
 
+    def _regions(self, ring, plan, targets, batches):
+        return None
+
+    def _select(self, candidates, batches):
+        return candidates
+
     async def _recover(self, samples, batches):
         main = self._capture.buffers[self._plane.camera, "main"]
         ring = main.ring
-        targets = {}
-        plan = {}
+        candidates = []
         for sample in samples:
             if not (
                 batches.keys() & sample.regions.keys() & self._live.keys()
@@ -225,11 +238,23 @@ class SharedSelector(MeasuredSelector):
             if at is None:
                 self.counts["unaligned"] += 1
                 continue
+            prefix = ring.plan(at, at + 1)
+            if prefix:
+                candidates.append((sample, at, prefix))
+        targets = {}
+        plan = {}
+        for sample, at, prefix in self._select(candidates, batches):
             targets.setdefault(at, []).append(sample)
-            for seq, wanted in ring.plan(at, at + 1):
+            for seq, wanted in prefix:
                 plan[seq] = wanted or plan.get(seq, False)
 
         def collect(picture):
+            self._matcher.full_picture_bytes += picture.width * picture.height * 3
+            self._matcher.received_bytes += (
+                sum(map(len, picture.regions.values()))
+                if isinstance(picture, CroppedPicture)
+                else len(picture.rgb)
+            )
             for sample in targets.pop(picture.observed_ms):
                 self._append(sample, picture, batches)
 
@@ -237,12 +262,78 @@ class SharedSelector(MeasuredSelector):
         # packet copies and release each picture before reading the next.
         if plan:
             try:
-                await decode(main.stream, ring, sorted(plan.items()), collect, [])
+                await decode(
+                    main.stream,
+                    ring,
+                    sorted(plan.items()),
+                    collect,
+                    [],
+                    regions=self._regions(ring, plan, targets, batches),
+                    prepared=self.prepared,
+                )
             except (ValueError, OSError, EOFError):
                 self.counts["decode_error"] += 1
             self.counts["stale"] += sum(map(len, targets.values()))
             for group in batches.values():
                 group.sort(key=lambda view: view.sub.sequence, reverse=True)
+
+
+class CroppedSelector(SharedSelector):
+    """Same samples, ownership and deadlines. Only masked head pixels cross the pipe."""
+
+    def _regions(self, ring, plan, targets, batches):
+        requests = {}
+        for seq, wanted in plan.items():
+            if not wanted:
+                continue
+            item = ring._packet(seq)
+            if (
+                item is None
+                or (item.sample.header.width, item.sample.header.height)
+                != self._plane.main
+            ):
+                raise ValueError("missing or changed main picture")
+            # Different previews can select the same main PTS. Keep each
+            # distinct region once and retain the owner on the parent side.
+            requests[seq] = tuple(
+                sorted(
+                    {
+                        sample.regions[key][0]
+                        for sample in targets[item.observed_ms]
+                        for key in batches.keys()
+                        & sample.regions.keys()
+                        & self._live.keys()
+                    }
+                )
+            )
+        return requests
+
+
+class PreparedSelector(CroppedSelector):
+    """Overlap imports with the existing wait. Never reuse a child's state."""
+
+    prepare_decoder = True
+
+
+class FirstSelector(PreparedSelector):
+    """Get a first view before a short-lived track can exit. Then try all views."""
+
+    def _select(self, candidates, batches):
+        if not any(self._live[key] is None for key in batches):
+            return candidates
+        # Packet count is a cheap proxy for work from the preceding keyframe.
+        # Stable ties prefer the newest preview. Cover each admitted person,
+        # even if they do not all appear in the same picture.
+        remaining = set(batches)
+        selected = []
+        for sample, at, prefix in sorted(candidates, key=lambda option: len(option[2])):
+            keys = remaining.intersection(sample.regions)
+            if keys:
+                regions = {key: sample.regions[key] for key in keys}
+                selected.append((replace(sample, regions=regions), at, prefix))
+                remaining.difference_update(keys)
+        self.counts["superseded"] += len(candidates) - len(selected)
+        return selected
 
 
 async def trial(paths, plane, strategy):
@@ -274,11 +365,21 @@ async def trial(paths, plane, strategy):
 
         async def drain():
             while selector.pending:
-                await asyncio.sleep(FACE_WAIT_MS / 1000)
-                start = perf_counter()
-                await selector.resolve(
-                    deadline=asyncio.get_running_loop().time() + FACE_BATCH_MS / 1000
+                loop = asyncio.get_running_loop()
+                ready = loop.time() + FACE_WAIT_MS / 1000
+                process = (
+                    worker("haven_camera.unpack")
+                    if selector.prepare_decoder
+                    else nullcontext()
                 )
+                async with process as child:
+                    await asyncio.sleep(max(0, ready - loop.time()))
+                    start = perf_counter()
+                    selector.prepared = child
+                    try:
+                        await selector.resolve(deadline=ready + FACE_BATCH_MS / 1000)
+                    finally:
+                        selector.prepared = None
                 elapsed.append((perf_counter() - start) * 1000)
 
         task = None
@@ -325,6 +426,12 @@ async def trial(paths, plane, strategy):
                 "timeouts": selector.counts["timeout"],
                 "unique_usable_crops": len(meter.codes),
                 "unusable_crops": meter.unusable,
+                "received_rgb_bytes": meter.received_bytes
+                if isinstance(selector, SharedSelector)
+                else None,
+                "full_picture_rgb_bytes": meter.full_picture_bytes
+                if isinstance(selector, SharedSelector)
+                else None,
                 "crop_ms": percentiles(meter.crop_ms),
                 "arrival_to_crop_ms": percentiles(meter.latency),
                 "packet_gaps": main.ring.counts["gap"],
@@ -347,13 +454,14 @@ async def trial(paths, plane, strategy):
             tracker.stop()
 
 
-def run():
+def run(*, hevc=False):
     with tempfile.TemporaryDirectory() as root:
         paths = {r: Path(root) / (r + ".mkv") for r in FPS}
         for r, path in paths.items():
-            generate(path, r, getattr(PLANE, r))
+            generate(path, r, getattr(PLANE, r), hevc=hevc and r == "main")
         results = {
             "fixture": "paired-panorama/v1",
+            "main_codec": "hevc" if hevc else "h264",
             "sub": PLANE.sub,
             "main": PLANE.main,
             "fps": FPS,
@@ -369,6 +477,9 @@ def run():
                 ("selector", MeasuredSelector),
                 ("shared", SharedSelector),
                 ("latest", LatestSelector),
+                ("cropped", CroppedSelector),
+                ("prepared", PreparedSelector),
+                ("first", FirstSelector),
             )
         }
     peak = resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss

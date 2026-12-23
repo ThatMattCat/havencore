@@ -166,6 +166,69 @@ class Measurements(unittest.TestCase):
         self.assertEqual(meter.mismatches, 1)
         self.assertEqual(meter.covered, {5})
 
+    def test_one_crop_per_distinct_live_region_per_main_frame(self):
+        plane = fixture.PLANE
+        selector = bench.PreparedSelector(plane, None, bench.Meter())
+        selector._live = dict.fromkeys(("first", "second", "waiting"))
+        left, right, extra = (0, 1, 2, 4), (4, 1, 8, 4), (9, 1, 10, 4)
+        first = SimpleNamespace(
+            regions={
+                "first": (left, None),
+                "second": (right, None),
+                "exited": (extra, None),
+                "waiting": (extra, None),
+            }
+        )
+        second = SimpleNamespace(regions={"second": (right, None)})
+        header = SimpleNamespace(width=plane.main[0], height=plane.main[1])
+        item = SimpleNamespace(sample=SimpleNamespace(header=header), observed_ms=100)
+        ring = SimpleNamespace(_packet=lambda seq: item if seq == 2 else None)
+        args = (
+            ring,
+            {1: False, 2: True},
+            {100: [first, second]},
+            {"first": [], "second": [], "exited": []},
+        )
+        self.assertEqual(selector._regions(*args), {2: (left, right)})
+        header.width -= 1
+        with self.assertRaises(ValueError):
+            selector._regions(*args)
+
+    def test_first_view_prefers_short_prefix_for_each_person_then_all_views(self):
+        from haven_camera.faces import _Sample
+
+        selector = bench.FirstSelector(fixture.PLANE, None, bench.Meter())
+        selector._live = {"first": None, "second": object()}
+        batches = {"first": [], "second": []}
+        candidates = [
+            (_Sample(None, {"first": 1, "second": 2}), 300, [1, 2, 3]),
+            (_Sample(None, {"second": 3}), 200, [1]),
+            (_Sample(None, {"second": 4}), 100, [1]),
+        ]
+        selected = selector._select(candidates, batches)
+        self.assertEqual(
+            [(s.regions, t) for s, t, _ in selected],
+            [({"second": 3}, 200), ({"first": 1}, 300)],
+        )
+        self.assertEqual(selector.counts["superseded"], 1)
+        selector._live["first"] = object()
+        self.assertEqual(selector._select(candidates, batches), candidates)
+
+    def test_generated_hevc_main_keeps_key_spacing_and_dimensions(self):
+        import av
+
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "generated.mkv"
+            fixture.generate(path, "main", (512, 144), hevc=True)
+            with av.open(str(path), "r") as reader:
+                video = reader.streams.video[0]
+                self.assertEqual(video.codec_context.name, "hevc")
+                self.assertEqual((video.width, video.height), (512, 144))
+                keys = [
+                    i for i, frame in enumerate(reader.decode(video)) if frame.key_frame
+                ]
+                self.assertEqual(keys, list(range(0, 80, 10)))
+
     def test_full_reference_cli_bounded_local_and_anonymous(self):
         with tempfile.TemporaryDirectory() as tmp:
 
@@ -212,6 +275,7 @@ class Measurements(unittest.TestCase):
         report = json.loads(run.stdout)
         self.assertTrue(report["synthetic"])
         results = report["results"]
+        self.assertEqual(results["main_codec"], "h264")
         self.assertEqual(
             (results["alignment_ms"], results["batch_deadline_ms"]), (80, 750)
         )
@@ -229,7 +293,7 @@ class Measurements(unittest.TestCase):
         measured = report["measurements"]
         self.assertGreater(measured["largest_child_peak_rss_bytes"], 0)
         self.assertGreater(measured["process"]["peak_rss_bytes"], 0)
-        for name in ("selector", "shared", "latest"):
+        for name in ("selector", "shared", "latest", "cropped", "prepared", "first"):
             with self.subTest(strategy=name):
                 row = measured[name]
                 self.assertEqual(row["epochs"], [2, 2])
@@ -246,3 +310,14 @@ class Measurements(unittest.TestCase):
                 self.assertEqual(
                     row["arrival_to_crop_ms"]["samples"], row["unique_usable_crops"]
                 )
+                if name in ("cropped", "prepared", "first"):
+                    self.assertGreater(row["received_rgb_bytes"], 0)
+                    self.assertLess(
+                        row["received_rgb_bytes"], row["full_picture_rgb_bytes"] // 20
+                    )
+                elif name == "shared":
+                    self.assertEqual(
+                        row["received_rgb_bytes"], row["full_picture_rgb_bytes"]
+                    )
+                else:
+                    self.assertIsNone(row["received_rgb_bytes"])

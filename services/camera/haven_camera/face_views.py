@@ -10,9 +10,10 @@ from pydantic import Field, model_validator
 from .domain import Detection
 from .encoding import Crop
 from .settings import Id, Model
-from .video import MAX_PIXELS, Picture
+from .video import MAX_PIXELS, Picture, Timestamp
 
 MAX_VIEWS = 3
+MAX_PEOPLE = 4
 MAX_HEAD_PIXELS = 2 << 20
 
 
@@ -136,17 +137,40 @@ def intersects(a: Crop, b: Crop) -> bool:
     return max(a[0], b[0]) < min(a[2], b[2]) and max(a[1], b[1]) < min(a[3], b[3])
 
 
-def extract(picture: Picture, region: Crop, owner: Crop) -> Head:
-    """Copy only the padded head from Supervisor.aligned. No resize or JPEG."""
-    w, h = picture.width, picture.height
+def head_bytes(region: Crop, w: int, h: int) -> int:
+    """Validate against the original main picture on both sides of the pipe."""
     x, y, u, v = region
     if not (
-        0 <= x < u <= w
+        all(type(n) is int for n in region)
+        and 0 <= x < u <= w
         and 0 <= y < v <= h
         and w * h <= MAX_PIXELS
-        and len(picture.rgb) == w * h * 3
         and (u - x) * (v - y) <= MAX_HEAD_PIXELS
     ):
+        raise ValueError("invalid head geometry")
+    return (u - x) * (v - y) * 3
+
+
+@dataclass(frozen=True)
+class CroppedPicture(Timestamp):
+    """Exact main stamp and geometry with only the requested masked regions."""
+
+    width: int
+    height: int
+    regions: dict[Crop, bytes] = field(repr=False)
+
+
+def extract(picture: Picture | CroppedPicture, region: Crop, owner: Crop) -> Head:
+    """Return only the padded head at native resolution. No resize or JPEG."""
+    w, h = picture.width, picture.height
+    size = head_bytes(region, w, h)
+    x, y, u, v = region
+    if isinstance(picture, CroppedPicture):
+        data = picture.regions.get(region)
+        if data is None or len(data) != size:
+            raise ValueError("missing or incomplete head region")
+        return Head(u - x, v - y, owner, data)
+    if len(picture.rgb) != w * h * 3:
         raise ValueError("invalid head geometry")
     pixels = memoryview(picture.rgb)
     data = b"".join(pixels[3 * (i * w + x) : 3 * (i * w + u)] for i in range(y, v))

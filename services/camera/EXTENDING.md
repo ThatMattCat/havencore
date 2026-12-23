@@ -26,6 +26,7 @@ haven-camera-kit reference > "$out/api.json"
 haven-camera-settings schema > "$out/settings.json"
 haven-camera-kit resources > "$out/resources.json"
 timeout --kill-after=3s 60s haven-camera-kit alignment > "$out/alignment.json"
+timeout --kill-after=3s 90s haven-camera-kit alignment --hevc > "$out/hevc.json"
 PYTHONPATH=../agent haven-camera-kit video > "$out/video.json"
 python -m unittest discover -s tests -p test_adapter_contract.py -v
 python -m unittest discover -s tests -p test_kit.py -v
@@ -71,7 +72,9 @@ PY
   The time per call includes gate cost. Count skipped, unsupported and
   missed boxes separately. Compare classes only where both models support them.
 - [`alignment`](README.md#offline-alignment-and-crop-check) generates
-  a paired panorama. Compare the fixed marker timing in `results`.
+  a paired panorama. Compare the fixed marker timing in `results` for
+  the same main codec. Check missed tracks before total crops. A fast
+  single view can cover a short track that expires during a longer batch.
   Coverage and costs in `measurements` depend on actual deadlines.
   The child peak is the largest individual high-water mark.
 - `video` reports decoded source frame numbers, payload bytes, action
@@ -128,6 +131,11 @@ To trace an unexpected visit, use seed 42 in `replay.json`. Follow
 missing observation require different fixes. See [scenario v1](README.md#scenario-v1).
 
 ## Upgrade or revert
+
+Camera 0.35.1 adds [decoder-side crop measurements](README.md#offline-alignment-and-crop-check).
+Keep the decoder child and parent from the same package. The existing
+pilot continues to request full pictures. Upgrading or reverting this
+comparison requires no settings, client or data migration.
 
 Camera 0.35.0 adds [measured paths](README.md#measured-object-paths).
 Run the repeatable `haven-camera-settings init` against the private

@@ -59,7 +59,7 @@ def reference() -> dict:
     }
 
 
-def benchmark(command: str, model: Path | None = None) -> dict:
+def benchmark(command: str, model: Path | None = None, *, hevc=False) -> dict:
     import resource
 
     environment = manifests.environment()
@@ -72,7 +72,7 @@ def benchmark(command: str, model: Path | None = None) -> dict:
     elif command == "alignment":
         from . import alignment_benchmark
 
-        results, measurements = alignment_benchmark.run()
+        results, measurements = alignment_benchmark.run(hevc=hevc)
     elif command == "video":
         from selene_agent.services import scene_media
 
@@ -116,8 +116,11 @@ def main() -> int:
     commands.add_parser(
         "video", help="compare sampling using the agent checkout on PYTHONPATH"
     )
-    commands.add_parser(
+    alignment = commands.add_parser(
         "alignment", help="measure timing and crop deadlines on generated video only"
+    )
+    alignment.add_argument(
+        "--hevc", action="store_true", help="generate the main panorama in HEVC"
     )
     scan = commands.add_parser(
         "resources", help="compare scanner policies and packet ring usage"
@@ -132,7 +135,11 @@ def main() -> int:
         elif args.command == "reference":
             report = reference()
         else:
-            report = benchmark(args.command, getattr(args, "model", None))
+            report = benchmark(
+                args.command,
+                getattr(args, "model", None),
+                hevc=getattr(args, "hevc", False),
+            )
         output = json.dumps(report, indent=2, sort_keys=True, allow_nan=False)
     except ImportError:
         print(

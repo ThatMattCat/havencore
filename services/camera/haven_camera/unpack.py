@@ -5,10 +5,31 @@ import sys
 from fractions import Fraction
 
 from .decoder import _rgb
+from .face_views import MAX_PEOPLE, MAX_VIEWS, head_bytes
 from .masking import Mask
 from .settings import Region
 from .video import MAX_PIXELS, Header
 from .worker import limit_memory
+
+
+def _write_regions(output, sequence, frame, mask, regions):
+    """Mask at full resolution. No unmasked pixel or row padding leaves here."""
+    w, h = frame.width, frame.height
+    if not isinstance(regions, list) or not 1 <= len(regions) <= MAX_PEOPLE * MAX_VIEWS:
+        raise ValueError("invalid crop request")
+    for region in regions:
+        head_bytes(region, w, h)
+    plane = frame.reformat(format="rgb24").planes[0]
+    pixels = memoryview(plane)
+    stride = plane.line_size
+    mask.apply_to(pixels, w, h, stride)
+    output.write(json.dumps([sequence, regions]).encode() + b"\n")
+    for x, y, u, v in regions:
+        output.write(
+            b"".join(
+                pixels[i * stride + x * 3 : i * stride + u * 3] for i in range(y, v)
+            )
+        )
 
 
 def _run():
@@ -31,11 +52,16 @@ def _run():
                 ):
                     raise ValueError("invalid decoded picture")
                 first = False
-                sequence = targets.pop(frame.pts, None)
-                if sequence is not None:
+                target = targets.pop(frame.pts, None)
+                if target is None:
+                    continue
+                sequence, request = target
+                if request is True:
                     rgb = mask.apply(_rgb(frame, MAX_PIXELS * 3), *dimensions)
                     output.write(f"{sequence}\n".encode())
                     output.write(rgb)
+                else:
+                    _write_regions(output, sequence, frame, mask, request)
         except (av.error.FFmpegError, ValueError):
             # Never continue with concealed or mismapped references.
             codec = None
@@ -71,7 +97,7 @@ def _run():
             packet.pts, packet.dts = header.pts, header.dts
             packet.time_base = Fraction(header.numerator, header.denominator)
             if wanted:
-                targets[header.pts] = seq
+                targets[header.pts] = seq, wanted
             decode(packet)
         # Acknowledge every packet to keep both pipe directions bounded.
         output.write(b"ok\n")

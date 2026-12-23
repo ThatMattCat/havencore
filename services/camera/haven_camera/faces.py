@@ -12,8 +12,10 @@ from .detection import StaleFrame
 from .encoding import Crop
 from .face_views import (
     MAX_HEAD_PIXELS,
+    MAX_PEOPLE,
     MAX_VIEWS,
     Calibration,
+    CroppedPicture,
     Head,
     Matcher,
     MatchReply,
@@ -26,8 +28,6 @@ from .ingest import Supervisor
 from .settings import FACE_ALIGNMENT_MS
 from .tracking import IdentityKey, Update, check_order
 from .video import Timestamp, Video
-
-MAX_PEOPLE = 4
 
 
 @dataclass(frozen=True)
@@ -279,9 +279,10 @@ class FaceSelector:
         if main is None or not aligned(sub, main):
             self.counts["unaligned"] += 1
             return
-        if (main.width, main.height) != self._plane.main or len(
-            main.rgb
-        ) != main.width * main.height * 3:
+        if (main.width, main.height) != self._plane.main or (
+            not isinstance(main, CroppedPicture)
+            and len(main.rgb) != main.width * main.height * 3
+        ):
             self.counts["geometry"] += 1
             return
         if not self._capture.current(main) or not self._capture.current(sub):

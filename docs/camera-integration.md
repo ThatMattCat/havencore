@@ -14,7 +14,7 @@ after 90 seconds should still be visible in the same ongoing activity.
 
 | Stage | What exists | Remaining proof |
 |---|---|---|
-| Capture | Independent preview motion, periodic scanning and compressed main video in RAM | [Generated timing and crop costs](services/camera/verification.md#paired-timing-and-crop-cost) measured. Full-size coverage and physical alignment remain open |
+| Capture | Independent preview motion, periodic scanning and compressed main video in RAM | [Decoder cropping](services/camera/verification.md#full-resolution-head-recovery) measured offline. Pilot integration, physical alignment and coverage remain open |
 | Tracking | Per-camera tracks, [measured paths](services/camera/verification.md#measured-object-paths), line crossings, dwell and zone facts | Physical timing and coverage |
 | Identity | [Guarded matcher](services/camera/verification.md#guarded-face-matching), quality and ambiguity gates, revisioned decisions | Physical alignment, model accuracy and latency with real workloads require separate trials |
 | Visit | [Dashboard and granted phone playback](services/camera/verification.md#connected-visit-playback) and [connected rehearsal](services/camera/verification.md#connected-system-rehearsal) | Physical timing, accuracy, resource limits and separately approved rollout |
@@ -58,10 +58,10 @@ decoding or cropping in the decoder before widening any limit. Provide
 a repeatable no-gallery check for a separately approved trial. Never
 write inferred timing into operator settings automatically.
 
-The [offline check](../services/camera/README.md#offline-alignment-and-crop-check)
+The [original comparison](services/camera/verification.md#paired-timing-and-crop-cost)
 exposed timeouts even with shared keyframe decoding. Trying only the
-newest preview produced crops for one of three tracks. Measure masked
-cropping inside the decoder separately before a panoramic recognition trial.
+newest preview produced crops for one of three tracks. See
+[CAM-22a](#cam-22a--full-resolution-head-recovery) for the follow-up.
 
 ## CAM-21c · Connect the read-only face service
 
@@ -154,3 +154,19 @@ It repeats the longer visit with a virtual clock and generated pixels.
 The pilot rejects HA hints. The agent uses synthetic HA presence for
 dry-run decisions. The [single-camera checklist](services/camera/operator.md#one-camera-checklist)
 separates the next alignment decision from any later ownership change.
+
+## CAM-22a · Full-resolution head recovery
+
+The [offline comparison](../services/camera/README.md#offline-alignment-and-crop-check)
+uses the same moving markers with an H.264 or HEVC main panorama. It
+checks the initial view of a person independently from the value of
+later views. A delayed batch can lose every crop when a person leaves
+or the camera reconnects. See [measurements](services/camera/verification.md#full-resolution-head-recovery)
+for the coverage and timing tradeoff.
+
+Only the comparison uses the new scheduling and crop requests. Before
+using them in the pilot, exercise the supervisor's decoder slots, stop
+and cancellation behavior alongside clip and still recovery. Repeat
+the guarded matcher checks with these views, including crossing people,
+and measure the time left for inference. Keep physical alignment and
+any camera trial separate. No synthetic offset configures a camera.

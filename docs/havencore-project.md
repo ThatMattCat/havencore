@@ -35,6 +35,10 @@ clip grants stay independent. Shared displays have no visit access.
 The [connected rehearsal](services/camera/verification.md#connected-system-rehearsal)
 checks the same generated visits through the worker and agent, including
 erasure and an exclusive switchback. This ends the CAM-21 coding queue.
+The [CAM-22a follow-up](services/camera/verification.md#full-resolution-head-recovery)
+compares masked decoder crops and prioritizing a first view with the
+existing selector on synthetic H.264 and HEVC panoramas. The new
+strategies remain offline. Pilot integration and a live check are separate.
 Keep the pilot off. Use the [one-camera checklist](services/camera/operator.md#one-camera-checklist)
 for separately approved work.
 Earlier [CAM-13 through CAM-16 checks](camera-steps-13-16.md) are archived.

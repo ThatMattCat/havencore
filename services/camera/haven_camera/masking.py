@@ -36,7 +36,7 @@ class Mask:
         self._size = None
         self._spans = []
 
-    def _compile(self, width, height):
+    def _compile(self, width, height, stride):
         polygons = [
             [(x * width, y * height) for x, y in r.polygon] for r in self.regions
         ]
@@ -47,7 +47,7 @@ class Mask:
                 left = max(end, floor(x))
                 right = min(width, floor(u) + 1)
                 if left < right:
-                    yield (row * width + left) * 3, (row * width + right) * 3
+                    yield row * stride + left * 3, row * stride + right * 3
                     end = right
 
     def apply(self, data: bytes, width: int, height: int) -> bytes:
@@ -55,10 +55,18 @@ class Mask:
             raise ValueError("invalid RGB geometry")
         if not self.regions:
             return data
-        if self._size != (width, height):
-            self._spans = list(self._compile(width, height))
-            self._size = width, height
         result = bytearray(data)
-        for start, end in self._spans:
-            result[start:end] = bytes(end - start)
+        self.apply_to(result, width, height, width * 3)
         return bytes(result)
+
+    def apply_to(self, plane, width: int, height: int, stride: int) -> None:
+        """Mask a private, writable RGB24 plane before reading any crop."""
+        if stride < width * 3 or len(plane) < stride * height:
+            raise ValueError("invalid RGB stride")
+        if not self.regions:
+            return
+        if self._size != (width, height, stride):
+            self._spans = list(self._compile(width, height, stride))
+            self._size = width, height, stride
+        for start, end in self._spans:
+            plane[start:end] = bytes(end - start)

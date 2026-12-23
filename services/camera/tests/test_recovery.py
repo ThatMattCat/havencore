@@ -2,16 +2,21 @@
 
 import asyncio
 import tempfile
+import time
 import unittest
 from dataclasses import replace
 from importlib.util import find_spec
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import AsyncMock, Mock, patch
 
 from test_ingest import generate
+from test_ring import buffered
+from test_ring import packet as sample_packet
 
+from haven_camera import recovery
+from haven_camera.face_views import CroppedPicture, extract, head_bytes
 from haven_camera.ingest import Limits, Supervisor
-from haven_camera.settings import Inventory, Settings
+from haven_camera.settings import Inventory, Region, Settings
 from haven_camera.settings_io import load
 from haven_camera.video import Gap, RingLimits, Stream, fixture_streams
 
@@ -42,6 +47,80 @@ async def drain(sup):
     while (item := await asyncio.wait_for(sup.next(), 6)) is not None:
         frames.append(item)
     return frames
+
+
+class RegionProtocolTests(unittest.IsolatedAsyncioTestCase):
+    async def test_invalid_requests_never_expand_to_full_frame(self):
+        b = buffered()
+        b.push(sample_packet(0), 0)
+        box = (0, 0, 1, 1)
+        for boxes in ({}, {1: ()}, {1: (box, box)}, {2: (box,)}, {1: (box,) * 13}):
+            with self.assertRaises(ValueError):
+                await recovery.decode(
+                    b.stream, b.ring, [(1, True)], self.fail, [], regions=boxes
+                )
+        for invalid in (
+            (0, 0, 0, 1),
+            (-1, 0, 2, 2),
+            (1, 2, 7681, 3),
+            (0, 0, 2048, 1025),
+            (True, 0, 2, 2),
+        ):
+            with self.assertRaises(ValueError):
+                head_bytes(invalid, 7680, 2160)
+
+    async def test_wrong_returned_box_or_short_read_never_reaches_sink(self):
+        b = buffered()
+        b.push(sample_packet(0), 0)
+        child = Mock()
+        child.stdin.drain = AsyncMock()
+        child.stdout = asyncio.StreamReader()
+        child.stdout.feed_data(b"[1, [[1, 0, 2, 1]]]\n")
+        child.stdout.feed_data(b"[1, [[0, 0, 1, 1]]]\nxx")
+        child.stdout.feed_eof()
+        for exc in (ValueError, EOFError):
+            with self.assertRaises(exc):
+                await recovery.decode(
+                    b.stream,
+                    b.ring,
+                    [(1, True)],
+                    self.fail,
+                    [],
+                    regions={1: ((0, 0, 1, 1),)},
+                    prepared=child,
+                )
+
+    async def test_eviction_and_reset_during_the_last_read_drop_all_regions(self):
+        for reset in (False, True):
+            b = buffered()
+            now = time.monotonic_ns() // 1_000_000
+            b.push(sample_packet(now), now)
+            output = asyncio.StreamReader()
+            output.feed_data(b"[1, [[0, 0, 1, 1], [1, 0, 2, 1]]]\nabc")
+            child = Mock(stdout=output)
+            child.stdin.drain = AsyncMock()
+            seen = []
+            task = asyncio.create_task(
+                recovery.decode(
+                    b.stream,
+                    b.ring,
+                    [(1, True)],
+                    seen.append,
+                    [],
+                    regions={1: ((0, 0, 1, 1), (1, 0, 2, 1))},
+                    prepared=child,
+                )
+            )
+            await asyncio.sleep(0)
+            self.assertFalse(task.done())
+            self.assertIn(1, b.ring)
+            if reset:
+                b.reset("disconnected", now + 100)
+            else:
+                b.ring.expire(now + 20000)
+            output.feed_data(b"defok\nok\n")
+            await asyncio.wait_for(task, 1)
+            self.assertFalse(seen)
 
 
 @unittest.skipUnless(find_spec("av"), "requires video extra")
@@ -125,6 +204,57 @@ class RecoveryTests(unittest.IsolatedAsyncioTestCase):
             self.assertFalse(sup.current(high_frame))
             self.assertIsNone(await sup.aligned(target))
             self.assertEqual(main.ring.size, 0)
+
+    async def test_masked_crops_match_full_rgb_with_padding_edges_and_b_frames(self):
+        path = self.root / "main.mkv"
+        numbered(path, 124, 12)
+        masks = (
+            Region(polygon=[[0, 0], [0.12, 0], [0.2, 1], [0, 1]]),
+            Region(polygon=[[0.6, 0.4], [1, 0.75], [0.6, 0.5]]),
+        )
+        high = Stream(
+            camera="test",
+            role="main",
+            source=path,
+            masks=masks,
+            ring=RingLimits(seconds=10, bytes=65536),
+        )
+        async with Supervisor([high]) as sup:
+            self.assertEqual(await drain(sup), [])
+            b = sup.buffers[high.key]
+            start = b.start_ms + 100
+            full, cropped = [], []
+            self.assertEqual(
+                await sup.recover("test", start, start + 300, full.append), []
+            )
+            plan = b.ring.plan(start, start + 300)
+            boxes = ((0, 0, 41, 62), (59, 3, 124, 61))
+            requests = {n: boxes for n, wanted in plan if wanted}
+            await recovery.decode(
+                high, b.ring, plan, cropped.append, [], regions=requests
+            )
+            self.assertEqual(len(cropped), 3)
+            self.assertNotEqual([p.sequence for p in cropped], sorted(requests))
+            for image, partial in zip(full, cropped, strict=True):
+                self.assertIsInstance(partial, CroppedPicture)
+                self.assertTrue(sup.current(partial))
+                self.assertFalse(hasattr(partial, "rgb"))
+                self.assertNotIn("regions=", repr(partial))
+                self.assertEqual(partial.timestamp(), image.timestamp())
+                self.assertEqual(tuple(partial.regions), boxes)
+                for box in boxes:
+                    owner = (2, 4, 22, 30)
+                    head = extract(partial, box, owner)
+                    self.assertEqual(head, extract(image, box, owner))
+                    self.assertIn(bytes(3), head.rgb)
+                    self.assertGreater(max(head.rgb), 0)
+                    self.assertFalse(head.owns((22, 4, 32, 9)))
+                with self.assertRaises(ValueError):
+                    extract(partial, (0, 0, 1, 1), owner)
+                with self.assertRaises(ValueError):
+                    extract(replace(partial, regions={box: b"a"}), box, owner)
+            b.reset("format", start + 300)
+            self.assertFalse(any(sup.current(frame) for frame in cropped))
 
     async def test_leading_missing_dts_age_expiry_and_no_more_input(self):
         path = self.root / "main.mkv"

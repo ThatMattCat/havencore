@@ -18,7 +18,7 @@ Never create a new branch for each item. Pushing needs a separate request.
 
 **Starting point.** See the [integration plan](camera-integration.md).
 The existing recorder, HA face capture and routines remain authoritative.
-The 0.35.0 CPU worker is built locally and off. Both direct test passes
+The 0.35.1 CPU worker is built locally and off. Both direct test passes
 had confirmed person tracks. The temporary reader is gone. Face matching
 was off. Keep `AUTONOMY_CAMERA_ALERTS={}` outside isolated tests.
 [Prior checks](camera-steps-13-16.md) are historical.
@@ -141,6 +141,24 @@ streams, household gallery, deployment or delivery.
     and [operator checklist](services/camera/operator.md#one-camera-checklist).
     Updated the camera and integration plans, readiness, backlog and
     board. No live access, household gallery, deployment or delivery.
+
+### CAM-22 · Full-resolution head recovery
+
+Keep the pilot unchanged. See the [offline follow-up](camera-integration.md#cam-22a--full-resolution-head-recovery).
+
+- [x] CAM-22a · Recover masked crops inside the decoder offline
+  Compare against the three existing strategies. Preserve exact masks,
+  ownership and freshness across eviction and reset. Check track coverage,
+  transfer cost and deadlines without widening timing limits.
+  - 2026-12-23 UTC. The [comparison](services/camera/verification.md#full-resolution-head-recovery)
+    covered all three tracks with first views on H.264 and HEVC, including
+    six additional runs. The pilot selector missed all three in both image
+    runs. Passed 361 camera tests, then 16 final kit and alignment tests,
+    six guarded matcher checks, three queue tests, lint, packages, both
+    Compose checks and isolated CPU image smoke. Updated the camera and
+    upgrade guides, verification, readiness, plan, board and backlog.
+    Synthetic only. Pilot integration, physical checks and release remain
+    separate. No live access, deployment, client change or delivery.
 
 ## Owner-approved rollout
 
