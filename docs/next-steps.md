@@ -517,12 +517,21 @@ Isolated tests only. Keep existing grants and the worker history-only.
     notes. No install, deployment, live access or delivery. TalkBack,
     touch and playback on hardware remain unverified.
 
-- [ ] CAM-26d · Rehearse both passes end to end
+- [x] CAM-26d · Rehearse both passes end to end
   Run the connected stack with generated panoramas and fake
   recipients. Check the simulated Fluent Coral path and CPU fallback
   during Clear replay. Compare history, stills and clips under contention.
   Verify late arrivals, review, evidence ownership, expiry, failure
   and rollback. Keep unsafe media combinations disabled.
+  [Both codecs](services/camera/verification.md#connected-two-pass-rehearsal)
+  kept one visit through simulated Coral loss, CPU fallback and a later
+  Clear update. Both paired clip strategies missed later usable views.
+  Passed 140 camera, 206 agent and three queue tests, Ruff, shell,
+  table and link checks. Updated the [guide](../services/camera/README.md#rehearse-two-passes-through-the-agent),
+  [operator checklist](services/camera/operator.md#one-camera-checklist),
+  [readiness](services/camera/readiness.md), [board](havencore-project.md#camera-work),
+  [milestone](camera-integration.md#milestones) and [backlog](todo.md#camera-service-follow-ups).
+  Synthetic only. No runtime or grant changes, hardware, delivery or rollout.
 
 - [ ] CAM-26e · Package the CPU candidate and record readiness
   Rehearse upgrade, simulated load, recovery and emergency stop.

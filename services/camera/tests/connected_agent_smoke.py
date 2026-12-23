@@ -278,6 +278,64 @@ async def playback(client, path):
     return data, params, members
 
 
+async def two_pass(client, conn, phone, request):
+    """Keep the same reader and visit across replacement, switchback and erasure."""
+    key = request["visit"]
+    previous = {}
+    for stage in ("preliminary", "improved", "mixed", "erased", "expired"):
+        if previous:
+            request = json.loads(sys.stdin.readline())
+        assert request["stage"] == stage and request["visit"] == key
+        if stage != "expired":
+            visit = await visits._read(camera_feed.Snapshot, "/visits/" + key)
+            assert visit.visit_id == UUID(key) and visit.camera == CAMERA
+            assert (
+                not visit.delivery_authorized
+                and not visit.notice
+                and not inbox.enabled()
+            )
+            assert any(o.kind == "gap" for o in visit.observations)
+        assert not await conn.fetchval("SELECT count(*) FROM camera_alerts")
+        for root, headers in (
+            (ROOT, {"Authorization": "Bearer " + phone.credential}),
+            ("/camera-visits/", {"X-HavenCore-Dashboard": "camera-visits"}),
+        ):
+            client.headers = headers
+            path = root + key
+            page = await client.get(root.rstrip("/"), params={"camera": CAMERA})
+            assert page.status_code == 200, page.status_code
+            if root in previous:
+                stale = await client.get(path + "/paths", params=previous[root])
+                assert stale.status_code == (404 if stage == "expired" else 409)
+            if stage == "expired":
+                assert not page.json()["items"]
+                gone = await client.get(path, params={"camera": CAMERA})
+                assert gone.status_code == 404
+                continue
+            (row,) = page.json()["items"]
+            data, previous[root], members = await playback(client, path)
+            assert row["visit_id"] == data["visit_id"] == key
+            assert row["report_stage"] == data["report_stage"] == visit.report_stage
+            if stage != "erased":
+                assert visit.report_stage == stage
+            assert members == set(request["paths"])
+            named = {
+                o["member_id"]
+                for o in data["observations"]
+                if o.get("face", {}).get("person_id")
+            }
+            assert named == set(request["named"])
+            assert not data["evidence"]
+            if root == ROOT:
+                assert "revision" not in data
+        if stage == "mixed":
+            assert await registry.set_people(phone.device.pairing_id, "off")
+            client.headers = {"Authorization": "Bearer " + phone.credential}
+            hidden, _, paths = await playback(client, ROOT + key)
+            assert "person_id" not in str(hidden) and paths == members
+        print(json.dumps({"checked": stage}), flush=True)
+
+
 async def exercise(client, conn, request):
     await conn.execute("BEGIN")
     try:
@@ -285,6 +343,9 @@ async def exercise(client, conn, request):
             "INSERT INTO camera_policies VALUES ($1, 1, '{}', NULL)", CAMERA
         )
         phone = await recipients(conn)
+        if "stage" in request:
+            await two_pass(client, conn, phone, request)
+            return
         client.headers = {"Authorization": "Bearer " + phone.credential}
         reader = await pairing.visit_reader(
             await registry.authenticate(phone.credential), phone.credential
@@ -355,6 +416,7 @@ async def main():
 
     app = FastAPI()
     app.include_router(pairing.router)
+    app.include_router(visits.dashboard)
     conn = await asyncpg.connect(
         host="/var/run/postgresql", database="cam_test", user="postgres"
     )
@@ -366,7 +428,11 @@ async def main():
                 transport=httpx.ASGITransport(app=app), base_url="https://agent"
             ) as client:
                 for line in sys.stdin:
-                    await exercise(client, conn, json.loads(line))
+                    request = json.loads(line)
+                    if request == {"ready": True}:
+                        print(json.dumps({"ready": True}), flush=True)
+                        continue
+                    await exercise(client, conn, request)
         assert not await conn.fetchval("SELECT count(*) FROM camera_alerts")
     finally:
         await conn.close()

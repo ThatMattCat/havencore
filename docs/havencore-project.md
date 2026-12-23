@@ -131,8 +131,12 @@ verified the split with a simulated delegate. The single-camera
 history worker remains off. [CAM-26b2](services/camera/verification.md#simultaneous-camera-activity)
 measured overlapping triggers and monitoring overhead with generated
 walks. The private supervisor counters stay out of client responses.
-[CAM-26d](camera-integration.md#cam-26) can rehearse both passes in
-isolation. Keep expansion separate.
+[CAM-26d](services/camera/verification.md#connected-two-pass-rehearsal)
+verified both agent routes through simulated detector loss, recovery,
+switchback, deletion and expiry on generated H.264 and HEVC. Both
+paired clip strategies missed later usable views. Keep media off.
+[CAM-26e](camera-integration.md#cam-26) covers isolated release and
+recovery checks. Keep expansion separate.
 The earlier [one-camera comparison](services/camera/verification.md#two-pass-coral-comparison)
 used generated video. Physical three-camera throughput and sustained
 use remain unverified. Schedule the [USB load check](next-steps.md#coral-load-check)

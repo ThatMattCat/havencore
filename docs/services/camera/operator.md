@@ -17,7 +17,8 @@ change. See [rollout decisions](../../next-steps.md#owner-approved-rollout).
    [connected check](../../../services/camera/README.md#rehearse-a-connected-visit)
    and [panorama check](../../../services/camera/README.md#rehearse-full-resolution-matching)
    with generated inputs. For independent Clear replay use the
-   [isolated two-pass check](../../../services/camera/README.md#guarded-two-pass-worker)
+   [isolated worker](../../../services/camera/README.md#guarded-two-pass-worker)
+   and [agent rehearsal](../../../services/camera/README.md#rehearse-two-passes-through-the-agent)
    with disposable inputs and history only. Leave the pilot off.
    Record missed passes, unknown reviews, gaps,
    stale frames, resource use and whether erasure survived restart.
@@ -168,7 +169,9 @@ and movement paths even with every media option off.
    tracks. Watch busy refusals and timeouts. A missing matcher can leave
    history running without decisions. Guard loss must stop the writer.
    [Full-size clip recovery](verification.md#full-resolution-guarded-matching)
-   can occupy the decoder for an entire pass.
+   can occupy the decoder for an entire pass. Even the [shorter
+   recovery experiment](verification.md#connected-two-pass-rehearsal)
+   missed later usable faces. Keep clip recovery off.
 4. At the agreed limit or any [stop condition](#stop-controls), stop
    and drain the pilot. Verify that neither owner can capture. Use the
    [guarded switchback](#rollback-and-switchback) only if eligible and

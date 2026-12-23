@@ -80,11 +80,11 @@ if EXTRAS:
                         tile.rows.append(replace(row, box=rect))
             return await super().detect_frame(source, images, current, deadline)
 
-    def full_feeds(root, marker=None):
-        # Repeat generated closed keyframes. A one-second pass sits
-        # between two empty stretches in both presentation clocks.
+    def full_feeds(root, marker=None, *, main_codec="hevc", repeat=False):
+        # Repeat generated closed keyframes on both presentation clocks.
+        # The optional longer appearance lets a Clear chunk start before exit.
         sub, main = root / "sub.ts", root / "main.ts"
-        for path, fps, codec in ((sub, 10, "h264"), (main, 20, "hevc")):
+        for path, fps, codec in ((sub, 10, "h264"), (main, 20, main_codec)):
             packets = []
             for visible in (False, True):
                 image = Image.new("RGB", FULL.main, "#b9bec1")
@@ -103,12 +103,10 @@ if EXTRAS:
                 packets.extend(video.encode(picture))
                 packets.extend(video.encode(None))
             blank, visitor = packets
-            mux(
-                path,
-                codec,
-                fps,
-                [blank] * (fps // 2) + [visitor] * fps + [blank] * (3 * fps),
-            )
+            scene = [blank] * (fps // 2)
+            if repeat:
+                scene += [visitor] * (4 * fps) + [blank] * (4 * fps)
+            mux(path, codec, fps, scene + [visitor] * fps + [blank] * (3 * fps))
         return sub, main
 
     class Reused(VisitReplay):

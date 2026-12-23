@@ -37,8 +37,15 @@ and sustained USB use still need separate checks.
 
 **CAM-26c update.** The [phone checks](verification.md#two-pass-phone)
 used fake HTTPS responses. The phone updated an open visit in place and
-cleared private content on revocation. The connected rehearsal and release
-checks remain open. No device installation or change to the pilot.
+cleared private content on revocation. No device installation or change
+to the pilot.
+
+**CAM-26d update.** The [connected rehearsal](verification.md#connected-two-pass-rehearsal)
+kept one visit across simulated Coral loss, CPU fallback and Clear
+recovery on both codecs. The agent checked both readers through
+switchback, erasure and expiry. A separate paired trial still missed
+later usable faces when clip recovery yielded every 200 ms. Keep the
+two-pass worker off and history-only. Release checks remain open.
 
 The paired pilot and [panorama comparison](verification.md#supervised-decoder-crops)
 now share a selector that transfers masked head regions and gives each

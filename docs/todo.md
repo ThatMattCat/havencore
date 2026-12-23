@@ -30,10 +30,16 @@ The [device trial](havencore-project.md#device-checks) is tracked separately.
 
 ## Camera service follow-ups
 
-[One evolving visit](camera-integration.md#cam-25) and dashboard updates
-passed on generated inputs. The [coding queue](next-steps.md#next-steps)
-covers the phone and
-[release rehearsal](camera-integration.md#cam-26).
+[One evolving visit](camera-integration.md#cam-25), the dashboard and the
+phone passed synthetic checks. The [coding queue](next-steps.md#next-steps)
+covers the [release rehearsal](camera-integration.md#cam-26).
+
+- **Before any recording trial**, address [full-size clip contention](services/camera/verification.md#connected-two-pass-rehearsal).
+  Yielding between 200 ms pieces still lost both later usable views
+  on both codecs. Test bounded, independent clip recovery against the
+  same first window and longer queues. Check coverage before packet
+  expiry, stills, CPU, memory, cancellation and erasure. Keep the
+  two-pass worker history-only.
 
 - **If paired timing is still needed**, build on the [timeout reporting](services/camera/verification.md#fluent-tracking-check)
   in CAM-23d. Give diagnostic recovery its own measured, bounded work

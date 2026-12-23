@@ -2,10 +2,15 @@
 
 import asyncio
 import json
+import resource
+import time
 import unittest
 from collections import Counter, defaultdict
+from contextlib import asynccontextmanager
 from dataclasses import replace
+from datetime import datetime
 from io import BytesIO
+from pathlib import Path
 from unittest.mock import patch
 
 import av
@@ -28,10 +33,12 @@ from haven_camera.alignment_benchmark import percentiles
 from haven_camera.cpu import CpuDetector
 from haven_camera.domain import Detection
 from haven_camera.faces import FaceSelector
+from haven_camera.ingest import Supervisor
 from haven_camera.replay_evidence import ReplayEvidence
 from haven_camera.settings import Activity, Media, Recognition
 from haven_camera.settings_store import RevisionConflict
 from haven_camera.shadow import FACE_BATCH_MS, FACE_WAIT_MS
+from haven_camera.video import Gap
 
 END = 7000
 WIDTH, HEIGHT = fixture.PLANE.main
@@ -103,6 +110,40 @@ class Colors(Detector):
 
 def now():
     return asyncio.get_running_loop().time()
+
+
+def cpu_seconds():
+    children = resource.getrusage(resource.RUSAGE_CHILDREN)
+    return time.process_time() + children.ru_utime + children.ru_stime
+
+
+@asynccontextmanager
+async def measure():
+    """Sample the camera process only. Charge CPU for its reaped children too."""
+    peak = 0
+
+    async def sample():
+        nonlocal peak
+        while True:
+            for line in Path("/proc/self/status").read_text().splitlines():
+                if line.startswith("VmRSS:"):
+                    peak = max(peak, int(line.split()[1]))
+            await asyncio.sleep(0.05)
+
+    metrics = {}
+    start, cpu = now(), cpu_seconds()
+    monitor = asyncio.create_task(sample())
+    try:
+        yield metrics
+    finally:
+        monitor.cancel()
+        await asyncio.gather(monitor, return_exceptions=True)
+        metrics.update(
+            elapsed_s=round(now() - start, 2),
+            cpu_s=round(cpu_seconds() - cpu, 2),
+            camera_peak_kib=peak,
+        )
+        print(json.dumps(metrics), flush=True)
 
 
 class TimedSelector(FaceSelector):
@@ -184,19 +225,72 @@ class TimedEvidence(ReplayEvidence):
         self.queued = {}
         self.still_ms = []
         self.clip_ms = []
+        self.requested_ms = []
 
     def face(self, owner, decision):
-        self.queued[owner] = now()
+        if self.media.save_stills and decision.crop:
+            self.queued[owner] = now()
         super().face(owner, decision)
 
     async def _still(self, owner, decision):
-        await super()._still(owner, decision)
-        self.still_ms.append(1000 * (now() - self.queued.pop(owner)))
+        start = self.queued[owner]
+        try:
+            await super()._still(owner, decision)
+            self.still_ms.append(1000 * (now() - start))
+        finally:
+            del self.queued[owner]
 
     async def _clip(self, window):
         start = now()
         await super()._clip(window)
+        self.requested_ms.append(window.end - window.start)
         self.clip_ms.append(1000 * (now() - start))
+
+
+class SlicedSupervisor(Supervisor):
+    """Benchmark only. Yield one decoder between 200 ms pieces of the same clip."""
+
+    def __init__(self, *args):
+        super().__init__(*args)
+        self.turn = asyncio.Lock()
+        self.interruptions = 0
+
+    async def recover_batch(self, *args, **kwargs):
+        if self.turn.locked():
+            self.interruptions += 1
+        async with self.turn:
+            return await super().recover_batch(*args, **kwargs)
+
+    async def recover(self, camera, start_ms, end_ms, emit):
+        if end_ms == start_ms + 1:  # Stills retain normal admission.
+            return await super().recover(camera, start_ms, end_ms, emit)
+        deadline = now() + self._limits.decode_ms / 1000
+        covered = start_ms
+
+        async def forward(frame):
+            nonlocal covered
+            await emit(frame)
+            covered = frame.observed_ms + frame.duration_ms
+
+        async def piece(start, end):
+            async with self.turn:
+                return await super(SlicedSupervisor, self).recover(
+                    camera, start, end, forward
+                )
+
+        gaps = []
+        for start in range(start_ms, end_ms, 200):
+            try:
+                gaps.extend(
+                    await asyncio.wait_for(
+                        piece(start, min(start + 200, end_ms)), deadline - now()
+                    )
+                )
+            except asyncio.TimeoutError:
+                if covered < end_ms:
+                    gaps.append(Gap("decode_error", covered, end_ms))
+                break
+        return gaps
 
 
 class Panorama(GuardedPilot):
@@ -243,12 +337,19 @@ class Panorama(GuardedPilot):
             patch("haven_camera.shadow.ReplayEvidence", TimedEvidence),
         ):
             async with self.listener():
-                for mode in ("history", "stills", "clips"):
+                for mode in ("history", "stills", "clips", "sliced"):
                     self.camera.media = Media(
-                        save_stills=mode != "history", save_clips=mode == "clips"
+                        save_stills=mode != "history",
+                        save_clips=mode in ("clips", "sliced"),
                     )
                     self.publish(self.store.status().active)
-                    await self.replay(codec, mode)
+                    with patch(
+                        "haven_camera.shadow.Supervisor",
+                        SlicedSupervisor if mode == "sliced" else Supervisor,
+                    ):
+                        async with measure() as report:
+                            report.update(codec=codec, mode=mode)
+                            await self.replay(mode, report)
                 await self.change_revision()
                 await self.switchback()
                 await self.outage()
@@ -264,7 +365,8 @@ class Panorama(GuardedPilot):
                 self.fail("duplicate writer")
         return server.cameras[CAMERA]
 
-    async def replay(self, codec, mode):
+    async def replay(self, mode, report):
+        clips = self.camera.media.save_clips
         before = {v["visit_id"] for v in self.feed.visits(CAMERA)["items"]}
         async with self.start() as server, self.api(server) as self.http:
             worker = await self.exclusive(server)
@@ -272,12 +374,11 @@ class Panorama(GuardedPilot):
                 lambda: worker.status == "ended" or server.stopping.is_set(), 12
             )
             self.assertIsNone(server.failure)
-            if mode == "clips":
+            if clips:
                 # Wait for the first full interval to finish or hit its decoder
                 # limit, then exercise normal stop with more windows queued.
                 await until(
-                    lambda: worker.recording.clip_ms or server.stopping.is_set(),
-                    9,
+                    lambda: worker.recording.clip_ms or server.stopping.is_set(), 12
                 )
             else:
                 await asyncio.wait_for(asyncio.gather(*worker.tasks), 6)
@@ -296,30 +397,25 @@ class Panorama(GuardedPilot):
             owners = await self.owners(visit)
             self.visits[mode] = self.key, owners
             metrics = self.check_views(worker.faces, visit, owners)
-            print(
-                json.dumps(
-                    {
-                        "codec": codec,
-                        "mode": mode,
-                        "wait_ms": FACE_WAIT_MS,
-                        "deadline_ms": FACE_BATCH_MS,
-                        "scans": worker.counts["scans"],
-                        "gaps": worker.counts["gap"],
-                        "face": dict(worker.faces.counts),
-                        "media": {
-                            **worker.recording.counts,
-                            "still_ms": percentiles(worker.recording.still_ms),
-                            "clip_ms": percentiles(worker.recording.clip_ms),
-                        }
-                        if worker.recording
-                        else {},
-                        **metrics,
-                        **worker.faces.timings(),
+            report.update(
+                {
+                    "wait_ms": FACE_WAIT_MS,
+                    "deadline_ms": FACE_BATCH_MS,
+                    "scans": worker.counts["scans"],
+                    "gaps": worker.counts["gap"],
+                    "face": dict(worker.faces.counts),
+                    "media": {
+                        **worker.recording.counts,
+                        "still_ms": percentiles(worker.recording.still_ms),
+                        "clip_ms": percentiles(worker.recording.clip_ms),
                     }
-                ),
-                flush=True,
+                    if worker.recording
+                    else {},
+                    **metrics,
+                    **worker.faces.timings(),
+                }
             )
-            if mode != "clips":
+            if not clips:
                 self.assertEqual(metrics["without_usable"], 0)
                 self.assertEqual(worker.faces.counts["identified"], 2)
                 self.assertEqual(worker.faces.counts["no_face"], 2)
@@ -341,10 +437,32 @@ class Panorama(GuardedPilot):
                 self.assertTrue(visit["face_evidence"])
             if mode == "stills":
                 self.assertGreaterEqual(worker.recording.counts["stills"], 3)
-            if mode == "clips":
-                self.assertGreater(worker.faces.counts["busy"], 0)
-                self.assertTrue(visit["clips"])
-                self.assertEqual(visit["clips"][0]["member_id"], owners["pass"])
+            if clips:
+                requested = worker.recording.requested_ms[0]
+                saved = 0
+                for clip in visit["clips"]:
+                    self.assertEqual(clip["member_id"], owners["pass"])
+                    start, end = (
+                        datetime.fromisoformat(clip[k].replace("Z", "+00:00"))
+                        for k in ("start_at", "end_at")
+                    )
+                    saved += round((end - start).total_seconds() * 1000)
+                self.assertLessEqual(saved, requested + 50)
+                report.update(
+                    requested_ms=requested,
+                    saved_ms=saved,
+                    stills_waiting=len(worker.recording.queued),
+                )
+                if mode == "clips":
+                    self.assertGreater(worker.faces.counts["busy"], 0)
+                    self.assertTrue(visit["clips"])
+                else:
+                    report["interruptions"] = worker.source.interruptions
+                    self.assertGreater(worker.source.interruptions, 0)
+                    if not visit["clips"]:
+                        # Expired pre-roll must not leave a clip or a partial file.
+                        self.assertGreater(worker.recording.counts["unavailable"], 0)
+                        self.assertFalse(worker.recording.counts["clips"])
         self.assertIsNone(server.failure)
         self.assertFalse(worker.source._jobs)
         self.assertTrue(all(t.done() for t in worker.source._tasks.values()))
@@ -552,7 +670,7 @@ class Panorama(GuardedPilot):
                 if o["decision"].get("reason") == "identity_removed"
             }
             self.assertIn(owners["pass"], removed)
-            if mode != "clips":
+            if mode not in ("clips", "sliced"):
                 self.assertIn(owners["pause"], removed)
             self.assertFalse(removed.intersection(paths))
             self.assertFalse(

@@ -10,8 +10,9 @@ tracks, 0.35.10 object search, 0.35.11 private visit staging, 0.35.12
 recognition within Clear, 0.35.13 atomic visit revisions, 0.35.14
 review and deletion checks, the 0.35.15 guarded two-pass worker,
 0.35.16 history reads, 0.35.17 split detection and 0.35.18 load
-counters have only been tested on generated inputs. The latest
-comparison simulated Coral.
+counters have only been tested on generated inputs. The
+[connected rehearsal](services/camera/verification.md#connected-two-pass-rehearsal)
+simulated Coral and kept the worker history-only.
 No new processor owns a household camera.
 
 Use [Next steps](next-steps.md#next-steps) as the single checklist for
@@ -70,11 +71,11 @@ and its calibration checks intact.
 | [CAM-23](#cam-23) · Fluent | All four offline steps complete. [Preview-only visits](services/camera/verification.md#fluent-visits) and [tracking check](services/camera/verification.md#fluent-tracking-check) passed. | Two generated passes on one connection. The return still had gaps between reliable matches. |
 | [CAM-24](#cam-24) · Buffered Clear | Fourteen offline checks complete. [Worker reuse](services/camera/verification.md#clear-worker-reuse) kept up on both codecs with and without searches. | Passed for one generated camera. Only the opt-in worker uses the tested reuse policy. |
 | [CAM-25](#cam-25) · One evolving report | All five offline steps complete. [One worker](services/camera/verification.md#guarded-two-pass-worker) updated the same history entry on both codecs. | Fluent survived Clear failure. Keep the pilot off. |
-| [CAM-26](#cam-26) · Detection, clients and release | [Agent reads](services/camera/verification.md#two-pass-agent-reads), [dashboard](services/camera/verification.md#two-pass-dashboard), [phone](services/camera/verification.md#two-pass-phone), [simulated Coral](services/camera/verification.md#fluent-coral-with-cpu-clear) and [concurrent demand](services/camera/verification.md#simultaneous-camera-activity) checked in isolation. Two steps remain. | Rehearse the connected system and check packaging and rollback. |
+| [CAM-26](#cam-26) · Detection, clients and release | [Agent reads](services/camera/verification.md#two-pass-agent-reads), [dashboard](services/camera/verification.md#two-pass-dashboard), [phone](services/camera/verification.md#two-pass-phone), [simulated Coral](services/camera/verification.md#fluent-coral-with-cpu-clear), [concurrent demand](services/camera/verification.md#simultaneous-camera-activity) and [connected recovery](services/camera/verification.md#connected-two-pass-rehearsal) checked in isolation. | Check packaging, upgrade, simulated load and rollback. Keep media off. |
 | [CAM-15 to CAM-20](#from-rehearsal-to-daily-use) · Real service | Only limited trials and dashboard release completed | Approved comparison, calibration, one-camera history, selected options, stability and expansion. |
 
-**Estimate after CAM-26c.** Allow **two further coding sessions**
-for the connected rehearsal and release checks.
+**Estimate after CAM-26d.** Allow **one further coding session**
+for isolated release and recovery checks.
 The [USB load check](next-steps.md#coral-load-check) and rollout
 are separate. Earlier three-camera CPU results leave expansion blocked.
 
@@ -406,13 +407,13 @@ No real gallery, subscribers, hardware or delivery.
    [paired contract](api-reference.md#two-pass-visit-reports). Checked
    older readers and servers, separate grants, offline recovery, large
    text and revocation. Kiosk has no visit history.
-6. **26d — Rehearse together.** Check simulated Coral loss and CPU
-   recovery during a visit. Repeat the [clip contention case](services/camera/verification.md#full-resolution-guarded-matching)
-   with both codecs. Compare the [existing worker](../services/camera/README.md#rehearse-full-resolution-matching)
-   with shorter, interruptible recovery. Check later views, stills, clip
-   gaps, CPU and memory. Verify evidence ownership, deletion and rollback.
-   Keep media off for the history pilot. Test optional sound and scene
-   consumers only with disposable inputs.
+6. **26d — Rehearse together.** [Both generated panoramas](services/camera/verification.md#connected-two-pass-rehearsal)
+   kept one visit across simulated Coral loss and CPU fallback during
+   Clear replay. Both agent routes checked the later arrival, erasure
+   and expiry. The separate paired comparison missed both later usable
+   views with clips, even with shorter, interruptible recovery.
+   Keep the worker history-only. [Recording work](todo.md#camera-service-follow-ups)
+   is separate from release.
 7. **26e — Package and stop.** Refresh the [release rehearsal](services/camera/verification.md#release-and-recovery)
    with isolated services. Verify the optional Coral path without a
    device. Check the independent CPU image, source and wheel,

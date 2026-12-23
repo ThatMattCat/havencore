@@ -24,8 +24,9 @@ The [single-camera pilot](#single-camera-pilot) pairs an exclusive RTSP
 writer with a guard on both legacy trigger paths. The pilot and its
 [separate audio input](#pilot-sound) default off. The [two-pass worker](#guarded-two-pass-worker)
 is an explicit history-only option for one generated camera.
-Use the [connected rehearsal](#rehearse-a-connected-visit) to check
-one generated camera through the agent and back to legacy ownership.
+Use the [two-pass rehearsal](#rehearse-two-passes-through-the-agent) to
+check one generated camera through the agent and back to legacy ownership.
+The [paired rehearsal](#rehearse-a-connected-visit) covers optional consumers.
 The [private preflight](../../docs/services/camera/preflight.md) compares
 a local worksheet with settings and inventory. Run the synthetic example
 from the checkout or source archive. The checker stays outside the
@@ -2036,7 +2037,7 @@ services/camera/test-face-pilot.sh --panorama Panorama.test_hevc
 
 The [rehearsal](tests/panorama_pilot_smoke.py) substitutes local files
 for the two endpoints. It replays the same seven seconds with history
-alone, with stills, then with stills and clips. It uses a common file
+alone, with stills, then with stills and clips twice. It uses a common file
 clock, painted objects, synthetic face detections and vector hits. The
 pilot guard, decoder processes, private socket, quality and matching
 logic, SQL writes, media recovery and erasure run in isolation. Temporary
@@ -2046,8 +2047,14 @@ Read the three counts in each `views` and `usable` array in order of
 short pass, pausing walker and unknown visitor. Compare missing views
 with scan gaps and busy refusals. The before and after fields show
 milliseconds left in the batch. Socket and write fields measure elapsed
-time. Stills and clips run separately. The [measurements](../../docs/services/camera/verification.md#full-resolution-guarded-matching)
-show why clip contention needs more work before a recording trial.
+time. Compare `clips` with `sliced`. The latter yields the decoder
+every 200 ms of source video in the test process alone. Both keep the
+same encoder, ten-second recovery limit and first clip window.
+Compare `requested_ms`, `saved_ms`, recovery gaps, still pairs and
+timeouts as well as later usable views. Each run reports CPU seconds
+including reaped reader and decoder children, and sampled peak RSS
+of the camera process alone in KiB. See the [original measurements](../../docs/services/camera/verification.md#full-resolution-guarded-matching)
+and [contention comparison](../../docs/services/camera/verification.md#connected-two-pass-rehearsal).
 Passing verifies the safety checks even when some people remain anonymous.
 Keep the deployed processor off. See the [operator checklist](../../docs/services/camera/operator.md#one-camera-checklist)
 for the separate decisions on a walk and a history-only pilot.
@@ -2084,6 +2091,35 @@ rollback and explicit legacy handoff must all pass. See the
 [measurements and limits](../../docs/services/camera/verification.md#connected-system-rehearsal)
 and the [one-camera checklist](../../docs/services/camera/operator.md#one-camera-checklist).
 All test storage is disposable. Leave the deployed processor off.
+
+### Rehearse two passes through the agent
+
+Use the [guarded matcher prerequisites](#rehearse-the-guarded-matcher)
+and a cached agent image with PyAV. Run from the server checkout on
+an idle host. The [test driver](tests/connected_replay_smoke.py) creates
+both panoramas locally. No Coral runtime or hardware is needed.
+
+```sh
+export OPENBLAS_NUM_THREADS=1
+export HAVEN_CAMERA_TEST_MODEL=/absolute/path/to/ssd_mobilenet_v1_12.onnx
+export HAVEN_CAMERA_TEST_AGENT_IMAGE=agent:latest
+services/camera/test-face-pilot.sh --connected-replay
+```
+
+Expect one failed Clear interval and one published update per codec.
+The pool loses a simulated Fluent delegate during Clear decoding,
+falls back to CPU and reconnects. A later appearance gains its own
+Clear path. The [offline agent](tests/connected_agent_smoke.py) checks
+the dashboard and a paired phone through the private socket. Check
+switchback, deletion and expiry on that same visit. The worker stays
+history-only. Both substitutes load the pinned CPU model before the
+file clock starts. This measures neither USB performance nor startup.
+
+Run [media contention](#rehearse-full-resolution-matching),
+[optional consumers and fake recipients](#rehearse-a-connected-visit)
+and [review during replay](#recognition-within-clear) separately.
+The [results](../../docs/services/camera/verification.md#connected-two-pass-rehearsal)
+give no clearance to enable media or delivery.
 
 ### Private face replay
 

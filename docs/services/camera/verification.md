@@ -17,7 +17,7 @@ household activity out of published test results.
 [Sizing](#first-sizing-calculation) · [CPU](#cpu-detection-baseline) · [Coral](#direct-usb-coral-trial) · [Coral image](#coral-image-and-fallback) ·
 [Tracking](#tracker-comparison) · [Face selection](#track-face-selection) · [Shadow](#shadow-comparison) ·
 [Extension kit](#extension-kit) · [Release rehearsal](#isolated-release-rehearsal) · [Test scenes](#required-scenarios) · [Scorecard](#scorecard) ·
-[Vision comparison](#video-model-experiment) · [Connected rehearsal](#connected-system-rehearsal) · [Clear worker reuse](#clear-worker-reuse) · [Private staging](#private-visit-staging) · [Atomic revisions](#atomic-visit-revisions) · [Rollout](#release-and-recovery)
+[Vision comparison](#video-model-experiment) · [Connected rehearsal](#connected-system-rehearsal) · [Clear worker reuse](#clear-worker-reuse) · [Private staging](#private-visit-staging) · [Atomic revisions](#atomic-visit-revisions) · [Two-pass rehearsal](#connected-two-pass-rehearsal) · [Rollout](#release-and-recovery)
 
 ## Single-server budget
 
@@ -6108,6 +6108,130 @@ for build and visual checks.
 
 No connected stack, installation, hardware check or real notification.
 Keep the worker history-only in the [connected rehearsal](../../camera-integration.md#cam-26).
+
+### Connected two-pass rehearsal
+
+CAM-26d, 2026-12-23 UTC. Camera 0.35.18, PyAV 16.1.0 and the agent
+checkout used generated files, a synthetic gallery and disposable
+PostgreSQL 15. The database, agent and face containers had networking
+disabled. The [driver](../../../services/camera/README.md#rehearse-two-passes-through-the-agent)
+ran the guarded worker, private matcher and actual agent routes over
+local sockets. No installation, live streams, USB, real recipients or
+deployment. Keep processing off.
+
+**One visit.** The 1536 × 432 H.264 Fluent file at 10 fps and
+7680 × 2160 Clear file at 20 fps used the same file clock. A drawn
+person appeared for four seconds, left for four and returned for
+one. Only Clear carried the face marker. The detector used the pinned
+CPU SSD for both simulated delegates, fallback and the two dedicated
+Clear sessions. After Clear had decoded and scanned a sample the
+second Fluent tile failed. The pool retried the whole scan on CPU.
+Rate limiting left explicit gaps and discarded the unfinished Clear
+interval. No partial face decision reached the first path.
+
+| Clear codec | Simulated Fluent Coral scans | Fluent CPU fallback scans | Rate-limited gaps | Overwritten previews | Clear publications |
+|---|---:|---:|---:|---:|---:|
+| H.264 | 120 | 3 | 9 | 3 | 1 |
+| HEVC | 121 | 3 | 9 | 2 | 1 |
+
+On both runs the pool reconnected, the second appearance got a new
+Fluent member and Clear replaced only that member. The first path
+stayed anonymous. The face belonged to the new Clear path with matching
+picture and decision timestamps. One ID, start time and writer run
+survived. No evidence files, review offers, broker sends or alerts.
+The outbox contained history alone.
+
+The three [guarded controls](#guarded-two-pass-worker) ran without
+injected loss. All reported zero scan gaps. CPU and simulated Coral
+on loopback each retained 23 Clear points with no preview overwrites.
+The full-size HEVC CPU control retained nine points. It overwrote two
+previews by first report and one later.
+
+**Agent and rollback.** The [offline agent](../../../services/camera/tests/connected_agent_smoke.py)
+read the same list, detail and path anchors through the dashboard
+and paired phone APIs. The report advanced from preliminary to
+improved to mixed on closure. Earlier path versions returned 409.
+Removing people access hid the name and kept the paths. Stopping
+drained the replay queue and ring. Legacy permission remained denied
+until explicit switchback with no pilot readers. The deletion hook
+then removed the identity and its path. The other path remained.
+The visit survived until one millisecond before the one-day test
+cutoff. At expiry both APIs returned empty lists and 404 for detail
+and paths. SQL retained no members, observations, paths or media.
+
+The initial simulator created a new ONNX session on reconnect.
+One run timed out and another opened a second visit. A diagnostic
+run showed a 3.79 s event loop stall at reconnect and both readers
+reopened. Real delegate startup runs in a separate process. Preparing
+both substitutes before starting the file clock kept the pool retry
+delay and the original reader deadlines. This tests routing and
+recovery, with no measurement of physical startup or throughput.
+
+**Review and evidence.** All ten [Clear review checks](../../../services/camera/tests/visit_faces_smoke.py)
+passed separately with disposable evidence. Only the best eligible
+unmatched image could enter review after closure. A stale proof failed
+after publication. A correction survived regrouping. Mask and expiry
+checks still applied at an unchanged visit revision. A gallery edit
+rolled back publication. Losing the guard also invalidated a second
+staged result. Deleting one profile preserved an unrelated review.
+These tests attach generated evidence outside the history worker.
+
+**Optional consumers.** Reran the [separate paired rehearsal](#connected-system-rehearsal)
+with a virtual clock and generated inputs. All seven 112-second cases
+kept both visitors, the vehicle and a dog arriving after 90 seconds.
+Presence was synthetic, the scene model was a stub and recipient
+transactions rolled back. With all options selected there were ten
+recipient decisions and four scene calls. Turning off sound left eight
+decisions. Turning off clips left zero scene calls. No dispatcher ran.
+
+**Separate recording comparison.** Repeated the [paired panorama](#full-resolution-guarded-matching)
+on the same seven seconds of painted subjects per mode. Only this
+separate pilot admitted recording. The [test variation](../../../services/camera/tests/panorama_pilot_smoke.py)
+let face batches take the decoder between 200 ms slices of one clip.
+It kept the original encoder, ten-second recovery deadline and 750 ms
+face deadline. Each replay made 65 scans, retained four paths and
+reported zero scan gaps. Counts of usable views follow the short pass,
+pausing walker and unidentified visitor, in that order.
+
+| Clear codec | Saving | Usable views | Busy / timed out batches | Still pairs | First clip saved ms | CPU s | Camera peak KiB |
+|---|---|---|---|---:|---:|---:|---:|
+| H.264 | Off | 1, 3, 9 | 0 / 0 | 0 | — | 7.54 | 227268 |
+| H.264 | Stills | 1, 3, 3 | 4 / 0 | 3 | — | 7.99 | 278384 |
+| H.264 | Stills and clips | 1, 0, 0 | 13 / 0 | 1 | 1600 | 16.14 | 652940 |
+| H.264 | Same, sliced | 1, 0, 0 | 0 / 4 | 1 | 1600 | 18.41 | 657060 |
+| HEVC | Off | 1, 2, 8 | 0 / 0 | 0 | — | 7.69 | 264040 |
+| HEVC | Stills | 1, 2, 2 | 5 / 0 | 3 | — | 8.45 | 316384 |
+| HEVC | Stills and clips | 1, 0, 0 | 14 / 0 | 1 | 1600 | 18.37 | 683420 |
+| HEVC | Same, sliced | 1, 0, 0 | 0 / 4 | 1 | 0 | 18.54 | 684020 |
+
+**Keep clips disabled.** The first 1600 ms clip took 6.67 s on H.264
+and 8.45 s on HEVC. Slicing recovered two poor views on H.264 and
+finished in 9.20 s. HEVC reached 10.07 s including cleanup, reported
+one recovery gap and published no clip. Both strategies missed usable
+later views on both codecs. Stills alone preserved the later decisions
+and one unknown review after close. The three still pairs took a
+median of 585 ms on H.264 and 850 ms on HEVC from queue to publication.
+The HEVC history and stills runs each discarded three stale samples.
+The checks verified saved markers, silent video dimensions, owner
+links, removal of matched files and survival of the unrelated review
+through switchback and restart.
+
+Each row measures one replay through shutdown, excluding generation.
+CPU includes the camera process and reaped reader and decoder children.
+RSS samples every 50 ms cover the camera process only and can include
+allocations retained from earlier rows. The clip runs stopped after
+the first interval with more work queued. These results cannot establish
+sustained recording capacity. See the [follow-up](../../todo.md#camera-service-follow-ups).
+
+**Checks.** Passed 140 distinct camera checks including the two
+connected panoramas, ten review cases and both recording comparisons.
+Passed 206 isolated agent tests covering alerts, reads, movement,
+scenes, history and recaps. Fake recipient tests gave a new arrival
+its own slot and suppressed repeat delivery on Clear replacement.
+The seven optional consumer cases also passed on the updated driver.
+Checked both tables against the logs, Ruff, shell syntax, queue
+selection and documentation links. No changes to the service runtime,
+paired contract or Android checkout.
 
 ## Release and recovery
 

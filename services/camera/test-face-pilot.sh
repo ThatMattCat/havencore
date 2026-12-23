@@ -6,8 +6,10 @@ if [[ ${1:-} != --panorama ]]; then
     export HAVEN_CAMERA_TEST_MODEL
     HAVEN_CAMERA_TEST_MODEL=$(realpath -e "$HAVEN_CAMERA_TEST_MODEL")
 fi
-if [[ ${1:-} == --connected ]]; then
+if [[ ${1:-} == --connected || ${1:-} == --connected-replay ]]; then
     : "${HAVEN_CAMERA_TEST_AGENT_IMAGE:?Set a cached agent image with PyAV}"
+fi
+if [[ ${1:-} == --connected ]]; then
     : "${HAVEN_CAMERA_TEST_YAMNET:?Set the path to the pinned YAMNet model}"
     HAVEN_CAMERA_TEST_YAMNET=$(realpath -e "$HAVEN_CAMERA_TEST_YAMNET")
     export HAVEN_CAMERA_TEST_YAMNET
@@ -29,6 +31,11 @@ for attempt in {1..30}; do
     sleep 1
 done
 export HAVEN_CAMERA_TEST_DSN="host=$socket dbname=cam_test user=postgres"
+if [[ ${1:-} == --connected-replay ]]; then
+    shift
+    PYTHONPATH="$PWD" python -B tests/connected_replay_smoke.py -v "$@"
+    exit
+fi
 if [[ ${1:-} == --two-pass ]]; then
     shift
     PYTHONPATH="$PWD" python -B tests/two_pass_smoke.py -v "$@"
