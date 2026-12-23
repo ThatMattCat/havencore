@@ -182,7 +182,8 @@ class Tracker:
             if scan.calls or scan.detections:
                 raise ValueError("invalid quiet frame")
         elif (
-            scan.reason not in ("initial", "motion", "periodic", "always")
+            scan.reason
+            not in ("initial", "motion", "periodic", "always", "followup", "exposure")
             or scan.calls not in (1, 2)
             or len(scan.detections) > 128 * scan.calls
         ):

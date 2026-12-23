@@ -86,6 +86,43 @@ def maintain(evidence, root, reserve, *, startup=False):
     return "damaged" if result.damaged else "ok"
 
 
+async def analyze(frame, current, scanner, tracker, counts, start, lag_ms):
+    """Shared analysis for the service and the no-writer stream trial."""
+    remaining = MAX_AGE_MS - lag_ms
+    deadline = asyncio.get_running_loop().time() + min(SCAN_MS, remaining) / 1000
+    try:
+        scan = await scanner.scan(frame, current=current, deadline=deadline)
+    except (StaleFrame, asyncio.TimeoutError, RuntimeError, ValueError) as error:
+        if isinstance(error, asyncio.TimeoutError):
+            counts["timeouts"] += 1
+        elif isinstance(error, CoverageGap) and str(error) == "rate_limited":
+            counts["rate_limited"] += 1
+        update = tracker.gap(frame.timestamp())
+    else:
+        update = tracker.update(scan)
+        if scanner.activity and scan.reason == "followup":
+            counts["followup"] += 1
+        if scan.repeated:
+            counts["repeated"] += 1
+        if scan.calls:
+            counts["scans"] += 1
+            counts["tiles"] += scan.calls
+            counts["scan_ms"] += millis() - start
+    counts[update.coverage] += 1
+    if scanner.activity:
+        counts.update(scanner.activity.counts)
+        scanner.activity.counts.clear()
+        for association in update.associations:
+            counts[association.detection.label + "_" + association.reason] += 1
+        if any(
+            a.detection.label == "person" and a.reason == "match"
+            for a in update.associations
+        ):
+            counts["person_frames"] += 1
+            counts["person_latency_ms"] += millis() - frame.sample.header.arrival_ms
+    return update
+
+
 class CameraWorker:
     """One serialized scanner, tracker and SQL writer. Ticks continue in silence."""
 
@@ -182,28 +219,17 @@ class CameraWorker:
         self.last_sample = frame.received_at
         start = millis()
         self.lag_ms = start - min(frame.observed_ms, frame.sample.header.arrival_ms)
-        remaining = MAX_AGE_MS - self.lag_ms
-        deadline = asyncio.get_running_loop().time() + min(SCAN_MS, remaining) / 1000
-        try:
-            scan = await self.scanner.scan(
-                frame, current=self.source.current, deadline=deadline
-            )
-        except (StaleFrame, asyncio.TimeoutError, RuntimeError, ValueError) as error:
-            if isinstance(error, asyncio.TimeoutError):
-                self.counts["timeouts"] += 1
-            elif isinstance(error, CoverageGap) and str(error) == "rate_limited":
-                self.counts["rate_limited"] += 1
-            update = self.tracker.gap(frame.timestamp())
-        else:
-            update = self.tracker.update(scan)
-            if scan.repeated:
-                self.counts["repeated"] += 1
-            if scan.calls:
-                self.last_scan = utcnow()
-                self.counts["scans"] += 1
-                self.counts["tiles"] += scan.calls
-                self.counts["scan_ms"] += millis() - start
-        self.counts[update.coverage] += 1
+        update = await analyze(
+            frame,
+            self.source.current,
+            self.scanner,
+            self.tracker,
+            self.counts,
+            start,
+            self.lag_ms,
+        )
+        if update.coverage in ("empty", "observed"):
+            self.last_scan = utcnow()
         try:
             visit = await asyncio.to_thread(self.recorder.observe, update)
         except StaleFrame:

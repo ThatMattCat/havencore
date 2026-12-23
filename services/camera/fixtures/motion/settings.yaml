@@ -1,0 +1,12 @@
+schema_version: 1
+mode: shadow
+delivery: dry_run
+cameras:
+  - id: demo_stream
+    profile: panoramic_yard
+    source: {adapter: rtsp, ref: stream_pair}
+    capture: {detect_fps: 10, pre_roll_s: 15, post_roll_s: 8, ring_mib: 64}
+    detector:
+      preferred: cpu
+      layout: whole
+      activity: {focus: true, local_pixels: 12, quiet_ms: 8000, segment_s: 60}

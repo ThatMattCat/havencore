@@ -43,6 +43,16 @@ def sample(at, pts=None, *, width=2, data=b"pixels", dts=None, params=b""):
 
 
 class BufferTests(unittest.TestCase):
+    def test_nonintegral_preview_period_stays_on_cadence_without_catchup(self):
+        for fps in (5, 10, 15, 30):
+            b = Buffer(stream().model_copy(update={"detect_fps": fps}), Limits(), 0)
+            for i in range(150):
+                t = i * 1000 // 15
+                b.push(sample(t), t)
+            self.assertEqual(150 - b.counts["sampled_out"], min(fps, 15) * 10)
+            self.assertTrue(b.push(sample(11000), 11000))
+            self.assertFalse(b.push(sample(11001), 11001))
+
     def test_latest_only_and_expiry_at_dispatch(self):
         b = Buffer(stream(), Limits(max_age_ms=300), 0)
         for t in range(0, 1001, 50):

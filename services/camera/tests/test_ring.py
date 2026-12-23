@@ -30,6 +30,22 @@ def packet(at, key=True, pts=None, order=None, data=b"abcdef", duration=100):
 
 
 class RingTests(unittest.TestCase):
+    def test_bounded_variable_cadence_preserves_dependencies_not_coverage(self):
+        b = buffered()
+        b.ring.limits = RingLimits(seconds=20, bytes=1024, packet_jitter_ms=75)
+        for t in [0, 40, 120, 159, 200, 317, 320]:
+            b.push(packet(t, key=t == 0, duration=50), t)
+        self.assertEqual(len(b.ring), 7)
+        self.assertEqual(b.ring.rewind_target(160), (159, 161))
+        self.assertIsNone(b.ring.rewind_target(320))
+        self.assertIsNone(b.ring.nearest(110, 20))
+        b.push(packet(446, False, duration=50), 446)
+        self.assertEqual(b.ring.counts["gap"], 1)
+        self.assertEqual(b.ring.counts["missing_key"], 1)
+        b.push(packet(486, True, duration=50), 486)
+        self.assertEqual(len(b.ring), 8)
+        self.assertEqual(b.ring.plan(480, 490), [(9, True)])
+
     def test_key_lookup_is_in_decode_order_without_unrelated_packets(self):
         b = buffered()
         for i, pts in enumerate((0, 300, 100, 200, 400, 700, 500, 600)):

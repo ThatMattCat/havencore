@@ -12,6 +12,15 @@ The existing face service still owns capture and review. Keep agent
 alerts disabled for shadow data. Live comparison, hardware trials and
 rollout are separate decisions.
 
+**Direct motion, 2026-12-23 UTC.** The target is independent camera
+capture. HavenCore watches a small preview, keeps recent compressed
+main video in RAM, checks the full scene and follows movement with
+a closer crop. HA and MQTT signals can add context. A person sensor
+is no longer a prerequisite for this path. The
+[first temporary trial](services/camera/verification.md#direct-motion-trial)
+confirmed both test passes. Keep the old service authoritative until
+stream alignment and the face path are verified separately.
+
 The [camera package](../services/camera/README.md)
 supports offline replay, versioned fixture settings and concurrent
 [video ingest](../services/camera/README.md#concurrent-video-ingest)

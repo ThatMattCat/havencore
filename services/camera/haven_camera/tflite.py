@@ -95,6 +95,10 @@ class TfliteDetector:
                 raise asyncio.TimeoutError
             completed = True
             return result
+        except asyncio.TimeoutError:
+            # On Python 3.11+ the asyncio timeout is also an OSError.
+            # Preserve the scheduler's distinction from a lost USB worker.
+            raise
         except (OSError, EOFError):
             raise WorkerError("worker_lost") from None
         finally:

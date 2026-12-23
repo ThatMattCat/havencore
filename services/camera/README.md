@@ -13,7 +13,9 @@ video ingest, masked frame recovery, opt-in event storage, CPU and
 and [cross-camera links](#cross-camera-links).
 The [shadow service](#shadow-service) compares object tracks with coarse
 legacy burst outcomes. A separate [private RTSP source](#private-rtsp-inputs)
-can now feed the same shadow scanner. The [production path audit](../../docs/services/camera/readiness.md)
+can feed the same scanner. [Local motion](#local-motion-trial) can start
+tracking work directly from video, with no sensor or broker trigger.
+The [production path audit](../../docs/services/camera/readiness.md)
 distinguishes worker behavior from library tests. The existing face
 service still owns normal capture, recognition and review. Generated
 visits support a separate [opt-in owner review](#review-generated-visits).
@@ -195,7 +197,8 @@ and checks recovery for both stream roles. Timing depends on the host.
   command arguments and portable configuration.
 - Each unique camera and role gets one [decoder process](haven_camera/decoder.py).
   `sub` retains only the latest masked RGB24 frame, sampled at up to
-  five frames/s by default. `main` retains compressed packets in decode
+  five frames/s by default. Sampling carries fractional intervals forward
+  so 66/67 ms spacing can sustain 15 samples/s. `main` retains compressed packets in decode
   order, including PTS, DTS, time base, keyframe flag and codec parameters.
   Check parameter changes and verify decoded dimensions before mapping a
   crop. Container dimensions can lag in-band changes. Audio is discarded.
@@ -271,6 +274,17 @@ they enter the host. Both roles must use the same normalized image
 plane. [Masks](haven_camera/masking.py) black out polygon interiors
 and edges at each decoded resolution. Quiet zones have no effect on
 that exclusion.
+
+For a measured variable-rate TCP feed, the operator can set
+`packet_jitter_ms` on the physical RTSP input that supplies compressed
+video. The default is 2 ms and the maximum is 100 ms. This controls the
+allowed difference between the next decode timestamp and the previous
+one plus its nominal duration. It can keep a valid decode chain through
+variable timing, but can also miss a lost packet inside that tolerance.
+Count tolerated deviations under `jitter`. Larger deviations, rejected
+packets and resets still require a fresh keyframe. Keep missing
+presentation intervals visible. This setting cannot calibrate streams
+or change the requirements for face selection.
 
 Paired fixture files must start at the same scene instant. Their first
 presentation timestamps share a monotonic origin even with reordered
@@ -472,6 +486,82 @@ continues to use only its recorded boxes.
   This cancels outstanding work and clears motion history. Keep previous
   fixture settings for rollback. See [shadow service](#shadow-service) for integration.
 
+### Local motion trial
+
+The [example](fixtures/motion/settings.yaml) requests ten preview samples
+per second, a 15-second rewind target, eight extra seconds of packet
+retention and a 64 MiB compressed limit. An expiring keyframe can take
+its dependent frames with it. Actual coverage depends on keyframe spacing,
+bitrate and loss. No recording or face recognition is enabled.
+
+With `detector.activity` present, [local motion](haven_camera/motion.py)
+uses the same masked 160 × 90 thumbnail, brightness delta and global
+fraction as the existing scanner. It discards isolated changes and also
+checks overlapping 10 × 10 cells on a five-pixel stride. The example
+requires 12 neighboring changed pixels in a cell. A uniform brightness
+step requests one scan. A motion window starts before inference and
+renews until `quiet_ms` without movement, eight seconds by default.
+Each `segment_s` boundary starts another diagnostic interval in that window.
+The scanner and tracker keep running across it. Visit closure, clip
+limits and evidence retention have separate policies.
+
+Periodic scans still run. A person or animal candidate earns up to two
+seconds of follow-up checks, renewable on another candidate. Exact
+consecutive repeats cannot confirm a new sighting. `focus: true` requires
+`layout: whole`. It keeps the full scene and adds one full-height crop
+about 1.25 times as wide as it is tall when that fits. Two distant motion
+peaks alternate close views. Both calls share a deadline, masks and
+camera-plane deduplication. Motion alone cannot write a person visit,
+establish identity or generate an unknown-face review.
+
+For offline verification use the [benchmark prerequisites](#reproduce-the-benchmark)
+and the pinned model. The loopback test serves generated video only.
+
+```sh
+HAVEN_CAMERA_TEST_LOOPBACK=1 python -m unittest discover -s tests -p test_motion.py -v
+```
+
+**Live runs require separate approval.** The [trial](haven_camera/motion_trial.py)
+takes one enabled CPU shadow camera and the paired video endpoints for
+the same host. Use a trusted isolated network, a read-only installation,
+disabled swap and core dumps, and no persistent console logging. Copy
+[both example files](fixtures/motion) into a private configuration directory.
+The sample has no exclusions. Apply the reviewed masks first and respect
+pauses. The [sample inventory](fixtures/motion/inventory.yaml) allows
+75 ms of packet jitter for one measured feed. Omit that override unless
+measured. Give the process a private directory with two regular files,
+`sub` and `main`, each containing one private RTSP URL. Keep these files
+out of source control. Never type a URL into a command or dashboard.
+
+```sh
+timeout --kill-after=3s 306s python -B -m haven_camera.motion_trial \
+  --config /private/trial --endpoints /private/streams \
+  --model /models/ssd_mobilenet_v1_12.onnx --seconds 300
+```
+
+Set both limits inside the authorized window. The program accepts up to
+1,800 seconds and exits early after 25 seconds without healthy paired
+readers. Stop with Ctrl+C. Remove trial-only secrets after shutdown.
+There is no database, broker, HA client, audio, gallery or media writer.
+The same [analysis function](haven_camera/shadow.py) drives the service.
+
+- Every five seconds, check `healthy`, `buffer_ms`, ring drops and
+  `rewind`. A successful rewind decodes one dependent main picture at
+  least the requested interval behind the newest packet and discards it.
+  This tests a point in the buffer. Gaps can remain elsewhere.
+- `recent` counts activity since the previous report. `person_start`,
+  `person_weak`, `person_ambiguous`, `person_below_start` and
+  `person_match` separate association outcomes. `person_frames` counts
+  frames with at least one reliable match. Divide `person_latency_ms`
+  by that count for mean reader-arrival to decision time. Upstream camera
+  delay is unknown.
+- `activity` reports each segment with a run-local window number, offsets
+  in milliseconds from the start of that window, gaps and the longest
+  consecutive stretch of frames with a matched person. Several people
+  can contribute to one stretch. Exit success checks transport, rewind
+  and scanning. Compare visits with independent ground truth separately.
+  See [trial results](../../docs/services/camera/verification.md#direct-motion-trial).
+
 ## USB Coral worker
 
 The [local scheduler](haven_camera/coral.py) shares one USB
@@ -544,10 +634,10 @@ The build needs the public artifacts or their build cache. The test runs
 offline without the USB overlay.
 
 ```sh
-docker build --target coral -t havencore-camera:0.33.0-coral services/camera
+docker build --target coral -t havencore-camera:0.34.0-coral services/camera
 HAVEN_CAMERA_TEST_MODEL=/absolute/path/to/ssd_mobilenet_v1_12.onnx \
 HAVEN_CAMERA_TEST_CORAL=/absolute/path/to/tflite-pair \
-  services/camera/test-shadow.sh havencore-camera:0.33.0-coral
+  services/camera/test-shadow.sh havencore-camera:0.34.0-coral
 ```
 
 The [image test](tests/coral_smoke.py) checks the model pair, the TFLite
@@ -1469,7 +1559,7 @@ and the PostgreSQL and Mosquitto images from Compose cached locally, run
 
 ```sh
 HOST_IP_ADDRESS=127.0.0.1 docker compose --env-file /dev/null --profile kokoro --profile camera-shadow config --quiet
-docker build -t havencore-camera:0.33.0 services/camera
+docker build -t havencore-camera:0.34.0 services/camera
 HAVEN_CAMERA_TEST_MODEL=/absolute/path/to/ssd_mobilenet_v1_12.onnx services/camera/test-shadow.sh
 ```
 
@@ -1634,7 +1724,7 @@ sound and rollback checks, with their optional variables unset.
 ```sh
 HAVEN_CAMERA_TEST_MODEL=/absolute/path/to/ssd_mobilenet_v1_12.onnx \
 HAVEN_CAMERA_TEST_AGENT_IMAGE=agent:latest HAVEN_CAMERA_TEST_RTSP=1 \
-services/camera/test-shadow.sh havencore-camera:0.33.0
+services/camera/test-shadow.sh havencore-camera:0.34.0
 ```
 
 The script creates a disposable internal network and generated H.264
@@ -2192,6 +2282,7 @@ and [upgrade steps](EXTENDING.md#upgrade-or-revert).
 
 | Package | Adapter interface | Scenario and report | Settings | Models and live contracts |
 |---|---|---|---|---|
+| 0.34.0 | Shared scanner and bounded motion trial | Optional segment and detector counts | Optional `detector.activity` and private `packet_jitter_ms` | Same model, SQL and paired contracts |
 | 0.33.0 | Private health reports configured policy facts | Replay unchanged | Settings and inventory unchanged | Agent checks exact zone and class timers before activation |
 | 0.32.0 | Optional RTSP audio reader for the guarded pilot | Replay unchanged | Optional inventory `rtsp.audio.endpoint_ref` and existing microphone consent | Same YAMNet pin, sound metadata and health fields |
 | 0.31.0 | Exclusive pilot guard and optional matcher run UUID | Replay unchanged | Explicit production owner and catalog pin | Nullable visit origin and private writer health, pilot command only |

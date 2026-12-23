@@ -160,6 +160,7 @@ class Endpoint(Model):
 
 class StreamInput(Endpoint):
     timing: Timing | None = None
+    packet_jitter_ms: int = Field(2, ge=2, le=100, exclude_if=lambda v: v == 2)
 
 
 class RTSPInputs(Model):
@@ -340,15 +341,33 @@ class Recognition(Model):
 SSD_CLASSES = ("person", "animal", "vehicle")
 
 
+class Activity(Model):
+    """Local motion on the masked preview and a renewable full-rate scan window."""
+
+    focus: bool = False
+    local_pixels: int = Field(12, ge=4, le=100, description="Changed pixels per 10x10")
+    quiet_ms: int = Field(8000, ge=200, le=30000)
+    segment_s: int = Field(60, ge=10, le=300)
+
+
 class Detector(Model):
     preferred: Literal["fixture", "cpu", "coral_usb"] = "fixture"
     layout: Literal["whole", "tiles"] = "whole"
     motion: bool = True
+    activity: Activity | None = Field(None, exclude_if=lambda v: v is None)
     delta: int = Field(20, ge=1, le=255, description="Minimum luma change")
     fraction: float = Field(0.005, gt=0, le=1, description="Changed area fraction")
     periodic_ms: int = Field(
         1000, ge=100, le=30000, description="Full coverage interval in ms"
     )
+
+    @model_validator(mode="after")
+    def motion_required(self):
+        if self.activity and not self.motion:
+            raise ValueError("activity requires motion filtering")
+        if self.activity and self.activity.focus and self.layout != "whole":
+            raise ValueError("motion focus requires whole-frame coverage")
+        return self
 
 
 class NamedRegion(Region):

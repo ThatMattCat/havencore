@@ -10,6 +10,7 @@ from PIL import Image, ImageChops
 
 from .domain import Adapter, Detection, Manifest
 from .masking import Mask
+from .motion import MotionWindow, movement
 from .settings import EffectiveCamera
 from .video import Timestamp, Video
 
@@ -128,15 +129,26 @@ class Window:
         return replace(detection, box=box)
 
 
-def _windows(image: Image.Image, size: int, tiled: bool) -> list[Window]:
+def _windows(
+    image: Image.Image, size: int, tiled: bool, focus: float | None = None
+) -> list[Window]:
     # Each panorama tile covers 9/16 of the width, sharing the central eighth.
     width, height = image.size
     span = (width * 9 + 15) // 16 if tiled else width
-    scale = size / max(span, height)
-    scaled = max(1, round(span * scale)), max(1, round(height * scale))
-    pad = tuple((size - length) // 2 for length in scaled)
+    crops = [(0, span)]
+    if span < width:
+        crops.append((width - span, span))
+    elif focus is not None:
+        # Keep the whole scene and add at most one full-height close view.
+        detail = round(1.25 * height)
+        if detail < width:
+            left = min(width - detail, max(0, round(focus * width - detail / 2)))
+            crops.append((left, detail))
     result = []
-    for left in (0, width - span) if span < width else (0,):
+    for left, span in crops:
+        scale = size / max(span, height)
+        scaled = max(1, round(span * scale)), max(1, round(height * scale))
+        pad = tuple((size - length) // 2 for length in scaled)
         tile = image.crop((left, 0, left + span, height))
         square = Image.new("RGB", (size, size), (114, 114, 114))
         square.paste(tile.resize(scaled, Image.Resampling.BICUBIC), pad)
@@ -159,6 +171,8 @@ class Scanner:
             raise ValueError("unavailable detector or camera")
         self._camera = camera
         self._config = camera.camera.detector
+        policy = self._config.activity
+        self.activity = MotionWindow(policy) if policy else None
         self._mask = Mask(camera.masks)
         self._backend = backend
         self._classes = set(camera.objects).intersection(manifest.classes)
@@ -172,6 +186,8 @@ class Scanner:
 
     def stop(self) -> None:
         self._stopped = True
+        if self.activity:
+            self.activity.reset()
         self._reference = self._last = self._fingerprint = None
         if self._active is not None:
             self._active.cancel()
@@ -184,16 +200,19 @@ class Scanner:
         fingerprint = (frame.epoch, h.width, h.height, hash(data))
         image = Image.frombytes("RGB", (h.width, h.height), data)
         thumb = image.convert("L").resize((160, 90), Image.Resampling.BOX)
-        if forced is None and reference is not None:
-            delta = ImageChops.difference(reference, thumb).histogram()
-            changed = sum(delta[self._config.delta :])
-            if changed < self._config.fraction * sum(delta):
-                return thumb, fingerprint, []
-        return (
-            thumb,
-            fingerprint,
-            _windows(image, self._backend.size, self._config.layout == "tiles"),
-        )
+        change, centers = "quiet", ()
+        if reference is not None and forced != "initial":
+            if self.activity:
+                change, centers = movement(
+                    reference, thumb, self._config, round(1.25 * h.height) / h.width
+                )
+            elif forced is None:
+                delta = ImageChops.difference(reference, thumb).histogram()
+                if sum(delta[self._config.delta :]) >= self._config.fraction * sum(
+                    delta
+                ):
+                    change = "global"
+        return thumb, fingerprint, image, change, centers
 
     async def scan(
         self, frame: Video, *, current: Callable[[Video], bool], deadline: float
@@ -235,7 +254,7 @@ class Scanner:
             self._run(frame, source, current, deadline, reason)
         )
         try:
-            thumb, fingerprint, result, detections = await asyncio.wait_for(
+            thumb, fingerprint, result, detections, reason = await asyncio.wait_for(
                 self._active, deadline - loop.time()
             )
         finally:
@@ -250,12 +269,14 @@ class Scanner:
         calls = len(result.regions)
         if calls:
             self._reference = thumb
+        if self.activity and any(d.label in ("person", "animal") for d in detections):
+            self.activity.candidate(source)
         if reason in ("initial", "periodic"):
             self._periodic = frame.observed_ms
         return Scan(
             self._last,
             result.producer,
-            reason or ("motion" if calls else "quiet"),
+            reason,
             calls,
             detections,
             repeated,
@@ -269,14 +290,48 @@ class Scanner:
     async def _run(self, frame, source, current, deadline, reason):
         # Cancellation cannot preempt a native resize. Keep its slot and
         # mask cache exclusive until the thread has actually finished.
-        job = asyncio.get_running_loop().run_in_executor(
-            None, self._prepare, frame, reason, self._reference
+        thumb, fingerprint, image, change, centers = await self._prepare_job(
+            self._prepare, frame, reason, self._reference
         )
+        if self._stopped or current(frame) is not True:
+            raise StaleFrame
+        if reason is None and change in ("global", "local"):
+            reason = "motion"
+        if self.activity:
+            following = self.activity.observe(source, change, centers)
+            if fingerprint == self._fingerprint:
+                reason = None
+            elif reason is None and change == "exposure":
+                reason = "exposure"
+            elif reason is None and following:
+                reason = "followup"
+        if not reason:
+            return (
+                thumb,
+                fingerprint,
+                Inference(self._backend.manifest, ()),
+                (),
+                "quiet",
+            )
+        windows = await self._prepare_job(
+            _windows,
+            image,
+            self._backend.size,
+            self._config.layout == "tiles",
+            self.activity.focus() if self.activity else None,
+        )
+        result, detections = await self._detect(
+            frame, source, current, deadline, windows
+        )
+        return thumb, fingerprint, result, detections, reason
+
+    async def _prepare_job(self, func, *args):
+        job = asyncio.get_running_loop().run_in_executor(None, func, *args)
         self._preparing = True
         job.add_done_callback(self._prepared)
-        thumb, fingerprint, windows = await asyncio.shield(job)
-        if not windows:
-            return thumb, fingerprint, Inference(self._backend.manifest, ()), ()
+        return await asyncio.shield(job)
+
+    async def _detect(self, frame, source, current, deadline, windows):
         images = tuple(w.image for w in windows)
 
         def fresh():
@@ -296,4 +351,4 @@ class Scanner:
                     projected = window.project(row)
                     if projected is not None:
                         candidates.append(projected)
-        return thumb, fingerprint, result, _merge(candidates)
+        return result, _merge(candidates)

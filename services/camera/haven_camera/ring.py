@@ -21,6 +21,31 @@ class PacketRing:
     def __len__(self):
         return len(self._packets)
 
+    @property
+    def oldest_ms(self) -> int | None:
+        """First retained keyframe in the stream's own presentation clock."""
+        if self._packets:
+            return next(iter(self._packets.values())).observed_ms
+        return None
+
+    @property
+    def span_ms(self) -> int:
+        """Clock span only. A drop within this range is still a coverage gap."""
+        first = self.oldest_ms
+        if first is None:
+            return 0
+        return max(0, next(reversed(self._packets.values())).observed_ms - first)
+
+    def rewind_target(self, age_ms: int) -> tuple[int, int] | None:
+        """Require a dependent frame to verify more than keyframe retention."""
+        if self._packets:
+            latest = next(reversed(self._packets.values())).observed_ms
+            for item in reversed(self._packets.values()):
+                age = latest - item.observed_ms
+                if age >= age_ms and not item.sample.header.keyframe:
+                    return item.observed_ms, age
+        return None
+
     def clear(self):
         self._packets.clear()
         self.size = 0
@@ -65,9 +90,16 @@ class PacketRing:
             self.discontinuity()
             return
         order = h.millis(h.pts if h.dts is None else h.dts)
-        if self._next_dts is not None and abs(order - self._next_dts) > 2:
-            self.counts["gap"] += 1
-            self.discontinuity()
+        if self._next_dts is not None:
+            # TCP cameras can report a nominal duration even on variable-rate
+            # video. Tolerate bounded decode jitter only by explicit binding.
+            # Never stretch presentation coverage or alignment tolerances.
+            error = abs(order - self._next_dts)
+            if error > self.limits.packet_jitter_ms:
+                self.counts["gap"] += 1
+                self.discontinuity()
+            elif error > 2:
+                self.counts["jitter"] += 1
         while self.size + item.size > self.limits.bytes or len(self) >= MAX_PACKETS:
             self._evict_group("pressure")
         if self._need_key and not h.keyframe:

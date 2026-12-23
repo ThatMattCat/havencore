@@ -19,9 +19,11 @@ authoritative, the new processor off and
 `AUTONOMY_CAMERA_ALERTS={}`. The [continuous recording plan](camera-plan.md#continuous-recording-plan)
 is future work.
 
-**Next decision.** Hold expansion after the [CAM-16 comparison](services/camera/verification.md#temporary-camera-comparison).
-Separate single-frame person detections from confirmed tracks and check
-burst timing before another approved trial. The full rollout retains the CAM-15b
+**Next decision.** The [direct trial](services/camera/verification.md#direct-motion-trial)
+confirmed both passes after the [burst comparison](services/camera/verification.md#temporary-camera-comparison)
+missed both earlier walks. Check moving subjects alongside traffic and
+calibrate main and preview timing before trialing face selection.
+The full rollout retains the CAM-15b
 [operator checks](services/camera/operator.md), [Android checklist](../../havencore-companion-app/docs/mobile-design.md#camera-release-checks)
 and [remaining gates](next-steps.md#owner-approved-rollout).
 
@@ -1624,6 +1626,15 @@ household media, real notifications and deployment remain separate.
     device changes or real notifications.
 
 ## Device checks
+
+**CAM-16 direct motion, 2026-12-23 UTC.** With separate authorization
+for one camera, the temporary CPU reader processed both owner-confirmed
+passes without waiting on HA, decoded earlier high-resolution video in
+memory and stopped early. No saved footage, audio, identities, learning,
+new alerts or production change. Trial credentials and containers removed.
+The [results](services/camera/verification.md#direct-motion-trial)
+separate live behavior from later offline changes. Further trials and
+rollout remain separate.
 
 **CAM-16 limited comparison, 2026-12-23 UTC.** The owner authorized
 one temporary passive mirror after a private metadata review and

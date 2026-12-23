@@ -13,16 +13,22 @@ from test_settings_store import PostgresCase
 from test_shadow import EXTRAS, MIRROR, READ, auth, until
 from test_stream_source import KEY, inputs, publisher
 
-from haven_camera.settings import Binding, Camera, Line, Spatial, Zone
+from haven_camera.settings import (
+    Binding,
+    Camera,
+    Inventory,
+    Line,
+    Settings,
+    Spatial,
+    Zone,
+)
+from haven_camera.settings_io import load
 from haven_camera.visit_feed import VisitFeed, utcnow
 
 if EXTRAS:
-    import av
     import httpx
-    from PIL import Image, ImageDraw
 
     from haven_camera.cpu import MODEL_SHA256
-    from haven_camera.panorama import person
     from haven_camera.service import application
     from haven_camera.shadow import Shadow
 
@@ -33,6 +39,11 @@ WALK = range(148, 389, 12)
 
 
 def sequence(positions):
+    import av
+    from PIL import Image, ImageDraw
+
+    from haven_camera.panorama import person
+
     def frames():
         for x in positions:
             image = Image.new("RGB", (WIDTH, HEIGHT), "#b9bec1")
@@ -82,6 +93,32 @@ class VisitTests(PostgresCase):
         blank = sequence([None] * FPS)
         walk = sequence(WALK)
         asyncio.run(self.walk(blank * 4 + walk + blank * 11))
+
+    def test_short_local_walk_creates_a_visit_without_any_sensor(self):
+        root = Path(__file__).resolve().parents[1] / "fixtures" / "motion"
+        self.settings = load(Settings, root / "settings.yaml")
+        self.host = load(Inventory, root / "inventory.yaml")
+        asyncio.run(self.local_walk())
+
+    async def local_walk(self):
+        frames = sequence([None] * 15 + [148, 154, 160, 166, 172, 178] + [None] * 23)
+        async with (
+            publisher(self.root / "sub", frames, fps=FPS),
+            publisher(self.root / "main", frames, fps=FPS),
+            self.start() as shadow,
+        ):
+            worker = shadow.cameras[KEY]
+            await until(lambda: self.feed.visits(KEY)["items"], timeout=9)
+            (visit,) = self.feed.visits(KEY)["items"]
+            rows = self.feed.detail(visit["visit_id"])["observations"]
+            self.assertTrue(rows)
+            self.assertEqual(
+                {(o["kind"], o["label"]) for o in rows}, {("object", "person")}
+            )
+            self.assertEqual(worker.counts["motion_windows"], 1)
+            self.assertGreater(worker.counts["person_frames"], 0)
+            self.assertIsNone(worker.faces)
+            self.assertIsNone(worker.recording)
 
     async def walk(self, frames):
         ready = asyncio.Event()

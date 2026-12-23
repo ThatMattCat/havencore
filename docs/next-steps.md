@@ -395,6 +395,18 @@ and in-place installation. No tablet update. Recorded [device checks](havencore-
 and [diagnostic work](todo.md#camera-service-follow-ups).
 The full CAM-15 release and CAM-16 acceptance remain open.
 
+**CAM-16 direct video, 2026-12-23 UTC.** Implemented opt-in
+[local motion and bounded rewind](../services/camera/README.md#local-motion-trial).
+One separately approved camera confirmed both walks in a temporary CPU
+trial. Stopped and removed the trial. The production path stays unchanged.
+The [verification record](services/camera/verification.md#direct-motion-trial)
+separates the live result, 183 targeted tests across runs, the local
+0.34.0 build and isolated smoke test. Alternating close views and segment
+summaries were added after the live run. Updated the camera plan, design,
+quick start, upgrade notes, [device checks](havencore-project.md#device-checks)
+and [follow-ups](todo.md#camera-service-follow-ups). Test competing movement
+and stream alignment before face selection. No paired contract change.
+
 For the full processing release use the [operator appendix](services/camera/operator.md)
 and [release criteria](services/camera/verification.md#release-and-recovery).
 Agree on the private read-only review first. Obtain separate approval for

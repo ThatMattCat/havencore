@@ -29,6 +29,11 @@ phone grants, kiosk streams and notification settings alone.
 To try settings without changing a camera, open **Calibration**.
 It runs a simulation on labeled examples.
 
+**Direct motion testing** uses a separate [temporary worker](../../../services/camera/README.md#local-motion-trial).
+It can follow motion without turning on general motion alerts on the
+camera. The [first test](verification.md#direct-motion-trial) ended.
+Enabling dashboard stills does not start the worker.
+
 | What you see | What to check |
 |---|---|
 | Empty list | Confirm the existing HA connection exposes `camera.*` entities. A camera known only to Frigate cannot appear here. |

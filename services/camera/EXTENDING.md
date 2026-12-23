@@ -124,6 +124,15 @@ missing observation require different fixes. See [scenario v1](README.md#scenari
 
 ## Upgrade or revert
 
+Camera 0.34.0 adds [local motion windows](README.md#local-motion-trial),
+optional close crops and per-input packet jitter tolerance. Existing
+documents retain their default serialization. Preview sampling keeps
+fractional phase, so check actual throughput and overwrites after an
+upgrade. Before reverting, stop capture and publish settings and inventory
+without `detector.activity` or `packet_jitter_ms` using the newer reader.
+Update the inventory and revision pins together. No SQL, client or
+model migration is needed.
+
 Camera 0.33.0 adds [private policy capabilities](README.md#policy-verification).
 Keep the agent alert map empty during upgrade or rollback. The agent
 adds a nullable `camera_policies.fact_key`. Older saves need a fresh

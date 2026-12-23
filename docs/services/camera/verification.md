@@ -2368,6 +2368,68 @@ and kiosk consent need verification. The trial made no ownership change.
   separate from accuracy estimates. [Measure each stage](../../todo.md#camera-service-follow-ups)
   before another live comparison.
 
+## Direct motion trial
+
+2026-12-23 UTC. Camera 0.34.0 development, following the
+[temporary snapshot comparison](#temporary-camera-comparison).
+The [trial command](../../../services/camera/README.md#local-motion-trial)
+shares preview ingestion, motion analysis, object inference and tracking
+with the service. It has no visit writer or alert publisher.
+
+**Approved live check.** The owner supplied private endpoints and approved
+one camera for at most 30 minutes. The temporary read-only CPU container
+used the existing 0.33.0 runtime with candidate source mounted, logging
+and swap disabled and a hard stop. It opened video only. It did not save
+footage, open a gallery, match names, learn, send alerts or change the
+working face service or recorder. Stopped early. Verified removal of the
+test containers and deleted the temporary endpoint files.
+
+- The first run recovered an old keyframe but dropped most dependent
+  packets. On 200 HEVC packets the nominal duration was 50 ms, while
+  actual ordered spacing ranged from 1 to 117 ms. The default 2 ms
+  check broke the decode chain. After synthetic checks, used a 75 ms
+  deviation allowance on that input and required a dependent picture
+  for the rewind check. This can mask real loss within the tolerance.
+  Presentation gaps, timestamp uncertainty and alignment checks remain.
+- Through the last complete report of the corrected run, about 155 s,
+  the reader handled 1,532 sampled previews at 1536 × 432. It skipped
+  inference on 805 and scanned 727 with no detector timeouts. Ten stale
+  preview inputs and one overwritten sample were counted separately.
+  An earlier 7680 × 2160 dependent frame decoded 15,022 ms behind
+  the newest compressed packet. The ring held about 22 seconds at
+  steady state. A successful point decode does not prove continuous
+  coverage or main/preview synchronization.
+- Two owner-confirmed passes corresponded to two windows with reliable
+  person matches, five frames for the moving pass and 46 for the pass
+  with a pause. Across the 51 matched frames the mean from preview
+  arrival to decision was 76 ms. This excludes camera and transport
+  delay. The two earlier snapshot walks were different events.
+  This is a functional result and cannot estimate recall. Multiple
+  tentative starts occurred. Competing vehicle motion was reported on
+  the first pass. An animal classification was unverified.
+
+**Offline checks.** A generated short walk initially produced only a
+single person candidate with fixed tiles. Whole-scene coverage plus a
+moving crop recovered a confirmed track. [Motion tests](../../../services/camera/tests/test_motion.py)
+exercise small edge movement, masks, lighting changes, noise, repeats,
+timeouts, periodic recovery, 126 seconds across three reporting segments
+and a generated RTSP walk with actual CPU inference and rewind.
+The [service test](../../../services/camera/tests/test_rtsp_visit.py)
+created a person visit in temporary PostgreSQL with no HA input.
+After the live trial, added alternating close crops for two separated
+motion peaks and per-segment summaries. Those changes have synthetic
+coverage only. Simulated Coral fallback also exposed an asyncio timeout
+reported as a lost worker under Python 3.11. Fixed and retested it.
+
+183 distinct targeted tests passed across runs, including the initially
+skipped broker and scene-selector checks with their isolated prerequisites.
+Both Compose variants validated with synthetic inputs. Built CPU image
+`havencore-camera:0.34.0` locally and passed the isolated shadow smoke test.
+No installation, production activation, physical Coral run or client change.
+Check competing subjects, day and night, relative stream timing and
+actual packet loss before testing the face path. Keep the
+[release checks](#release-and-recovery) separate.
+
 ## Release and recovery
 
 Use the [quick start](runbook.md) for dashboard access.

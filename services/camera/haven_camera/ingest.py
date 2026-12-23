@@ -68,7 +68,7 @@ class Buffer:
         self._last_order: int | None = None
         self._offset = 0
         self._slew_ms = 0
-        self._sampled: int | None = None
+        self._next_sample: int | None = None
 
     def _pop(self) -> Video:
         item = self.pending.popleft()
@@ -88,7 +88,7 @@ class Buffer:
             self.ring.clear()
         self.epoch += 1
         self.start_ms = now
-        self.last_ms = self._format = self._last_order = self._sampled = None
+        self.last_ms = self._format = self._last_order = self._next_sample = None
 
     def current(self, item: Video, now: int) -> bool:
         return (
@@ -169,14 +169,18 @@ class Buffer:
         if self.gaps and self.gaps[-1].end_ms is None:
             gap = self.gaps.pop()
             self.gaps.append(Gap(gap.reason, gap.start_ms, arrival))
-        if (
-            self.stream.role == "sub"
-            and self._sampled is not None
-            and (order - self._sampled) * self.stream.detect_fps < 1000
-        ):
-            self.counts["sampled_out"] += 1
-            return False
-        self._sampled = order
+        if self.stream.role == "sub":
+            # Keep phase in fractional milliseconds. Restarting the interval
+            # on each accepted sample can discard every second 15 fps frame
+            # (66/67 ms), or reduce a 10 fps request to 7.5 fps.
+            fps = self.stream.detect_fps
+            tick = order * fps
+            if self._next_sample is None or tick >= self._next_sample + 1000:
+                self._next_sample = tick
+            if tick + fps - 1 < self._next_sample:
+                self.counts["sampled_out"] += 1
+                return False
+            self._next_sample += 1000
         observed = self._offset + h.millis(h.pts)
         uncertainty = None
         if isinstance(self.stream.source, Path) and h.presentation_ms is not None:

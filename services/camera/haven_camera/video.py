@@ -39,6 +39,7 @@ LOCAL_NETWORKS = tuple(
 class RingLimits(Model, frozen=True):
     seconds: int = Field(ge=1, le=120)
     bytes: int = Field(ge=1, le=256 * 1024 * 1024)
+    packet_jitter_ms: int = Field(2, ge=2, le=100)
 
 
 class Stream(Model, frozen=True):
@@ -122,6 +123,7 @@ def bind_stream(
         raise SettingsError("paired streams unavailable")
     physical = ("main" if role == "sub" else "sub") if reverse else role
     timing = None
+    jitter = 2
     if binding.adapter == "fixture":
         source = paths.get((binding.ref, physical))
         if not isinstance(source, Path):
@@ -130,6 +132,7 @@ def bind_stream(
         inlet = binding.rtsp.sub if physical == "sub" else binding.rtsp.main
         source = endpoint(endpoints, inlet.endpoint_ref)
         timing = inlet.timing
+        jitter = inlet.packet_jitter_ms
     else:
         raise SettingsError("stream unavailable")
     return Stream(
@@ -142,6 +145,7 @@ def bind_stream(
         ring=RingLimits(
             seconds=capture.pre_roll_s + capture.post_roll_s,
             bytes=capture.ring_mib * 1024 * 1024,
+            packet_jitter_ms=jitter,
         )
         if role == "main"
         else None,
