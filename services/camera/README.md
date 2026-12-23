@@ -786,6 +786,40 @@ each group of three. Check moving matches, native crops, searches,
 stalls, live overwrites, CPU and peak RSS alongside throughput.
 See the [results](../../docs/services/camera/verification.md#clear-worker-reuse).
 
+#### Compare Coral placement in two-pass replay
+
+This [hardware benchmark](tests/coral_replay.py) requires a separately
+approved USB trial. Use the [pinned worker and models](#runtime-and-model-pins)
+and the [combined replay environment](#combined-clear-replay). It generates
+one camera's input locally. It opens no endpoints, writes no visits and
+leaves service configuration alone.
+
+From `services/camera` with the camera environment active, set `worker` to
+the Coral Python interpreter and `models` to the local model directory.
+
+```sh
+out=$(mktemp -d)
+for scene in busy sustained; do
+  OPENBLAS_NUM_THREADS=1 PYTHONPATH=.:tests python -B tests/coral_replay.py \
+    --coral-python "$worker" --case "$scene" \
+    --coral-model "$models/ssd_mobilenet_v1_coco_quant_postprocess_edgetpu.tflite" \
+    --cpu-model "$models/ssd_mobilenet_v1_12.onnx" > "$out/$scene.jsonl" || break
+done
+```
+
+Each line reports one placement on the same four- or 24-second walk.
+The default order is CPU alone, Coral on Clear, Coral on Fluent, then a
+single Coral shared by both. Repeat `--placement` to select the order.
+Use `--mode replay` to omit optional native searches. The default is
+`search` with HEVC Clear. The worker must confirm USB delegation before
+the comparison starts. A USB failure cannot silently substitute CPU.
+
+Compare `usb_calls`, `cpu_s`, `person_ms`, `report.overwritten` and
+`report.replay` coverage, backlog and completion. CPU seconds include
+the warm delegate process. Startup is measured separately. Check each
+moving pass and label before interpreting speed. See the
+[hardware results](../../docs/services/camera/verification.md#two-pass-coral-comparison).
+
 #### Timing combined replay
 
 Use the same Linux setup and pinned model as [combined replay](#combined-clear-replay).

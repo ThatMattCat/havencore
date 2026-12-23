@@ -45,9 +45,12 @@ and [clients, clip contention and release rehearsal](camera-integration.md#cam-2
   Test independent guards, revocation, erasure and switchback while
   other cameras keep running. Check shared scanner fairness.
 
-- **Optional speedup.** If CPU detection is slow on Fluent or Clear,
-  consider [short Coral bursts after motion](camera-integration.md#when-to-try-the-coral).
-  Any hardware trial needs separate approval.
+- **Optional Coral integration.** The [hardware comparison](services/camera/verification.md#two-pass-coral-comparison)
+  favors a warm Coral for Fluent detection and CPU for Clear. The
+  two-pass worker still requires CPU. Before changing that guard,
+  verify independent detector configuration, CPU recovery and coverage
+  under contention. The USB adapter currently drops vehicle subtypes.
+  Review packaging and approve any further hardware trial separately.
 
 - **Validate direct tracking before expanding CAM-16.** The
   [temporary motion trial](services/camera/verification.md#direct-motion-trial)

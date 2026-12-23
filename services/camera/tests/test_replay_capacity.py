@@ -14,6 +14,7 @@ from unittest.mock import AsyncMock, Mock, patch
 
 EXTRAS = all(find_spec(name) for name in ("av", "lap", "numpy", "onnxruntime", "PIL"))
 if EXTRAS:
+    from coral_replay import SharedUSB
     from PIL import Image
     from replay_capacity import (
         MASKS,
@@ -58,6 +59,38 @@ if EXTRAS:
 class CapacityTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         self.stamp = Timestamp(("test", "sub"), 1, 1, 0, START, START, 1, object())
+
+    async def test_usb_comparison_serializes_whole_scans_and_counts_by_role(self):
+        detector = Recorded()
+        submitted = []
+
+        async def detect(image, deadline):
+            submitted.append((image, deadline))
+            await asyncio.sleep(0)
+            return ()
+
+        detector.detect = detect
+        usb = SharedUSB(detector)
+        main = replace(self.stamp, stream=("test", "main"))
+        first, second = await asyncio.gather(
+            usb.detect_frame(main, ("wide", "close"), lambda: True, 10),
+            usb.detect_frame(self.stamp, ("live",), lambda: True, 11),
+        )
+        self.assertEqual(submitted, [("wide", 10), ("close", 10), ("live", 11)])
+        self.assertEqual(usb.calls, {"main": 2, "sub": 1})
+        self.assertEqual(first.producer, detector.manifest)
+        self.assertEqual(second.producer, detector.manifest)
+
+    async def test_usb_comparison_never_counts_partial_or_stale_work(self):
+        detector = Recorded()
+        detector.detect = AsyncMock(side_effect=[(), asyncio.TimeoutError])
+        usb = SharedUSB(detector)
+        with self.assertRaises(asyncio.TimeoutError):
+            await usb.detect_frame(self.stamp, ("one", "two"), lambda: True, 10)
+        with self.assertRaises(StaleFrame):
+            await usb.detect_frame(self.stamp, ("stale",), lambda: False, 11)
+        self.assertFalse(usb.calls)
+        self.assertEqual(detector.detect.await_count, 2)
 
     def test_frame_threads_are_separate_and_keep_decoder_guards(self):
         for codec in ("hevc", "h264"):

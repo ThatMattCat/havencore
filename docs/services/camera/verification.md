@@ -5451,6 +5451,97 @@ bounded. If replay is late, incomplete or unsafe, keep the best
 existing report. The experiments used generated CPU video only.
 No live input, USB, recognition, visit writes, delivery or deployment.
 
+### Two-pass Coral comparison
+
+2026-12-23 UTC, camera 0.35.16. Separate owner-requested USB test
+with generated packets only. The [benchmark](../../../services/camera/README.md#compare-coral-placement-in-two-pass-replay)
+uses the [CAM-24m workload](#clear-worker-reuse) with and without extra
+region searches. One person crosses twice while a bicycle starts moving
+on the return. Compare the same packets across placements within each
+run. Fluent is 1536 × 432 H.264 at 10 fps. Clear is 7680 × 2160 HEVC
+at 20 fps, sampled at 10 fps. Each placement uses the same masks,
+scanner, tracker, 400 ms scan budget and bounded decoder reuse.
+
+**Hardware.** One physical 5 Gbit/s USB Coral, standard-clock runtime
+and [pinned worker](../../../services/camera/README.md#runtime-and-model-pins).
+Each run started one worker and checked the compiled operation was
+delegated. Startup including a black frame took 2.94–2.95 s. It stayed warm
+through the comparisons. The test counts successful USB image calls
+per pass and has no CPU fallback for those calls. Shared USB serializes
+whole scans. CPU uses one ONNX session for Fluent and two parallel
+sessions for Clear. The model weights differ, so coverage, crops and
+search counts can change. The deployed services did not participate.
+
+**Short burst.** Four seconds of video in the order shown. CPU time
+includes the parent, readers, recovery and USB worker through drain.
+It excludes fixture generation, model loading and worker startup.
+Person latency starts at first visibility. Drain starts at input end.
+
+| Coral on | USB calls Fluent / Clear | CPU core-s | Slower of two Fluent confirmations | Clear drain | Eligible Clear return views |
+|---|---:|---:|---:|---:|---:|
+| Neither | 0 / 0 | 33.98 | 379 ms | 1.90 s | 3 |
+| Clear | 0 / 82 | 25.13 | 409 ms | 2.10 s | 8 |
+| Fluent | 77 / 0 | 26.49 | 161 ms | 2.27 s | 3 |
+| Both | 77 / 82 | 13.46 | 161 ms | 1.94 s | 8 |
+
+All four saw both passes and the moving bicycle with no overwritten
+previews. The short walk often ends before the first Clear chunk
+finishes. Use the longer comparison for throughput.
+
+**24 seconds with searches.** Six repeats of the same drawing. Ran
+the placements in reverse order using `--case sustained --placement both
+--placement fluent --placement clear --placement cpu`. Fluent person p95
+uses all 12 passes, so it is the slowest confirmation here. Throughput
+counts validated samples divided by chunk service time during input,
+as in CAM-24m. A rate over 10 means the worker had some spare capacity.
+The input rate stayed fixed.
+
+| Coral on | USB calls Fluent / Clear | Fluent person p95 | Overwritten previews | Clear samples/s | Clear drain | CPU core-s |
+|---|---:|---:|---:|---:|---:|---:|
+| Neither | 0 / 0 | 448 ms | 1 | 11.20 | 1.86 s | 211.37 |
+| Clear | 0 / 507 | 496 ms | 5 | 10.96 | 2.34 s | 144.64 |
+| Fluent | 477 / 0 | 166 ms | 0 | 10.27 | 2.14 s | 157.15 |
+| Both | 477 / 507 | 210 ms | 0 | 9.21 | 3.54 s | 80.90 |
+
+Every placement confirmed all person passes and moving bicycles on
+both streams. All validated 480 Clear pictures, sampled 240 and had
+zero scan gaps. With one shared Coral, Clear lag at 6, 12 and 18 s
+of processed footage grew from 2.51 to 3.40 to 3.73 s. It caught up
+after input stopped. The other three peaked at 2.57 s or less.
+
+Clear on Coral yielded 48 eligible return views versus 18 on CPU,
+and 30 extra region searches versus 42. The test stopped at candidate
+views. The [TFLite adapter](../../../services/camera/haven_camera/tflite.py)
+currently preserves broad vehicles but drops the vehicle subtype.
+Clear on CPU suggested bicycle and also returned six extra vehicle
+boxes across the six repeats. Neither detector's real accuracy follows
+from this scene.
+
+**24 seconds without extra searches.** This most closely approximates
+the [CAM-25e pilot](#guarded-two-pass-worker). Run the same benchmark
+with `--case sustained --mode replay --placement cpu --placement fluent`.
+
+| Coral on | USB calls Fluent / Clear | Fluent person p95 | Overwritten previews | Clear samples/s | Clear drain | CPU core-s |
+|---|---:|---:|---:|---:|---:|---:|
+| Neither | 0 / 0 | 419 ms | 0 | 11.73 | 1.74 s | 206.22 |
+| Fluent | 477 / 0 | 162 ms | 0 | 11.38 | 1.44 s | 149.71 |
+
+Both confirmed all 12 person crossings and all six moving bicycles on
+each stream. Clear decoded 480 pictures, sampled 240, produced 102 crops
+and finished without gaps in both runs. Moving Fluent detection to a
+warm Coral cut person confirmation time by 61% at p95 and CPU work by
+27%. Clear processed slightly fewer samples per second during input.
+The shorter final drain alone does not establish a throughput gain.
+
+**Recommendation.** Try Coral on Fluent with CPU Clear first. Keep the
+delegate ready between motion bursts to avoid paying startup on each
+visit. Test CPU fallback and competing load before changing defaults.
+Each configuration ran once per scene and mode. This benchmark omits
+the full service, recognition, storage and delivery. Multi-camera load,
+continuous operation and performance under CPU contention remain open.
+The two-pass pilot still requires CPU. Separately, 70 offline Coral,
+replay, reuse and Clear track tests passed from the source archive.
+
 ### Private visit staging
 
 CAM-25a, 2026-12-23 UTC, camera 0.35.11. **Complete intervals stayed

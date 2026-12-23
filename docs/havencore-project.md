@@ -1829,6 +1829,13 @@ Disabled entities stayed disabled. See the
 change, physical phone or kiosk check, live recognition trial or
 processing cutover was part of this check.
 
+**Two-pass USB Coral, 2026-12-23 UTC.** The [placement comparison](services/camera/verification.md#two-pass-coral-comparison)
+used the physical accelerator with one generated camera. Without extra
+searches, Fluent on Coral and Clear on CPU reduced person confirmation
+p95 from 419 to 162 ms and total CPU work by 27%. Sharing the device with
+searches on dropped Clear below 10 samples/s. The pilot remains CPU
+only. No camera access, matching, installation or deployment.
+
 **USB Coral, 2026-12-22.** The [synthetic hardware check](services/camera/verification.md#usb-coral-results)
 verified delegated inference and 55.53–56.58 tiled calls/s. All 72 scans
 from three simulated cameras finished within 200 ms. Separately, ONNX

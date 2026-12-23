@@ -262,11 +262,15 @@ still need checks before rollout.
 
 ### When to try the Coral
 
-**Optional acceleration for either pass.** Start on CPU. If object
-detection slows the first report or delays better details, the existing
-USB Coral could handle short bursts after motion on Fluent, Clear or
-both. CPU alone is sufficient when it meets the timing and coverage
-goals. No Coral comparison or hardware trial is required.
+**Optional acceleration.** The [physical Coral comparison](services/camera/verification.md#two-pass-coral-comparison)
+favored Coral for Fluent and CPU for Clear when prompt person detection
+matters. Without extra searches, this split cut person confirmation p95
+from 419 to 162 ms and reduced total CPU work by 27%. CPU alone processed
+Clear fastest. With searches, the split kept up at 10.27 samples/s
+while sharing one Coral fell behind at 9.21 samples/s. These results come
+from short generated walks. The two-pass pilot still requires CPU.
+Keep CPU as a fallback. If CPU capacity becomes a blocker again,
+review the measured alternatives before adding more optimization steps.
 
 The [earlier USB trial](services/camera/verification.md#usb-coral-results)
 measured about 55–57 tiled detector calls/s against about 38 for ONNX
@@ -274,10 +278,10 @@ CPU on drawings. The models differ. Three busy cameras at ten scans/s
 and two calls per scan could demand **60 calls/s**. Quiet scenes usually
 need less. Measure actual demand and fairness before choosing a backend.
 
-For a separately approved standard-clock USB trial, measure time to
-first result after idle, coverage, CPU savings and replay delay during
-bursts. Evaluate sustained use separately. Check errors, latency,
-heat where observable, disconnect, restart, reduced-rate CPU fallback
+The delegate took about 2.94 s to start, so test keeping it ready
+between motion bursts. Evaluate sustained use separately with owner
+approval. Check errors, latency, heat where observable, disconnect,
+restart, reduced-rate CPU fallback
 and recovery. Confirm the [runtime and packaging constraints](services/camera/verification.md#pinned-release-rehearsal)
 before considering deployment. Short runs leave continuous reliability
 unproven. The Coral does not decode HEVC, track objects or match faces.

@@ -33,7 +33,7 @@ from haven_camera.clear_tracks import ClearFrame, ClearTracks
 from haven_camera.clear_worker import HEAP_SUPPORTED
 from haven_camera.coral import CoralPool, CoverageGap
 from haven_camera.cpu import CpuDetector
-from haven_camera.detection import Scanner
+from haven_camera.detection import FrameDetector, Scanner
 from haven_camera.domain import Detection
 from haven_camera.face_views import CroppedPicture
 from haven_camera.ingest import Limits, SampleClock, Supervisor, _now
@@ -395,7 +395,7 @@ class Replay:
         labels: Labels,
         capture: Supervisor,
         profile: EffectiveCamera,
-        pool: TrialPool,
+        pool: FrameDetector,
         trigger: Video,
         fps: int,
         detail: bool,
@@ -582,8 +582,8 @@ def timing(finished: int | None, end: int, last: int | None) -> dict:
 async def visit(
     name: str,
     scene: Scene,
-    pool: TrialPool,
-    clear_pool: TrialPool,
+    pool: FrameDetector,
+    clear_pool: FrameDetector,
     mode: str,
     fps: int,
     stall: bool,
@@ -606,12 +606,21 @@ async def visit(
                 ),
             )
         )
-    profile = camera(preferred="cpu", activity={"focus": True})
-    profile = replace(
-        profile,
-        camera=profile.camera.model_copy(update={"id": name}),
-        binding=profile.binding.model_copy(update={"camera": name}),
-        masks=MASKS,
+
+    def profile_for(detector):
+        config = camera(
+            preferred=detector.manifest.adapter_id, activity={"focus": True}
+        )
+        return replace(
+            config,
+            camera=config.camera.model_copy(update={"id": name}),
+            binding=config.binding.model_copy(update={"camera": name}),
+            masks=MASKS,
+        )
+
+    profile = profile_for(pool)
+    clear_profile = (
+        profile if pool.manifest == clear_pool.manifest else profile_for(clear_pool)
     )
     scanner = Scanner(profile, pool)
     gate = (
@@ -663,7 +672,7 @@ async def visit(
                         start,
                         labels,
                         capture,
-                        profile,
+                        clear_profile,
                         clear_pool,
                         frame,
                         fps,
