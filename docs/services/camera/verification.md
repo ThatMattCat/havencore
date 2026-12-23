@@ -4639,6 +4639,123 @@ before any overlap. Require a complete paced run with useful detail
 before connecting visits. No service change, live inputs, hardware
 trial, recognition, delivery or deployment.
 
+### Dedicated Clear detector
+
+CAM-24i, 2026-12-23 UTC, camera 0.35.10. **Ready scans passed on
+both codecs.** A dedicated CPU detector sustained 13.43–17.56 Clear
+scans/s with zero Fluent overwrites. Sharing one detector yielded
+9.17–9.40 scans/s and cost Fluent 13–18 previews per walk. Test both
+stages together before connecting visits.
+
+**Method.** Run the [detector comparison](../../../services/camera/README.md#dedicated-clear-detector)
+on one generated camera with working local asyncio wake-ups. Group 1
+used the checkout and group 2 repeated from the source archive with
+fresh fixtures. The 20 runs used the 24 s [paced walk](#paced-replay-capacity)
+on HEVC and H.264. Each codec starts with Fluent alone, then repeats
+the four-band and [heap preparations](#native-rgb-allocation)
+alongside Fluent. The two scan runs use the same 40 masked 1536 × 432
+Clear previews from the heap trial. Each matched the control bytes.
+Both runs keep the compressed reader at 20 fps, pick every other
+packet and use its current Clear stamp. Fluent stays at 10 fps.
+Each pass has its own scanner and tracker. No coordinates or identity
+cross streams. These scans omit Clear decode, native crops and detail
+searches.
+
+The [test harness](../../../services/camera/tests/replay_capacity.py)
+first shares one CPU detector and FIFO, then gives Clear a dedicated
+FIFO and a second [CPU SSD session](../../../services/camera/haven_camera/cpu.py).
+Each loads the same checksum-pinned 29,461,455-byte graph. ONNX
+Runtime uses four intra-op threads and one inter-op thread per session.
+Each stream can have one frame waiting or in service. The 400 ms
+scan deadline includes queue time. The 28 s / 64 MiB ring, single
+recovery slot and 10 s chunk limit remain in force.
+
+**Clear throughput and lag.** Count only whole two-second chunks
+validated before input ended. Divide by their service time including
+queue waits. This excludes time waiting for more input and the drain.
+Samples include quiet frames. Scans count only detector submissions,
+even when a submission makes two model calls. Lag is elapsed time
+minus validated source end, at the first and last such chunks. Peak
+pending includes work in progress. Oldest waiting excludes it.
+Drain starts at the end of input. First track starts at the beginning
+of measured input. Person confirmation starts at first visibility
+on each pass.
+
+| Clear run | Scans/s | Samples/s | Source s validated by 24 s | First / last lag s | Peak pending s | Oldest waiting s | Drain s | First / person p95 ms |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| HEVC 1 shared | 9.402 | 9.450 | 20 | 2.350 / 3.402 | 5.402 | 3.402 | 3.128 | 2545 / 3786 |
+| HEVC 1 dedicated | 17.310 | 17.390 | 22 | 1.360 / 1.411 | 3.425 | 1.425 | 1.386 | 2438 / 2466 |
+| H.264 1 shared | 9.170 | 9.221 | 18 | 2.153 / 3.835 | 6.000 | 4.009 | 3.587 | 2438 / 4279 |
+| H.264 1 dedicated | 13.431 | 13.493 | 22 | 1.719 / 1.640 | 3.771 | 1.771 | 1.723 | 2489 / 2533 |
+| HEVC 2 shared | 9.346 | 9.393 | 20 | 2.149 / 3.606 | 5.606 | 3.606 | 3.280 | 2392 / 3862 |
+| HEVC 2 dedicated | 14.768 | 14.835 | 22 | 1.406 / 1.752 | 3.788 | 1.788 | 1.566 | 2500 / 2544 |
+| H.264 2 shared | 9.269 | 9.316 | 20 | 2.016 / 3.848 | 5.848 | 3.848 | 3.446 | 2413 / 4072 |
+| H.264 2 dedicated | 17.556 | 17.636 | 22 | 1.218 / 1.358 | 3.403 | 1.403 | 2.127 | 2367 / 2460 |
+
+All eight scan runs covered 480 packets without gaps, processing
+240 previews with one quiet sample, 239 submissions and 477 model
+calls each. With a dedicated detector, all 11 chunks validated
+during input took under 1.59 s each. Lag after these chunks stayed
+below 1.79 s. Only the final chunk needed to drain. In the H.264
+repeat that chunk took 2.092 s, slower than its source duration.
+Across the four dedicated runs, dividing all 239 scans by service
+time including the drain still gave 13.26–17.01 scans/s. Check the
+tail again under combined load. The largest sampled ring was 24.5 MiB.
+
+**Fluent and resources.** Each first track is a single observation.
+Person p95 covers 12 outbound and return passes. Wait is p95 time
+from requesting the detector until dispatch. CPU sums parent and
+child core-seconds through drain with models loaded. Threads are
+the peak in the parent. Peak RSS sums parent and reader memory,
+including the 76 MiB fixture in scan runs. Both peaks are sampled
+every 50 ms. Shared pages and allocator reuse affect the comparison.
+
+| Run | First / person p95 ms | Overwrites | Wait Fluent / Clear ms | Fluent calls | CPU s | Threads | Peak MiB |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| HEVC 1 Fluent | 370 / 375 | 0 | 0.04 / — | 477 | 66.9 | 6 | 341.7 |
+| HEVC 1 shared | 423 / 871 | 13 | 42.91 / 42.84 | 451 | 115.0 | 8 | 514.2 |
+| HEVC 1 dedicated | 412 / 365 | 0 | 0.05 / 0.02 | 477 | 127.7 | 12 | 631.7 |
+| H.264 1 Fluent | 380 / 376 | 0 | 0.04 / — | 477 | 67.0 | 6 | 526.3 |
+| H.264 1 shared | 379 / 544 | 18 | 43.49 / 43.35 | 441 | 115.5 | 8 | 656.5 |
+| H.264 1 dedicated | 417 / 409 | 0 | 0.06 / 0.03 | 477 | 144.6 | 12 | 695.0 |
+| HEVC 2 Fluent | 375 / 382 | 0 | 0.04 / — | 477 | 66.7 | 6 | 343.8 |
+| HEVC 2 shared | 380 / 541 | 15 | 42.74 / 42.67 | 447 | 114.4 | 8 | 503.7 |
+| HEVC 2 dedicated | 418 / 410 | 0 | 0.07 / 0.03 | 477 | 137.2 | 13 | 639.2 |
+| H.264 2 Fluent | 379 / 380 | 0 | 0.04 / — | 477 | 66.4 | 6 | 520.3 |
+| H.264 2 shared | 382 / 560 | 16 | 43.27 / 43.43 | 445 | 115.1 | 8 | 649.2 |
+| H.264 2 dedicated | 415 / 365 | 0 | 0.06 / 0.02 | 477 | 128.4 | 11 | 707.3 |
+
+The second session added 3–5 observed parent threads, 38.5–135.5 MiB
+of peak RSS and 12.7–29.1 core-seconds per walk relative to sharing.
+The extra work includes Fluent frames saved from overwrite. Total
+Clear queue time fell from 7.84–7.92 s to 4–5 ms.
+
+**Moving coverage.** Every scanned stream confirmed all six outbound
+walks, six returns and six moving bicycle passes. The moving score
+excludes the parked bicycle. Each Clear run confirmed 84/90 outbound,
+30/72 return and 72/114 moving bicycle samples with 18 eligible
+return views. Fluent matched these counts both alone and with the
+dedicated detector. With sharing, Fluent confirmed 78–80, 23–26
+and 64–68 respectively with 12–15 eligible return views. No native
+crops were requested. The four heap preparations again sustained
+12.71–14.00 masked previews/s with no Fluent losses.
+
+**Expiry and cancellation.** [Generated checks](../../../services/camera/tests/test_replay_capacity.py)
+held Clear in the queue until its packet expired. No model call
+started. Expiry during inference discarded the result. A late reply
+after cancellation at the scan deadline left a gap with no validated
+coverage. Cancelling a queued scan freed admission while Fluent
+continued. Cancelling an active scan released the recovery slot,
+discarded the chunk and prevented continuation. A second Clear
+frame was refused while the first was active. Fluent could still
+dispatch independently. The [CPU adapter check](../../../services/camera/tests/test_detection.py)
+kept the native slot occupied until the cancelled call exited.
+
+**Decision.** Keep the second detector experimental. Test [bounded
+overlap](../../camera-integration.md#cam-24) with exact crops, useful
+detail and draining backlog before CAM-25. No service change, live
+input, hardware trial, recognition, deployment or delivery.
+
 ## Release and recovery
 
 Use the [quick start](runbook.md) for dashboard access.

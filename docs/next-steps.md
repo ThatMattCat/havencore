@@ -272,18 +272,27 @@ Never transfer boxes or names between streams.
   [repeat commands](../services/camera/README.md#native-rgb-allocation),
   design, camera plan, milestones and board. No runtime or live changes.
 
-- [ ] CAM-24i · Reduce competition for CPU scans
+- [x] CAM-24i · Reduce competition for CPU scans
   Test one bounded CPU alternative against the [shared detector](services/camera/verification.md#native-rgb-allocation).
   Require 10 ready Clear scans/s with prompt Fluent. Repeat both
   codecs. Measure drops, coverage, lag and resources. Test expiry
   and cancellation. Hold CAM-25 and revise on failure.
+  **Ready scans passed.** A [dedicated detector](services/camera/verification.md#dedicated-clear-detector)
+  sustained 13.43–17.56 scans/s on both codecs over two trials
+  with all moving passes and zero Fluent overwrites. CPU and peak
+  memory rose. The last H.264 chunk took 2.09 s on repeat. Verified
+  queued expiry, late replies and cancellation. Passed 155 camera
+  tests including isolated loopback, 34 source archive repeats,
+  three queue tests and Ruff. Updated [repeat commands](../services/camera/README.md#dedicated-clear-detector),
+  design, camera plan, milestones and board. Synthetic only.
+  No service change. Hold CAM-25 for combined replay.
 
 - [ ] CAM-24j · Verify combined one-camera capacity
-  After both [stages](camera-integration.md#cam-24) pass, test
-  bounded overlap. Run the full paced trial on both codecs at
-  10 fps. Require prompt Fluent, moving coverage, exact masked
-  crops, useful detail and a stable backlog that drains.
-  On failure keep Fluent, hold CAM-25 and revise the queue.
+  Test bounded overlap of [both stages](camera-integration.md#cam-24)
+  on both codecs at 10 fps. Repeat the full paced trial. Require
+  prompt Fluent, moving coverage, exact masked crops, useful detail
+  and a stable backlog that drains. On failure keep Fluent,
+  hold CAM-25 and revise the queue.
 
 ### CAM-25 · Improve one visit over time
 

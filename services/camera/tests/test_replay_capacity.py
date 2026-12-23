@@ -22,6 +22,7 @@ if EXTRAS:
         Usage,
         compare,
         timing,
+        trial,
     )
     from replay_worker import BANDS, BandedRGB, experiment, frame_codec, worker_env
     from test_detection import Recorded
@@ -87,7 +88,7 @@ class CapacityTests(unittest.IsolatedAsyncioTestCase):
 
         def stat(pid):
             # A name containing parentheses and spaces still occupies one field.
-            fields = {10: pid * 100, 14: pid * 2, 15: pid, 24: 20}
+            fields = {10: pid * 100, 14: pid * 2, 15: pid, 20: pid - 30, 24: 20}
             return f"{pid} (test) child) S " + " ".join(
                 str(fields.get(i, 0)) for i in range(4, 25)
             )
@@ -101,6 +102,7 @@ class CapacityTests(unittest.IsolatedAsyncioTestCase):
             usage.sample()
         self.assertEqual(usage.cpu, {42: (4200, 84, 42)})
         self.assertEqual(usage.peak, 60)
+        self.assertEqual(usage.parent_threads, 10)
 
     def test_bands_keep_native_and_preview_mask_edges_across_every_join(self):
         import av
@@ -287,6 +289,17 @@ class CapacityTests(unittest.IsolatedAsyncioTestCase):
             await asyncio.wait_for(entered.wait(), 1)
             main = replace(self.stamp, stream=("test", "main"))
             ready = Mock(return_value=True)
+            cancelled = asyncio.create_task(
+                pool.detect_frame(main, (None,), ready, deadline)
+            )
+            await asyncio.sleep(0)
+            self.assertIn(main.stream, pool.queued)
+            cancelled.cancel()
+            with self.assertRaises(asyncio.CancelledError):
+                await cancelled
+            self.assertNotIn(main.stream, pool.pending)
+            self.assertFalse(pool.queued)
+            self.assertFalse(live.done())
             replay = asyncio.create_task(
                 pool.detect_frame(main, (None,), ready, deadline)
             )
@@ -300,10 +313,63 @@ class CapacityTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(pool.calls, {"sub": 1})
             self.assertGreater(pool.clear_wait, 0)
             self.assertEqual(
-                {k: len(v) for k, v in pool.waits.items()}, {"main": 1, "sub": 1}
+                {k: len(v) for k, v in pool.waits.items()}, {"main": 2, "sub": 1}
             )
             self.assertFalse(pool.queued)
             cpu.detect.assert_awaited_once()
+
+    async def test_dedicated_scan_never_queues_fluent_or_a_second_clear_frame(self):
+        model = Path("unused")
+        cpu = Mock(size=CpuDetector.size, manifest=CpuDetector.manifest)
+        cpu.detect = AsyncMock(return_value=())
+        extra = Mock(size=CpuDetector.size, manifest=CpuDetector.manifest)
+        started, release = asyncio.Event(), asyncio.Event()
+
+        async def detect(*args):
+            started.set()
+            await release.wait()
+            return ()
+
+        extra.detect = AsyncMock(side_effect=detect)
+
+        async def visit(name, scene, live, clear, *args):
+            sub = replace(self.stamp, stream=(name, "sub"))
+            main = replace(self.stamp, stream=(name, "main"))
+            deadline = asyncio.get_running_loop().time() + 2
+            job = asyncio.create_task(
+                clear.detect_frame(main, (None, None), lambda: True, deadline)
+            )
+            try:
+                await asyncio.wait_for(started.wait(), 1)
+                with self.assertRaisesRegex(CoverageGap, "busy"):
+                    await clear.detect_frame(main, (None,), lambda: True, deadline)
+                await asyncio.wait_for(
+                    live.detect_frame(sub, (None,), lambda: True, deadline), 1
+                )
+                self.assertFalse(job.done())
+                cpu.detect.assert_awaited_once()
+            finally:
+                release.set()
+                await job
+            self.assertFalse(clear.pending or clear.queued)
+            return {"live": {"first_track_ms": None, "first_ms": {}}}
+
+        with (
+            patch("replay_capacity.CpuDetector", return_value=extra) as load,
+            patch("replay_capacity.visit", visit),
+        ):
+            args = model, cpu, (model, model, []), "busy", "hevc"
+            for n, mode, fps in ((3, "scan", 10), (1, "scan", 5), (1, "replay", 10)):
+                with self.assertRaisesRegex(ValueError, "one ready walk"):
+                    await trial(*args, n, mode, fps, dedicated=True)
+            result = await trial(*args, 1, "scan", dedicated=True)
+        load.assert_called_once_with(model)
+        self.assertEqual(result["cpu_sessions"], 2)
+        self.assertEqual(result["calls"], {"sub": 1, "main": 2})
+        self.assertEqual(result["pool"], {"busy": 1, "cpu_frames": 2})
+        for role in ("sub", "main"):
+            self.assertEqual(result["wait_ms"][role]["samples"], 1)
+            self.assertIn(role, result["inference_s"])
 
 
 @unittest.skipUnless(EXTRAS, "requires video and detection extras")
@@ -394,13 +460,15 @@ class StageTests(unittest.IsolatedAsyncioTestCase):
             ("stages", [(False, False)]),
             ("resize", [(False, False), (True, False)]),
             ("heap", [(True, False), (True, True)]),
+            ("detectors", [(True, False), (True, True)]),
         ):
             with self.subTest(comparison=comparison):
                 await self.check_comparison(comparison, variants)
 
     async def check_comparison(self, comparison, variants):
         scene = self.path, self.path, [{}] * 40
-        result = {"cameras": [{"stage": {"covered_ms": 4000}}]}
+        stage = {"covered_ms": 4000, "stage_complete": True}
+        result = {"cameras": [{"stage": stage}]}
         with (
             patch("replay_capacity.CpuDetector"),
             patch("replay_capacity.trial", return_value=result) as trial,
@@ -411,17 +479,43 @@ class StageTests(unittest.IsolatedAsyncioTestCase):
                 Path("unused"), {"busy": scene}, "h264", (1,), 10, comparison=comparison
             )
         calls = trial.await_args_list
+        scans = [False, True] if comparison == "detectors" else [False]
+        prep = calls[1 : -len(scans)]
         self.assertEqual(
             [c.args[6] for c in calls],
-            ["fluent"] + ["prepare"] * len(variants) + ["scan"],
+            ["fluent"] + ["prepare"] * len(variants) + ["scan"] * len(scans),
         )
+        self.assertEqual([c.kwargs["dedicated"] for c in calls[-len(scans) :]], scans)
         self.assertEqual(
-            [(c.kwargs["bands"], c.kwargs["heap"]) for c in calls[1:-1]], variants
+            [(c.kwargs["bands"], c.kwargs["heap"]) for c in prep], variants
         )
         self.assertTrue(all(c.args[2] is scene for c in calls))
-        for call in calls[1:-1]:
+        self.assertEqual(ready.call_count, len(scans))
+        for call in prep:
             self.assertTrue(call.kwargs["threaded"])
-            self.assertIs(call.kwargs["samples"], ready.call_args.args[1])
+            for fixture in ready.call_args_list:
+                self.assertIs(call.kwargs["samples"], fixture.args[1])
+
+    async def test_detector_comparison_refuses_partial_heap_preparation(self):
+        stage = {"covered_ms": 4000, "stage_complete": False}
+        with (
+            patch("replay_capacity.CpuDetector"),
+            patch(
+                "replay_capacity.trial", return_value={"cameras": [{"stage": stage}]}
+            ),
+            patch("replay_capacity.ReadyWalk") as ready,
+            patch("builtins.print"),
+            self.assertRaisesRegex(ValueError, "complete heap"),
+        ):
+            await compare(
+                Path("unused"),
+                {"sustained": object()},
+                "hevc",
+                (1,),
+                10,
+                comparison="detectors",
+            )
+        ready.assert_not_called()
 
     def test_rate_excludes_waiting_for_input_and_work_finished_after_input(self):
         replay = self.replay([])
@@ -431,6 +525,10 @@ class StageTests(unittest.IsolatedAsyncioTestCase):
         report = replay.stage_report("prepare")
         self.assertEqual(report["covered_during_input_ms"], 4000)
         self.assertEqual(report["under_load_fps"], 12.5)
+        replay.chunk_scans.update({2000: 19, 4000: 39, 6000: 59})
+        report = replay.stage_report("scan")
+        self.assertEqual(report["scans_during_input"], 39)
+        self.assertEqual(report["under_load_scans_s"], 12.188)
 
     async def test_ready_samples_use_fresh_stamps_across_chunks_and_loop(self):
         ready = ReadyWalk(self.path, self.samples)
@@ -464,3 +562,78 @@ class StageTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(report["gaps"], ["evicted"])
         self.assertEqual(report["unprocessed"], 60)
         self.assertEqual(report["covered_ms"], 0)
+
+    async def ready_scan(self, detect):
+        cpu = Mock(size=CpuDetector.size, manifest=CpuDetector.manifest, detect=detect)
+        pool = TrialPool([PLANE.camera], Path("unused"), cpu)
+        await pool.__aenter__()
+        self.addAsyncCleanup(pool.__aexit__)
+        self.profile = replace(camera(preferred="cpu", motion=False), masks=MASKS)
+        self.detector = pool
+        replay = self.replay()
+        replay.advance(self.start + 5800, final=True)
+        ready = ReadyWalk(self.path, self.samples)
+        decode = patch("haven_camera.ingest.decode", ready.decode)
+        decode.start()
+        self.addCleanup(decode.stop)
+        return pool, replay
+
+    async def test_expiry_while_queued_prevents_clear_dispatch(self):
+        detect = AsyncMock(return_value=())
+        pool, replay = await self.ready_scan(detect)
+        queued = asyncio.Event()
+        admit = pool._admit
+
+        async def wait_for_slot(*args):
+            queued.set()
+            return await admit(*args)
+
+        with patch.object(pool, "_admit", wait_for_slot):
+            async with pool._lock:
+                job = asyncio.create_task(replay.drain())
+                await asyncio.wait_for(queued.wait(), 1)
+                self.assertIn(self.main.stream.key, pool.queued)
+                self.main.ring.expire(self.start + 28000)
+            await job
+        detect.assert_not_awaited()
+        self.assertEqual(replay.gaps, ["evicted"])
+        self.assertFalse(pool.pending or pool.queued or self.capture._jobs)
+        self.assertEqual(replay.frames.samples, 0)
+
+    async def test_late_clear_reply_cannot_commit_or_extend_the_scan(self):
+        async def late(*args):
+            try:
+                await asyncio.Event().wait()
+            except asyncio.CancelledError:
+                return ()  # Simulate a detector that ignores its deadline.
+
+        detect = AsyncMock(side_effect=late)
+        pool, replay = await self.ready_scan(detect)
+        await asyncio.wait_for(replay.drain(), 2)
+        detect.assert_awaited_once()
+        self.assertEqual(replay.gaps, ["scan_timeout"])
+        self.assertFalse(pool.pending or pool.queued or self.capture._jobs)
+        self.assertEqual(replay.frames.samples, 0)
+        self.assertIsNone(replay.stage_report("scan")["under_load_scans_s"])
+
+    async def test_cancel_clear_scan_discards_chunk_and_releases_admission(self):
+        started, cancelled = asyncio.Event(), asyncio.Event()
+
+        async def wait(*args):
+            started.set()
+            try:
+                await asyncio.Event().wait()
+            finally:
+                cancelled.set()
+
+        pool, replay = await self.ready_scan(AsyncMock(side_effect=wait))
+        job = asyncio.create_task(replay.drain())
+        await asyncio.wait_for(started.wait(), 1)
+        job.cancel()
+        with self.assertRaises(asyncio.CancelledError):
+            await job
+        self.assertTrue(cancelled.is_set())
+        self.assertFalse(pool.pending or pool.queued or self.capture._jobs)
+        self.assertFalse(replay.tracks.complete)
+        self.assertIsNone(await replay.tracks.read(self.fail))
+        self.assertFalse(pool.calls or replay.frames.samples or replay.chunks)

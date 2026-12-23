@@ -63,12 +63,12 @@ and its calibration checks intact.
 | Direct detection | [Both passes tracked](services/camera/verification.md#live-one-login-walk), 16 and 56 person-matched frames with a parked vehicle. No matching or visit writes in the walk. | Verify moving coverage with competing subjects. Several track starts can describe one person. |
 | Earlier integration | [CAM-21 and CAM-22](#earlier-paired-implementation) exercised generated video, recognition, review and rollback. All 19 live timing probes reached 750 ms without an estimate. | Paired timing remains unknown. This blocks projecting boxes across streams. It does not block tracking or testing replay. |
 | [CAM-23](#cam-23) · Fluent | All four offline steps complete. [Preview-only visits](services/camera/verification.md#fluent-visits) and [tracking check](services/camera/verification.md#fluent-tracking-check) passed. | Two generated passes on one connection. The return still had gaps between reliable matches. |
-| [CAM-24](#cam-24) · Buffered Clear | Nine offline checks complete. [Heap reuse](services/camera/verification.md#native-rgb-allocation) let masked preparation keep up on both codecs alongside Fluent. | Test detector contention next. Keep Fluent and require a complete paced retest. |
+| [CAM-24](#cam-24) · Buffered Clear | Ten offline checks complete. [Masked preparation](services/camera/verification.md#native-rgb-allocation) and [dedicated Clear scans](services/camera/verification.md#dedicated-clear-detector) kept up separately with Fluent on both codecs. | Test bounded overlap. Require a full paced replay before CAM-25. |
 | [CAM-25](#cam-25) · One evolving report | Depends on one-camera capacity, 5 steps, 5–10 hours | Verify identity, safe updates and fallback in one isolated worker. |
 | [CAM-26](#cam-26) · Clients and release | Depends on CAM-25, 5 steps, 4–8 hours | Rehearse both clients, optional evidence and rollback for one camera. |
 | [CAM-15 to CAM-20](#from-rehearsal-to-daily-use) · Real service | Only limited trials and dashboard release completed | Approved comparison, calibration, one-camera history, selected options, stability and expansion. |
 
-**Estimate after CAM-24h2.** The cost of recovering CPU capacity is open.
+**Estimate after CAM-24i.** Combined CPU capacity remains unverified.
 After a full one-camera capacity pass, allow **10 further sessions,
 roughly 9–18 hours** through the isolated rehearsal. New models,
 hardware trials, approval waits and rollout are additional work.
@@ -208,24 +208,27 @@ still outrun the worker.
    native masking before resize, preview masking after it, exact crops,
    cancellation, deadlines, ring, pipe, child memory and single recovery
    slot. These preparation runs omitted Clear inference and crop transfer.
-10. **24i — Reduce detector contention.** Compare the shared CPU
-    detector with one bounded CPU alternative on the same ready
-    previews. Reuse the [validated candidate pixels](services/camera/verification.md#native-rgb-allocation)
-    and repeat sustained runs given the [variation in Fluent drops](services/camera/verification.md#parallel-clear-resize).
-    Report Fluent first track and person confirmation p95 separately.
-    A repeat reached 383 ms for the first track but 1,118 ms across
-    person passes. Measure both streams and account for any extra
-    model, threads and memory. Preserve all critical passes at 10 fps,
-    including moving returns, without starving Fluent. Check late
-    scans, cancellation and retention while queued.
-11. **24j — Retest together only if both stages keep up.** Require
-    each stage to sustain 10 samples/s during motion on both codecs
-    with prompt Fluent. If either falls short, keep Fluent and revise
-    the queue before trying overlap. Otherwise test a bounded
-    implementation and repeat the [full paced check](services/camera/verification.md#paced-replay-capacity)
-    for one camera. Include exact crops, useful detail, stalls,
-    moving coverage and a backlog that stops growing during motion
-    and drains on both codecs. Only this pass can unlock CAM-25.
+10. **24i — Reduce detector contention.** The [dedicated Clear detector](services/camera/verification.md#dedicated-clear-detector)
+    gave Clear a second CPU SSD session and its own queue, with one
+    pending scan per stream. All four trials exceeded 13 scans/s
+    with no Fluent overwrites. Both streams kept the moving returns.
+    The extra model used more CPU and memory. The final H.264
+    chunk took 2.09 s on repeat. The [ready scans](../services/camera/README.md#dedicated-clear-detector)
+    still omit Clear decode and native crops. Keep both experiments
+    outside the service.
+11. **24j — Retest together.** Test bounded overlap of the 24h2
+    preparation and 24i detector on one generated camera. Replace
+    the repeating preview fixture with actual supervised recovery.
+    Keep each exact masked native picture bound to its Clear scan
+    and crop reply, including reordering, eviction and cancellation.
+    Preserve the 24h2 limits and original deadlines. Repeat the
+    [full paced check](services/camera/verification.md#paced-replay-capacity)
+    at 10 samples/s on both codecs. Report Fluent first track and
+    person confirmation p95 separately, overwrites, moving coverage,
+    CPU and peak memory. Require prompt Fluent, useful detail,
+    correct handling of stalls and a backlog that stops growing
+    during motion and drains. Only this pass can unlock CAM-25.
+    On failure keep Fluent and revise the queue.
 
 ### When to try the Coral
 

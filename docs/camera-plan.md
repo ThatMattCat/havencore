@@ -2,10 +2,10 @@
 
 **Current work.** See [progress, estimates and remaining work](camera-integration.md#milestones).
 Keep Fluent for the first report. [Heap reuse in the test worker](services/camera/verification.md#native-rgb-allocation)
-let Clear prepare 10 masked previews/s alongside Fluent on one busy
-generated camera. It used more memory. Test [CPU detector contention](services/camera/verification.md#separate-clear-stages)
-next. Require both stages to keep up separately before testing them
-together. Connecting the two passes requires a full capacity pass.
+and a [dedicated Clear detector](services/camera/verification.md#dedicated-clear-detector)
+each sustained 10 samples/s alongside Fluent in separate tests on
+one busy generated camera. Both used more memory. Test them together
+with exact native crops and useful detail before connecting the passes.
 The goal remains one visit with updates as better evidence arrives,
 including faces for people and supported details for other objects.
 The [active queue](next-steps.md#next-steps) ends with an isolated

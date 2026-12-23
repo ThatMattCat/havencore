@@ -319,9 +319,12 @@ scanning each fell behind. [Parallel resize](verification.md#parallel-clear-resi
 preserved masks and picture ownership but still accumulated lag.
 With [heap reuse](verification.md#native-rgb-allocation) in each
 experimental child, preparation kept up on both codecs alongside
-Fluent. This trades memory for fewer page faults. Verify detector
-capacity next before trying overlap. Keep 10 samples/s and the existing
-privacy and retention bounds. Require a [full retest](../../camera-integration.md#cam-24)
+Fluent. This trades memory for fewer page faults. A [second CPU
+detector](verification.md#dedicated-clear-detector) let Clear scan
+ready previews without holding up Fluent. Each stream admits only
+one pending frame in that test. Measure both stages together at
+10 samples/s with the existing privacy and retention bounds.
+Require a [full retest](../../camera-integration.md#cam-24)
 before connecting the passes. Use a broad window around
 the activity, then build a self-contained result entirely on Clear.
 For a person, select native face views from that same track. For an

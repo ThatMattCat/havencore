@@ -629,6 +629,43 @@ for the cost of retaining pages. Require exact previews and crops,
 10 previews/s and stable lag with Fluent on both codecs. This checks
 preparation alone. A combined paced replay is still required.
 
+#### Dedicated Clear detector
+
+Use Linux with glibc, working local asyncio wake-ups and the
+[pinned CPU model](#reproduce-the-benchmark). Repeat the sustained
+[comparison](../../docs/services/camera/verification.md#dedicated-clear-detector)
+sequentially. Keep other benchmarks idle.
+
+```sh
+out=$(mktemp -d)
+export OPENBLAS_NUM_THREADS=1 PYTHONPATH=.
+for run in 1 2; do
+  timeout --kill-after=5s 480s python -B tests/replay_capacity.py \
+    --compare-detectors --case sustained > "$out/detectors-$run.jsonl" || break
+done
+PYTHONPATH=.:tests python -B -m unittest -v test_replay_capacity test_detection
+```
+
+Each codec produces five lines. Fluent runs alone, then alongside
+each [preparation](#native-rgb-allocation). Two separate scan runs
+use the same 40 validated, masked Clear previews with fresh packet
+stamps and independent trackers. With `cpu_sessions=1`, both streams
+share a FIFO and one SSD session. With `cpu_sessions=2`, Clear gets
+its own FIFO and a second copy of the same model. Each stream admits
+one frame at a time including queueing. The 400 ms scan deadline
+includes that wait. The extra detector is confined to the test.
+
+Compare `stage.under_load_scans_s` in `cameras[0]` with the 10 scans/s
+target. It uses the same whole chunks and elapsed service time as
+`under_load_fps` but excludes quiet samples from the numerator. A
+frame submitted with two regions counts as one scan and two model
+calls. Check both streams' moving passes, Fluent overwrites, first
+track and person p95, queue waits, lag and drain. Compare summed CPU
+seconds, `peak_parent_threads` and `peak_mib` through drain. Timing
+starts with models loaded. Ready scans omit Clear decode, resizing,
+native crops and detail searches. Only a full paced replay can verify
+combined capacity.
+
 ## Private event evidence
 
 CAM-04e adds a private [PostgreSQL catalog](haven_camera/evidence.sql)

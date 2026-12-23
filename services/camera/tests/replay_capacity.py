@@ -8,7 +8,7 @@ import tempfile
 from collections import Counter, defaultdict
 from collections.abc import Sequence
 from concurrent.futures import ProcessPoolExecutor
-from contextlib import asynccontextmanager, suppress
+from contextlib import asynccontextmanager, nullcontext, suppress
 from dataclasses import replace
 from fractions import Fraction
 from multiprocessing import get_context
@@ -185,7 +185,7 @@ class ReadyWalk:
 
 
 class TrialPool(CoralPool):
-    """CPU only. One Clear consumer per camera joins the same FIFO as live scans."""
+    """One CPU FIFO, with at most one pending scan per camera and stream."""
 
     def __init__(self, cameras: list[str], model: Path, cpu: CpuDetector):
         super().__init__(cameras, None, model, cpu)
@@ -193,16 +193,22 @@ class TrialPool(CoralPool):
         self.calls = Counter()
         self.waits = defaultdict(list)
         self.queued = {}
+        self.pending = set()
 
     @property
     def clear_wait(self):
         return sum(self.waits["main"])
 
     async def detect_frame(self, source, images, current, deadline):
+        if source.stream in self.pending:
+            self.counts["busy"] += 1
+            raise CoverageGap("busy")
+        self.pending.add(source.stream)
         self.queued[source.stream] = perf_counter()
         try:
             return await self._admit(source, images, current, deadline)
         finally:
+            self.pending.remove(source.stream)
             # Count even an interrupted wait, without including inference.
             if source.stream in self.queued:
                 self._waited(source.stream)
@@ -214,7 +220,7 @@ class TrialPool(CoralPool):
         if source.stream[1] == "sub":
             return await super().detect_frame(source, images, current, deadline)
         # Live admission intentionally accepts only sub. Keep the original
-        # Clear timestamp and the shared lock, model and absolute scan deadline.
+        # Clear timestamp, this pool's lock and model, and the absolute deadline.
         assert source.stream[0] in self._cameras and source.stream[1] == "main"
         assert self.active == "cpu" and 1 <= len(images) <= 2
         async with self._lock:
@@ -242,6 +248,7 @@ class Usage:
         self.timings = Counter() if profile else None
         self.children = {}
         self.peak = 0
+        self.parent_threads = 0
         self.cpu = {}
 
     @asynccontextmanager
@@ -262,7 +269,7 @@ class Usage:
                 self.children.pop(child.pid)
 
     def sample(self):
-        """Read Linux stat fields 10, 14, 15 and 24 for faults, CPU ticks and RSS."""
+        """Sample Linux stat for faults, CPU ticks, thread count and RSS."""
         rss = 0
         for pid in (os.getpid(), *self.children):
             try:
@@ -271,6 +278,8 @@ class Usage:
             except (FileNotFoundError, ProcessLookupError):
                 continue
             rss += int(fields[21])
+            if pid == os.getpid():
+                self.parent_threads = max(self.parent_threads, int(fields[17]))
             if self.children.get(pid) == "haven_camera.unpack":
                 self.cpu[pid] = int(fields[7]), int(fields[11]), int(fields[12])
         self.peak = max(self.peak, rss)
@@ -385,6 +394,7 @@ class Replay:
         self.gaps = []
         self.chunks = []
         self.service_ms = []
+        self.chunk_scans = {0: 0}
         self.scans = 0
         self.oldest = self.backlog = self.waiting = 0
 
@@ -432,6 +442,7 @@ class Replay:
                     self.gaps.extend(g.reason for g in chunk.gaps)
                     return
                 self.cursor = chunk.end_ms
+                self.chunk_scans[self.cursor - self.start] = self.scans
                 if self.tracks.complete:
                     return
                 # Age of the first picture waiting behind this completed chunk.
@@ -488,8 +499,14 @@ class Replay:
         if mode == "prepare":
             report["decoded"] = counts["decoded"]
         else:
+            # A quiet sample advances coverage without submitting a model scan.
+            submitted = self.chunk_scans[covered]
             report.update(
-                self.frames.report(), scans=self.scans, packets=counts["decoded"]
+                self.frames.report(),
+                scans=self.scans,
+                packets=counts["decoded"],
+                scans_during_input=submitted,
+                under_load_scans_s=round(1000 * submitted / work, 3) if work else None,
             )
         return report
 
@@ -514,6 +531,7 @@ async def visit(
     name: str,
     scene: Scene,
     pool: TrialPool,
+    clear_pool: TrialPool,
     mode: str,
     fps: int,
     stall: bool,
@@ -593,7 +611,7 @@ async def visit(
                         labels,
                         capture,
                         profile,
-                        pool,
+                        clear_pool,
                         frame,
                         fps,
                         mode == "search",
@@ -649,10 +667,14 @@ async def trial(
     profile: bool = False,
     bands: bool = False,
     heap: bool = False,
+    dedicated: bool = False,
     samples: list[bytes] | None = None,
 ) -> dict:
-    """Run overlapping cameras against one loaded detector, including drain time."""
+    """Time the loaded detectors through drain. Only ready scans can use two."""
     names = [f"cam{i}" for i in range(count)]
+    if dedicated and (mode != "scan" or count != 1 or fps != 10):
+        raise ValueError("dedicated CPU requires one ready walk at 10 fps")
+    extra = TrialPool(names, model, CpuDetector(model)) if dedicated else None
     usage = Usage(threaded, profile, bands, heap)
     begin, parent, children = perf_counter(), process_time(), child_cpu()
     monitor = asyncio.create_task(usage.monitor())
@@ -661,13 +683,17 @@ async def trial(
             patch("haven_camera.ingest.worker", usage.watch),
             patch("haven_camera.recovery.worker", usage.watch),
         ):
-            async with TrialPool(names, model, cpu) as pool:
+            async with (
+                TrialPool(names, model, cpu) as pool,
+                extra or nullcontext(pool) as clear_pool,
+            ):
                 cameras = await asyncio.gather(
                     *(
                         visit(
                             name,
                             scene,
                             pool,
+                            clear_pool,
                             mode,
                             fps,
                             case == "stall" and i == 0,
@@ -681,6 +707,7 @@ async def trial(
         with suppress(asyncio.CancelledError):
             await monitor
     assert not usage.children
+    pools = (pool, clear_pool) if dedicated else (pool,)
     hz = os.sysconf("SC_CLK_TCK")
     timings = dict(usage.timings or {})
     return {
@@ -691,10 +718,13 @@ async def trial(
         "clear_threads": 0 if mode == "scan" else 4 if threaded else 1,
         "resize_bands": (BANDS if bands else 1) if mode == "prepare" else None,
         "heap_reuse": heap if mode == "prepare" else None,
-        "clear_wait_s": round(pool.clear_wait, 3),
+        "cpu_sessions": len(pools),
+        "peak_parent_threads": usage.parent_threads,
+        "clear_wait_s": round(clear_pool.clear_wait, 3),
         "wait_ms": {
             role: percentiles([t * 1000 for t in times])
-            for role, times in pool.waits.items()
+            for lane in pools
+            for role, times in lane.waits.items()
         },
         "native_minor_faults": timings.pop("native_minor_faults", None),
         "clear_stages_s": {k: round(v, 3) for k, v in timings.items()},
@@ -706,9 +736,11 @@ async def trial(
         "unpack_system_s": round(sum(s for _, _, s in usage.cpu.values()) / hz, 3),
         "unpack_minor_faults": sum(f for f, _, _ in usage.cpu.values()),
         "peak_mib": round(usage.peak * os.sysconf("SC_PAGE_SIZE") / 2**20, 1),
-        "inference_s": {k: round(v, 3) for k, v in pool.service.items()},
-        "calls": pool.calls,
-        "pool": pool.counts,
+        "inference_s": {
+            k: round(v, 3) for lane in pools for k, v in lane.service.items()
+        },
+        "calls": sum((lane.calls for lane in pools), Counter()),
+        "pool": sum((lane.counts for lane in pools), Counter()),
         "first_ms": percentiles(
             [
                 c["live"]["first_track_ms"]
@@ -757,6 +789,7 @@ async def stages(
         "stages": ("whole",),
         "resize": ("whole", "bands"),
         "heap": ("bands", "heap"),
+        "detectors": ("bands", "heap"),
     }
     for variant in variants[comparison]:
         prep = await trial(
@@ -772,13 +805,16 @@ async def stages(
         stage = prep["cameras"][0]["stage"]
         if not stage or stage["covered_ms"] < 100 * WALK_SAMPLES:
             raise ValueError("preparation did not validate the first generated cycle")
-    ready = ReadyWalk(scene[1], samples)
-    with (
-        patch("haven_camera.ingest.decode", ready.decode),
-        patch("haven_camera.clear_tracks.head_regions", lambda *_: {}),
-    ):
-        scan = await trial(*args, "scan")
-    print(json.dumps(scan), flush=True)
+    if comparison == "detectors" and not stage["stage_complete"]:
+        raise ValueError("detector comparison requires complete heap preparation")
+    for dedicated in (False, True) if comparison == "detectors" else (False,):
+        ready = ReadyWalk(scene[1], samples)
+        with (
+            patch("haven_camera.ingest.decode", ready.decode),
+            patch("haven_camera.clear_tracks.head_regions", lambda *_: {}),
+        ):
+            scan = await trial(*args, "scan", dedicated=dedicated)
+        print(json.dumps(scan), flush=True)
 
 
 async def compare(
@@ -845,6 +881,13 @@ def run() -> None:
         help="Repeat four-band preparation with glibc heap reuse before scanning",
     )
     group.add_argument(
+        "--compare-detectors",
+        action="store_const",
+        dest="comparison",
+        const="detectors",
+        help="Compare shared and dedicated CPU scans on identical heap previews",
+    )
+    group.add_argument(
         "--compare-threads",
         action="store_true",
         help="Repeat replay with four Clear decoder threads",
@@ -856,7 +899,7 @@ def run() -> None:
         "--fps", type=int, choices=(10, 5), default=10, help="Clear only"
     )
     options = parser.parse_args()
-    if options.comparison == "heap" and not HEAP_SUPPORTED:
+    if options.comparison in ("heap", "detectors") and not HEAP_SUPPORTED:
         parser.error("heap comparison requires Linux with glibc")
     if options.comparison:
         options.case = options.case or ["busy", "sustained"]
