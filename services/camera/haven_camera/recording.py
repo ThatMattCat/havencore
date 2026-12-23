@@ -59,10 +59,11 @@ class Segment:
 
 
 @dataclass(frozen=True)
-class StagedRecording:
-    """The caller owns this private directory after a successful finish."""
+class RecordingIndex:
+    """One half-open review interval, including the packets needed to decode it."""
 
     directory: Path = field(repr=False)
+    camera: str
     start_ms: int
     end_ms: int
     segments: tuple[Segment, ...]
@@ -84,6 +85,11 @@ class StagedRecording:
                 if left < right:
                     coverage.append((left, right))
         return missing(self.start_ms, self.end_ms, coverage)
+
+
+@dataclass(frozen=True)
+class StagedRecording(RecordingIndex):
+    """The caller owns this private directory until publication or disposal."""
 
 
 async def _exchange(child, item: Video | None, *, setup=False):
@@ -123,6 +129,7 @@ class Recording:
             raise RuntimeError("already recording")
         ring.expire(now)
         self._start = start_ms
+        self._camera = buffer.stream.camera
         self._end: int | None = None
         self._limits = limits
         self._pending: deque[tuple[Video, bool]] = deque()
@@ -253,7 +260,12 @@ class Recording:
                 remaining -= segment.size
                 segments.append(segment)
             return StagedRecording(
-                directory, self._start, self._end, tuple(segments), self.dropped
+                directory,
+                self._camera,
+                self._start,
+                self._end,
+                tuple(segments),
+                self.dropped,
             )
         except BaseException:
             await _finish(asyncio.to_thread(shutil.rmtree, directory))

@@ -6447,6 +6447,37 @@ temporary and have no visit binding yet. This check does not establish
 durability, full-size throughput, post-event analysis or client playback.
 No live cameras, physical USB, SMB, deployment or real notifications.
 
+### Visit recording recovery
+
+CAM-27b, 2026-12-23 UTC. Camera 0.35.20, CPython 3.10.12, PyAV 16.1.0
+and disposable PostgreSQL. The [storage tests](../../../services/camera/tests/test_recording_store.py)
+use a temporary private volume and generated Fluent and Clear streams.
+Repeat them with the [storage procedure](../../../services/camera/README.md#visit-recording-storage).
+
+| Case | Observed result |
+|---|---|
+| H.264 and visit revision | The recording kept 500 ms of keyframe lead-in. The Clear publisher replaced the entire Fluent member set, leaving one visit and the original recording UUID. Reinitializing the catalog and restarting the writer preserved the packet times and decoded pictures. |
+| Reordered HEVC | Dropping the 1,300 ms packet left holes at 1,300–1,400 and 1,600–2,000 ms. Both intervening pictures survived. Two segments reopened with the same pictures, ticks and epochs. With no usable prefix the entire review window was missing. |
+| Simultaneous reservations | Two visits shared 700 ms of review time. The later recording published first. The store rejected attempts to swap the recordings at publication or read time. Erasing the first visit's media left the second recording readable. |
+| Budget and interruption | Volume, camera and clip quotas, outstanding reservations, the free-space floor before and after writing, a short segment and simulated ENOSPC all preserved visit history. Expiry counted the stored lead-in. |
+| Restart | Closing the database connection with a partial file or after directory rename left no readable recording. Reconciliation removed both abandoned attempts and an orphan link without following it. Losing the reply after a successful commit kept exactly one readable recording. |
+| Withdrawal | A changed mask, a manual split, track or visit erasure, history expiry and damage to one segment withdrew the original. A failed unlink succeeded on retry. Erasure during staging and writer replacement prevented publication. |
+| Restore | Replayed a newer history checkpoint over earlier media rows, recording rows and private files. The erased recording stayed gone and the retained one expired at the shorter deadline. |
+| Client isolation | The private visit detail and recap exposed no original. In-process HTTP evidence requests for the recording and segment UUIDs both returned 404. The packaged API and event reference matched 0.35.18 apart from version numbers. |
+
+All 582 camera tests passed, including 18 new storage checks. Each group
+used its own disposable database after concurrent supervisors correctly
+refused to share a database lock. The source archive and wheel built.
+All 57 recording, evidence and history checks passed again against the
+unpacked wheel. Ruff and the three queue tests passed.
+
+**Limits.** Capture and publication used the library directly. The Clear
+revision test used the existing replay machinery with scripted detections.
+There is no automatic trigger, deferred job, playback derivative or new
+client grant. The crash tests simulated interruptions on local disk.
+Power loss and sustained write capacity remain unverified. No household
+inputs, physical USB, SMB, deployment or real notifications.
+
 ## Release and recovery
 
 Use the [quick start](runbook.md) for dashboard access.

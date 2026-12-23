@@ -16,7 +16,7 @@ from psycopg.pq import TransactionStatus
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
-from . import encoding, visit_history
+from . import encoding, recording_files, visit_history
 from .masking import Mask
 from .media_volume import MissingMedia, StoragePressure, Volume, locked_volume
 from .settings import Inventory, Media, MediaKind, resolve
@@ -258,7 +258,8 @@ class EvidenceStore:
                     (list(owners), camera, start),
                 ).fetchone():
                     raise Unavailable
-                self._budget(camera, assets, volume)
+                self._space(volume, [len(a.data) for a in assets])
+                self._budget(camera, [(a.kind, len(a.data)) for a in assets])
                 for asset in assets:
                     self.db.execute(
                         """INSERT INTO camera_evidence
@@ -287,7 +288,7 @@ class EvidenceStore:
             try:
                 for asset in assets:
                     volume.write(asset.id, asset.data)
-                volume.check_space([], self._inventory.reserve_bytes)
+                self._space(volume, [])
                 with self._active(revision):
                     check()
                     self.db.execute(
@@ -358,9 +359,28 @@ class EvidenceStore:
         ):
             raise Unavailable
 
-    def _budget(self, camera: str, assets: list[_Asset], volume: Volume):
-        sizes = [len(a.data) for a in assets]
+    def _space(self, volume: Volume, sizes: list[int], *, segments=0, finishing=None):
+        # A different recorder can still fill its entire reservation. Allow
+        # for block rounding and directory entries even before files exist.
+        sizes = sizes.copy()
+        if segments:
+            sizes.extend([1] * (segments + 2))
+        for key, size, count in self.db.execute(
+            """SELECT e.id,e.size_bytes,r.max_segments FROM camera_recordings r
+               JOIN camera_evidence e USING(id) WHERE e.state<>'ready'"""
+        ):
+            if key != finishing:
+                sizes.extend([size] + [1] * (count + 2))
         volume.check_space(sizes, self._inventory.reserve_bytes)
+
+    def _budget(
+        self,
+        camera: str,
+        assets: list[tuple[MediaKind, int]],
+        *,
+        flexible=False,
+    ) -> int:
+        """Fixed encoded assets must fit. A new recorder can take a smaller limit."""
         media = self._cameras[camera].camera.media
         total, local = self.db.execute(
             """SELECT coalesce(sum(size_bytes),0),
@@ -368,28 +388,37 @@ class EvidenceStore:
                FROM camera_evidence""",
             (camera,),
         ).fetchone()
-        if total + sum(sizes) > self._inventory.media_bytes:
-            raise StoragePressure("volume quota")
-        if local + sum(sizes) > media.max_bytes:
-            raise StoragePressure("camera quota")
-        for asset in assets:
+        available = {
+            "volume quota": self._inventory.media_bytes - int(total),
+            "camera quota": media.max_bytes - int(local),
+        }
+        requested = sum(size for _, size in assets)
+        for reason, remaining in available.items():
+            if remaining < (1 if flexible else requested):
+                raise StoragePressure(reason)
+        granted = min(requested, *available.values())
+        for kind, size in assets:
             (used,) = self.db.execute(
                 """SELECT coalesce(sum(size_bytes),0) FROM camera_evidence
                    WHERE camera=%s AND kind=%s""",
-                (camera, asset.kind),
+                (camera, kind),
             ).fetchone()
-            if used + len(asset.data) > getattr(media, asset.kind).max_bytes:
+            remaining = getattr(media, kind).max_bytes - int(used)
+            if remaining < (1 if flexible else size):
                 raise StoragePressure("media kind quota")
+            if flexible:
+                granted = min(granted, remaining)
+        return granted
 
     def _discard_writes(self, volume, ids):
         rows = self.db.execute(
-            "SELECT id FROM camera_evidence WHERE id=ANY(%s) AND state='writing'",
+            "SELECT id FROM camera_evidence WHERE id=ANY(%s) AND state<>'ready'",
             (ids,),
         ).fetchall()
         for (key,) in rows:
             volume.remove(key)
         self.db.execute(
-            "DELETE FROM camera_evidence WHERE id=ANY(%s) AND state='writing'", (ids,)
+            "DELETE FROM camera_evidence WHERE id=ANY(%s) AND state<>'ready'", (ids,)
         )
 
     def read(self, key: UUID, *, camera: str, owner: UUID) -> bytes:
@@ -403,6 +432,7 @@ class EvidenceStore:
                     """SELECT size_bytes, digest, expires_at FROM camera_evidence e
                        WHERE id=%s AND camera=%s AND %s=ANY(owners)
                        AND state='ready' AND NOT blocked
+                       AND NOT EXISTS (SELECT FROM camera_recordings r WHERE r.id=e.id)
                        AND NOT EXISTS (SELECT 1 FROM camera_evidence_erased d
                            WHERE (d.scope='owner' AND d.id=%s)
                               OR (d.scope='evidence' AND d.id IN (e.id,e.parent_id)))""",
@@ -481,13 +511,28 @@ class EvidenceStore:
         damaged = []
         history = None if erase or profile else self._inventory.visit_history
         with locked_volume(self._root) as volume:
+            # A live lease can be revoked immediately. Keep charging its
+            # reservation until the writer releases the directory.
+            busy = [
+                key
+                for (key,) in self.db.execute(
+                    """SELECT id FROM camera_recordings JOIN camera_evidence USING(id)
+                       WHERE state<>'ready'"""
+                )
+                if volume.writing(key)
+            ]
             if verify:
                 rows = self.db.execute(
-                    "SELECT id, size_bytes, digest FROM camera_evidence WHERE state='ready'"
+                    """SELECT e.id, size_bytes, digest, r.id IS NOT NULL
+                       FROM camera_evidence e LEFT JOIN camera_recordings r USING(id)
+                       WHERE state='ready'"""
                 )
-                for key, size, digest in rows:
+                for key, size, digest, original in rows:
                     try:
-                        volume.read(key, size, digest)
+                        if original:
+                            recording_files.verify(volume, key, size, digest)
+                        else:
+                            volume.read(key, size, digest)
                     except MissingMedia:
                         damaged.append(key)
             # Drain visit writers and grouping edits after file readers.
@@ -514,8 +559,9 @@ class EvidenceStore:
                     self._apply_erasures()
                 self.db.execute(
                     """UPDATE camera_evidence SET state='deleting'
-                       WHERE state='writing' OR expires_at <= %s OR id=ANY(%s)""",
-                    (self.clock(), damaged),
+                       WHERE (state='writing' AND id<>ALL(%s)) OR expires_at <= %s OR id=ANY(%s)
+                          OR (blocked AND id IN (SELECT id FROM camera_recordings))""",
+                    (busy, self.clock(), damaged),
                 )
                 self.db.execute(
                     """UPDATE camera_evidence t SET state='deleting' FROM camera_evidence p
@@ -529,13 +575,17 @@ class EvidenceStore:
                 pending = [
                     key
                     for (key,) in self.db.execute(
-                        "SELECT id FROM camera_evidence WHERE state='deleting'"
+                        "SELECT id FROM camera_evidence WHERE state='deleting' AND id<>ALL(%s)",
+                        (busy,),
                     )
                 ]
             # Commit the read fence and erasure ledger before touching the files.
             for key in pending:
                 volume.remove(key)
-            self.db.execute("DELETE FROM camera_evidence WHERE state='deleting'")
+            self.db.execute(
+                "DELETE FROM camera_evidence WHERE state='deleting' AND id<>ALL(%s)",
+                (busy,),
+            )
             orphans = 0
             if verify:
                 live = {
@@ -565,6 +615,14 @@ class EvidenceStore:
         self.db.execute(
             """UPDATE camera_evidence e SET state='deleting'
                FROM camera_evidence_erased d WHERE d.scope='evidence' AND d.id=e.id"""
+        )
+        # Original frames cannot be selectively redacted. Retire the whole
+        # recording for a withdrawn subject, including an archived first pass.
+        self.db.execute(
+            """UPDATE camera_evidence e SET state='deleting' FROM camera_recordings r
+               WHERE e.id=r.id AND (r.visit_id IS NULL OR EXISTS (
+                   SELECT FROM camera_visit_members m JOIN camera_evidence_erased d
+                       ON d.scope='owner' AND d.id=m.id WHERE m.visit_id=r.visit_id))"""
         )
         self.db.execute(
             """WITH remaining AS (

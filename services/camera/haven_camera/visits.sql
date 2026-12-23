@@ -25,6 +25,19 @@ CREATE UNIQUE INDEX IF NOT EXISTS camera_live_visit ON camera_visits (camera)
     WHERE state <> 'closed';
 CREATE INDEX IF NOT EXISTS camera_visit_history ON camera_visits (camera, started_at DESC);
 
+-- One immutable recording revision per visit. Charge it as a clip, but
+-- never attach its originals to a track or return them as member evidence.
+-- History can disappear before the volume worker finishes an unlink.
+CREATE TABLE IF NOT EXISTS camera_recordings (
+    id uuid PRIMARY KEY REFERENCES camera_evidence ON DELETE CASCADE,
+    visit_id uuid UNIQUE REFERENCES camera_visits ON DELETE SET NULL,
+    visit_revision bigint NOT NULL CHECK (visit_revision > 0),
+    review_at timestamptz NOT NULL,
+    start_ms bigint NOT NULL,
+    end_ms bigint CHECK (end_ms > start_ms),
+    max_segments integer NOT NULL CHECK (max_segments BETWEEN 1 AND 256)
+);
+
 -- A member is one physical track in this visit, one signal, or one coverage gap.
 -- Reassign the whole member, never an individual sighting or face.
 CREATE TABLE IF NOT EXISTS camera_visit_members (

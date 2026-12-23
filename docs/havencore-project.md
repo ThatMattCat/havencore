@@ -70,9 +70,11 @@ and granted personal phone should offer a path overview on a still,
 plus optional boxes and labels during playback. Keep names separate
 from video. SMB and possible best-effort live identification can wait.
 CAM-27a [verified the private writer](services/camera/verification.md#single-reader-event-recording)
-with generated video. [CAM-27b](next-steps.md#next-steps) takes ownership
-of the staged files for visit storage. There is no change to clients
-or grants. The existing history-only worker remains off.
+and CAM-27b [verified visit storage](services/camera/verification.md#visit-recording-recovery)
+with generated video. The visit owns the recording across track
+replacement. [CAM-27c](next-steps.md#next-steps) connects recording to
+Fluent under the pilot guard. No change to clients or grants. The
+existing history-only worker remains off.
 
 **Earlier two-pass work.**
 CAM-23 verified [Fluent visits](services/camera/verification.md#fluent-visits)

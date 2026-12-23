@@ -236,6 +236,7 @@ class VisitFeed:
                           (%(clips)s AND o.kind='object' AND o.label='animal' AND EXISTS (
                               SELECT FROM camera_evidence e
                               WHERE e.camera=v.camera AND e.kind='clip'
+                                AND NOT EXISTS (SELECT FROM camera_recordings r WHERE r.id=e.id)
                                 AND e.revision=v.config_revision AND e.epoch=o.epoch
                                 AND e.track_id=m.track_id AND e.owners=ARRAY[m.id]
                                 AND e.start_at<=o.observed_at AND o.observed_at<e.end_at

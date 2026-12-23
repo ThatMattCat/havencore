@@ -23,6 +23,7 @@ JOIN camera_evidence e ON e.camera=v.camera AND e.revision=v.config_revision
        AND e.epoch=(f.main_timing->>'epoch')::bigint
        AND e.start_at=(f.main_timing->>'observed_at')::timestamptz))
 WHERE v.camera=%(camera)s
+  AND NOT EXISTS (SELECT FROM camera_recordings r WHERE r.id=e.id)
   AND o.kind='object' AND e.state='ready' AND NOT e.blocked AND e.expires_at>%(now)s
   AND (o.source<>'clear' OR EXISTS (
        SELECT FROM camera_member_paths path WHERE path.member_id=m.id

@@ -2,7 +2,7 @@
 
 **Current direction.** [Record Clear locally during the event](#local-event-recording).
 Fluent supplies the immediate report. Detailed tracking and recognition
-wait for closure. The [queue](next-steps.md#next-steps) starts with CAM-27b.
+wait for closure. The [queue](next-steps.md#next-steps) starts with CAM-27c.
 
 **Through CAM-26e, 2026-12-23 UTC.** The dashboard is live.
 The new worker has tracked two front-camera passes in a temporary trial.
@@ -77,7 +77,7 @@ and its calibration checks intact.
 | [CAM-24](#cam-24) · Buffered Clear | Fourteen offline checks complete. [Worker reuse](services/camera/verification.md#clear-worker-reuse) kept up on both codecs with and without searches. | Passed for one generated camera. Only the opt-in worker uses the tested reuse policy. |
 | [CAM-25](#cam-25) · One evolving report | All five offline steps complete. [One worker](services/camera/verification.md#guarded-two-pass-worker) updated the same history entry on both codecs. | Fluent survived Clear failure. Keep the pilot off. |
 | [CAM-26](#cam-26) · Detection, clients and release | All seven offline steps complete. [Connected recovery](services/camera/verification.md#connected-two-pass-rehearsal) and [CPU release checks](services/camera/verification.md#two-pass-release-rehearsal) passed. | Keep the worker off and history-only. No hardware or rollout approval. |
-| [CAM-27](#cam-27) · Local event video | [Single-reader staging](services/camera/verification.md#single-reader-event-recording) verified with generated H.264 and HEVC. | Bind closed files to visits and capture original video with pre-roll and tail while Fluent runs. |
+| [CAM-27](#cam-27) · Local event video | [Single-reader staging](services/camera/verification.md#single-reader-event-recording) and [visit storage](services/camera/verification.md#visit-recording-recovery) verified with generated H.264 and HEVC. | Connect capture, pre-roll and tail to Fluent in the guarded worker. |
 | [CAM-28](#cam-28) · Deferred analysis | Planned. | Process only closed events, then revise the same report with Clear tracks, boxes and recognition. |
 | [CAM-29](#cam-29) · Event review | Planned. | Review a path overview and playable video with optional overlays on both clients. Rehearse recovery. |
 | [CAM-15 to CAM-20](#from-rehearsal-to-daily-use) · Real service | Only limited trials and dashboard release completed | Approved comparison, calibration, one-camera history, selected options, stability and expansion. |
@@ -102,7 +102,7 @@ Keep it test-only pending runtime and usage review. Schedule the
 and [rollout stages](#from-rehearsal-to-daily-use) separately. Private
 recovery, real coverage, calibration and the 72-hour soak remain open.
 
-**Remaining scope.** Eight coding steps cover local event recording,
+**Remaining scope.** Seven coding steps cover local event recording,
 analysis and review. Live testing, deployment, SMB, continuous recording,
 sound, scene summaries, notifications and learning remain separate.
 A parcel needs [separate scene evidence](services/camera/design.md#compare-doorstep-visits).
@@ -145,6 +145,10 @@ Keep enough pre-roll to review what led up to confirmation.
    Publish only finalized files. Recover after interruption and remove
    expired or erased video, derivatives and pending work together.
    Check that restoring an older backup respects newer deletions.
+   Camera 0.35.20 [verified private storage and recovery](services/camera/verification.md#visit-recording-recovery).
+   The [reservation](../services/camera/README.md#visit-recording-storage)
+   starts from a committed Fluent sighting on an unmasked fixture.
+   The recording UUID stays fixed when the visit revision changes.
 3. **27c — Integrate one camera.** Use the configured pre-roll and
    post-roll, bounded by available footage. Close using the existing
    visit policy. Preserve coverage over long visits, continuation

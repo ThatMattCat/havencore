@@ -31,7 +31,8 @@ has passed isolated release checks. Keep processing off.
 The [next architecture](../../docs/camera-integration.md#local-event-recording)
 copies original Clear video to local storage and defers detailed
 analysis until the event closes. The [private writer](#local-event-recording)
-has passed generated checks. There is no live setting for it yet.
+and [visit storage](#visit-recording-storage) work with generated inputs.
+There is no live setting for them yet.
 The [paired rehearsal](#rehearse-a-connected-visit) covers optional consumers.
 The [private preflight](../../docs/services/camera/preflight.md) compares
 a local worksheet with settings and inventory. Run the synthetic example
@@ -2555,8 +2556,10 @@ or path coordinates. A path absent from the checkpoint is discarded,
 including on recovery from a pre-0.35.0 checkpoint.
 Recovery blocks media missing from the permitted set, including all
 media for checkpoints before 0.35.14. It keeps the earlier of the two
-expiry times. Use a current checkpoint even when only masks or retention
-changed and the visit revision stayed the same.
+expiry times. This also covers [original event video](#visit-recording-storage).
+Include its closed directories with the catalog copy. Use a current
+checkpoint even when only masks or retention changed and the visit
+revision stayed the same.
 Protect it like the database. A valid file and matching volume cannot
 prove this is the latest checkpoint.
 
@@ -2651,8 +2654,9 @@ The worker sends no user notifications.
 
 Camera 0.35.19 adds an internal [recording API](haven_camera/recording.py)
 for generated tests. No setting, service or client invokes it. The existing
-history-only worker stays available. Use one buffered, unmasked main stream
-and a private temporary directory on local disk.
+history-only worker stays available. For a writer-only test, use one
+buffered, unmasked main stream and a private temporary directory on local
+disk. For [visit storage](#visit-recording-storage), reserve space first.
 
 1. Call `job = capture.record(camera, root, start_ms)` on the reader loop
    at confirmation. Include the desired pre-roll in `start_ms`. The
@@ -2667,8 +2671,8 @@ and a private temporary directory on local disk.
    segment packet times before claiming coverage. A missing key or
    incomplete timing can leave an entire interval empty.
 3. The caller owns the returned `StagedRecording.directory` and its closed
-   MP4 segments. Remove it after the test. No catalog, publication, crash
-   recovery or client access is provided. To abandon an active job, call
+   MP4 segments. Remove it after a writer-only test. Staging alone never
+   publishes anything. To abandon an active job, call
    `await job.cancel()`. Supervisor stop also cancels it. Cancellation and
    write failure reap the child and discard the staging attempt.
 
@@ -2698,6 +2702,68 @@ PYTHONPATH=.:tests python -B -m unittest test_event_recording test_ring test_ing
 The [tests](tests/test_event_recording.py) generate local inputs and
 reopen the recordings after removing the originals. See the
 [results and limits](../../docs/services/camera/verification.md#single-reader-event-recording).
+
+#### Visit recording storage
+
+Camera 0.35.20 adds [private publication](haven_camera/recording_store.py)
+for unmasked replay fixtures only. Run `haven-camera-settings init` on the
+disposable catalog. Use the [private local volume and clip limits](#fixture-settings-and-limits).
+The binding must allow clips and the enabled camera must request them.
+Neither flag starts an original recorder. The history-only pilot is unchanged.
+
+1. Open an [EvidenceStore](#worker-contract-and-recovery) with the matching
+   inventory, settings revision and `visit_run=writer.run_id`. Reconcile
+   before capture. Take the visit UUID and Fluent timestamp from a committed
+   object sighting. Include the desired pre-roll in `start_ms`.
+2. Enter `recording_store.reserve(store, visit, trigger, start_ms, limits)`
+   as `slot`. Run synchronous catalog and disk work off the reader loop.
+   Reserve one attempt per visit. Explicit file limits must fit in full.
+   Omitting `limits` caps the default 256 MiB at the remaining clip, camera
+   and volume quotas. The free-space check includes other outstanding
+   reservations and room for directory entries and block rounding.
+3. On the reader loop call `job = slot.record(capture)`, then
+   `video = await job.finish(end_ms)` after the tail. Cancel and await
+   any unfinished job before leaving the reservation. Pass the exact
+   completed result to `slot.publish(video)`. Keep the returned UUID as
+   the recording revision. If the commit reply is lost, reconcile and
+   check `slot.id` before retrying. A second reservation cannot replace
+   a ready recording.
+4. The [private index](haven_camera/recording_files.py) and all silent
+   segments share the file budget. The index alone is limited to 64 MiB.
+   The store syncs each file, renames the whole directory and rechecks
+   free space, ownership, settings and expiry before publishing. On
+   `StoragePressure`, keep the visit and skip that recording. An attempt
+   with no usable packets can publish a full gap with no video.
+5. Inside `with recording_store.read(store, camera, visit, key) as saved`,
+   use only the verified segments. The volume read lock lasts for this
+   scope. Do not keep paths, delete files or run analysis under that lock.
+   `saved.review_at` gives the wall time at `saved.start_ms`. The index
+   retains coverage, gaps, lead-in, source epochs, codec, dimensions,
+   time base and packet timing in decode order. No client route accepts
+   these IDs. File readiness alone never authorizes analysis.
+
+Each visit owns its own directory, even when pre-roll and tail overlap.
+Replacing tracks leaves that ownership unchanged. Erasing the recording,
+visit or a member's track withdraws the whole original. A manual split
+or merge blocks the affected recordings. The next sweep removes blocked
+originals, including after a pause or mask change. Retention starts at
+the earlier of the review start and stored lead-in. Keep sweeping after
+capture stops. An erased in-flight attempt stays charged until its writer
+exits. Reconciliation removes abandoned attempts, damaged sets and orphans.
+Use the [history checkpoint](#recover-a-history-backup) for restores.
+Keep cleanup and recovery on 0.35.20 or later for these volumes.
+
+For the [generated storage checks](tests/test_recording_store.py), set
+`HAVEN_CAMERA_TEST_DSN` to a disposable PostgreSQL database with no
+supervisor running. Install the video, detection, API and test extras.
+Run from `services/camera` on Linux with glibc.
+
+```sh
+PYTHONPATH=.:tests python -B -m unittest test_recording_store test_event_recording test_evidence test_visit_history
+```
+
+See [visit recording recovery](../../docs/services/camera/verification.md#visit-recording-recovery)
+for coverage and remaining limits.
 
 ### Guarded two-pass worker
 
@@ -3773,6 +3839,7 @@ and [upgrade steps](EXTENDING.md#upgrade-or-revert).
 
 | Package | Adapter interface | Scenario and report | Settings | Models and live contracts |
 |---|---|---|---|---|
+| 0.35.20 | [Visit recording storage](#visit-recording-storage) | Generated originals and recovery | Initialize the recording catalog | Same pilot and client routes |
 | 0.35.19 | Original packet durations and private [local recording](#local-event-recording) | Generated H.264 and HEVC, staged files only | No changes | Same history-only pilot |
 | 0.35.18 | Private motion, queue and Clear counters | Generated [overlap comparison](#compare-simultaneous-motion) | No changes | Optional private health query, same grants |
 | 0.35.17 | Warm Fluent pool and independent CPU Clear | Generated history and simulated delegate faults | Existing detector preference selects Fluent | Same pins, one history-only pilot |

@@ -56,11 +56,13 @@ device-free tests only in this rehearsal. The [rollout gates](../../next-steps.m
 remain separate, including private recovery, calibration, hardware
 checks and sustained load. No approval to start a worker.
 
-**CAM-27a update.** The [private writer](verification.md#single-reader-event-recording)
-in camera 0.35.19 preserved original video from one generated reader
-through ring eviction. The [local event workflow](../../camera-integration.md#local-event-recording)
-still needs durable visit storage, guarded capture, post-closure analysis
-and playback checks. The history-only release cannot save these clips.
+**CAM-27a and CAM-27b update.** The [private writer](verification.md#single-reader-event-recording)
+preserved original video from one generated reader through ring eviction.
+Camera 0.35.20 [recovered recordings](verification.md#visit-recording-recovery)
+after track replacement and respected later deletions on restore.
+The [local event workflow](../../camera-integration.md#local-event-recording)
+still needs guarded capture, post-closure analysis and playback checks.
+The history-only release cannot save these originals.
 
 The paired pilot and [panorama comparison](verification.md#supervised-decoder-crops)
 now share a selector that transfers masked head regions and gives each

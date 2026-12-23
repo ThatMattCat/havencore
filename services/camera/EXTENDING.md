@@ -144,6 +144,16 @@ Keep current readers and cleanup tools on two-pass history, even after
 exposing report stages to clients. Older agents can show different
 times in the list and detail after Clear replaces a path.
 
+Camera 0.35.20 adds [visit recording storage](README.md#visit-recording-storage)
+for generated inputs. Initialize the additive `camera_recordings` table
+before use. Keep writers, readers and restore tools together. Earlier
+versions expect one blob per clip and can discard the recording catalog
+entry while leaving the original files behind. To revert a rehearsal,
+stop recording, remove test recordings with the current store, reconcile
+and take a fresh [checkpoint](README.md#recover-a-history-backup). Keep
+the newer tools for any backup containing original video. There is no
+new pilot option, model or client contract.
+
 Camera 0.35.19 adds [private recording](README.md#local-event-recording)
 for generated tests. Keep the reader, parent and media children on the
 same version for the additional duration field. Before reverting, cancel

@@ -70,7 +70,9 @@ the user to `haven-next` in the terminal. Never start two chats for one item.
 
 Read the [architecture](camera-integration.md#local-event-recording),
 [CAM-27](camera-integration.md#cam-27) and the
-[staging contract](../services/camera/README.md#local-event-recording).
+[writer and storage contract](../services/camera/README.md#local-event-recording).
+Use the [visit reservation](../services/camera/README.md#visit-recording-storage)
+and [recovery checks](services/camera/verification.md#visit-recording-recovery).
 Use generated H.264 and HEVC. No SMB, live cameras or physical USB.
 Keep history-only mode available and the new mode off.
 
@@ -88,11 +90,18 @@ Keep history-only mode available and the new mode off.
   rollback, board and milestones. Private temporary files only.
   No visit storage, worker activation, live checks or deployment.
 
-- [ ] CAM-27b · Attach recordings to visits and recover local storage
+- [x] CAM-27b · Attach recordings to visits and recover local storage
   Publish closed files atomically under opaque IDs with coverage, timing
   and gap records. Bind to a visit across track replacement. Exercise
   disk reserve, quota, retention, partial writes, restart, overlapping
   visits, erasure and restore. Keep private originals off client routes.
+
+  Camera 0.35.20 [verified storage and recovery](services/camera/verification.md#visit-recording-recovery).
+  All 582 camera tests passed, including 18 new checks. Repeated 57
+  against the wheel. Ruff, queue tests and changed links passed.
+  Updated the [storage guide](../services/camera/README.md#visit-recording-storage),
+  design, readiness, rollback, board and milestones. Generated fixtures
+  only. No pilot change, household input, deployment or client access.
 
 - [ ] CAM-27c · Record during Fluent activity in the guarded worker
   Add an explicit local recording option for one unmasked camera.

@@ -247,8 +247,27 @@ exercise the reader and writer separately from the pilot. The original
 time base, PTS, DTS and duration ticks travel with the compressed data.
 One segment can cross many ring evictions. Loss or a new reader epoch
 requires a fresh keyframe and a separate file. Only the requested
-review interval contributes to coverage. The following descriptions of
-paired recovery and history-only replay apply to earlier modes.
+review interval contributes to coverage.
+
+**Visit storage.** In the [generated rehearsal](verification.md#visit-recording-recovery)
+one immutable UUID identifies the recording revision. Its owner is the
+visit. The catalog keeps the visit revision at reservation for context.
+New tracks can replace all the original members without issuing another
+recording or notice. The [store](../../../services/camera/README.md#visit-recording-storage)
+reserves the clip budget under the volume lock, then leases a private
+staging directory. The writer releases the volume lock during capture.
+Publication syncs an index and opaque segments together, then commits
+readiness under the current settings and writer checks. Preserve the
+UTC anchor for the review interval and the monotonic packet times.
+An interval with no decodable prefix can have a full gap.
+
+Keep derived work tied to the recording UUID. Withdrawal applies to
+the entire original because removing one subject would require editing
+the video. Different visits keep independent copies even when their
+review windows overlap. The private reader verifies the catalog,
+index and every segment. Client evidence still requires the existing
+subject match. The following descriptions of paired recovery and
+history-only replay apply to earlier modes.
 
 CAM-14a connects [operator-bound RTSP](../../../services/camera/README.md#private-rtsp-inputs)
 to the shadow supervisor. The supervisor resolves the physical role and

@@ -726,6 +726,13 @@ class VisitStore:
                     self.clock(),
                 ),
             )
+            # A private original cannot follow a moved subject or be cut
+            # safely at a manual grouping boundary. Withdraw both bindings.
+            cur.execute(
+                """UPDATE camera_evidence e SET blocked=true FROM camera_recordings r
+                   WHERE e.id=r.id AND r.visit_id IN (%s,%s)""",
+                (source, new["id"]),
+            )
             for visit in (old, new):
                 times = cur.execute(
                     """SELECT min(observed_at) AS first,max(observed_at) AS last,
