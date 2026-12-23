@@ -17,7 +17,7 @@ after 90 seconds should still be visible in the same ongoing activity.
 | Capture | Independent preview motion, periodic scanning and compressed main video in RAM | [Generated timing and crop costs](services/camera/verification.md#paired-timing-and-crop-cost) measured. Full-size coverage and physical alignment remain open |
 | Tracking | Per-camera tracks, [measured paths](services/camera/verification.md#measured-object-paths), line crossings, dwell and zone facts | Physical timing and coverage |
 | Identity | [Guarded matcher](services/camera/verification.md#guarded-face-matching), quality and ambiguity gates, revisioned decisions | Physical alignment, model accuracy and latency with real workloads require separate trials |
-| Visit | [Dashboard and granted phone playback](services/camera/verification.md#connected-visit-playback), review, evidence, scene and sound features and policy checks | One isolated rehearsal |
+| Visit | [Dashboard and granted phone playback](services/camera/verification.md#connected-visit-playback) and [connected rehearsal](services/camera/verification.md#connected-system-rehearsal) | Physical timing, accuracy, resource limits and separately approved rollout |
 
 The [direct trial](services/camera/verification.md#direct-motion-trial)
 had no visit writer or face matcher. Normal production still uses the
@@ -147,3 +147,10 @@ pause, rollback and legacy switchback. Measure missed passes, false
 reviews, stale frames and resource use. Provide one short operator
 procedure for the next approved camera. Keep continuous recording on
 the [separate storage plan](camera-plan.md#continuous-recording-plan).
+
+The [repeatable check](../services/camera/README.md#rehearse-a-connected-visit)
+uses loopback streams for detection, sound and the shadow HA inlet.
+It repeats the longer visit with a virtual clock and generated pixels.
+The pilot rejects HA hints. The agent uses synthetic HA presence for
+dry-run decisions. The [single-camera checklist](services/camera/operator.md#one-camera-checklist)
+separates the next alignment decision from any later ownership change.

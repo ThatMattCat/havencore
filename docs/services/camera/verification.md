@@ -17,7 +17,7 @@ household activity out of published test results.
 [Sizing](#first-sizing-calculation) · [CPU](#cpu-detection-baseline) · [Coral](#direct-usb-coral-trial) · [Coral image](#coral-image-and-fallback) ·
 [Tracking](#tracker-comparison) · [Face selection](#track-face-selection) · [Shadow](#shadow-comparison) ·
 [Extension kit](#extension-kit) · [Release rehearsal](#isolated-release-rehearsal) · [Test scenes](#required-scenarios) · [Scorecard](#scorecard) ·
-[Vision comparison](#video-model-experiment) · [Rollout](#release-and-recovery)
+[Vision comparison](#video-model-experiment) · [Connected rehearsal](#connected-system-rehearsal) · [Rollout](#release-and-recovery)
 
 ## Single-server budget
 
@@ -2714,6 +2714,94 @@ Never infer a position within a break or copy a face label across it.
 No live streams, gallery, deployment, device install, hardware checks
 or delivery. Physical timing, TalkBack and real decoder behavior remain
 open. Keep the pilot exclusive and off outside approved trials.
+
+## Connected system rehearsal
+
+CAM-21f, 2026-12-23 UTC. Repeat the [single command](../../../services/camera/README.md#rehearse-a-connected-visit)
+from the checkout. The loopback controls use actual CPU models for
+the guarded walk, shadow walk and knock. Two identical HA doorbell
+hints contributed one shadow observation. The pilot returned 404 for
+both copies and kept its HA inlet closed. The agent read a synthetic
+whole-house presence estimate independently.
+
+**Long visit.** The [camera driver](../../../services/camera/tests/connected_smoke.py)
+replayed 112 seconds seven times in the same disposable catalog.
+At 2 fps the scanner saw 300 × 180 preview frames. A color detector
+located painted classes after letterboxing. The paired 600 × 360
+frames supplied generated face tags. The real matcher used the
+[synthetic gallery](#guarded-face-matching). Each run kept one visit
+with four measured paths. The first person turned, then matched on the
+same track. The vehicle moved across the view and parked. The second
+person remained unidentified. A dog joined more than 90 seconds after
+the first observation. Two simulated knock scores within cooldown
+produced one onset. Independent clocks left its timing uncertain and
+associated it with no person or clip.
+
+**Agent checks.** The [offline agent](../../../services/camera/tests/connected_agent_smoke.py)
+read the same visit and worker capabilities over a private socket.
+Each phone path had a visible anchor on that exact member. With scene
+analysis off the structured summary still reported two inward crossings
+and one vehicle stop when spatial analysis was on. With clips, spatial
+analysis and scene analysis enabled the selected action requested one
+silent video. Decoding the four-second input found the 500 ms marker in
+exactly one of eight samples at the first entry. The vision response was
+a stub. Repeating the summary reused the result. Three additional window
+sizes exhausted the four-request budget. A fifth returned `budget`.
+
+| Disabled for this replay | Clips | Simulated recipient decisions | Scene model calls |
+|---|---:|---:|---:|
+| Stills and clips | 0 | 10 | 0 |
+| Stills | 18 | 10 | 1 |
+| Clips | 0 | 10 | 0 |
+| Sound | 18 | 8 | 1 |
+| Recognition | 18 | 10 | 1 |
+| Spatial analysis | 18 | 2 | 0 |
+| None, with extra budget checks | 18 | 10 | 4 |
+
+For simulated away presence, two path dwell events each reached two
+eligible phones and one assigned room. The parking digest selected
+only the phones. The knock selected the sound-granted phone and the
+room. The declined phone had no entry. Repeating each decision left
+one row per recipient and member. Missing presence or an empty policy
+selected nobody. These checks supplied a test pin to the eligibility
+query only and rolled back the transaction. The pilot had no delivery
+authority, the agent alert map stayed empty and no dispatch ran.
+
+**Erasure and ownership.** A retained known still was available for
+correction. The face deletion hook withdrew that member's evidence
+and path, invalidated the old phone version with 409 and made the old
+image return 404. Fresh playback kept the other three paths. Erasure
+is scoped to the matched track. It does not redact a bystander from
+another member's clip. A restart kept the erasure and changed the run
+ID. Each active pilot refused a competitor and legacy permission.
+Pause admitted neither producer. Automatic settings restore, a combined
+unpause and switchback and a stale pin failed. A reviewed import as a
+new revision returned to history only. A separate legacy revision then
+allowed a fresh permission check with zero pilot readers. Stopping that
+supervisor withdrew permission again.
+
+**Measurements.** All four checks passed in 98.1 seconds in a standalone
+run. Each long replay made 136 scans. Across 14 person passes there
+were no misses, false unknown reviews, expired writes, stale face
+decisions or coverage gaps. The saved media files across all seven
+visits totaled 6,417,262 bytes before erasure. The seven replays,
+restart and rollback took 45.35 seconds, including 26.16 CPU seconds
+in the camera test process. Peak resident memory for that process
+was 573,264 KiB including the earlier loopback tests. These process
+figures exclude child processes, PostgreSQL, the agent and face service.
+
+On an earlier run concurrent with the camera suite, the shadow walk's
+preview to main time difference plus both uncertainties reached 111 ms,
+above the 100 ms test limit. The walk passed in the full suite and in
+the standalone command with the same limit. Run the command separately.
+Stream alignment under load still needs measurement.
+
+The accelerated replay replaces stream decoding, detector inference,
+microphone classification and normal face batching delays. It cannot
+measure physical timing, recognition accuracy, hardware capacity or
+delivery. Use the [one-camera checklist](operator.md#one-camera-checklist)
+for separately authorized work. No household access, deployment, device
+change or real notification.
 
 ## Release and recovery
 

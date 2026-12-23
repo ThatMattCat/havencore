@@ -51,8 +51,10 @@ The [device trial](havencore-project.md#device-checks) is tracked separately.
   face selector. Keep weak, distant and rear views out of unknown reviews.
   The earlier burst cannot be reconstructed from single saved stills.
   The [guarded rehearsal](services/camera/verification.md#guarded-face-matching)
-  checked visit decisions with generated inputs. Actual model accuracy
-  and gallery query costs remain open. Record separately authorized trials under
+  checked visit decisions with generated inputs. The [connected replay](services/camera/verification.md#connected-system-rehearsal)
+  uses painted classes and a virtual clock for the long visit. Actual
+  model accuracy, stream timing under load and gallery query costs
+  remain open. Record separately authorized trials under
   [device checks](havencore-project.md#device-checks).
 
 Follow the [active queue](next-steps.md) for production readiness.

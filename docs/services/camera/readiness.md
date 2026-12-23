@@ -14,6 +14,11 @@ The worker can also retain [measured object paths](verification.md#measured-obje
 with private visit history, including when media saving is off.
 [Dashboard and granted phone playback](verification.md#connected-visit-playback)
 have synthetic coverage. Device playback and physical timing remain open.
+The [connected rehearsal](verification.md#connected-system-rehearsal)
+also checks measured paths after erasure, optional recordings, sound,
+scene requests, simulated recipients and a reviewed switchback.
+Only shadow accepts direct HA events. The pilot keeps its single RTSP
+source while the agent can use a separate presence estimate.
 
 **Leave `AUTONOMY_CAMERA_ALERTS` at its default `{}` outside isolated tests.**
 CAM-13d closes the [delivery gap](#delivery-boundary) found in CAM-13a.

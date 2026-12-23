@@ -6,8 +6,33 @@ the current recorder and legacy paths in place until a separately approved
 change. See [rollout decisions](../../next-steps.md#owner-approved-rollout).
 
 [Emergency stop](#stop-controls) · [Recovery](#backup-and-restore) ·
-[Startup](#startup-order) · [Rollback](#rollback-and-switchback) ·
+[One camera](#one-camera-checklist) · [Startup](#startup-order) · [Rollback](#rollback-and-switchback) ·
 [Disposable checks](#disposable-command-checks)
+
+## One camera checklist
+
+1. **Rehearse offline.** Run the [connected check](../../../services/camera/README.md#rehearse-a-connected-visit)
+   with generated inputs. Record missed passes, unknown reviews, gaps,
+   stale frames, resource use and whether erasure survived restart.
+   Stop here without approval for a specific camera, scope and time limit.
+2. **Start within scope.** The next [alignment check](../../next-steps.md#owner-approved-rollout)
+   needs only a temporary reader. Keep Frigate, legacy capture and routines
+   in place. Compare moving subjects alongside traffic, preview and main
+   geometry, time offset, uncertainty and crop deadlines. Leave matching,
+   retained media and delivery off. A later history pilot needs its own
+   approval and [startup checks](#startup-order). Fence aliases, drain
+   earlier producers, start the guard first and verify one fresh writer,
+   the pinned revision, no legacy permission and no delivery authority.
+3. **Stop at the limit or on a failure.** Remove the temporary reader
+   and verify existing services still work. For a pilot use the
+   [stop controls](#stop-controls). Keep the guard and locks, drain
+   readers and outstanding work and verify neither owner can capture.
+4. **Roll back a pilot only within the approved scope.** Import reviewed
+   settings as a new revision and re-pin. Preserve erasures and current
+   restrictions. Never combine an unpause and [legacy switchback](#rollback-and-switchback).
+   If eligible, verify zero pilot readers and fresh legacy permission
+   on the same binding. Otherwise stay stopped. Record aggregate results
+   separately from the rehearsal.
 
 ## Stop controls
 

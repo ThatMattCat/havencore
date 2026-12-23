@@ -23,6 +23,8 @@ visits support a separate [opt-in owner review](#review-generated-visits).
 The [single-camera pilot](#single-camera-pilot) pairs an exclusive RTSP
 writer with a guard on both legacy trigger paths. The pilot and its
 [separate audio input](#pilot-sound) default off.
+Use the [connected rehearsal](#rehearse-a-connected-visit) to check
+one generated camera through the agent and back to legacy ownership.
 The [private preflight](../../docs/services/camera/preflight.md) compares
 a local worksheet with settings and inventory. Run the synthetic example
 from the checkout or source archive. The checker stays outside the
@@ -1031,6 +1033,39 @@ discards the temporary files and database. Keep the
 Run `services/camera/test-face-pilot.sh` without arguments for all
 [six checks](../../docs/services/camera/verification.md#guarded-face-matching),
 including a separate review case with temporary synthetic stills.
+
+### Rehearse a connected visit
+
+Use the [guarded matcher prerequisites](#rehearse-the-guarded-matcher)
+plus the sibling agent sources, a cached agent image with PyAV 16.1.0
+and the [pinned YAMNet model](#configure-a-synthetic-trial). Run on an
+idle host from the server checkout. The loopback checks use real deadlines.
+
+```sh
+export HAVEN_CAMERA_TEST_MODEL=/absolute/path/to/ssd_mobilenet_v1_12.onnx
+export HAVEN_CAMERA_TEST_YAMNET=/absolute/path/to/yamnet.onnx
+export HAVEN_CAMERA_TEST_AGENT_IMAGE=agent:latest
+services/camera/test-face-pilot.sh --connected
+```
+
+The first three tests check a generated CPU walk with the guarded
+matcher, a shadow walk with a repeated doorbell event and a generated
+knock through the audio reader. The [long replay](tests/connected_smoke.py)
+uses a virtual clock, painted objects, paired RGB frames and classifier
+scores. It keeps the real scanner, tracker, matcher socket, visit writer,
+media encoders and private API. The [offline agent](tests/connected_agent_smoke.py)
+reads those visits over a Unix socket. It uses test pairings, a synthetic
+HA presence reply and a scene model stub. Only shadow accepts HA events.
+Recipient checks run in transactions that roll back. No dispatcher starts.
+
+Expect two separate person paths, a vehicle stop and a late dog in
+one visit. Check the cases with saving, stills, clips, sound, recognition
+and spatial analysis disabled in turn. The final case checks the scene
+budget and erases the matched profile. A restart, pause, reviewed settings
+rollback and explicit legacy handoff must all pass. See the
+[measurements and limits](../../docs/services/camera/verification.md#connected-system-rehearsal)
+and the [one-camera checklist](../../docs/services/camera/operator.md#one-camera-checklist).
+All test storage is disposable. Leave the deployed processor off.
 
 ### Private face replay
 

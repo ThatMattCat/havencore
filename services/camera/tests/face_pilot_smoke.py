@@ -59,7 +59,7 @@ class TaggedCapture(Capture):
         return replace(picture, stream=(CAMERA, "main"), rgb=image.tobytes())
 
 
-class ConnectedPilot(PilotCase):
+class GuardedPilot(PilotCase):
     def arm_guard(self):
         self.guard_root = self.root / "guard"
         self.guard_root.mkdir(mode=0o700)
@@ -219,6 +219,32 @@ class ConnectedPilot(PilotCase):
         finally:
             writer.close()
 
+    @asynccontextmanager
+    async def serve_private(self, socket):
+        server = uvicorn.Server(
+            uvicorn.Config(
+                pilot_application(self.server, READ, REVIEW),
+                uds=str(socket),
+                ws="none",
+                log_level="error",
+            )
+        )
+        task = asyncio.create_task(server.serve())
+        try:
+            await until(lambda: server.started)
+            yield
+        finally:
+            server.should_exit = True
+            await task
+
+    async def delete_profile(self):
+        # Exercise the face service deletion hook against the real pilot route.
+        async with self.serve_private(self.guard_root / "erase.sock"):
+            deleted = await self.command("delete")
+            self.assertNotEqual(deleted["gallery"], self.initial["gallery"])
+
+
+class ConnectedPilot(GuardedPilot):
     def test_history_only_walk_and_switchback(self):
         asyncio.run(self.history())
 
@@ -542,26 +568,6 @@ class ConnectedPilot(PilotCase):
             await worker._face_job
             self.assertEqual(worker.faces.counts["stale"], 2)
             self.assertNotIn(self.person, str(await self.visit()))
-
-    async def delete_profile(self):
-        # Exercise the face service deletion hook against the real pilot route.
-        # Both processes share only a temporary Unix socket for this HTTP call.
-        server = uvicorn.Server(
-            uvicorn.Config(
-                pilot_application(self.server, READ, REVIEW),
-                uds=str(self.guard_root / "erase.sock"),
-                ws="none",
-                log_level="error",
-            )
-        )
-        task = asyncio.create_task(server.serve())
-        try:
-            await until(lambda: server.started)
-            deleted = await self.command("delete")
-            self.assertNotEqual(deleted["gallery"], self.initial["gallery"])
-        finally:
-            server.should_exit = True
-            await task
 
     async def erase(self):
         response = await self.http.post(

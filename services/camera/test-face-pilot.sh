@@ -2,7 +2,14 @@
 # Run only the generated pilot and a disposable gallery. No Compose or host ports.
 set -euo pipefail
 : "${HAVEN_CAMERA_TEST_MODEL:?Set the path to the pinned CPU SSD model}"
+export HAVEN_CAMERA_TEST_MODEL
 HAVEN_CAMERA_TEST_MODEL=$(realpath -e "$HAVEN_CAMERA_TEST_MODEL")
+if [[ ${1:-} == --connected ]]; then
+    : "${HAVEN_CAMERA_TEST_AGENT_IMAGE:?Set a cached agent image with PyAV}"
+    : "${HAVEN_CAMERA_TEST_YAMNET:?Set the path to the pinned YAMNet model}"
+    HAVEN_CAMERA_TEST_YAMNET=$(realpath -e "$HAVEN_CAMERA_TEST_YAMNET")
+    export HAVEN_CAMERA_TEST_YAMNET
+fi
 cd "$(dirname "$0")"
 work=$(mktemp -d)
 socket="$work/postgres"
@@ -21,4 +28,12 @@ for attempt in {1..30}; do
 done
 export HAVEN_CAMERA_TEST_DSN="host=$socket dbname=cam_test user=postgres"
 export HAVEN_CAMERA_TEST_LOOPBACK=1
+if [[ ${1:-} == --connected ]]; then
+    PYTHONPATH="$PWD:$PWD/tests" python -B -m unittest -v \
+        face_pilot_smoke.ConnectedPilot.test_history_only_walk_and_switchback \
+        test_rtsp_visit.VisitTests.test_walk \
+        test_pilot_sound.PilotSoundTests.test_offscreen_knock \
+        connected_smoke.Rehearsal
+    exit
+fi
 PYTHONPATH="$PWD" python -B tests/face_pilot_smoke.py -v "$@"

@@ -32,8 +32,11 @@ now follow individual visit members. [Connected playback](services/camera/verifi
 uses a separate, version-bound [agent read](api-reference.md#measured-path-playback).
 Visit history reveals measured movement even without media. Face and
 clip grants stay independent. Shared displays have no visit access.
-Keep the pilot off. The [next step](next-steps.md#next-steps) is one
-isolated rehearsal with generated inputs.
+The [connected rehearsal](services/camera/verification.md#connected-system-rehearsal)
+checks the same generated visits through the worker and agent, including
+erasure and an exclusive switchback. This ends the CAM-21 coding queue.
+Keep the pilot off. Use the [one-camera checklist](services/camera/operator.md#one-camera-checklist)
+for separately approved work.
 Earlier [CAM-13 through CAM-16 checks](camera-steps-13-16.md) are archived.
 
 **Next live decision.** The [direct trial](services/camera/verification.md#direct-motion-trial)

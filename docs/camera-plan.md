@@ -1,8 +1,10 @@
 # HavenCore cameras
 
-**Current work.** Follow the [integration plan](camera-integration.md)
-for the direct motion, tracking, face matching and visit path. The
-[active queue](next-steps.md#next-steps) tracks each verified step.
+**Current work.** The [integration plan](camera-integration.md) connects
+direct motion, tracking, face matching and visits. Repeat the
+[synthetic rehearsal](../services/camera/README.md#rehearse-a-connected-visit)
+before a separately approved [one-camera check](services/camera/operator.md#one-camera-checklist).
+The [active queue](next-steps.md#next-steps) tracks each verified step.
 
 **Start with [All cameras](services/camera/runbook.md#first-run).** The
 dashboard discovers Home Assistant camera entities without a worksheet

@@ -127,10 +127,20 @@ streams, household gallery, deployment or delivery.
     integration plan and board. Approximate clip timing, TalkBack and
     hardware need separate checks. No live access, installation or delivery.
 
-- [ ] CAM-21f · Rehearse the connected system
+- [x] CAM-21f · Rehearse the connected system
   Exercise the same generated visits through zones, optional media,
   sound, scene analysis, HA context and dry-run policy. Package the
   repeatable single-camera start, stop and rollback checks.
+  - 2026-12-23 UTC. All four [connected checks](services/camera/verification.md#connected-system-rehearsal)
+    passed, including seven replays, erasure and exclusive switchback.
+    All 14 generated passes were seen. A shadow timing check reached
+    111 ms under concurrent load and passed the unchanged 100 ms limit
+    on rerun. The 357 camera tests, six guarded pilot checks, 289 agent
+    tests, three queue tests, lint and package checks passed. Added the
+    [command](../services/camera/README.md#rehearse-a-connected-visit)
+    and [operator checklist](services/camera/operator.md#one-camera-checklist).
+    Updated the camera and integration plans, readiness, backlog and
+    board. No live access, household gallery, deployment or delivery.
 
 ## Owner-approved rollout
 
