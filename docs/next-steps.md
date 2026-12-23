@@ -331,19 +331,27 @@ Never transfer boxes or names between streams.
   links and [commands](../services/camera/README.md#parallel-clear-calls).
   Updated design, milestones, plan and board. No service or live changes.
 
-- [ ] CAM-24m · Test Clear worker reuse
+- [x] CAM-24m · Test Clear worker reuse
   Compare [parallel replay](camera-integration.md#cam-24) with
   fresh and reused children. Keep one slot and 10 s total for
   up to three chunks. Check isolation and cleanup. Retest both
   codecs at 10 fps with and without searches. Require a full
   pass for CAM-25. On failure keep Fluent and revise.
+  **One camera passed.** Across [76 generated CPU runs](services/camera/verification.md#clear-worker-reuse),
+  reuse sustained 10.49–11.73 samples/s with searches. All moving
+  passes survived. Stalls withheld incomplete results. Verified
+  exact masked crops, isolation, deadline and cleanup. Passed 174
+  camera tests, 53 repeated from the source archive, three queue
+  tests and Ruff. Checked timings, links and
+  [commands](../services/camera/README.md#clear-worker-reuse)
+  and updated design, plan, milestones, backlog and board. Start
+  CAM-25 in isolation. No service or live changes. Longer runs
+  and recognition costs remain unverified.
 
 ### CAM-25 · Improve one visit over time
 
-Read CAM-25 in docs/camera-integration.md. Isolated CPU stack,
-generated feeds and disposable data only. Leave the pilot off.
-On hold pending a complete [one-camera capacity pass](camera-integration.md#cam-24)
-with useful detail and draining backlog on both codecs.
+Read CAM-25 in docs/camera-integration.md. Use the [CAM-24m policy](camera-integration.md#cam-24).
+Isolated CPU stack, generated feeds and disposable data. Pilot off.
 
 - [ ] CAM-25a · Stage complete intervals for the same visit
   Bind replay to the first visit and covered interval. Stage Clear

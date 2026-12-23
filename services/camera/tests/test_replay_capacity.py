@@ -381,6 +381,48 @@ class CapacityTests(unittest.IsolatedAsyncioTestCase):
                 self.assertFalse(call.kwargs["profile"])
                 self.assertEqual(call.kwargs["combined"], call.args[6] != "fluent")
 
+    async def test_worker_comparison_keeps_parallel_calls_on_both_sides(self):
+        model = Path("unused")
+        scene = (model, model, [])
+        for options in ({"parallel": False}, {"parallel": True, "profile": True}):
+            with self.assertRaisesRegex(ValueError, "unprofiled parallel"):
+                await trial(
+                    model,
+                    None,
+                    scene,
+                    "sustained",
+                    "hevc",
+                    1,
+                    "search",
+                    combined=True,
+                    reuse=True,
+                    **options,
+                )
+        for codec, order in (("hevc", (False, True)), ("h264", (True, False))):
+            with (
+                patch("replay_capacity.CpuDetector"),
+                patch("replay_capacity.trial", return_value={}) as run,
+                patch("builtins.print"),
+            ):
+                await compare(
+                    model,
+                    {"sustained": scene, "stall": scene},
+                    codec,
+                    (1,),
+                    10,
+                    combined=True,
+                    compare_workers=True,
+                )
+            self.assertEqual(
+                [(c.args[6], c.kwargs["reuse"]) for c in run.await_args_list],
+                [("fluent", False)]
+                + [(m, p) for m in ("replay", "search", "replay") for p in order],
+            )
+            for call in run.await_args_list:
+                self.assertIs(call.args[2], scene)
+                self.assertEqual(call.kwargs["combined"], call.args[6] != "fluent")
+                self.assertEqual(call.kwargs["parallel"], call.kwargs["combined"])
+
     def test_combined_profile_counts_flush_overlap_only_once(self):
         # The second preview starts before the prior search returns. Its
         # decode, ready wait and part of its transfer are already covered.

@@ -17,7 +17,7 @@ household activity out of published test results.
 [Sizing](#first-sizing-calculation) · [CPU](#cpu-detection-baseline) · [Coral](#direct-usb-coral-trial) · [Coral image](#coral-image-and-fallback) ·
 [Tracking](#tracker-comparison) · [Face selection](#track-face-selection) · [Shadow](#shadow-comparison) ·
 [Extension kit](#extension-kit) · [Release rehearsal](#isolated-release-rehearsal) · [Test scenes](#required-scenarios) · [Scorecard](#scorecard) ·
-[Vision comparison](#video-model-experiment) · [Connected rehearsal](#connected-system-rehearsal) · [Rollout](#release-and-recovery)
+[Vision comparison](#video-model-experiment) · [Connected rehearsal](#connected-system-rehearsal) · [Clear worker reuse](#clear-worker-reuse) · [Rollout](#release-and-recovery)
 
 ## Single-server budget
 
@@ -5244,6 +5244,212 @@ deadline through exit. Measure the gain and recheck isolation.
 The tests used generated CPU video only. No live access, USB,
 recognition, visit writes, deployment or delivery. Long runs and
 contention with voice or chat remain unverified.
+
+### Clear worker reuse
+
+CAM-24m, 2026-12-23 UTC, camera 0.35.10. **One simulated camera
+passed on both codecs.** Sharing startup across up to three chunks
+kept up with 10 samples/s on all eight sustained reuse walks.
+Searches with fresh children fell behind on all four controls.
+Proceed to [private staging](../../camera-integration.md#cam-25).
+Keep Fluent as the first report and fallback. The service is unchanged.
+
+**Method.** The [comparison](../../../services/camera/README.md#clear-worker-reuse)
+kept [parallel calls](#parallel-clear-calls) on both sides. One
+generated camera supplied H.264 Fluent at 1536 × 432 and 10 fps,
+plus HEVC or H.264 Clear at 7680 × 2160 and 20 fps. Clear sampled
+masked 1536 × 432 previews at 10 fps. Only the activity interval
+crossed streams. HEVC used fresh children first and H.264 ran
+reuse first. Each pair used identical packets. Group 1 ran all
+66 cases from the checkout. Group 2 repeated the ten sustained
+walks from the source archive with new fixtures.
+
+The [test adapter](../../../services/camera/tests/replay_reuse.py)
+kept one supervised slot across up to three consecutive two-second
+chunks. One 10 s deadline covered launch, processing, waits for
+more input and cleanup. Each plan checked the owning camera,
+sessions, epochs, view, masks, retained packets and coverage.
+The [child](../../../services/camera/tests/replay_worker.py)
+flushed delayed frames at each boundary. It shared imports, heap
+and thread pools. Decoder state, target packets, masks and pending
+pictures were local to each plan.
+
+The 28 s / 64 MiB ring, 1.5 GiB child address limit, 8 MiB preview
+cap, four decoder threads, four resize bands and one-picture
+lookahead stayed in place. Fluent had one pinned CPU SSD session.
+Clear used two sessions for one pending frame with a single 400 ms
+deadline. Native searches still used one session.
+
+**Sustained motion.** Service time sums all twelve chunks through
+drain. Each child launch counts toward the first chunk it served
+and cleanup toward the last. Time waiting for the next input
+counts against the deadline and contributes to lag. Throughput
+uses only service time and samples in whole chunks validated
+during the 24 s input. Source seconds count the video those chunks
+covered. Lag measures elapsed time minus validated source end for
+the first and last of them. Peak pending includes in-flight work.
+Oldest waiting measures age behind a completed chunk. Final times
+start at input end, last reliable Fluent sighting and projected
+close after eight seconds of quiet. Negative means before close.
+
+| Walk | Service s | Samples/s | Source s by 24 s | First / last lag s | Peak pending / oldest waiting s | From end / last / close s |
+|---|---:|---:|---:|---:|---:|---:|
+| HEVC 1 Replay fresh | 22.12 | 10.881 | 20 | 2.060 / 2.146 | 4.146 / 2.146 | 1.919 / 2.019 / -5.981 |
+| HEVC 1 Replay reused | 19.64 | 12.228 | 22 | 1.998 / 1.744 | 4.135 / 2.135 | 1.664 / 1.764 / -6.236 |
+| HEVC 1 Search fresh | 25.79 | 9.394 | 20 | 2.261 / 3.597 | 5.597 / 3.714 | 4.094 / 4.194 / -3.806 |
+| HEVC 1 Search reused | 22.88 | 10.489 | 20 | 2.105 / 2.413 | 4.474 / 2.474 | 2.222 / 2.322 / -5.678 |
+| H.264 1 Replay reused | 17.28 | 14.039 | 22 | 1.666 / 1.559 | 3.934 / 1.934 | 1.646 / 1.746 / -6.254 |
+| H.264 1 Replay fresh | 22.48 | 10.743 | 20 | 2.134 / 2.276 | 4.276 / 2.276 | 2.141 / 2.241 / -5.759 |
+| H.264 1 Search reused | 20.65 | 11.731 | 22 | 2.019 / 1.987 | 4.439 / 2.439 | 1.887 / 1.987 / -6.013 |
+| H.264 1 Search fresh | 25.37 | 9.505 | 20 | 2.504 / 3.273 | 5.273 / 3.282 | 3.606 / 3.706 / -4.294 |
+| HEVC 2 Replay fresh | 20.57 | 11.869 | 22 | 1.823 / 1.857 | 3.977 / 1.977 | 2.029 / 2.129 / -5.871 |
+| HEVC 2 Replay reused | 18.84 | 12.833 | 22 | 1.773 / 1.916 | 4.021 / 2.021 | 1.690 / 1.790 / -6.210 |
+| HEVC 2 Search fresh | 25.37 | 9.597 | 20 | 2.187 / 3.057 | 5.057 / 3.169 | 3.591 / 3.691 / -4.309 |
+| HEVC 2 Search reused | 22.57 | 10.599 | 20 | 2.184 / 2.373 | 4.620 / 2.620 | 2.076 / 2.176 / -5.824 |
+| H.264 2 Replay reused | 18.40 | 13.102 | 22 | 2.008 / 1.508 | 4.008 / 2.008 | 1.629 / 1.729 / -6.271 |
+| H.264 2 Replay fresh | 22.07 | 10.946 | 22 | 1.968 / 1.983 | 4.182 / 2.182 | 1.964 / 2.064 / -5.936 |
+| H.264 2 Search reused | 21.12 | 11.432 | 22 | 1.909 / 1.905 | 4.402 / 2.402 | 1.886 / 1.986 / -6.014 |
+| H.264 2 Search fresh | 24.97 | 9.695 | 20 | 2.224 / 2.962 | 4.962 / 2.962 | 3.304 / 3.404 / -4.596 |
+
+Reusing children reduced total service time by 8–23% without
+searches and 11–19% with them. Ordinary replay reached 12.23–14.04
+samples/s with reuse. With searches it rose from 9.39–9.70 to
+10.49–11.73 samples/s. Fresh search lag grew by 0.74–1.34 s during
+input. With reuse the first chunk of each group paid for startup.
+Search lag fluctuated between 1.66 and 2.62 s through drain. At 6,
+12, 18 and 24 s of validated source, it measured as follows.
+
+- HEVC 1 took 1.88, 2.18, 2.17 and 2.22 s.
+- HEVC 2 took 1.76, 2.32, 1.92 and 2.08 s.
+- H.264 1 took 1.85, 1.97, 1.81 and 1.89 s.
+- H.264 2 took 1.91, 1.96, 1.76 and 1.89 s.
+
+Only one reused group needed more than six seconds of work for six
+seconds of input. On the second HEVC search walk it took 6.06 s.
+The next group took 5.26 s and recovered the delay. The narrowest
+margin was on HEVC with searches. Longer activity and contention
+with other services remain unverified.
+
+Of 16 sustained replays, 0, 12 and 16 finished within 1, 3 and 5 s
+of input end. The counts from last sighting were identical. All
+16 finished before projected close. The eight sustained reuse walks
+drained 1.63–2.22 s after input end. The test points are descriptive.
+There is no agreed final-detail deadline.
+
+**Fluent and resources.** First track measures time from input
+start. Person p95 uses time from first visibility across 12 passes
+per walk. Calls count individual images. CPU sums parent and child
+core-seconds through drain, including recovery. Recovery CPU uses
+the last sampled child counters. Peak MiB sums RSS sampled every
+50 ms. This can miss short peaks, double count shared pages and
+include allocations retained between runs. The child memory limit
+applies to each child individually. Timing excludes generation and
+model loading.
+
+| Walk | First / person p95 ms | Overwrites | Fluent / Clear calls | CPU s | Recovery CPU s | Peak MiB |
+|---|---:|---:|---:|---:|---:|---:|
+| HEVC 1 Fluent | 416 / 461 | 3 | 471 / — | 86.9 | — | 811.3 |
+| HEVC 1 Replay fresh | 417 / 425 | 0 | 477 / 477 | 207.7 | 45.44 | 1443.9 |
+| HEVC 1 Replay reused | 416 / 475 | 0 | 477 / 477 | 209.1 | 43.68 | 1475.0 |
+| HEVC 1 Search fresh | 425 / 794 | 2 | 473 / 519 | 221.2 | 46.43 | 1451.0 |
+| HEVC 1 Search reused | 421 / 523 | 2 | 473 / 519 | 217.2 | 41.78 | 1480.7 |
+| H.264 1 Fluent | 386 / 413 | 0 | 477 / — | 81.7 | — | 777.4 |
+| H.264 1 Replay reused | 390 / 418 | 0 | 477 / 477 | 193.6 | 33.95 | 1480.6 |
+| H.264 1 Replay fresh | 415 / 419 | 0 | 477 / 477 | 203.5 | 38.99 | 1521.0 |
+| H.264 1 Search reused | 425 / 547 | 2 | 473 / 519 | 206.1 | 33.53 | 1591.2 |
+| H.264 1 Search fresh | 423 / 412 | 0 | 477 / 519 | 215.0 | 38.65 | 1579.5 |
+| HEVC 2 Fluent | 375 / 382 | 0 | 477 / — | 67.2 | — | 345.4 |
+| HEVC 2 Replay fresh | 379 / 413 | 0 | 477 / 477 | 198.9 | 45.54 | 1198.1 |
+| HEVC 2 Replay reused | 417 / 432 | 0 | 477 / 477 | 203.4 | 42.78 | 1440.3 |
+| HEVC 2 Search fresh | 423 / 413 | 0 | 477 / 519 | 220.2 | 46.70 | 1427.8 |
+| HEVC 2 Search reused | 418 / 432 | 2 | 473 / 519 | 217.0 | 42.82 | 1462.2 |
+| H.264 2 Fluent | 384 / 382 | 0 | 477 / — | 66.9 | — | 773.2 |
+| H.264 2 Replay reused | 378 / 429 | 0 | 477 / 477 | 193.5 | 33.73 | 1504.2 |
+| H.264 2 Replay fresh | 417 / 433 | 0 | 477 / 477 | 203.0 | 38.39 | 1497.7 |
+| H.264 2 Search reused | 421 / 418 | 0 | 477 / 519 | 207.9 | 33.19 | 1581.3 |
+| H.264 2 Search fresh | 424 / 554 | 2 | 473 / 519 | 213.9 | 39.79 | 1543.2 |
+
+Across 20 sustained walks Fluent first track and person p95 were
+425 and 430 ms, with 240 person passes. On reuse alone they were
+425 and 439 ms. Thirteen of 4,800 Fluent previews were overwritten,
+six with reuse, four with fresh children and three on Fluent alone.
+No inference gaps or missed moving passes. Per walk Fluent confirmed
+82–84 of 90 outbound samples, 28–30 of 72 returns and 71–72 of 114
+moving bicycle samples. Each walk yielded 16–18 eligible return views.
+
+All 16 Clear intervals validated 480 pictures and sampled 240.
+Each confirmed 84 outbound, 30 return and 72 moving bicycle samples,
+with 84 outbound and 18 return crops. Each search added 42 calls,
+31.5 MiB and six extra vehicle boxes. Search results matched across
+each pair. The largest sampled ring was 24.5 MiB.
+
+Each sustained walk used four reused children instead of twelve
+fresh ones. Across all eight pairs this cut launches from 96 to 32.
+Reused lifetimes were 5.24–6.06 s including input waits. Sampled
+recovery minor faults fell from 1.62–1.99 million to 0.73–1.15
+million per walk. Search trials used 3.2–8.8 fewer CPU seconds
+with reuse but peaked 12–38 MiB higher. Peak summed RSS reached
+1,591 MiB. These results support testing one camera only.
+
+**Quiet and short activity.** All six quiet runs scanned once,
+kept all 40 measured Fluent previews and opened no replay.
+On ten four-second walks, Fluent first track and person p95 were
+424 and 404 ms respectively. One preview out of 400 was overwritten
+during H.264 search with fresh children. Every walk confirmed both
+directions and the moving bicycle. Each of the eight Clear intervals
+validated 80 pictures and yielded 14 outbound crops and three return
+crops. Each search added seven calls, 5.25 MiB of masked RGB and
+one extra vehicle box.
+
+With reuse, drain took 1.60–1.65 s without searches and 1.90–2.38 s
+with them. Fresh children took 1.84–2.06 s and 2.37–2.48 s respectively.
+All eight finished more than one second and less than three seconds
+from both input end and last sighting. All beat projected close.
+
+**Stalls.** Four Clear interruptions each triggered a reset.
+Only two seconds validated. The 14 provisional crops in each trial
+could not support a replacement. No trial reported a completion
+time. Fluent kept all 160 measured previews and all moving passes.
+First track and person p95 were 414 and 438 ms.
+
+**Distant objects.** Ordinary motion triggered the car at 200 ms.
+The finer Fluent check triggered the bicycle and clutter at 300 ms.
+Ordinary replay and the finer trigger alone never confirmed either
+vehicle. All four bicycle and four car searches yielded three
+confirmed matches each with the correct tentative type. All four
+clutter searches returned nothing. Each search used four additional
+calls and 3 MiB. All twelve finished 1.20–1.73 s after input end,
+with no reliable Fluent sighting to project close. Each interval
+fit in one chunk, so no child was needed twice.
+
+**Isolation and cleanup.** On each codec the [generated tests](../../../services/camera/tests/test_replay_reuse.py)
+compared 80 pairs of tiled inputs and 79 native crops across four
+chunks with reordered pictures. Both sides matched byte for byte.
+A luma marker identified each source picture beside the black mask.
+The fourth chunk required a new process. A short final chunk also
+flushed successfully.
+
+A missing packet, foreign camera, overlapping visit, changed mask,
+geometry, session or reader epoch blocked a second decode. A second
+visit found the slot busy while the child waited for input. A reset
+during that wait ended the job without another Fluent frame.
+A shortened two-second deadline covered the first chunk and the
+wait together. Simulated pipe failure, stop and cancellation during
+the second exchange kept the slot through reap. No incomplete
+interval had a final timing.
+
+An initial comparison exposed a reference cycle between the
+adapter and tracks. Detector sessions survived into later trials.
+The adapter now holds a weak reference. A regression test checks
+that a short final chunk releases the detector without waiting for
+cyclic collection. The measurements exclude the interrupted run,
+setup checks and a sandbox probe with delayed asyncio wake-ups.
+
+**Decision.** Carry the [tested policy](../../camera-integration.md#cam-24)
+into the isolated one-camera staging work. Keep optional searches
+bounded. If replay is late, incomplete or unsafe, keep the best
+existing report. The experiments used generated CPU video only.
+No live input, USB, recognition, visit writes, delivery or deployment.
 
 ## Release and recovery
 

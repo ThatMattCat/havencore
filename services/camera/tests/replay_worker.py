@@ -12,6 +12,7 @@ from haven_camera import unpack
 from haven_camera.worker import limit_memory, subprocess_worker
 
 BANDS = 4
+MAX_CHUNKS = 3
 HEAP_SUPPORTED = sys.platform == "linux" and platform.libc_ver()[0] == "glibc"
 
 
@@ -191,7 +192,9 @@ def stages(profile):
 
 
 @asynccontextmanager
-async def experiment(threaded, timings=None, *, bands=False, heap=False, overlap=False):
+async def experiment(
+    threaded, timings=None, *, bands=False, heap=False, overlap=False, reuse=False
+):
     """Read the timing footer only on a successful profiled test exchange."""
     if bands and not threaded:
         raise ValueError("band comparison requires frame threads")
@@ -199,6 +202,8 @@ async def experiment(threaded, timings=None, *, bands=False, heap=False, overlap
         raise ValueError("heap comparison requires banded resize")
     if overlap and not heap:
         raise ValueError("overlap requires heap preparation")
+    if reuse and (not overlap or timings is not None):
+        raise ValueError("reuse requires unprofiled overlap")
     variant = "bands" if bands else "frame" if threaded else "serial"
     if overlap and timings is not None:
         timings["launch"] = monotonic_ns() // 1000
@@ -206,7 +211,7 @@ async def experiment(threaded, timings=None, *, bands=False, heap=False, overlap
         sys.executable,
         __file__,
         "overlap" if overlap else variant,
-        "profile" if timings is not None else "plain",
+        "reuse" if reuse else "profile" if timings is not None else "plain",
         env=worker_env(heap),
     ) as child:
         yield child
@@ -266,12 +271,16 @@ if __name__ == "__main__":
                             "prepare": [],
                             "wait": [],
                         }
-                    pipeline = Lookahead(preparation, trace)
-                    unpack._preview = pipeline.preview
-                    if trace is None:
-                        run(pipeline.codec)
-                    else:
+                    # Each end marker flushes through the normal protocol.
+                    # Share only imports, heap and thread pools across plans.
+                    for _ in range(MAX_CHUNKS if sys.argv[2] == "reuse" else 1):
+                        pipeline = Lookahead(preparation, trace)
+                        unpack._preview = pipeline.preview
                         unpack._run(pipeline.codec)
+                        if pipeline.pending is not None or pipeline.skipped is not None:
+                            raise RuntimeError("unflushed Clear picture")
+                        del unpack._preview, pipeline
+                    if trace is not None:
                         trace["done"] = monotonic_ns() // 1000
                         print(json.dumps(trace, separators=(",", ":")), flush=True)
             else:

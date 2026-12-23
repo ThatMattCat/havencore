@@ -21,6 +21,7 @@ from detail_comparison import child_cpu
 from detail_comparison import generate as objects
 from focus_comparison import assign, reference, summary
 from replay_profile import OverlapProfile
+from replay_reuse import Reuse
 from replay_worker import BANDS, HEAP_SUPPORTED, experiment
 from stream_choice import MASKS, PLANE, generate
 
@@ -286,11 +287,13 @@ class TrialPool(CoralPool):
 class Usage:
     """Linux RSS for this process and its own readers and recovery children."""
 
-    def __init__(self, threaded, profile, bands, heap, overlap=False):
+    def __init__(self, threaded, profile, bands, heap, overlap=False, reuse=False):
         self.threaded = threaded
         self.bands = bands
         self.heap = heap
         self.overlap = overlap
+        self.reuse = reuse
+        self.recovery_ms = []
         self.profile = OverlapProfile() if profile and overlap else None
         self.timings = Counter() if profile and not overlap else None
         self.children = {}
@@ -300,6 +303,7 @@ class Usage:
 
     @asynccontextmanager
     async def watch(self, module):
+        start = perf_counter()
         instrument = module == "haven_camera.unpack" and (
             self.threaded or self.timings is not None
         )
@@ -310,6 +314,7 @@ class Usage:
                 bands=self.bands,
                 heap=self.heap,
                 overlap=self.overlap,
+                reuse=self.reuse,
             )
             if instrument
             else worker(module)
@@ -320,6 +325,8 @@ class Usage:
             finally:
                 self.sample()
                 self.children.pop(child.pid)
+        if module == "haven_camera.unpack":
+            self.recovery_ms.append(round((perf_counter() - start) * 1000, 2))
 
     def sample(self):
         """Sample Linux stat for faults, CPU ticks, thread count and RSS."""
@@ -418,6 +425,7 @@ class Replay:
         fps: int,
         detail: bool,
         samples: list[bytes] | None = None,
+        reuse: bool = False,
     ):
         self.start = self.cursor = start
         self.end = start + 100 * len(labels)
@@ -428,11 +436,12 @@ class Replay:
             "skew_ms": 100,
             "tail_ms": 100,
         }
+        self.reuse = Reuse(capture) if reuse else None
         self.tracks = (
             Prepare(capture, plane, trigger, samples, **margins)
             if samples is not None
             else ClearTracks(
-                capture,
+                self.reuse or capture,
                 plane,
                 trigger,
                 profile,
@@ -472,7 +481,10 @@ class Replay:
 
     async def drain(self) -> None:
         try:
-            await self.read_chunks()
+            if self.reuse:
+                await self.reuse.drain(self)
+            else:
+                await self.read_chunks()
         except CoverageGap as error:
             # A timed-out native call can still own the shared CPU lane.
             # Keep the other readers running. Never count partial work as final.
@@ -488,25 +500,27 @@ class Replay:
                 chunk = await self.tracks.read(self.receive)
                 if not chunk:
                     break
-                self.service_ms.append(round((perf_counter() - begin) * 1000, 2))
-                assert chunk.start_ms == self.cursor
-                elapsed = self.measure()
-                self.chunks.append((chunk.end_ms - self.start, elapsed))
-                if chunk.gaps:
-                    self.gaps.extend(g.reason for g in chunk.gaps)
+                self.record(chunk, begin)
+                if chunk.gaps or self.tracks.complete:
                     return
-                self.cursor = chunk.end_ms
-                self.chunk_samples[self.cursor - self.start] = self.tracks.counts[
-                    "samples"
-                ]
-                self.chunk_scans[self.cursor - self.start] = self.scans
-                if self.tracks.complete:
-                    return
-                # Age of the first picture waiting behind this completed chunk.
-                self.waiting = max(self.waiting, self.start + elapsed - self.cursor)
             if self.final:
                 assert self.tracks.complete
                 return
+
+    def record(self, chunk, begin):
+        self.service_ms.append(round((perf_counter() - begin) * 1000, 2))
+        assert chunk.start_ms == self.cursor
+        elapsed = self.measure()
+        self.chunks.append((chunk.end_ms - self.start, elapsed))
+        if chunk.gaps:
+            self.gaps.extend(g.reason for g in chunk.gaps)
+            return
+        self.cursor = chunk.end_ms
+        self.chunk_samples[self.cursor - self.start] = self.tracks.counts["samples"]
+        self.chunk_scans[self.cursor - self.start] = self.scans
+        if not self.tracks.complete:
+            # Age of the first picture waiting behind this completed chunk.
+            self.waiting = max(self.waiting, self.start + elapsed - self.cursor)
 
     def progress(self, *, scanning=True) -> dict:
         # Count only whole validated chunks while Fluent is active. Exclude
@@ -599,6 +613,7 @@ async def visit(
     fps: int,
     stall: bool,
     samples: list[bytes] | None = None,
+    reuse: bool = False,
 ) -> dict:
     """Follow the live camera loop with scripted bounds and no history writer."""
     low, high, labels = scene
@@ -635,7 +650,7 @@ async def visit(
     replay = ordinary = persistent = None
     task = None
     peak_bytes = 0
-    async with Supervisor(streams, Limits(reconnect=False)) as capture:
+    async with Supervisor(streams, Limits(reconnect=False, decoders=1)) as capture:
         sub = capture.buffers[name, "sub"]
         main = capture.buffers.get((name, "main"))
         start = sub.start_ms + LEAD_MS
@@ -679,6 +694,7 @@ async def visit(
                         fps,
                         mode == "search",
                         samples,
+                        reuse,
                     )
                     task = asyncio.create_task(replay.drain())
             if replay:
@@ -733,10 +749,13 @@ async def trial(
     dedicated: bool = False,
     combined: bool = False,
     parallel: bool = False,
+    reuse: bool = False,
     samples: list[bytes] | None = None,
 ) -> dict:
     """Time loaded detectors through drain. Limit combined trials to one camera."""
     names = [f"cam{i}" for i in range(count)]
+    if reuse and (not parallel or profile):
+        raise ValueError("worker reuse requires unprofiled parallel Clear calls")
     if parallel and not combined:
         raise ValueError("parallel Clear calls require combined replay")
     if combined:
@@ -756,7 +775,7 @@ async def trial(
         if dedicated
         else None
     )
-    usage = Usage(threaded, profile, bands, heap, combined)
+    usage = Usage(threaded, profile, bands, heap, combined, reuse)
     begin, parent, children = perf_counter(), process_time(), child_cpu()
     monitor = asyncio.create_task(usage.monitor())
     try:
@@ -782,6 +801,7 @@ async def trial(
                             fps,
                             case == "stall" and i == 0,
                             samples,
+                            reuse,
                         )
                         for i, name in enumerate(names)
                     )
@@ -809,6 +829,8 @@ async def trial(
         if usage.profile
         else None,
         "parallel_calls": parallel,
+        "worker_reuse": reuse,
+        "recovery_ms": usage.recovery_ms,
         "cpu_sessions": len(pools) + int(parallel),
         "peak_parent_threads": usage.parent_threads,
         "clear_wait_s": round(clear_pool.clear_wait, 3),
@@ -919,6 +941,7 @@ async def compare(
     *,
     compare_threads: bool = False,
     compare_calls: bool = False,
+    compare_workers: bool = False,
     combined: bool = False,
     profile: bool = False,
     comparison: str | None = None,
@@ -935,7 +958,11 @@ async def compare(
                 modes += ("search",)
             for mode in modes:
                 variants = (False,)
-                if combined and (profile or compare_calls) and mode != "fluent":
+                if (
+                    combined
+                    and (profile or compare_calls or compare_workers)
+                    and mode != "fluent"
+                ):
                     # Pair each variant with the same uninstrumented packets.
                     # Reverse order on the second codec.
                     variants = (False, True) if codec == "hevc" else (True, False)
@@ -953,7 +980,9 @@ async def compare(
                         fps,
                         threaded=compare_threads and candidate,
                         profile=profile and (not combined or candidate),
-                        parallel=compare_calls and candidate,
+                        parallel=(compare_calls and candidate)
+                        or (compare_workers and mode != "fluent"),
+                        reuse=compare_workers and candidate,
                         combined=combined and mode != "fluent",
                     )
                     print(json.dumps(result), flush=True)
@@ -1012,12 +1041,19 @@ def run() -> None:
         action="store_true",
         help="Pair serial and parallel two-image Clear scans in --combined replay",
     )
+    measurement.add_argument(
+        "--compare-workers",
+        action="store_true",
+        help="Pair fresh and reused children with parallel calls in --combined replay",
+    )
     parser.add_argument(
         "--fps", type=int, choices=(10, 5), default=10, help="Clear only"
     )
     options = parser.parse_args()
     if options.compare_calls and not options.combined:
         parser.error("--compare-calls requires --combined")
+    if options.compare_workers and not options.combined:
+        parser.error("--compare-workers requires --combined")
     if (
         options.combined or options.comparison in ("heap", "detectors")
     ) and not HEAP_SUPPORTED:
@@ -1059,6 +1095,7 @@ def run() -> None:
                     options.fps,
                     compare_threads=options.compare_threads,
                     compare_calls=options.compare_calls,
+                    compare_workers=options.compare_workers,
                     combined=options.combined,
                     profile=options.profile_clear,
                     comparison=options.comparison,

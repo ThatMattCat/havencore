@@ -96,10 +96,14 @@ both codecs fell behind on the final sustained walks. Keep Fluent
 and leave the service unchanged. [Regular Clear scans](services/camera/verification.md#combined-replay-delays)
 took 59–64% of chunk time. [Parallel calls](services/camera/verification.md#parallel-clear-calls)
 within one scan saved time but sustained searches still fell behind.
-Test sharing child startup across consecutive chunks of one activity,
-with one recovery slot and the original deadline.
-Hold CAM-25 and CAM-26 until a full one-camera retest preserves
-useful detail and keeps up during motion on both codecs.
+[Worker reuse](services/camera/verification.md#clear-worker-reuse)
+kept up on both codecs in the one-camera test and repeat.
+With searches, reuse reached 10.49–11.73 samples/s. One admission
+covered up to three chunks and child exit under one 10 s deadline.
+Proceed to [CAM-25 staging](camera-integration.md#cam-25) for one
+generated camera only. Keep Fluent on any incomplete result.
+CAM-26 depends on verifying the integrated worker in isolation.
+There is no change to processing authority or the running service.
 If detection is slow on either pass, the [USB Coral](camera-integration.md#when-to-try-the-coral)
 is available for short bursts after motion. Sustained use is unverified.
 Live trials and multi-camera production ownership remain separate.

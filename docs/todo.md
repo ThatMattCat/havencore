@@ -30,10 +30,10 @@ The [device trial](havencore-project.md#device-checks) is tracked separately.
 
 ## Camera service follow-ups
 
-The [coding queue](next-steps.md#next-steps) now covers
-[Clear replay](camera-integration.md#cam-24), [recognition and visit
-replacement](camera-integration.md#cam-25) and [clients, clip contention
-and release rehearsal](camera-integration.md#cam-26).
+[Clear replay](camera-integration.md#cam-24) passed the one-camera
+capacity check on generated video. The [coding queue](next-steps.md#next-steps)
+continues with [private staging, recognition and visit replacement](camera-integration.md#cam-25)
+and [clients, clip contention and release rehearsal](camera-integration.md#cam-26).
 
 - **If paired timing is still needed**, build on the [timeout reporting](services/camera/verification.md#fluent-tracking-check)
   in CAM-23d. Give diagnostic recovery its own measured, bounded work

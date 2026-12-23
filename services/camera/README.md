@@ -744,6 +744,43 @@ CPU and peak RSS. Check lag throughout input as well as time to
 drain. Faster pairs alone cannot establish sustained capacity.
 The extra session is confined to the test harness.
 
+#### Clear worker reuse
+
+Use the [parallel Clear calls](#parallel-clear-calls) setup, including
+the pinned CPU model and working local asyncio wake-ups. Run these
+commands sequentially in `services/camera`. Only the test launcher
+can request reuse.
+
+```sh
+out=$(mktemp -d)
+export OPENBLAS_NUM_THREADS=1 PYTHONPATH=.
+timeout --kill-after=5s 1500s python -B tests/replay_capacity.py \
+  --combined --compare-workers > "$out/full.jsonl"
+timeout --kill-after=5s 900s python -B tests/replay_capacity.py \
+  --combined --compare-workers --case sustained > "$out/repeat.jsonl"
+PYTHONPATH=.:tests python -B -m unittest -v \
+  test_replay_reuse test_replay_capacity test_clear_tracks
+```
+
+The full comparison emits 66 rows and the sustained repeat emits ten.
+Both Clear variants use parallel calls on the same generated input.
+HEVC runs fresh children first and H.264 runs reuse first. Fluent
+alone runs once per walk. With `worker_reuse=true`, the [test adapter](tests/replay_reuse.py)
+holds one supervisor slot and one 10 s deadline from admission
+through child exit. It accepts up to three consecutive two-second
+chunks of one interval. Each chunk gets its own packet plan, decoder,
+masks and lookahead. A gap or invalidation ends the interval.
+The service continues to launch a fresh child per recovery.
+
+Check `recovery_ms` for child lifetimes including waits for input.
+A complete 24 s walk uses twelve fresh children or four reused ones.
+The per-chunk `service_ms` charges launch to the first chunk and
+cleanup to the last, excluding waits for the next chunk. Compare
+`chunks_ms` through drain, including lag at the same positions in
+each group of three. Check moving matches, native crops, searches,
+stalls, live overwrites, CPU and peak RSS alongside throughput.
+See the [results](../../docs/services/camera/verification.md#clear-worker-reuse).
+
 #### Timing combined replay
 
 Use the same Linux setup and pinned model as [combined replay](#combined-clear-replay).

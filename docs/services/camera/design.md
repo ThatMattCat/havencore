@@ -331,13 +331,18 @@ showed that regular scans took most of each chunk. [Parallel calls](verification
 used two Clear CPU sessions for one pending frame. The experiment
 kept input order and discarded the whole scan on failure or expiry.
 This reduced scan time, but searches still grew the backlog.
-Next, test sharing startup across at most three consecutive chunks
-of one interval. Keep one supervised slot until child exit and the
-same 10 s deadline for the entire recovery. Reset the decoder and
-check coverage at every chunk boundary.
-Require a [full retest](../../camera-integration.md#cam-24)
-at 10 samples/s before connecting the passes. Use a broad window around
-the activity, then build a self-contained result entirely on Clear.
+[Worker reuse](verification.md#clear-worker-reuse) then sustained
+10 samples/s on both codecs with and without searches. Carry the
+[tested policy](../../camera-integration.md#cam-24) into private
+staging for one generated camera. Share startup across at most
+three consecutive two-second chunks of one interval. Keep one
+supervised slot through exit and one 10 s deadline including waits.
+Flush and reset the decoder, check packet ownership and verify
+coverage on every chunk. Close the child on any gap, invalidation,
+failure or cancellation. The service still uses fresh children.
+
+Use a broad window around the activity, then build a self-contained
+result entirely on Clear.
 For a person, select native face views from that same track. For an
 animal or vehicle, check masked detail regions and preserve uncertainty.
 Verify the interval and coverage before [publishing a revision](../../camera-integration.md#cam-25).
