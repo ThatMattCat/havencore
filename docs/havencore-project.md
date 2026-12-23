@@ -69,9 +69,10 @@ Keep one report and playable footage even if analysis fails. The dashboard
 and granted personal phone should offer a path overview on a still,
 plus optional boxes and labels during playback. Keep names separate
 from video. SMB and possible best-effort live identification can wait.
-The [generated copy test](services/camera/verification.md#local-event-recording-experiment)
-supports this plan. [CAM-27 to CAM-29](next-steps.md#next-steps) are
-queued. The existing history-only worker remains off.
+CAM-27a [verified the private writer](services/camera/verification.md#single-reader-event-recording)
+with generated video. [CAM-27b](next-steps.md#next-steps) takes ownership
+of the staged files for visit storage. There is no change to clients
+or grants. The existing history-only worker remains off.
 
 **Earlier two-pass work.**
 CAM-23 verified [Fluent visits](services/camera/verification.md#fluent-visits)

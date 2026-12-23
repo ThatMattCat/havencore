@@ -1,8 +1,12 @@
 """A single stream epoch in RAM. Indexes and decode plans contain no pixel copies."""
 
 from collections import Counter, OrderedDict
+from typing import TYPE_CHECKING
 
 from .video import Gap, Header, RingLimits, Timestamp, Video
+
+if TYPE_CHECKING:
+    from .recording import Recording
 
 MAX_PACKETS = 4096
 
@@ -13,6 +17,8 @@ class PacketRing:
     def __init__(self, limits: RingLimits):
         self.limits = limits
         self._packets: OrderedDict[int, Video] = OrderedDict()
+        self._restarts: set[int] = set()
+        self.recording: Recording | None = None
         self.size = 0
         self.counts: Counter[str] = Counter()
         self._need_key = True
@@ -48,6 +54,7 @@ class PacketRing:
 
     def clear(self):
         self._packets.clear()
+        self._restarts.clear()
         self.size = 0
         self.discontinuity()
 
@@ -59,6 +66,7 @@ class PacketRing:
     def _evict_group(self, reason: str):
         while self._packets:
             _, old = self._packets.popitem(last=False)
+            self._restarts.discard(old.sequence)
             self.size -= old.size
             self.counts[reason] += 1
             if (
@@ -66,7 +74,10 @@ class PacketRing:
                 and next(iter(self._packets.values())).sample.header.keyframe
             ):
                 return
-        self.discontinuity()
+        # A running writer still owns the prefix. Keep checking DTS even
+        # when a long group outlives the entire pre-roll ring.
+        if self.recording is None:
+            self.discontinuity()
 
     @property
     def expires_ms(self) -> int | None:
@@ -102,11 +113,19 @@ class PacketRing:
                 self.counts["jitter"] += 1
         while self.size + item.size > self.limits.bytes or len(self) >= MAX_PACKETS:
             self._evict_group("pressure")
-        if self._need_key and not h.keyframe:
-            self.counts["missing_key"] += 1
-            return
+        if self._need_key:
+            if not h.keyframe:
+                self.counts["missing_key"] += 1
+                return
+            # A drop immediately before a key need not leave a sequence hole.
+            self._restarts.add(item.sequence)
+        if self.recording is not None:
+            self.recording._offer(item, self._need_key)
         self._need_key = False
         self._next_dts = order + h.duration_ms if h.duration_ms else None
+        if not self._packets and not h.keyframe:
+            self.counts["missing_key"] += 1
+            return
         self._packets[item.sequence] = item
         self.size += item.size
 
@@ -118,8 +137,22 @@ class PacketRing:
         return packet is not None and item.timestamp() == packet.timestamp()
 
     def _packet(self, sequence: int) -> Video | None:
-        """Private input to the masked decoder only."""
+        """Private input to masked recovery and unmasked-source recording."""
         return self._packets.get(sequence)
+
+    def _pre_roll(self, start_ms: int):
+        """All arrivals from the preceding key, including future reference frames."""
+        first = next(
+            (
+                p.sequence
+                for p in reversed(self._packets.values())
+                if p.sample.header.keyframe and p.observed_ms <= start_ms
+            ),
+            None,
+        )
+        for seq, item in self._packets.items():
+            if first is None or seq >= first:
+                yield item, seq in self._restarts
 
     def by_arrival(self, at: int, *, key=False) -> tuple[Timestamp, Header] | None:
         """Uncorrected reader time for diagnostics only. Never use for alignment."""

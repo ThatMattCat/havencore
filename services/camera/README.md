@@ -30,8 +30,8 @@ The [CPU candidate](../../docs/services/camera/verification.md#two-pass-release-
 has passed isolated release checks. Keep processing off.
 The [next architecture](../../docs/camera-integration.md#local-event-recording)
 copies original Clear video to local storage and defers detailed
-analysis until the event closes. Only a [generated recording experiment](../../docs/services/camera/verification.md#local-event-recording-experiment)
-exists for this path. There is no live setting for it yet.
+analysis until the event closes. The [private writer](#local-event-recording)
+has passed generated checks. There is no live setting for it yet.
 The [paired rehearsal](#rehearse-a-connected-visit) covers optional consumers.
 The [private preflight](../../docs/services/camera/preflight.md) compares
 a local worksheet with settings and inventory. Run the synthetic example
@@ -216,7 +216,8 @@ and checks recovery for both stream roles. Timing depends on the host.
   `sub` retains only the latest masked RGB24 frame, sampled at up to
   five frames/s by default. Sampling carries fractional intervals forward
   so 66/67 ms spacing can sustain 15 samples/s. `main` retains compressed packets in decode
-  order, including PTS, DTS, time base, keyframe flag and codec parameters.
+  order, including PTS, DTS, time base, original duration ticks, keyframe
+  flag and codec parameters.
   Check parameter changes and verify decoded dimensions before mapping a
   crop. Container dimensions can lag in-band changes. Audio is discarded.
   Buffered main packets stay inside capture. Only the low-level, unbuffered
@@ -2646,20 +2647,57 @@ available without review. For isolated fake recipients only, publishing
 The agent still requires the exact policy pin, current grants and consent.
 The worker sends no user notifications.
 
-### Local event recording experiment
+### Local event recording
+
+Camera 0.35.19 adds an internal [recording API](haven_camera/recording.py)
+for generated tests. No setting, service or client invokes it. The existing
+history-only worker stays available. Use one buffered, unmasked main stream
+and a private temporary directory on local disk.
+
+1. Call `job = capture.record(camera, root, start_ms)` on the reader loop
+   at confirmation. Include the desired pre-roll in `start_ms`. The
+   supervisor takes the retained prefix from the preceding keyframe
+   and subscribes to subsequent packets without yielding. Each reader
+   accepts one recording at a time. Masks disable this operation.
+2. Let the reader run through the tail. Call `await job.finish(end_ms)`
+   once all required packets have arrived. This stops admission immediately
+   and drains the queue. The half-open review interval uses the reader's
+   monotonic observation clock. The stored video can include earlier keys
+   and later reference pictures. Check `lead_in_ms`, `gaps` and the
+   segment packet times before claiming coverage. A missing key or
+   incomplete timing can leave an entire interval empty.
+3. The caller owns the returned `StagedRecording.directory` and its closed
+   MP4 segments. Remove it after the test. No catalog, publication, crash
+   recovery or client access is provided. To abandon an active job, call
+   `await job.cancel()`. Supervisor stop also cancels it. Cancellation and
+   write failure reap the child and discard the staging attempt.
+
+The [muxer](haven_camera/remux.py) uses the keyframe's codec parameters
+and parses its sequence header. It copies compressed H.264 or HEVC in
+decode order without audio, pixel decoding or encoding. Each segment
+subtracts its first PTS from both timestamps, including negative initial
+DTS. The timing records retain the original ticks. MP4 track and movie
+timescales use the source time base denominator. After loss, format change
+or reconnect, a new segment waits for a usable keyframe.
+
+Default `RecordingLimits` allow 4,096 queued packets and 64 MiB including
+parameters and the packet awaiting acknowledgement. The queue holds
+references and can outlive ring eviction. Budget separately for the
+ring, child and pipes. Pressure drops dependent packets until a keyframe
+fits. The job admits at most 65,536 packets. The writer enforces 256 MiB
+across all files including indexes, 64 segments and a five-second deadline
+per packet or close. A file or segment limit failure discards the attempt.
 
 Use the camera test environment with the video and detection extras.
 From `services/camera`, run the offline packet and buffer checks.
 
 ```sh
-PYTHONPATH=.:tests python -B -m unittest test_event_recording test_ring test_ingest.BufferTests
+PYTHONPATH=.:tests python -B -m unittest test_event_recording test_ring test_ingest test_recovery test_clear_replay
 ```
 
-The [experiment](tests/test_event_recording.py) creates its own local
-files, exercises H.264 and HEVC with two input containers, verifies
-the closed recordings after removing the original inputs, then removes
-the temporary directory. It uses no camera, gallery, database or SMB
-share. See the [results and limits](../../docs/services/camera/verification.md#local-event-recording-experiment).
+The [tests](tests/test_event_recording.py) generate local inputs and
+reopen the recordings after removing the originals. See the
+[results and limits](../../docs/services/camera/verification.md#single-reader-event-recording).
 
 ### Guarded two-pass worker
 
@@ -3735,6 +3773,7 @@ and [upgrade steps](EXTENDING.md#upgrade-or-revert).
 
 | Package | Adapter interface | Scenario and report | Settings | Models and live contracts |
 |---|---|---|---|---|
+| 0.35.19 | Original packet durations and private [local recording](#local-event-recording) | Generated H.264 and HEVC, staged files only | No changes | Same history-only pilot |
 | 0.35.18 | Private motion, queue and Clear counters | Generated [overlap comparison](#compare-simultaneous-motion) | No changes | Optional private health query, same grants |
 | 0.35.17 | Warm Fluent pool and independent CPU Clear | Generated history and simulated delegate faults | Existing detector preference selects Fluent | Same pins, one history-only pilot |
 | 0.35.16 | Two-pass history reads | Generated revision snapshots through the agent | Optional stage and private object times | Same grants, notice and storage |

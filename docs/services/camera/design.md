@@ -242,9 +242,13 @@ feeds a bounded, independent writer. Do not run live Clear analysis,
 the paired face selector or the lossless RGB clip encoder on this path.
 The owner uses no exclusion masks. Copy original video for this case
 without a masking pass. Refuse that mode on a binding with exclusions.
-The [recording experiment](verification.md#local-event-recording-experiment)
-checks the packet path. The following descriptions of paired recovery
-and history-only replay apply to earlier modes.
+The [staging tests](verification.md#single-reader-event-recording)
+exercise the reader and writer separately from the pilot. The original
+time base, PTS, DTS and duration ticks travel with the compressed data.
+One segment can cross many ring evictions. Loss or a new reader epoch
+requires a fresh keyframe and a separate file. Only the requested
+review interval contributes to coverage. The following descriptions of
+paired recovery and history-only replay apply to earlier modes.
 
 CAM-14a connects [operator-bound RTSP](../../../services/camera/README.md#private-rtsp-inputs)
 to the shadow supervisor. The supervisor resolves the physical role and

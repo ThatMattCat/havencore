@@ -56,10 +56,10 @@ device-free tests only in this rehearsal. The [rollout gates](../../next-steps.m
 remain separate, including private recovery, calibration, hardware
 checks and sustained load. No approval to start a worker.
 
-**Next architecture.** The [packet copy experiment](verification.md#local-event-recording-experiment)
-preserved the original video on generated files. The
-[local event workflow](../../camera-integration.md#local-event-recording)
-still needs a bounded writer, visit storage, post-closure analysis
+**CAM-27a update.** The [private writer](verification.md#single-reader-event-recording)
+in camera 0.35.19 preserved original video from one generated reader
+through ring eviction. The [local event workflow](../../camera-integration.md#local-event-recording)
+still needs durable visit storage, guarded capture, post-closure analysis
 and playback checks. The history-only release cannot save these clips.
 
 The paired pilot and [panorama comparison](verification.md#supervised-decoder-crops)

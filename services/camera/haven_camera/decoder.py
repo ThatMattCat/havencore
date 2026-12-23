@@ -145,6 +145,7 @@ def _run(source: str, role: str, origin_ms: int | None, masks: list) -> None:
                     ),
                     arrival_ms=arrival,
                     presentation_ms=presentation,
+                    duration_ticks=unit.duration or 0,
                     # Difference of endpoints avoids fictitious gaps at 30 fps.
                     duration_ms=int((timestamp + (unit.duration or 0) * tick) * 1000)
                     - int(timestamp * 1000),

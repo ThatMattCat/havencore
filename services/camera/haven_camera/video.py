@@ -201,6 +201,8 @@ class Header(Model, frozen=True):
     keyframe: bool
     arrival_ms: int
     duration_ms: int = Field(0, ge=0, le=10000)
+    # The review clock rounds to ms. Remuxing needs the original clock ticks.
+    duration_ticks: int = Field(0, ge=0, le=2**63 - 1)
     # Replay has a shared origin even when the two files have different DTS.
     presentation_ms: int | None = None
     size: int = Field(ge=1, le=MAX_PAYLOAD)

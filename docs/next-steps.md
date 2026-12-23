@@ -68,19 +68,25 @@ the user to `haven-next` in the terminal. Never start two chats for one item.
 
 ### CAM-27 · Record the original event locally
 
-Read the [architecture](camera-integration.md#local-event-recording) and
-[CAM-27](camera-integration.md#cam-27). Build on the [packet copy test](services/camera/verification.md#local-event-recording-experiment).
+Read the [architecture](camera-integration.md#local-event-recording),
+[CAM-27](camera-integration.md#cam-27) and the
+[staging contract](../services/camera/README.md#local-event-recording).
 Use generated H.264 and HEVC. No SMB, live cameras or physical USB.
-Keep the existing history-only mode available and the new mode off.
-The four generated copy cases used a same-process stream template.
-The service still needs the reader handoff.
+Keep history-only mode available and the new mode off.
 
-- [ ] CAM-27a · Copy Clear packets from one reader to local video
+- [x] CAM-27a · Copy Clear packets from one reader to local video
   Reuse the private reader and pre-roll ring. Pass codec setup to a
   bounded writer without reopening the source. Save silent video at
   original quality without decoding or re-encoding. Check non-keyframe
   starts, reordered frames, exact timing, gaps, reconnect, byte caps
   and cancellation. Reopen after ring eviction and compare frames.
+
+  Camera 0.35.19 [verified the reader handoff](services/camera/verification.md#single-reader-event-recording).
+  All 1,360 pictures matched. Offline camera suite 323 passed, 241
+  skipped. Updated the [writer guide](../services/camera/README.md#local-event-recording),
+  [design](services/camera/design.md#capture-and-timing), readiness,
+  rollback, board and milestones. Private temporary files only.
+  No visit storage, worker activation, live checks or deployment.
 
 - [ ] CAM-27b · Attach recordings to visits and recover local storage
   Publish closed files atomically under opaque IDs with coverage, timing

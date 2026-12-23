@@ -14,6 +14,7 @@ from pydantic import Field
 
 from .domain import Manifest
 from .encoding import Crop
+from .recording import Recording, RecordingLimits
 from .recovery import Preview, RegionSink, Sink, decode
 from .ring import PacketRing, missing
 from .settings import FACE_ALIGNMENT_MS, FRAME_MAX_AGE_MS, Model
@@ -249,7 +250,7 @@ class Buffer:
         )
         if self.ring is not None:
             self.ring.append(item, now)
-            return False  # No second queue of private packets for buffered streams.
+            return False  # Buffered packets never reach the dispatcher.
         return self._enqueue(item)
 
     def _enqueue(self, item: Video) -> bool:
@@ -359,6 +360,10 @@ class Supervisor:
                 buffer.reset("stopped", _now())
                 self._tasks[key].cancel()
             if role == "main":
+                if buffer.ring is not None and (recording := buffer.ring.recording):
+                    if name not in self._closed:
+                        recording.task.cancel()
+                    tasks.append(recording.task)
                 if timer := self._timers.pop(name, None):
                     timer.cancel()
                 if job := self._jobs.get(name):
@@ -399,6 +404,19 @@ class Supervisor:
                 and ring.retains(item)
             )
         return buffer.current(item, _now())
+
+    def record(
+        self,
+        camera: str,
+        root: Path,
+        start_ms: int,
+        limits: RecordingLimits | None = None,
+    ) -> Recording:
+        """Attach to an existing unmasked main reader in one event-loop turn."""
+        buffer = self.buffers.get((camera, "main"))
+        if self._stopped or camera in self._closed or buffer is None:
+            raise RuntimeError("reader unavailable")
+        return Recording(buffer, root, start_ms, _now(), limits or RecordingLimits())
 
     async def _recovery(
         self, camera: str, run: Callable[[Buffer], Awaitable[None]]

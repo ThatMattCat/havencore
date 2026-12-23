@@ -6376,7 +6376,7 @@ documentation links and package checksums passed.
 
 ### Local event recording experiment
 
-2026-12-23 UTC after CAM-26e. The [offline experiment](../../../services/camera/tests/test_event_recording.py)
+2026-12-23 UTC after CAM-26e. The original experiment in `5be50d8`
 used the camera package's PyAV 16.1.0, generated unmasked video and a
 temporary local directory. It exercises the [new architecture](../../camera-integration.md#local-event-recording)
 without changing the 0.35.18 runtime.
@@ -6400,12 +6400,52 @@ All four cases retained a single video stream and matched each
 reference frame and its relative timestamp. Passed 16 offline tests
 including the ring and ingest buffer tests.
 
-**Limits.** The experiment uses the input stream as a codec template
-in the same process. CAM-27a must handle the separate reader process,
-including format changes, without another camera connection. This test
-does not establish full-size throughput, crash recovery, service
-integration, replay analysis or client playback. No USB, live access,
-real media, notifications or deployment.
+The experiment used the input stream as a codec template in the same
+process. The [single-reader check](#single-reader-event-recording)
+below replaces that test with separate reader and writer children.
+
+### Single-reader event recording
+
+CAM-27a, 2026-12-23 UTC. Camera 0.35.19 with PyAV 16.1.0 and CPython
+3.10.12. Run the [offline checks](../../../services/camera/README.md#local-event-recording)
+from the camera checkout. The [generated tests](../../../services/camera/tests/test_event_recording.py)
+use private temporary files. There is no recording setting or pilot change.
+
+| Generated input | Silent MP4 result |
+|---|---|
+| H.264 and HEVC from Matroska | 340/340 pictures each. Identical compressed payloads, relative PTS and DTS, durations and decoded RGB. |
+| H.264 and HEVC from MPEG-TS | 340/340 pictures each. Identical relative PTS and DTS, durations and decoded RGB after Annex B conversion. |
+| H.264 at 30000/1001 fps with AAC | One supervised open, 45/45 pictures, 3,003 ticks per picture at 90 kHz, no audio stream. |
+
+For each 38 s input the private reader sent compressed packets, original
+duration ticks and parameters through its pipe. The test decoded a
+reference separately and removed the source **before** starting the
+writer. A simulated arrival clock drove the normal buffer at 10 fps.
+Confirmation at 5 s requested review from 3 s. The first stored key
+at 2 s gave one second of lead-in. The writer drained the prefix,
+continued through 36 s and finished after the 28 s ring had evicted
+the beginning and the test cleared the rest. Reopening the files
+matched all 1,360 reference pictures, including reordered frames.
+
+The short tests also covered a mid-group join, missing packets before
+a key, a reconnect with a fresh clock and changed sequence headers on
+both codecs. A stale 128 × 72 demuxer size gave way to 160 × 96 in
+the new segment. The writer kept the decode chain through complete
+eviction from a one-second ring and still detected loss. A stop after
+only the 0 and 300 ms pictures left 100–300 ms missing. Queue limits
+charged setup bytes and resumed on a key. A total file cap one byte
+short of the second completed segment discarded the whole attempt.
+Mask refusal, cancellation, writer timeout, supervisor stop and slot
+reuse passed.
+
+All 11 recording tests passed. Offline camera discovery ran 564 tests
+with 323 passes and 241 skips for optional databases, models and
+opt-in fixtures. Three queue tests passed.
+
+**Limits.** The inputs used closed groups and known timing. Files are
+temporary and have no visit binding yet. This check does not establish
+durability, full-size throughput, post-event analysis or client playback.
+No live cameras, physical USB, SMB, deployment or real notifications.
 
 ## Release and recovery
 

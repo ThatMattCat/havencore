@@ -144,6 +144,12 @@ Keep current readers and cleanup tools on two-pass history, even after
 exposing report stages to clients. Older agents can show different
 times in the list and detail after Clear replaces a path.
 
+Camera 0.35.19 adds [private recording](README.md#local-event-recording)
+for generated tests. Keep the reader, parent and media children on the
+same version for the additional duration field. Before reverting, cancel
+test writers and remove their temporary files. No settings, model,
+catalog or client migration.
+
 Camera 0.35.18 adds [private load counters](README.md#private-load-counters)
 in memory. Restarting with 0.35.17 after a normal stop clears the
 counters and removes the optional health field. No model, settings,
