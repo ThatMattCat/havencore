@@ -42,7 +42,8 @@ Everything runs on a single port (6002). There is no Gradio — the UI is a cust
 Use the trusted HTTPS gateway for [paired device routes](../../docs/api-reference.md#paired-companion-api)
 and [mobile image jobs](../../docs/api-reference.md#mobile-image-jobs).
 The [owner guide](../../docs/companion-pairing.md) covers invitations,
-phone grants, room assignments, playback, alerts and remote management.
+phone grants, room assignments, [Kiosk conversations](../../docs/companion-pairing.md#ask-selene-conversations),
+playback, alerts and remote management.
 Pairing leaves legacy chat and the dashboard on the trusted network.
 See the [HC board](../../docs/havencore-project.md) for test and deployment status.
 
@@ -337,7 +338,7 @@ All configuration is via environment variables (loaded in `selene_agent/utils/co
 |----------|---------|-------------|
 | `LLM_API_BASE` | — | LLM endpoint URL (e.g. `http://vllm:8000/v1`) |
 | `LLM_API_KEY` | — | API key for the LLM backend |
-| `LLM_PROVIDER` | `vllm` | Seed value for the agent-LLM provider (`vllm`, `anthropic`, `openai`). Persisted in `agent_state`; this env var is only the first-boot fallback. The OpenAI-compat `/v1/chat/completions` endpoint stays pinned to vLLM regardless. |
+| `LLM_PROVIDER` | `vllm` | Seed value for the agent-LLM provider (`vllm`, `anthropic`, `openai`). Persisted in `agent_state`; this env var is only the first-boot fallback. The OpenAI-compatible `/v1/chat/completions` endpoint and Kiosk conversations always use vLLM. |
 | `ANTHROPIC_API_KEY` | — | API key when `LLM_PROVIDER=anthropic` |
 | `ANTHROPIC_MODEL` | `claude-opus-4-7` | Model id for the Anthropic provider |
 | `VISION_API_BASE` | — | OpenAI-compat endpoint for the vision vLLM. Defaults to the chat vLLM (e.g. `http://<HOST_IP>:8000/v1`, same as `LLM_API_BASE`) since the chat model is multimodal; point at `:8001` for the shelved `vllm-vision` service |
@@ -529,6 +530,7 @@ services/agent/
     │   ├── display_streams.py # Paired camera playback
     │   ├── image_enhance.py  # Local prompt previews
     │   ├── displays.py       # Kiosk dashboard, reporting and phone management
+    │   ├── display_conversation.py # Paired voice answers and proposed changes
     │   ├── display_alerts.py # Assigned events and camera previews
     │   ├── visitors.py       # Camera snapshots and visitor review
     │   ├── visit_analysis.py # Optional paired movement and doorstep reads

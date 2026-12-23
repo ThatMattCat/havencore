@@ -64,8 +64,9 @@ A chat device name is editable and grants no access.
 ## 3. Streaming TTS + Barge-in (HIGH leverage)
 
 **Effort M.** Chatterbox supports per-sentence streaming. Kokoro sends
-one buffered chunk through the agent's streaming endpoint. Kiosk has
-Stop and one optional follow-up. Check echo and interruption timing
+one buffered chunk through the agent's streaming endpoint. [Kiosk](companion-pairing.md#ask-selene-conversations)
+supports Stop, tap replies and automatic listening once or until quiet.
+Check echo and interruption timing
 on hardware before extending automatic interruption to personal chat
 or satellites. Coordinate cancellation of generation and playback.
 

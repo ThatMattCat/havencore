@@ -168,6 +168,12 @@ Phone or Kiosk → HTTPS nginx → api-agent:6002 → device registry in Postgre
   can span rooms. Touch and room voice share the same action limits.
   Each [live camera](companion-pairing.md#live-kiosk-cameras-hc-35)
   requires individual permission and local consent.
+- [Ask Selene](companion-pairing.md#ask-selene-conversations) uses the
+  display bearer for the conversation route. The local model sees the
+  current selection, permitted actions and up to six recent exchanges.
+  The tablet confirms proposals through the existing display controls.
+  Speech recognition and synthesis use the same trusted origin without
+  a display bearer. No personal chat session or memory is opened.
 - General push fans out to registered endpoints. A private reminder
   creates one durable occurrence and can hint one phone. The recipient
   fetches details over HTTPS. Delivery, snooze and completion are distinct.

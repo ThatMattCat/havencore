@@ -4,6 +4,11 @@
 
 HavenCore stores conversation histories to PostgreSQL whenever a pooled session's messages would otherwise be lost — on idle timeout (summarize-and-continue), context-size overflow (summarize-and-continue), LRU eviction, or agent shutdown. Rows are keyed by `session_id`, so a single external session can produce multiple stored rows over its lifetime (one per reset).
 
+[Ask Selene on Kiosk](../../companion-pairing.md#ask-selene-conversations)
+runs outside the session pool. The tablet sends recent exchanges with
+each question and clears them when the voice panel closes. These turns
+never appear in personal History.
+
 ## Features
 
 - **Automatic Storage**: The agent flushes conversations to PostgreSQL before they are dropped or reset. The `metadata.reset_reason` field records which trigger fired.

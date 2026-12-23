@@ -8,12 +8,18 @@ transcripts, private server details and credentials stay out of Git.
 
 ## Current project
 
+**Ask Selene live, 2026-12-23 UTC.** The [agent, dashboard, phone
+and tablet](#deployment-and-hardware-evidence) are updated. Kiosk
+supports [natural conversation](#ask-selene-on-shared-displays) and
+device proposals. The separate [mounted tablet checks](#device-checks)
+remain open.
+
 **Camera dashboard live, 2026-12-23 UTC.** [All cameras](services/camera/runbook.md#first-run)
 at `/cameras` lists Home Assistant camera entities without a manual
 inventory. [Live discovery](services/camera/verification.md#live-dashboard-release)
 passed. The owner selected dashboard stills. Phone and display grants
 are unchanged. Both devices have the [lakeside design](../../havencore-companion-app/docs/companion-roadmap.md#implementation-handoff).
-The tablet also has the [Kiosk power and banner update](#deployment-and-hardware-evidence).
+Both APKs include the [Kiosk power and banner update](#deployment-and-hardware-evidence).
 The temporary comparison ended with the original services restored.
 Keep Frigate recording, the existing face service and routines
 authoritative, the new processor off and
@@ -251,7 +257,7 @@ The legacy path remains authoritative.
 Hardware trials, installation and rollout require separate authorization.
 HC-01 through HC-38 remain complete and deployed.
 
-The [HC-38 rollout](#deployment-and-hardware-evidence) includes the
+The [latest rollout](#deployment-and-hardware-evidence) includes the
 server, phone and tablet. Manage paired devices and roles on the
 [Permissions page](companion-pairing.md#dashboard-permissions).
 The [extended device trial](#device-checks)
@@ -367,7 +373,8 @@ device changes behind tablet review and the existing server checks.
 [Android](../../havencore-companion-app/docs/kiosk-design.md#room-voice)
 keeps context only for the open panel. Repeated listening and public
 lookups have separate local opt-ins. Update the agent before the tablet.
-Verified in simulation only, 2026-12-23 UTC.
+See [deployment checks](#deployment-and-hardware-evidence) and the
+[tablet setup guide](integrations/companion-app.md#talk-to-selene-on-a-shared-tablet).
 
 ### Kiosk camera audio
 
@@ -381,13 +388,35 @@ loopback HTTPS comparison of synthetic HEVC video and AAC audio. See
 
 ### Deployment and hardware evidence
 
+- **Ask Selene, 2026-12-23 UTC.** Deployed server `20f5b4c` from a
+  clean export on the existing runtime. Recreated only the agent,
+  ready in nine seconds. The new image is `agent:web-20f5b4c`.
+  The previous image remains tagged `agent:web-46bedfe`. Both use the
+  Compose source mount. Recovery must also account for mounted code.
+  - 106 isolated agent tests, 63 intercepted browser tests and
+    [496 Android tests](../../havencore-companion-app/docs/companion-roadmap.md#implementation-handoff)
+    passed. Verified 171 agent files in the container and all 111
+    dashboard files over HTTPS, including the [visit playback](services/camera/verification.md#connected-visit-playback)
+    update. The new camera processor stays off. No grants or recording changes.
+  - All 15 services running, ten healthy checks, 11 connected MCP servers
+    and 69 tools. The new route rejected missing credentials with 401
+    over HTTPS and 403 over HTTP. Local vLLM handled a general question,
+    a follow-up and a 25 percent brightness proposal for a synthetic
+    lamp. An unlisted request produced no command. Streamed synthetic
+    audio transcribed successfully over HTTPS without playback.
+  - Installed companion `e744615` on the Android 17 phone and Android 16
+    tablet in place. Verified both APKs by SHA-256. The phone stayed in
+    the background. Android accessibility confirmed **Ask Selene** on
+    the reopened tablet. No household command or microphone test.
+    See [device checks](#device-checks) for remaining work.
+
 - **Kiosk power and banner, 2026-12-23 UTC.** Updated only the Android 16
   tablet in place and verified the signed build by SHA-256. Kiosk now
   keeps the screen awake on external power when charging pauses. Phone
   reports retain the original charging meaning. The [moonlit header](../../havencore-companion-app/docs/kiosk-design.md#native-device-grid)
   uses bundled art. The earlier build released its screen hold on AC at
   a charge limit. Verified battery operation on the updated tablet.
-  The charge pause passed in simulation and awaits a powered device check.
+  The [later device check](#device-checks) confirmed the screen hold on AC.
   See the [Android checks](../../havencore-companion-app/docs/companion-roadmap.md#implementation-handoff).
   The extended mounted trial remains open.
 
@@ -1689,6 +1718,12 @@ household media, real notifications and deployment remain separate.
 
 ## Device checks
 
+**Kiosk, 2026-12-23 UTC.** After the [Ask Selene rollout](#deployment-and-hardware-evidence),
+the tablet held the screen awake on AC at 80 percent with charging
+paused and Android Stay awake off. The full 30-minute timeout, touch
+return, real voice timing, echo and TalkBack remain open. No changes
+to the listening or lookup preferences.
+
 **One-login front walk, 2026-12-23 UTC.** One approved timing and
 tracking run reached both verified sizes, with no resets in 140 s.
 [Both passes](services/camera/verification.md#live-one-login-walk)
@@ -1750,9 +1785,8 @@ comparison, authorized pilot, phone and tablet checks and sustained operation.
 No purchase, deployment, setting change or recording follows from the queue.
 
 The [HC-25 extended tablet trial](../../havencore-companion-app/docs/kiosk-design.md#extended-device-trial)
-remains open. The paired tablet already has a read-only room and has
-reported to the owner feed. Record hardware results separately from
-simulation. Wireless ADB installation and HavenCore pairing are independent.
+remains open. The initial read-only pairing reported to the owner feed.
+Record hardware results separately from simulation. Wireless ADB installation and HavenCore pairing are independent.
 The [HC-37 mounted tablet checklist](../../havencore-companion-app/docs/kiosk-design.md#mounted-tablet-checklist)
 remains open for the configurable kiosk builds.
 

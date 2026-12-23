@@ -806,8 +806,10 @@ reads a GGUF model mounted at `/models/`.
 #### Hosted Anthropic Claude (Alternative)
 The agent can route its text-to-text LLM calls to Anthropic Claude instead
 of the local vLLM, for benchmarking the agent harness against a frontier
-model. STT/TTS stay local; the external OpenAI-compat endpoint
-(`/v1/chat/completions`) is pinned to vLLM regardless of this setting.
+model. STT and TTS stay local. The external OpenAI-compatible endpoint
+(`/v1/chat/completions`) and [Ask Selene on Kiosk](companion-pairing.md#ask-selene-conversations)
+always use vLLM. Public lookups on a shared tablet require a separate
+local opt-in.
 
 Set:
 ```bash

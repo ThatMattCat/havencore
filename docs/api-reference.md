@@ -1653,12 +1653,34 @@ Keep credentials, playback paths and payloads out of logs.
 | `POST /display/editor`, `DELETE /display/editor` | [Open or close this display’s editor](companion-pairing.md#kiosk-editor-hc-27). HC-38 sends an empty POST with the display bearer after local PIN unlock. DELETE uses the bearer and matching `X-Display-Editor` and returns 204. |
 | `POST /display/catalog` | [Restricted owner inventory](companion-pairing.md#kiosk-editor-hc-27) with the display bearer and active `X-Display-Editor` |
 | `GET /display`, `POST /display` | [Assigned room](companion-pairing.md#shared-display-access-hc-19) or [published selection](companion-pairing.md#dashboard-publication-hc-28) with [revision-checked power, brightness, fan speed and thermostat controls](companion-pairing.md#display-controls-hc-33) and [area checks for kiosk requests](companion-pairing.md#published-kiosk-requests-hc-34). Camera rows can include [`stream_since_revision`](companion-pairing.md#live-kiosk-cameras-hc-35) to check local consent after missed revisions. |
-| `POST /display/conversation` | [Ask Selene](companion-pairing.md#ask-selene-conversations) on an assigned display with `voice_chat: true`. Send assignment, revision, selection, question, recent history and optional online lookup consent. Returns speech or proposals for tap review. Device writes still require `POST /display`. |
+| `POST /display/conversation` | [Ask Selene](#kiosk-conversations) on an assigned display with `voice_chat: true`. Returns speech or proposals for tap review. Device writes still require `POST /display`. |
 | `GET /receivers`, `POST /receivers/receive`, `POST /receivers/{play_id}/fetch`, `POST /receivers/{play_id}`, `GET /receivers/{play_id}`, `POST /receivers/{play_id}/stop` | [Android audio, receiver heartbeat and room context](companion-pairing.md#android-receivers-and-room-requests-hc-21) |
 | `GET /display/{assignment}/alerts`, `POST /display/{assignment}/alerts/{event_id}/dismiss`, `GET /display/{assignment}/alerts/{event_id}/frame` | [Room alerts and event-bound camera previews](companion-pairing.md#household-alerts-hc-24) |
 | `POST /display/catalog` with `cameras_only:true`, `POST /display/cameras/select` | [Stage one live camera](companion-pairing.md#live-kiosk-cameras-hc-35) with the display editor before publishing |
 | `POST /display/streams`, `GET /display/streams/{stream_id}/{resource}`, `DELETE /display/streams/{stream_id}` | [HLS video with optional multiplexed AAC-LC](companion-pairing.md#live-kiosk-cameras-hc-35) for one published camera. Require the display bearer for every playlist, initialization file, segment and key. |
 | `POST /display/report`, `GET /displays`, `POST /displays/{target}` | [Local consent, owner phone reports and appearance edits](companion-pairing.md#remote-display-management-hc-25). A 202 means queued. Verify the next report. |
+
+### Kiosk conversations
+
+Send `POST /api/companion/pairing/display/conversation` only when
+`GET /display` advertises `voice_chat: true`. Use the display bearer
+over HTTPS. Omit dashboard and editor headers. Each request stands alone.
+
+| JSON field | Contract |
+|---|---|
+| `assignment`, `revision` | Current assignment UUID and integer dashboard revision. Legacy assignments use revision zero. |
+| `selection` | Up to 64 selected entity IDs. The agent intersects these with a fresh authorized display read and excludes cameras. |
+| `question` | Nonblank text up to 1,000 characters. |
+| `history` | Optional array of up to six objects with `question` and `answer`, oldest first. Answers are limited to 480 characters. |
+| `online` | Optional boolean, default false. Allows one configured public information lookup. |
+
+Verify `pairing_id`, `assignment` and `revision` in the reply. Expect
+either an `answer` or proposed `commands`. When `together` is true, review
+the power changes as a group. Otherwise present the choices individually.
+Only a confirmed command goes to `POST /display`. Never execute text
+from the answer. A stale assignment or revision returns 409. Refresh
+the display and discard pending choices. A model failure can return
+503. Do not automatically replay a turn. See the [Android contract](../../havencore-companion-app/docs/wire-protocol.md#kiosk-voice).
 
 ### Image options and prompt enhancement
 

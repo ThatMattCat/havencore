@@ -38,7 +38,7 @@ Docker Compose runs the server. Use the web dashboard, the Android app or a voic
 The [Android app](https://github.com/ThatMattCat/havencore-companion-app) has two roles.
 
 - **Companion** opens Home with Today and recent chats. Create transcribes audio, generates speech and images, and analyzes media you select. Pair a personal phone for private reminders, room controls, memory, routines, camera review and metrics. New phone pairings include reminders. The owner grants additional access separately.
-- **Kiosk** gives a shared tablet its own pairing, room and PIN-protected settings. Unlock once to select devices across rooms, arrange and resize tiles, and grant specific actions. The room supports a dim clock, voice with an optional moon avatar, household alerts and individual live camera tiles. Streams start muted and require local consent. A designated phone can check display health and adjust screen settings after local opt-in.
+- **Kiosk** gives a shared tablet its own pairing, room and PIN-protected settings. Unlock once to select devices across rooms, arrange and resize tiles, and grant specific actions. [Ask Selene](docs/companion-pairing.md#ask-selene-conversations) supports everyday conversation and follow-up questions. Selene can suggest changes to selected devices for tap confirmation. The room also supports a dim clock, optional moon avatar, household alerts and individual live camera tiles. Streams start muted and require local consent. A designated phone can check display health and adjust screen settings after local opt-in.
 
 **Create** uses Qwen-Image 2.1 on Android and the web. Pick one of seven ratios, optionally review a local Enhance suggestion, then generate. Each mobile job has its own HTTPS grant.
 

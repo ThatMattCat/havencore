@@ -941,6 +941,10 @@ Keep the same HTTPS origin and check the full pairing ID, assignment,
 area, dashboard revision, alert rules, manager and audio grants with
 [`devices list`](#owner-commands). Keep that output private.
 
+- **Voice already enabled.** Keep the current pairing and grant list.
+  With both versions updated, [Ask Selene](#ask-selene-conversations)
+  can handle follow-up questions. A previous single follow-up choice
+  carries over. Repeated listening and public queries default off.
 - **Existing HC-25 display.** Leave the pairing and assignment in place.
   Revision zero keeps the old room feed until an owner publishes. Use
   [Choose devices](#kiosk-editor-hc-27) and review the visible favorites,
@@ -1326,15 +1330,17 @@ Never replay a failed POST. See `tests/test_display_requests.py`.
 
 ## Ask Selene conversations
 
-Update the agent and tablet. An assigned display with **Allow voice
-requests** uses the [paired conversation route](api-reference.md#paired-companion-api)
+[Set up voice](integrations/companion-app.md#talk-to-selene-on-a-shared-tablet)
+under the tablet PIN. An assigned display with **Allow voice
+requests** uses the [paired conversation route](api-reference.md#kiosk-conversations)
 when `GET /display` returns `voice_chat: true`. Older versions keep
 the original room phrases. No new invitation or device grant is needed.
 
 `POST /display/conversation` takes the display bearer, current
 assignment and revision, local selection, question and up to six prior
 question and answer pairs. The agent intersects the selection with a
-fresh dashboard read. The local model gets the current room, names,
+fresh dashboard read. Kiosk uses local vLLM regardless of the dashboard
+provider selection. The model gets the current room, names,
 readings and actions for those devices. The prompt excludes cameras,
 owner inventory and phone data. The agent bypasses personal sessions,
 saved chat, long-term memory and unrestricted home tools. It checks the
@@ -1346,9 +1352,10 @@ service runs in this route. The tablet reviews the exact targets,
 requires a tap and uses the usual verified [controls](#display-controls-hc-33).
 A model can misunderstand a name, so check the room and intended result.
 
-Under the tablet PIN, **After Selene speaks** controls automatic
-follow-ups. **Allow online lookups** defaults off. If enabled, Selene
-can send a query to one configured public service per turn through
+**After Selene speaks** controls automatic follow-ups. Closing the
+panel discards the recent exchanges. **Allow online lookups** defaults
+off. If enabled, Selene can send a query to one configured public
+service per turn through
 Brave Search, WeatherAPI, Wikipedia or Wolfram Alpha. Tool logs and the
 remote service may retain search terms. The result can only produce a
 spoken answer. See the [Android wire contract](../../havencore-companion-app/docs/wire-protocol.md#kiosk-voice)

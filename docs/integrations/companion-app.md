@@ -23,12 +23,32 @@ Wireless debugging pairs a device for installation only.
    the assignment](../companion-pairing.md#kiosk-upgrade-and-recovery).
    Set any new alert rules before publishing. Unlock the [tablet editor](../companion-pairing.md#kiosk-editor-hc-27)
    with the local PIN to choose readings, controls and individual [live views](../companion-pairing.md#live-kiosk-cameras-hc-35).
-   Personal wall mode can open History. Kiosk keeps personal
-   chat closed and supports local voice, captions and an optional moon.
+   Personal wall mode can open History. Kiosk has its own
+   [voice panel](#talk-to-selene-on-a-shared-tablet), captions and optional moon.
    Enable alerts, previews and remote screen management individually.
 5. For audio, choose [one HA speaker](../companion-pairing.md#speaker-playback-hc-13)
    or [opted-in Android receivers](../companion-pairing.md#android-receivers-and-room-requests-hc-21).
    Review each destination before sending household audio.
+
+## Talk to Selene on a shared tablet
+
+Update the agent first, then update the app in place. Keep the existing
+room, PIN and pairing. In **Owner settings → Display and screensaver →
+Selene in this room**, enable **Allow voice requests**. Save and lock,
+then allow microphone access. Tap **Ask Selene** and speak naturally.
+**Room request** is the separate typed menu.
+
+Tap **Reply** within 15 seconds to continue. Under **After Selene
+speaks**, choose **Wait for a tap**, **Listen for one follow-up** or
+**Keep listening until quiet**. Automatic listening gives you five
+seconds to start speaking. **Ask with “Hey Selene”** controls how to
+start a new conversation. **Allow online lookups** separately enables
+public queries and defaults off.
+
+Anyone nearby can hear the answer. Review the proposed room, device
+and setting before tapping to confirm. **Reply** discards a proposal.
+**Back to room** clears the conversation. See [device limits and privacy](../companion-pairing.md#ask-selene-conversations)
+and [troubleshooting](../troubleshooting.md#android-companion-and-kiosk).
 
 ## Owner and tablet access
 

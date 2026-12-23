@@ -214,8 +214,11 @@ Live walks and recognition are separate owner decisions.
     use only the display selection and existing action grants. Passed
     106 isolated agent checks and the [Android checks](../../havencore-companion-app/docs/companion-roadmap.md#implementation-handoff).
     Updated the API reference, board, owner guides, kiosk design and wire
-    contract. Simulated model, HA and audio. No deployment or install.
-    Verify live phrasing, response timing, audio and TalkBack on hardware.
+    contract. [Deployed](havencore-project.md#deployment-and-hardware-evidence)
+    to the agent, web dashboard, phone and tablet. Checked local vLLM
+    with synthetic devices, HTTPS speech, 63 dashboard tests and both
+    installed APKs. Updated setup, troubleshooting and provider docs.
+    [Mounted checks](havencore-project.md#device-checks) remain open.
 
 ## Owner-approved rollout
 

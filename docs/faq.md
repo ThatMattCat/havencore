@@ -12,6 +12,14 @@ owner-granted controls. Wireless ADB is only for development and installation.
 For a shared room use a dedicated Kiosk pairing. Legacy personal wall
 mode can show History. The Kiosk PIN protects app settings only.
 
+### Does Ask Selene need exact commands?
+
+No. On an updated [shared tablet](integrations/companion-app.md#talk-to-selene-on-a-shared-tablet)
+you can talk about everyday topics and ask follow-up questions. Selene
+uses the display’s selected devices and available actions. Confirm
+changes on the tablet. For typing, use **Room request**, which still
+recognizes a limited set of phrases.
+
 ### Where do I change permissions or the tablet layout?
 
 Use [Permissions](companion-pairing.md#dashboard-permissions) on the
@@ -213,7 +221,10 @@ curl -X POST http://localhost/v1/chat/completions \
 ### How does HavenCore handle privacy?
 
 The default speech and language models run locally. The server stores
-conversation history in PostgreSQL and semantic memory in Qdrant.
+personal chat history in PostgreSQL and semantic memory in Qdrant.
+[Kiosk conversations](companion-pairing.md#ask-selene-conversations)
+stay out of both. The tablet keeps up to six exchanges in memory while
+the panel is open.
 Optional providers and tools can send content outside your network,
 including search queries, messages and notification payloads.
 

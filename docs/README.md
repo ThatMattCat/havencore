@@ -20,6 +20,7 @@ Welcome to the docs for **HavenCore** — a self-hosted AI smart home assistant 
 ## Android Companion and Kiosk
 
 - [Connect a phone or tablet](integrations/companion-app.md) and choose a role.
+- [Set up Ask Selene](integrations/companion-app.md#talk-to-selene-on-a-shared-tablet) for natural conversation and device requests.
 - [Pair and manage devices](companion-pairing.md#dashboard-permissions) using Permissions or local owner commands.
 - [Look up paired routes](api-reference.md#paired-companion-api), [image jobs](api-reference.md#mobile-image-jobs) and [Enhance](api-reference.md#image-options-and-prompt-enhancement).
 - [Compare Android and web coverage](../../havencore-companion-app/docs/mobile-coverage.md) in the sibling checkout.

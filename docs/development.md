@@ -19,14 +19,16 @@ Update the [owner guide](companion-pairing.md) when setup changes.
 
 Run agent tests inside a development stack with PostgreSQL available.
 Install test dependencies if needed. The following sample checks
-enrollment, log filtering, image grants and display management.
+enrollment, log filtering, image grants, display management and
+[paired voice conversations](companion-pairing.md#ask-selene-conversations).
 
 ```bash
 docker compose exec -T agent pip install -q pytest pytest-asyncio
 docker compose exec -T -w /app agent python -m pytest -q \
   tests/test_device_registry.py tests/test_pairing.py \
   tests/test_pairing_access_log.py tests/test_image_jobs.py \
-  tests/test_display_management.py tests/test_permissions.py tests/test_display_streams.py
+  tests/test_display_management.py tests/test_permissions.py tests/test_display_streams.py \
+  tests/test_display_conversation.py tests/test_display_requests.py tests/test_display_controls.py
 ```
 
 For Android changes use JDK 17 and Android SDK 35. These checks require
