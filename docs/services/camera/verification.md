@@ -2430,6 +2430,50 @@ Check competing subjects, day and night, relative stream timing and
 actual packet loss before testing the face path. Keep the
 [release checks](#release-and-recovery) separate.
 
+## Motion to face handoff
+
+CAM-21a, 2026-12-23 UTC. Synthetic verification only. Camera 0.34.1
+adds validation and internal counters for the [integration plan](../../camera-integration.md).
+The [direct motion trial](#direct-motion-trial) did not run this matcher.
+
+The [pilot test](../../../services/camera/tests/test_pilot.py) starts
+two synchronized H.264 peers on loopback. The 540 × 320 preview
+contains a moving figure. Only the 1080 × 640 main feed has a cyan
+marker in its head region. Local motion starts a window without a
+sensor message. The pinned CPU model detects the person. The tracker,
+selector, compressed rewind, private socket client, PostgreSQL writer
+and visit detail route all run. The peer verifies that the selected
+head comes from the larger feed and that the run ID is current.
+
+The test scripts two matcher responses, first `no_face` for a turned
+view, then `identified` for a later sample. Both saved observations
+belong to one visit member and one uninterrupted segment. No unmatched
+decision, stored image, clip or delivery authorization results.
+This proves the handoff. It does not establish real matching accuracy,
+actual camera alignment or the cost of decoding the full panorama.
+The real face service with synthetic gallery data belongs to CAM-21c.
+
+To repeat from `services/camera`, use the [test dependencies](../../../services/camera/README.md#reproduce-the-benchmark)
+with the pinned model in `HAVEN_CAMERA_TEST_MODEL` and a disposable
+PostgreSQL database in `HAVEN_CAMERA_TEST_DSN`. Check for skipped cases.
+
+```sh
+HAVEN_CAMERA_TEST_LOOPBACK=1 python -m unittest discover -s tests -p test_pilot.py -v
+```
+
+Both stream roles must have timing for an enabled recognition pilot.
+Tests cover missing inputs, swapped roles, the 80 ms boundary including
+rounding, an expired delay and an emergency pause. Tracking alone
+remains available. The [private counters](../../api-reference.md#private-camera-visits)
+distinguish ineligible sightings, queued regions, alignment, attempted
+matches and committed outcomes. No new mobile or dashboard fields.
+
+144 camera tests passed with generated inputs, the pinned CPU model,
+loopback RTSP, a disposable PostgreSQL database and isolated MQTT socket.
+Both Compose variants validated. The local CPU build
+`havencore-camera:0.34.1` passed the standalone shadow smoke test.
+No physical camera, gallery, Coral device or production service was used.
+
 ## Release and recovery
 
 Use the [quick start](runbook.md) for dashboard access.

@@ -26,6 +26,8 @@ Unit = Annotated[float, Field(ge=0, le=1)]
 Point = Annotated[list[Unit], Field(min_length=2, max_length=2)]
 Mode = Literal["home", "away", "sleeping"]
 Preset = Literal["entry", "driveway", "panoramic_yard"]
+FACE_ALIGNMENT_MS = 80
+FRAME_MAX_AGE_MS = 1000
 
 
 class Model(BaseModel):
@@ -153,6 +155,10 @@ class Timing(Model, frozen=True):
     delay_ms: int = Field(ge=0, le=10000)
     uncertainty_ms: int = Field(ge=0, le=10000)
 
+    def error_ms(self, residual: int) -> int:
+        """Include arrival jitter and one millisecond of timestamp rounding."""
+        return self.uncertainty_ms + abs(residual) + 1
+
 
 class Endpoint(Model):
     endpoint_ref: Id = Field(repr=False)
@@ -168,6 +174,17 @@ class RTSPInputs(Model):
     main: StreamInput | None = None
     # A separate audio session has no shared video clock. Preserve older digests.
     audio: Endpoint | None = Field(None, exclude_if=lambda v: v is None)
+
+    def check_face_timing(self, path: str) -> None:
+        """Reject impossible pairs before opening a live reader or claiming capture."""
+        sub = self.sub.timing
+        main = self.main.timing if self.main else None
+        if sub is None or main is None:
+            raise SettingsError(f"{path} requires measured timing on both RTSP streams")
+        if sub.error_ms(0) + main.error_ms(0) > FACE_ALIGNMENT_MS:
+            raise SettingsError(f"{path} exceeds the face alignment budget")
+        if max(sub.delay_ms, main.delay_ms) >= FRAME_MAX_AGE_MS:
+            raise SettingsError(f"{path} exceeds the live frame age budget")
 
 
 class Binding(Source):
@@ -689,6 +706,8 @@ def resolve(settings: Settings, inventory: Inventory) -> dict[str, EffectiveCame
                 raise SettingsError(
                     f"{path}.recognition requires calibrated sizes"
                 ) from None
+            if production and settings.owner == "pilot" and camera.enabled:
+                binding.rtsp.check_face_timing(f"{path}.recognition")
         # Fixture routes can refer to synthetic HA labels. Only the shadow
         # supervisor exposes an inlet for actual reports.
         if settings.mode != "replay" and (

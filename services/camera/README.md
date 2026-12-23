@@ -634,10 +634,10 @@ The build needs the public artifacts or their build cache. The test runs
 offline without the USB overlay.
 
 ```sh
-docker build --target coral -t havencore-camera:0.34.0-coral services/camera
+docker build --target coral -t havencore-camera:0.34.1-coral services/camera
 HAVEN_CAMERA_TEST_MODEL=/absolute/path/to/ssd_mobilenet_v1_12.onnx \
 HAVEN_CAMERA_TEST_CORAL=/absolute/path/to/tflite-pair \
-  services/camera/test-shadow.sh havencore-camera:0.34.0-coral
+  services/camera/test-shadow.sh havencore-camera:0.34.1-coral
 ```
 
 The [image test](tests/coral_smoke.py) checks the model pair, the TFLite
@@ -882,6 +882,22 @@ in [isolated replay](#private-face-replay) and the opt-in
 [single-camera pilot](#single-camera-pilot).
 Neither component creates reviews, saves photos, trains the gallery or
 sends alerts. Shadow has no matcher and its recorder rejects face writes.
+
+For an enabled pilot with recognition, set measured `timing` on both
+physical inputs in the private inventory. The worker rejects missing
+timing, either delay at or above 1,000 ms, or a combined uncertainty
+above 78 ms before timestamp rounding. These are necessary bounds.
+Actual jitter, picture separation and processing time can still rule
+out a crop. Do not substitute the synthetic fixture timings. The
+[motion trial](#local-motion-trial) does not require calibration and
+cannot recognize anyone.
+
+For the [integrated check](../../docs/services/camera/verification.md#motion-to-face-handoff),
+follow `person_frames`, `face_eligible`, `face_queued`, `face_aligned`,
+`face_requests`, `face_views` and decision counts in the pilot's private
+[health response](../../docs/api-reference.md#private-camera-visits).
+These count different units. A view lost before matching can still
+contribute to a person visit.
 
 1. Bind one `FaceSelector(calibration, capture, matcher)` to each tracker
    session. [Calibration](haven_camera/face_views.py) records the camera ID
@@ -1559,7 +1575,7 @@ and the PostgreSQL and Mosquitto images from Compose cached locally, run
 
 ```sh
 HOST_IP_ADDRESS=127.0.0.1 docker compose --env-file /dev/null --profile kokoro --profile camera-shadow config --quiet
-docker build -t havencore-camera:0.34.0 services/camera
+docker build -t havencore-camera:0.34.1 services/camera
 HAVEN_CAMERA_TEST_MODEL=/absolute/path/to/ssd_mobilenet_v1_12.onnx services/camera/test-shadow.sh
 ```
 
@@ -1724,7 +1740,7 @@ sound and rollback checks, with their optional variables unset.
 ```sh
 HAVEN_CAMERA_TEST_MODEL=/absolute/path/to/ssd_mobilenet_v1_12.onnx \
 HAVEN_CAMERA_TEST_AGENT_IMAGE=agent:latest HAVEN_CAMERA_TEST_RTSP=1 \
-services/camera/test-shadow.sh havencore-camera:0.34.0
+services/camera/test-shadow.sh havencore-camera:0.34.1
 ```
 
 The script creates a disposable internal network and generated H.264
@@ -2282,6 +2298,7 @@ and [upgrade steps](EXTENDING.md#upgrade-or-revert).
 
 | Package | Adapter interface | Scenario and report | Settings | Models and live contracts |
 |---|---|---|---|---|
+| 0.34.1 | Existing private face matcher | Pilot face stage counters | Validate timing for enabled pilot recognition | Same model, SQL and paired contracts |
 | 0.34.0 | Shared scanner and bounded motion trial | Optional segment and detector counts | Optional `detector.activity` and private `packet_jitter_ms` | Same model, SQL and paired contracts |
 | 0.33.0 | Private health reports configured policy facts | Replay unchanged | Settings and inventory unchanged | Agent checks exact zone and class timers before activation |
 | 0.32.0 | Optional RTSP audio reader for the guarded pilot | Replay unchanged | Optional inventory `rtsp.audio.endpoint_ref` and existing microphone consent | Same YAMNet pin, sound metadata and health fields |

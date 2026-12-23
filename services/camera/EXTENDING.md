@@ -124,6 +124,12 @@ missing observation require different fixes. See [scenario v1](README.md#scenari
 
 ## Upgrade or revert
 
+Camera 0.34.1 validates the [timing budget](README.md#face-selection)
+for enabled pilot recognition. Check previously published timing before
+upgrading. A tracking-only configuration can remain uncalibrated. If
+reverting, retain the calibrated inventory. The private health counters
+are additive and no SQL or paired reader migration is required.
+
 Camera 0.34.0 adds [local motion windows](README.md#local-motion-trial),
 optional close crops and per-input packet jitter tolerance. Existing
 documents retain their default serialization. Preview sampling keeps

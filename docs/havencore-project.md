@@ -19,7 +19,14 @@ authoritative, the new processor off and
 `AUTONOMY_CAMERA_ALERTS={}`. The [continuous recording plan](camera-plan.md#continuous-recording-plan)
 is future work.
 
-**Next decision.** The [direct trial](services/camera/verification.md#direct-motion-trial)
+**Current integration.** [CAM-21](camera-integration.md) connects motion
+to recognition, measured object paths and a shared visit experience.
+The first [generated handoff](services/camera/verification.md#motion-to-face-handoff)
+used real CPU detection and scripted matcher replies. No live recognition
+or path playback was enabled. Continue in the [short queue](next-steps.md#next-steps).
+Earlier [CAM-13 through CAM-16 checks](camera-steps-13-16.md) are archived.
+
+**Next live decision.** The [direct trial](services/camera/verification.md#direct-motion-trial)
 confirmed both passes after the [burst comparison](services/camera/verification.md#temporary-camera-comparison)
 missed both earlier walks. Check moving subjects alongside traffic and
 calibrate main and preview timing before trialing face selection.

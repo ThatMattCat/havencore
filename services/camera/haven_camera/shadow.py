@@ -18,12 +18,12 @@ from .face_socket import SocketMatcher
 from .faces import FaceSelector
 from .ha import HAInbox
 from .ingest import Supervisor, probe
-from .legacy import MAX_AGE_MS, LegacySource, millis
+from .legacy import LegacySource, millis
 from .media_volume import StoragePressure, locked_volume
 from .microphone import Microphone
 from .pilot import Pilot
 from .replay_evidence import ReplayEvidence
-from .settings import Inventory, Settings, resolve
+from .settings import FRAME_MAX_AGE_MS, Inventory, Settings, resolve
 from .settings_io import SettingsError
 from .settings_store import RevisionConflict, SettingsStore
 from .sound_context import SoundGroups
@@ -88,7 +88,7 @@ def maintain(evidence, root, reserve, *, startup=False):
 
 async def analyze(frame, current, scanner, tracker, counts, start, lag_ms):
     """Shared analysis for the service and the no-writer stream trial."""
-    remaining = MAX_AGE_MS - lag_ms
+    remaining = FRAME_MAX_AGE_MS - lag_ms
     deadline = asyncio.get_running_loop().time() + min(SCAN_MS, remaining) / 1000
     try:
         scan = await scanner.scan(frame, current=current, deadline=deadline)
@@ -402,6 +402,10 @@ class CameraWorker:
             and any(b.gaps for b in self.source.buffers.values())
         ):
             status = "stalled"
+        counts = dict(self.counts)
+        if self.faces:
+            # Private counters only. Do not expose keys, geometry or matcher replies.
+            counts.update({f"face_{key}": n for key, n in self.faces.counts.items()})
         return {
             "producer": self.producer,
             "started_at": self.started_at,
@@ -410,7 +414,7 @@ class CameraWorker:
             "status": status,
             "last_sample": self.last_sample,
             "last_scan": self.last_scan,
-            "counts": dict(self.counts),
+            "counts": counts,
             "comparison": dict(self.source.counts) if legacy else {},
             "ha": self.ha.health(now),
             "audio": self.microphone.health(),

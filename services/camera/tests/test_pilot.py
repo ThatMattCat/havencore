@@ -16,7 +16,7 @@ from test_shadow import EXTRAS, READ, Detector, auth, until
 from test_stream_source import inputs, publisher
 
 from haven_camera.pilot import Approval, Pilot
-from haven_camera.settings import Media, Recognition, resolve
+from haven_camera.settings import Activity, Media, Recognition, Timing, resolve
 from haven_camera.settings_io import SettingsError
 from haven_camera.settings_store import RevisionConflict
 from haven_camera.visit_feed import VisitFeed
@@ -24,7 +24,7 @@ from haven_camera.visits import VisitStore
 
 if EXTRAS:
     import httpx
-    from test_faces import MISS
+    from test_faces import KNOWN, MISS, PERSON
     from test_rtsp_visit import FPS, HEIGHT, MODEL, WIDTH, sequence
 
     from haven_camera.service import application, pilot_application
@@ -37,6 +37,32 @@ REVIEW = "v" * 48
 
 
 class ApprovalTests(unittest.TestCase):
+    def test_active_recognition_requires_usable_timing_before_capture(self):
+        draft, host = inputs()
+        draft.mode, draft.owner = "production", "pilot"
+        camera = draft.cameras[0]
+        camera.enabled = True
+        pair = host.sources[0].rtsp
+        pair.sub.timing = pair.main.timing = None
+        resolve(draft, host)  # Tracking alone needs no cross-stream alignment.
+        camera.recognition = Recognition(enabled=True, sub=[640, 360], main=[1280, 720])
+        for reverse in (False, True):
+            camera.reverse_streams = reverse
+            for role in (pair.main, pair.sub):
+                role.timing = None
+                with self.assertRaisesRegex(SettingsError, "measured timing"):
+                    resolve(draft, host)
+                role.timing = Timing(delay_ms=10, uncertainty_ms=39)
+            resolve(draft, host)  # 39 + 39 plus one rounding ms per stream.
+            pair.main.timing = Timing(delay_ms=10, uncertainty_ms=40)
+            with self.assertRaisesRegex(SettingsError, "alignment budget"):
+                resolve(draft, host)
+            pair.main.timing = Timing(delay_ms=1000, uncertainty_ms=1)
+            with self.assertRaisesRegex(SettingsError, "frame age"):
+                resolve(draft, host)
+        camera.enabled = False
+        resolve(draft, host)  # An emergency pause must remain publishable.
+
     def test_only_one_explicit_production_owner(self):
         draft, host = inputs()
         draft.delivery = "agent"
@@ -134,6 +160,95 @@ class PilotCase(PostgresCase):
 
 
 class PilotTests(PilotCase):
+    @unittest.skipUnless(
+        os.getenv("HAVEN_CAMERA_TEST_MODEL")
+        and os.getenv("HAVEN_CAMERA_TEST_LOOPBACK") == "1",
+        "pinned SSD and loopback RTSP",
+    )
+    def test_motion_to_known_person_without_a_sensor_or_saved_images(self):
+        (self.root / "ssd_mobilenet_v1_12.onnx").symlink_to(Path(MODEL).resolve())
+        self.camera.detector.activity = Activity(focus=True)
+        self.camera.capture.detect_fps = 10
+        self.camera.capture.pre_roll_s = 8
+        self.camera.recognition = Recognition(
+            enabled=True, sub=[WIDTH, HEIGHT], main=[WIDTH * 2, HEIGHT * 2]
+        )
+        self.publish(0)
+        asyncio.run(self.local_motion())
+
+    async def local_motion(self):
+        peer = Peer(self.root)
+        peer.replies = [
+            {"result": {"outcome": "no_face", "reason": "large_pose_angle"}},
+            *[{"result": dict(KNOWN, box=(30, 40, 55, 68))}] * 20,
+        ]
+        positions = [None] * (FPS * 3) + list(range(154, 340, 6)) + [None] * (FPS * 4)
+        low, high = sequence(positions), sequence(positions, scale=2)
+        ready = asyncio.Event()
+        waiting = 0
+
+        async def together():
+            nonlocal waiting
+            waiting += 1
+            if waiting == 2:
+                ready.set()
+            await ready.wait()
+
+        async with (
+            await peer.start(),
+            publisher(self.root / "low_feed", low, fps=FPS, start=together),
+            publisher(self.root / "high_feed", high, fps=FPS, start=together),
+            self.start() as server,
+            self.api(server) as api,
+        ):
+            worker = server.cameras[CAMERA]
+            await until(lambda: worker.faces.counts["identified"], timeout=12)
+            (summary,) = self.feed.visits(CAMERA)["items"]
+            visit = (await api.get(f"visits/{summary['visit_id']}")).json()
+            counts = (await api.get("health")).json()["cameras"][CAMERA]["counts"]
+            self.assertGreater(counts["motion_windows"], 0)
+            for key in (
+                "person_frames",
+                "face_eligible",
+                "face_queued",
+                "face_aligned",
+                "face_requests",
+                "face_views",
+                "face_no_face",
+                "face_identified",
+            ):
+                self.assertGreater(counts[key], 0, key)
+            self.assertNotIn(str(PERSON), str(counts))
+            self.assertFalse(visit["delivery_authorized"])
+            self.assertFalse(visit["clips"] or visit["face_evidence"])
+            self.assertFalse(list(self.media.rglob("*.blob")))
+            decisions = [o for o in visit["observations"] if o["decision"]]
+            poor, match = decisions[:2]
+            self.assertEqual(poor["decision"]["outcome"], "no_face")
+            self.assertNotIn("person_id", poor["decision"])
+            self.assertEqual(match["decision"]["outcome"], "identified")
+            self.assertEqual(match["decision"]["person_id"], str(PERSON))
+            self.assertEqual(match["member_id"], poor["member_id"])
+            self.assertEqual(match["segment"], poor["segment"])
+            self.assertGreater(match["sequence"], poor["sequence"])
+            self.assertTrue(all(o["label"] == "person" for o in decisions))
+            self.assertNotIn("unmatched", str(decisions))
+            for header, pixels in peer.requests:
+                self.assertEqual(header["run_id"], visit["run_id"])
+                self.assertEqual(header["camera"], CAMERA)
+                self.assertLessEqual(len(header["views"]), 3)
+                self.assertLess(len(pixels), WIDTH * HEIGHT * 3)
+                # Cyan appears only in the main-stream head. A resized
+                # preview, stale blank or unrelated crop cannot satisfy this.
+                self.assertTrue(
+                    any(
+                        r < 50 and g > 200 and b > 200
+                        for r, g, b in zip(
+                            pixels[::3], pixels[1::3], pixels[2::3], strict=True
+                        )
+                    )
+                )
+
     def test_no_implicit_or_competing_lease(self):
         self.publish(0)
         with self.assertRaises(RevisionConflict):

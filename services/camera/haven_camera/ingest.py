@@ -14,7 +14,7 @@ from pydantic import Field
 from .domain import Manifest
 from .recovery import Sink, decode
 from .ring import PacketRing, missing
-from .settings import Model
+from .settings import FACE_ALIGNMENT_MS, FRAME_MAX_AGE_MS, Model
 from .video import (
     MAX_PAYLOAD,
     Gap,
@@ -39,7 +39,7 @@ class Limits(Model, frozen=True):
 
     open_ms: int = Field(8000, ge=100, le=60000)
     stall_ms: int = Field(3000, ge=100, le=60000)
-    max_age_ms: int = Field(1000, ge=1, le=10000)
+    max_age_ms: int = Field(FRAME_MAX_AGE_MS, ge=1, le=10000)
     queue_bytes: int = Field(2 * MAX_PAYLOAD, ge=1, le=64 * 1024 * 1024)
     queue_items: int = Field(16, ge=1, le=128)
     decode_ms: int = Field(10000, ge=100, le=60000)
@@ -188,7 +188,7 @@ class Buffer:
             uncertainty = 1
         elif timing := self.stream.timing:
             observed -= timing.delay_ms
-            uncertainty = timing.uncertainty_ms + abs(residual) + 1
+            uncertainty = timing.error_ms(residual)
         received = datetime.now(timezone.utc) - timedelta(milliseconds=now - arrival)
         if self._fixture_utc is not None and h.presentation_ms is not None:
             # Paired fixtures have a common presentation clock. Per-packet
@@ -397,7 +397,9 @@ class Supervisor:
         ring.counts["gaps"] += len(gaps)
         return gaps
 
-    async def aligned(self, sub: Video, tolerance_ms: int = 80) -> Picture | None:
+    async def aligned(
+        self, sub: Video, tolerance_ms: int = FACE_ALIGNMENT_MS
+    ) -> Picture | None:
         """Only pair a current sub frame with a sufficiently certain main picture."""
         camera, role = sub.stream
         if role != "sub" or not 0 <= tolerance_ms <= 250:

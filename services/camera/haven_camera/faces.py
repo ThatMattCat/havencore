@@ -23,11 +23,11 @@ from .face_views import (
     intersects,
 )
 from .ingest import Supervisor
+from .settings import FACE_ALIGNMENT_MS
 from .tracking import IdentityKey, Update, check_order
 from .video import Timestamp, Video
 
 MAX_PEOPLE = 4
-TOLERANCE_MS = 80
 
 
 @dataclass(frozen=True)
@@ -67,7 +67,7 @@ def aligned(sub: Timestamp, main: Timestamp) -> bool:
         and a >= 0
         and b is not None
         and b >= 0
-        and abs(main.observed_ms - sub.observed_ms) + a + b <= TOLERANCE_MS
+        and abs(main.observed_ms - sub.observed_ms) + a + b <= FACE_ALIGNMENT_MS
     )
 
 
@@ -159,6 +159,7 @@ class FaceSelector:
         self._retain(set(keys.values()))
         if not keys:
             return
+        self.counts["eligible"] += len(keys)
         if sub is None or sub.timestamp() != source or not self._capture.current(sub):
             self.counts["stale"] += 1
             return
@@ -185,6 +186,7 @@ class FaceSelector:
                 continue
             ready[key] = region, owner
         if ready:
+            self.counts["queued"] += len(ready)
             if len(self._pending) == MAX_VIEWS:
                 self.counts["superseded"] += 1
             self._pending.append(_Sample(sub, ready))
@@ -260,7 +262,7 @@ class FaceSelector:
                 self.counts["stale"] += 1
                 continue
             try:
-                main = await self._capture.aligned(sub, tolerance_ms=TOLERANCE_MS)
+                main = await self._capture.aligned(sub, tolerance_ms=FACE_ALIGNMENT_MS)
             except (ValueError, OSError, EOFError):
                 self.counts["decode_error"] += 1
                 continue
@@ -275,6 +277,7 @@ class FaceSelector:
             if not self._capture.current(main) or not self._capture.current(sub):
                 self.counts["stale"] += 1
                 continue
+            self.counts["aligned"] += 1
             stamp = main.timestamp()
             for key in keys & self._live.keys():
                 if any(v.main == stamp for v in batches[key]):
@@ -301,6 +304,8 @@ class FaceSelector:
                 continue
             self._live[key] = self._live.pop(key)
             heads = tuple(v.head for v in fresh)
+            self.counts["requests"] += 1
+            self.counts["views"] += len(heads)
             try:
                 data = await self._matcher.match(self._plane.camera, heads)
                 if isinstance(data, MatchReply):

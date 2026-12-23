@@ -1,0 +1,113 @@
+# From motion to one camera visit
+
+Use the [short coding queue](next-steps.md#next-steps) for status and
+`fresh next`. This is the integration plan for the
+[camera architecture](camera-plan.md). The separate
+[rollout decisions](next-steps.md#owner-approved-rollout) govern live work.
+
+A person walks across the yard while a vehicle passes. The camera worker
+should catch the walk, show where each object went and keep looking for
+a clear face while the person is in view. Turning away should leave a
+person sighting with no identity. A later useful match should explain
+the visit without creating an extra unknown-person task. A dog arriving
+after 90 seconds should still be visible in the same ongoing activity.
+
+| Stage | What exists | Remaining proof |
+|---|---|---|
+| Capture | Independent preview motion, periodic scanning and compressed main video in RAM | Relative stream timing, crop cost and competing subjects |
+| Tracking | Per-camera object tracks, measured boxes, line crossings, dwell and zone facts | Replayable paths with gaps and erasure |
+| Identity | Head selection, private matcher, quality and ambiguity gates, revisioned decisions | End-to-end quality and gallery behavior with the actual matcher |
+| Visit | History, review, evidence, scene and sound features and policy checks | One coherent view on web and phone, then one isolated rehearsal |
+
+The [direct trial](services/camera/verification.md#direct-motion-trial)
+had no visit writer or face matcher. Normal production still uses the
+existing face service and recorder. Retain those until an approved pilot.
+No model purchase or replacement is needed to run these checks.
+
+## CAM-21a · Verify the motion-to-face handoff
+
+Use the actual [pilot worker](../services/camera/haven_camera/shadow.py)
+with generated RTSP feeds at different sizes. Trigger on local motion,
+then use real CPU person detection, the tracker and the selector. Prove
+the head pixels came from the matching main feed. A scripted private
+socket reply first reports no usable face, then identifies a synthetic
+person on the same uninterrupted track. Check visit membership, no
+unknown review, no saved media and no alert authority. Reject enabled
+pilot recognition when timing is missing or already outside the budget.
+Surface only aggregate stage counters on private health. See
+[verification](services/camera/verification.md#motion-to-face-handoff).
+
+## CAM-21b · Measure alignment and crop cost
+
+Build on [motion_trial.py](../services/camera/haven_camera/motion_trial.py).
+Use paired generated panoramic video with known moving markers, different
+frame rates, time offsets and drift. Include a competing vehicle, a
+brief pass, a pause, masks, missing packets and a reconnect. Exercise the
+actual selector and decode path with an in-memory measurement sink.
+Run at the 1536 × 432 and 7680 × 2160 reference sizes. Report eligible
+tracks, unique usable crops, coverage gaps, estimated relative offset,
+uncertainty, processing latency percentiles and peak memory. Keep raw
+pixels, scene content, names and endpoints out of reports.
+
+The existing 80 ms budget includes both timestamp uncertainties and
+frame separation. Packet jitter tolerance does not substitute for
+calibration. A static or ambiguous scene cannot establish alignment.
+Use a verified common field of view. Never infer it just from matching
+aspect ratios. If decoding misses the deadline, measure shared keyframe
+decoding or cropping in the decoder before widening any limit. Provide
+a repeatable no-gallery check for a separately approved trial. Never
+write inferred timing into operator settings automatically.
+
+## CAM-21c · Connect the read-only face service
+
+Combine the generated pilot with the [real socket listener](../services/face-recognition/app/track_socket.py)
+and [matcher](../services/face-recognition/app/track_matcher.py).
+Use deterministic synthetic detections, embeddings and isolated gallery
+fixtures at the model and database boundaries. Verify known, distant,
+turned, ambiguous, genuinely unmatched and clearer later views, including
+crossing people. Test a slow or missing matcher, a lost owner lease,
+gallery revision changes, erasure and switchback. Keep a person visit if
+matching fails. Require exact camera, track segment, selected crop, run
+and revisions. A poor view cannot train, alert or create an unknown review.
+Document the smallest reversible, history-only rehearsal.
+
+## CAM-21d · Record object paths
+
+[Tracking](../services/camera/haven_camera/tracking.py) currently keeps
+up to 32 recent sightings per object. [Visit recording](../services/camera/haven_camera/visit_tracks.py)
+saves selected boxes roughly once a second on a reliable track, plus
+changes, spatial events and selected face observations. These can miss
+turns. The temporary trial saved none.
+
+Retain a bounded series of measured, normalized bottom-center positions
+and relative times per confirmed track. Preserve turns and crossings
+when simplifying. Split at unreliable matches, gaps, masks, scene resets
+and ambiguous crossings. Never draw predictions across hidden areas or
+join identities to repair a broken track. Test two simultaneous subjects,
+long activity across reporting boundaries, continuation visits, moves,
+deletion, retention, recovery and older visits without points. Keep the
+private read projection bounded. Avoid one SQL event per video frame.
+
+## CAM-21e · Show the connected visit
+
+Use existing Activity and Camera visits surfaces. Show the route per
+object, gaps, direction, duration, zone crossings, face outcome and
+quality explanation. Support an accessible text timeline and keyboard
+and TalkBack controls. Allow scrubbing against authorized media, with
+an image-free view when none exists. Enforce masks, grants, current
+revision and revocation. Keep phone and kiosk identities separate.
+Update server, wire and coverage docs together. Verify browser and
+Android fixtures with older readers and missing evidence.
+
+## CAM-21f · Rehearse the connected system
+
+Replay the opening scenario through one isolated stack. Include a person
+with no face, an animal late in the visit, a parked vehicle, a second
+arrival, a duplicate HA hint, optional audio context and a brief scene
+action. Check zone rules, retained media when enabled, bounded scene
+requests, deduplication, dry-run recipients and erasure. Disable each
+optional feature independently. Confirm a single owner across restart,
+pause, rollback and legacy switchback. Measure missed passes, false
+reviews, stale frames and resource use. Provide one short operator
+procedure for the next approved camera. Keep continuous recording on
+the [separate storage plan](camera-plan.md#continuous-recording-plan).

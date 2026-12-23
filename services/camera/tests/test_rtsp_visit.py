@@ -38,7 +38,7 @@ WIDTH, HEIGHT = 540, 320
 WALK = range(148, 389, 12)
 
 
-def sequence(positions):
+def sequence(positions, *, scale=1):
     import av
     from PIL import Image, ImageDraw
 
@@ -52,9 +52,17 @@ def sequence(positions):
             draw.rectangle((0, 202, WIDTH, HEIGHT), fill="#87877f")
             if x is not None:
                 person(draw, x - 28, 141, 150)
+            if scale != 1:
+                image = image.resize((WIDTH * scale, HEIGHT * scale))
+                if x is not None:
+                    # Only the larger feed carries this color in the head region.
+                    ImageDraw.Draw(image).rectangle(
+                        ((x - 6) * scale, 151 * scale, (x + 6) * scale, 161 * scale),
+                        fill="#00ffff",
+                    )
             yield av.VideoFrame.from_image(image)
 
-    return list(encode(frames(), WIDTH, HEIGHT, FPS))
+    return list(encode(frames(), WIDTH * scale, HEIGHT * scale, FPS))
 
 
 @unittest.skipUnless(
