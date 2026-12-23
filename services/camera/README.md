@@ -28,6 +28,10 @@ Use the [two-pass rehearsal](#rehearse-two-passes-through-the-agent) to
 check one generated camera through the agent and back to legacy ownership.
 The [CPU candidate](../../docs/services/camera/verification.md#two-pass-release-rehearsal)
 has passed isolated release checks. Keep processing off.
+The [next architecture](../../docs/camera-integration.md#local-event-recording)
+copies original Clear video to local storage and defers detailed
+analysis until the event closes. Only a [generated recording experiment](../../docs/services/camera/verification.md#local-event-recording-experiment)
+exists for this path. There is no live setting for it yet.
 The [paired rehearsal](#rehearse-a-connected-visit) covers optional consumers.
 The [private preflight](../../docs/services/camera/preflight.md) compares
 a local worksheet with settings and inventory. Run the synthetic example
@@ -2641,6 +2645,21 @@ available without review. For isolated fake recipients only, publishing
 [production checks](../../docs/services/camera/design.md#deliver-camera-alerts).
 The agent still requires the exact policy pin, current grants and consent.
 The worker sends no user notifications.
+
+### Local event recording experiment
+
+Use the camera test environment with the video and detection extras.
+From `services/camera`, run the offline packet and buffer checks.
+
+```sh
+PYTHONPATH=.:tests python -B -m unittest test_event_recording test_ring test_ingest.BufferTests
+```
+
+The [experiment](tests/test_event_recording.py) creates its own local
+files, exercises H.264 and HEVC with two input containers, verifies
+the closed recordings after removing the original inputs, then removes
+the temporary directory. It uses no camera, gallery, database or SMB
+share. See the [results and limits](../../docs/services/camera/verification.md#local-event-recording-experiment).
 
 ### Guarded two-pass worker
 

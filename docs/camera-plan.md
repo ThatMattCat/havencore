@@ -1,6 +1,12 @@
 # HavenCore cameras
 
-**Current work.** See [progress, estimates and remaining work](camera-integration.md#milestones).
+**Current work.** [Record events locally](camera-integration.md#local-event-recording)
+at original Clear quality. Keep live Fluent detection and initial
+reports. Wait for closure before detailed tracking or recognition.
+Review the same visit with a path overview and optional video overlays.
+SMB and continuous recording can follow independently.
+
+**History-only baseline.** See [progress and remaining work](camera-integration.md#milestones).
 Keep Fluent for the first report. [Combined CPU replay](services/camera/verification.md#combined-clear-replay)
 kept the moving subjects and returned exact Clear crops on one
 generated camera. Work still accumulated during sustained motion,
@@ -25,7 +31,7 @@ checked recovery on both codecs. The [CPU 0.35.18 package](services/camera/verif
 passed isolated upgrade, stop and restore tests. The running service is unchanged.
 The goal remains one visit with updates as better evidence arrives,
 including faces for people and supported details for other objects.
-The [coding queue](next-steps.md#next-steps) is complete.
+The [coding queue](next-steps.md#next-steps) continues with CAM-27.
 The [one-camera check](services/camera/operator.md#one-camera-checklist)
 needs separate approval.
 
@@ -162,6 +168,10 @@ must still work with a hidden face, missing audio or an unavailable model.
 | A camera goes offline | Mark the gap, keep other cameras running | Health warning. Never summarize the gap as an empty yard. |
 
 ## Continuous recording plan
+
+The following storage and SMB plans apply to 24/7 recording. The
+[event recorder](camera-integration.md#cam-27) starts with local
+storage and saves only triggered intervals and their playback dependencies.
 
 **Future work only. Keep Frigate recording.** Aim for several weeks of
 24/7 playback per selected camera, independent of event detection.

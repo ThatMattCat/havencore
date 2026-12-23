@@ -2,6 +2,11 @@
 
 [Owner plan](../../camera-plan.md) · [Coding queue](../../next-steps.md) · [Verification](verification.md)
 
+**Current target.** [Local event recording](../../camera-integration.md#local-event-recording)
+keeps live Fluent detection and saves the camera's compressed Clear
+video at original quality. Detailed Clear tracking and face matching
+start after closure. Earlier in-memory and paired modes remain separate.
+
 **Proposed contracts.** The paths, messages and settings below describe
 the intended implementation. See the [production path audit](readiness.md)
 for current connections and the [API reference](../../api-reference.md)
@@ -27,15 +32,19 @@ flowchart TD
     B --> D[Compressed video ring in RAM]
     B --> E[Optional local sound classifier]
     C --> F[Tracks and spatial rules]
-    F --> G[High resolution crop selection]
-    D --> G
-    G --> H[Existing face service and gallery]
-    F --> I[Visits and evidence]
-    H --> I
+    F --> I[Preliminary visit]
+    F -->|Confirmed activity| K[Local Clear event recording]
+    D -->|Pre-roll and arriving video packets| K
+    K -->|Finalized video| Q[Wait for closed visit and recording]
+    I -->|Visit closed| Q
+    Q --> G[Detailed tracks and selected Clear crops]
+    G -->|People only| H[Existing face service and gallery]
+    G --> R[Revise the same visit]
+    H --> R
     E --> I
     J[Home Assistant sensors and context] --> I
-    D --> K[Masked stills and optional clips]
-    K --> I
+    K -->|Playable clip| N
+    R --> N
     I --> L[Agent rules and delivery]
     I --> M[Optional local scene analysis]
     M --> I
@@ -227,6 +236,16 @@ reference atomically. Keep deletion and revocation effective in both.
 
 ## Capture and timing
 
+**CAM-27 to CAM-29 target.** The local event recorder and the current
+in-memory replay mode are alternatives. In the new mode the main reader
+feeds a bounded, independent writer. Do not run live Clear analysis,
+the paired face selector or the lossless RGB clip encoder on this path.
+The owner uses no exclusion masks. Copy original video for this case
+without a masking pass. Refuse that mode on a binding with exclusions.
+The [recording experiment](verification.md#local-event-recording-experiment)
+checks the packet path. The following descriptions of paired recovery
+and history-only replay apply to earlier modes.
+
 CAM-14a connects [operator-bound RTSP](../../../services/camera/README.md#private-rtsp-inputs)
 to the shadow supervisor. The supervisor resolves the physical role and
 its optional timing together. A setup probe uses the same binding in a
@@ -279,8 +298,8 @@ timing calibration on hardware remain separate.
   bytes and seconds. Index timestamps, keyframes and codec parameters.
   Start decoding from a preceding usable [keyframe](https://ffmpeg.org/ffmpeg-formats.html).
   Request pre-roll, the activity and post-roll. Preserve gaps if packets
-  expired. Decode only selected windows, mask and re-encode any saved
-  output. Discard audio packets before buffering video.
+  expired. Discard audio packets before buffering video. The older
+  evidence encoder masks and re-encodes selected windows.
 - Align presentation timestamps to a per-source monotonic clock. Record
   estimated UTC capture time, arrival time, uncertainty and stream epoch.
   Account for clock drift, B-frame ordering and unequal main/substream
@@ -295,8 +314,9 @@ timing calibration on hardware remain separate.
   missing timestamps and two plausible subjects. Preserve the scene even
   if identity is unavailable.
 - Apply privacy exclusions before detection, annotation, thumbnails,
-  analysis, export and playback. A compressed ring can contain unmasked
-  pixels. Limit its lifetime and readers, prevent spill to disk, and
+  analysis, export and playback where exclusions are configured.
+  Such a compressed ring can contain excluded pixels. Limit its
+  lifetime and readers, prevent spill to disk, and
   disable buffering or require a camera-side mask if those pixels may
   never be held. A masked zone differs from a zone where alerts are quiet.
 
@@ -308,7 +328,7 @@ new arrival. Keep a degraded sensor-only path when video is unavailable.
 
 ### Choosing a stream for the front camera
 
-**Two-pass visit.** Use Fluent for the first report. Buffer
+**History-only baseline through CAM-26e.** Use Fluent for the first report. Buffer
 compressed Clear packets in RAM during capture. A few seconds of delay
 is acceptable for detail. One camera fell behind until the ring
 evicted a required keyframe with [one decode thread](verification.md#paced-replay-capacity)
@@ -580,7 +600,12 @@ tolerance only controls when the ring breaks the decode chain.
 
 Keep facts, identity decisions, human review and interpretations separate.
 Persist compact state transitions and selected evidence. Most frame boxes,
-PCM samples and intermediate vectors should expire in memory.
+PCM samples and intermediate vectors should expire in memory. For
+[event review](../../camera-integration.md#cam-29) keep a bounded set of
+measured Clear boxes keyed by recording, presentation time, track and
+segment. Associate the original video with the visit independently of
+replaceable members. Resolve names at read time. Withdraw affected
+video and annotations together on erasure or expiry.
 
 | Record | Stable data and invariants |
 |---|---|

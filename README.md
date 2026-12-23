@@ -86,6 +86,8 @@ The [optional camera service](services/camera/README.md) groups related observat
 
 In [two-pass tests](docs/camera-integration.md#cam-26), the lower-resolution feed produced the first report. Buffered high-resolution video then added detail to the same visit. The [CPU candidate](docs/services/camera/verification.md#two-pass-release-rehearsal) passed isolated upgrade and recovery checks. Live comparison and calibration still need separate approval.
 
+The [next camera phase](docs/camera-integration.md#local-event-recording) will save original-quality event video locally, then add detailed paths and recognition to the same visit after it closes. [Packet copying](docs/services/camera/verification.md#local-event-recording-experiment) has been checked on generated files only.
+
 ---
 
 ## Web UI

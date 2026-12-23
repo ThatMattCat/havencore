@@ -1,6 +1,10 @@
 # HavenCore camera progress and remaining work
 
-**2026-12-23 UTC · Starting revision `744f7ef`.** The dashboard is live.
+**Current direction.** [Record Clear locally during the event](#local-event-recording).
+Fluent supplies the immediate report. Detailed tracking and recognition
+wait for closure. The [queue](next-steps.md#next-steps) starts with CAM-27a.
+
+**Through CAM-26e, 2026-12-23 UTC.** The dashboard is live.
 The new worker has tracked two front-camera passes in a temporary trial.
 Everyday processing still uses the existing HA face capture and routines.
 Frigate still records. The trial reader is gone. The CPU 0.35.4 image is
@@ -33,13 +37,12 @@ physical results on the [board](havencore-project.md#device-checks).
    things motion missed. Detect the selected classes, follow each
    person, animal or vehicle, and show the path and time in one visit.
    No HA, MQTT, Frigate event or face result is needed to get started.
-2. **Improve the same report as better evidence arrives.** While Fluent
-   runs, keep a short, bounded history of compressed Clear video in
-   RAM. Replay the relevant interval at higher resolution in the
-   background. Rebuild tracks from Clear, select useful native views
-   and run recognition only for people. Refine other object labels
-   where supported. Publish each completed analysis as a revision of
-   the **same visit**. Keep the best available result if replay fails.
+2. **Save the event and improve the same report.** Copy compressed Clear
+   video to local disk during the event. After the visit closes and
+   the recording is finalized, rebuild detailed tracks from Clear,
+   select useful native views and run recognition only for people.
+   Refine other object labels where supported. Update the **same visit**.
+   Keep the first report and recording available if analysis fails.
 3. **Keep the record honest.** A person who turns away is still a
    person. A later useful view can identify them without creating a
    premature unknown-person review. A vehicle crossing during the walk
@@ -52,11 +55,11 @@ driveway” with their paths. The same entry could later show a recognized
 person and “likely dog.” If the person turns away, keep “Person.” If
 the connection drops, the earlier report and its time still stand.
 
-**Why this direction.** A few seconds of delay is acceptable for
-detail. The [stream comparison](services/camera/verification.md#front-stream-comparison)
+**Why this direction.** Detail can wait until after the whole event.
+The [stream comparison](services/camera/verification.md#front-stream-comparison)
 originally considered continuous Clear decoding to keep live paths and
-face crops on the same picture. Buffered replay can do that during the
-second pass alone. It also gives us the earlier frames of a brief visit.
+face crops on the same picture. Replay from a saved recording keeps
+that association even when the beginning has aged out of the RAM ring.
 A Clear track owns its own evidence. Never place a Clear name on a
 Fluent path just because they happened together. Confirm the same
 camera and activity interval before replacing the preliminary result.
@@ -74,9 +77,12 @@ and its calibration checks intact.
 | [CAM-24](#cam-24) · Buffered Clear | Fourteen offline checks complete. [Worker reuse](services/camera/verification.md#clear-worker-reuse) kept up on both codecs with and without searches. | Passed for one generated camera. Only the opt-in worker uses the tested reuse policy. |
 | [CAM-25](#cam-25) · One evolving report | All five offline steps complete. [One worker](services/camera/verification.md#guarded-two-pass-worker) updated the same history entry on both codecs. | Fluent survived Clear failure. Keep the pilot off. |
 | [CAM-26](#cam-26) · Detection, clients and release | All seven offline steps complete. [Connected recovery](services/camera/verification.md#connected-two-pass-rehearsal) and [CPU release checks](services/camera/verification.md#two-pass-release-rehearsal) passed. | Keep the worker off and history-only. No hardware or rollout approval. |
+| [CAM-27](#cam-27) · Local event video | [Packet copying](services/camera/verification.md#local-event-recording-experiment) verified on generated files only. | Capture playable original-quality video with pre-roll and tail while Fluent runs. |
+| [CAM-28](#cam-28) · Deferred analysis | Planned. | Process only closed events, then revise the same report with Clear tracks, boxes and recognition. |
+| [CAM-29](#cam-29) · Event review | Planned. | Review a path overview and playable video with optional overlays on both clients. Rehearse recovery. |
 | [CAM-15 to CAM-20](#from-rehearsal-to-daily-use) · Real service | Only limited trials and dashboard release completed | Approved comparison, calibration, one-camera history, selected options, stability and expansion. |
 
-**CAM-26e · Coding complete, 2026-12-23 UTC.** Server runtime `7cfa53b`,
+**CAM-26e · History-only baseline, 2026-12-23 UTC.** Server runtime `7cfa53b`,
 camera CPU 0.35.18, CPython 3.11.14, PyAV 16.1.0, ONNX Runtime 1.23.2.
 The [release record](services/camera/verification.md#two-pass-release-rehearsal)
 pins the independent image, source, wheel and previous CPU 0.35.4.
@@ -96,11 +102,113 @@ Keep it test-only pending runtime and usage review. Schedule the
 and [rollout stages](#from-rehearsal-to-daily-use) separately. Private
 recovery, real coverage, calibration and the 72-hour soak remain open.
 
-**What can wait.** A useful first version needs paths, object classes,
-person recognition when supported and one updated history entry. Sound,
-scene summaries, cross-camera routes, stills, clips, notifications,
-learning and continuous recording are separate options. Preserve existing
-behavior where connected. A parcel needs [separate scene evidence](services/camera/design.md#compare-doorstep-visits).
+**Remaining scope.** Nine coding steps cover local event recording,
+analysis and review. Live testing, deployment, SMB, continuous recording,
+sound, scene summaries, notifications and learning remain separate.
+A parcel needs [separate scene evidence](services/camera/design.md#compare-doorstep-visits).
+
+## Local event recording
+
+The owner chose original-quality local event video and post-event
+recognition. This supersedes the live Clear analysis schedule for new
+work. The [0.35.18 pilot](../services/camera/README.md#guarded-two-pass-worker)
+remains a history-only fallback. The new mode starts off. Frigate keeps
+recording independently. No SMB mount, continuous archive or second
+camera connection is needed to save an event.
+
+### CAM-27
+
+**Capture first.** Fluent continues motion and periodic scans, basic
+tracking, configured zones and prompt visit updates. Prefer a warm Coral
+with CPU recovery where available. Preserve CPU-only operation. Motion
+increases detection effort. Keep the existing confirmed-object trigger
+for a visit. A later person, animal or vehicle extends the recording.
+Keep enough pre-roll to review what led up to confirmation.
+
+1. **27a — Copy the original video.** Use the existing Clear reader.
+   Keep a bounded compressed ring for pre-roll, then stream original
+   video packets to a private local writer while activity continues.
+   Preserve the camera's codec, dimensions, cadence and presentation
+   times. Skip audio. Start at a usable keyframe and record any extra
+   lead-in separately from the requested review interval. Follow decode
+   order through reordered frames. Mark missing coverage and start a new
+   segment on discontinuity, format change or reconnect. Never invent
+   frames. The [offline proof](services/camera/verification.md#local-event-recording-experiment)
+   has a demuxer stream template. The worker pipe currently carries
+   [packet headers and bytes](../services/camera/haven_camera/decoder.py).
+   Resolve that handoff without a second login or unbounded queue.
+2. **27b — Own the recording by visit.** Bind private files to camera,
+   visit, recording revision and time range. A Clear update can replace
+   every subject ID. Keep video independent of those IDs and keep the
+   existing per-subject evidence checks intact. Use a dedicated local
+   volume, opaque IDs, bounded segments, quota, reserve and expiry.
+   Publish only finalized files. Recover after interruption and remove
+   expired or erased video, derivatives and pending work together.
+   Check that restoring an older backup respects newer deletions.
+3. **27c — Integrate one camera.** Use the configured pre-roll and
+   post-roll, bounded by available footage. Close using the existing
+   visit policy. Preserve coverage over long visits, continuation
+   boundaries and late arrivals. Never block Fluent on disk or analysis.
+   If storage stalls or fills, keep the report and show which video is
+   missing. The owner needs no privacy masks. Use an unmasked source
+   directly. If a different configuration requires exclusions, decline
+   original packet storage for that source. Existing masks elsewhere
+   and access restrictions still apply.
+
+### CAM-28
+
+**Analyze after closure.** Begin only when both the visit and its media
+are closed. An idle interval, a completed file segment or an empty frame
+alone cannot trigger recognition. No live face matching on either feed.
+
+1. **28a — Process a saved event.** Give a bounded, durable background
+   queue lower priority than capture. Reuse the Clear decoder, scanner
+   and tracker with a recorded clock. Work must survive ring eviction,
+   worker restart and newer events. Recheck ownership and erasure before
+   reading and publishing. Cancel stale work. Separate recording readiness
+   from analysis status so a person can review a clip while work waits
+   or after it fails.
+2. **28b — Refine the report.** Rebuild independent Clear tracks and
+   use only a person's own reliable Clear frames for face selection and
+   matching. Use the existing identity and quality checks. Save compact
+   timed boxes, labels, confidence and reliable path segments against
+   the recording timeline. Preserve gaps and uncertainty. Keep supported
+   animal and vehicle details. Publish improvements atomically on the
+   same visit without repeating a notification, undoing a correction or
+   discarding stronger evidence. Make retries safe.
+
+**Capacity.** Preserve the selected sampling cadence in video time.
+There is no real-time 10 samples/s requirement for offline Clear work.
+Measure first report latency, dropped previews, packet loss and write
+backlog separately from oldest pending event, completion delay, CPU,
+storage and time to clear a burst. Reuse [private counters](../services/camera/README.md#private-load-counters).
+Test back-to-back and simultaneous triggers. Check whether work drains
+under representative demand before tuning. Keep the [hardware comparison](next-steps.md#coral-load-check)
+separate. The [early overlap results](#measuring-overlapping-motion)
+cover the older concurrent Clear workload.
+
+### CAM-29
+
+**Review one event.** Keep the local original clean. Serve a compatible
+silent playback copy when necessary. Verify timing and seek mapping
+against the original even after resizing or segment joins. Keep clip,
+history and identity grants independent. Use the existing visit UI.
+
+1. **29a — Playback contract.** Give each authorized client the current
+   recording, its coverage and a versioned set of timed observations.
+   Recheck access, correction, expiry and deletion during playback.
+   Never embed names or overlays in the original or expose local paths.
+2. **29b and 29c — Dashboard and phone.** Draw subject paths on a
+   representative still from the event, with direction and gaps. On
+   video, offer clean playback and switchable boxes, classes, supported
+   names and useful details such as time in view. Keep class confidence
+   distinct from identity. Never draw across tracking gaps or copy a
+   Fluent name or box onto a Clear frame. Handle resizing, seeking,
+   revised results and access loss. Keep a text timeline available.
+3. **29d — Integrated check.** Rehearse both codecs, short and long
+   visits, rollback, disk pressure and deletion. Demonstrate playback
+   even when no face is found or analysis fails. Record what still needs
+   physical verification, especially Android decoding, before rollout.
 
 ## CAM-23
 
@@ -429,8 +537,8 @@ No real gallery, subscribers, hardware or delivery.
    Clear replay. Both agent routes checked the later arrival, erasure
    and expiry. The separate paired comparison missed both later usable
    views with clips, even with shorter, interruptible recovery.
-   Keep the worker history-only. [Recording work](todo.md#camera-service-follow-ups)
-   is separate from release.
+   Keep this worker history-only. [Local recording](#cam-27) starts
+   from compressed packets in a separate mode.
 7. **26e — Package and stop.** The [CPU candidate](services/camera/verification.md#two-pass-release-rehearsal)
    passed upgrade, older reader, virtual day, emergency stop, backup,
    restore and erasure checks. The [operator commands](services/camera/operator.md#disposable-command-checks)
@@ -449,7 +557,7 @@ camera over.
 | CAM-16 · Compare | Start with an authorized tracking-only check and isolated shadow history. Measure moving traffic, misses and gaps. Check HA, Frigate and kiosk continuity. Separately compare Clear coverage and delay. Leave legacy in charge. |
 | CAM-17 · Calibrate | Test distance, lighting, night mode, occlusion, two people and adjacent visits. Verify interval coverage, masks, crop ownership and camera quality before recognition. Review any hardware trial separately. |
 | CAM-18 · Pilot | Transfer one camera under the guard for history first. Verify one producer, pause, erasure and switchback. Add recognition only after separate approval and measure real errors. |
-| CAM-19 · Enable options | Check review, stills, clips, audio, scene analysis and alerts individually. Confirm each authorized phone and display behavior, accessibility and revocation. Keep learning separate. |
+| CAM-19 · Enable options | Verify authorized local recording, playback and post-event analysis before expanding. Check review, stills, audio, scene analysis and alerts individually. Confirm client behavior, accessibility and revocation. Keep learning separate. |
 | CAM-20 · Stabilize | Run an approved 72-hour soak, compare chat and voice load, storage, coverage and recovery against the scorecard. Review failures before expanding. |
 
 **Beyond one camera.** Reserve roughly **6–12 more coding sessions**

@@ -32,15 +32,18 @@ The [device trial](havencore-project.md#device-checks) is tracked separately.
 
 [One evolving visit](camera-integration.md#cam-25), the dashboard, the
 phone and the [CPU candidate](services/camera/verification.md#two-pass-release-rehearsal)
-passed synthetic checks. Keep [rollout](next-steps.md#owner-approved-rollout)
-separate.
+passed synthetic checks. The [active queue](next-steps.md#next-steps)
+now covers [local event recording and review](camera-integration.md#local-event-recording).
+Keep [rollout](next-steps.md#owner-approved-rollout) separate.
 
-- **Before any recording trial**, address [full-size clip contention](services/camera/verification.md#connected-two-pass-rehearsal).
-  Yielding between 200 ms pieces still lost both later usable views
-  on both codecs. Test bounded, independent clip recovery against the
-  same first window and longer queues. Check coverage before packet
-  expiry, stills, CPU, memory, cancellation and erasure. Keep the
-  two-pass worker history-only.
+- **After local recording is reliable**, revisit SMB when the owner has
+  a share. Preserve local recording IDs, queue limits, verified copies,
+  deletion and recovery through outages. The [24/7 recorder](camera-plan.md#continuous-recording-plan)
+  remains separate.
+
+- **Later, consider best-effort Fluent recognition** only if prompt
+  identity becomes useful. Measure quality and impact on capture first.
+  Keep all face matching after closure for the current architecture.
 
 - **If paired timing is still needed**, build on the [timeout reporting](services/camera/verification.md#fluent-tracking-check)
   in CAM-23d. Give diagnostic recovery its own measured, bounded work
@@ -52,8 +55,8 @@ separate.
   Test independent guards, revocation, erasure and switchback while
   other cameras keep running. Before expansion, compare bounded parallel
   CPU detection for Fluent against the [overlap measurements](services/camera/verification.md#simultaneous-camera-activity)
-  and [USB load check](next-steps.md#coral-load-check). Check Clear
-  headroom at the same time.
+  and [USB load check](next-steps.md#coral-load-check). Measure recording
+  loss and post-event backlog separately from live detection.
   Review [runtime and packaging](../services/camera/README.md#coral-image-and-device-free-check)
   and continuous reliability before considering Coral for daily use.
 

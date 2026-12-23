@@ -6374,6 +6374,39 @@ changed test file was the separate two-pass driver, rerun in all
 three configurations above. Three queue tests, Ruff, shell syntax,
 documentation links and package checksums passed.
 
+### Local event recording experiment
+
+2026-12-23 UTC after CAM-26e. The [offline experiment](../../../services/camera/tests/test_event_recording.py)
+used the camera package's PyAV 16.1.0, generated unmasked video and a
+temporary local directory. It exercises the [new architecture](../../camera-integration.md#local-event-recording)
+without changing the 0.35.18 runtime.
+
+| Input | H.264 | HEVC | Preserved in the local Matroska recording |
+|---|---:|---:|---|
+| Matroska | 340/340 | 340/340 | Compressed packet bytes, relative picture times and decoded RGB |
+| MPEG transport stream | 340/340 | 340/340 | Relative picture times and decoded RGB after container framing changes |
+
+Each input contained 38 seconds at 10 fps, 128 × 72, with reordered
+pictures and closed groups every two seconds. A simulated clock drove
+the existing 28 s / 64 MiB packet ring. Confirmation at 5 s requested
+two seconds of pre-roll. The preceding keyframe started at 2 s. The
+test copied packets in decode order through a scripted tail ending at
+36 s, without decoding or encoding pictures in the copy loop. The
+first five seconds had already aged out of the ring by then.
+
+After closing the file and clearing the ring, the test decoded a
+reference, removed the input and reopened the 34-second recording.
+All four cases retained a single video stream and matched each
+reference frame and its relative timestamp. Passed 16 offline tests
+including the ring and ingest buffer tests.
+
+**Limits.** The experiment uses the input stream as a codec template
+in the same process. CAM-27a must handle the separate reader process,
+including format changes, without another camera connection. This test
+does not establish full-size throughput, crash recovery, service
+integration, replay analysis or client playback. No USB, live access,
+real media, notifications or deployment.
+
 ## Release and recovery
 
 Use the [quick start](runbook.md) for dashboard access.

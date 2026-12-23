@@ -60,12 +60,20 @@ Keep the pilot off. Use the [one-camera checklist](services/camera/operator.md#o
 for separately approved work.
 Earlier [CAM-13 through CAM-16 checks](camera-steps-13-16.md) are archived.
 
-**Camera direction, 2026-12-23 UTC.** The owner wants one visit in
-two passes. Show Fluent paths and classes promptly. Allow a few seconds
-for buffered Clear analysis, including faces for people and more detail
-for animals and vehicles. Update the same report as completed analysis
-improves it. Keep the best result on failure. Follow the [milestones and
-estimate](camera-integration.md#milestones) and [queue](next-steps.md#next-steps).
+**Camera decision after CAM-26e, 2026-12-23 UTC.** The owner chose
+[local event recordings](camera-integration.md#local-event-recording).
+Use Fluent for prompt detection and basic tracking. Copy original Clear
+video locally with no masking needed for this installation. Wait for
+the visit and file to close before Clear analysis and face recognition.
+Keep one report and playable footage even if analysis fails. The dashboard
+and granted personal phone should offer a path overview on a still,
+plus optional boxes and labels during playback. Keep names separate
+from video. SMB and possible best-effort live identification can wait.
+The [generated copy test](services/camera/verification.md#local-event-recording-experiment)
+supports this plan. [CAM-27 to CAM-29](next-steps.md#next-steps) are
+queued. The existing history-only worker remains off.
+
+**Earlier two-pass work.**
 CAM-23 verified [Fluent visits](services/camera/verification.md#fluent-visits)
 and a [one-reader tracking check](services/camera/verification.md#fluent-tracking-check)
 on generated video. The operator now selects Fluent or paired timing
@@ -136,7 +144,7 @@ verified both agent routes through simulated detector loss, recovery,
 switchback, deletion and expiry on generated H.264 and HEVC. Both
 paired clip strategies missed later usable views. Keep media off.
 [CAM-26e](services/camera/verification.md#two-pass-release-rehearsal)
-closes the coding queue. CPU 0.35.18 passed isolated upgrade, virtual
+closed the history-only phase. CPU 0.35.18 passed isolated upgrade, virtual
 load, stop, restore and erasure checks. Only compatible shadow data
 went back to 0.35.4. Retain current readers for two-pass history.
 No live processing, client installation or grant change.

@@ -17,8 +17,10 @@ handoffs. Preserve unrelated work and report any branch conflict.
 Never create a new branch for each item. Pushing needs a separate request.
 
 **Starting point.** See [camera status and remaining work](camera-integration.md).
-CAM-23 through CAM-26 cover a fast Fluent result and updates to the
-same visit from buffered Clear video. Use generated inputs, CPU and
+CAM-27 through CAM-29 keep Fluent live, copy original Clear event video
+locally and analyze it only after the visit closes. See the
+[recording decision](camera-integration.md#local-event-recording).
+Use generated inputs, private temporary storage, CPU and
 simulated Coral workers. Physical USB tests are [scheduled separately](#coral-load-check).
 Frigate, HA face capture and routines remain authoritative.
 The new processor stays off.
@@ -47,7 +49,7 @@ Keep `AUTONOMY_CAMERA_ALERTS={}` outside isolated tests.
    the affected open item or its section guidance so the next chat can
    skip completed notes. Update the shared board for cross-repository
    decisions, changed handoffs and rollout evidence.
-   For CAM-23 through CAM-26, update the [milestone record](camera-integration.md#milestones)
+   For camera work, update the [milestone record](camera-integration.md#milestones)
    at phase boundaries or when the evidence changes the route.
    Keep secrets and household data out. Review and commit each changed
    checkout separately.
@@ -63,6 +65,81 @@ instructions to read and follow it. If the action is unavailable, point
 the user to `haven-next` in the terminal. Never start two chats for one item.
 
 ## Next steps
+
+### CAM-27 · Record the original event locally
+
+Read the [architecture](camera-integration.md#local-event-recording) and
+[CAM-27](camera-integration.md#cam-27). Build on the [packet copy test](services/camera/verification.md#local-event-recording-experiment).
+Use generated H.264 and HEVC. No SMB, live cameras or physical USB.
+Keep the existing history-only mode available and the new mode off.
+The four generated copy cases used a same-process stream template.
+The service still needs the reader handoff.
+
+- [ ] CAM-27a · Copy Clear packets from one reader to local video
+  Reuse the private reader and pre-roll ring. Pass codec setup to a
+  bounded writer without reopening the source. Save silent video at
+  original quality without decoding or re-encoding. Check non-keyframe
+  starts, reordered frames, exact timing, gaps, reconnect, byte caps
+  and cancellation. Reopen after ring eviction and compare frames.
+
+- [ ] CAM-27b · Attach recordings to visits and recover local storage
+  Publish closed files atomically under opaque IDs with coverage, timing
+  and gap records. Bind to a visit across track replacement. Exercise
+  disk reserve, quota, retention, partial writes, restart, overlapping
+  visits, erasure and restore. Keep private originals off client routes.
+
+- [ ] CAM-27c · Record during Fluent activity in the guarded worker
+  Add an explicit local recording option for one unmasked camera.
+  Confirm subjects, include pre-roll and tail, extend through late
+  arrivals and preserve the first report on failure. Verify bounded
+  writes under load and safe shutdown. Prove zero Clear analysis and
+  zero face requests before closure. Check CPU and simulated Coral.
+
+### CAM-28 · Improve the same visit after recording
+
+Read [CAM-28](camera-integration.md#cam-28) and the [recording contract](camera-integration.md#cam-27).
+Use sealed local recordings and disposable services. Keep live work first.
+
+- [ ] CAM-28a · Replay closed recordings in a restartable background job
+  Require visit closure and finalized media. Read by recorded timestamps
+  independently of the live ring. Yield to new capture. Verify retries,
+  bounded backlog, cancellation, deletion, missing spans, multiple
+  arrivals and events longer than the ring. Measure queue age and drain.
+
+- [ ] CAM-28b · Publish Clear tracks, identities and timed boxes together
+  Reuse detection and recognition on Clear only after closure. Retain
+  measured boxes, labels, scores and paths for playback. Check ambiguous
+  tracks, new subjects, corrections, gaps and erasure. Improve the same
+  report once, with the original clip still playable. No extra alerts.
+
+### CAM-29 · Review recorded events
+
+Read [CAM-29](camera-integration.md#cam-29) and [post-event results](camera-integration.md#cam-28).
+Keep original video independent of overlays. Use generated clips, existing
+grants and isolated builds. No device install, hardware trial or rollout.
+
+- [ ] CAM-29a · Serve playable clips and synchronized annotations
+  Provide compatible playback independently of analysis, including
+  seeking and gaps. Reuse existing access checks for clips, paths and
+  people. Check revisions, revocation, expiry, corrections and older
+  clients. Update the API and Android wire guide together.
+
+- [ ] CAM-29b · Show the path overview and video overlays on the dashboard
+  Draw paths on a still and optional boxes and labels on the clip.
+  Check clean playback, seeks, resizing, missing data, delayed analysis,
+  permissions, keyboard access and mobile coverage.
+
+- [ ] CAM-29c · Review the same event on a granted personal phone
+  Support the overview, toggles and timed boxes. Check seeking, fallback,
+  offline refresh, corrections, access loss, accessibility and older
+  servers. Keep kiosk access separate. Record hardware checks still due.
+
+- [ ] CAM-29d · Rehearse capture, deferred analysis and playback together
+  Use generated single and simultaneous events with competing load.
+  Verify local originals survive analysis failure, clips open on both
+  clients, late arrivals, cleanup, restart, rollback and package recovery.
+  Compare live coverage and background drain, record outstanding limits
+  and stop before rollout. No automatic performance tuning loop.
 
 ### CAM-23 · Independent detection on Fluent
 
@@ -721,8 +798,11 @@ outside that check.
 
 ### Coral load check
 
-Schedule separately with the owner. Run the [four-case USB command](../services/camera/README.md#compare-simultaneous-motion)
-once with the pinned worker and models. Keep the generated walk,
+Schedule separately with the owner. The [four-case USB command](../services/camera/README.md#compare-simultaneous-motion)
+measures the CAM-26 baseline with concurrent Clear replay. For the
+new architecture, measure live detection alongside packet writes
+and track background drain separately. In either case run once with
+the pinned worker and models. Keep the generated walk,
 two competing CPU tasks and CPU Clear fixed. Check one and three
 cameras on CPU and warm USB. Stop if the delegate fails. Compare
 actual calls, missed passes, slowest confirmation and wait with
