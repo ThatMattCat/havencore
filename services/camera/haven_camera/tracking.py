@@ -189,7 +189,8 @@ class Tracker:
         elif (
             scan.reason
             not in ("initial", "motion", "periodic", "always", "followup", "exposure")
-            or scan.calls not in (1, 2)
+            # A Clear replay can add one native region to the preview scan.
+            or scan.calls not in ((1, 2, 3) if self._stream[1] == "main" else (1, 2))
             or len(scan.detections) > 128 * scan.calls
         ):
             raise ValueError("expected a complete scan")

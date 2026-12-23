@@ -132,6 +132,11 @@ missing observation require different fixes. See [scenario v1](README.md#scenari
 
 ## Upgrade or revert
 
+Camera 0.35.10 adds an optional [Clear object search](README.md#distant-animals-and-vehicles)
+to offline replay. The CPU detector retains a supported vehicle type
+in memory. The 0.35.9 package and matching launcher keep independent
+tracks and head crops. No settings, model, storage or client migration.
+
 Camera 0.35.9 adds [independent Clear tracks](README.md#independent-clear-tracks)
 and an interactive preview and crop exchange inside supervised recovery.
 Use the parent and decoder from the same package. Reverting to 0.35.8

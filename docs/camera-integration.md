@@ -5,8 +5,8 @@ The new worker has tracked two front-camera passes in a temporary trial.
 Everyday processing still uses the existing HA face capture and routines.
 Frigate still records. The trial reader is gone. The CPU 0.35.4 image is
 local and off. The 0.35.5 focus change, 0.35.6 Fluent walk, 0.35.7
-decoder cleanup, 0.35.8 Clear windows and 0.35.9 independent Clear
-tracks have only been tested on generated inputs.
+decoder cleanup, 0.35.8 Clear windows, 0.35.9 independent Clear
+tracks and 0.35.10 object search have only been tested on generated inputs.
 No new processor owns a household camera.
 
 Use [Next steps](next-steps.md#next-steps) as the single checklist for
@@ -63,7 +63,7 @@ and its calibration checks intact.
 | Direct detection | [Both passes tracked](services/camera/verification.md#live-one-login-walk), 16 and 56 person-matched frames with a parked vehicle. No matching or visit writes in the walk. | Verify moving coverage with competing subjects. Several track starts can describe one person. |
 | Earlier integration | [CAM-21 and CAM-22](#earlier-paired-implementation) exercised generated video, recognition, review and rollback. All 19 live timing probes reached 750 ms without an estimate. | Paired timing remains unknown. This blocks projecting boxes across streams. It does not block tracking or testing replay. |
 | [CAM-23](#cam-23) · Fluent | All four offline steps complete. [Preview-only visits](services/camera/verification.md#fluent-visits) and [tracking check](services/camera/verification.md#fluent-tracking-check) passed. | Two generated passes on one connection. The return still had gaps between reliable matches. |
-| [CAM-24](#cam-24) · Buffered Clear | [Decoder shutdown](services/camera/verification.md#decoder-shutdown), [activity windows](services/camera/verification.md#clear-activity-windows) and [independent tracks](services/camera/verification.md#independent-clear-tracks) verified offline, 2 steps left | Measure useful detail and capacity against Fluent alone. |
+| [CAM-24](#cam-24) · Buffered Clear | [Decoder shutdown](services/camera/verification.md#decoder-shutdown), [activity windows](services/camera/verification.md#clear-activity-windows), [independent tracks](services/camera/verification.md#independent-clear-tracks) and [distant objects](services/camera/verification.md#distant-objects) checked offline, 1 step left | Measure capacity against Fluent alone, including optional object searches. |
 | [CAM-25](#cam-25) · One evolving report | Queued, 5 steps, 5–10 hours | Verify identity, safe updates and fallback in one isolated worker. |
 | [CAM-26](#cam-26) · Clients and release | Queued, 5 steps, 4–8 hours | Rehearse both clients, optional evidence and rollback for one camera. |
 | [CAM-15 to CAM-20](#from-rehearsal-to-daily-use) · Real service | Only limited trials and dashboard release completed | Approved comparison, calibration, one-camera history, selected options, stability and expansion. |
@@ -156,18 +156,16 @@ still outrun the worker.
    Keep 10 fps as the reference. At 5 fps the moving return lost all
    confirmation. Four seconds took about ten seconds unpaced at
    10 fps. Test backlog and live contention in 24e.
-4. **24d — Demonstrate better detail.** The [CPU](../services/camera/haven_camera/cpu.py)
-   and [USB](../services/camera/haven_camera/edgetpu.py) detectors see
-   300 × 300 inputs. Resizing the whole panorama can lose the extra
-   detail. Compare masked native regions and tiles for distant targets
-   against the same preview. Try a bounded look at persistent motion
-   even when Fluent cannot classify it. Count missed small objects and
-   false triggers. If neither motion nor a periodic scan sees a target,
-   an event-driven second pass can miss it entirely. Record that limit.
-   Current outputs include [tentative animal types](services/camera/design.md#wildlife-encounters)
-   and a broad vehicle class. Check retaining supported vehicle types
-   before adding models. Never infer a specific animal or vehicle from
-   an unsupported label.
+4. **24d — Demonstrate better detail.** The [optional search](../services/camera/README.md#distant-animals-and-vehicles)
+   found three [generated tracks](services/camera/verification.md#distant-objects)
+   missed by the preview, whole Clear and two wide tiles. Tight framing
+   gave the same broad hits at both resolutions. Native crops supported
+   likely bicycle and car. Conflicting evidence left the animal broad.
+   The finer Fluent motion check recovered one bicycle and also opened
+   an extra window for clutter. The smallest moving bicycle escaped
+   motion and periodic detection entirely. Budget up to four additional
+   CPU calls and 3 MiB of masked RGB transfer per source second during
+   replay. Keep this search optional and test the cost in 24e.
 5. **24e — Decide from measurements.** Pace one and three simulated
    cameras on both codecs through the [shared CPU pool](../services/camera/haven_camera/coral.py).
    Compare no motion, short passes, overlapping activity, long visits

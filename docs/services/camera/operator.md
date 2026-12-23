@@ -66,7 +66,7 @@ terminal stops the test.
 **Operator.** Confirm the physical camera, no pause, reviewed masks and
 1536 × 432 Fluent view. For paired mode also verify the same upright view
 including edges and panorama seam on 7680 × 2160 Clear. Use the matching
-local 0.35.9 CPU image and [pinned model](../../../services/camera/README.md#reproduce-the-benchmark).
+local 0.35.10 CPU image and [pinned model](../../../services/camera/README.md#reproduce-the-benchmark).
 With logging off, choose **one** command below from the repository.
 Enter the verified private address at the hidden prompt. Keep the address
 and credentials out of chat, command arguments and notes.

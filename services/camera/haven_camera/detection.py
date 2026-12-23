@@ -67,6 +67,12 @@ async def infer(
     return Inference(backend.manifest, tuple(regions))
 
 
+async def detect_regions(backend, source, images, current, deadline) -> Inference:
+    if isinstance(backend, FrameDetector):
+        return await backend.detect_frame(source, images, current, deadline)
+    return await infer(backend, images, current, deadline)
+
+
 @dataclass(frozen=True)
 class Scan:
     source: Timestamp
@@ -96,10 +102,22 @@ def _overlaps(item: Detection, others: list[Detection]) -> bool:
     )
 
 
-def _merge(candidates: list[Detection]) -> tuple[Detection, ...]:
+def _merge(candidates: list[Detection], *, replay=False) -> tuple[Detection, ...]:
     kept = []
     for item in sorted(candidates, key=lambda d: -d.score):
         if not _overlaps(item, kept):
+            # Suppression must not hide a conflicting vote in another window.
+            if (
+                replay
+                and item.label in ("animal", "vehicle")
+                and any(
+                    (other.label, other.animal_type, other.vehicle_type)
+                    != (item.label, item.animal_type, item.vehicle_type)
+                    and iou(item.box, other.box) >= 0.5
+                    for other in candidates
+                )
+            ):
+                item = replace(item, animal_type=None, vehicle_type=None)
             kept.append(item)
     return tuple(kept)
 
@@ -367,10 +385,7 @@ class Scanner:
         def fresh():
             return not self._stopped and current(frame) is True
 
-        if isinstance(self._backend, FrameDetector):
-            result = await self._backend.detect_frame(source, images, fresh, deadline)
-        else:
-            result = await infer(self._backend, images, fresh, deadline)
+        result = await detect_regions(self._backend, source, images, fresh, deadline)
         candidates = []
         overview = None
         for window, rows in zip(windows, result.regions, strict=True):
@@ -384,7 +399,7 @@ class Scanner:
                         candidates.append(projected)
             if window.width == window.frame_width and len(windows) == 2:
                 overview = candidates.copy()
-        detections = _merge(candidates)
+        detections = _merge(candidates, replay=self._replay)
         # Only spend a second look on a box the overview missed.
         detail_hit = overview is not None and any(
             not _overlaps(d, overview) for d in detections

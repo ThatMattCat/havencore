@@ -22,7 +22,7 @@ from haven_camera.video import Header, RingLimits, Sample
 from haven_camera.worker import worker
 
 
-def window(packets, trigger, model, fps):
+def window(packets, trigger, model, fps, *, trigger_ms=200, detail=False):
     """Feed the normal buffers directly. No endpoint or wall-clock playback."""
     limits = Limits()
     start = _now() - 4100
@@ -53,7 +53,7 @@ def window(packets, trigger, model, fps):
             parameters_size=0,
         )
         main.push(Sample(h, b"", bytes(packet)), at)
-        if i == 4:
+        if i * 50 == trigger_ms:
             header = trigger.header.model_copy(update={"arrival_ms": at})
             sub.push(replace(trigger, header=header), at)
             with patch("haven_camera.ingest._now", return_value=at):
@@ -64,12 +64,13 @@ def window(packets, trigger, model, fps):
                     replace(profile, masks=MASKS),
                     model,
                     fps=fps,
-                    pre_ms=100,
+                    detail=detail,
+                    pre_ms=trigger_ms - 100,
                     tail_ms=100,
                     skew_ms=100,
                 )
-    assert len(main.ring) == 80
-    tracks.advance(start + 3800, final=True)
+    assert len(main.ring) == len(packets)
+    tracks.advance(start + len(packets) * 50 - 200, final=True)
     return tracks, start
 
 

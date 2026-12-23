@@ -178,12 +178,21 @@ Never transfer boxes or names between streams.
   upgrade notes, design, operator guide, board and CAM-24 handoff.
   Unpaced only. No matcher, writes, live input, deployment or alerts.
 
-- [ ] CAM-24d · Check detail for distant animals and vehicles
+- [x] CAM-24d · Check detail for distant animals and vehicles
   Compare preview, whole Clear and selected native regions with the
   pinned detector. Check small targets, weak motion, class filters,
   conflicting labels and cost. Keep only supported details. Never
   request a face for a non-person.
   Reuse the [Clear preview and crop exchange](../services/camera/README.md#independent-clear-tracks).
+  [Ten generated scenes](services/camera/verification.md#distant-objects)
+  gave 12 hits in 70 target frames. Tight crops recovered an animal,
+  bicycle and car. Smaller targets escaped detection. Clutter opened
+  two windows. No non-person face requests. Passed 167 camera tests,
+  70 wheel repeats, three queue tests, Ruff and both offline Compose
+  checks. The wheel reproduced the ten trigger and search outcomes.
+  Updated the [guide](../services/camera/README.md#distant-animals-and-vehicles),
+  upgrade notes, operator guide, design, board and CAM-24 handoff.
+  Unpaced CPU only. No image build, hardware, rollout or alerts.
 
 - [ ] CAM-24e · Measure whether replay can keep up
   Compare Fluent alone and both passes at one and three cameras.
@@ -193,7 +202,9 @@ Never transfer boxes or names between streams.
   decision. If detection is slow, Coral bursts after motion are an
   option for either pass. No USB access.
   Start with the [10 fps Clear reference](services/camera/verification.md#independent-clear-tracks).
-  Check the moving return before reducing the rate.
+  Check the moving return before reducing the rate. Measure
+  [optional object searches](services/camera/verification.md#distant-objects)
+  separately, including weak motion and clutter.
 
 ### CAM-25 · Improve one visit over time
 

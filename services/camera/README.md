@@ -415,6 +415,47 @@ The [unpaced trials](../../docs/services/camera/verification.md#independent-clea
 compare 10 and 5 fps on the same moving passes. Keep 10 fps as the
 reference. At 5 fps the returning walker lost all confirmed matches.
 
+### Distant animals and vehicles
+
+For a generated CPU trial, pass `detail=True` to `ClearTracks`. The
+default stays off. [DetailMotion](haven_camera/clear_detail.py) looks
+for two nearby changes on consecutive masked Clear previews. It can
+request a region even when the ordinary scanner was quiet. Each
+interval has its own motion history. Use a separate instance on
+Fluent to test a trigger. Only the trigger time crosses to Clear.
+
+- One search uses one square up to 512 pixels across from that exact
+  native picture. Allow at most four searches per rolling second of
+  source time. A preview containing a person keeps the usual head
+  selection instead. No object search runs if neither animal nor
+  vehicle is enabled. A search result never supplies a head.
+- The preview and extra detector call share the 400 ms scan deadline.
+  `frame.detail_region` gives the Clear rectangle or `None`.
+  `frame.scan.calls` includes the extra call. The counters
+  `detail_calls` and `detail_bytes` exclude head crops. A local
+  search cannot rule out activity elsewhere.
+- Use `tentative_type(track)` from the same module on a reliable
+  Clear match. Replace any previous suggestion for that segment,
+  including when this returns `None`. Keep the broad class if the
+  evidence is incomplete or conflicting. The CPU detector retains
+  bicycle, car, motorcycle, bus and truck in memory alongside the
+  [animal categories](../../docs/services/camera/design.md#wildlife-encounters).
+  History, APIs, rules and clients still use the broad vehicle class.
+
+Run the [checks](tests/test_clear_detail.py) and [comparison](tests/detail_comparison.py)
+with the same extras and `HAVEN_CAMERA_TEST_MODEL` as above.
+
+```sh
+PYTHONPATH=.:tests python -B -Walways::ResourceWarning -m unittest -v test_clear_detail
+OPENBLAS_NUM_THREADS=1 PYTHONPATH=. timeout --kill-after=3s 480s \
+  python -B tests/detail_comparison.py
+```
+
+Each JSON line compares one generated scene. `forced` means neither
+Fluent gate opened and the experiment supplied a trigger for comparison.
+Exclude those cases from event-driven gains. See the [measurements and
+misses](../../docs/services/camera/verification.md#distant-objects).
+
 ## Private event evidence
 
 CAM-04e adds a private [PostgreSQL catalog](haven_camera/evidence.sql)
@@ -1005,10 +1046,10 @@ The build needs the public artifacts or their build cache. The test runs
 offline without the USB overlay.
 
 ```sh
-docker build --target coral -t havencore-camera:0.35.9-coral services/camera
+docker build --target coral -t havencore-camera:0.35.10-coral services/camera
 HAVEN_CAMERA_TEST_MODEL=/absolute/path/to/ssd_mobilenet_v1_12.onnx \
 HAVEN_CAMERA_TEST_CORAL=/absolute/path/to/tflite-pair \
-  services/camera/test-shadow.sh havencore-camera:0.35.9-coral
+  services/camera/test-shadow.sh havencore-camera:0.35.10-coral
 ```
 
 The [image test](tests/coral_smoke.py) checks the model pair, the TFLite
@@ -2096,7 +2137,7 @@ and the PostgreSQL and Mosquitto images from Compose cached locally, run
 
 ```sh
 HOST_IP_ADDRESS=127.0.0.1 docker compose --env-file /dev/null --profile kokoro --profile camera-shadow config --quiet
-docker build -t havencore-camera:0.35.9 services/camera
+docker build -t havencore-camera:0.35.10 services/camera
 HAVEN_CAMERA_TEST_MODEL=/absolute/path/to/ssd_mobilenet_v1_12.onnx services/camera/test-shadow.sh
 ```
 
@@ -2261,7 +2302,7 @@ sound and rollback checks, with their optional variables unset.
 ```sh
 HAVEN_CAMERA_TEST_MODEL=/absolute/path/to/ssd_mobilenet_v1_12.onnx \
 HAVEN_CAMERA_TEST_AGENT_IMAGE=agent:latest HAVEN_CAMERA_TEST_RTSP=1 \
-services/camera/test-shadow.sh havencore-camera:0.35.9
+services/camera/test-shadow.sh havencore-camera:0.35.10
 ```
 
 The script creates a disposable internal network and generated H.264
@@ -2847,6 +2888,7 @@ and [upgrade steps](EXTENDING.md#upgrade-or-revert).
 
 | Package | Adapter interface | Scenario and report | Settings | Models and live contracts |
 |---|---|---|---|---|
+| 0.35.10 | Offline Clear object detail | Bounded motion search and tentative types | No settings changes | Same history and paired behavior |
 | 0.35.9 | Offline Clear tracks and native crops | Masked previews and exact-picture regions in one decode | No settings changes | Same live and paired behavior |
 | 0.35.8 | Offline Clear activity windows | Ordered masked pictures and coverage gaps | No settings changes | Same live freshness and paired timing limits |
 | 0.35.7 | Supervised worker shutdown | Same recovery results and deadlines | No settings changes | Same models, protocols and admission limits |

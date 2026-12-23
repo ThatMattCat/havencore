@@ -278,14 +278,18 @@ class CpuTests(unittest.IsolatedAsyncioTestCase):
 
     def test_coco_ids_axis_order_and_counts(self):
         classes = np.zeros((1, 100))
-        classes[0, :9] = [1, 18, 2, 3, 8, 5, 300, 1.5, 1]
+        classes[0, :11] = [1, 18, 2, 3, 4, 6, 8, 5, 300, 1.5, 1]
         scores = np.ones((1, 100))
         boxes = np.zeros((1, 100, 4))
         boxes[0, 0] = (0.1, 0.3, 0.7, 0.6)
-        rows = _decode(boxes, classes, scores, np.array([8]))
+        rows = _decode(boxes, classes, scores, np.array([10]))
         self.assertEqual(
             [r.label for r in rows],
-            ["person", "animal", "vehicle", "vehicle", "vehicle"],
+            ["person", "animal"] + ["vehicle"] * 5,
+        )
+        self.assertEqual(
+            [r.vehicle_type for r in rows],
+            [None, None, "bicycle", "car", "motorcycle", "bus", "truck"],
         )
         self.assertEqual(rows[1].animal_type, "dog")
         self.assertEqual(rows[0].box, (0.3, 0.1, 0.6, 0.7))

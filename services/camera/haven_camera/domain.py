@@ -50,6 +50,7 @@ class Detection:
     score: float
     box: tuple[float, float, float, float]
     animal_type: str | None = None
+    vehicle_type: str | None = None
 
 
 @dataclass(frozen=True)

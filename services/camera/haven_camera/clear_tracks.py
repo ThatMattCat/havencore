@@ -5,8 +5,9 @@ from collections import Counter
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 
+from .clear_detail import DetailMotion, refine, square
 from .clear_replay import Chunk, ClearWindow, _Invalid
-from .detection import SCAN_MS, RegionDetector, Scan, Scanner
+from .detection import SCAN_MS, FrameDetector, RegionDetector, Scan, Scanner
 from .encoding import Crop
 from .face_views import MAX_PEOPLE, Calibration, CroppedPicture, Head, extract
 from .faces import eligible_people, head_regions
@@ -34,6 +35,7 @@ class ClearFrame:
     scan: Scan
     update: Update
     views: tuple[ClearView, ...]
+    detail_region: Crop | None = None
 
 
 class ClearTracks(ClearWindow):
@@ -45,21 +47,30 @@ class ClearTracks(ClearWindow):
         plane: Calibration,
         trigger: Video,
         camera: EffectiveCamera,
-        backend: RegionDetector,
+        backend: RegionDetector | FrameDetector,
         *,
         fps: int = 10,
+        detail: bool = False,
         **margins: int | None,
     ):
         super().__init__(capture, plane, trigger, **margins)
         if (
             camera.camera.id != plane.camera
             or camera.masks != self._masks
+            or type(detail) is not bool
             or type(fps) is not int
             or not 1 <= fps <= 30
         ):
             raise ValueError("invalid Clear scanner binding or sample rate")
         preview_bytes(plane.sub, *plane.main)
         self._camera = camera
+        self._backend = backend
+        self._motion = None
+        self._person_present = False
+        if detail and {"animal", "vehicle"}.intersection(
+            camera.objects, backend.manifest.classes
+        ):
+            self._motion = DetailMotion(camera.camera.detector.delta)
         self._scanner = Scanner(camera, backend, replay=True)
         self._tracker = Tracker(plane.camera, replay=True)
         self._clock = SampleClock(fps)
@@ -73,7 +84,7 @@ class ClearTracks(ClearWindow):
             return "view"
         return super()._invalid()
 
-    def _current(self, picture: Picture) -> bool:
+    def _current(self, picture: Picture | CroppedPicture) -> bool:
         if reason := self._invalid():
             raise _Invalid(reason)
         if not self._capture.current(picture):
@@ -92,38 +103,82 @@ class ClearTracks(ClearWindow):
 
         async def choose(picture: Picture):
             nonlocal pending
+            deadline = asyncio.get_running_loop().time() + SCAN_MS / 1000
             try:
                 scan = await self._scanner.scan(
-                    picture,
-                    current=self._current,
-                    deadline=asyncio.get_running_loop().time() + SCAN_MS / 1000,
+                    picture, current=self._current, deadline=deadline
                 )
             except asyncio.TimeoutError:
                 raise _Invalid("scan_timeout") from None
+            # Preserve all person checks and crop slots, even for a weak bystander.
+            if self._motion:
+                # A quiet preview cannot clear the last person. A crop-only
+                # miss would otherwise break that person's reliable segment.
+                if scan.calls:
+                    self._person_present = any(
+                        d.label == "person" for d in scan.detections
+                    )
+                center = self._motion.select(
+                    picture.rgb,
+                    self._plane.sub,
+                    picture.observed_ms,
+                    available=not self._person_present,
+                )
+                if asyncio.get_running_loop().time() >= deadline:
+                    raise _Invalid("scan_timeout")
+                if center is not None:
+                    region = square(center, self._plane.main)
+                    pending = scan, None, (), region, deadline
+                    return (region,)
             update = self._tracker.update(scan)
             people, keys = eligible_people(update)
             ready = head_regions(self._plane, people, keys, self.counts)
             self.counts["capacity"] += max(0, len(ready) - MAX_PEOPLE)
             selected = tuple(ready.items())[:MAX_PEOPLE]
-            pending = scan, update, selected
+            pending = scan, update, selected, None, deadline
             return tuple(region for _, (region, _) in selected)
 
-        def receive(picture: CroppedPicture):
+        async def receive(picture: CroppedPicture):
             nonlocal pending
             self.counts["decoded"] += 1
             if pending is None:
                 return
-            scan, update, selected = pending
+            scan, update, selected, region, deadline = pending
             pending = None
-            if picture.timestamp() != update.source:
+            if picture.timestamp() != scan.source:
                 raise _Invalid("ambiguous")
+            if region:
+                loop = asyncio.get_running_loop()
+                try:
+                    scan = await asyncio.wait_for(
+                        refine(
+                            scan,
+                            picture,
+                            region,
+                            self._camera,
+                            self._backend,
+                            lambda: self._current(picture),
+                            deadline,
+                        ),
+                        deadline - loop.time(),
+                    )
+                except asyncio.TimeoutError:
+                    raise _Invalid("scan_timeout") from None
+                if loop.time() >= deadline:
+                    raise _Invalid("scan_timeout")
+                self._current(picture)
+                update = self._tracker.update(scan)
+                self.counts["detail_calls"] += 1
+                self.counts["detail_bytes"] += len(picture.regions[region])
             views = tuple(
                 ClearView(update.source, key, region, extract(picture, region, owner))
                 for key, (region, owner) in selected
             )
             self.counts["samples"] += 1
             self.counts["crops"] += len(views)
-            return emit(ClearFrame(scan, update, views))
+            result = emit(ClearFrame(scan, update, views, region))
+            if result is not None:
+                await result
 
         preview = Preview(self._plane.sub, self._clock.take, choose)
         try:
@@ -135,3 +190,4 @@ class ClearTracks(ClearWindow):
             if self._lost or self.complete:
                 self._scanner.stop()
                 self._tracker.stop()
+                self._motion = None

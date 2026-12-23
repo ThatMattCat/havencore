@@ -369,6 +369,28 @@ found that halving the sample rate lost the moving return. Matching,
 quality checks and enforcing ownership through the [writer](../../../services/camera/haven_camera/visit_tracks.py)
 remain separate work.
 
+**Distant objects, offline.** The [optional search](../../../services/camera/README.md#distant-animals-and-vehicles)
+compares successive masked luma images up to 640 × 180. Use the
+camera delta. Ignore a change over a quarter of the image. Require
+12 changed pixels in a 40 × 40 cell on a 20-pixel stride and two
+successive peaks within 20 pixels on each axis. A Fluent peak can
+open an interval in the experiment. Clear independently locates its
+own peak. The worker returns at most one 512 × 512 square per sample,
+four per second. Even a weak person box in the last scanned preview
+takes priority. A quiet sample cannot clear it.
+
+Filter the crop by enabled classes, model support and camera score.
+Only animal and vehicle rows can enter the Clear scan from this crop.
+Project into the same native picture and merge before tracking.
+Overlapping alternatives at IoU ≥ 0.5 that disagree on type suppress
+the detail. As in [wildlife encounters](#wildlife-encounters), require
+two times at 0.80 or better. Here both must belong to one reliable
+Clear segment. An unsupported, missing or conflicting type anywhere
+in the segment, or a start outside the 32-sighting trail, leaves the
+broad class. A later contradiction withdraws the provisional suggestion.
+See [generated results](verification.md#distant-objects). No live gate,
+identity, persistence or API changes.
+
 **Timing depends on the claim.** Live tracking needs ordered samples,
 elapsed time, freshness and explicit gaps within its source. Rewind needs
 a decodable packet history. Neither needs the offset between feeds.

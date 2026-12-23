@@ -33,9 +33,10 @@ ANIMALS = dict(
         16,
     )
 )
+VEHICLES = {2: "bicycle", 3: "car", 4: "motorcycle", 6: "bus", 8: "truck"}
 LABELS = {
     1: "person",
-    **dict.fromkeys((2, 3, 4, 6, 8), "vehicle"),
+    **dict.fromkeys(VEHICLES, "vehicle"),
     **dict.fromkeys(ANIMALS, "animal"),
 }
 
@@ -58,7 +59,11 @@ def _decode(boxes, classes, scores, count) -> tuple[Detection, ...]:
             y, x, v, u = map(float, boxes[0, index])
             results.append(
                 Detection(
-                    label, float(scores[0, index]), (x, y, u, v), ANIMALS.get(category)
+                    label,
+                    float(scores[0, index]),
+                    (x, y, u, v),
+                    ANIMALS.get(category),
+                    VEHICLES.get(category),
                 )
             )
     return tuple(results)

@@ -3851,6 +3851,95 @@ contention. Sustained capacity, physical coverage and recognition
 remain unverified. No matcher calls, visit writes, real inputs,
 deployment or alerts.
 
+### Distant objects
+
+CAM-24d, 2026-12-23 UTC, camera 0.35.10. **Tight framing recovered
+three tracks.** The pinned CPU SSD supported likely bicycle and likely
+car. Keep the cat drawing at **animal**. A same-area crop from the
+Clear preview found the same broad classes but called the cat a bird
+on three frames. These drawings establish neither a general advantage
+for native resolution nor household accuracy.
+
+Run the [offline comparison](../../../services/camera/README.md#distant-animals-and-vehicles)
+with the checksum-pinned ONNX SSD. Each of ten independent 1.4 s
+[sequences](../../../services/camera/tests/detail_comparison.py) used
+generated H.264 Fluent at 1536 × 432 and 10 fps, HEVC Clear at
+7680 × 2160 and 20 fps, and 10 Clear samples/s. Both runs decoded
+the same packets and masked native pixels before resizing. A target was
+visible from 200 to 1,100 ms inclusive, ten samples per unmasked
+object. Score the broad class against the drawing at IoU ≥ 0.5,
+once per sample. A skip means zero calls on that sample. Even a
+successful trigger can lead to zero detections.
+
+| Drawing and native height | Ordinary Fluent trigger | Persistent trigger | Extra Clear calls | Hits / scanned misses / skips with search | Final supported detail |
+|---|---:|---:|---:|---:|---|
+| Cat 192 px | 200 ms | 300 ms | 4 | 4 / 6 / 0 | Animal |
+| Cat 160 px | 200 ms | 300 ms | 4 | 0 / 10 / 0 | None |
+| Cat 96 px | None | 300 ms | 4 | 0 / 5 / 5 | None |
+| Bicycle 128 px | None | 300 ms | 4 | 4 / 1 / 5 | Likely bicycle |
+| Bicycle 64 px | None | None | 0 | 0 / 1 / 9 | None |
+| Car 112 px | 200 ms | 300 ms | 4 | 4 / 6 / 0 | Likely car |
+| Stationary bicycle 64 px | None | None | 0 | 0 / 0 / 10 | None |
+| Masked cat 128 px | None | None | 0 | Excluded | None |
+| Moving square 128 px | 200 ms | 300 ms | 4 | No object | None |
+| Moving square 72 px | None | 300 ms | 4 | No object | None |
+
+**Trigger limits.** Ordinary Fluent motion or a classification could
+start replay. A separate instance of the [finer motion check](design.md#choosing-a-stream-for-the-front-camera)
+added three triggers, one useful bicycle, one missed cat and one extra
+false trigger. Both moving squares spent a burst. No extra object
+boxes or head crops occurred. The two 64 px bicycles escaped both
+motion checks and the Fluent periodic scan. Without some other event
+they would never reach Clear. The table includes forced windows for
+both and the masked control. No box, type or name crossed streams.
+
+**Where the gain came from.** A 128 px bicycle spans only five pixels
+vertically when the 7,680 px width fits a 300 px input. In a 512 px
+square it spans 75. The ordinary preview policy uses a whole view
+and motion focus. The two native panorama controls force a scan on
+every sample, either whole or in two overlapping full-height tiles.
+For the crop control, take the same selected area on the same Clear
+picture after resizing to 1536 × 432, rounding edges to preview
+pixels. Its 28 calls alone matched the 12 broad hits. All four car
+and four bicycle hits agreed on type at both resolutions. Native
+cat hits included three cat labels and one suppressed conflict.
+The lower-resolution crop had three bird labels and one suppressed
+conflict. Each native track had a start and three reliable matches.
+The [segment rule](design.md#choosing-a-stream-for-the-front-camera)
+withheld a species despite four strong broad detections.
+
+| Path across all ten scenes | Calls | Hits / scanned misses / skips | Wall s |
+|---|---:|---:|---:|
+| Fluent scanner | 104 | 0 / 34 / 36 | 3.97 |
+| Whole native image | 140 | 0 / 70 / 0 | 17.89 |
+| Two native tiles | 280 | 0 / 70 / 0 | 26.66 |
+| Selected areas on Clear preview alone | 28 | 12 / 8 / 50 | 0.87 |
+| Supervised Clear replay with preview scans | 110 | 0 / 33 / 37 | 27.68 |
+| Same replay plus native searches | 138 | 12 / 29 / 29 | 29.16 |
+
+**Cost.** Compare wall times within each method. The first four
+rows time scanning on prepared images, excluding decode. The finer
+Fluent gate added 0.77 s across 140 samples. The last two include
+decoder startup, masking, transfer, scanning and tracking. Parent
+CPU went from 17.15 to 22.08 s and decoder CPU from 22.48 to
+22.56 s. Each four-call burst transferred 3 MiB, 21 MiB total.
+Generation and model loading are excluded. These unpaced trials
+already exceeded the 14 s input duration. Measure the optional
+bursts separately under load in CAM-24e.
+
+**Mixed scene.** The installed wheel repeated all ten Fluent trigger
+and Clear search outcomes. On the [moving walker and bicycle](#independent-clear-tracks)
+at texture 6, CRF 32 and 10 fps, enabling search added seven calls
+and 5.25 MiB. Both runs returned the same 14 outbound and three
+return head crops by subject and timestamp, with no extra person.
+
+The [generated exchange and recorded outputs](../../../services/camera/tests/test_clear_detail.py)
+also check both codecs, exclusions, class and score filters, conflicting
+overlaps, the four-call limit, lost segments, truncated history, quiet
+people, timeout and session reset. Non-person tracks had no identity
+keys. Even a person label from the extra search cannot request a face.
+No live input, USB, face service, visit writes, rollout or alerts.
+
 ## Release and recovery
 
 Use the [quick start](runbook.md) for dashboard access.

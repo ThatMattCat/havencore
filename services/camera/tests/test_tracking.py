@@ -266,6 +266,7 @@ class TrackingTests(unittest.TestCase):
         valid = self.scan(100, box(0.5))
         for scan in (
             replace(valid, calls=0),
+            replace(valid, calls=3),
             replace(valid, reason="quiet"),
             replace(valid, reason="gap", detections=()),
             self.scan(100, box(0.5, "motion")),
