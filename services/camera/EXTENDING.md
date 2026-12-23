@@ -132,6 +132,15 @@ missing observation require different fixes. See [scenario v1](README.md#scenari
 
 ## Upgrade or revert
 
+Camera 0.35.17 accepts `coral_usb` for Fluent in the
+[guarded two-pass worker](README.md#guarded-two-pass-worker). Clear
+uses separate CPU sessions. No schema, model or grant changes. Keep
+the optional package test-only. Before reverting to 0.35.16, stop the
+worker and drain both readers, Clear recovery and the delegate. If the
+two-pass revision selected Coral, import and pin a new revision with
+`detector.preferred: cpu`. The older worker rejects that combination
+of Coral and `clear_replay`. Keep the same masks and history restrictions.
+
 Camera 0.35.16 adds optional [visit read fields](README.md#agent-visit-reads).
 No schema migration or writer change is needed. Reverting the reader
 to 0.35.15 loses stage information and can make detail times differ

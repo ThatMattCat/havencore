@@ -1,11 +1,13 @@
-"""Guarded replay admission and failures on generated loopback RTSP."""
+"""Guarded replay admission and failures on synthetic streams and detector pipes."""
 
 import asyncio
 import fcntl
 import os
 import tempfile
 import unittest
-from contextlib import nullcontext
+from contextlib import asynccontextmanager, nullcontext
+from dataclasses import replace
+from functools import partial
 from importlib.util import find_spec
 from pathlib import Path
 from unittest.mock import AsyncMock, patch
@@ -17,7 +19,9 @@ from test_stream_source import inputs, publisher
 
 from haven_camera.settings import (
     Activity,
+    Binding,
     Capture,
+    Detector,
     Recognition,
     Settings,
     redacted_template,
@@ -99,12 +103,19 @@ class ReplaySettings(unittest.TestCase):
         resolve(draft, host)
         camera.recognition.enabled = True
         resolve(draft, host)  # Faces never transfer across streams.
+        camera.detector.preferred = "coral_usb"
+        resolve(draft, host)
+        with (
+            patch.object(draft, "cameras", [camera, camera.model_copy(deep=True)]),
+            self.assertRaisesRegex(SettingsError, "one camera"),
+        ):
+            resolve(draft, host)
         host.sources[0].allow_stills = host.sources[0].allow_clips = True
         for obj, name, value in (
             (draft, "delivery", "agent"),
             (draft, "owner", "legacy"),
             (camera, "clear_replay", False),  # paired mode still requires timing
-            (camera.detector, "preferred", "coral_usb"),
+            (camera.detector, "preferred", "fixture"),
             (camera.media, "save_stills", True),
             (camera.media, "save_clips", True),
             (camera.audio, "enabled", True),
@@ -296,3 +307,167 @@ class ReplayFailure(PilotCase):
         self.assertTrue(replay._stopped)
         self.assertFalse(source.buffers[CAMERA, "main"].ring)
         self.assertTrue(all(t.done() for t in worker.tasks))
+
+
+class SplitDetection(PilotCase):
+    """Drive the guarded worker at exact source times, without reader processes."""
+
+    def test_startup_loss_and_reconnect_in_one_visit(self):
+        opt_in(self.camera)
+        self.camera.detector = Detector(
+            preferred="coral_usb", layout="tiles", periodic_ms=500
+        )
+        self.inventory.sources.append(
+            Binding(camera="other", adapter="legacy", ref="other")
+        )
+        for name in ("low_feed", "high_feed"):
+            (self.root / name).write_text(f"rtsp://127.0.0.1/{name}")
+        self.publish(0)
+        asyncio.run(self.switch())
+
+    async def switch(self):
+        from test_coral import Pipe, reply
+        from test_detection import Recorded
+        from test_shadow import Detector as FakeCpu
+
+        from haven_camera.coral import CoralPool
+        from haven_camera.cpu import CpuDetector
+        from haven_camera.domain import Detection
+        from haven_camera.tflite import TfliteDetector, WorkerError
+
+        # The person is in the right tile. Lose that tile after a spurious
+        # vehicle on the left. No part of the failed scan can reach history.
+        person = (Detection("person", 0.75, (0.125, 0.25, 0.5, 0.75)),)
+        cpu = Recorded((), (), (), (), *([(), person] * 3))
+        cpu.size, cpu.manifest = CpuDetector.size, CpuDetector.manifest
+        first = Pipe(
+            reply(1),
+            reply(2),
+            reply(3),
+            reply(4, 0),
+            reply(5),
+            reply(6, 0),
+            reply(7, 2),
+            b"",
+        )
+        second = Pipe(reply(1), reply(2, 0))
+        attempts = iter([None, first, second])
+        closed = []
+
+        @asynccontextmanager
+        async def connect(python, model):
+            device = next(attempts)
+            if device is None:
+                raise WorkerError("initialization_failed")
+            try:
+                yield TfliteDetector(device, True)
+            finally:
+                closed.append(device)
+
+        self.ms = 0
+        with (
+            patch("haven_camera.ingest.Supervisor._run", return_value=None),
+            patch("haven_camera.ingest._now", lambda: self.ms),
+            patch("haven_camera.shadow.millis", lambda: self.ms),
+            patch(
+                "haven_camera.shadow.CoralPool",
+                partial(CoralPool, clock=lambda: self.ms / 1000),
+            ),
+            patch("haven_camera.shadow.CpuDetector", return_value=cpu),
+            patch("haven_camera.clear_detector.CpuDetector", FakeCpu),
+            patch("haven_camera.coral.tflite", connect),
+        ):
+            async with self.start() as server:
+                worker = server.cameras[CAMERA]
+                pool, replay = server.pool, worker.replay
+                self.assertEqual(pool._cameras, {CAMERA})
+                self.assertEqual(
+                    (pool.active, pool.reason), ("cpu", "initialization_failed")
+                )
+                self.assertEqual(server.health()["status"], "degraded")
+                async with worker.cycle:
+                    await self.exercise(worker, pool)
+                self.assertEqual(
+                    len({cpu, replay.backend.left, replay.backend.right}), 3
+                )
+                self.assertEqual(closed, [first])
+                self.assertEqual(pool.counts["starts"], 3)
+                self.assertEqual(pool.counts["coral_frames"], 4)
+                self.assertEqual(pool.counts["cpu_frames"], 5)
+                self.assertEqual(len(cpu.inputs), 10)
+                self.assertEqual(worker.counts["gap"], 1)
+                self.assertEqual(worker.counts["rate_limited"], 1)
+                self.assertFalse(replay.counts["published"])
+                self.client.publish.assert_not_called()
+        self.assertEqual(closed, [first, second])
+        self.assertEqual(pool.active, "closed")
+        self.assertTrue(replay._stopped)
+        self.assertFalse(worker.source.buffers[CAMERA, "main"].ring)
+
+    async def exercise(self, worker, pool):
+        from test_ingest import sample
+        from test_ring import packet
+
+        sub, main = (worker.source.buffers[CAMERA, r] for r in ("sub", "main"))
+
+        async def frame(ms, level):
+            self.ms = ms
+            high = packet(ms)
+            main.push(
+                replace(
+                    high,
+                    header=high.header.model_copy(
+                        update={"width": WIDTH * 2, "height": HEIGHT * 2}
+                    ),
+                ),
+                ms,
+            )
+            low = sample(ms, width=WIDTH, data=bytes([level]) * (WIDTH * HEIGHT * 3))
+            sub.push(
+                replace(low, header=low.header.model_copy(update={"height": HEIGHT})),
+                ms,
+            )
+            await worker.process(sub.take(ms))
+
+        await frame(0, 0)
+        await frame(1000, 0)  # Retry in the background while CPU scans.
+        await frame(1500, 0)  # Periodic scan on a warm delegate.
+        await frame(1600, 80)
+        await frame(1700, 160)
+        job = worker.replay._open
+        writer = worker.store.path_config
+        self.assertIs(job._camera, writer)
+        self.assertEqual(writer.camera.detector.preferred, "coral_usb")
+        profile = job._scanner._camera
+        self.assertEqual(
+            profile.camera.detector,
+            writer.camera.detector.model_copy(update={"preferred": "cpu"}),
+        )
+        self.assertEqual(profile.mask_revision, writer.mask_revision)
+        self.assertEqual(profile.objects, writer.objects)
+        self.assertEqual(profile.min_score, writer.min_score)
+        first = self.feed.detail(job.visit_id)
+        self.assertEqual(first["report_stage"], "preliminary")
+        await frame(1800, 80)  # Second tile fails. Retry both on CPU.
+        self.assertEqual((pool.active, pool.reason), ("cpu", "worker_lost"))
+        self.assertIs(worker.replay._open, job)
+        await frame(1900, 160)  # A gap, never an empty scene or a safe replacement.
+        self.assertIsNone(worker.replay._open)
+        await frame(2200, 160)
+        await frame(2800, 80)
+        await frame(2900, 160)
+        self.assertEqual((pool.active, pool.reason), ("coral_usb", None))
+        (item,) = self.feed.visits(CAMERA)["items"]
+        self.assertEqual(item["visit_id"], job.visit_id)
+        after = self.feed.detail(job.visit_id)
+        self.assertGreater(after["revision"], first["revision"])
+        self.assertEqual(after["run_id"], first["run_id"])
+        self.assertFalse(after["delivery_authorized"] or after["notice"])
+        rows = after["observations"]
+        self.assertTrue(any(o["kind"] == "gap" for o in rows))
+        objects = [o for o in rows if o["kind"] == "object"]
+        self.assertEqual({o["label"] for o in objects}, {"person"})
+        self.assertEqual(
+            [o["producer"]["adapter_id"] for o in objects],
+            ["coral_usb", "cpu", "cpu", "cpu", "coral_usb"],
+        )

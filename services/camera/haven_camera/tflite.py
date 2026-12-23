@@ -9,7 +9,7 @@ from pathlib import Path
 from PIL import Image
 
 from . import edgetpu as wire
-from .cpu import ANIMALS, LABELS
+from .cpu import ANIMALS, LABELS, VEHICLES
 from .domain import Detection, Manifest
 from .settings import SSD_CLASSES
 from .worker import subprocess_worker
@@ -66,10 +66,17 @@ class TfliteDetector:
             ):
                 raise WorkerError("invalid_reply")
             # The embedded label file starts at zero, ONNX uses sparse IDs from one.
-            label = LABELS.get(index + 1)
+            category = index + 1
+            label = LABELS.get(category)
             if label:
                 rows.append(
-                    Detection(label, score, (x, y, u, v), ANIMALS.get(index + 1))
+                    Detection(
+                        label,
+                        score,
+                        (x, y, u, v),
+                        ANIMALS.get(category),
+                        VEHICLES.get(category),
+                    )
                 )
         return tuple(rows)
 

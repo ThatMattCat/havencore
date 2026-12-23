@@ -671,7 +671,9 @@ class Shadow:
         )
         self.pool = await self.stack.enter_async_context(
             CoralPool(
-                [s.camera for s in self.inventory.sources if s.video],
+                [self.pilot.pin.camera]
+                if self.pilot
+                else [s.camera for s in self.inventory.sources if s.video],
                 Path("/opt/coral/bin/python") if backend == "coral_usb" else None,
                 self.models / "ssd_mobilenet_v1_coco_quant_postprocess_edgetpu.tflite",
                 cpu,

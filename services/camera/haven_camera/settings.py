@@ -705,10 +705,9 @@ def resolve(settings: Settings, inventory: Inventory) -> dict[str, EffectiveCame
                 or camera.audio.enabled
                 or camera.media.save_stills
                 or camera.media.save_clips
-                or camera.detector.preferred != "cpu"
             ):
                 raise SettingsError(
-                    f"{path}.clear_replay requires a history-only CPU pilot"
+                    f"{path}.clear_replay requires a history-only pilot"
                 )
             if (
                 not capture.pre_roll_s

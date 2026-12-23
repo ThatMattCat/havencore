@@ -14,7 +14,7 @@ recognition accuracy and delivery remain outside that check.
 in camera 0.35.15 kept the first report running through Clear loss and
 timeout. It amended a generated visit on both H.264 and HEVC. Some
 full-size previews were overwritten before the first report. Keep
-this option off outside disposable CPU checks. All revisions stay
+this option off outside disposable checks. All revisions stay
 in history. Client behavior, sustained load and physical alignment
 remain open.
 
@@ -25,6 +25,11 @@ and checked live identity rules separately with simulated recipients.
 **CAM-26b update.** [Dashboard checks](verification.md#two-pass-dashboard)
 kept one visit through all five report stages with intercepted browser
 requests. The phone update and connected rehearsal remain open.
+
+**CAM-26b1 update.** The [simulated Coral check](verification.md#fluent-coral-with-cpu-clear)
+kept one visit during Fluent fallback and reconnect. Clear stayed on
+CPU. The optional package remains test-only. Overlapping camera demand
+and sustained USB performance still need separate checks.
 
 The paired pilot and [panorama comparison](verification.md#supervised-decoder-crops)
 now share a selector that transfers masked head regions and gives each

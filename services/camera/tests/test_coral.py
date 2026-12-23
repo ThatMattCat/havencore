@@ -17,11 +17,12 @@ from haven_camera.domain import Detection
 
 DETECTION = all(find_spec(name) for name in ("PIL", "numpy", "onnxruntime"))
 if DETECTION:
+    import numpy as np
     from PIL import Image
 
     from haven_camera.benchmark import camera
     from haven_camera.coral import CoralPool, CoverageGap
-    from haven_camera.cpu import CpuDetector
+    from haven_camera.cpu import CpuDetector, _decode
     from haven_camera.detection import Scanner, StaleFrame
     from haven_camera.panorama import scene
     from haven_camera.tflite import TfliteDetector, WorkerError, _start, tflite
@@ -113,7 +114,9 @@ class ProtocolTests(unittest.IsolatedAsyncioTestCase):
                 self.fail("child accepted a non-model")
 
     async def test_pixel_bounds_labels_and_axes(self):
-        pipe = Pipe(reply(1, 0, 1, 2, 7, 15, 24, 25, 999), reply(2))
+        # The same sparse COCO classes enter the two adapters one ID apart.
+        categories = [1, 2, 3, 4, 6, 8, *range(16, 26), 5, 26, 1000]
+        pipe = Pipe(reply(1, *(k - 1 for k in categories)), reply(2))
         backend = TfliteDetector(pipe, True)
         self.assertEqual(backend.manifest.model_checksum, wire.EDGE_SHA)
         self.assertEqual(backend.manifest.fallback, "cpu")
@@ -122,11 +125,23 @@ class ProtocolTests(unittest.IsolatedAsyncioTestCase):
         image = Image.new("RGB", (300, 300), (10, 11, 12))
         rows = await backend.detect(image, deadline())
         self.assertEqual(pipe.writes, [wire.REQUEST.pack(1) + image.tobytes()])
-        self.assertEqual(
-            [row.label for row in rows],
-            ["person", "vehicle", "vehicle", "vehicle", "animal", "animal"],
+        classes = np.zeros((1, 100))
+        classes[0, : len(categories)] = categories
+        boxes = np.tile([0.25, 0.125, 0.75, 0.5], (1, 100, 1))
+        cpu = _decode(
+            boxes, classes, np.full_like(classes, 0.75), np.array([len(categories)])
         )
-        self.assertEqual([r.animal_type for r in rows[-2:]], ["bird", "giraffe"])
+        self.assertEqual(rows, cpu)
+        self.assertEqual(
+            [row.label for row in rows], ["person"] + ["vehicle"] * 5 + ["animal"] * 10
+        )
+        self.assertEqual(
+            [r.vehicle_type for r in rows[1:6]],
+            ["bicycle", "car", "motorcycle", "bus", "truck"],
+        )
+        self.assertEqual(
+            (rows[6].animal_type, rows[-1].animal_type), ("bird", "giraffe")
+        )
         self.assertEqual(rows[0].box, (0.125, 0.25, 0.5, 0.75))
         self.assertEqual(await backend.detect(image, deadline()), ())
 

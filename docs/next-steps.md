@@ -466,15 +466,25 @@ Isolated tests only. Keep existing grants and the worker history-only.
   design, review, readiness, plan, milestones and board. Synthetic only.
   No API, grant, Android code, hardware, deployment or delivery changes.
 
-- [ ] CAM-26b1 · Run Fluent detection on a warm Coral with Clear on CPU
+- [x] CAM-26b1 · Run Fluent detection on a warm Coral with Clear on CPU
   Follow the [detector plan](camera-integration.md#when-to-try-the-coral).
   Reuse the existing pool for Fluent. Keep CPU-only operation and the
   single-camera guard. Verify independent Clear settings, object labels,
   one evolving visit, reduced-rate fallback and recovery with simulated
   USB startup, loss and reconnect. Keep actual USB access out of this step.
 
+  [Simulated Coral and CPU checks](services/camera/verification.md#fluent-coral-with-cpu-clear)
+  passed 125 camera tests, 28 repeats on the 0.35.17 wheel and three
+  guarded rehearsals. One visit survived whole-scan fallback and
+  reconnect. A rate limit interrupted replay. Full-size CPU replay
+  saw two early overwrites and no scan gaps. Updated the [guide](../services/camera/README.md#guarded-two-pass-worker),
+  [upgrade notes](../services/camera/EXTENDING.md#upgrade-or-revert),
+  design, operator notes, readiness, plan, milestones and board.
+  No physical USB, image build, deployment, grants or delivery changes.
+
 - [ ] CAM-26b2 · Measure simultaneous camera activity with low overhead
   Reuse [camera health](../services/camera/README.md#camera-health).
+  Start from the [split detector checks](services/camera/verification.md#fluent-coral-with-cpu-clear).
   Follow the [measurement plan](camera-integration.md#measuring-overlapping-motion).
   Check one and three simultaneous triggers, queue fairness, fallback,
   Clear lag and monitoring cost with generated inputs and a simulated

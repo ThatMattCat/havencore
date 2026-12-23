@@ -365,15 +365,24 @@ did not test a completed second pass.
 
 **Guarded two-pass worker.** Camera 0.35.15 accepts an explicit
 [`clear_replay` setting](../../../services/camera/README.md#guarded-two-pass-worker)
-for one CPU pilot. Both streams use the same supervisor and owner.
+for one pilot. Both streams use the same supervisor and owner.
 The option requires dry run, disables the broker and writes every
 revision to history alone. Keep recording and audio off. Only Clear
 can request matching here. A missing main input or unavailable second
 detector leaves the first report running.
 
+Since 0.35.17, [Fluent can use a warm Coral](verification.md#fluent-coral-with-cpu-clear).
+Start one pool for the approved camera before opening readers. Keep it
+through quiet periods. A failed tile invalidates the whole scan. Record
+the producer of the completed retry, even if the delegate has already
+reconnected. A rate-limited sample is a gap. Keep the visit and discard
+any replay interval that would bridge the gap.
+
 [One background consumer](../../../services/camera/haven_camera/visit_replay.py)
-drains intervals from committed Fluent updates. Give Clear two
-dedicated SSD sessions and one pending scan. Recovery, scans and face
+drains intervals from committed Fluent updates. Clear copies the
+detector settings with CPU selected while the writer retains the
+original camera binding for ownership and mask checks. Give Clear two
+dedicated CPU sessions and one pending scan. Recovery, scans and face
 lookups run independently of Fluent. Serialize catalog checks, final
 comparison and publication with the Fluent writer. A stale revision
 keeps the current report. Recheck pending work on quiet ticks and

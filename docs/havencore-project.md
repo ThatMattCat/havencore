@@ -124,10 +124,12 @@ There is no change to processing authority or the running service.
 
 **Detector decision after CAM-26b.** The owner selected a [warm Coral
 for Fluent and CPU for Clear](camera-integration.md#when-to-try-the-coral)
-with CPU fallback. CAM-26b1 integrates that option. CAM-26b2 measures
+with CPU fallback. [CAM-26b1](services/camera/verification.md#fluent-coral-with-cpu-clear)
+verified the split with a simulated delegate. The single-camera
+history worker remains off. CAM-26b2 measures
 [overlapping triggers](camera-integration.md#measuring-overlapping-motion)
-and monitoring overhead before CAM-26c resumes phone work. The current
-pilot still requires CPU. The [one-camera comparison](services/camera/verification.md#two-pass-coral-comparison)
+and monitoring overhead before CAM-26c resumes phone work.
+The earlier [one-camera comparison](services/camera/verification.md#two-pass-coral-comparison)
 used generated video. Three-camera throughput and sustained use remain
 unverified. Schedule the [USB load check](next-steps.md#coral-load-check)
 separately. Live trials and multi-camera ownership remain separate.

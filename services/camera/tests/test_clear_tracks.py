@@ -162,6 +162,34 @@ class ClearTrackTests(unittest.IsolatedAsyncioTestCase):
                     **MARGINS,
                 )
 
+    @unittest.skipUnless(find_spec("onnxruntime"), "requires CPU detector")
+    def test_guarded_clear_requires_its_own_cpu_policy(self):
+        from haven_camera.coral import CoralPool
+        from haven_camera.cpu import CpuDetector
+
+        clock = Timeline(*self.feeds["h264"])
+        trigger = clock.until(1000)
+        profile = replace(
+            camera(preferred="coral_usb", activity={"focus": True}), masks=MASKS
+        )
+        profile.camera.clear_replay = True
+
+        def bind(backend):
+            return ClearTracks(
+                clock.capture, PLANE, trigger, profile, backend, **MARGINS
+            )
+
+        with patch("haven_camera.ingest._now", return_value=clock.now):
+            with self.assertRaisesRegex(ValueError, "unavailable detector"):
+                bind(CoralPool)
+            clear = bind(CpuDetector)._scanner
+        fluent = profile.camera.detector
+        self.assertEqual(
+            (fluent.preferred, clear._config.preferred), ("coral_usb", "cpu")
+        )
+        self.assertIsNot(clear._config.activity, fluent.activity)
+        self.assertEqual(clear._config.activity, fluent.activity)
+
     async def test_crossing_reorders_packets_and_keeps_exact_native_markers(self):
         class Shapes(Recorded):
             size = 256

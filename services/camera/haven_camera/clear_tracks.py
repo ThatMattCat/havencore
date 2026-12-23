@@ -3,7 +3,7 @@
 import asyncio
 from collections import Counter
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from .clear_detail import DetailMotion, refine, square
 from .clear_replay import Chunk, ClearWindow, _Invalid
@@ -63,15 +63,25 @@ class ClearTracks(ClearWindow):
         ):
             raise ValueError("invalid Clear scanner binding or sample rate")
         preview_bytes(plane.sub, *plane.main)
+        # The writer rechecks the original binding by identity. Give only
+        # the pilot's replay scanner a private CPU copy of the scan policy.
         self._camera = camera
+        profile = camera
+        if camera.camera.clear_replay:
+            detector = camera.camera.detector.model_copy(
+                deep=True, update={"preferred": "cpu"}
+            )
+            profile = replace(
+                camera, camera=camera.camera.model_copy(update={"detector": detector})
+            )
         self._backend = backend
         self._motion = None
         self._person_present = False
         if detail and {"animal", "vehicle"}.intersection(
             camera.objects, backend.manifest.classes
         ):
-            self._motion = DetailMotion(camera.camera.detector.delta)
-        self._scanner = Scanner(camera, backend, replay=True)
+            self._motion = DetailMotion(profile.camera.detector.delta)
+        self._scanner = Scanner(profile, backend, replay=True)
         self._tracker = Tracker(plane.camera, replay=True)
         self._clock = SampleClock(fps)
         self.counts = Counter()

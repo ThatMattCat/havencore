@@ -8,8 +8,9 @@ local and off. The 0.35.5 focus change, 0.35.6 Fluent walk, 0.35.7
 decoder cleanup, 0.35.8 Clear windows, 0.35.9 independent Clear
 tracks, 0.35.10 object search, 0.35.11 private visit staging, 0.35.12
 recognition within Clear, 0.35.13 atomic visit revisions, 0.35.14
-review and deletion checks, the 0.35.15 guarded two-pass worker
-and 0.35.16 history reads have only been tested on generated inputs.
+review and deletion checks, the 0.35.15 guarded two-pass worker,
+0.35.16 history reads and 0.35.17 split detection have only been
+tested on generated inputs. The latest worker check simulated Coral.
 No new processor owns a household camera.
 
 Use [Next steps](next-steps.md#next-steps) as the single checklist for
@@ -68,13 +69,13 @@ and its calibration checks intact.
 | [CAM-23](#cam-23) · Fluent | All four offline steps complete. [Preview-only visits](services/camera/verification.md#fluent-visits) and [tracking check](services/camera/verification.md#fluent-tracking-check) passed. | Two generated passes on one connection. The return still had gaps between reliable matches. |
 | [CAM-24](#cam-24) · Buffered Clear | Fourteen offline checks complete. [Worker reuse](services/camera/verification.md#clear-worker-reuse) kept up on both codecs with and without searches. | Passed for one generated camera. Only the opt-in worker uses the tested reuse policy. |
 | [CAM-25](#cam-25) · One evolving report | All five offline steps complete. [One worker](services/camera/verification.md#guarded-two-pass-worker) updated the same history entry on both codecs. | Fluent survived Clear failure. Keep the pilot off. |
-| [CAM-26](#cam-26) · Detection, clients and release | [Agent reads](services/camera/verification.md#two-pass-agent-reads) and [dashboard updates](services/camera/verification.md#two-pass-dashboard) verified in isolation. Five steps remain. | Integrate Coral on Fluent, measure overlap, update the phone, rehearse both clients and check packaging and rollback. |
+| [CAM-26](#cam-26) · Detection, clients and release | [Agent reads](services/camera/verification.md#two-pass-agent-reads), [dashboard updates](services/camera/verification.md#two-pass-dashboard) and [simulated Coral on Fluent](services/camera/verification.md#fluent-coral-with-cpu-clear) verified in isolation. Four steps remain. | Measure overlap, update the phone, rehearse both clients and check packaging and rollback. |
 | [CAM-15 to CAM-20](#from-rehearsal-to-daily-use) · Real service | Only limited trials and dashboard release completed | Approved comparison, calibration, one-camera history, selected options, stability and expansion. |
 
-**Estimate after CAM-26b.** Allow **five further coding sessions**
-through packaging. Two cover the new detector choice and measurements.
-The phone, connected rehearsal and release checks retain their original
-IDs. The [USB load check](next-steps.md#coral-load-check) and rollout
+**Estimate after CAM-26b1.** Allow **four further coding sessions**
+through packaging. Measure overlapping camera activity before the phone,
+connected rehearsal and release checks.
+The [USB load check](next-steps.md#coral-load-check) and rollout
 are separate. Earlier three-camera CPU results leave expansion blocked.
 
 **What can wait.** A useful first version needs paths, object classes,
@@ -267,20 +268,17 @@ without extra searches, this split cut person confirmation p95
 from 419 to 162 ms and reduced total CPU work by 27%. CPU alone processed
 Clear fastest. With searches, the split kept up at 10.27 samples/s
 while sharing one Coral fell behind at 9.21 samples/s. These results come
-from short generated walks. The two-pass pilot still requires CPU
-until CAM-26b1. Keep the new option off by default.
+from short generated walks. Delegate startup took about 2.94 s.
+Keep the new option off by default.
 
-**CAM-26b1.** Reuse [CoralPool](../services/camera/haven_camera/coral.py)
-for motion-triggered and periodic Fluent scans. Startup took about
-2.94 s, so keep one delegate ready between bursts. Use the existing
-detector preference for Fluent. Give Clear its own CPU profile and
-sessions. Preserve scanner checks, masks, deadlines, single ownership,
-history-only delivery and independent recovery. Preserve supported
-vehicle subtypes in the TFLite adapter. Test person, animal and vehicle
-labels across both detectors.
-Verify the actual producer on a complete scan, including a failed
-second tile, reduced-rate CPU fallback, reconnect and stop. Keep the
-same visit through a detector change. Test with a simulated delegate.
+**CAM-26b1.** The [guarded worker](../services/camera/README.md#guarded-two-pass-worker)
+uses the existing preference for Fluent. [CoralPool](../services/camera/haven_camera/coral.py)
+keeps one delegate ready for motion and periodic scans. Clear has a
+separate CPU profile and two dedicated sessions. [Simulated failures](services/camera/verification.md#fluent-coral-with-cpu-clear)
+kept one visit across whole-scan CPU fallback and reconnect. A gap
+interrupts the affected replay interval. Keep the pilot limited to one
+camera and history alone. Use explicitly selected CPU for comparisons
+at full rate.
 
 Keep the [Coral package](../services/camera/README.md#coral-image-and-device-free-check)
 for local tests pending runtime and usage review. Check heat where
@@ -397,8 +395,8 @@ No real gallery, subscribers, hardware or delivery.
    verified all five stages in one expanded report. Preserve focus,
    selection and playback position only while the measurements still
    match. Check access and filters again. Keep administration separate.
-3. **26b1 — Split detection.** Integrate the [warm Fluent detector](#when-to-try-the-coral)
-   with CPU Clear and test failures in isolation.
+3. **26b1 — Split detection.** The [warm Fluent detector](#when-to-try-the-coral)
+   and CPU Clear passed isolated tests with a simulated delegate.
 4. **26b2 — Overlap.** Verify [low-overhead measurements](#measuring-overlapping-motion)
    and rehearse simultaneous triggers without changing pilot ownership.
 5. **26c — Phone.** Exercise the same transition under separate history,

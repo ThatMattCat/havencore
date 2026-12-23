@@ -4,6 +4,7 @@ import asyncio
 import json
 import os
 import unittest
+from contextlib import asynccontextmanager
 from datetime import timedelta
 from pathlib import Path
 from unittest.mock import patch
@@ -17,6 +18,17 @@ from test_two_pass import opt_in
 from test_visit_replay import FULL, MASKS, full_feeds
 
 from haven_camera.settings import Recognition
+
+
+@asynccontextmanager
+async def simulated_coral(python, model):
+    """Use synthetic video and a private ONNX session in place of the delegate."""
+    from haven_camera.cpu import CpuDetector
+    from haven_camera.tflite import manifest
+
+    detector = await asyncio.to_thread(CpuDetector, Path(MODEL))
+    detector.manifest = manifest(usb=True)
+    yield detector
 
 
 class TwoPass(GuardedPilot):
@@ -59,6 +71,18 @@ class TwoPass(GuardedPilot):
         )
 
     def test_rtsp_history_and_switchback(self):
+        self.rtsp_history()
+        if output := os.getenv("HAVEN_CAMERA_TEST_REPORTS"):
+            with Path(output).open("x") as file:
+                json.dump(jsonable_encoder(self.reports), file)
+
+    def test_simulated_coral_history_and_switchback(self):
+        self.camera.detector.preferred = "coral_usb"
+        with patch("haven_camera.coral.tflite", side_effect=simulated_coral) as start:
+            self.rtsp_history()
+        start.assert_called_once()
+
+    def rtsp_history(self):
         self.publish(0)
         positions = [None] * (FPS * 3) + list(range(154, 298, 6)) + [None] * (FPS * 7)
 
@@ -68,9 +92,6 @@ class TwoPass(GuardedPilot):
 
         low, high = sequence(positions), sequence(positions, scale=4, marker=mark)
         asyncio.run(self.loopback(low, high))
-        if output := os.getenv("HAVEN_CAMERA_TEST_REPORTS"):
-            with Path(output).open("x") as file:
-                json.dump(jsonable_encoder(self.reports), file)
 
     async def loopback(self, low, high):
         async with self.listener():
@@ -129,6 +150,10 @@ class TwoPass(GuardedPilot):
             self.assertFalse(decisions(first))
             self.snapshot(first, "preliminary")
             self.assertEqual({o["source"] for o in first["observations"]}, {"tracker"})
+            self.assertEqual(
+                {o["producer"]["adapter_id"] for o in first["observations"]},
+                {self.camera.detector.preferred},
+            )
             self.assertFalse((await self.command("legacy"))["legacy"])
             self.assertIsNone(worker.faces)
             with self.assertRaisesRegex(RuntimeError, "already running"):
@@ -150,6 +175,9 @@ class TwoPass(GuardedPilot):
             self.assertEqual(after["started_at"], first["started_at"])
             self.assertEqual(after["run_id"], first["run_id"])
             self.assertEqual({o["source"] for o in after["observations"]}, {"clear"})
+            self.assertEqual(
+                {o["producer"]["adapter_id"] for o in after["observations"]}, {"cpu"}
+            )
             (face,) = decisions(after)
             self.assertEqual(face["decision"]["person_id"], self.person)
             self.assertEqual(face["timing"], face["main_timing"])

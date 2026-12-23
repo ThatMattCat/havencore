@@ -1547,9 +1547,12 @@ automate calibration or enable the pilot from this result.
 The [local scheduler](haven_camera/coral.py) shares one USB
 accelerator and one ONNX fallback. The [optional image](#coral-image-and-device-free-check)
 adds the worker runtime. Select `detector: {preferred: coral_usb, layout: tiles}`
-on all enabled shadow video cameras to request it.
+on all enabled shadow video cameras to request it. In the
+[guarded two-pass worker](#guarded-two-pass-worker) this preference
+applies to Fluent alone. Keep USB trials separate from offline checks.
 The scanner applies the same masks, transforms, score floor and class
-filter on either backend. YAML cannot select a device, program, model
+filter on either backend. Both SSD adapters preserve the same animal
+and vehicle subtypes on detections. YAML cannot select a device, program, model
 file or download. The default remains `fixture`.
 
 ### Runtime and model pins
@@ -1614,10 +1617,10 @@ The build needs the public artifacts or their build cache. The test runs
 offline without the USB overlay.
 
 ```sh
-docker build --target coral -t havencore-camera:0.35.16-coral services/camera
+docker build --target coral -t havencore-camera:0.35.17-coral services/camera
 HAVEN_CAMERA_TEST_MODEL=/absolute/path/to/ssd_mobilenet_v1_12.onnx \
 HAVEN_CAMERA_TEST_CORAL=/absolute/path/to/tflite-pair \
-  services/camera/test-shadow.sh havencore-camera:0.35.16-coral
+  services/camera/test-shadow.sh havencore-camera:0.35.17-coral
 ```
 
 The [image test](tests/coral_smoke.py) checks the model pair, the TFLite
@@ -2550,7 +2553,7 @@ The worker sends no user notifications.
 
 Camera 0.35.15 adds `clear_replay` to a single camera in settings v1.
 It defaults off. Existing profiles, paired recognition and shadow
-processing stay as configured. Use only the isolated CPU rehearsal.
+processing stay as configured. Use generated inputs and isolated services.
 No Compose service or fixture enables this option.
 
 Follow the [disposable pilot prerequisites](#prepare-a-disposable-catalog).
@@ -2573,9 +2576,22 @@ recognition: {enabled: false, sub: [540, 320], main: [2160, 1280]}
   recognition is off. Only explicit `recognition.enabled: true` allows
   the [private matcher](#recognition-within-clear) on Clear. Paired
   matching stays off in this mode. No projecting faces between feeds.
-- One supervisor owns both readers and the writer. Fluent keeps its
-  detector. A separate pair of pinned CPU sessions handles one Clear
-  scan at a time with a shared 400 ms deadline. Use Linux with glibc.
+- One supervisor owns both readers and the writer. In 0.35.17,
+  `detector.preferred` selects `cpu` or `coral_usb` for Fluent. Use
+  `cpu` for the CPU release candidate. The optional Coral path keeps
+  one delegate ready for motion and periodic scans between visits.
+  The [pinned ONNX model](#reproduce-the-benchmark) is required in both modes.
+- On Coral failure the [pool](#scheduling-and-recovery) retries all tiles
+  on CPU within the original deadline while the frame is current.
+  Fallback allows one scan per 400 ms of source time. Explicit CPU
+  selection has no such limit. A rate-limited scan counts as a gap and
+  interrupts any open replay interval. The visit stays in history
+  while the pool reconnects. Check [health](#camera-health) for the
+  current backend, gaps and rate limits.
+- Clear copies the scan policy with CPU selected and keeps the same
+  view, masks, allowed classes and score floor. Two dedicated CPU
+  sessions handle one Clear scan at a time with a shared 400 ms
+  deadline, independent of Fluent fallback. Use Linux with glibc.
   The [recovery child](haven_camera/clear_worker.py) prepares at most one
   extra masked picture and shares startup for up to three chunks.
   The optional native animal and vehicle search stays off.
@@ -2594,6 +2610,8 @@ recognition: {enabled: false, sub: [540, 320], main: [2160, 1280]}
 With the [guarded matcher prerequisites](#rehearse-the-guarded-matcher)
 and `HAVEN_CAMERA_TEST_MODEL` set to the pinned SSD, run from the repo
 root. The script creates its own database and local synthetic gallery.
+It checks CPU alone and [simulated Coral on Fluent](../../docs/services/camera/verification.md#fluent-coral-with-cpu-clear)
+using a separate ONNX session. Neither case needs a USB device or the Coral image.
 
 ```sh
 OPENBLAS_NUM_THREADS=1 services/camera/test-face-pilot.sh --two-pass
@@ -2613,7 +2631,7 @@ From `services/camera` run the following with the same CPU model.
 
 ```sh
 OPENBLAS_NUM_THREADS=1 HAVEN_CAMERA_TEST_LOOPBACK=1 PYTHONPATH=.:tests \
-  python -B -m unittest -v test_two_pass test_ring
+  python -B -m unittest -v test_two_pass test_coral test_clear_tracks test_ring
 ```
 
 Check for skipped tests. See [results](../../docs/services/camera/verification.md#guarded-two-pass-worker)
@@ -2788,7 +2806,7 @@ and the PostgreSQL and Mosquitto images from Compose cached locally, run
 
 ```sh
 HOST_IP_ADDRESS=127.0.0.1 docker compose --env-file /dev/null --profile kokoro --profile camera-shadow config --quiet
-docker build -t havencore-camera:0.35.16 services/camera
+docker build -t havencore-camera:0.35.17 services/camera
 HAVEN_CAMERA_TEST_MODEL=/absolute/path/to/ssd_mobilenet_v1_12.onnx services/camera/test-shadow.sh
 ```
 
@@ -2953,7 +2971,7 @@ sound and rollback checks, with their optional variables unset.
 ```sh
 HAVEN_CAMERA_TEST_MODEL=/absolute/path/to/ssd_mobilenet_v1_12.onnx \
 HAVEN_CAMERA_TEST_AGENT_IMAGE=agent:latest HAVEN_CAMERA_TEST_RTSP=1 \
-services/camera/test-shadow.sh havencore-camera:0.35.16
+services/camera/test-shadow.sh havencore-camera:0.35.17
 ```
 
 The script creates a disposable internal network and generated H.264
@@ -3548,6 +3566,7 @@ and [upgrade steps](EXTENDING.md#upgrade-or-revert).
 
 | Package | Adapter interface | Scenario and report | Settings | Models and live contracts |
 |---|---|---|---|---|
+| 0.35.17 | Warm Fluent pool and independent CPU Clear | Generated history and simulated delegate faults | Existing detector preference selects Fluent | Same pins, one history-only pilot |
 | 0.35.16 | Two-pass history reads | Generated revision snapshots through the agent | Optional stage and private object times | Same grants, notice and storage |
 | 0.35.15 | Guarded two-pass CPU worker | Generated RTSP and HEVC file pair | Camera `clear_replay` defaults off | History only, same reader and erasure contracts |
 | 0.35.14 | Guarded publication and erasure | Recheck matcher revisions before commit | Initialize replay IDs and renew checkpoints | Keep matching cleanup and recovery tools |

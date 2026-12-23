@@ -5539,7 +5539,8 @@ visit. Test CPU fallback and competing load before changing defaults.
 Each configuration ran once per scene and mode. This benchmark omits
 the full service, recognition, storage and delivery. Multi-camera load,
 continuous operation and performance under CPU contention remain open.
-The two-pass pilot still requires CPU. Separately, 70 offline Coral,
+The 0.35.16 two-pass pilot required CPU. See the later
+[simulated worker check](#fluent-coral-with-cpu-clear). Separately, 70 offline Coral,
 replay, reuse and Clear track tests passed from the source archive.
 
 ### Private visit staging
@@ -5912,6 +5913,56 @@ motion and keyboard navigation. No horizontal overflow. The [coverage
 inventory](../../../../havencore-companion-app/docs/mobile-coverage.md#cameras-and-people)
 still has 20 pages and 135 groups. Checked 186 route references. The
 phone UI, combined rehearsal and release checks remain in [CAM-26](../../camera-integration.md#cam-26).
+
+### Fluent Coral with CPU Clear
+
+CAM-26b1, 2026-12-23 UTC, camera 0.35.17. The
+[guarded worker](../../../services/camera/README.md#guarded-two-pass-worker)
+used generated inputs and a disposable catalog. Both simulations
+replaced the delegate before startup. No physical USB access, household
+inputs, delivery or rollout.
+
+- **Fallback and recovery.** [Scripted replies](../../../services/camera/tests/test_two_pass.py)
+  drove the real pool, scanner, tracker and visit writer on a controlled
+  source clock. Initial startup failed. One reconnect served periodic
+  and motion scans before losing the second tile. The worker retried both
+  tiles on CPU. The visit kept the actual producer of each completed
+  observation. No partial vehicle result survived. A scan 100 ms later
+  was a gap and canceled that replay interval. CPU resumed at 400 ms.
+  A second reconnect restored Coral in the same visit and run. The pool
+  completed four simulated Coral scans and five CPU scans, with one gap.
+  Both delegates closed. The first test design relied on native detections
+  in a small tiled walk and timed out before reaching the fault. Fixed
+  replies and timestamps make the exact failure point repeatable.
+- **Independent replay.** The [generated H.264 rehearsal](../../../services/camera/tests/two_pass_smoke.py)
+  used a separate ONNX session to simulate one warm delegate. The
+  preliminary report came from Fluent. Two private CPU sessions
+  handled Clear, which replaced the measurements once and identified
+  the synthetic person on its own track. The visit ID and start time
+  survived through switchback. The writer saved history alone. This
+  checks routing and ownership. It gives no USB speed or accuracy measurement.
+- **Labels and guards.** [Detector fixtures](../../../services/camera/tests/test_coral.py)
+  matched the sparse ONNX and zero-based TFLite labels for person,
+  ten animal types and five vehicle types. Unsupported classes stayed
+  out. Clear retained masks, score, classes and scan policy and rejected
+  a Coral backend. A second inventory camera could not enter the pool.
+
+All three guarded rehearsals passed. Count overwritten previews
+separately from gaps in processed samples. All overwrites here occurred
+before the first report.
+
+| Generated inputs | Fluent detector | Fluent scans | Overwrites | Gaps | Clear path points |
+|---|---|---:|---:|---:|---:|
+| H.264 loopback | Simulated Coral | 47 | 0 | 0 | 23 |
+| H.264 loopback | CPU | 46 | 0 | 0 | 23 |
+| Full-size pair with HEVC Clear | CPU | 53 | 2 | 0 | 9 |
+
+Passed 125 camera tests from the checkout and repeated 28 against
+the unpacked wheel with tests from the source archive. Checked both
+Compose variants with synthetic settings, Ruff, shell syntax, queue
+selection and documentation links. No image build. Keep the worker
+off. [Overlapping demand](../../camera-integration.md#measuring-overlapping-motion)
+and [physical load](../../next-steps.md#coral-load-check) remain separate.
 
 ## Release and recovery
 
