@@ -357,21 +357,39 @@ Use disposable environments only.
     mobile coverage passed. No live access, deployment, installation or
     real alerts. Await the owner's decision on read-only inventory.
 
+### Dashboard first run
+
+- [x] **Discover Home Assistant cameras on the Web UI.**
+  - 2026-12-23 UTC. Added [All cameras](services/camera/runbook.md#first-run),
+    individual still controls and location editing without a worker.
+    [Isolated checks](services/camera/verification.md#dashboard-first-run)
+    passed 1,223 agent tests, 59 dashboard tests, the production build,
+    nginx syntax, links, three queue tests and
+    [mobile coverage](../../havencore-companion-app/docs/mobile-coverage.md)
+    for 20 pages and 184 route references. Updated API and wire notes,
+    owner and service guides, board, [operator appendix](services/camera/operator.md)
+    and the future [recording plan](camera-plan.md#continuous-recording-plan).
+    Synthetic only. No deployment, live inventory, device access or alerts.
+
 ## Owner-approved rollout
 
 These are separate decisions outside the automatic queue. Record actual
 scope, results and the next decision under [device checks](havencore-project.md#device-checks).
-Use the [operator runbook](services/camera/runbook.md) and
-[release criteria](services/camera/verification.md#release-and-recovery).
-The first owner decision covers only the scope and timing of a private,
-read-only inventory. Obtain separate approval for backup and restore
-work, deployment, device changes or any trial.
+For the [camera list](services/camera/runbook.md#first-run), decide on
+a dashboard release and a metadata-only check separately. Leave Frigate
+recording. No manual inventory is needed for discovery. Live images and
+location edits are outside that check.
+
+For the full processing release use the [operator appendix](services/camera/operator.md)
+and [release criteria](services/camera/verification.md#release-and-recovery).
+Agree on the private read-only review first. Obtain separate approval for
+backup and restore work, deployment, device changes or any trial.
 Stop and roll back on privacy failures, wrong identities, missed critical
 events or unstable resource use.
 
 | Stage | Scope after explicit authorization |
 |---|---|
-| CAM-15 release | Complete the [private inventory](services/camera/preflight.md) of actual sources, rules and subscribers. Verify backups, deletions and isolated restore. Deploy server and dashboard first with new processing off. Check [phone and display](../../havencore-companion-app/docs/mobile-design.md#camera-release-checks) separately. |
+| CAM-15 full service release | Complete the [private inventory](services/camera/preflight.md) of actual sources, rules and subscribers. Verify backups, deletions and isolated restore. Deploy server and dashboard first with new processing off. Check [phone and display](../../havencore-companion-app/docs/mobile-design.md#camera-release-checks) separately. |
 | CAM-16 comparison | Shadow one chosen camera with isolated metadata. Keep legacy authoritative. No new learning, retained media, settings writes or alerts. Check HA and kiosk continuity. |
 | CAM-17 calibration | Compare day and infrared, distance and pose, useful reviews per 100 visits, missed visitors and wrong names. Test USB recovery and competing voice workloads. Review settings changes separately. |
 | CAM-18 pilot | Switch one chosen camera to history first. Verify one producer, emergency stop and switchback. Keep other cameras unchanged. |

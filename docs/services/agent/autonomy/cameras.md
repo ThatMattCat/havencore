@@ -129,8 +129,8 @@ generalizes across deployments.
 
 Two ways:
 
-1. **Dashboard** (recommended): visit `http://<host>:6002/cameras`. List of
-   discovered HA cameras with a free-text zone field per row. Saves go
+1. **Dashboard** (recommended). Open [Cameras → All cameras](../../camera/runbook.md#first-run)
+   and select **Set location** or the existing location. Saves go
    straight to the `camera_zones` table. The autonomy engine refreshes its
    in-memory zone cache via `LISTEN/NOTIFY` so changes apply immediately —
    no agent restart needed.

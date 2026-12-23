@@ -38,6 +38,10 @@ CAM-05e and CAM-10c group visits and suppress duplicate alerts while
 keeping new arrivals visible. Avoid a blanket trigger cooldown that
 could discard a second person or a better face.
 
+- **[Continuous recording](camera-plan.md#continuous-recording-plan).**
+  Keep Frigate recording. Prototype weeks of playback on ZFS over SMB,
+  bounded outage buffering and verified recovery with generated video.
+  Schedule separately from event processing and release work.
 - **Decoder shutdown.** The [release rehearsal](services/camera/verification.md#pinned-release-rehearsal)
   reported an unclosed asyncio child transport during the full camera
   run. Reproduce with generated input and resource warnings enabled.

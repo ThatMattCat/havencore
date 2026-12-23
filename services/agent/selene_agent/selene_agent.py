@@ -47,6 +47,7 @@ from selene_agent.api.autonomy import router as autonomy_router, ws_router as au
 from selene_agent.api.memory import router as memory_router
 from selene_agent.api.face import router as face_router
 from selene_agent.api.cameras import router as cameras_router
+from selene_agent.api.camera_overview import router as camera_overview_router
 from selene_agent.api.agent import router as agent_router
 from selene_agent.api.logs import ws_router as logs_ws_router
 from selene_agent.api.pairing import router as pairing_router
@@ -77,7 +78,7 @@ class _AccessLogFilter(_logging.Filter):
     def filter(self, record: _logging.LogRecord) -> bool:
         msg = record.getMessage()
         # Pairing URLs include temporary speaker links and private record IDs.
-        return not any(path in msg for path in ("/health", "/api/companion/pairing/", "/api/camera-visits", "/api/camera-rules"))
+        return not any(path in msg for path in ("/health", "/api/companion/pairing/", "/api/camera-visits", "/api/camera-rules", "/api/cameras/"))
 
 
 _logging.getLogger("uvicorn.access").addFilter(_AccessLogFilter())
@@ -218,6 +219,10 @@ async def lifespan(app: FastAPI):
         await metrics_db.ensure_schema()
         from selene_agent.utils import agent_state
         await agent_state.ensure_schema()
+        if not config.AUTONOMY_ENABLED:
+            # Locations also work on a fresh install without the autonomy engine.
+            from selene_agent.autonomy.db import CAMERA_ZONES_SQL
+            await conversation_db.pool.execute(CAMERA_ZONES_SQL)
         from selene_agent.utils.push_db import push_db
         await push_db.ensure_schema()
         from selene_agent.utils.device_registry import device_registry
@@ -408,6 +413,7 @@ app.include_router(autonomy_router, prefix="/api")
 app.include_router(memory_router, prefix="/api")
 app.include_router(face_router, prefix="/api")
 app.include_router(cameras_router, prefix="/api")
+app.include_router(camera_overview_router, prefix="/api")
 app.include_router(agent_router, prefix="/api")
 app.include_router(pairing_router, prefix="/api")
 app.include_router(camera_visit_router, prefix="/api")

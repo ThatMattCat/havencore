@@ -110,7 +110,9 @@ DROP TRIGGER IF EXISTS autonomy_runs_notify ON autonomy_runs;
 CREATE TRIGGER autonomy_runs_notify
     AFTER INSERT ON autonomy_runs
     FOR EACH ROW EXECUTE FUNCTION notify_autonomy_run();
+"""
 
+CAMERA_ZONES_SQL = """
 -- camera_zones: maps a raw camera entity_id to a generic zone slug
 -- (front_door, backyard, driveway, etc.). The autonomy sensor-event
 -- normalizer reads this so the LLM reasons about zones, not camera names.
@@ -136,6 +138,7 @@ CREATE TRIGGER camera_zones_notify
     FOR EACH ROW EXECUTE FUNCTION notify_camera_zones();
 """
 
+ENSURE_SCHEMA_SQL += CAMERA_ZONES_SQL
 
 # --- agenda_items --------------------------------------------------------
 
@@ -1090,27 +1093,30 @@ async def upsert_camera_zone(
     zone: str,
     zone_label: Optional[str] = None,
     notes: Optional[str] = None,
+    preserve_notes: bool = False,
 ) -> Dict[str, Any]:
     pool = conversation_db.pool
     if not pool:
         raise RuntimeError("db not initialized")
     async with pool.acquire() as conn:
-        await conn.execute(
+        saved_notes = await conn.fetchval(
             """
             INSERT INTO camera_zones (camera_entity, zone, zone_label, notes, updated_at)
             VALUES ($1, $2, $3, $4, NOW())
             ON CONFLICT (camera_entity) DO UPDATE SET
                 zone = EXCLUDED.zone,
                 zone_label = EXCLUDED.zone_label,
-                notes = EXCLUDED.notes,
+                notes = CASE WHEN $5 THEN camera_zones.notes ELSE EXCLUDED.notes END,
                 updated_at = NOW()
+            RETURNING notes
             """,
             camera_entity,
             zone,
             zone_label,
             notes,
+            preserve_notes,
         )
-    return {"camera_entity": camera_entity, "zone": zone, "zone_label": zone_label, "notes": notes}
+    return {"camera_entity": camera_entity, "zone": zone, "zone_label": zone_label, "notes": saved_notes}
 
 
 async def delete_camera_zone(camera_entity: str) -> bool:

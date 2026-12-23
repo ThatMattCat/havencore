@@ -1,7 +1,10 @@
 # HavenCore cameras
 
-**Coding through CAM-15b is complete.** The [operator runbook](services/camera/runbook.md)
-starts with the owner's decision on a private, read-only inventory.
+**Start with [All cameras](services/camera/runbook.md#first-run).** The
+dashboard discovers Home Assistant camera entities without a worksheet
+or camera worker. The CAM-15b [processing and recovery checks](services/camera/operator.md)
+apply to the full service rollout. Keep Frigate recording while the
+[continuous recorder](#continuous-recording-plan) remains a plan.
 The [production audit](services/camera/readiness.md) traces the current paths.
 The [pinned release rehearsal](services/camera/verification.md#pinned-release-rehearsal)
 verified migration, restore, older clients and rollback on synthetic data.
@@ -77,8 +80,8 @@ The plan is to run the local service on the same server as the rest
 of the stack. Use CPU for the release candidate. Keep the USB Coral
 [test-only](services/camera/verification.md#pinned-release-rehearsal). HavenCore will
 own the whole path from video and
-sound to the activity someone sees on their phone. There is no Frigate
-dependency, second camera server or VM passthrough in this design.
+sound to the activity someone sees on their phone. The future design
+can run independently of Frigate, a second server or VM passthrough.
 
 | Start here | Purpose |
 |---|---|
@@ -115,6 +118,55 @@ must still work with a hidden face, missing audio or an unavailable model.
 | Knocking comes from outside the image | A sound-only event with time and source | Optional knock alert, no invented visitor |
 | An impact coincides with a reversing vehicle | Show both observations together | Report coincidence. Do not claim a collision without evidence. |
 | A camera goes offline | Mark the gap, keep other cameras running | Health warning. Never summarize the gap as an empty yard. |
+
+## Continuous recording plan
+
+**Future work only. Keep Frigate recording.** Aim for several weeks of
+24/7 playback per selected camera, independent of event detection.
+Do not switch recorders until coverage, playback, recovery and rollback
+have been demonstrated under load and the owner approves the change.
+
+1. **Record by camera.** Opt in to a specific video stream, segment on
+   keyframes and index each segment by camera, sequence and UTC start
+   and end. Track clock drift and discontinuities. Keep audio off unless
+   separately approved. Resolve masking and access before storing video.
+2. **Store on ZFS over SMB.** Use a dedicated dataset, restricted share
+   and private credentials. Confirm the expected share is mounted and
+   writable before each session. Never write into an empty mount point.
+   Budget from measured aggregate bitrate. Each 1 Mbit/s averages
+   10.8 GB/day before overhead. Set per-camera days and byte limits,
+   a dataset quota and a free-space reserve, including snapshots and
+   pinned footage. Display the effective retention window.
+3. **Handle outages locally.** Enforce a hard **50–100 GB total** local
+   buffer across all cameras, with a separate disk reserve. Journal
+   completed segments durably. Show remaining hours at the current rate.
+   If full, expire the oldest unprotected segments within fair shares,
+   mark exact gaps and warn. Stop affected writes when nothing is safe
+   to evict. Never fill the system disk or silently lose coverage.
+4. **Verify backfill.** Resume live ingest first. Copy queued segments
+   in order with bounded bandwidth, temporary names and stable IDs.
+   Reopen each remote copy, verify length, checksum and playable time
+   range, publish atomically on the share and commit the index before
+   releasing the local copy. Reconcile after restarts and interrupted
+   transfers. Avoid duplicates and never resurrect expired or deleted
+   material. Expose queue size, oldest backlog, failures and actual gaps.
+5. **Review and export.** Give cameras a synchronized timeline with
+   scrubbing, event markers, gaps and clock uncertainty. Bookmarks can
+   mark ranges across views. Explicit pins consume quota. Export selected
+   spans with camera names, times, gaps and access checks. Let an owner
+   draw a region and search a time window for changes, with jump-to-time
+   results and a sensitivity control. Missing footage is unknown.
+6. **Optional storage tiers.** After the main path is reliable, consider
+   fast local playback for recent footage, the main SMB archive and
+   longer retention for selected clips or lower-rate copies. Keep a single
+   index and enforce the same expiry, access and deletion rules throughout.
+
+Rehearse with generated video, an isolated share and a small test cap.
+Exercise a long disconnect, a missing or full share, a crash mid-copy,
+corrupt segments, clock jumps, concurrent viewing and quota pressure.
+Compare indexes against source timestamps and checksums. Require every
+interval to be playable or explicitly marked as a gap, bounded disk use,
+verified replay after recovery and a tested return to Frigate.
 
 ## Why start with review
 
@@ -179,6 +231,10 @@ Each is a decision point. A checked coding step does not enable a trial.
 ## What the owner can change
 
 ### Camera setup
+
+Today the [dashboard](services/camera/runbook.md) lists each HA camera,
+supports individual still access and maps locations. The optional
+processing editor uses explicit bindings. The broader owner goals follow.
 
 1. Discover available HA devices and show what each actually exposes.
    Pair the low and high streams, sensor classes, optional microphone

@@ -483,6 +483,11 @@ separate from these grants.
 
 ## Camera and people access (HC-16)
 
+[All cameras](services/camera/runbook.md#first-run) lists Home Assistant
+entities without a person sensor or worker. Dashboard still access is
+shared by everyone who can reach the dashboard. It never grants phone
+or kiosk access. Revoking it leaves existing paired access intact.
+
 [Camera setup](../services/camera/README.md#dashboard-camera-setup),
 profiles and [geometry edits](api-reference.md#camera-geometry-and-replay)
 use trusted dashboard administration or a separate [phone setup grant](#phone-camera-setup).

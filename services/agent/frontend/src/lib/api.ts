@@ -845,26 +845,52 @@ export function deletePreview(scope: Scope, token: string): Promise<Scope & {row
 	return reviewPost('cleanup/v1/apply', {...scope, token});
 }
 
-// --- Camera ↔ zone mapping ---
+// --- Dashboard cameras and locations ---
 
-export interface CameraZoneRow {
+export interface DashboardCamera {
 	camera_entity: string;
 	sensor_entity: string | null;
-	camera_exists: boolean;
-	current_state: string | null;
+	name: string;
+	status: 'available' | 'off' | 'disabled' | 'unavailable' | 'missing' | 'unverified';
+	preview_enabled: boolean;
+	preview_changed: boolean;
+	source_revision: string;
 	zone: string | null;
 	zone_label: string | null;
-	notes: string | null;
-	updated_at: string | null;
 }
 
-export interface CameraZonesResponse {
-	cameras: CameraZoneRow[];
+interface CameraOverview {
+	cameras: DashboardCamera[];
 	zones: string[];
+	registry_available: boolean;
+	states_available: boolean;
+	settings_available: boolean;
 }
 
-export function listCameraZones(): Promise<CameraZonesResponse> {
-	return fetchJSON('/api/cameras');
+const cameraRequest: RequestInit = {
+	cache: 'no-store', credentials: 'omit', redirect: 'error',
+	headers: { 'X-HavenCore-Dashboard': 'cameras' },
+};
+
+export function cameraOverview(signal: AbortSignal): Promise<CameraOverview> {
+	return fetchJSON('/api/cameras/overview', { ...cameraRequest, signal });
+}
+
+export function setCameraPreview(entity: string, enabled: boolean, revision: string, signal: AbortSignal) {
+	return fetchJSON<{camera_entity: string; preview_enabled: boolean}>(
+		`/api/cameras/${encodeURIComponent(entity)}/preview`, {
+			...cameraRequest, signal, method: 'PUT',
+			headers: { ...cameraRequest.headers, 'Content-Type': 'application/json' },
+			body: JSON.stringify({ enabled, source_revision: enabled ? revision : undefined }),
+		});
+}
+
+export async function cameraStill(entity: string, signal: AbortSignal) {
+	const response = await fetch(`/api/cameras/${encodeURIComponent(entity)}/snapshot`, {
+		...cameraRequest, signal,
+	});
+	if (!response.ok || response.headers.get('Content-Type') !== 'image/jpeg') throw new Error();
+	return response.blob();
 }
 
 export function setCameraZone(

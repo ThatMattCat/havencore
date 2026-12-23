@@ -1,5 +1,10 @@
 # HavenCore camera service
 
+For a first look, use [Cameras → All cameras](../../docs/services/camera/runbook.md#first-run)
+on the trusted dashboard. The agent uses Home Assistant directly. The
+camera package, host inventory and overlays are optional for this view.
+Keep Frigate recording.
+
 The package supports local logic replay, versioned settings, supervised
 video ingest, masked frame recovery, opt-in event storage, CPU and
 [USB Coral detection](#usb-coral-worker), [tracking](#object-tracking),
@@ -1669,6 +1674,10 @@ broker is disconnected. The test reads masked main frames from RAM
 without enabling recording, recognition or delivery.
 
 ### Dashboard camera setup
+
+For listing cameras, enabling individual HA stills and editing locations
+use [All cameras](../../docs/api-reference.md#dashboard-camera-overview).
+The following instructions apply only to shadow processing.
 
 Camera 0.20.0 offers optional [setup administration](../../docs/api-reference.md#dashboard-camera-setup)
 under **Cameras → Setup & profiles**. The dashboard has no login. Restrict

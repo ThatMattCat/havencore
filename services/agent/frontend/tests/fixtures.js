@@ -79,7 +79,7 @@ export const fixtures = {
 		coverage:{front:0,left:0,right:0,day:0,ir:0,outdoor:0,hat:0}, missing:['front','left','right','day','ir','outdoor','hat']},
 	'/face/admin/rescan-unknowns': {job: null},
 	'/face/people': [person], '/face/people/sample': person, '/face/detections': [], '/face/cameras': [],
-	'/cameras': {cameras: [{camera_entity: 'camera.porch',zone: 'porch',zone_label: 'Porch'}],zones: ['porch']},
+	'/cameras/overview': {states_available:true, registry_available:true, settings_available:true, cameras: [{camera_entity:'camera.porch',name:'Porch',status:'available',preview_enabled:false,zone:'porch',zone_label:'Porch'}],zones:['porch']},
 	'/permissions': {
 		revision: 'example', requires: {people_enroll:'people_review', people_review:'people_read', clip_read: 'visit_read', sound_read: 'visit_read'},
 		roles: [{id: 'guest', name: 'Guest', display: false, grants: ['home_read']}],

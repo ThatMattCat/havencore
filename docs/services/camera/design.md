@@ -109,6 +109,12 @@ defaults, profile, camera, zone and active mode in that order. Show the
 effective value, its source, units, bounds and restart cost. Masks combine
 and restrictive permissions win. A rule cannot enable a disabled sensor.
 
+The [dashboard overview](../../api-reference.md#dashboard-camera-overview)
+reads the HA registry and states independently of the supervisor.
+The agent keeps per-entity still choices in PostgreSQL. Requests use
+the HA proxy directly. Worker masks, sensor mappings, shadow ownership
+and paired grants do not apply to dashboard stills.
+
 CAM-08e adds [dashboard setup](../../../services/camera/README.md#dashboard-camera-setup)
 for prebound shadow cameras. The agent discovers HA capabilities and
 the supervisor owns publication. Each edit affects one camera and may

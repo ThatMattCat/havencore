@@ -19,6 +19,15 @@ The [CAM-14i follow-up](#camera-controls-and-visit-decisions) and
 [large text checks](#large-text-and-keyboard-focus) supersede the labels
 and behavior below. The original captures describe CAM-13b.
 
+## Dashboard first run
+
+2026-12-23 UTC. The [first-run guide](runbook.md#first-run) supersedes
+the starting point below. **All cameras** lists Home Assistant entities
+directly. **Setup & profiles** is for optional shadow work. When that
+service is missing the page points back to **All cameras**. The
+[synthetic checks](verification.md#dashboard-first-run) include separate
+views on one device, unavailable cameras and an old location.
+
 ## What the owner sees
 
 The checks follow the goals for [setup](../../camera-plan.md#camera-setup),

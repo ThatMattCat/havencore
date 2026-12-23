@@ -37,7 +37,9 @@ The more specific `/api/companion/pairing/` location disables access
 logging, buffering and upstream retries. It allows up to 24 MiB per
 request. Keep these settings for [speaker uploads](../../companion-pairing.md#speaker-playback-hc-13)
 and private device requests. The agent also filters these paths from
-its access log. Mobile image jobs use the general `/api/` location.
+its access log. The same rules cover `/api/camera-visits` and
+`/api/cameras/` subpaths, including individual dashboard snapshots.
+Mobile image jobs use the general `/api/` location.
 Follow the [credential-free checks](../../troubleshooting.md#android-companion-and-kiosk)
 after proxy changes.
 

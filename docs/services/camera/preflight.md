@@ -1,7 +1,10 @@
 # Private camera preflight
 
+For [All cameras](runbook.md#first-run), use the existing HA connection.
+This worksheet is for processing and recovery planning only.
+
 **Actual inventory requires the owner's approval of the
-[read-only scope](runbook.md#approved-scope-checklist).** Keep the
+[read-only scope](operator.md#approved-scope-checklist).** Keep the
 face service authoritative and `AUTONOMY_CAMERA_ALERTS` at `{}` outside
 isolated tests. The [audit](readiness.md) explains the two independent
 alert paths. Even a complete worksheet grants no permission to connect,

@@ -5,7 +5,9 @@
 	import Geometry from './Geometry.svelte';
 	import GeometryReview from './GeometryReview.svelte';
 
+	let { showCameras } = $props();
 	let rules = $state(false);
+	let unavailable = $state(false);
 	let catalog = $state(null);
 	let selected = $state('');
 	let row = $derived(catalog?.cameras.find(c => c.id === selected));
@@ -49,7 +51,7 @@
 
 	function clear() {
 		active?.abort();
-		rules = false;
+		rules = unavailable = false;
 		catalog = draft = preview = restore = replay = null;
 		name = selected = error = note = busy = '';
 		tests = {};
@@ -84,6 +86,7 @@
 		active = new AbortController();
 		const {signal} = active;
 		busy = action;
+		unavailable = false;
 		if (action === 'test') delete tests[parts.role];
 		const write = action === 'publish' || action === 'pause';
 		const current = selected;
@@ -138,6 +141,10 @@
 		} catch (failure) {
 			if (signal.aborted) return;
 			clear();
+			if (action === 'load' && failure.message === '503') {
+				unavailable = true;
+				return;
+			}
 			error = failure.message === '409' ? 'Settings changed. Refresh and review the latest revision.'
 				: failure.message === 'denied' ? 'Camera setup access denied. Check dashboard access and refresh.'
 				: write ? 'Could not verify the change. Refresh before trying again.'
@@ -174,6 +181,16 @@
 	{#if busy}<p role="status">Working…</p>{/if}
 	{#if note}<p class="notice" role="status">{note}</p>{/if}
 	{#if error}<p class="error" role="alert" tabindex="-1" bind:this={alert}>{error}</p>{/if}
+	{#if unavailable || (catalog && !row)}
+		<div class="bar">
+			<div>
+				<strong>{unavailable ? 'Shadow setup unavailable' : 'No eligible local sources'}</strong>
+				<p>Home Assistant cameras work without a shadow worker. Open All cameras for stills and locations.</p>
+				<p>For analysis, check the optional camera service, setup access and approved sources.</p>
+			</div>
+			<button onclick={showCameras}>Show all cameras</button>
+		</div>
+	{/if}
 	{#if catalog}
 		<div class="bar">
 			<label>Camera
@@ -386,7 +403,7 @@
 					{/if}
 				</section>
 			{/if}
-		{:else}<p>No eligible local sources. Check the operator inventory.</p>{/if}
+		{/if}
 	{/if}
 </section>
 

@@ -8,18 +8,20 @@ transcripts, private server details and credentials stay out of Git.
 
 ## Current project
 
-**CAM-15b, 2026-12-22 UTC. Camera coding complete.** The
-[operator runbook](services/camera/runbook.md) and [Android checklist](../../havencore-companion-app/docs/mobile-design.md#camera-release-checks)
-cover startup, stops and recovery. [Command checks](services/camera/verification.md#operator-command-checks)
-used disposable services only. Keep legacy capture and review authoritative,
-new processing off and `AUTONOMY_CAMERA_ALERTS={}`.
+**Camera first run, 2026-12-23 UTC.** [All cameras](services/camera/runbook.md#first-run)
+uses existing Home Assistant metadata. No manual inventory is needed to
+list cameras, set locations or enable dashboard stills individually.
+Phone and display grants are independent. [Verification](services/camera/verification.md#dashboard-first-run)
+was synthetic. No live access or release. Keep Frigate recording, the
+face service and routines authoritative, processing off and
+`AUTONOMY_CAMERA_ALERTS={}`. The [continuous recording plan](camera-plan.md#continuous-recording-plan)
+is future work.
 
-**First owner decision** — authorize or defer a private, read-only
-[inventory](services/camera/runbook.md#approved-scope-checklist) with
-named scope and time window. The [remaining gates](next-steps.md#owner-approved-rollout)
-cover recovery proof, server release, comparison, calibration, one-camera
-pilot, optional features and the 72-hour soak. None is authorized by
-the [coding workflow](next-steps.md#workflow).
+**Next decision.** The owner can separately authorize a dashboard release
+and a metadata-only check. Media and changes to routines require their
+own scope. The full processing rollout retains the CAM-15b
+[operator checks](services/camera/operator.md), [Android checklist](../../havencore-companion-app/docs/mobile-design.md#camera-release-checks)
+and [remaining gates](next-steps.md#owner-approved-rollout).
 
 The owner approved verified commits on local `main` in both repositories
 across chats. If direct commits are unavailable, continue on one shared
@@ -241,13 +243,13 @@ is checked out alongside this repository.
 ### Dashboard coverage
 
 The [Android inventory](../../havencore-companion-app/docs/mobile-coverage.md)
-covers 20 dashboard pages and 133 action groups as of 2026-12-22.
+covers 20 dashboard pages and 134 action groups as of 2026-12-23.
 The phone comparison includes 88 native, 15 partial and 20 open groups.
-Ten dashboard-only groups cover Permissions, visit grouping, camera
+Eleven dashboard-only groups cover Permissions, dashboard stills, visit grouping, camera
 recipient selection, HA discovery and the calibration simulator.
 Phones filter visits by camera. Other search filters remain on the dashboard.
 The original milestone counts below are historical.
-The coverage script checked 181 method and path references against the agent.
+The coverage script checked 184 method and path references against the agent.
 Eight Android extras include opening private camera alerts and digests.
 Device trials remain separate.
 

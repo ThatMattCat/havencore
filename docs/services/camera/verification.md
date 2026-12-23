@@ -2160,7 +2160,7 @@ separate and require owner approval before any live comparison.
 
 ### Operator command checks
 
-CAM-15b, 2026-12-22 UTC. Verified the [runbook examples](runbook.md#disposable-command-checks)
+CAM-15b, 2026-12-22 UTC. Verified the [runbook examples](operator.md#disposable-command-checks)
 in disposable environments using the pins above. No household access,
 deployment, device installation, hardware trial or real notifications.
 
@@ -2248,9 +2248,51 @@ Qwen3.8 and a suitable Qwen4 or separate local vision candidate only when
 available and compatible. Include the main assistant regression suite.
 Changing the production model is a separate decision.
 
+## Dashboard first run
+
+2026-12-23 UTC. [All cameras](runbook.md#first-run) reads HA metadata
+independently of CAM-15 processing. The previous [location route](../../../services/agent/selene_agent/api/cameras.py)
+starts with face discovery, which [walks person sensors](../../../services/face-recognition/app/api/cameras.py)
+and can infer a missing camera. [Shadow setup](../../../services/agent/selene_agent/api/camera_setup.py)
+requires its private catalog before it can add device groups. Neither
+can enumerate all HA camera entities on a default install.
+
+- The [overview tests](../../../services/agent/tests/test_camera_overview.py)
+  used a loopback HA REST and WebSocket stand-in, simulated face hints
+  and fresh PostgreSQL. They covered 158 rows including two views on
+  one device, disabled and state-only cameras, a saved missing location
+  and no inferred camera. Access checks covered changed bindings,
+  re-enabling during a slow transfer, failed discovery, invalid JPEGs,
+  separate dashboard headers and no media on discovery or enable.
+- The agent suite in isolated containers passed 1,223 tests excluding
+  live memory review. Two offline Qdrant version warnings remained.
+  The [nginx configuration](../../../services/nginx/nginx.conf) passed
+  `nginx -t` with synthetic TLS and isolated host aliases. No live proxy
+  or household discovery was exercised.
+- All 59 [dashboard tests](../../../services/agent/frontend/tests/dashboard.test.js)
+  passed with the production build and intercepted HTTP and WebSocket
+  traffic. Checked the list, location editor, empty and unavailable states,
+  saved choices, one requested still, page hiding, failed writes and
+  missing shadow service. Inspected renders at 320 and 1366 px with
+  100% and 200% root text. Shortened the search prompt. Repeated the
+  two first-run tests after allowing two animation frames for the scrolled
+  editor to paint. No horizontal overflow.
+- A separate offline build of the list with synthetic rows passed local
+  still, edit, reset and network isolation checks in Chromium. One test
+  card timed out at 3.5 seconds. Four consecutive runs passed at 8.5
+  seconds. The cause of the timeout was not established. No Windows
+  hardware check.
+- Ruff found no new issues against the server baseline. The queue tests,
+  links and [mobile coverage](../../../../havencore-companion-app/docs/mobile-coverage.md)
+  passed for 20 pages and 184 method and path references.
+- No deployment, mobile changes beyond documentation, device tests,
+  live media or delivery. Worker settings, pins and Frigate were untouched.
+  The earlier release rehearsal predates this change.
+
 ## Release and recovery
 
-Use the [operator runbook](runbook.md) for the approval boundary,
+Use the [quick start](runbook.md) for dashboard access.
+For the full processing rollout use the [operator appendix](operator.md) for the approval boundary,
 startup order, emergency stops, command checks and switchback.
 
 1. **Preflight.** With owner approval, complete the [private inventory](preflight.md)

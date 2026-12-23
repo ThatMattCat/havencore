@@ -1,7 +1,7 @@
 """Camera ↔ zone mapping API.
 
 Cameras come from face-recognition's ``/api/cameras`` discovery (which itself
-walks HA's camera entities); zones come from the autonomy ``camera_zones``
+walks HA's person sensors); zones come from the autonomy ``camera_zones``
 table. We left-join the two so the dashboard can render "every camera you
 could face-detect with, and the zone slug it currently maps to".
 
@@ -59,7 +59,7 @@ async def _list_face_cameras() -> List[Dict[str, Any]]:
     url = f"{FACE_REC_API_BASE}/api/cameras"
     try:
         async with aiohttp.ClientSession(timeout=_FACE_TIMEOUT) as session:
-            async with session.get(url) as resp:
+            async with session.get(url, allow_redirects=False) as resp:
                 if resp.status >= 400:
                     logger.warning(
                         f"[cameras] face-rec /api/cameras returned {resp.status}"
@@ -69,8 +69,8 @@ async def _list_face_cameras() -> List[Dict[str, Any]]:
                 if isinstance(data, list):
                     return data
                 return []
-    except aiohttp.ClientError as e:
-        logger.warning(f"[cameras] face-rec unreachable: {e}")
+    except (aiohttp.ClientError, TimeoutError, ValueError):
+        logger.warning("[cameras] face discovery unavailable")
         return []
 
 
@@ -133,6 +133,7 @@ async def set_camera_zone(entity: str, body: ZoneAssignment, request: Request):
         zone=body.zone.strip(),
         zone_label=(body.zone_label or "").strip() or None,
         notes=(body.notes or "").strip() or None,
+        preserve_notes="notes" not in body.model_fields_set,
     )
     return row
 

@@ -31,6 +31,8 @@ async function cameraRender(page, name, anchor) {
 			const font = await anchor.evaluate(async el => {
 				await document.fonts.ready;
 				el.scrollIntoView({block: 'center', inline: 'nearest'});
+				// Allow Chromium to paint newly exposed rows after scrolling at large text sizes.
+				await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
 				return getComputedStyle(el).fontSize;
 			});
 			const overflow = await page.locator('main').evaluate(el => el.scrollWidth - el.clientWidth);
@@ -1793,7 +1795,7 @@ test('setup and rules keep the shadow source and pause scope visible across fail
 	await page.getByText(/setup access denied/).waitFor();
 	code = 503;
 	await button('Refresh').click();
-	await page.getByText(/Setup unavailable/).waitFor();
+	await page.getByText(/Shadow setup unavailable/).waitFor();
 	code = 200;
 	await button('Refresh').click();
 	await page.getByText(/No eligible local sources/).waitFor();
@@ -1908,7 +1910,7 @@ for (const [width, scale] of cameraLayouts) {
 		await resize(setup);
 		const nav = setup.getByRole('navigation', {name:'Camera controls'});
 		await button(nav, 'Setup & profiles').press('Shift+Tab');
-		for (const name of ['Locations', 'Setup & profiles', 'Health', 'Calibration']) {
+		for (const name of ['All cameras', 'Setup & profiles', 'Health', 'Calibration']) {
 			await readableFocus(button(nav, name), font(14));
 			await setup.keyboard.press('Tab');
 		}
@@ -1970,3 +1972,129 @@ for (const [width, scale] of cameraLayouts) {
 		assert.deepEqual(state.writes, []);
 	});
 }
+
+test('Home Assistant first run lists every source without starting processing or opening media', async t => {
+	const {page} = await dashboard(t);
+	const camera = (entity, name, status) => ({
+		camera_entity:'camera.' + entity, name, status, preview_enabled:false, preview_changed:false, source_revision:'a'.repeat(64)
+	});
+	const cameras = [
+		camera('garden','Garden','available'), camera('garden_sub','Garden · Low resolution','available'),
+		camera('porch','Porch','unavailable'), camera('drive','Driveway','disabled'),
+		camera('old','Previous camera','missing')
+	];
+	cameras[2].sensor_entity = 'binary_sensor.porch_person';
+	cameras[4].zone = 'entry';
+	const catalog = {cameras, zones:['entry'], states_available:true, registry_available:true, settings_available:true};
+	const calls = [];
+	const jpeg = await page.screenshot({type:'jpeg', clip:{x:0,y:0,width:16,height:16}});
+	await page.route(origin+'/api/cameras/**', async route => {
+		const request = route.request();
+		const path = new URL(request.url()).pathname.slice('/api/cameras/'.length);
+		calls.push(request.method()+' '+path);
+		if (path.endsWith('/zone')) {
+			assert.equal(path, 'camera.garden/zone');
+			const data = request.postDataJSON();
+			Object.assign(cameras[0], data ?? {zone:null,zone_label:null});
+			return route.fulfill({json:cameras[0]});
+		}
+		assert.equal(request.headers()['x-havencore-dashboard'], 'cameras');
+		assert.equal(request.headers().authorization, undefined);
+		if (path === 'overview') return route.fulfill({json:catalog});
+		if (path === 'camera.garden/preview') {
+			assert.equal(request.method(),'PUT');
+			const body = request.postDataJSON();
+			assert.deepEqual(body,body.enabled ? {enabled:true,source_revision:'a'.repeat(64)} : {enabled:false});
+			cameras[0].preview_enabled = body.enabled;
+			return route.fulfill({json:cameras[0]});
+		}
+		assert.equal(path,'camera.garden/snapshot');
+		return route.fulfill({body:jpeg,contentType:'image/jpeg'});
+	});
+	await page.goto(origin+'/cameras');
+	const garden = page.getByRole('article',{name:'camera.garden',exact:true});
+	await page.getByText('2 of 5 available').waitFor();
+	assert.equal(await page.getByRole('article').count(),5);
+	assert.equal(await button(page,'Enable stills').count(),5);
+	assert.ok(await button(page.getByRole('article',{name:'camera.drive'}),'Enable stills').isDisabled());
+	assert.deepEqual(calls,['GET overview']);
+	await cameraRender(page, 'first-run', page.getByRole('heading',{name:'2 of 5 available'}));
+	await page.getByLabel('Find a camera').fill('garden_sub');
+	assert.equal(await page.getByRole('article').count(),1);
+	await page.getByLabel('Find a camera').fill('');
+	await button(garden,'Enable stills').press('Enter');
+	await button(garden,'Show still').waitFor();
+	await page.reload();
+	await button(garden,'Show still').waitFor();
+	assert.deepEqual(calls,['GET overview','PUT camera.garden/preview','GET overview']);
+	await button(garden,'Set location').click();
+	await garden.getByLabel('Zone ID').fill('side');
+	await garden.getByLabel('Display label').fill('Side gate');
+	await cameraRender(page, 'camera-location', button(garden,'Save location'));
+	await button(garden,'Save location').click();
+	await button(garden,'Side gate').click();
+	await garden.getByLabel('Zone ID').fill('');
+	await button(garden,'Save location').click();
+	await garden.getByText('Location cleared.').waitFor();
+	assert.equal(cameras[4].zone,'entry');
+	await button(garden,'Show still').click();
+	await garden.locator('img').waitFor();
+	await button(garden,'Disable stills').click();
+	await button(garden,'Enable stills').waitFor();
+	assert.equal(await page.locator('article img').count(),0);
+	assert.deepEqual(calls.slice(3),['PUT camera.garden/zone','DELETE camera.garden/zone',
+		'GET camera.garden/snapshot','PUT camera.garden/preview']);
+	assert.equal(cameras.some(c => c.preview_enabled), false);
+});
+
+test('Home Assistant first run distinguishes outages, empty results and uncertain writes', async t => {
+	const {page} = await dashboard(t,320);
+	const data = structuredClone(fixtures['/cameras/overview']);
+	data.registry_available = false;
+	let writes = 0;
+	await page.route(origin+'/api/cameras/overview',route => route.fulfill({json:data}));
+	await page.route(origin+'/api/camera-setup',route => route.fulfill({status:503,json:{}}));
+	await page.route(origin+'/api/cameras/camera.porch/preview', route => { writes++; return route.abort(); });
+	await page.goto(origin+'/cameras');
+	await page.getByText(/registry unavailable/).waitFor();
+	await button(page,'Enable stills').click();
+	await page.getByText(/Could not verify/).waitFor();
+	data.states_available = false;
+	data.cameras = [];
+	await button(page,'Refresh cameras').click();
+	await page.getByText(/states unavailable/).waitFor();
+	assert.equal(await page.getByText(/No cameras found/).count(),0);
+	data.states_available = data.registry_available = true;
+	await button(page,'Refresh cameras').click();
+	await page.getByText(/No cameras found/).waitFor();
+	await button(page,'Setup & profiles').click();
+	await button(page,'Show all cameras').click();
+	await page.getByText(/No cameras found/).waitFor();
+	assert.equal(writes,1);
+});
+
+test('Home Assistant stills close on hide and a changed identity can only be disabled', async t => {
+	const {page} = await dashboard(t);
+	const data = structuredClone(fixtures['/cameras/overview']);
+	const cam = data.cameras[0];
+	cam.preview_enabled = true;
+	let requests = 0;
+	await page.route(origin+'/api/cameras/overview', route => route.fulfill({json:data}));
+	const jpeg = await page.screenshot({type:'jpeg', clip:{x:0,y:0,width:16,height:16}});
+	await page.route(origin+'/api/cameras/camera.porch/snapshot', route => {
+		requests++;
+		return route.fulfill({body:jpeg,contentType:'image/jpeg'});
+	});
+	await page.goto(origin+'/cameras');
+	await button(page,'Show still').click();
+	const picture = page.getByRole('img',{name:'Requested still from Porch'});
+	await picture.waitFor();
+	await page.evaluate(() => window.dispatchEvent(new Event('pagehide')));
+	await picture.waitFor({state:'detached'});
+	cam.preview_changed = true;
+	await button(page,'Refresh cameras').click();
+	await page.getByText(/Camera identity could not be verified/).waitFor();
+	assert.equal(await button(page,'Show still').count(),0);
+	assert.ok(await button(page,'Disable stills').isEnabled());
+	assert.equal(requests,1);
+});

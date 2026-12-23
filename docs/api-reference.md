@@ -1224,8 +1224,40 @@ for invalid commands. On 409 discard the review and read again. On
 410 restart the example. Each process keeps up to 128 runs in memory.
 A run expires after 15 minutes or earlier on eviction or restart.
 
+### Dashboard camera overview
+
+[All cameras](services/camera/runbook.md#first-run) uses the existing HA
+connection and agent database. Use a restricted admin network. This
+dashboard has no login. These three routes require
+`X-HavenCore-Dashboard: cameras`, no Authorization and the same browser
+origin checks as [setup](#dashboard-camera-setup). PUT requires Origin.
+Replies are private and uncached. No paired or display grants are involved.
+
+| Request | Behavior |
+|---|---|
+| `GET /api/cameras/overview` | Union of HA camera states, camera registry entries and previously configured locations or still permissions. Deduplicates by exact HA entity. Returns `cameras`, `zones`, `states_available`, `registry_available` and `settings_available`. No media or writes. |
+| `PUT /api/cameras/{entity}/preview` | Send `{"enabled":true,"source_revision":"…"}` with this row's revision or `{"enabled":false}` to withdraw access even during an HA outage. Returns `camera_entity` and `preview_enabled`. Each permission starts off and persists in `agent_state`. No image request. |
+| `GET /api/cameras/{entity}/snapshot` | Recheck the saved choice, identity and availability. Fetch one HA proxy JPEG up to 8 MiB without redirects. Recheck the choice after download. No URL, worker masks, storage or automatic refresh. |
+
+Each row contains `camera_entity`, `name`, `status`, optional
+`sensor_entity`, `zone`, `zone_label`, `preview_enabled`, `preview_changed`
+and an opaque `source_revision`. Availability reflects HA metadata only.
+Other states are `off`, `disabled`, `unavailable`, `missing` and
+`unverified`. Missing registry access can hide disabled entities.
+A legacy person sensor is a hint only. Discovery never infers a stream
+role or publishes a worker configuration.
+
+The revision checks the entity and any registry and device IDs seen
+at discovery. Without registry identity only the entity name is available.
+Withdraw access before replacing or reusing IDs. If identity changes,
+verify the camera, disable stills and enable again. Denials return 403,
+changed or unavailable sources can return 409, invalid requests 422 and
+service failures 502 or 503. Refresh after an uncertain save.
+[Location changes](#cameras-zone-mapping) remain independent.
+
 ### Dashboard camera setup
 
+Use [dashboard overview](#dashboard-camera-overview) even when shadow is off.
 CAM-08e adds `GET /api/camera-setup` and `POST /api/camera-setup`. Keep
 these on the trusted dashboard network. Send `X-HavenCore-Dashboard: camera-setup`
 without Authorization. Only same-origin browser requests are accepted.
@@ -1495,8 +1527,8 @@ end-to-end flow.
 
 | Method | Endpoint | Purpose |
 |--------|----------|---------|
-| `GET`    | `/api/cameras` | Returns `{cameras: [...], zones: [...]}`. `cameras[]` is the discovered HA camera list (proxied from face-rec's `/api/cameras`) left-joined with `camera_zones` — each row is `{camera_entity, sensor_entity, camera_exists, current_state, zone, zone_label, notes, updated_at}`. Orphan rows whose entity_id is no longer reported by face-rec are still included so they can be cleaned up. `zones[]` is the distinct list of in-use zone slugs for autocomplete |
-| `PUT`    | `/api/cameras/{entity}/zone` | Upsert. Body: `{zone: string, zone_label?: string, notes?: string}`. `entity` is the HA camera entity_id (e.g. `camera.front_duo_3_clear`); the path uses FastAPI's `:path` converter so `.` is preserved |
+| `GET`    | `/api/cameras` | Returns `{cameras: [...], zones: [...]}`. `cameras[]` is the legacy person-sensor list (proxied from face-rec's `/api/cameras`) left-joined with `camera_zones` — each row is `{camera_entity, sensor_entity, camera_exists, current_state, zone, zone_label, notes, updated_at}`. Orphan rows whose entity_id is no longer reported by face-rec are still included so they can be cleaned up. `zones[]` is the distinct list of in-use zone slugs for autocomplete |
+| `PUT`    | `/api/cameras/{entity}/zone` | Upsert with `{zone: string, zone_label?: string, notes?: string}`. Omit notes to preserve them or send null to clear. `entity` is the HA camera entity_id (e.g. `camera.front_duo_3_clear`); the path uses FastAPI's `:path` converter so `.` is preserved |
 | `DELETE` | `/api/cameras/{entity}/zone` | Clear the assignment. Returns `{camera_entity, deleted: bool}` |
 
 ### Dashboard permissions
