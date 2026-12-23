@@ -30,6 +30,17 @@ The [device trial](havencore-project.md#device-checks) is tracked separately.
 
 ## Camera service follow-ups
 
+- **Explain missed person tracks before expanding CAM-16.** The
+  [limited comparison](services/camera/verification.md#temporary-camera-comparison)
+  exposed a gap between single detections and reliable matches. Add
+  anonymous burst counts for person candidates, new tracks, weak or
+  ambiguous links, reliable matches and missed samples. Measure the
+  trigger-to-first-frame delay and gaps between distinct frames. Replay
+  synthetic edge crossings, blur, sparse samples and multiple subjects.
+  Compare a short in-memory pre-trigger buffer with the existing burst.
+  Keep identity and review eligibility independent of a person detection.
+  Check timing and false positives before changing thresholds or hardware.
+
 Follow the [active queue](next-steps.md) for production readiness.
 The [camera plan](camera-plan.md) and [completed steps](havencore-project.md#camera-work)
 cover the earlier face work.

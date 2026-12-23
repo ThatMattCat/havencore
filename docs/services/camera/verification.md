@@ -6,6 +6,7 @@ These are proposed experiments and release criteria. The
 [offline smoke test](../../../services/camera/README.md#offline-smoke-test)
 covers synthetic logic only. The [USB check](#usb-coral-results) used
 generated pixels. [Dashboard discovery](#live-dashboard-release) is live.
+The [limited comparison](#temporary-camera-comparison) ended early.
 Extended trials and the new processor rollout remain pending.
 Use generated fixtures and isolated data stores for coding.
 Record hardware checks,
@@ -2331,6 +2332,41 @@ This verifies access to the dashboard. Recognition accuracy and missed
 visitors still require a separate trial. The new worker, shadow, pilot
 and camera alert map remain off. The full processing release still needs
 the [operator checks](operator.md).
+
+## Temporary camera comparison
+
+2026-12-23 UTC. The owner approved a metadata review, then a time-limited
+single-source [legacy mirror](../../../services/camera/README.md#passive-legacy-comparison-and-rollback)
+with no exclusions or pauses on that source. The private worksheet still
+blocks full rollout. HA recovery, deletion history, other privacy paths
+and kiosk consent need verification. The trial made no ownership change.
+
+- Rehearsed the pinned CPU worker on generated input and checked automatic
+  shutdown without a camera. Used independent time limits, private sockets,
+  transient SQL and media storage and an internal network for the worker
+  and face service only. One mapped MQTT burst source, shadow mode, dry
+  run, no HA or RTSP session from the worker. No new media retention,
+  recognition, learning, audio, delivery or paired feed.
+- Both owner-confirmed test passes triggered the existing service.
+  The worker scanned all 12 samples at a mean of 62 ms per scan, with
+  no gaps or timeouts. Neither burst produced a reliable person match.
+  Stopped early and removed the worker, isolated broker, database,
+  socket volumes and network. Verified the original face configuration,
+  model, MQTT subscription, HA discovery, permissions and rules. Other
+  services kept their container IDs. Kiosk playback was not observed.
+- With separate permission, checked only the two existing middle frames
+  saved by the face service. The recorded outcomes were `no_face` and
+  `uncertain`. Neither qualified for review. The mirror groups ambiguous
+  subjects with unusable faces. One saved frame cannot establish why
+  another frame in a burst was ambiguous.
+- Offline CPU inference on those two stills returned a high-scoring person
+  on one and no person on the other. Extra square tiles and full resolution
+  did not recover the miss. These stills cannot reproduce the full burst.
+  [LegacySource.complete](../../../services/camera/haven_camera/legacy.py)
+  counts a person only on a reliable [track association](../../../services/camera/haven_camera/tracking.py).
+  A single detection can therefore appear under `other`. Keep the trial
+  separate from accuracy estimates. [Measure each stage](../../todo.md#camera-service-follow-ups)
+  before another live comparison.
 
 ## Release and recovery
 

@@ -386,6 +386,15 @@ the metadata-only check passed. Leave Frigate recording. No manual
 inventory is needed for discovery. Live images and location edits are
 outside that check.
 
+**CAM-16 limited trial, 2026-12-23 UTC.** The owner separately authorized
+the metadata review, one temporary comparison and review of its two
+existing test stills. [Stopped and restored](services/camera/verification.md#temporary-camera-comparison)
+after missed tracks. Hold expansion. The [phone build](../../havencore-companion-app/docs/companion-roadmap.md#implementation-handoff)
+passed assembly and lint, 150 uncached focused tests, package verification
+and in-place installation. No tablet update. Recorded [device checks](havencore-project.md#device-checks)
+and [diagnostic work](todo.md#camera-service-follow-ups).
+The full CAM-15 release and CAM-16 acceptance remain open.
+
 For the full processing release use the [operator appendix](services/camera/operator.md)
 and [release criteria](services/camera/verification.md#release-and-recovery).
 Agree on the private read-only review first. Obtain separate approval for

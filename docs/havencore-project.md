@@ -11,15 +11,17 @@ transcripts, private server details and credentials stay out of Git.
 **Camera dashboard live, 2026-12-23 UTC.** [All cameras](services/camera/runbook.md#first-run)
 at `/cameras` lists Home Assistant camera entities without a manual
 inventory. [Live discovery](services/camera/verification.md#live-dashboard-release)
-passed. Stills remain off and phone and display grants are unchanged.
+passed. The owner selected dashboard stills. Phone and display grants
+are unchanged. The [personal phone update](../../havencore-companion-app/docs/companion-roadmap.md#implementation-handoff)
+is installed. The temporary comparison ended with the original services restored.
 Keep Frigate recording, the existing face service and routines
 authoritative, the new processor off and
 `AUTONOMY_CAMERA_ALERTS={}`. The [continuous recording plan](camera-plan.md#continuous-recording-plan)
 is future work.
 
-**Next decision.** The owner can try the synthetic Calibration tab and
-choose whether to share stills for an individual view. Location changes
-can affect routines. The full processing rollout retains the CAM-15b
+**Next decision.** Hold expansion after the [CAM-16 comparison](services/camera/verification.md#temporary-camera-comparison).
+Separate single-frame person detections from confirmed tracks and check
+burst timing before another approved trial. The full rollout retains the CAM-15b
 [operator checks](services/camera/operator.md), [Android checklist](../../havencore-companion-app/docs/mobile-design.md#camera-release-checks)
 and [remaining gates](next-steps.md#owner-approved-rollout).
 
@@ -330,6 +332,12 @@ loopback HTTPS comparison of synthetic HEVC video and AAC audio. See
 [Android checks](../../havencore-companion-app/docs/companion-roadmap.md#implementation-handoff).
 
 ### Deployment and hardware evidence
+
+- **Personal phone, 2026-12-23 UTC.** Updated the existing signed debug
+  installation in place from companion `20c3ff6`. The installed APK
+  matched the local build and the launcher resolved. See [build and
+  test results](../../havencore-companion-app/docs/companion-roadmap.md#implementation-handoff).
+  The tablet was unchanged. No on-device camera or pairing test.
 
 - **Camera dashboard, 2026-12-23 UTC.** Deployed server `46bedfe` with
   new dashboard assets on the rehearsed agent runtime. Recreated only
@@ -1617,9 +1625,20 @@ household media, real notifications and deployment remain separate.
 
 ## Device checks
 
+**CAM-16 limited comparison, 2026-12-23 UTC.** The owner authorized
+one temporary passive mirror after a private metadata review and
+confirmed the source had no exclusions or pauses. The CPU worker
+processed both test passes without scan gaps but confirmed no person
+track. Stopped early, removed the isolated trial and verified the
+original face service, broker connection, HA list and grants.
+The owner separately allowed inspection of the two existing test
+stills. See [results and limits](services/camera/verification.md#temporary-camera-comparison).
+Keep processing off pending [diagnostics](todo.md#camera-service-follow-ups)
+and separate approval. The full preflight and kiosk checks remain open.
+
 **Camera dashboard, 2026-12-23 UTC.** The approved release and metadata
 check passed. Every linked HA camera device had an available view.
-Disabled entities stayed disabled. The next owner check is the
+Disabled entities stayed disabled. See the
 [first run](services/camera/runbook.md#first-run). No camera setting
 change, physical phone or kiosk check, live recognition trial or
 processing cutover was part of this check.
