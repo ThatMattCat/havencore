@@ -34,8 +34,8 @@ def stages(profile):
         "decode": calls["decode", "decode"],
         "native_rgb": calls["_masked", "reformat"],
         "native_mask": calls["_masked", "apply_to"],
-        "resize": calls["_preview", "reformat"],
-        "preview_mask": calls["_preview", "apply"],
+        "resize": calls["_resize", "reformat"],
+        "preview_mask": calls["_resize", "apply"],
         "write": calls["_preview", "write"] + calls["_regions", "write"],
         "reply": calls["_preview", "readline"],
     }

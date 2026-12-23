@@ -202,6 +202,9 @@ class SettingsStore:
         )
         # Never revive a revoked derivative or lengthen an existing deadline,
         # even if two revisions are published between maintenance runs.
+        self.db.execute(
+            "UPDATE camera_recording_replays SET status='cancelled' WHERE status='pending'"
+        )
         visible = {
             key: c.mask_revision
             for key, c in cameras.items()

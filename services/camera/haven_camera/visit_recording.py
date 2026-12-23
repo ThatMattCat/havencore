@@ -34,11 +34,13 @@ class VisitRecording:
         if self.main is None:
             self.counts["unavailable"] += 1
         self._visit = None
+        self._live = None
         self._writer = asyncio.Lock()
         self._windows: dict[UUID, Window] = {}
         self._tasks = set()
 
     def tick(self, live, now):
+        self._live = live
         # A committed tick can close the visit without another Fluent frame.
         # Allow delayed and reordered packets to arrive, even after closure.
         for window in self._windows.values():
@@ -49,6 +51,10 @@ class VisitRecording:
             ):
                 window.packets.close()
                 window.finished.set_result(None)
+
+    @property
+    def busy(self):
+        return self._live is not None or bool(self._windows)
 
     def observe(self, visit, update, recorded, now):
         self.tick(visit, now)
@@ -139,6 +145,8 @@ class VisitRecording:
                     return
                 await asyncio.to_thread(slot.publish, video)
                 self.counts["published"] += 1
+                if slot.replay_skipped:
+                    self.counts["replay_skipped"] += 1
                 gaps = await asyncio.to_thread(lambda: video.gaps)
                 self.counts["gaps"] += len(gaps)
                 self.counts["missing_ms"] += sum(g.end_ms - g.start_ms for g in gaps)

@@ -6540,6 +6540,82 @@ or client playback of originals yet. Sustained disk capacity and hardware
 timing remain unverified. No household inputs, physical USB, SMB, live
 access, deployment or notifications.
 
+### Recorded replay
+
+CAM-28a, 2026-12-23 UTC. Camera 0.35.22, CPython 3.10.12, PyAV 16.1.0,
+ONNX Runtime 1.23.2 and disposable PostgreSQL. Repeat the
+[generated cases](../../../services/camera/tests/test_recorded_replay.py)
+with the [recorded replay procedure](../../../services/camera/README.md#recorded-replay).
+Both paced runs used the pinned CPU SSD for Clear. Each reader opened
+once and neither stalled. The first report remained visible and its
+closed revision stayed unchanged. No face requests or delivery.
+
+| Paced input | H.264 loopback RTSP | HEVC file, 7,680 × 2,160 |
+|---|---:|---:|
+| Fluent detector | CPU, motion and focus | Simulated Coral, tiled CPU session |
+| First report from motion | 269 ms | Motion disabled |
+| Fluent scans / overwritten previews / scan gaps at publication | 25 / 0 / 0 | 53 / 2 / 0 |
+| Peak writer packets / bytes | 34 / 18,065 | 42 / 328,659 |
+| Dropped packets / missing review time | 0 / 801 ms | 0 / 1,400 ms |
+| Stored bytes with index | 62,767 | 611,793 |
+| Clear samples / CPU calls | 38 / 38 | 34 / 68 |
+| Peak observed queue age | 1,644 ms | 6,852 ms |
+| Enqueue to completion | 1,740 ms | 6,881 ms |
+| Observed queue drain | 1,706 ms | 6,834 ms |
+| Process / reaped child CPU time during replay | 5.61 / 0.42 s | 19.72 / 4.87 s |
+
+Peak age samples the oldest pending job, including active work. Drain
+starts at the first nonempty poll. Completion includes time before that
+poll. CPU seconds include concurrent work in the test process and exclude
+detector startup. Both jobs were partial. The missing intervals matched
+the private indexes. The HEVC pre-roll started before available video.
+The 20 fps original produced 10 samples per recorded second, even when
+processing took longer than playback.
+
+**Reader protection.** An initial attempt constructed the two Clear
+sessions on a background thread during the first job. The event loop
+paused for 3.83 and 3.80 seconds. Both RTSP readers crossed the three-second
+stall deadline and reconnected even with a longer generated stream.
+Loading both sessions before opening the readers fixed the reset. A
+simulated model setup failure left the recording readable and pending.
+A healthy restart replayed it without any live packets.
+
+The controlled-clock cases used real muxing, decoding, scanning, tracking
+and SQL with scripted detections.
+
+- A visit still settling at 39 seconds had no job. A separate closed
+  visit waiting on a 20-second tail also had no job. The 37.7-second
+  HEVC review retained all 377 scheduled pictures after eviction from
+  a six-second ring. UTC anchors and reordered packet numbers matched.
+  A person, an animal and a vehicle produced separate confirmed tracks.
+- With a two-job test cap, capture interrupted replay. All three originals
+  published without drops or gaps. Two jobs finished and the third was
+  skipped. Peak pending age reached 1,086 ms. Drain took 1,570 ms.
+- A stop after three samples left one pending job. A new writer with an
+  empty ring replayed all 60 samples. Another restart did no work.
+  A transient timeout succeeded on retry. Three successive timeouts
+  ended in failure with the original and first report intact.
+- A settings change cancelled queued work. Blocking media prevented
+  opening it. Erasure after one sample removed the job and files. A
+  visit revision change at commit rejected the result.
+- A missing reordered picture left gaps at 1,300–1,400 and 1,600–2,000 ms.
+  The tracker restarted across each hole. Both intervening pictures
+  survived. An entirely missing six-second interval yielded zero samples.
+
+All 609 camera tests passed across nine disposable databases, including
+15 new replay checks. The source archive and wheel built. All 70 replay,
+recording, storage and Clear tracking tests passed again against the
+unpacked wheel. Compared with 0.35.21 the schema added only
+`recorded_replay`, default false. The generated API and event reference
+changed only in version numbers. Ruff, README examples, changed links
+and all three queue tests passed.
+
+**Limits.** These short trials establish recovery and bounded admission.
+They cannot establish sustained capacity for consecutive full-size events.
+The worker emits provisional updates only. Publishing tracks, recognition,
+timed annotations and client playback remain open. No physical USB, SMB,
+household access, deployment or real notifications. Keep the pilot off.
+
 ## Release and recovery
 
 Use the [quick start](runbook.md) for dashboard access.

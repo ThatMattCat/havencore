@@ -107,6 +107,7 @@ def _run(args: argparse.Namespace) -> str:
                             "recognition": c.camera.recognition.enabled,
                             "clear_replay": c.camera.clear_replay,
                             "local_recording": c.camera.local_recording,
+                            "recorded_replay": c.camera.recorded_replay,
                             "media": c.camera.media.model_dump(),
                             "enabled": c.camera.enabled,
                         }

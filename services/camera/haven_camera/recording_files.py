@@ -29,7 +29,7 @@ class StoredRecording(RecordingIndex):
     review_at: datetime
 
 
-def _digest(directory, name, size, *, sync=False):
+def _digest(directory, name, size, *, sync=False, pins=None):
     digest = sha256()
     with directory.private_file(name, size) as (file, actual):
         if actual != size:
@@ -37,9 +37,14 @@ def _digest(directory, name, size, *, sync=False):
         if sync:
             os.fsync(file.fileno())
         while block := file.read(1 << 20):
+            if pins is not None:
+                pins.check()
             digest.update(block)
         if file.tell() != size:
             raise MissingMedia
+        if pins is not None:
+            file.seek(0)
+            pins.retain(file)
     return digest.hexdigest()
 
 
@@ -133,7 +138,9 @@ def seal(
     return size, sha256(data).digest()
 
 
-def verify(volume: Volume, key: UUID, size: int, digest: bytes) -> StoredRecording:
+def verify(
+    volume: Volume, key: UUID, size: int, digest: bytes, *, pins=None
+) -> StoredRecording:
     """Verify the catalog digest before interpreting the private index."""
     root = volume.root / (key.hex + ".event")
     try:
@@ -145,6 +152,8 @@ def verify(volume: Volume, key: UUID, size: int, digest: bytes) -> StoredRecordi
                 data = file.read(length + 1)
             if len(data) != length or sha256(data).digest() != digest:
                 raise MissingMedia
+            if pins is not None:
+                pins.check()
             index = json.loads(data)
             if index["version"] != 1 or index["id"] != key.hex:
                 raise MissingMedia
@@ -154,7 +163,8 @@ def verify(volume: Volume, key: UUID, size: int, digest: bytes) -> StoredRecordi
                 length += item["size"]
                 if (
                     length > size
-                    or _digest(directory, name, item["size"]) != item["digest"]
+                    or _digest(directory, name, item["size"], pins=pins)
+                    != item["digest"]
                 ):
                     raise MissingMedia
                 segments.append(

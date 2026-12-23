@@ -32,7 +32,9 @@ The [next architecture](../../docs/camera-integration.md#local-event-recording)
 copies original Clear video to local storage and defers detailed
 analysis until the event closes. The [guarded recorder](#guarded-event-recording)
 uses the [private writer](#local-event-recording) and [visit storage](#visit-recording-storage)
-on generated inputs. It defaults off. Deferred analysis is still planned.
+on generated inputs. [Recorded replay](#recorded-replay) can scan those
+originals after closure. Both options default off. Report updates from
+saved video are still planned.
 The [paired rehearsal](#rehearse-a-connected-visit) covers optional consumers.
 The [private preflight](../../docs/services/camera/preflight.md) compares
 a local worksheet with settings and inventory. Run the synthetic example
@@ -85,7 +87,8 @@ haven-camera-settings validate fixtures/settings.yaml --inventory fixtures/inven
 
 `schema` generates JSON Schema for both inputs, including capture units,
 bounds, expected restart costs and preset overrides. `validate` reports
-effective capture, score, `clear_replay` and `local_recording` settings in camera order.
+effective capture, score, `clear_replay`, `local_recording` and
+`recorded_replay` settings in camera order.
 The first example inherits a 64 MiB ring from its profile, sets five
 samples/s explicitly and combines two masks. The second inherits a 12 s post-roll.
 
@@ -2786,8 +2789,8 @@ detector: {preferred: cpu, motion: true, activity: {focus: true}}
 - Leave `clear_replay`, recognition, stills and sound off. The broker
   stays offline. Fluent uses the usual zones, motion, periodic scans
   and tracker with CPU or the warm Coral pool and CPU fallback. Clear
-  supplies only compressed video. There is no face request, RGB clip
-  encoder, Clear detector or post-event job in this mode.
+  supplies only compressed video. Recording alone makes no face request
+  and starts no RGB clip encoder, Clear detector or post-event job.
 - The [coordinator](haven_camera/visit_recording.py) subscribes on the
   first committed confirmed object. It requests the configured pre-roll
   and renews the tail on each confirmed match, including those between
@@ -2829,6 +2832,70 @@ HAVEN_CAMERA_TEST_LOOPBACK=1 PYTHONPATH=.:tests python -B -m unittest -v test_vi
 ```
 
 See [guarded recording results](../../docs/services/camera/verification.md#guarded-event-recording).
+
+### Recorded replay
+
+Camera 0.35.22 adds an optional [background worker](haven_camera/recorded_replay.py)
+to [guarded event recording](#guarded-event-recording). Use generated
+media only. With writers stopped, run `haven-camera-settings init` on
+the disposable catalog to add `camera_recording_replays`. In a new
+approved revision add these camera fields to the recording example.
+Use the actual preview and original dimensions for the fixture.
+
+```yaml
+recorded_replay: true
+recognition: {enabled: false, sub: [540, 320], main: [1080, 640]}
+```
+
+- **Admission.** The same transaction that publishes the original under
+  a closed visit queues its recording UUID and closed visit revision.
+  No backfill. Up to eight jobs can be pending, including the current
+  attempt and retries. When full, the new recording stays ready with
+  replay status `skipped`. The recording budget and expiry still apply.
+- **Priority.** The service loads a separate CPU detector before opening
+  readers. Model setup can stall Python long enough to lose both feeds.
+  A failed setup leaves capture available and jobs waiting for a healthy
+  restart. The worker checks for new visits and outstanding writers before
+  starting work and between pictures. Verification can yield between
+  blocks. A decode or scan already underway can finish. No analysis
+  runs under a media lock or on the capture database connection.
+- **Recorded clock.** The [decoder](haven_camera/recorded_decoder.py)
+  receives one verified, read-only segment descriptor. It checks decoded
+  presentation times against exact source ticks relative to the opening
+  keyframe. The review clock starts at `review_at` for `start_ms`.
+  Sample at `capture.detect_fps` in recorded time. Skip lead-in and
+  references outside the review interval. A gap or new segment starts
+  fresh tracks. Missing coverage, including an empty original, produces
+  `partial`. A full pass produces `complete`. These are private job
+  states. Both leave the visit at `first_pass_only`. No recognition,
+  annotation writes, new client routes or notices.
+- **Recovery.** One guarded supervisor consumes the oldest eligible job.
+  During work the row stays `pending`. Stop and restart with the same
+  approval to replay an interrupted job from the beginning. A failure
+  backs off before retry. Three failures mark the job `failed`. Recheck
+  the current writer, camera, closed visit revision and media before
+  reading and committing. A changed visit or new settings revision
+  cancels pending work. Erasure or expiry removes it with the original.
+  To resume capture alone, stop the worker and publish a new reviewed
+  revision omitting `recorded_replay`. Keep clip permissions unchanged.
+- **Measurement.** Authenticated health counts include `replay_pending`,
+  `replay_peak_pending`, `replay_oldest_ms`, `replay_peak_age_ms`,
+  `replay_yields`, `replay_retries`, `replay_failed`, `replay_partial`,
+  `replay_complete` and `recording_replay_skipped`. Age starts at enqueue.
+  `replay_drain_ms` measures the last observed nonempty queue through its
+  return to empty, including pauses. In the [private load counters](#private-load-counters),
+  `clear_finish_ms` includes queue wait and retries. Sample throughput
+  counts successful passes including pauses. Check live preview overwrites,
+  report latency, writer backlog, packet drops and recording gaps separately.
+
+Use the same disposable database, loopback fixtures and pinned CPU model
+as for the guarded recorder. From `services/camera` run the
+[replay tests](tests/test_recorded_replay.py) and compare the
+[generated results](../../docs/services/camera/verification.md#recorded-replay).
+
+```sh
+HAVEN_CAMERA_TEST_LOOPBACK=1 PYTHONPATH=.:tests python -B -m unittest -v test_recorded_replay test_visit_recording test_recording_store
+```
 
 ### Guarded two-pass worker
 
@@ -3029,9 +3096,9 @@ HAVEN_CAMERA_TEST_LOOPBACK=1 python -B -m unittest discover -s tests -p test_pil
   the existing privacy rules. A later resume cannot unblock those files.
 - For a planned switchback disable the agent pin and drain old automation
   and delivery work. Stop the pilot and wait for the readers, matcher
-  requests and media writer to finish. Publish a fresh production
+  requests, recorded replay and media writer to finish. Publish a fresh production
   revision with `owner: legacy`, `delivery: dry_run`, sound disabled
-  and both `clear_replay` and `local_recording` omitted.
+  and `clear_replay`, `local_recording` and `recorded_replay` omitted.
   Keep the camera enabled, same ID, source, host inventory and media
   permissions. The legacy HA path cannot honor masks. A pause, existing
   mask or changed binding blocks the handoff. Leave capture off if the
@@ -3904,6 +3971,7 @@ and [upgrade steps](EXTENDING.md#upgrade-or-revert).
 
 | Package | Adapter interface | Scenario and report | Settings | Models and live contracts |
 |---|---|---|---|---|
+| 0.35.22 | [Recorded replay](#recorded-replay) | Generated closed visits and restart | Initialize the queue, `recorded_replay` defaults off | Same model and client routes |
 | 0.35.21 | [Guarded event recording](#guarded-event-recording) | Generated CPU and simulated Coral visits | Camera `local_recording` defaults off | Same models and client routes |
 | 0.35.20 | [Visit recording storage](#visit-recording-storage) | Generated originals and recovery | Initialize the recording catalog | Same pilot and client routes |
 | 0.35.19 | Original packet durations and private [local recording](#local-event-recording) | Generated H.264 and HEVC, staged files only | No changes | Same history-only pilot |

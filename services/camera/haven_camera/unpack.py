@@ -41,6 +41,11 @@ def _write_regions(output, sequence, frame, mask, regions):
     _regions(output, sequence, _masked(frame, mask), regions)
 
 
+def _resize(rgb, size, small_mask):
+    small = rgb.reformat(*size, format="rgb24", interpolation="AREA")
+    return small_mask.apply(_rgb(small), *size)
+
+
 def _preview(source, output, sequence, frame, mask, small_mask, size):
     """Keep just this picture available for one round trip, even during flush."""
     if size is None:
@@ -48,8 +53,7 @@ def _preview(source, output, sequence, frame, mask, small_mask, size):
         return
     preview_bytes(size, frame.width, frame.height)
     rgb = _masked(frame, mask)
-    small = rgb.reformat(*size, format="rgb24", interpolation="AREA")
-    data = small_mask.apply(_rgb(small), *size)
+    data = _resize(rgb, size, small_mask)
     output.write(json.dumps([sequence, size]).encode() + b"\n")
     output.write(data)
     output.flush()

@@ -64,8 +64,15 @@ The [guarded recorder](verification.md#guarded-event-recording) in
 0.35.21 kept Fluent reports during simulated write failures and saved
 both codecs with CPU or simulated Coral on Fluent. It defaults off.
 The [local event workflow](../../camera-integration.md#local-event-recording)
-still needs post-closure analysis and playback checks. The history-only
+still needs updated reports and playback checks. The history-only
 release cannot save these originals.
+
+**CAM-28a update.** Camera 0.35.22 [replayed closed recordings](verification.md#recorded-replay)
+with a separate CPU detector, including after restart and ring eviction.
+Load the detector before opening either reader. Starting native sessions
+during capture stalled both generated feeds. Replay defaults off.
+Recognition, publishing the measured tracks and sustained queue capacity
+remain unverified on this path.
 
 The paired pilot and [panorama comparison](verification.md#supervised-decoder-crops)
 now share a selector that transfers masked head regions and gives each

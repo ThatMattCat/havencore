@@ -16,6 +16,8 @@ from .media_volume import MissingMedia, StoragePressure, locked_volume
 from .recording import Recording, RecordingLimits, StagedRecording
 from .video import Timestamp
 
+MAX_PENDING = 8
+
 
 @dataclass
 class Reservation:
@@ -28,6 +30,7 @@ class Reservation:
     limits: RecordingLimits
     directory: Path = field(repr=False)
     _job: Recording | None = field(default=None, init=False, repr=False)
+    replay_skipped: bool = field(default=False, init=False)
 
     @property
     def camera(self):
@@ -179,7 +182,7 @@ class Reservation:
             os.fsync(volume.fd)
             store._space(volume, [], finishing=self.id)
             with store._active(self.revision):
-                policy, _ = self._owner(publishing=True)
+                policy, revision = self._owner(publishing=True)
                 start = self._wall(video.start_ms - video.lead_in_ms)
                 expires = start + timedelta(seconds=policy.camera.media.clip.seconds)
                 now = store.clock()
@@ -214,6 +217,19 @@ class Reservation:
                     != 1
                 ):
                     raise Unavailable
+                if policy.camera.recorded_replay:
+                    # Admission is serialized by the publication lock. Never wait
+                    # for capacity or let a full queue displace a playable clip.
+                    (status,) = store.db.execute(
+                        """INSERT INTO camera_recording_replays
+                           (id,visit_id,visit_revision,status)
+                           SELECT %s,%s,%s,CASE WHEN count(*) < %s
+                               THEN 'pending' ELSE 'skipped' END
+                           FROM camera_recording_replays WHERE status='pending'
+                           RETURNING status""",
+                        (self.id, self.visit, revision, MAX_PENDING),
+                    ).fetchone()
+                    self.replay_skipped = status == "skipped"
                 if store.production:
                     store.pilot.check(self.camera, self.revision, store.visit_run)
         return self.id
@@ -265,7 +281,7 @@ def reserve(
 
 
 @contextmanager
-def read(store: EvidenceStore, camera: str, visit: UUID, key: UUID):
+def read(store: EvidenceStore, camera: str, visit: UUID, key: UUID, *, pins=None):
     """Private verified segments for a bounded local reader. Paths expire with this scope."""
 
     def current():
@@ -288,7 +304,7 @@ def read(store: EvidenceStore, camera: str, visit: UUID, key: UUID):
     with locked_volume(store._root, shared=True) as volume:
         size, digest, start, end, anchor = current()
         try:
-            video = recording_files.verify(volume, key, size, digest)
+            video = recording_files.verify(volume, key, size, digest, pins=pins)
         except (OSError, MissingMedia):
             raise Unavailable from None
         if (

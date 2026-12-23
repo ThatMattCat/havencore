@@ -261,6 +261,26 @@ closure at publication. If recording fails, retain the Fluent report.
 The [generated checks](verification.md#guarded-event-recording) cover
 the capture side. Post-event analysis remains separate.
 
+**Recorded replay.** The [0.35.22 worker](../../../services/camera/README.md#recorded-replay)
+is a separate opt-in for the guarded recorder. At finalization, save the
+closed revision and queue one job under the recording UUID. The volume
+lock serializes admission. The existing single supervisor and pilot
+locks limit consumption to one job. Keep the row pending during replay.
+On restart, a new writer for the same settings can read a visit from
+an older run. Recheck the active writer, closed visit revision, media
+ownership, expiry and erasure. Finish under the current settings and
+row locks. A new settings publication cancels the queue.
+
+Load the independent CPU sessions before starting the readers. Keep
+the live ring out of the replay path. Verify the original, retain only
+open descriptors for media access and release the volume lock before
+decoding. Use exact MP4 presentation offsets to identify pictures and
+recorded observation times to drive the sampling clock. Start new
+tracks after holes and segment boundaries. Pause between pictures for
+new activity and drain the child before releasing the guard. Keep the
+[private outcome](verification.md#recorded-replay) separate from clip
+readiness and visit stage. Track publication and recognition remain open.
+
 **Visit storage.** In the [generated rehearsal](verification.md#visit-recording-recovery)
 one immutable UUID identifies the recording revision. Its owner is the
 visit. The catalog keeps the visit revision at reservation for context.

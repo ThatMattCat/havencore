@@ -465,6 +465,7 @@ class Camera(Model):
     recognition: Recognition = Field(default_factory=Recognition)
     clear_replay: bool = Field(False, exclude_if=lambda value: not value)
     local_recording: bool = Field(False, exclude_if=lambda value: not value)
+    recorded_replay: bool = Field(False, exclude_if=lambda value: not value)
     min_score: Unit = Field(0.5, description="Object score fraction, hot")
     modes: list[ModeOverride] = Field(default_factory=list, max_length=3)
     zones: list[Zone] = Field(default_factory=list, max_length=16)
@@ -713,9 +714,9 @@ def resolve(settings: Settings, inventory: Inventory) -> dict[str, EffectiveCame
             raise SettingsError(
                 f"{path}.local_recording requires an unmasked dry-run pilot with clips alone"
             )
+        if camera.recorded_replay and not camera.local_recording:
+            raise SettingsError(f"{path}.recorded_replay requires local recording")
         if camera.clear_replay:
-            from .video import preview_bytes
-
             capture = result[camera.id].capture
             if (
                 not production
@@ -737,12 +738,16 @@ def resolve(settings: Settings, inventory: Inventory) -> dict[str, EffectiveCame
                 raise SettingsError(
                     f"{path}.clear_replay requires a 28 s, 64 MiB ring and at most 10 fps"
                 )
+        if camera.clear_replay or camera.recorded_replay:
+            from .video import preview_bytes
+
             try:
                 plane = camera.recognition.view(camera.id)
                 preview_bytes(plane.sub, *plane.main)
             except ValueError:
+                option = "recorded_replay" if camera.recorded_replay else "clear_replay"
                 raise SettingsError(
-                    f"{path}.clear_replay requires calibrated preview and main sizes"
+                    f"{path}.{option} requires calibrated preview and main sizes"
                 ) from None
         if camera.recognition.enabled:
             if (

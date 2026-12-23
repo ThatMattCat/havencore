@@ -23,6 +23,7 @@ from .legacy import LegacySource, millis
 from .media_volume import StoragePressure, locked_volume
 from .microphone import Microphone
 from .pilot import Pilot
+from .recorded_replay import RecordedReplay
 from .replay_evidence import ReplayEvidence
 from .settings import FRAME_MAX_AGE_MS, Inventory, Settings, resolve
 from .settings_io import SettingsError
@@ -213,6 +214,7 @@ class CameraWorker:
         self.last_sample = self.last_scan = self.lag_ms = None
         self.recording = None
         self.events = None
+        self.deferred = None
         self.evidence = evidence
         if evidence is not None and (
             not private
@@ -329,10 +331,13 @@ class CameraWorker:
             )
 
     async def run(self, stopping):
+        replay_task = None
         if self.config.camera.local_recording:
             self.events = VisitRecording(
                 self.source, self.evidence, self.config, stopping
             )
+            if self.deferred:
+                replay_task = asyncio.create_task(self.deferred.run(self.events))
         elif self.evidence is not None:
             self.recording = ReplayEvidence(
                 self.source, self.evidence, self.config, stopping
@@ -357,6 +362,8 @@ class CameraWorker:
                 await self.recording.finish()
             if self.events:
                 await self.events.finish()
+            if replay_task:
+                await replay_task
         self.ha.pending.clear()
         if self.source is not None and not self.retired and not self.store.pilot:
             for track in self.tracker.stop():
@@ -474,6 +481,10 @@ class CameraWorker:
             counts.update(
                 {f"recording_{key}": n for key, n in self.events.health().items()}
             )
+        if self.deferred:
+            counts.update(
+                {f"replay_{key}": n for key, n in self.deferred.counts.items()}
+            )
         if self.replay:
             counts.update({f"clear_{key}": n for key, n in self.replay.counts.items()})
         if self.faces:
@@ -559,6 +570,13 @@ class Shadow:
             or any(
                 worker.config.camera.clear_replay
                 and (not worker.replay or not worker.replay.backend.healthy())
+                for worker in self.cameras.values()
+            )
+            or any(
+                worker.deferred
+                and (
+                    not worker.deferred.backend or not worker.deferred.backend.healthy()
+                )
                 for worker in self.cameras.values()
             )
             or any(
@@ -973,9 +991,25 @@ class Shadow:
                     except Exception:  # noqa: BLE001 - native session errors stay private
                         # The independent Fluent model is already loaded.
                         streams = streams[:1]
-                workers.append(
-                    self._worker(config, streams, writer, evidence, clear=clear)
-                )
+                camera = self._worker(config, streams, writer, evidence, clear=clear)
+                if config.camera.recorded_replay:
+                    files = await asyncio.to_thread(
+                        EvidenceStore,
+                        await database(),
+                        self.root,
+                        self.inventory,
+                        self.revision,
+                        visit_run=writer.run_id,
+                        pilot=self.pilot,
+                    )
+                    camera.deferred = await asyncio.to_thread(
+                        RecordedReplay,
+                        files,
+                        config,
+                        self.models / "ssd_mobilenet_v1_12.onnx",
+                        self.pool.load.cameras[key],
+                    )
+                workers.append(camera)
             operations = [
                 self._watch(leader),
                 self._stop_microphones(),

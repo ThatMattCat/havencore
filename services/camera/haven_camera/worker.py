@@ -25,11 +25,12 @@ def backoff(failures: int) -> float:
     return random.uniform(ceiling / 2, ceiling)
 
 
-def worker(module: str):
+def worker(module: str, *, pass_fds=()):
     return subprocess_worker(
         sys.executable,
         "-m",
         module,
+        pass_fds=pass_fds,
         env={"PYTHONPATH": os.environ.get("PYTHONPATH", "")},
     )
 
@@ -47,7 +48,7 @@ async def _finish(operation):
 
 
 @asynccontextmanager
-async def subprocess_worker(*command, env: dict[str, str]):
+async def subprocess_worker(*command, env: dict[str, str], pass_fds=()):
     # Never place an endpoint on the command line or log native diagnostics.
     process, cancelled = await _finish(
         asyncio.create_subprocess_exec(
@@ -55,6 +56,7 @@ async def subprocess_worker(*command, env: dict[str, str]):
             stdin=asyncio.subprocess.PIPE,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.DEVNULL,
+            pass_fds=pass_fds,
             # The child needs its package, never other cameras' secrets or DB access.
             env=env,
             limit=4096,

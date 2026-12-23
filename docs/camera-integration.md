@@ -2,9 +2,9 @@
 
 **Current direction.** [Record Clear locally during the event](#local-event-recording).
 Fluent supplies the immediate report. Detailed tracking and recognition
-wait for closure. The [queue](next-steps.md#next-steps) starts with CAM-28a.
+wait for closure. The [queue](next-steps.md#next-steps) starts with CAM-28b.
 
-**Through CAM-27c, 2026-12-23 UTC.** The dashboard is live.
+**Through CAM-28a, 2026-12-23 UTC.** The dashboard is live.
 The new worker has tracked two front-camera passes in a temporary trial.
 Everyday processing still uses the existing HA face capture and routines.
 Frigate still records. The trial reader is gone. The CPU 0.35.4 image is
@@ -19,8 +19,9 @@ counters have only been tested on generated inputs. The
 simulated Coral and kept the worker history-only. The [0.35.18 CPU
 candidate](services/camera/verification.md#two-pass-release-rehearsal)
 is packaged locally and off. The [0.35.21 guarded recorder](services/camera/verification.md#guarded-event-recording)
-uses the 0.35.19 writer and 0.35.20 storage. All three were tested only
-on generated inputs.
+uses the 0.35.19 writer and 0.35.20 storage. The
+[0.35.22 replay worker](services/camera/verification.md#recorded-replay)
+tracked closed recordings. All four used generated inputs only.
 No new processor owns a household camera.
 
 Use [Next steps](next-steps.md#next-steps) as the single checklist for
@@ -80,7 +81,7 @@ and its calibration checks intact.
 | [CAM-25](#cam-25) · One evolving report | All five offline steps complete. [One worker](services/camera/verification.md#guarded-two-pass-worker) updated the same history entry on both codecs. | Fluent survived Clear failure. Keep the pilot off. |
 | [CAM-26](#cam-26) · Detection, clients and release | All seven offline steps complete. [Connected recovery](services/camera/verification.md#connected-two-pass-rehearsal) and [CPU release checks](services/camera/verification.md#two-pass-release-rehearsal) passed. | Keep the worker off and history-only. No hardware or rollout approval. |
 | [CAM-27](#cam-27) · Local event video | All three offline steps complete. [Guarded recording](services/camera/verification.md#guarded-event-recording) kept generated H.264 and HEVC through activity, late arrivals and continuation. | Keep recording off. Use finalized media and closed visits for the next phase. |
-| [CAM-28](#cam-28) · Deferred analysis | Planned. | Process only closed events, then revise the same report with Clear tracks, boxes and recognition. |
+| [CAM-28](#cam-28) · Deferred analysis | [Closed recording replay](services/camera/verification.md#recorded-replay) passed offline. | Publish Clear tracks, timed boxes and identities on the same visit. |
 | [CAM-29](#cam-29) · Event review | Planned. | Review a path overview and playable video with optional overlays on both clients. Rehearse recovery. |
 | [CAM-15 to CAM-20](#from-rehearsal-to-daily-use) · Real service | Only limited trials and dashboard release completed | Approved comparison, calibration, one-camera history, selected options, stability and expansion. |
 
@@ -104,7 +105,7 @@ Keep it test-only pending runtime and usage review. Schedule the
 and [rollout stages](#from-rehearsal-to-daily-use) separately. Private
 recovery, real coverage, calibration and the 72-hour soak remain open.
 
-**Remaining scope.** Six coding steps cover post-event analysis and
+**Remaining scope.** Five coding steps cover post-event analysis and
 review. Live testing, deployment, SMB, continuous recording,
 sound, scene summaries, notifications and learning remain separate.
 A parcel needs [separate scene evidence](services/camera/design.md#compare-doorstep-visits).
@@ -179,6 +180,12 @@ alone cannot trigger recognition. No live face matching on either feed.
    reading and publishing. Cancel stale work. Separate recording readiness
    from analysis status so a person can review a clip while work waits
    or after it fails.
+   Camera 0.35.22 [verified the queue](services/camera/verification.md#recorded-replay).
+   [Recorded replay](../services/camera/README.md#recorded-replay) uses
+   the configured cadence and emits provisional tracker updates. It
+   records a private job outcome only. For 28b, stage measurements per
+   attempt and recheck ownership in the same transaction as publication.
+   Preserve the original recording and Fluent report on any failure.
 2. **28b — Refine the report.** Rebuild independent Clear tracks and
    use only a person's own reliable Clear frames for face selection and
    matching. Use the existing identity and quality checks. Save compact

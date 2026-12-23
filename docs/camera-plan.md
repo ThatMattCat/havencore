@@ -32,8 +32,10 @@ passed isolated upgrade, stop and restore tests. The running service is unchange
 The goal remains one visit with updates as better evidence arrives,
 including faces for people and supported details for other objects.
 The [guarded recorder](services/camera/verification.md#guarded-event-recording)
-saved original video during generated Fluent visits. The
-[coding queue](next-steps.md#next-steps) continues with CAM-28.
+saved original video during generated Fluent visits.
+[Post-event replay](services/camera/verification.md#recorded-replay)
+scanned that video after closure. The [coding queue](next-steps.md#next-steps)
+continues with publication on the same visit in CAM-28b.
 The [one-camera check](services/camera/operator.md#one-camera-checklist)
 needs separate approval.
 

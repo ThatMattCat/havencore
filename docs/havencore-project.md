@@ -74,9 +74,11 @@ and CAM-27b [verified visit storage](services/camera/verification.md#visit-recor
 with generated video. The visit owns the recording across track
 replacement. [CAM-27c](services/camera/verification.md#guarded-event-recording)
 connected recording to Fluent under the pilot guard with generated
-inputs. Both modes remain off. [CAM-28](camera-integration.md#cam-28)
-can now start from closed visits and finalized media. No change to
-clients or grants.
+inputs. [CAM-28a](services/camera/verification.md#recorded-replay)
+replayed finalized media after closure and restart. Keep recording
+and replay off. [CAM-28b](camera-integration.md#cam-28) can consume
+provisional Clear tracks. Recognition and the visit update still need
+verification. No change to clients or grants.
 
 **Earlier two-pass work.**
 CAM-23 verified [Fluent visits](services/camera/verification.md#fluent-visits)

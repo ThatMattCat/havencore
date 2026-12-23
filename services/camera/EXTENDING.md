@@ -144,6 +144,15 @@ Keep current readers and cleanup tools on two-pass history, even after
 exposing report stages to clients. Older agents can show different
 times in the list and detail after Clear replaces a path.
 
+Camera 0.35.22 adds [recorded replay](README.md#recorded-replay).
+Initialize the additive `camera_recording_replays` table offline before
+publishing settings. Job rows follow the visit and original on deletion.
+Use 0.35.22 or later for revisions containing `recorded_replay`. It
+defaults off and portable templates omit it. For capture-only fallback,
+stop and import a reviewed revision without this option. Publishing a
+revision cancels pending replay. Keep the current cleanup tools, media
+permissions and recording store. The model and client contracts are unchanged.
+
 Camera 0.35.21 adds [guarded event recording](README.md#guarded-event-recording).
 The v1 camera setting `local_recording` defaults off and is omitted when
 false. Keep the 0.35.20 storage migration and use 0.35.21 or later for

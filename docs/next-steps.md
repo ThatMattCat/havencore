@@ -120,17 +120,24 @@ Keep history-only mode available and the new mode off.
 ### CAM-28 · Improve the same visit after recording
 
 Read [CAM-28](camera-integration.md#cam-28) and the [recording contract](camera-integration.md#cam-27).
-Use [guarded capture](../services/camera/README.md#guarded-event-recording),
-[private recording reads](../services/camera/README.md#visit-recording-storage)
-and the [generated checks](services/camera/verification.md#guarded-event-recording).
+Use [recorded replay](../services/camera/README.md#recorded-replay),
+[recognition within Clear](../services/camera/README.md#recognition-within-clear)
+and the [generated checks](services/camera/verification.md#recorded-replay).
 Use generated H.264 and HEVC with disposable services. Keep capture first.
 No SMB or physical USB. Leave the pilot off.
 
-- [ ] CAM-28a · Replay closed recordings in a restartable background job
+- [x] CAM-28a · Replay closed recordings in a restartable background job
   Require visit closure and finalized media. Read by recorded timestamps
   independently of the live ring. Yield to new capture. Verify retries,
   bounded backlog, cancellation, deletion, missing spans, multiple
   arrivals and events longer than the ring. Measure queue age and drain.
+  Camera 0.35.22 [verified recorded replay](services/camera/verification.md#recorded-replay)
+  on both codecs. All 609 camera tests passed. The two-job burst drained
+  in 1.57 s. Loading CPU sessions before capture prevented reader stalls.
+  Updated the [service guide](../services/camera/README.md#recorded-replay),
+  upgrade, design, operator, readiness, plan, milestone and board notes.
+  The wheel passed 70 checks. Replay stays off. No recognition,
+  revised reports or live trials.
 
 - [ ] CAM-28b · Publish Clear tracks, identities and timed boxes together
   Reuse detection and recognition on Clear only after closure. Retain

@@ -38,6 +38,23 @@ CREATE TABLE IF NOT EXISTS camera_recordings (
     max_segments integer NOT NULL CHECK (max_segments BETWEEN 1 AND 256)
 );
 
+-- The single guarded consumer leaves its current item pending until commit.
+-- A restart needs neither an expired lease nor a surviving reader session.
+CREATE TABLE IF NOT EXISTS camera_recording_replays (
+    id uuid PRIMARY KEY REFERENCES camera_recordings ON DELETE CASCADE,
+    visit_id uuid UNIQUE NOT NULL REFERENCES camera_visits ON DELETE CASCADE,
+    visit_revision bigint NOT NULL CHECK (visit_revision > 0),
+    queued_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+    retry_at timestamptz NOT NULL DEFAULT now(),
+    failures integer NOT NULL DEFAULT 0 CHECK (failures >= 0),
+    status text NOT NULL CHECK (status IN
+        ('pending','complete','partial','failed','skipped','cancelled')),
+    samples integer,
+    missing_ms bigint
+);
+CREATE INDEX IF NOT EXISTS camera_replay_queue ON camera_recording_replays (queued_at)
+    WHERE status='pending';
+
 -- A member is one physical track in this visit, one signal, or one coverage gap.
 -- Reassign the whole member, never an individual sighting or face.
 CREATE TABLE IF NOT EXISTS camera_visit_members (

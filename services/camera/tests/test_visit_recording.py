@@ -105,7 +105,10 @@ class Originals(PilotCase):
     def fluent_only(self, worker):
         self.assertFalse(worker.faces or worker.replay or worker.recording)
         counts = worker.load.read()["cameras"][CAMERA]
-        self.assertEqual((counts["clear_cpu_calls"], counts["clear_samples"]), (0, 0))
+        if not worker.deferred:
+            self.assertEqual(
+                (counts["clear_cpu_calls"], counts["clear_samples"]), (0, 0)
+            )
         self.assertEqual(
             self.db.execute("SELECT count(*) FROM camera_visit_faces").fetchone(), (0,)
         )
@@ -124,8 +127,14 @@ class Originals(PilotCase):
     "pinned CPU model and generated RTSP",
 )
 class Paced(Originals):
+    quiet_s = 12
+
     def test_cpu_loopback(self):
-        positions = [None] * (3 * FPS) + list(range(154, 290, 6)) + [None] * (12 * FPS)
+        positions = (
+            [None] * (3 * FPS)
+            + list(range(154, 290, 6))
+            + [None] * (self.quiet_s * FPS)
+        )
         low, high = sequence(positions), sequence(positions, scale=2)
 
         async def run():
@@ -260,11 +269,13 @@ class Paced(Originals):
                         worker.events.health(),
                         worker.load.read()["cameras"][CAMERA]["first_report_ms"],
                     )
+                if worker.deferred:
+                    await self.check_replay(worker, visit, after, video)
             for action in (clear, decode, match, paired):
                 action.assert_not_called()
 
 
-class Timed(Originals):
+class Timeline(Originals):
     """Control both clocks while using the ordinary buffers, scanner, tracker and SQL."""
 
     @classmethod
@@ -274,7 +285,7 @@ class Timed(Originals):
         cls.feeds = make_feeds(Path(tmp.name), ticks=460, masks=())
 
     @asynccontextmanager
-    async def session(self, codec="h264", *, missing=False, post=3):
+    async def session(self, codec="h264", *, missing=False, post=3, restart=False):
         from test_visit_replay import Tile
 
         self.ms = 0
@@ -282,7 +293,8 @@ class Timed(Originals):
         self.cpu = Tile()
         self.camera.detector = Detector(preferred="cpu", motion=False)
         self.camera.capture.post_roll_s = post
-        self.publish(0)
+        if not restart:
+            self.publish(0)
         (low, high), (self.high, self.low) = self.feeds[codec]
         paths = {
             "low_feed": low.source,
@@ -363,6 +375,8 @@ class Timed(Originals):
         )
         self.assertFalse(self.server.stopping.is_set())
 
+
+class Timed(Timeline):
     def test_confirmed_arrivals_bridge_quiet_gaps_and_ring_eviction(self):
         asyncio.run(self.arrivals())
 
