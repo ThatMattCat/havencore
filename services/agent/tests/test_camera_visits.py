@@ -195,6 +195,16 @@ async def source(monkeypatch, tmp_path, client):
         if request.path == "/visits/" + s.visit + "/paths" and hasattr(s, "paths"):
             s.query = dict(request.query)
             return web.json_response(s.paths)
+        if "/recordings/" in request.path and hasattr(s, "index"):
+            s.query = dict(request.query)
+            if request.path.endswith("/parts/0"):
+                return web.Response(body=s.part, content_type="video/mp4")
+            if request.path.endswith(s.detail["recording"]["recording_id"]):
+                result = dict(s.index)
+                if request.query["annotations"] == "false":
+                    result.pop("strokes", None)
+                return web.json_response(result)
+            raise web.HTTPNotFound()
         if "/evidence/" in request.path:
             assert dict(request.query) == {"camera": "entry", "revision": "3"}
             if request.path.endswith(s.clip):
@@ -960,3 +970,218 @@ async def test_guarded_visit_through_both_readers(client, source, monkeypatch):
         client, PHONE + "/" + s.visit + "/paths", auth, 409, camera="entry", version=detail["path_version"]
     )
     assert s.person not in (await get(client, PHONE + "/" + s.visit, auth)).text
+
+
+@pytest.fixture
+async def recording(client, source):
+    s = source
+    s.uid, s.auth = await pair(client)
+    await registry.set_visits(s.uid, ["entry", "drive"], ["entry"], [])
+    s.part = b"0123456789"
+    ref = {"recording_id": key(), "review_at": TIME, "duration_ms": 3000, "expires_at": EXPIRES}
+    s.detail.update(recording=ref, moves=[], clips=[], face_evidence=[])
+    person = s.detail["observations"][0]
+    person["source"] = "clear"
+    sample = {"ms": 0, "end_ms": 100, "box": [0, 0.2, 1, 0.8], "score": 0.88, "detail": None, "secret": True}
+    stroke = {
+        "member_id": s.member,
+        "anchor_id": person["id"],
+        "anchor_ms": 0,
+        "segment": 7,
+        "label": "person",
+        "samples": [sample],
+        "person_name": "secret",
+        "identity_observation_id": s.sound,
+    }
+    s.index = dict(
+        schema_version=1,
+        revision=3,
+        visit_id=s.visit,
+        camera="entry",
+        **ref,
+        parts=[[0, 100], [150, 3000]],
+        gaps=[[100, 150]],
+        secret=True,
+        strokes=[stroke, dict(stroke, segment=8, samples=[dict(sample, ms=200, end_ms=300)])],
+    )
+    s.url = s.path + "/recordings/" + ref["recording_id"]
+    s.video_url = s.url + "/parts/0"
+    s.query_params = {
+        "camera": "entry",
+        "version": (await get(client, s.path, s.auth)).json()["path_version"],
+    }
+    return s
+
+
+async def test_recording_grants_and_old_evidence(client, recording):
+    s = recording
+    query = s.query_params
+    index = (await get(client, s.url, s.auth, **query)).json()
+    assert "strokes" not in index and index["path_version"] == query["version"]
+    assert s.query == {"camera": "entry", "revision": "3", "annotations": "false"}
+    detail = (await get(client, s.path, s.auth)).json()
+    assert detail["evidence"] == [] and detail["recording"]["recording_id"] == s.index["recording_id"]
+    await get(client, s.media + s.index["recording_id"], s.auth, 404)
+    result = await get(client, s.url, s.auth, annotations=True, **query)
+    assert all(
+        key not in result.text
+        for key in (s.person, s.sound, "person_name", "identity_observation_id", "revision")
+    )
+    assert len(result.json()["strokes"]) == 2
+    peer, other = await pair(client)
+    await registry.set_visits(peer, ["entry", "drive"], ["entry"], [])
+    _, kiosk = await display(client)
+    for path in (s.url, s.video_url):
+        await get(client, path, {}, 401, **query)
+        await get(client, path, kiosk, 403, **query)
+        await get(client, path, other, 409, **query)
+        await get(client, path, s.auth | DASH, 403, **query)
+        await get(client, path.replace(PHONE, WEB), DASH | s.auth, 403, **query)
+        await get(client, path.replace(PHONE, WEB), DASH, 409, **query)
+        await get(client, path, s.auth, 403, **(query | {"camera": "drive"}))
+        await get(client, path, s.auth, 422, revision=3, **query)
+        await get(client, path.replace(s.index["recording_id"], key()), s.auth, 404, **query)
+    await registry.set_visits(s.uid, ["entry"], [], [])
+    assert "recording" not in (await get(client, s.path, s.auth)).json()
+    await get(client, s.url, s.auth, 403, **query)
+    await get(client, s.video_url, s.auth, 403, **query)
+    del s.detail["recording"]
+    await registry.set_visits(s.uid, ["entry", "drive"], ["entry"], [])
+    assert "recording" not in (await get(client, s.path, s.auth)).json()
+    await get(client, s.url, s.auth, 404, **query)
+
+
+async def test_recording_only_current_segment_can_show_a_name(client, pool, recording):
+    s = recording
+    await registry.set_people(s.uid, "read")
+    await get(client, s.url, s.auth, 409, **s.query_params)
+    await pool.execute("CREATE TABLE people (id uuid PRIMARY KEY,name text)")
+    corrected = key()
+    await pool.execute("INSERT INTO people VALUES ($1,'First'),($2,'Second')", s.person, corrected)
+    person = s.detail["observations"][0]
+    for expected in ("First", "Second", None):
+        for path, auth in ((s.path, s.auth), (s.path.replace(PHONE, WEB), DASH)):
+            version = (await get(client, path, auth)).json()["path_version"]
+            query = {"camera": "entry", "version": version, "annotations": True}
+            url = path + "/recordings/" + s.index["recording_id"]
+            result = await get(client, url, auth, **query)
+            first, later = result.json()["strokes"]
+            assert first.get("person_name") == expected
+            assert first.get("identity_observation_id") == (person["id"] if expected else None)
+            assert "person_name" not in later and "identity_observation_id" not in later
+            assert s.person not in result.text and corrected not in result.text
+        if expected == "First":
+            sample = s.index["strokes"][0]["samples"][0]
+            sample["ms"] = 1  # No longer measured on the picture with the decision.
+            assert "person_name" not in (await get(client, url, auth, **query)).text
+            sample["ms"] = 0
+            await pool.execute("DELETE FROM people WHERE id=$1", s.person)
+            assert "person_name" not in (await get(client, url, auth, **query)).text
+        s.detail["revision"] += 1
+        s.index["revision"] += 1
+        person["decision"] = (
+            {"outcome": "identified", "person_id": corrected, "reason": "owner_label"}
+            if expected == "First"
+            else {"outcome": "uncertain", "reason": "dismissed"}
+        )
+        await get(client, url, auth, 409, **query)
+
+
+@pytest.mark.parametrize(
+    "action,status",
+    [("clip", 403), ("people", 403), ("revoke", 401), ("edit", 409), ("erase", 404), ("expire", 404)],
+)
+async def test_recording_rechecked_before_releasing_range_or_overlay(client, recording, action, status):
+    s = recording
+    if action == "people":
+        await registry.set_people(s.uid, "read")
+        s.query_params["version"] = (await get(client, s.path, s.auth)).json()["path_version"]
+
+    async def change(path):
+        if "/recordings/" not in path:
+            return
+        if action == "clip":
+            await registry.set_visits(s.uid, ["entry"], [], [])
+        elif action == "people":
+            await registry.set_people(s.uid, "off")
+        elif action == "revoke":
+            await registry.revoke(s.uid)
+        elif action == "edit":
+            s.detail["revision"] += 1
+        elif action == "erase":
+            del s.detail["recording"]
+        else:
+            s.detail["recording"]["expires_at"] = "2000-01-01T00:00:00Z"
+
+    s.hook = change
+    if action in ("edit", "people"):
+        await get(client, s.url, s.auth, status, annotations=True, **s.query_params)
+    else:
+        await get(client, s.video_url, s.auth | {"Range": "bytes=-4"}, status, **s.query_params)
+
+
+async def test_recording_malformed_or_unsupported_measurements(client, recording):
+    s = recording
+    original = s.index
+    stroke = original["strokes"][0]
+    sample = stroke["samples"][0]
+    for bad in (
+        {"revision": 4},
+        {"visit_id": key()},
+        {"recording_id": key()},
+        {"camera": "drive"},
+        {"schema_version": 2},
+        {"gaps": []},
+        {"parts": [[0, 120], [150, 3000]]},
+        {"strokes": [dict(stroke, anchor_id=s.sound)]},
+        {"strokes": [dict(stroke, anchor_ms=1)]},
+        {"strokes": [dict(stroke, member_id=key())]},
+        {"strokes": [stroke, stroke]},
+        {"strokes": [dict(stroke, samples=[sample, dict(sample, ms=200, end_ms=300)])]},
+        *(
+            {"strokes": [dict(stroke, samples=[dict(sample, **change)])]}
+            for change in (
+                {"box": [0, 0, 2, 1]},
+                {"box": [0, 1, 1, 0]},
+                {"score": 1.01},
+                {"detail": "dog"},
+                {"end_ms": 110},
+            )
+        ),
+    ):
+        s.index = original | bad
+        await get(client, s.url, s.auth, 502, annotations=True, **s.query_params)
+    s.index = original
+    s.detail["observations"][0]["source"] = "tracker"
+    await get(client, s.url, s.auth, 502, annotations=True, **s.query_params)
+    await get(client, s.url, s.auth, **s.query_params)
+    for spec, status in (("0-2", 206), ("1-2,4-5", 416), ("10-", 416)):
+        await get(client, s.video_url, s.auth | {"Range": "bytes=" + spec}, status, **s.query_params)
+    await get(client, s.video_url, s.auth | {"Range": "bytes=1-2", "If-Range": "stale"}, **s.query_params)
+
+
+@pytest.mark.skipif(not os.getenv("HAVEN_CAMERA_TEST_PLAYBACK"), reason="needs generated playback set")
+async def test_generated_recording_through_both_readers(client, source):
+    folder = Path(os.environ["HAVEN_CAMERA_TEST_PLAYBACK"])
+    before, waiting, current, annotated = json.loads((folder / "playback.json").read_text())
+    s = source
+    s.part = (folder / "part.mp4").read_bytes()
+    assert s.part[4:8] == b"ftyp"
+    uid, auth = await pair(client)
+    await registry.set_visits(uid, ["entry"], ["entry"], [])
+    s.visit = before["visit_id"]
+    for root, headers in ((PHONE, auth), (WEB, DASH)):
+        path = root + "/" + s.visit
+        url = path + "/recordings/" + before["recording"]["recording_id"]
+        previous = None
+        for s.detail, s.index in ((before, waiting), (current, annotated)):
+            detail = (await get(client, path, headers)).json()
+            assert detail["evidence"] == []
+            if previous:
+                await get(client, url + "/parts/0", headers, 409, **previous)
+            previous = {"camera": "entry", "version": detail["path_version"]}
+            result = (await get(client, url, headers, annotations=True, **previous)).json()
+            assert bool(result["strokes"]) == (s.detail == current)
+            data = await get(client, url + "/parts/0", headers | {"Range": "bytes=4-7"}, 206, **previous)
+            assert data.content == b"ftyp" and data.headers["content-range"] == f"bytes 4-7/{len(s.part)}"
+            assert (await get(client, url + "/parts/0", headers, **previous)).content == s.part

@@ -34,7 +34,8 @@ analysis until the event closes. The [guarded recorder](#guarded-event-recording
 uses the [private writer](#local-event-recording) and [visit storage](#visit-recording-storage)
 on generated inputs. [Recorded replay](#recorded-replay) can scan those
 originals after closure and [revise the same visit](#recorded-reports).
-Both options default off. Client playback of these originals is planned.
+Both options default off. [Recorded playback](#recorded-playback) serves
+silent parts and optional measurements. Client controls are planned.
 The [paired rehearsal](#rehearse-a-connected-visit) covers optional consumers.
 The [private preflight](../../docs/services/camera/preflight.md) compares
 a local worksheet with settings and inventory. Run the synthetic example
@@ -2743,8 +2744,9 @@ Neither flag alone starts an original recorder. The history-only pilot is unchan
    scope. Do not keep paths, delete files or run analysis under that lock.
    `saved.review_at` gives the wall time at `saved.start_ms`. The index
    retains coverage, gaps, lead-in, source epochs, codec, dimensions,
-   time base and packet timing in decode order. No client route accepts
-   these IDs. File readiness alone never authorizes analysis.
+   time base and packet timing in decode order. Segment IDs stay private.
+   [Playback](#recorded-playback) requires a fresh authorized reference.
+   File readiness alone never authorizes analysis.
 
 Each visit owns its own directory, even when pre-roll and tail overlap.
 Replacing tracks leaves that ownership unchanged. Erasing the recording,
@@ -2939,8 +2941,8 @@ Keep `clear_replay`, sound, stills and delivery off.
   with the completed and partial job counts. A missing prefix can still
   permit replacement if all activity is covered. A report stage of
   `complete` describes the source of current objects. Check the recording
-  index separately for actual video gaps. The private recording and
-  timed series have no client routes yet.
+  index separately for actual video gaps. [Playback](#recorded-playback)
+  checks the current recording and paths on every read.
 
 The [private catalog layout](../../docs/services/camera/design.md#recorded-annotations)
 documents playback timing and identity lookup. Run the replay tests
@@ -2950,6 +2952,45 @@ from the repository root with the pinned model and cached test images.
 ```sh
 OPENBLAS_NUM_THREADS=1 services/camera/test-face-pilot.sh --visit-replay RecordedFaces
 ```
+
+### Recorded playback
+
+Camera 0.35.24 adds [recording reads](../../docs/api-reference.md#recorded-visit-playback)
+to [agent visit reads](#agent-visit-reads). Keep recording off outside
+isolated checks. Only closed visits with a finalized recording can expose
+a reference. Discovery needs no decoder. Neither discovery nor playback
+queues analysis, opens a camera or creates a second stored file.
+
+- The [reader](haven_camera/playback.py) checks the visit, revision,
+  ownership, expiry, masks and erasure state. It verifies the entire
+  sealed set on the private volume on each request. It keeps verified
+  descriptors and releases the volume lock before decoding. It rechecks
+  the catalog after I/O. A stale or damaged set stays unavailable.
+- The [encoder](haven_camera/playback_encoder.py) needs the video extra.
+  A low-priority, memory-limited process with a ten-second timeout seeks
+  to a keyframe, checks source PTS and writes a silent H.264 MP4 in
+  memory. Each part begins on a keyframe and ends at the first file
+  boundary, gap, 300 pictures or picture starting at least five seconds
+  from the start. The final picture can extend past five seconds. The
+  64 MiB response limit applies to each part. The original stays intact.
+- One index read and one encoder can run per service process. A busy
+  slot returns 503 privately. Repeated ranges regenerate the part.
+  Prefer one bounded full read per part. No cache survives a request.
+  The recording timeline and optional [annotations](../../docs/services/camera/design.md#recorded-annotations)
+  use the same millisecond clock, including after a seek or resolution change.
+
+Use the replay test environment above and a private temporary directory.
+The optional export contains only generated before and after responses
+and a silent part. Mount the directory read-only at the corresponding
+test path in the isolated agent container. Set `HAVEN_CAMERA_TEST_PLAYBACK`
+there too and run `tests/test_camera_visits.py` with disposable PostgreSQL.
+
+```sh
+export HAVEN_CAMERA_TEST_PLAYBACK="$(mktemp -d)"
+HAVEN_CAMERA_TEST_LOOPBACK=1 PYTHONPATH=.:tests python -B -m unittest -v test_playback test_recorded_replay
+```
+
+See [generated playback checks](../../docs/services/camera/verification.md#recorded-playback).
 
 ### Guarded two-pass worker
 
@@ -3641,6 +3682,9 @@ detail after a change. Keep the two-pass
 worker history-only. The agent excludes Clear observations from delivery
 even if a later activity update includes them.
 
+[Visit-owned recordings](#recorded-playback) use separate reads. Keep
+the following rules for member-owned evidence.
+
 For an authorized worker with storage enabled, use the exact face decision
 as sole owner of a crop and its thumbnail. For a silent clip, use one
 object's visit member UUID as sole owner and set its track UUID. A sighting
@@ -4025,6 +4069,7 @@ and [upgrade steps](EXTENDING.md#upgrade-or-revert).
 
 | Package | Adapter interface | Scenario and report | Settings | Models and live contracts |
 |---|---|---|---|---|
+| 0.35.24 | [Recorded playback](#recorded-playback) | Generated H.264 and HEVC, silent parts, timed annotations and current grants | Use the matching agent and existing private volume | No new settings, schema or model |
 | 0.35.23 | [Recorded reports](#recorded-reports) | One history amendment and private timed boxes | Initialize series storage, optional recognition after closure | Same matcher, models and client routes |
 | 0.35.22 | [Recorded replay](#recorded-replay) | Generated closed visits and restart | Initialize the queue, `recorded_replay` defaults off | Same model and client routes |
 | 0.35.21 | [Guarded event recording](#guarded-event-recording) | Generated CPU and simulated Coral visits | Camera `local_recording` defaults off | Same models and client routes |

@@ -144,6 +144,12 @@ Keep current readers and cleanup tools on two-pass history, even after
 exposing report stages to clients. Older agents can show different
 times in the list and detail after Clear replaces a path.
 
+Camera 0.35.24 adds [recorded playback](README.md#recorded-playback).
+Keep the 0.35.23 catalog and the matching private volume. The current
+agent uses the existing read token and grants. A 0.35.23 reader omits
+the recording reference and an older agent ignores it. No stored
+playback derivatives or schema downgrade are required.
+
 Camera 0.35.23 adds [recorded reports](README.md#recorded-reports).
 Initialize `camera_recording_boxes` offline with the matching cleanup
 tools. Restarting with replay enabled can now amend pending visits.

@@ -678,6 +678,8 @@ project [authorized activity](#authorized-camera-visits).
 | `/v1/activity?camera={id}&sound={bool}` | Visit page with distinct labels. Echoes the requested `sound` flag. Filters sound before computing intervals and pagination. Omits empty and gap-only entries. Version 0.18.0 also accepts the [dashboard filters](#dashboard-activity) and sets `filtered` when any are applied. |
 | `/v1/recap?camera={id}&since={time}&until={time}&sound={bool}&clips={bool}` | Camera 0.21.0. One observation window up to 24 hours, inclusive start and exclusive end with offsets. Echoes scope and times. Returns up to 4,096 current sightings and gaps, newest first, in `items` with a `partial` flag. Filters sound before limiting. Includes private stream, member and observation IDs, optional detector `animal_type` and score, plus a candidate clip flag only with `clips`. No face joins or media. |
 | `/v1/visits/{visit_id}/evidence/{evidence_id}?camera={id}&revision={n}` | Full PNG or silent MP4 for a single exact visit owner. Returns 404 on stale revision or unavailable media. |
+| `/v1/visits/{visit_id}/recordings/{recording_id}?camera={id}&revision={n}` | Camera 0.35.24. Verified [recording coverage](#recorded-visit-playback) for this closed visit. Optional `annotations=true` adds measured strokes with private `segment` numbers. Returns the visit `revision` in place of `path_version`. No identities. |
+| `/v1/visits/{visit_id}/recordings/{recording_id}/parts/{part}?camera={id}&revision={n}` | Complete silent H.264 MP4 for one zero-based part. Requires the same read credential, current recording and private volume. A withdrawn or stale recording returns 404. Busy or timed out playback returns 503. |
 | `/v1/changes` | [Revision notices](services/camera/design.md#transport-and-recovery) in commit order across cameras, including history-only changes. |
 
 The paths response has `schema_version: 1`, `camera`, `visit_id`, `revision`,
@@ -954,6 +956,8 @@ visits and available evidence when this integration is enabled.
 | `/{visit_id}/wildlife/{observation_id}?camera={id}` | One masked frame at the animal sighting. Requires current history and clip access. |
 | `/{visit_id}?camera={id}` | Summary plus `schema_version`, ordered `observations`, `links` and `evidence`. Empty arrays are valid. Null detail fields are omitted. |
 | `/{visit_id}/paths?camera={id}&version={path_version}` | [Measured paths](#measured-path-playback) for the current detail. Use `next` as optional `after`. Requires visit history on this camera. |
+| `/{visit_id}/recordings/{recording_id}?camera={id}&version={path_version}` | [Recording coverage](#recorded-visit-playback) and, with `annotations=true`, current timed measurements. Requires clip and history grants. |
+| `/{visit_id}/recordings/{recording_id}/parts/{part}?camera={id}&version={path_version}` | Silent MP4. Same grants and single byte range handling as evidence below. |
 | `/{visit_id}/evidence/{evidence_id}?camera={id}` | PNG face or thumbnail, or silent MP4 clip. A full GET returns 200. A single `Range: bytes=…` supports closed, open and suffix intervals with 206 and `Content-Range`. Invalid or multiple ranges return 416 after authorization. No validators, so If-Range gets a full response. |
 
 Visit detail has no alert decision field. The personal phone can show
@@ -1054,6 +1058,60 @@ the half-open recording interval. Require separate clip access and a
 current recording. Recheck paths before playing and while visible.
 Mask updates and erasure can remove a path without changing its version.
 Discard stale geometry, including on a failed recheck.
+
+### Recorded visit playback
+
+CAM-29a adds an optional `recording` on closed visit detail, including
+the [private read](#private-camera-visits). Both [agent prefixes](#authorized-camera-visits)
+require history and clip access for this camera. Use the same credentials
+or dashboard marker for every read and range. The personal phone never
+receives the private revision. A shared display cannot read recordings.
+
+The reference contains `recording_id` (UUID of this finalized original),
+`review_at` (offset timestamp), positive `duration_ms` and `expires_at`.
+The visit owns the recording across track replacement. Keep the existing
+member-owned `evidence` array separate. Older clients ignore the new
+field. Older servers omit it. Neither a report stage nor a successful
+analysis is required. A recording can appear or expire without a visit edit.
+
+**Coverage and seeking.** Use the recording ID and [path_version](#measured-path-playback)
+from the same fresh detail. The index returns schema version 1, `camera`,
+`visit_id`, `path_version`, the four reference fields at top level and
+ordered `parts` and `gaps` arrays. Both use half-open `[start_ms,end_ms]`
+pairs from `review_at`. Together they cover exactly `[0,duration_ms)`.
+An empty part list leaves a full gap. The first part can start after zero.
+
+- For a target millisecond, fetch the part whose interval contains it.
+  Use its **zero-based array index** as `part`. Seek to the target minus
+  the part start. Add the part start to player position for overlays.
+  Byte ranges apply to this MP4 alone. A gap has no picture. Keep the
+  original clock across adjacent parts and across missing intervals.
+- Each part is independently decodable silent H.264 Baseline, YUV 4:2:0,
+  at most 1280 × 720. Draw within the displayed image after fitting it
+  into the player. A new part may have different dimensions. A paused
+  decoded frame from this same authorized part can serve as a path still.
+  No local pathname, original file, audio, names or drawings enter the MP4.
+
+**Annotations.** Omit `annotations` for clean coverage. With
+`annotations=true` the index adds `strokes`. An empty list means no
+current measurements. Keep clean playback and the text sequence available.
+A separate [paths read](#measured-path-playback) still needs only history.
+
+| Stroke field | Meaning |
+|---|---|
+| `member_id`, `anchor_id`, `anchor_ms`, `label` | Match the current Clear member and path anchor. Add each path point's `ms` to `anchor_ms` to seek. Only matched paths belong on the recording. Labels are `person`, `animal` or `vehicle`. |
+| `samples` | Ordered measurements, at most 8,192 across the recording. Draw only for `ms <= position < end_ms`, both on the recording clock. Each `box` is normalized `[left,top,right,bottom]` from the top left of the full frame. Never extrapolate, bridge strokes or reuse Fluent geometry. |
+| `samples[].score`, optional `samples[].detail` | Class confidence from 0 to 1. A supported tentative animal or vehicle type can accompany it. Neither measures identity confidence. |
+| Optional `identity_observation_id` and `person_name` | People access only. Both come from one current identified Clear observation and an existing profile on this reliable segment. Match the observation ID to the same member's `face` in detail. Never carry a name to another stroke. |
+
+Refresh detail and the index before playback, on a seek and at least
+every ten seconds while visible. Check expiry locally. Each request
+rechecks the camera, revision, ownership, grants and retention. The
+agent checks again after transfer. A stale version returns 409. Discard
+old parts, names and geometry on changes, expiry, loss of access or a
+failed recheck. Fetch fresh detail before resuming. A path or recording
+can disappear at an unchanged version. Keep responses in memory only.
+See the [Android contract](../../havencore-companion-app/docs/wire-protocol.md#recorded-visit-playback).
 
 ### Private visit analysis
 

@@ -2,9 +2,9 @@
 
 **Current direction.** [Record Clear locally during the event](#local-event-recording).
 Fluent supplies the immediate report. Detailed tracking and recognition
-wait for closure. The [queue](next-steps.md#next-steps) starts with CAM-29a.
+wait for closure. The [queue](next-steps.md#next-steps) starts with CAM-29b.
 
-**Through CAM-28b, 2026-12-23 UTC.** The dashboard is live.
+**Through CAM-29a, 2026-12-23 UTC.** The dashboard is live.
 The new worker has tracked two front-camera passes in a temporary trial.
 Everyday processing still uses the existing HA face capture and routines.
 Frigate still records. The trial reader is gone. The CPU 0.35.4 image is
@@ -22,8 +22,10 @@ is packaged locally and off. The [0.35.21 guarded recorder](services/camera/veri
 uses the 0.35.19 writer and 0.35.20 storage. The
 [0.35.22 replay worker](services/camera/verification.md#recorded-replay)
 tracked closed recordings. [Camera 0.35.23](services/camera/verification.md#recorded-reports)
-published Clear measurements and guarded identities together. All
-five used generated inputs only.
+published Clear measurements and guarded identities together.
+[Camera 0.35.24 and the agent](services/camera/verification.md#recorded-playback)
+served playable parts and optional annotations. These checks used
+generated inputs only.
 No new processor owns a household camera.
 
 Use [Next steps](next-steps.md#next-steps) as the single checklist for
@@ -84,7 +86,7 @@ and its calibration checks intact.
 | [CAM-26](#cam-26) · Detection, clients and release | All seven offline steps complete. [Connected recovery](services/camera/verification.md#connected-two-pass-rehearsal) and [CPU release checks](services/camera/verification.md#two-pass-release-rehearsal) passed. | Keep the worker off and history-only. No hardware or rollout approval. |
 | [CAM-27](#cam-27) · Local event video | All three offline steps complete. [Guarded recording](services/camera/verification.md#guarded-event-recording) kept generated H.264 and HEVC through activity, late arrivals and continuation. | Keep recording off. Use finalized media and closed visits for the next phase. |
 | [CAM-28](#cam-28) · Deferred analysis | Both offline steps complete. [Closed recording replay](services/camera/verification.md#recorded-replay) and [recorded reports](services/camera/verification.md#recorded-reports) passed. | One history amendment preserves the original. Client playback follows in CAM-29. |
-| [CAM-29](#cam-29) · Event review | Planned. | Review a path overview and playable video with optional overlays on both clients. Rehearse recovery. |
+| [CAM-29](#cam-29) · Event review | [Playback API](api-reference.md#recorded-visit-playback) verified offline. | Add the overview and optional overlays on the dashboard and phone. Rehearse recovery. |
 | [CAM-15 to CAM-20](#from-rehearsal-to-daily-use) · Real service | Only limited trials and dashboard release completed | Approved comparison, calibration, one-camera history, selected options, stability and expansion. |
 
 **CAM-26e · History-only baseline, 2026-12-23 UTC.** Server runtime `7cfa53b`,
@@ -107,8 +109,8 @@ Keep it test-only pending runtime and usage review. Schedule the
 and [rollout stages](#from-rehearsal-to-daily-use) separately. Private
 recovery, real coverage, calibration and the 72-hour soak remain open.
 
-**Remaining scope.** Five coding steps cover post-event analysis and
-review. Live testing, deployment, SMB, continuous recording,
+**Remaining scope.** Three coding steps cover both players and a
+combined rehearsal. Live testing, deployment, SMB, continuous recording,
 sound, scene summaries, notifications and learning remain separate.
 A parcel needs [separate scene evidence](services/camera/design.md#compare-doorstep-visits).
 
@@ -197,7 +199,7 @@ alone cannot trigger recognition. No live face matching on either feed.
    Camera 0.35.23 [verified one amendment](services/camera/verification.md#recorded-reports).
    The [timed series](services/camera/design.md#recorded-annotations)
    follows the original and measured path through deletion. Resolve
-   identities from current decisions. No new client access yet.
+   identities from current decisions. Client access follows in CAM-29.
 
 **Capacity.** Preserve the selected sampling cadence in video time.
 There is no real-time 10 samples/s requirement for offline Clear work.
@@ -220,6 +222,9 @@ history and identity grants independent. Use the existing visit UI.
    recording, its coverage and a versioned set of timed observations.
    Recheck access, correction, expiry and deletion during playback.
    Never embed names or overlays in the original or expose local paths.
+   Camera 0.35.24 and the agent [verified the contract](services/camera/verification.md#recorded-playback).
+   Use the [recording index](api-reference.md#recorded-visit-playback),
+   current path version and bounded silent parts on both clients.
 2. **29b and 29c — Dashboard and phone.** Draw subject paths on a
    representative still from the event, with direction and gaps. On
    video, offer clean playback and switchable boxes, classes, supported

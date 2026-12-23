@@ -26,7 +26,10 @@ change. See [rollout decisions](../../next-steps.md#owner-approved-rollout).
    separately with generated, unmasked video and disposable storage.
    For [recorded reports](verification.md#recorded-reports) also check
    the guarded matcher, one amendment, clean original playback and
-   erasure of the timed series. Keep recognition off for capture alone.
+   erasure of the timed series. Check [recorded playback](verification.md#recorded-playback)
+   through both agent prefixes with generated media. Confirm a removed
+   clip grant denies even a range and that private reads stay on the
+   trusted network. Keep recognition off for capture alone.
    Leave the pilot off.
    Record missed passes, unknown reviews, gaps,
    stale frames, resource use and whether erasure survived restart.

@@ -199,7 +199,15 @@ class Evidence(Record):
     end_at: AwareDatetime | None = None
 
 
+class Recording(Record):
+    recording_id: UUID
+    review_at: AwareDatetime
+    duration_ms: int = Field(gt=0, le=2**31 - 1)
+    expires_at: AwareDatetime
+
+
 class Detail(Summary):
+    recording: Recording | None = None
     schema_version: Literal[1]
     observations: list[Observation]
     evidence: list[Evidence]
@@ -295,6 +303,7 @@ class ObjectBounds(Record):
 
 
 class Visit(Record):
+    recording: Recording | None = None
     schema_version: Literal[1]
     camera: Camera
     visit_id: UUID

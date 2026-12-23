@@ -13,6 +13,7 @@ from test_clear_replay import PLANE
 from test_pilot import CAMERA
 from test_shadow import until
 
+from haven_camera import playback
 from haven_camera.domain import Detection
 from haven_camera.settings import Recognition, redacted_template, resolve
 from haven_camera.settings_io import SettingsError
@@ -383,8 +384,20 @@ class Deferred(ReplayCase):
     async def empty(self):
         async with self.session():
             with patch.object(self.main, "push"):
-                await self.close_visit()
+                visit = await self.close_visit()
             await self.done()
+            detail = self.feed.detail(visit)
+            index = playback.read(
+                self.feed,
+                self.media,
+                CAMERA,
+                visit,
+                detail["revision"],
+                detail["recording"]["recording_id"],
+                annotations=True,
+            )
+            self.assertEqual(index["gaps"], [[0, 6000]])
+            self.assertFalse(index["parts"] or index["strokes"])
             self.assertEqual(self.rows(), [("partial", 0, 0, 6000)])
             self.detect.assert_not_called()
 
@@ -852,6 +865,20 @@ class Identity(ReplayCase):
             (decision,) = [o["decision"] for o in now["observations"] if o["decision"]]
             self.assertEqual(decision["person_id"], str(corrected))
             self.assertEqual(self.series(), series)
+            index = playback.read(
+                self.feed,
+                self.media,
+                CAMERA,
+                visit,
+                now["revision"],
+                series[0][0],
+                annotations=True,
+            )
+            (stroke,) = index["strokes"]
+            self.assertEqual(stroke["member_id"], named["member_id"])
+            self.assertEqual(stroke["segment"], named["segment"])
+            self.assertNotIn(str(self.person), str(index))
+            self.assertNotIn(str(corrected), str(index))
             self.assertNotIn(str(self.person), str(series))
             self.assertNotIn(str(corrected), str(series))
             with self.read(self.server, visit) as video:

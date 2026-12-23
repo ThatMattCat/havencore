@@ -461,6 +461,12 @@ class VisitFeed:
                    WHERE from_id=%s OR to_id=%s ORDER BY position DESC LIMIT 100""",
                 (visit_id, visit_id),
             ).fetchall()
+            if visit["state"] == "closed" and (
+                recording := visit_media.recording(
+                    cur, visit["camera"], visit_id, visit["revision"], self.clock()
+                )
+            ):
+                visit["recording"] = visit_media.reference(recording)
             sources = {
                 o["source"] for o in visit["observations"] if o["kind"] == "object"
             }

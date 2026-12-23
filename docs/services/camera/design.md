@@ -708,8 +708,31 @@ member UUID and object class. Each sample in presentation order is
 
 Expiry and erasure remove series through the recording and path foreign
 keys. A grouping edit blocks the original. Use the private index and
-current visibility checks even while file cleanup is pending. Clip and
-annotation transport remain [CAM-29 work](../../camera-integration.md#cam-29).
+current visibility checks even while file cleanup is pending.
+
+**Playback clock.** [Camera 0.35.24](../../../services/camera/README.md#recorded-playback)
+cuts parts at file and gap boundaries and bounds each decode. It seeks
+back to a keyframe and verifies each requested picture against
+`(pts - first_pts) × time_base`. Decode-only lead-in and references stay
+private. Trim the visible interval to the requested review clock. At a
+rounded overlap the newer picture starts at its measured time. Set MP4
+PTS to that visible start minus the part start, in milliseconds. Resizing
+uses the entire image. Each file can have its own dimensions.
+
+The [index](../../api-reference.md#recorded-visit-playback) lists these
+half-open intervals and missing time. No black frames or duplicate
+pictures fill gaps. Optional measurements must match the exact packet
+ordinal and time. Each sample ends with its own picture. Preserve
+separate strokes even when a later measurement resumes on the same
+member. A size cut can split a continuous stroke between two parts.
+
+Use the agent's existing path version and the current recording UUID
+together. A new publication or correction supersedes the version.
+Withdrawal can also occur without a revision change. Recheck the
+reference and caller after transfer. The agent projects names only for
+authorized readers, using the current reviewed decision on a measured
+picture within the reliable segment and a fresh profile lookup.
+The recording and private series stay free of names.
 
 ## Event model
 

@@ -17,7 +17,7 @@ household activity out of published test results.
 [Sizing](#first-sizing-calculation) · [CPU](#cpu-detection-baseline) · [Coral](#direct-usb-coral-trial) · [Coral image](#coral-image-and-fallback) ·
 [Tracking](#tracker-comparison) · [Face selection](#track-face-selection) · [Shadow](#shadow-comparison) ·
 [Extension kit](#extension-kit) · [Release rehearsal](#isolated-release-rehearsal) · [Test scenes](#required-scenarios) · [Scorecard](#scorecard) ·
-[Vision comparison](#video-model-experiment) · [Connected rehearsal](#connected-system-rehearsal) · [Clear worker reuse](#clear-worker-reuse) · [Private staging](#private-visit-staging) · [Atomic revisions](#atomic-visit-revisions) · [Two-pass rehearsal](#connected-two-pass-rehearsal) · [CPU candidate](#two-pass-release-rehearsal) · [Rollout](#release-and-recovery)
+[Vision comparison](#video-model-experiment) · [Connected rehearsal](#connected-system-rehearsal) · [Clear worker reuse](#clear-worker-reuse) · [Private staging](#private-visit-staging) · [Atomic revisions](#atomic-visit-revisions) · [Two-pass rehearsal](#connected-two-pass-rehearsal) · [CPU candidate](#two-pass-release-rehearsal) · [Recorded playback](#recorded-playback) · [Rollout](#release-and-recovery)
 
 ## Single-server budget
 
@@ -6688,6 +6688,64 @@ with optional recognition, changed links and the three queue tests passed.
 or recognition accuracy. See the [private annotation layout](design.md#recorded-annotations)
 for playback work. No client playback route yet. No household input,
 physical USB, SMB, deployment or real notifications. Keep the pilot off.
+
+### Recorded playback
+
+CAM-29a, 2026-12-23 UTC. Camera 0.35.24 and the agent. Repeat the
+[generated playback checks](../../../services/camera/README.md#recorded-playback)
+with disposable history, private media and the camera extras. Feed the
+export to the [agent tests](../../../services/agent/tests/test_camera_visits.py)
+over loopback with a temporary pairing database. Keep camera alerts off.
+
+**Camera and timing.** The [playback tests](../../../services/camera/tests/test_playback.py)
+covered both original codecs and reopened each generated MP4 in PyAV.
+The HEVC review started 500 ms after the decode keyframe. Its two parts
+covered 0–5,000 and 5,000–6,000 ms. Decoded brightness and presentation
+times matched the original pictures in both parts, including when
+requesting the second part first. A repeated request after publication
+returned identical media. The original checksum stayed unchanged.
+
+- Pending analysis returned clean coverage and empty measurements.
+  The next revision had 59 exact person boxes from +100 ms. An exhausted
+  H.264 analysis still left a playable tail. Removing a path at the
+  same revision removed its measurements. The simulated review ledger
+  retained the measured segment after a correction and profile removal.
+- A missing reordered HEVC picture left gaps at 800–900 and 1,100–1,500 ms.
+  Three independent MP4s contained exactly the remaining pictures.
+  A separate six-second visit with no video had one gap and zero parts.
+  A 7,680 × 2,160 HEVC source resized to 1,280 × 360. A controlled
+  variable review clock and trims at both ends yielded 0, 91, 190, 291
+  and 390 ms PTS with a 401 ms duration.
+- Erasure during encoding withheld the bytes. Expiry at the deadline
+  hid the reference before cleanup. Generic evidence reads stayed separate.
+  Both agent prefixes served the generated pre- and post-amendment reports
+  and identical full and partial bytes. Checked stale versions, corrected
+  and dismissed identities, missing profiles, grants removed during
+  transfer, kiosk denial, mixed credentials, invalid ranges, malformed
+  boxes, gap crossing, hidden fields and rejection of Fluent anchors.
+
+**Compatibility.** The existing dashboard reader accepted an added
+reference. In a network-blocked page, Chromium 151 decoded the five-second
+part and sought to four measured pictures in both directions. Returning
+to the first picture reproduced its pixel value. In a temporary Android
+checkout, two offline Android 35 Robolectric checks passed. The
+[existing client](../../../../havencore-companion-app/docs/companion-roadmap.md#implementation-handoff)
+ignored the new field, retained old evidence and made no recording request.
+Media3 parsed the generated part as a single silent AVC track and accepted
+an 800 ms seek. No device decoder or new player UI was exercised.
+
+**Builds and limits.** All 622 camera tests passed across nine disposable
+databases. Built the source archive and wheel. All 29 focused checks passed
+again against the unpacked wheel. The settings schema matched 0.35.23.
+The generated private, pilot and review API references gained the two
+reads. All 1,252 isolated agent tests passed excluding live memory review.
+Two compatibility warnings came from an unavailable Qdrant version check.
+Ruff, queue tests, changed links and 190 mobile route references passed.
+
+Each read verifies the sealed set. A range triggers a new encode. These
+results do not establish sustained throughput under concurrent recording
+and analysis. Keep the pilot off. No household access, USB trial,
+installation, deployment or real notification.
 
 ## Release and recovery
 

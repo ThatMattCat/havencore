@@ -917,6 +917,12 @@ docker compose exec agent python -m selene_agent.devices visits PAIRING_UUID dem
 docker compose exec agent python -m selene_agent.devices visits PAIRING_UUID
 ```
 
+The [recording API](api-reference.md#recorded-visit-playback) uses the
+same history and clip grants for local event video and timed boxes.
+Only people access adds names. The trusted dashboard has access to
+all of these when private reads are connected. No extra grant, rollout
+or player change accompanies the API. The new recording mode stays off.
+
 The original `/me` scopes stay unchanged for compatibility. Use
 `GET /api/companion/pairing/visits/access` for the current selections.
 A shared display, snapshot permission or people permission alone has no

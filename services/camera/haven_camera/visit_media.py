@@ -100,3 +100,33 @@ def read(feed, root, camera, visit, revision, evidence):
         if current() != (kind, size, digest):
             raise MissingMedia
         return kind, data
+
+
+def recording(cur, camera, visit, revision, now):
+    """A finalized original belongs to the closed visit, never to a track."""
+    return cur.execute(
+        """SELECT r.id AS recording_id, r.review_at, r.start_ms, r.end_ms-r.start_ms AS duration_ms,
+                  e.expires_at,e.size_bytes,e.digest,s.media_volume,e.mask_revision
+           FROM camera_visits v JOIN camera_recordings r ON r.visit_id=v.id
+           JOIN camera_evidence e ON e.id=r.id CROSS JOIN camera_settings_state s
+           WHERE s.singleton AND v.id=%s AND v.camera=%s AND v.revision=%s AND v.state='closed'
+             AND r.end_ms IS NOT NULL AND r.visit_revision<=v.revision
+             AND e.camera=v.camera AND e.revision=v.config_revision AND e.kind='clip'
+             AND e.owners=ARRAY[v.id] AND e.track_id IS NULL
+             AND e.state='ready' AND NOT e.blocked AND e.expires_at>%s
+             AND NOT EXISTS (SELECT FROM camera_visit_moves WHERE from_id=v.id OR to_id=v.id)
+             AND EXISTS (SELECT FROM camera_current_members m JOIN camera_observations o
+                         ON o.member_id=m.id WHERE m.visit_id=v.id AND o.camera=v.camera
+                         AND o.kind='object' AND o.source IN ('tracker','clear'))
+             AND NOT EXISTS (SELECT FROM camera_visit_members m
+                 JOIN camera_evidence_erased d ON d.scope='owner' AND d.id IN (m.id,m.track_id)
+                 WHERE m.visit_id=v.id)
+             AND NOT EXISTS (SELECT FROM camera_evidence_erased d
+                 WHERE (d.scope='owner' AND d.id=v.id)
+                    OR (d.scope='evidence' AND d.id=e.id))""",
+        (visit, camera, revision, now),
+    ).fetchone()
+
+
+def reference(row):
+    return {k: row[k] for k in ("recording_id", "review_at", "duration_ms", "expires_at")}

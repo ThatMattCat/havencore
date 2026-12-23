@@ -84,7 +84,7 @@ for permissions, method requirements and device credentials.
 |--------|----------|-------------|
 | Multiple | `/api/permissions` and subroutes | [Dashboard administration](../../docs/api-reference.md#dashboard-permissions) rejects paired credentials |
 | Multiple | `/api/companion/pairing/*` | [HTTPS enrollment and paired actions](../../docs/api-reference.md#paired-companion-api) |
-| `GET` | `/api/camera-visits` and `/api/companion/pairing/visits` | [One current report per visit](../../docs/api-reference.md#two-pass-visit-reports) with separate dashboard and paired phone access. The two-pass worker keeps both passes in history. |
+| `GET` | `/api/camera-visits` and `/api/companion/pairing/visits` | [One current report per visit](../../docs/api-reference.md#two-pass-visit-reports) with separate dashboard and paired phone access. The two-pass worker keeps both passes in history. [Visit recordings](../../docs/api-reference.md#recorded-visit-playback) use the existing clip grants and optional people access. |
 | `POST` | `/api/chat` | Send a message, get full response + tool event log. Body: `{"message": "..."}`. Optional `X-Session-Id` header binds to an existing session; response echoes the active `X-Session-Id`. Returns: `{"response": "...", "session_id": "...", "events": [...]}` |
 | `GET` | `/api/status` | System health — agent (incl. `sessions: {active_sessions, max_size, sweep_running}`), MCP servers (connected/failed), database, vLLM model info |
 | `GET` | `/api/tools` | All registered tools grouped by MCP server, with descriptions and parameter schemas |

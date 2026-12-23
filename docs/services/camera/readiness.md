@@ -75,9 +75,13 @@ during capture stalled both generated feeds. Replay defaults off.
 **CAM-28b update.** Camera 0.35.23 [amended closed visits](verification.md#recorded-reports)
 with measured Clear paths, timed boxes and optional guarded recognition.
 The tests used generated video and synthetic identities. Uncertain
-coverage can leave the first report unchanged. No original or annotation
-routes for clients yet. Sustained capacity, physical recognition quality
-and rollout remain unverified.
+coverage can leave the first report unchanged.
+
+**CAM-29a update.** Camera 0.35.24 and the agent served [silent playback
+and optional timed measurements](verification.md#recorded-playback)
+on generated visits. Exact history and clip permissions apply. Only
+people access adds names. Client controls, physical decoding, sustained
+capacity, recognition quality and rollout remain unverified.
 
 The paired pilot and [panorama comparison](verification.md#supervised-decoder-crops)
 now share a selector that transfers masked head regions and gives each

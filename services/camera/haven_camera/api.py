@@ -7,7 +7,7 @@ from uuid import UUID
 from fastapi import Depends, FastAPI, HTTPException, Query, Response
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
 
-from . import visit_media
+from . import playback, visit_media
 from .media_volume import MissingMedia
 from .object_paths import MAX_POINTS, PAGE_SIZE
 from .scenario import HAClass, ObjectClass, SoundClass
@@ -143,6 +143,41 @@ def create_app(
         if page is None:
             raise HTTPException(404, "paths unavailable")
         return page
+
+    def recorded(feed, camera, visit_id, revision, recording_id, **options):
+        try:
+            return playback.read(
+                feed, media_root, camera, visit_id, revision, recording_id, **options
+            )
+        except (MissingMedia, OSError):
+            raise HTTPException(404, "recording unavailable") from None
+        except playback.Busy:
+            raise HTTPException(503, "playback busy") from None
+
+    @app.get("/v1/visits/{visit_id}/recordings/{recording_id}")
+    def recording(
+        camera: Id,
+        visit_id: UUID,
+        recording_id: UUID,
+        revision: int = Query(ge=1, le=2**63 - 1),
+        annotations: bool = False,
+        feed: VisitFeed = dependency,
+    ):
+        return recorded(
+            feed, camera, visit_id, revision, recording_id, annotations=annotations
+        )
+
+    @app.get("/v1/visits/{visit_id}/recordings/{recording_id}/parts/{part}")
+    def part(
+        camera: Id,
+        visit_id: UUID,
+        recording_id: UUID,
+        part: int,
+        revision: int = Query(ge=1, le=2**63 - 1),
+        feed: VisitFeed = dependency,
+    ):
+        data = recorded(feed, camera, visit_id, revision, recording_id, part=part)
+        return Response(data, media_type="video/mp4")
 
     @app.get("/v1/visits/{visit_id}/evidence/{evidence_id}")
     def evidence(

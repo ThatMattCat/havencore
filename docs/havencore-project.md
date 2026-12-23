@@ -78,10 +78,15 @@ inputs. [CAM-28a](services/camera/verification.md#recorded-replay)
 replayed finalized media after closure and restart.
 [CAM-28b](services/camera/verification.md#recorded-reports) published
 one history amendment with private timed boxes, paths and optional
-recognition. Keep recording and replay off. [CAM-29a](camera-integration.md#cam-29)
-must check current grants and corrections when serving clips and
-[annotations](services/camera/design.md#recorded-annotations).
-No change to clients or grants yet.
+recognition. [CAM-29a](services/camera/verification.md#recorded-playback)
+verified the [playback API](api-reference.md#recorded-visit-playback)
+and [Android contract](../../havencore-companion-app/docs/wire-protocol.md#recorded-visit-playback)
+with generated video. Companion docs `cd3c423` record the compatibility
+checks. Use the recording UUID and current path version
+for both clean parts and optional timed strokes. History and clip
+grants are required. Only people access adds current names. CAM-29b
+and CAM-29c own the dashboard and phone controls. No grant changes.
+Keep recording and replay off.
 
 **Earlier two-pass work.**
 CAM-23 verified [Fluent visits](services/camera/verification.md#fluent-visits)

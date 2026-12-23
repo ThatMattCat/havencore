@@ -133,7 +133,9 @@ class Recordings(ReplayFixture, PostgresCase, unittest.IsolatedAsyncioTestCase):
                 pass
             reference = frames(video.segments[0].path)
             key = slot.publish(video)
-        self.assertEqual(self.feed.detail(self.visit), before)
+        published = self.feed.detail(self.visit)
+        self.assertEqual(published.pop("recording")["recording_id"], key)
+        self.assertEqual(published, before)
         self.assertTrue(self.queue.publish(candidate))
         after = self.feed.detail(self.visit)
         self.assertTrue(
@@ -191,7 +193,7 @@ class Recordings(ReplayFixture, PostgresCase, unittest.IsolatedAsyncioTestCase):
         self.assertIsNotNone(self.feed.detail(self.visit))
 
     @unittest.skipUnless(find_spec("httpx") and find_spec("fastapi"), "api,test extras")
-    async def test_no_client_or_generic_evidence_route_even_with_both_ids(self):
+    async def test_active_visit_has_no_recording_or_generic_evidence_route(self):
         import httpx
 
         from haven_camera.api import create_app

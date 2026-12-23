@@ -2,7 +2,6 @@
 
 import asyncio
 import json
-import os
 from collections import Counter
 from contextlib import ExitStack
 from dataclasses import dataclass, replace
@@ -18,6 +17,7 @@ from .detection import SCAN_MS, Scanner
 from .face_socket import SocketMatcher
 from .ingest import SampleClock
 from .recorded_report import RecordedReport
+from .recording_files import Pins
 from .settings_store import RevisionConflict
 from .tracking import Tracker
 from .video import Picture, preview_bytes
@@ -43,20 +43,6 @@ class Job:
     failures: int
     age_ms: int
     ready: bool
-
-
-class _Pins(ExitStack):
-    """Keep only verified open descriptors. Never reopen a path after unlocking."""
-
-    def __init__(self, check):
-        super().__init__()
-        self.check = check
-        self.fds = []
-
-    def retain(self, file):
-        fd = os.dup(file.fileno())
-        self.callback(os.close, fd)
-        self.fds.append(fd)
 
 
 class _Tracks:
@@ -372,7 +358,7 @@ class RecordedReplay:
         tracks.sequence += len(segment.packets)
 
     async def _replay(self, job):
-        with _Pins(self._idle) as pins:
+        with Pins(self._idle) as pins:
             # Never close a descriptor underneath the thread verifying it.
             (video, missing), cancelled = await _finish(
                 asyncio.to_thread(self._open, job, pins)

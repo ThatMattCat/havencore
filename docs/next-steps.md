@@ -154,16 +154,25 @@ No SMB or physical USB. Leave the pilot off.
 ### CAM-29 · Review recorded events
 
 Read [CAM-29](camera-integration.md#cam-29) and [post-event results](camera-integration.md#cam-28).
-Use the [annotation layout](services/camera/design.md#recorded-annotations)
-and [generated checks](services/camera/verification.md#recorded-reports).
+Use the [playback API](api-reference.md#recorded-visit-playback),
+[annotation layout](services/camera/design.md#recorded-annotations)
+and [generated checks](services/camera/verification.md#recorded-playback).
 Keep original video independent of overlays. Use generated clips, existing
 grants and isolated builds. No device install, hardware trial or rollout.
 
-- [ ] CAM-29a · Serve playable clips and synchronized annotations
+- [x] CAM-29a · Serve playable clips and synchronized annotations
   Provide compatible playback independently of analysis, including
   seeking and gaps. Reuse existing access checks for clips, paths and
   people. Check revisions, revocation, expiry, corrections and older
   clients. Update the API and Android wire guide together.
+  Camera 0.35.24 and the agent [verified playback](services/camera/verification.md#recorded-playback)
+  before and after analysis, through gaps and on failure. Passed 622 camera,
+  1,252 agent, 29 wheel and two temporary Android checks, Chromium seeks,
+  Ruff, coverage, queue and links. Updated the [API](api-reference.md#recorded-visit-playback),
+  [wire guide](../../havencore-companion-app/docs/wire-protocol.md#recorded-visit-playback),
+  roadmap, inventory, service and owner guides, design, plan and board.
+  Each range regenerates a part. Sustained load and device decoding remain
+  unverified. No player UI, installation, deployment or hardware trial.
 
 - [ ] CAM-29b · Show the path overview and video overlays on the dashboard
   Draw paths on a still and optional boxes and labels on the clip.

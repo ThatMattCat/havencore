@@ -17,7 +17,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.routing import APIRoute
 from pydantic import TypeAdapter
 
-from selene_agent.api import camera_health, face_review, visit_recap
+from selene_agent.api import camera_health, face_review, visit_playback, visit_recap
 from selene_agent.api import visit_models as wire
 from selene_agent.utils.conversation_db import conversation_db
 from selene_agent.utils.device_registry import Device
@@ -303,17 +303,32 @@ def _project(visit, reader):
         state=visit.state if reader.dashboard else None,
         end_reason=visit.end_reason if reader.dashboard else None,
         evidence=list(_evidence(visit, access, observations)),
+        recording=visit.recording
+        if (
+            visit.recording
+            and visit.camera in access.clip_cameras
+            and visit.state == "closed"
+            and not visit.moves
+            and visit.recording.expires_at > datetime.now(UTC)
+            and any(o.kind == "object" and o.source in ("tracker", "clear") for o in visit.observations)
+        )
+        else None,
         links=list(_links(visit, access, observations)),
         moves=visit.moves if reader.dashboard else None,
     )
 
 
-async def _detail(reader, camera, visit_id):
+async def _visit(reader, camera, visit_id):
     reader.require(camera)
     visit = await _read(wire.Visit, f"/visits/{visit_id}")
     if visit.camera != camera or visit.visit_id != visit_id:
         deny()
-    return _project(visit, reader), visit.revision
+    return _project(visit, reader), visit
+
+
+async def _detail(reader, camera, visit_id):
+    detail, visit = await _visit(reader, camera, visit_id)
+    return detail, visit.revision
 
 
 def _path_version(reader, detail, revision):
@@ -543,6 +558,35 @@ def routes(prefix, authorize, filters=wire.Filters):
         if not reader.dashboard and "x-havencore-dashboard" in request.headers:
             deny(403)
         return await _paths(reader, visit_id, query)
+
+    @router.get("/{visit_id}/recordings/{recording_id}", response_model_exclude_none=True)
+    async def recording(
+        request: Request,
+        visit_id: UUID,
+        recording_id: UUID,
+        query: Annotated[visit_playback.IndexQuery, Query()],
+        reader: Current,
+    ) -> visit_playback.Index:
+        return await visit_playback.read(request, reader, visit_id, recording_id, query)
+
+    @router.get(
+        "/{visit_id}/recordings/{recording_id}/parts/{part}",
+        response_class=Response,
+        responses={
+            200: {"content": {"video/mp4": {}}},
+            206: {"description": "Single byte range"},
+            416: {"description": "Invalid range"},
+        },
+    )
+    async def recording_part(
+        request: Request,
+        visit_id: UUID,
+        recording_id: UUID,
+        part: int,
+        query: Annotated[visit_playback.PlaybackQuery, Query()],
+        reader: Current,
+    ):
+        return await visit_playback.read(request, reader, visit_id, recording_id, query, part=part)
 
     @router.post("/{visit_id}/reviews/{evidence_id}")
     async def review(

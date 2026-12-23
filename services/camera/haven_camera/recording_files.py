@@ -2,6 +2,7 @@
 
 import json
 import os
+from contextlib import ExitStack
 from dataclasses import dataclass
 from datetime import datetime
 from fractions import Fraction
@@ -27,6 +28,20 @@ class StoredRecording(RecordingIndex):
     id: UUID
     visit_id: UUID
     review_at: datetime
+
+
+class Pins(ExitStack):
+    """Keep only verified open descriptors. Never reopen a path after unlocking."""
+
+    def __init__(self, check):
+        super().__init__()
+        self.check = check
+        self.fds = []
+
+    def retain(self, file):
+        fd = os.dup(file.fileno())
+        self.callback(os.close, fd)
+        self.fds.append(fd)
 
 
 def _digest(directory, name, size, *, sync=False, pins=None):
