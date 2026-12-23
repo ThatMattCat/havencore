@@ -31,8 +31,7 @@ The [device trial](havencore-project.md#device-checks) is tracked separately.
 ## Camera service follow-ups
 
 The [coding queue](next-steps.md#next-steps) now covers
-[competing motion](camera-integration.md#cam-23), [decoder shutdown
-and Clear replay](camera-integration.md#cam-24), [recognition and visit
+[Clear replay](camera-integration.md#cam-24), [recognition and visit
 replacement](camera-integration.md#cam-25) and [clients, clip contention
 and release rehearsal](camera-integration.md#cam-26).
 

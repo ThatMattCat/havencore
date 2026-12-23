@@ -34,40 +34,68 @@ def worker(module: str):
     )
 
 
+async def _finish(operation):
+    """Defer even repeated cancellation until we own the child or have reaped it."""
+    task = asyncio.create_task(operation)
+    cancelled = None
+    while not task.done():
+        try:
+            await asyncio.shield(task)
+        except asyncio.CancelledError as exc:
+            cancelled = exc
+    return task.result(), cancelled
+
+
 @asynccontextmanager
 async def subprocess_worker(*command, env: dict[str, str]):
     # Never place an endpoint on the command line or log native diagnostics.
-    process = await asyncio.create_subprocess_exec(
-        *command,
-        stdin=asyncio.subprocess.PIPE,
-        stdout=asyncio.subprocess.PIPE,
-        stderr=asyncio.subprocess.DEVNULL,
-        # The child needs its package, never other cameras' secrets or DB access.
-        env=env,
-        limit=4096,
+    process, cancelled = await _finish(
+        asyncio.create_subprocess_exec(
+            *command,
+            stdin=asyncio.subprocess.PIPE,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.DEVNULL,
+            # The child needs its package, never other cameras' secrets or DB access.
+            env=env,
+            limit=4096,
+        )
     )
+    completed = False
     try:
+        if cancelled:
+            raise cancelled
         yield process
+        completed = True
     finally:
+        # close() alone would keep flushing a cancelled packet into a dead pipe.
+        writer = process.stdin
+        if writer.transport.get_write_buffer_size():
+            writer.transport.abort()
+        else:
+            writer.close()
         if process.returncode is None:
             with suppress(ProcessLookupError):
                 process.kill()
-        # Cancellation can arrive while a successful decode is already
-        # closing its pipes. Do not return the slot until the child is gone.
-        reaping = asyncio.create_task(_reap(process))
+        _, cancelled = await _finish(_reap(process, completed=completed))
+        if cancelled:
+            raise cancelled
+
+
+async def _reap(process, *, completed):
+    try:
+        # Drain a partial frame as well. A full pipe can otherwise block wait().
+        while await process.stdout.read(65536):
+            pass
+    finally:
+        # Keep a timer armed while reaping. In an isolated runtime the
+        # child watcher's wakeup socket may be disabled even for local IPC.
+        while process.returncode is None:
+            await asyncio.sleep(0.01)
+        await process.wait()
+        # A peer can close before abort(). Observe the writer's separate
+        # close future without replacing a failed exchange or cancellation.
         try:
-            await asyncio.shield(reaping)
-        except asyncio.CancelledError:
-            await reaping
-            raise
-
-
-async def _reap(process):
-    # Drain a partial frame as well. A full pipe can otherwise block wait().
-    while await process.stdout.read(65536):
-        pass
-    # Keep a timer armed while reaping. In an isolated runtime the
-    # child watcher's wakeup socket may be disabled even for local IPC.
-    while process.returncode is None:
-        await asyncio.sleep(0.01)
-    await process.wait()
+            await process.stdin.wait_closed()
+        except (BrokenPipeError, ConnectionResetError):
+            if completed:
+                raise

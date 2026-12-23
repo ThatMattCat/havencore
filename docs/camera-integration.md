@@ -4,8 +4,8 @@
 The new worker has tracked two front-camera passes in a temporary trial.
 Everyday processing still uses the existing HA face capture and routines.
 Frigate still records. The trial reader is gone. The CPU 0.35.4 image is
-local and off. The 0.35.5 focus change and 0.35.6 Fluent walk have
-only been tested on generated inputs.
+local and off. The 0.35.5 focus change, 0.35.6 Fluent walk and 0.35.7
+decoder cleanup have only been tested on generated inputs.
 No new processor owns a household camera.
 
 Use [Next steps](next-steps.md#next-steps) as the single checklist for
@@ -62,7 +62,7 @@ and its calibration checks intact.
 | Direct detection | [Both passes tracked](services/camera/verification.md#live-one-login-walk), 16 and 56 person-matched frames with a parked vehicle. No matching or visit writes in the walk. | Verify moving coverage with competing subjects. Several track starts can describe one person. |
 | Earlier integration | [CAM-21 and CAM-22](#earlier-paired-implementation) exercised generated video, recognition, review and rollback. All 19 live timing probes reached 750 ms without an estimate. | Paired timing remains unknown. This blocks projecting boxes across streams. It does not block tracking or testing replay. |
 | [CAM-23](#cam-23) · Fluent | All four offline steps complete. [Preview-only visits](services/camera/verification.md#fluent-visits) and [tracking check](services/camera/verification.md#fluent-tracking-check) passed. | Two generated passes on one connection. The return still had gaps between reliable matches. |
-| [CAM-24](#cam-24) · Buffered Clear | Queued, 5 steps, 3–6 hours | Measure replay coverage, useful detail and capacity against Fluent alone. |
+| [CAM-24](#cam-24) · Buffered Clear | [Decoder shutdown](services/camera/verification.md#decoder-shutdown) verified offline, 4 steps left | Measure replay coverage, useful detail and capacity against Fluent alone. |
 | [CAM-25](#cam-25) · One evolving report | Queued, 5 steps, 5–10 hours | Verify identity, safe updates and fallback in one isolated worker. |
 | [CAM-26](#cam-26) · Clients and release | Queued, 5 steps, 4–8 hours | Rehearse both clients, optional evidence and rollback for one camera. |
 | [CAM-15 to CAM-20](#from-rehearsal-to-daily-use) · Real service | Only limited trials and dashboard release completed | Approved comparison, calibration, one-camera history, selected options, stability and expansion. |
@@ -135,11 +135,10 @@ already took 3.29–3.88 s for four seconds on one thread before detection.
 A few seconds of allowed delay can absorb a burst. Sustained motion can
 still outrun the worker.
 
-1. **24a — Shutdown.** Reproduce the [broken pipes](services/camera/verification.md#timing-probe-cost)
-   and earlier [transport warning](services/camera/verification.md#pinned-release-rehearsal)
-   separately. Cancel pending writes. Exercise blocked reads, startup
-   and EOF with resource warnings enabled. Check pipes, child exit and
-   admission release without hiding errors.
+1. **24a — Shutdown.** [Verified offline](services/camera/verification.md#decoder-shutdown).
+   Keep using the supervised worker. It discards cancelled writes and
+   holds admission through startup, pipe closure and child exit.
+   Timing probes can still exceed their budget.
 2. **24b — Bound the window.** Use a camera-local activity interval,
    pre-roll and tail with a margin for feed skew. Check compatible
    views, session, both epochs, masks, coverage and neighboring activity.

@@ -2151,10 +2151,11 @@ synthetic responses. No household integrations.
   field options and the Starlette test client deprecation.
 - The camera suite reported an unclosed asyncio subprocess transport at
   loop shutdown. The child was gone after the run. Five separate repeats
-  of the decoded preview test passed cleanly. Keep the [shutdown follow-up](../../todo.md#camera-service-follow-ups)
-  open. The Android suite passed 480 tests after the wall listener fix
-  and speaker test change. An intermittent room preview retry and a
-  first-open speaker timeout still lack a confirmed cause.
+  of the decoded preview test passed cleanly. See the later
+  [shutdown checks](#decoder-shutdown). The Android suite passed 480
+  tests after the wall listener fix and speaker test change. An
+  intermittent room preview retry and a first-open speaker timeout
+  still lack a confirmed cause.
 
 These checks cannot establish real day and night coverage, HA and kiosk
 continuity or sustained resource use. Keep the [rollout stages](../../next-steps.md#owner-approved-rollout)
@@ -3660,8 +3661,8 @@ stage measurements exclude pipes and process management. They do
 not sum to the supervised times. Replay length mattered far more than
 copying strips. All recovery slots cleared. Four unhandled
 `BrokenPipeError` future warnings appeared during the heavier run.
-Track [decoder shutdown](../../todo.md#camera-service-follow-ups)
-separately. This reproduces the timeout symptom without identifying the
+See [decoder shutdown](#decoder-shutdown) for the separate pipe fix.
+This reproduces the timeout symptom without identifying the
 cause of the 19 physical timeouts.
 
 **Deadline decision.** Keep the existing face batch bounded. The 220 ms
@@ -3673,6 +3674,47 @@ calibration. Skip it for tracking. If calibration is needed, bound its
 work separately by retention, the session stop and decoder capacity,
 and report timeouts separately from inconclusive motion. Never convert
 a longer processing budget into a wider alignment tolerance.
+
+### Decoder shutdown
+
+CAM-24a, 2026-12-23 UTC, camera 0.35.7. Generated video only on
+Linux, Python 3.10.12 and PyAV 16.1.0. Enabled asyncio debug checks
+and resource warnings. Two different failures could leave a passing
+test with an error on stderr.
+
+- **Blocked write.** The ordinary [comparison](../../../services/camera/tests/stream_choice.py)
+  did not reliably reproduce the earlier warning. For the heavier
+  HEVC burst, a one-second delay before the first child read input
+  left its first packet queued at 750 ms. Before the fix this produced
+  an unobserved `BrokenPipeError` on the stdin close future. Cancelling
+  `drain()` had left the transport flushing bytes as the child died.
+  The same delayed run finished cleanly after the fix. Both ordinary
+  runs timed out on 7 of 8 lighter and 8 of 8 heavier probes. All
+  retries finished and the slots cleared. The eligible frame indices,
+  [timing limit](#timing-probe-cost) and alignment checks stayed the same.
+- **File end.** With the worker from before CAM-22b (`682e1dd^`),
+  four of 12 repetitions of the [one-frame scan](../../../services/camera/tests/test_detection.py)
+  warned about an unclosed subprocess transport. The existing CAM-22b
+  protection passed 30 repeats and the revised worker passed 12.
+  A second cancellation during cleanup could still release the slot
+  early in 0.35.6. The [recovery test](../../../services/camera/tests/test_recovery.py)
+  holds cleanup open to check this race directly.
+
+The [worker](../../../services/camera/haven_camera/worker.py) finishes
+startup before handling cancellation, discards pending input and waits
+for the child and both pipes before releasing admission. The
+[ingest](../../../services/camera/tests/test_ingest.py) and recovery
+checks cover stop at EOF, blocked reads, a blocked 2 MiB write, a
+peer closing early, startup, timeout, reset and slot reuse. A failed
+write remains visible on an otherwise successful exchange. Cleanup
+preserves an existing consumer error. Timeout retained the compressed
+ring for retry. Reset and stop cleared its bytes.
+
+In a separate 64-cycle stress run, partial output, blocked input,
+peer exit and startup cancellation left seven open file descriptors
+and one test task, the same as at entry, with no loop errors or
+resource warnings. These checks do not establish sustained capacity
+or the cause of physical timing failures. No live inputs or deployment.
 
 ### Delayed replay check
 

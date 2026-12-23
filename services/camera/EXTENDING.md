@@ -132,6 +132,11 @@ missing observation require different fixes. See [scenario v1](README.md#scenari
 
 ## Upgrade or revert
 
+Camera 0.35.7 keeps ownership of subprocesses through cancellation and
+[pipe cleanup](README.md#reader-contract). No schema, model or client
+migration is needed. After stopping the worker, reverting to the 0.35.6
+package and matching launcher restores the earlier cancellation behavior.
+
 Camera 0.35.6 requires an explicit `fluent` or `paired` choice for the
 [one-login walk](README.md#one-login-front-walk). Use the matching
 launcher and CPU image together. No model, settings or storage migration.

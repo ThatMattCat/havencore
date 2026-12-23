@@ -57,6 +57,10 @@ processes for blocking decoders, native inference and incompatible runtimes.
 Transfer frame references through bounded local buffers with explicit
 lifetimes. Keep inference work off the API event loop. A worker crash
 must release its buffers and leave unrelated cameras running.
+Hold each recovery slot through [decoder shutdown](verification.md#decoder-shutdown).
+If cancelled during startup, wait for the process handle before cleanup.
+Discard pending input and wait for both pipes to close and the child
+to exit before reusing the slot.
 
 ## Extension points
 

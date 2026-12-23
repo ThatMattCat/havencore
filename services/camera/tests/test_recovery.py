@@ -16,7 +16,7 @@ from test_ring import packet as sample_packet
 
 from haven_camera import recovery, worker
 from haven_camera.face_views import CroppedPicture, extract, head_bytes
-from haven_camera.ingest import Limits, Supervisor
+from haven_camera.ingest import Limits, Supervisor, _now
 from haven_camera.settings import Inventory, Region, Settings
 from haven_camera.settings_io import load
 from haven_camera.video import Gap, RingLimits, Stream, fixture_streams
@@ -145,6 +145,12 @@ class RecoveryTests(unittest.IsolatedAsyncioTestCase):
             source=path,
             ring=RingLimits(bytes=65536, seconds=seconds),
         )
+
+    def assert_reaped(self, child):
+        self.assertIsNotNone(child.returncode)
+        self.assertTrue(child.stdin.is_closing())
+        self.assertEqual(child.stdin.transport.get_write_buffer_size(), 0)
+        self.assertTrue(child.stdout.at_eof())
 
     async def test_b_frames_pre_roll_both_masks_and_aligned_main(self):
         fixtures = Path(__file__).resolve().parents[1] / "fixtures"
@@ -411,7 +417,8 @@ class RecoveryTests(unittest.IsolatedAsyncioTestCase):
                 release.set()
                 self.assertEqual(await clip, [])
             self.assertFalse(sup._jobs)
-            self.assertTrue(all(child.returncode is not None for child in children))
+            for child in children:
+                self.assert_reaped(child)
             images = []
             self.assertEqual(
                 await sup.recover("first", start, start + 1, images.append), []
@@ -426,11 +433,11 @@ class RecoveryTests(unittest.IsolatedAsyncioTestCase):
             children = []
             reap = worker._reap
 
-            async def delayed(process):
+            async def delayed(process, *, completed):
                 children.append(process)
                 reaping.set()
                 await release.wait()
-                await reap(process)
+                await reap(process, completed=completed)
 
             with patch.object(worker, "_reap", delayed):
                 request = asyncio.create_task(
@@ -438,9 +445,13 @@ class RecoveryTests(unittest.IsolatedAsyncioTestCase):
                         "test", 0, lambda: ([], {}), self.fail, prepare=True
                     )
                 )
-                await asyncio.wait_for(reaping.wait(), 2)
-                request.cancel()
                 try:
+                    await asyncio.wait_for(reaping.wait(), 2)
+                    request.cancel()
+                    await asyncio.sleep(0.02)
+                    self.assertFalse(request.done())
+                    # A concurrent stop can cancel the same job again.
+                    sup._jobs["test"].cancel()
                     await asyncio.sleep(0.02)
                     self.assertFalse(request.done())
                     self.assertEqual(
@@ -450,8 +461,105 @@ class RecoveryTests(unittest.IsolatedAsyncioTestCase):
                     release.set()
                 with self.assertRaises(asyncio.CancelledError):
                     await request
-            self.assertIsNotNone(children[0].returncode)
+            self.assert_reaped(children[0])
             self.assertFalse(sup._jobs)
+
+    async def test_cancel_while_starting_keeps_ownership_until_child_is_reaped(self):
+        stream = self.main("test", range(4))
+        async with Supervisor([stream], Limits(decoders=1)) as sup:
+            await drain(sup)
+            before = asyncio.all_tasks()
+            spawn = asyncio.create_subprocess_exec
+            started, release = asyncio.Event(), asyncio.Event()
+            children = []
+
+            async def starting(*args, **kwargs):
+                # The OS child exists but the caller has no Process handle yet.
+                child = await spawn(*args, **kwargs)
+                children.append(child)
+                started.set()
+                try:
+                    await release.wait()
+                except asyncio.CancelledError:
+                    child.kill()
+                    await child.communicate()
+                    self.fail("lost ownership during startup")
+                return child
+
+            with patch("asyncio.create_subprocess_exec", starting):
+                request = asyncio.create_task(
+                    sup.recover_batch("test", 0, self.fail, self.fail, prepare=True)
+                )
+                try:
+                    await asyncio.wait_for(started.wait(), 2)
+                    request.cancel()
+                    await asyncio.sleep(0.02)
+                    self.assertFalse(request.done())
+                    self.assertEqual(
+                        await sup.recover("test", 0, 1, self.fail), [Gap("busy", 0, 1)]
+                    )
+                finally:
+                    release.set()
+                with self.assertRaises(asyncio.CancelledError):
+                    await request
+            self.assert_reaped(children[0])
+            self.assertFalse(sup._jobs)
+            self.assertEqual(asyncio.all_tasks(), before)
+
+    async def test_timeout_discards_blocked_packet_before_reusing_slot(self):
+        stream = self.main("test", range(4)).model_copy(
+            update={"ring": RingLimits(seconds=10, bytes=4 << 20)}
+        )
+        async with Supervisor([stream], Limits(decoders=1, decode_ms=500)) as sup:
+            await drain(sup)
+            before = asyncio.all_tasks()
+            buffer = sup.buffers[stream.key]
+            now = _now()
+            buffer.reset("format", now)
+            buffer.push(sample_packet(now, data=bytes(2 << 20)), now)
+            plan = buffer.ring.plan(now, now + 1)
+            size = buffer.ring.size
+            spawn = asyncio.create_subprocess_exec
+            children = []
+            pending = []
+
+            async def stalled(*args, **kwargs):
+                child = await spawn(
+                    sys.executable, "-c", "import time; time.sleep(30)", **kwargs
+                )
+                drain_packet = child.stdin.drain
+
+                async def measure():
+                    pending.append(child.stdin.transport.get_write_buffer_size())
+                    await drain_packet()
+
+                child.stdin.drain = measure
+                children.append(child)
+                return child
+
+            with patch("asyncio.create_subprocess_exec", stalled):
+                request = sup.recover_batch(
+                    "test", 0, lambda: (plan, None), self.fail, prepare=False
+                )
+                self.assertEqual(await asyncio.wait_for(request, 2), "decode_error")
+            (child,) = children
+            self.assertGreater(
+                pending[0], child.stdin.transport.get_write_buffer_limits()[1]
+            )
+            self.assert_reaped(child)
+            await child.stdin.wait_closed()  # discarded, not flushed to a dead child
+            self.assertEqual(buffer.ring.size, size)
+            self.assertEqual(buffer.ring.counts["decode_error"], 1)
+            self.assertFalse(sup._jobs)
+            self.assertEqual(asyncio.all_tasks(), before)
+            self.assertIsNone(
+                await sup.recover_batch(
+                    "test", 0, lambda: ([], {}), self.fail, prepare=True
+                )
+            )
+        self.assertEqual((buffer.pending_bytes, buffer.ring.size), (0, 0))
+        self.assertFalse(sup._timers)
+        self.assertTrue(all(task.done() for task in sup._tasks.values()))
 
     async def test_stalled_child_deadline_start_failure_and_reuse(self):
         stream = self.main("test", range(4))
@@ -487,7 +595,7 @@ class RecoveryTests(unittest.IsolatedAsyncioTestCase):
                 )
             self.assertEqual(result, "decode_error")
             self.assertEqual(len(children), 1)
-            self.assertIsNotNone(children[0].returncode)
+            self.assert_reaped(children[0])
             self.assertFalse(sup._jobs)
             self.assertEqual(buffer.ring.counts["decode_error"], 2)
             views = []
@@ -516,7 +624,8 @@ class RecoveryTests(unittest.IsolatedAsyncioTestCase):
                     "test", 0, self.fail, self.fail, prepare=True
                 )
             self.assertEqual(result, "reset")
-            self.assertIsNotNone(children[0].returncode)
+            self.assert_reaped(children[0])
+            self.assertEqual((buffer.pending_bytes, buffer.ring.size), (0, 0))
             self.assertFalse(sup._jobs)
 
     async def test_stop_one_camera_cancels_its_job_and_readers_only(self):
@@ -561,7 +670,8 @@ class RecoveryTests(unittest.IsolatedAsyncioTestCase):
                 )
                 await sup.stop("stop")
                 self.assertEqual(await request, [Gap("stopped", t, t + 400)])
-                self.assertIsNotNone(children[0].returncode)
+                self.assert_reaped(children[0])
+                self.assertFalse(sup._jobs)
                 self.assertFalse(sup.current(low))
                 self.assertFalse(pictures)
                 self.assertEqual(b.ring.size, 0)

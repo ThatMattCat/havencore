@@ -188,6 +188,12 @@ and checks recovery for both stream roles. Timing depends on the host.
   A clean file end drains queued work once. The dispatcher receives
   `None` after all files finish or capture closes. Exiting cancels
   retries, clears queues and reaps decoder processes.
+- The [worker](haven_camera/worker.py) owns a child through startup
+  and shutdown, even if a timeout and a stop overlap. It discards
+  pending writes, drains partial output and waits for exit and stdin
+  closure before releasing a recovery slot. A timeout ends the work
+  budget. Cleanup can take longer. A pipe failure during an otherwise
+  successful exchange still reaches the caller.
 - [fixture_streams](haven_camera/video.py) accepts validated settings,
   inventory and a mapping from `(source_ref, role)` to local `Path`
   objects for `.mkv` or `.ts` files. It skips disabled and legacy inputs, uses
@@ -311,8 +317,14 @@ Run the [packet tests](tests/test_ring.py) and
 
 ```sh
 python -m unittest discover -s tests -p test_ring.py -v
-python -m unittest discover -s tests -p test_recovery.py -v
+PYTHONPATH=.:tests python -B -Walways::ResourceWarning -m unittest -v test_ingest test_recovery
 ```
+
+The [shutdown checks](../../docs/services/camera/verification.md#decoder-shutdown)
+include a one-frame file, a stalled reader and a blocked 2 MiB write.
+Check stderr for unclosed transports and unobserved exceptions as well
+as the test result. The [stream comparison](#compare-front-camera-sources-offline)
+exercises timing-dependent cancellation on generated HEVC.
 
 ## Private event evidence
 
@@ -904,10 +916,10 @@ The build needs the public artifacts or their build cache. The test runs
 offline without the USB overlay.
 
 ```sh
-docker build --target coral -t havencore-camera:0.35.6-coral services/camera
+docker build --target coral -t havencore-camera:0.35.7-coral services/camera
 HAVEN_CAMERA_TEST_MODEL=/absolute/path/to/ssd_mobilenet_v1_12.onnx \
 HAVEN_CAMERA_TEST_CORAL=/absolute/path/to/tflite-pair \
-  services/camera/test-shadow.sh havencore-camera:0.35.6-coral
+  services/camera/test-shadow.sh havencore-camera:0.35.7-coral
 ```
 
 The [image test](tests/coral_smoke.py) checks the model pair, the TFLite
@@ -1995,7 +2007,7 @@ and the PostgreSQL and Mosquitto images from Compose cached locally, run
 
 ```sh
 HOST_IP_ADDRESS=127.0.0.1 docker compose --env-file /dev/null --profile kokoro --profile camera-shadow config --quiet
-docker build -t havencore-camera:0.35.6 services/camera
+docker build -t havencore-camera:0.35.7 services/camera
 HAVEN_CAMERA_TEST_MODEL=/absolute/path/to/ssd_mobilenet_v1_12.onnx services/camera/test-shadow.sh
 ```
 
@@ -2160,7 +2172,7 @@ sound and rollback checks, with their optional variables unset.
 ```sh
 HAVEN_CAMERA_TEST_MODEL=/absolute/path/to/ssd_mobilenet_v1_12.onnx \
 HAVEN_CAMERA_TEST_AGENT_IMAGE=agent:latest HAVEN_CAMERA_TEST_RTSP=1 \
-services/camera/test-shadow.sh havencore-camera:0.35.6
+services/camera/test-shadow.sh havencore-camera:0.35.7
 ```
 
 The script creates a disposable internal network and generated H.264
@@ -2746,6 +2758,7 @@ and [upgrade steps](EXTENDING.md#upgrade-or-revert).
 
 | Package | Adapter interface | Scenario and report | Settings | Models and live contracts |
 |---|---|---|---|---|
+| 0.35.7 | Supervised worker shutdown | Same recovery results and deadlines | No settings changes | Same models, protocols and admission limits |
 | 0.35.6 | One-login Fluent or paired walk | Matched windows, preview overwrites, scan gaps and timing timeouts | Explicit launcher mode | Same CPU model and worker contracts |
 | 0.35.5 | Second look for competing motion | Original and revised Fluent comparisons | Existing whole-scene focus option | Same CPU model, thresholds and contracts |
 | 0.35.4 | One-login front walk | First keyframe startup and format diagnostics | Timing and tracking only | Existing reader defaults unchanged |

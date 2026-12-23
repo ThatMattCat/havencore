@@ -133,11 +133,21 @@ No USB, live walk or face service.
 Read CAM-24 in docs/camera-integration.md. Generated CPU video only.
 Never transfer boxes or names between streams.
 
-- [ ] CAM-24a · Close decoder pipes cleanly
+- [x] CAM-24a · Close decoder pipes cleanly
   Reproduce the stream comparison cancellation warnings and test
   shutdown at EOF, blocked writes and startup. Fix confirmed leaks
   or unobserved errors. Check children, tasks, buffers and admission
   slots on success, timeout, reset and stop.
+  Verified [shutdown](services/camera/verification.md#decoder-shutdown)
+  on generated CPU video. Reproduced both warnings separately. The
+  forced blocked write now cancels cleanly. No descriptor or task
+  growth in 64 stress cycles. Passed 137 camera tests, 31 repeats
+  from the wheel, three queue tests, Ruff and offline Compose checks.
+  Updated the [reader guide](../services/camera/README.md#reader-contract),
+  [upgrade notes](../services/camera/EXTENDING.md#upgrade-or-revert),
+  design, operator guide, backlog, board and CAM-24 handoff. The
+  750 ms probe still timed out 15 times in 16 attempts. No image
+  build, live access, hardware trial, deployment or alerts.
 
 - [ ] CAM-24b · Recover a short activity window from Clear
   Reuse the main packet ring. Verify delayed recovery from before

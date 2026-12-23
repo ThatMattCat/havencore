@@ -1,6 +1,7 @@
 """Scheduling, pressure and recovery, with only generated video and fake input."""
 
 import asyncio
+import sys
 import tempfile
 import unittest
 from fractions import Fraction
@@ -10,6 +11,7 @@ from unittest.mock import patch
 
 from pydantic import SecretStr
 
+from haven_camera import worker
 from haven_camera.ingest import Buffer, ClockReset, Limits, Supervisor, _backoff, _read
 from haven_camera.settings import Inventory, Settings
 from haven_camera.settings_io import load
@@ -134,6 +136,26 @@ class BufferTests(unittest.TestCase):
 
 
 class TransportTests(unittest.IsolatedAsyncioTestCase):
+    async def test_peer_exit_reports_failed_write_without_masking_original_error(self):
+        # Close the read end with a packet still queued. No drain() observes
+        # the failure here, so the worker must check the writer on exit.
+        command = "import sys; sys.stdin.buffer.read(1)"
+        for failed in (False, True):
+            error = ValueError if failed else (BrokenPipeError, ConnectionResetError)
+            with self.subTest(failed=failed), self.assertRaises(error):
+                async with worker.subprocess_worker(
+                    sys.executable, "-c", command, env={}
+                ) as child:
+                    child.stdin.write(bytes(2 << 20))
+                    self.assertEqual(
+                        await asyncio.wait_for(child.stdout.read(), 2), b""
+                    )
+                    if failed:
+                        raise ValueError("consumer failed")
+            self.assertIsNotNone(child.returncode)
+            self.assertTrue(child.stdin.is_closing())
+            self.assertEqual(child.stdin.transport.get_write_buffer_size(), 0)
+
     async def test_reject_bad_size_before_reading_payload(self):
         for size in (7, MAX_PAYLOAD + 1):
             pipe = asyncio.StreamReader()
@@ -193,6 +215,41 @@ class GeneratedStreamTests(unittest.IsolatedAsyncioTestCase):
         path = self.root / (name + ".mkv")
         generate(path, sections)
         return Stream(camera=name, role=role, source=path, detect_fps=10)
+
+    async def test_stop_while_one_frame_file_is_closing_at_eof(self):
+        source = self.fixture("end", [(64, [0])])
+        before = asyncio.all_tasks()
+        ending, release = asyncio.Event(), asyncio.Event()
+        children = []
+        reap = worker._reap
+
+        async def at_end(child, *, completed):
+            self.assertTrue(completed)
+            children.append(child)
+            ending.set()
+            await asyncio.wait_for(release.wait(), 3)
+            await reap(child, completed=completed)
+
+        with patch.object(worker, "_reap", at_end):
+            async with Supervisor([source]) as sup:
+                await asyncio.wait_for(ending.wait(), 3)
+                buffer = sup.buffers[source.key]
+                try:
+                    self.assertGreater(buffer.pending_bytes, 0)
+                    stopping = asyncio.create_task(sup.stop("end"))
+                    await asyncio.sleep(0)
+                    self.assertEqual(buffer.pending_bytes, 0)
+                    self.assertFalse(stopping.done())
+                finally:
+                    release.set()
+                await asyncio.wait_for(stopping, 2)
+                self.assertIsNone(await sup.next())
+        (child,) = children
+        self.assertIsNotNone(child.returncode)
+        self.assertTrue(child.stdin.is_closing())
+        self.assertTrue(child.stdout.at_eof())
+        self.assertTrue(sup._tasks[source.key].done())
+        self.assertEqual(asyncio.all_tasks(), before)
 
     def test_bind_only_requested_roles_and_enabled_cameras(self):
         fixtures = Path(__file__).resolve().parents[1] / "fixtures"
