@@ -216,32 +216,23 @@ Separate protocol measurements from real model performance.
 The [full-resolution rehearsal](services/camera/verification.md#full-resolution-guarded-matching)
 found a coverage loss when clips occupied the decoder. Keep media off
 for any later [history-only pilot](services/camera/operator.md#history-only-recognition-pilot).
-The next diagnostic excludes matching, recording and visit writes.
+The video-only diagnostic excludes matching, recording and visit writes.
 
 ## CAM-22d · Prepare the front-camera walk test
 
-Use the [supervised crop results](services/camera/verification.md#supervised-decoder-crops)
-for the timing baseline. Keep the [guarded rehearsal](services/camera/verification.md#full-resolution-guarded-matching)
-separate from this diagnostic.
+The [walk mode](../services/camera/README.md#video-only-walk-diagnostic)
+adds independent motion timing to the temporary video reader. The
+original motion and rewind mode still works without calibration.
+A verified common upright field is required for the walk. Optional
+masked head crops also require measured timing on both physical inputs.
+They use the [supervised selector](services/camera/verification.md#supervised-decoder-crops)
+with a local discard sink. No matching, visit writes or settings changes
+occur. Timing estimates never configure a reader.
 
-Extend the [video-only trial](../services/camera/README.md#local-motion-trial)
-to measure timing and supervised crop delivery without a gallery. Test
-with generated streams only. Keep the original motion check usable
-without calibration. Use independent moving features to check relative
-delay and uncertainty. Require a verified common field and orientation
-for crop measurements. Report insufficient evidence for ambiguous or
-static views, drift and resets. Never apply inferred settings automatically.
-
-Verify private endpoint handling, masks, pauses, RAM-only buffers,
-automatic stop, cancellation and cleanup. Report aggregate timing,
-track coverage, crop counts, gaps and resource use. Keep credentials,
-pixels and identities out of output. No audio, saved media, gallery,
-visit writes, settings changes or notifications. Exercise both the
-success and refusal paths with synthetic inputs.
-
-Update the [one-camera checklist](services/camera/operator.md#one-camera-checklist)
-with a short terminal procedure covering a moving pass, a pause and
-incidental competing motion. Stop after the offline rehearsal. The
-next conversation needs separate approval for a specific camera,
-time limit and scope. A later history-only recognition pilot needs
-its own decision after reviewing the walk and rollout checks.
+The [offline rehearsal](services/camera/verification.md#video-only-walk-rehearsal)
+covered both panorama codecs, competing motion, a pause, bounded
+loopback reads and refusal and cleanup paths. This ends the coding
+queue. In a fresh conversation, obtain explicit approval for the camera,
+scope and time limit before following the [walk procedure](services/camera/operator.md#video-only-walk).
+Review physical results and rollout prerequisites before a separate
+decision on the [history-only pilot](services/camera/operator.md#history-only-recognition-pilot).

@@ -45,9 +45,11 @@ carried three generated person tracks through the private matcher and
 visit writer on both codecs. With stills and clips together, only the
 first person reached the matcher. Keep media off for a future
 [history-only pilot](services/camera/operator.md#history-only-recognition-pilot).
-[CAM-22d](camera-integration.md#cam-22d--prepare-the-front-camera-walk-test)
-rehearses a video-only diagnostic on generated inputs. The automatic queue
-ends before the live walk. Use separate conversations for that walk
+[CAM-22d](services/camera/verification.md#video-only-walk-rehearsal)
+completed the automatic queue. On both generated panoramas the video-only
+reader measured 39.4 ms of a 40 ms delay and delivered masked crops for
+both tracks. Physical alignment remains unknown. Use separate conversations
+for the [front-camera walk](services/camera/operator.md#video-only-walk)
 and any later history-only pilot, each with its own approval.
 Keep the pilot off. Use the [one-camera checklist](services/camera/operator.md#one-camera-checklist)
 for separately approved work.

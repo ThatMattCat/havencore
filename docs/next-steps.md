@@ -18,7 +18,7 @@ Never create a new branch for each item. Pushing needs a separate request.
 
 **Starting point.** See the [integration plan](camera-integration.md).
 The existing recorder, HA face capture and routines remain authoritative.
-The 0.35.2 CPU worker is built locally and off. Both direct test passes
+The 0.35.3 CPU worker is built locally and off. Both direct test passes
 had confirmed person tracks. The temporary reader is gone. Face matching
 was off. Keep `AUTONOMY_CAMERA_ALERTS={}` outside isolated tests.
 [Prior checks](camera-steps-13-16.md) are historical.
@@ -192,10 +192,19 @@ Live walks and recognition are separate owner decisions.
     Synthetic only. Real alignment, recognition and capacity remain
     open. No live access, deployment, client change or delivery.
 
-- [ ] CAM-22d · Prepare the front-camera walk test
+- [x] CAM-22d · Prepare the front-camera walk test
   Build and verify a bounded video-only timing and crop diagnostic
   on generated inputs. Document start, stop and cleanup. End the
   queue before any real stream, matching or deployment.
+  - 2026-12-23 UTC. The [video-only rehearsal](services/camera/verification.md#video-only-walk-rehearsal)
+    measured 39.4 ms of a 40 ms delay and covered both tracks on each
+    generated panorama. Passed 14 walk, 373 other camera and three queue
+    tests, lint, links, packages, both Compose checks and isolated CPU
+    image smoke. Updated the [camera guide](../services/camera/README.md#video-only-walk-diagnostic),
+    [operator steps](services/camera/operator.md#video-only-walk), upgrade,
+    readiness, plan, board and backlog. Coding ends here. Physical timing
+    is unverified. No live access, real matching, deployment, client
+    change or delivery.
 
 ## Owner-approved rollout
 
@@ -207,9 +216,10 @@ inventory is needed for discovery. Live images and location edits are
 outside that check.
 
 [The two temporary trials](camera-steps-13-16.md#temporary-trials) have
-ended. After [walk preparation](camera-integration.md#cam-22d--prepare-the-front-camera-walk-test),
-use a fresh conversation for a separately approved, timed front-camera
-check of stream alignment, competing motion and crop latency. Review
+ended. The [offline walk rehearsal](services/camera/verification.md#video-only-walk-rehearsal)
+is complete. Use a fresh conversation for a separately approved,
+[timed front-camera check](services/camera/operator.md#video-only-walk)
+of stream alignment, competing motion and optional crop latency. Review
 those results before starting another conversation for a history-only
 recognition pilot. Neither trial is part of the automatic queue.
 Keep learning and alerts separate.

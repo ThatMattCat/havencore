@@ -38,7 +38,7 @@ WIDTH, HEIGHT = 540, 320
 WALK = range(148, 389, 12)
 
 
-def sequence(positions, *, scale=1, marker=None):
+def sequence(positions, *, scale=1, marker=None, fps=FPS):
     import av
     from PIL import Image, ImageDraw
 
@@ -64,7 +64,7 @@ def sequence(positions, *, scale=1, marker=None):
                     )
             yield av.VideoFrame.from_image(image)
 
-    return list(encode(frames(), WIDTH * scale, HEIGHT * scale, FPS))
+    return list(encode(frames(), WIDTH * scale, HEIGHT * scale, fps))
 
 
 @unittest.skipUnless(

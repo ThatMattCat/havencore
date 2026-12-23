@@ -37,6 +37,7 @@ from .settings import FACE_ALIGNMENT_MS, Timing
 from .shadow import FACE_BATCH_MS, FACE_WAIT_MS, analyze
 from .tracking import Tracker
 from .video import RingLimits, Stream
+from .walk import percentiles
 
 
 def estimate(sub, main):
@@ -84,19 +85,6 @@ def timing(paths, plane):
         ]
         result.append({"start_ms": start, "end_ms": end, "estimate": estimate(*points)})
     return result
-
-
-def percentiles(samples):
-    values = sorted(samples)
-    return {
-        "samples": len(values),
-        **{
-            f"p{p}": round(values[math.ceil(p * len(values) / 100) - 1], 2)
-            if values
-            else None
-            for p in (50, 95, 100)
-        },
-    }
 
 
 class Replay(Supervisor):

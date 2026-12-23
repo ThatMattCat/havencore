@@ -57,7 +57,7 @@ def _paint(size, t, role):
     return frame
 
 
-def generate(path: Path, role: str, size, *, hevc=False):
+def generate(path: Path, role: str, size, *, hevc=False, quiet_s=0):
     rate = FPS[role]
     with av.open(str(path), "w", format="matroska") as output:
         video = output.add_stream("libx265" if hevc else "libx264", rate=rate)
@@ -80,8 +80,9 @@ def generate(path: Path, role: str, size, *, hevc=False):
         else:
             options["sc_threshold"] = "0"
         video.options = options
-        for i in range(END_MS * rate // 1000):
-            frame = _paint(size, i * 1000 // rate + PHASE[role], role)
+        for i in range(END_MS * rate // 1000 + quiet_s * rate):
+            tick = i * 1000 // rate + PHASE[role]
+            frame = _paint(size, tick if tick < END_MS else 0, role)
             frame.pts = i
             for packet in video.encode(frame):
                 output.mux(packet)

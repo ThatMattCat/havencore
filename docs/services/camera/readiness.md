@@ -17,8 +17,11 @@ The [full-resolution guarded rehearsal](verification.md#full-resolution-guarded-
 also exercised matching and writes. With clips enabled, one recovery
 occupied the decoder through both later passes. All paths survived.
 Keep clips off for the [history-only pilot](operator.md#history-only-recognition-pilot).
-Physical alignment, real model latency and recognition still require
-separate approval and checks.
+The [video-only walk rehearsal](verification.md#video-only-walk-rehearsal)
+measured the injected delay and delivered masked crops for both tracks
+on each generated panorama. Physical alignment remains unverified.
+The [front-camera walk](operator.md#video-only-walk) needs its own scope
+and time limit. Real matching needs a later decision.
 
 The worker can also retain [measured object paths](verification.md#measured-object-paths)
 with private visit history, including when media saving is off.

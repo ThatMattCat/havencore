@@ -132,6 +132,11 @@ missing observation require different fixes. See [scenario v1](README.md#scenari
 
 ## Upgrade or revert
 
+Camera 0.35.3 adds the [video-only walk diagnostic](README.md#video-only-walk-diagnostic).
+Use the same package for the reader and recovery children. No settings,
+model, database or client migration is needed. Stop the reader before
+reverting to 0.35.2 and omit the new walk flags on that version.
+
 Camera 0.35.2 uses [supervised decoder crops](README.md#face-selection)
 for enabled recognition in pilot and replay. Replace parent and children
 together with the worker stopped. Reverting to 0.35.1 restores the

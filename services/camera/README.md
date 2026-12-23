@@ -574,6 +574,71 @@ The same [analysis function](haven_camera/shadow.py) drives the service.
   and scanning. Compare visits with independent ground truth separately.
   See [trial results](../../docs/services/camera/verification.md#direct-motion-trial).
 
+### Video-only walk diagnostic
+
+The [walk mode](haven_camera/walk.py) of the local motion trial measures
+relative timing and optionally counts supervised head crops. The original
+command above still checks rewind without calibration. Walk mode skips
+that full-picture rewind and never starts the pilot, a gallery client,
+any writer or an audio reader.
+
+**Offline rehearsal.** From `services/camera` use the [kit environment](EXTENDING.md#first-run)
+with video and detection extras and the [pinned SSD](#reproduce-the-benchmark).
+Set `HAVEN_CAMERA_TEST_MODEL` to its absolute local path. This command
+uses generated video only, two loopback peers and temporary synthetic
+files on Linux tmpfs. It needs no camera configuration or credentials.
+
+```sh
+OPENBLAS_NUM_THREADS=1 HAVEN_CAMERA_TEST_LOOPBACK=1 HAVEN_CAMERA_TEST_WALK=1 \
+  timeout --kill-after=3s 200s python -B -m unittest discover -s tests -p test_walk.py -v
+```
+
+The [tests](tests/test_walk.py) exercise the command with CPU detection,
+then the supervised crop path at 7680 × 2160 with a painted detector.
+See [results and limits](../../docs/services/camera/verification.md#video-only-walk-rehearsal).
+Stop here unless the owner approves a specific [timed walk](../../docs/services/camera/operator.md#video-only-walk).
+
+**Interpreting an approved run**
+
+- `--verified-upright-view SUB_W SUB_H MAIN_W MAIN_H` attests that the
+  operator verified the same upright field, crop and seam. Both sizes are
+  checked at runtime. The program cannot verify optics. This flag selects
+  the timing check, with a limit of 180 seconds. No timing values are
+  needed. A local settings or inventory change, wrong size or reader reset
+  invalidates the run. There is no live settings subscription.
+- [Timing](haven_camera/walk_timing.py) uses raw reader arrivals and moving
+  light and dark edges on four masked rows, independently of detection
+  boxes and configured delays. It searches within 350 ms on either side,
+  requiring unique crossings of at least two features through three main
+  samples per burst. The rolling window holds up to 48 preview feature
+  sets. Up to 12 pending bursts retain their own window references in RAM.
+  The supervisor returns only the requested masked strips. A nearby
+  keyframe can shorten the decode. Crop work goes first when the decoder
+  is free. Long passes can displace timing work.
+- Positive `walk.timing.main_minus_sub_ms` means main arrived later.
+  The median and `uncertainty_ms` reflect observed spread, two preview
+  pixels of localization error and rounding. These are estimates under
+  roughly linear horizontal movement. Similar patterns, occlusion, frame
+  reordering or traffic can mislead them. Fewer than two usable bursts,
+  more than 40 ms between burst estimates or uncertainty over 80 ms
+  yields `insufficient`. A still scene or repeated crossing cannot establish
+  timing. No result changes settings or gives either stream's absolute delay.
+- Add `--crops` only with independently reviewed `timing` for both physical
+  inputs and approval to handle masked regions. The [pilot timing checks](#face-selection)
+  apply before opening the readers. The same selector waits 220 ms and
+  has 750 ms to finish a batch. The 80 ms alignment limit includes both
+  frame errors. The local sink counts deliveries and discards the bytes.
+  No image quality or identity is inferred. `timing_agrees` checks whether
+  the measured and supplied relative delay intervals overlap.
+- Check `eligible_tracks`, `tracks_without_crop`, `delivered`, selector
+  refusals, packet and scan gaps, pending work and timeouts. Compare
+  `batch_ms` after the wait with `arrival_to_crop_ms` from preview receipt.
+  `resources` gives combined CPU seconds and separate parent and largest
+  child peak RSS. Exit success requires healthy inputs, scans and a timing
+  estimate. Crop mode also requires agreement and delivery for every
+  eligible track, with at least one delivery. A pass missed by the
+  detector never enters that denominator. Compare with the observed walks.
+
 ### Offline alignment and crop check
 
 Use the [kit environment](EXTENDING.md#first-run) with the video and
@@ -639,9 +704,9 @@ slot. No face query, visit, retained crop, alert or settings write occurs.
 **Before a separately approved camera trial**, repeat the offline check
 on the intended host. Verify the actual common field, orientation, masks
 and seam independently. Equal aspect ratios alone are insufficient.
-Keep the [video-only trial](#local-motion-trial) separate. It verifies
-tracking and rewind only. Do not transfer synthetic offsets, automate
-calibration or enable the pilot from this result.
+Use the [video-only walk diagnostic](#video-only-walk-diagnostic) for
+a separately authorized timing check. Never transfer synthetic offsets,
+automate calibration or enable the pilot from this result.
 
 ## USB Coral worker
 
@@ -715,10 +780,10 @@ The build needs the public artifacts or their build cache. The test runs
 offline without the USB overlay.
 
 ```sh
-docker build --target coral -t havencore-camera:0.35.2-coral services/camera
+docker build --target coral -t havencore-camera:0.35.3-coral services/camera
 HAVEN_CAMERA_TEST_MODEL=/absolute/path/to/ssd_mobilenet_v1_12.onnx \
 HAVEN_CAMERA_TEST_CORAL=/absolute/path/to/tflite-pair \
-  services/camera/test-shadow.sh havencore-camera:0.35.2-coral
+  services/camera/test-shadow.sh havencore-camera:0.35.3-coral
 ```
 
 The [image test](tests/coral_smoke.py) checks the model pair, the TFLite
@@ -1806,7 +1871,7 @@ and the PostgreSQL and Mosquitto images from Compose cached locally, run
 
 ```sh
 HOST_IP_ADDRESS=127.0.0.1 docker compose --env-file /dev/null --profile kokoro --profile camera-shadow config --quiet
-docker build -t havencore-camera:0.35.2 services/camera
+docker build -t havencore-camera:0.35.3 services/camera
 HAVEN_CAMERA_TEST_MODEL=/absolute/path/to/ssd_mobilenet_v1_12.onnx services/camera/test-shadow.sh
 ```
 
@@ -1971,7 +2036,7 @@ sound and rollback checks, with their optional variables unset.
 ```sh
 HAVEN_CAMERA_TEST_MODEL=/absolute/path/to/ssd_mobilenet_v1_12.onnx \
 HAVEN_CAMERA_TEST_AGENT_IMAGE=agent:latest HAVEN_CAMERA_TEST_RTSP=1 \
-services/camera/test-shadow.sh havencore-camera:0.35.2
+services/camera/test-shadow.sh havencore-camera:0.35.3
 ```
 
 The script creates a disposable internal network and generated H.264
@@ -2534,6 +2599,7 @@ and [upgrade steps](EXTENDING.md#upgrade-or-revert).
 
 | Package | Adapter interface | Scenario and report | Settings | Models and live contracts |
 |---|---|---|---|---|
+| 0.35.3 | Optional video-only walk diagnostic | Timing, coverage, crop latency and resource counts | Existing physical timing required for crop checks | Same worker contracts and models |
 | 0.35.2 | Supervised decoder crops for pilot and replay | Original selector retained in the comparison, per-track counts and transfer sizes | No settings changes | Same matcher, timing limits, SQL and paired contracts |
 | 0.35.1 | Offline masked crop comparison | Six strategies, optional HEVC main and RGB byte counts | No settings changes | Same pilot selector, deadlines, SQL and paired contracts |
 | 0.35.0 | Bounded measured paths on confirmed tracks | Same visit events | Published inventory required for paths | Additive SQL and private paths read. CAM-21e adds optional agent playback |

@@ -46,7 +46,10 @@ The [device trial](havencore-project.md#device-checks) is tracked separately.
   paused pass. Repeat with and without competing motion, distance and
   lighting changes. Check the second close crop, possible animal false
   positives, parked vehicles, track fragmentation and misses by pass.
-  Compare the new per-window counts with ground truth. Check true
+  Use the [video-only diagnostic](services/camera/operator.md#video-only-walk)
+  only with separate approval. Compare window counts with ground truth.
+  The [offline rehearsal](services/camera/verification.md#video-only-walk-rehearsal)
+  covered generated motion and crop delivery. Check true
   packet loss separately from nominal timing jitter. Verify preview and
   main geometry, relative delay and uncertainty before testing the existing
   face selector. Keep weak, distant and rear views out of unknown reviews.

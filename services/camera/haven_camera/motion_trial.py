@@ -2,12 +2,16 @@
 
 import asyncio
 import json
+import resource
+import signal
+import sys
 from collections import Counter
 from pathlib import Path
 from urllib.parse import urlsplit
 
 from .cpu import CpuDetector
 from .detection import Scanner
+from .face_views import Calibration
 from .ingest import Supervisor
 from .legacy import millis
 from .settings import Inventory, Settings, resolve
@@ -16,6 +20,7 @@ from .settings_io import load
 from .shadow import analyze
 from .tracking import Tracker
 from .video import bind_stream
+from .walk import Walk
 
 
 class WindowReport:
@@ -103,8 +108,8 @@ def inputs(directory: Path, endpoints: Path):
         for role in ("sub", "main")
     ]
     sub, main = [urlsplit(s.source.get_secret_value()) for s in streams]
-    if sub.hostname != main.hostname or (sub.port, sub.path, sub.query) == (
-        main.port,
+    if sub.hostname != main.hostname or (sub.port or 554, sub.path, sub.query) == (
+        main.port or 554,
         main.path,
         main.query,
     ):
@@ -123,7 +128,7 @@ async def rewind(source, camera, target):
     return decoded[0] if len(decoded) == 1 and not gaps else None
 
 
-async def observe(config, source, backend, seconds, report):
+async def observe(config, source, backend, seconds, report, *, walk=None):
     camera = config.camera.id
     scanner, tracker = Scanner(config, backend), Tracker(camera)
     sub, main = (source.buffers[camera, role] for role in ("sub", "main"))
@@ -162,6 +167,8 @@ async def observe(config, source, backend, seconds, report):
 
     try:
         while (now := millis()) < end:
+            if walk and not walk.check():
+                break
             if task and task.done():
                 epoch, result = task.result()
                 if epoch == main.epoch and result:
@@ -177,7 +184,8 @@ async def observe(config, source, backend, seconds, report):
             if proof and proof["epoch"] != main.epoch:
                 proof = None
             if (
-                not proof
+                not walk
+                and not proof
                 and not task
                 and now - last_try >= 5000
                 and ring.span_ms >= pre_ms
@@ -191,39 +199,65 @@ async def observe(config, source, backend, seconds, report):
                 status(now)
                 tick = now + 5000
             try:
+                until = min(tick, end, now + 250) if walk else min(tick, end)
                 frame = await asyncio.wait_for(
-                    source.next(), max(0, min(tick, end) - millis()) / 1000
+                    source.next(), max(0, until - millis()) / 1000
                 )
             except asyncio.TimeoutError:
                 continue
-            if frame is None:
+            if frame is None or (walk and not walk.check()):
                 break
             header = frame.sample.header
             preview = (header.width, header.height)
             start = millis()
             lag = start - min(frame.observed_ms, header.arrival_ms)
-            update = await analyze(
+            analysis = analyze(
                 frame, source.current, scanner, tracker, counts, start, lag
             )
+            if walk:
+                try:
+                    update = await asyncio.wait_for(analysis, (end - start) / 1000)
+                except asyncio.TimeoutError:
+                    break
+                walk.observe(update, frame, scanner.activity.started_ms is not None)
+            else:
+                update = await analysis
             windows.observe(scanner.activity, update)
             del frame
+        if walk:
+            walk.check()
+            if not source.healthy() or not counts["scans"]:
+                walk.failure = walk.failure or "unavailable"
         windows.finish("stop")
         status(millis())
         report({"total": dict(counts)})
-        return bool(
-            proof
-            and proof["epoch"] == main.epoch
-            and ring.rewind_target(pre_ms)
-            and source.healthy()
-            and counts["scans"]
-            and not counts["unavailable"]
-        )
     finally:
         scanner.stop()
         tracker.stop()
         if task:
             task.cancel()
             await asyncio.gather(task, return_exceptions=True)
+        if walk:
+            await walk.stop()
+    if walk:
+        result = walk.summary(counts)
+        report({"walk": result})
+        return result["timing"]["status"] == "measured" and (
+            not walk.selector
+            or (
+                bool(result["crops"]["delivered"])
+                and not result["crops"]["tracks_without_crop"]
+                and result["crops"]["timing_agrees"]
+            )
+        )
+    return bool(
+        proof
+        and proof["epoch"] == main.epoch
+        and ring.rewind_target(pre_ms)
+        and source.healthy()
+        and counts["scans"]
+        and not counts["unavailable"]
+    )
 
 
 async def check_buffer(source, camera, epoch, at, span):
@@ -231,34 +265,107 @@ async def check_buffer(source, camera, epoch, at, span):
     return epoch, {"epoch": epoch, "size": size, "span_ms": span} if size else None
 
 
+def revision(directory):
+    files = ((directory / name).stat() for name in ("settings.yaml", "inventory.yaml"))
+    return tuple(
+        (s.st_dev, s.st_ino, s.st_ctime_ns, s.st_mtime_ns, s.st_size) for s in files
+    )
+
+
 async def run(args):
+    loop = asyncio.get_running_loop()
+    for sig in (signal.SIGINT, signal.SIGTERM):
+        loop.add_signal_handler(sig, asyncio.current_task().cancel)
+    initial = revision(args.config)
     config, streams = inputs(args.config, args.endpoints)
+    plane = None
+    if view := args.verified_upright_view:
+        plane = Calibration(
+            camera=config.camera.id, sub=tuple(view[:2]), main=tuple(view[2:])
+        )
+        if min(plane.sub) < 16:
+            raise ValueError("invalid view")
+        if args.crops:
+            config.binding.rtsp.check_face_timing("walk")
+        if initial != revision(args.config):
+            raise ValueError("configuration changed")
     backend = CpuDetector(args.model)
+
+    def report(data):
+        print(json.dumps(data), flush=True)
+
     async with Supervisor(streams) as source:
-        return await observe(
+        ok = await observe(
             config,
             source,
             backend,
             args.seconds,
-            lambda data: print(json.dumps(data), flush=True),
+            report,
+            walk=Walk(
+                plane,
+                source,
+                args.crops,
+                unchanged=lambda: initial == revision(args.config),
+            )
+            if plane
+            else None,
         )
+    if plane:
+        parent = resource.getrusage(resource.RUSAGE_SELF)
+        children = resource.getrusage(resource.RUSAGE_CHILDREN)
+        scale = 1 if sys.platform == "darwin" else 1024
+        report(
+            {
+                "resources": {
+                    "peak_rss_bytes": parent.ru_maxrss * scale,
+                    "largest_child_peak_rss_bytes": children.ru_maxrss * scale,
+                    "cpu_seconds": round(
+                        sum(r.ru_utime + r.ru_stime for r in (parent, children)), 3
+                    ),
+                }
+            }
+        )
+    return ok
 
 
 def main():
-    parser = Parser(description=__doc__)
+    parser = Parser(description=__doc__, allow_abbrev=False)
     for key in ("config", "endpoints", "model"):
         parser.add_argument("--" + key, type=Path, required=True)
     parser.add_argument("--seconds", type=int, required=True)
+    parser.add_argument(
+        "--verified-upright-view",
+        type=int,
+        nargs=4,
+        metavar=("SUB_W", "SUB_H", "MAIN_W", "MAIN_H"),
+        help="Measure walk timing only after verifying the same upright field, crop and stitch.",
+    )
+    parser.add_argument(
+        "--crops",
+        action="store_true",
+        help="Also measure delivery with reviewed inventory timing.",
+    )
     args = parser.parse_args()
     if not 1 <= args.seconds <= 1800:
         parser.error("expected a duration of 1 to 1800 seconds")
+    if (
+        args.crops
+        and not args.verified_upright_view
+        or args.verified_upright_view
+        and args.seconds > 180
+    ):
+        parser.error("walk requires a verified view and at most 180 seconds")
     try:
         ok = asyncio.run(run(args))
+    except (KeyboardInterrupt, asyncio.CancelledError):
+        raise SystemExit("Video trial stopped.") from None
     except Exception:  # noqa: BLE001 - keep native stream diagnostics private
         raise SystemExit(
             "Video trial failed. Check private inputs and model."
         ) from None
     if not ok:
+        if args.verified_upright_view:
+            raise SystemExit("Incomplete walk timing or crop coverage.")
         raise SystemExit("Incomplete preview or rewind check.")
 
 

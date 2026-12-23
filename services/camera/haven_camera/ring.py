@@ -2,7 +2,7 @@
 
 from collections import Counter, OrderedDict
 
-from .video import Gap, RingLimits, Timestamp, Video
+from .video import Gap, Header, RingLimits, Timestamp, Video
 
 MAX_PACKETS = 4096
 
@@ -120,6 +120,17 @@ class PacketRing:
     def _packet(self, sequence: int) -> Video | None:
         """Private input to the masked decoder only."""
         return self._packets.get(sequence)
+
+    def by_arrival(self, at: int, *, key=False) -> tuple[Timestamp, Header] | None:
+        """Uncorrected reader time for diagnostics only. Never use for alignment."""
+        item = min(
+            (p for p in self._packets.values() if not key or p.sample.header.keyframe),
+            key=lambda p: abs(p.sample.header.arrival_ms - at),
+            default=None,
+        )
+        if item is not None:
+            return item.timestamp(), item.sample.header
+        return None
 
     def nearest(self, at: int, tolerance: int) -> int | None:
         """Return the closest presentation time, charging uncertainty to the budget."""

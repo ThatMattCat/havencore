@@ -3088,6 +3088,70 @@ without decisions or false offers. Losing the guard stopped the pilot
 and returned 503 on health. No delivery authority or publish call,
 live access, deployment, client change or hardware trial.
 
+## Video-only walk rehearsal
+
+CAM-22d, 2026-12-23 UTC. Camera 0.35.3 adds an opt-in
+[walk diagnostic](../../../services/camera/README.md#video-only-walk-diagnostic)
+to the temporary motion reader. All results below use generated video
+on Python 3.10.12 with PyAV 16.1.0. No real stream, gallery, recognition,
+installation, deployment or notification was involved in the walk.
+
+**Terminal command.** Two private loopback peers served a moving and
+then stationary drawing at 540 × 320 and 1080 × 640, both at 10 fps.
+The main peer started 40 ms later. Each ten-second run used the pinned
+CPU object detector. Without calibration the estimate was 41 ms with
+32 ms uncertainty and no head crops. With independently supplied timing,
+the estimate was 40 ms with 32 ms uncertainty. The selector delivered
+23 crops for one eligible track. Preview arrival to delivery p50 and
+p95 were 247 and 350 ms. Parent and largest child peak RSS were 238
+and 238 MiB respectively, with 19.6 CPU seconds across processes.
+These peaks do not measure simultaneous total usage.
+
+**Masked panoramas.** The [generated test](../../../services/camera/tests/test_walk.py)
+used the [comparison scene](#supervised-decoder-crops) at 1536 × 432
+and 7680 × 2160, 10 and 20 fps. It kept the independent sample phases,
+short pass, second pass with a pause, exclusion and competing vehicle.
+For this stable pair there was no injected reset, drop or drift. Six
+seconds of quiet followed the four-second scene to let timing work drain.
+The painted detector supplied object boxes. Moving edges on four masked
+rows supplied timing without reading the marker code. Both codecs
+measured **39.4 ms** against a 40 ms input, with **13 ms** estimated
+uncertainty, 96 crossings in five usable bursts and three inconclusive
+bursts. Each saw 35 eligible observations across two tracks. Both tracks
+received crops. No packet gaps, scan gaps or batch timeouts occurred.
+
+| Main | Delivered crops | RGB bytes delivered | Batches | Batch p50 / p95 ms | Arrival to crop p50 / p95 ms |
+|---|---:|---:|---:|---:|---:|
+| H.264 | 14 | 20,815,200 | 8 | 279 / 307 | 456 / 591 |
+| HEVC | 8 | 11,894,400 | 6 | 468 / 653 | 653 / 927 |
+
+Batch latency starts after the 220 ms wait. Arrival latency includes
+scanning and waiting. The 750 ms batch and 80 ms alignment limits
+remained in force. The p95 is the maximum for these small samples.
+A shorter HEVC rehearsal delivered crops but ran out of timing evidence
+under load. Prefer a nearby keyframe for timing and leave a quiet tail.
+The final test also checked zeroed pixels inside the exclusion. Counting
+delivered regions cannot establish a visible face, image quality or
+recognition accuracy. Traffic can supply timing even if a person is missed.
+
+**Refusals and cleanup.** Static, single-feature, repeated, gapped and
+ambiguous crossings did not establish timing. Synthetic burst estimates
+exercised drift and excessive uncertainty. A reset, changed configuration
+or wrong dimensions failed the run. A disabled camera, invalid endpoint
+pair, link, missing view attestation, impossible timing or excessive
+duration failed before capture. The original uncalibrated motion and
+rewind check still passed. Verified endpoint redaction, unchanged inputs,
+automatic stop, SIGTERM during startup, cancellation of a prepared decoder,
+released recovery slots, empty buffers and removal of the temporary
+generated files. No live pause integration was exercised.
+
+All 14 walk checks and 373 other camera tests passed in separate runs,
+including disposable database and broker tests. Also passed three queue
+tests, Ruff, source and wheel inspection, both Compose configurations,
+a local CPU build and the isolated image smoke test. Only the synthetic
+rehearsal is complete. Follow the [operator procedure](operator.md#video-only-walk)
+only after separate approval. Leave the recognition pilot off.
+
 ## Release and recovery
 
 Use the [quick start](runbook.md) for dashboard access.

@@ -72,6 +72,10 @@ class Buffer:
         self._slew_ms = 0
         self._next_sample: int | None = None
 
+    @property
+    def dimensions(self) -> tuple[int, int] | None:
+        return self._format[2:4] if self._format else None
+
     def _pop(self) -> Video:
         item = self.pending.popleft()
         self.pending_bytes -= item.size

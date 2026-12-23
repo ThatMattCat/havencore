@@ -11,12 +11,15 @@ change. See [rollout decisions](../../next-steps.md#owner-approved-rollout).
 
 ## One camera checklist
 
-1. **Rehearse offline.** Run the [connected check](../../../services/camera/README.md#rehearse-a-connected-visit)
+1. **Rehearse offline.** For the front-camera walk, run the
+   [generated video diagnostic](../../../services/camera/README.md#video-only-walk-diagnostic)
+   and stop before any real stream. For a later pilot, run the
+   [connected check](../../../services/camera/README.md#rehearse-a-connected-visit)
    and [panorama check](../../../services/camera/README.md#rehearse-full-resolution-matching)
    with generated inputs. Record missed passes, unknown reviews, gaps,
    stale frames, resource use and whether erasure survived restart.
    Stop here without approval for a specific camera, scope and time limit.
-2. **Start within scope.** The next [alignment check](../../next-steps.md#owner-approved-rollout)
+2. **Start within scope.** The [video-only walk](#video-only-walk)
    needs only a temporary reader. Keep Frigate, legacy capture and routines
    in place. Compare moving subjects alongside traffic, preview and main
    geometry, time offset, uncertainty and crop deadlines. Leave matching,
@@ -34,6 +37,56 @@ change. See [rollout decisions](../../next-steps.md#owner-approved-rollout).
    If eligible, verify zero pilot readers and fresh legacy permission
    on the same binding. Otherwise stay stopped. Record aggregate results
    separately from the rehearsal.
+
+### Video-only walk
+
+**Approval required.** In a fresh conversation agree on the front camera,
+time limit, stop operator and whether masked crop delivery is in scope.
+Keep Frigate, HA capture, routines and alerts unchanged. No audio, gallery,
+recognition, retained media, visit writes, settings changes or deployment.
+
+1. **Prepare.** Use a read-only isolated CPU installation with swap, core
+   dumps and persistent logging off. Check pauses and review the
+   [private pair and masks](../../../services/camera/README.md#local-motion-trial).
+   Create a private RAM directory with `trial=$(mktemp -d /dev/shm/walk.XXXXXXXX)`.
+   Put only trial copies of `settings.yaml`, `inventory.yaml`, `sub` and
+   `main` there.
+   Supply the URLs privately through the two endpoint files. Set `$model`
+   to the pinned SSD path. Verify the common upright field, crop, seam
+   and sizes independently. Stop if uncertain and clean up the trial files.
+2. **Start once.** Example for verified reference sizes and a window of
+   at least two minutes. Shorten both timers within the approval. Leave
+   `--crops` off unless the owner included it and both roles already have
+   reviewed timing. Append that flag to this same invocation if eligible.
+
+   ```sh
+   ulimit -c 0
+   OPENBLAS_NUM_THREADS=1 timeout --kill-after=3s 110s \
+     python -B -m haven_camera.motion_trial --config "$trial" \
+     --endpoints "$trial" --model "$model" --seconds 100 \
+     --verified-upright-view 1536 432 7680 2160
+   ```
+
+3. **Walk.** Wait for healthy readers. Walk across the view at normal
+   speed, clear it, then pass again with a short pause before moving on.
+   Note incidental competing motion separately. Leave several seconds
+   for pending samples. Compare pass counts with the activity windows.
+4. **Stop and clean up.** Press Ctrl+C immediately on a pause, privacy
+   concern, unhealthy input or unstable load. This reader cannot see a
+   dashboard pause. Otherwise let the timer stop it. Verify both connections
+   and decoder children are gone, remove the temporary reader if containerized
+   and check existing services. Remove only the four trial copies and
+   their empty directory, including after failure.
+
+   ```sh
+   rm -- "${trial:?}/sub" "$trial/main" "$trial/settings.yaml" "$trial/inventory.yaml"
+   rmdir -- "$trial"
+   ```
+
+Review only the [aggregate results](../../../services/camera/README.md#video-only-walk-diagnostic).
+Treat incomplete timing, disagreement, missed passes and resource or
+coverage gaps as unresolved. Do not retry outside scope, apply calibration
+or proceed to recognition. A history pilot needs a separate decision.
 
 ### History-only recognition pilot
 
