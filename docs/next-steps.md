@@ -162,18 +162,28 @@ Never transfer boxes or names between streams.
   upgrade notes, design, operator guide, board and CAM-24 handoff.
   Small panoramas only. No live input, image build, deployment or alerts.
 
-- [ ] CAM-24c · Track and crop within Clear
+- [x] CAM-24c · Track and crop within Clear
   Reuse detection and tracking on a masked copy during replay.
   Request native crops from the exact same pictures. Test moving
   people, crossings, seam, masks, frame markers, expiry and memory.
   Use original frame times. No matcher or visit writes.
   Build on [ClearReplay](../services/camera/README.md#buffered-clear-activity).
+  [Verified offline](services/camera/verification.md#independent-clear-tracks)
+  on both codecs. Native markers stayed with their tracks through
+  a crossing. The pinned CPU model recovered 14 outbound views and
+  three on the moving return at 10 fps on both full-size HEVC cases.
+  At 5 fps the return lost all confirmation. Passed 143 camera tests,
+  65 repeats from the wheel, three queue tests, Ruff and offline
+  Compose checks. Updated the [reader guide](../services/camera/README.md#independent-clear-tracks),
+  upgrade notes, design, operator guide, board and CAM-24 handoff.
+  Unpaced only. No matcher, writes, live input, deployment or alerts.
 
 - [ ] CAM-24d · Check detail for distant animals and vehicles
   Compare preview, whole Clear and selected native regions with the
   pinned detector. Check small targets, weak motion, class filters,
   conflicting labels and cost. Keep only supported details. Never
   request a face for a non-person.
+  Reuse the [Clear preview and crop exchange](../services/camera/README.md#independent-clear-tracks).
 
 - [ ] CAM-24e · Measure whether replay can keep up
   Compare Fluent alone and both passes at one and three cameras.
@@ -182,6 +192,8 @@ Never transfer boxes or names between streams.
   CPU, memory and time to final details. Apply the plan's capacity
   decision. If detection is slow, Coral bursts after motion are an
   option for either pass. No USB access.
+  Start with the [10 fps Clear reference](services/camera/verification.md#independent-clear-tracks).
+  Check the moving return before reducing the rate.
 
 ### CAM-25 · Improve one visit over time
 

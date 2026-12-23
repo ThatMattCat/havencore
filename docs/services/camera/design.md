@@ -351,18 +351,23 @@ updates and measuring throughput remain separate checks.
 | Fluent triggers independent Clear analysis | Replay the buffered activity and replace the preliminary result with complete Clear tracks and their own evidence | Must bound the backlog and separate neighboring visits. A face in that window has no proven link to a Fluent path. Starting late, sampling only keyframes or taking one snapshot can miss a short pass or a later useful view. |
 | Project Fluent boxes onto Clear | Reuse the existing selector with less continuous main decoding | Requires verified common crop, orientation and seam, bounded timing error and unique ownership. A second detector on Clear can reject a bad crop but linking two sets of detections still requires proving which person is which. |
 
-**Same-picture prototype for replay.** Decode each window in the supervised worker.
-Prevent excluded pixels from bleeding into the resized image. Send
-only a masked 1536 × 432 preview to the scanner. Keep a bounded
-number of native frames private while scans are in flight. Request a
-masked region by camera, session, epoch and exact frame ID. Discard the
-request on eviction, ambiguity, track break, reset or expiry. Keep
-quality, ownership and revision checks through the write. A same-picture
-source still needs validation in the [selector](../../../services/camera/haven_camera/faces.py)
-and [writer](../../../services/camera/haven_camera/visit_tracks.py).
-The [reader](../../../services/camera/haven_camera/decoder.py) caps preview
-RGB at 8 MiB. A native panorama is 47.5 MiB in RGB. Swapping the roles
-or declaring zero delay cannot implement this design.
+**Same-picture replay, offline.** [ClearTracks](../../../services/camera/README.md#independent-clear-tracks)
+opens an independent scanner and tracker on the interval. The worker
+masks the native RGB plane before resizing and reapplies the mask at
+preview resolution. It keeps one native RGB picture available during
+the scan. A 7680 × 2160 picture takes 47.5 MiB. Its 1536 × 432 copy
+fits the existing 8 MiB preview limit. Other decoded pictures still
+contribute to the coverage check.
+
+One private pipe serves a single camera, session and epoch. Request
+regions on the exact sequence before advancing the decoder. Use the
+original presentation time for motion and tracking even when packet
+sequence goes backwards. The [selector](../../../services/camera/haven_camera/faces.py)
+and replay share the reliable person and overlap checks. A gap ends
+tracking for this interval. [Generated checks](verification.md#independent-clear-tracks)
+found that halving the sample rate lost the moving return. Matching,
+quality checks and enforcing ownership through the [writer](../../../services/camera/haven_camera/visit_tracks.py)
+remain separate work.
 
 **Timing depends on the claim.** Live tracking needs ordered samples,
 elapsed time, freshness and explicit gaps within its source. Rewind needs

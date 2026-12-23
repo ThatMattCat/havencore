@@ -357,13 +357,63 @@ Matching dimensions alone cannot establish that the views agree.
    or failure. Never use interval coverage for paired selection.
 
 Run the [generated tests](tests/test_clear_replay.py) with the video extra.
-The [results](../../docs/services/camera/verification.md#clear-activity-windows)
-use small panoramas and full masked pictures. Full-size scanning and
-native crops inside the decoder are separate work.
+The [interval checks](../../docs/services/camera/verification.md#clear-activity-windows)
+use small panoramas and full masked pictures.
 
 ```sh
 PYTHONPATH=.:tests python -B -Walways::ResourceWarning -m unittest -v test_clear_replay
 ```
+
+### Independent Clear tracks
+
+[ClearTracks](haven_camera/clear_tracks.py) uses the same window and
+`advance` calls. Choose it at onset for an offline scan. Pass the resolved
+camera with the same masks and a CPU detector. The Fluent trigger supplies
+timing only. The scanner and tracker start empty for each interval.
+
+```python
+tracks = ClearTracks(capture, plane, trigger, camera, detector,
+                     fps=10, pre_ms=pre, tail_ms=tail, skew_ms=skew)
+tracks.advance(end_ms, final=True)
+while chunk := await tracks.read(consume):
+    if chunk.gaps:
+        break
+```
+
+For ongoing activity drain at each advance as above. The first gap
+ends tracking. Discard all provisional results after a failure,
+cancellation or incomplete final window. No service runs this path.
+
+- The worker masks the native RGB plane before resizing to `plane.sub`,
+  then masks the preview edges again. A preview must be smaller than
+  the native picture and fit 8 MiB. Unselected pictures report coverage
+  without sending pixels. Sampling follows presentation time across
+  chunks. Each scan has the same 400 ms deadline as a live scan.
+- `consume(frame)` receives the scan, tracking update and zero or more
+  native views. Each view carries the Clear timestamp, track and segment
+  key, absolute region and masked head. A weak match, a new segment
+  or overlapping head regions cannot supply a view. Keep at most four
+  regions of up to 2,097,152 pixels each per picture. Consume and
+  release them promptly. There is no later lookup or nearest-frame retry.
+- The worker holds one native RGB picture for the scan and crop request.
+  A child and its pipe belong to one camera and reader epoch. The parent
+  rechecks both sessions, view, masks and packet retention. The reply
+  must match the exact packet sequence and requested rectangles.
+  Track keys carry no names. There is no matcher or visit writer.
+
+With the video and detection extras, run the [generated checks](tests/test_clear_tracks.py).
+For the [full-size comparison](tests/clear_comparison.py) on Linux, also
+set `HAVEN_CAMERA_TEST_MODEL` to the [pinned SSD](#reproduce-the-benchmark).
+
+```sh
+PYTHONPATH=.:tests python -B -Walways::ResourceWarning -m unittest -v test_clear_tracks
+OPENBLAS_NUM_THREADS=1 PYTHONPATH=. timeout --kill-after=3s 300s \
+  python -B tests/clear_comparison.py
+```
+
+The [unpaced trials](../../docs/services/camera/verification.md#independent-clear-tracks)
+compare 10 and 5 fps on the same moving passes. Keep 10 fps as the
+reference. At 5 fps the returning walker lost all confirmed matches.
 
 ## Private event evidence
 
@@ -955,10 +1005,10 @@ The build needs the public artifacts or their build cache. The test runs
 offline without the USB overlay.
 
 ```sh
-docker build --target coral -t havencore-camera:0.35.8-coral services/camera
+docker build --target coral -t havencore-camera:0.35.9-coral services/camera
 HAVEN_CAMERA_TEST_MODEL=/absolute/path/to/ssd_mobilenet_v1_12.onnx \
 HAVEN_CAMERA_TEST_CORAL=/absolute/path/to/tflite-pair \
-  services/camera/test-shadow.sh havencore-camera:0.35.8-coral
+  services/camera/test-shadow.sh havencore-camera:0.35.9-coral
 ```
 
 The [image test](tests/coral_smoke.py) checks the model pair, the TFLite
@@ -2046,7 +2096,7 @@ and the PostgreSQL and Mosquitto images from Compose cached locally, run
 
 ```sh
 HOST_IP_ADDRESS=127.0.0.1 docker compose --env-file /dev/null --profile kokoro --profile camera-shadow config --quiet
-docker build -t havencore-camera:0.35.8 services/camera
+docker build -t havencore-camera:0.35.9 services/camera
 HAVEN_CAMERA_TEST_MODEL=/absolute/path/to/ssd_mobilenet_v1_12.onnx services/camera/test-shadow.sh
 ```
 
@@ -2211,7 +2261,7 @@ sound and rollback checks, with their optional variables unset.
 ```sh
 HAVEN_CAMERA_TEST_MODEL=/absolute/path/to/ssd_mobilenet_v1_12.onnx \
 HAVEN_CAMERA_TEST_AGENT_IMAGE=agent:latest HAVEN_CAMERA_TEST_RTSP=1 \
-services/camera/test-shadow.sh havencore-camera:0.35.8
+services/camera/test-shadow.sh havencore-camera:0.35.9
 ```
 
 The script creates a disposable internal network and generated H.264
@@ -2797,6 +2847,7 @@ and [upgrade steps](EXTENDING.md#upgrade-or-revert).
 
 | Package | Adapter interface | Scenario and report | Settings | Models and live contracts |
 |---|---|---|---|---|
+| 0.35.9 | Offline Clear tracks and native crops | Masked previews and exact-picture regions in one decode | No settings changes | Same live and paired behavior |
 | 0.35.8 | Offline Clear activity windows | Ordered masked pictures and coverage gaps | No settings changes | Same live freshness and paired timing limits |
 | 0.35.7 | Supervised worker shutdown | Same recovery results and deadlines | No settings changes | Same models, protocols and admission limits |
 | 0.35.6 | One-login Fluent or paired walk | Matched windows, preview overwrites, scan gaps and timing timeouts | Explicit launcher mode | Same CPU model and worker contracts |

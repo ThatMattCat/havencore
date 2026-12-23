@@ -5,8 +5,8 @@ The new worker has tracked two front-camera passes in a temporary trial.
 Everyday processing still uses the existing HA face capture and routines.
 Frigate still records. The trial reader is gone. The CPU 0.35.4 image is
 local and off. The 0.35.5 focus change, 0.35.6 Fluent walk, 0.35.7
-decoder cleanup and 0.35.8 Clear windows have only been tested on
-generated inputs.
+decoder cleanup, 0.35.8 Clear windows and 0.35.9 independent Clear
+tracks have only been tested on generated inputs.
 No new processor owns a household camera.
 
 Use [Next steps](next-steps.md#next-steps) as the single checklist for
@@ -63,7 +63,7 @@ and its calibration checks intact.
 | Direct detection | [Both passes tracked](services/camera/verification.md#live-one-login-walk), 16 and 56 person-matched frames with a parked vehicle. No matching or visit writes in the walk. | Verify moving coverage with competing subjects. Several track starts can describe one person. |
 | Earlier integration | [CAM-21 and CAM-22](#earlier-paired-implementation) exercised generated video, recognition, review and rollback. All 19 live timing probes reached 750 ms without an estimate. | Paired timing remains unknown. This blocks projecting boxes across streams. It does not block tracking or testing replay. |
 | [CAM-23](#cam-23) · Fluent | All four offline steps complete. [Preview-only visits](services/camera/verification.md#fluent-visits) and [tracking check](services/camera/verification.md#fluent-tracking-check) passed. | Two generated passes on one connection. The return still had gaps between reliable matches. |
-| [CAM-24](#cam-24) · Buffered Clear | [Decoder shutdown](services/camera/verification.md#decoder-shutdown) and [activity windows](services/camera/verification.md#clear-activity-windows) verified offline, 3 steps left | Measure replay coverage, useful detail and capacity against Fluent alone. |
+| [CAM-24](#cam-24) · Buffered Clear | [Decoder shutdown](services/camera/verification.md#decoder-shutdown), [activity windows](services/camera/verification.md#clear-activity-windows) and [independent tracks](services/camera/verification.md#independent-clear-tracks) verified offline, 2 steps left | Measure useful detail and capacity against Fluent alone. |
 | [CAM-25](#cam-25) · One evolving report | Queued, 5 steps, 5–10 hours | Verify identity, safe updates and fallback in one isolated worker. |
 | [CAM-26](#cam-26) · Clients and release | Queued, 5 steps, 4–8 hours | Rehearse both clients, optional evidence and rollback for one camera. |
 | [CAM-15 to CAM-20](#from-rehearsal-to-daily-use) · Real service | Only limited trials and dashboard release completed | Approved comparison, calibration, one-camera history, selected options, stability and expansion. |
@@ -147,14 +147,15 @@ still outrun the worker.
    reads across ring expiry. Keep the view, session, epoch, mask and
    neighbor checks. The caller supplies the activity boundaries. Timing
    margins on these small panoramas cannot establish physical alignment.
-3. **24c — Build independent Clear tracks.** Use the same scanner and
-   tracker code with a replay clock. Start with 7680 × 2160 at 20 fps
-   and 1536 × 432 masked samples at 10 fps. Compare cheaper sampling
-   against short moving passes. Use a single decode per window where
-   possible. Mask before resizing. Test first and later native crops
-   keyed by camera, session, epoch and exact frame. Keep native frames
-   private and bounded in the child. A full RGB picture is 47.5 MiB.
-   Preserve the 8 MiB preview limit. Never reuse a nearby frame.
+3. **24c — Build independent Clear tracks.** [ClearTracks](../services/camera/README.md#independent-clear-tracks)
+   masks native RGB before resizing. The supervised worker returns
+   crops from the exact picture during the same decode. Keep the
+   camera, session, epoch, packet and segment checks and the 8 MiB
+   preview limit. [Generated trials](services/camera/verification.md#independent-clear-tracks)
+   on 7680 × 2160 HEVC at 20 fps used 1536 × 432 masked samples.
+   Keep 10 fps as the reference. At 5 fps the moving return lost all
+   confirmation. Four seconds took about ten seconds unpaced at
+   10 fps. Test backlog and live contention in 24e.
 4. **24d — Demonstrate better detail.** The [CPU](../services/camera/haven_camera/cpu.py)
    and [USB](../services/camera/haven_camera/edgetpu.py) detectors see
    300 × 300 inputs. Resizing the whole panorama can lose the extra

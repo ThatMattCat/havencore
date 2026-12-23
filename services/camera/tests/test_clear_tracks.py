@@ -1,0 +1,404 @@
+"""Only generated video. Verify ownership in native pixels, including B-frames."""
+
+import asyncio
+import tempfile
+import unittest
+import weakref
+from dataclasses import replace
+from importlib.util import find_spec
+from io import BytesIO
+from pathlib import Path
+from unittest.mock import AsyncMock, Mock, patch
+
+from test_clear_replay import MARGINS, MASKS, PLANE, Timeline, make_feeds
+from test_ring import buffered, packet
+
+from haven_camera import recovery
+from haven_camera.domain import Detection
+from haven_camera.ingest import _now
+from haven_camera.video import preview_bytes
+
+EXTRAS = all(find_spec(n) for n in ("av", "PIL", "numpy", "lap"))
+if EXTRAS:
+    from test_detection import Recorded
+
+    from haven_camera.benchmark import camera
+    from haven_camera.clear_tracks import ClearTracks
+    from haven_camera.tracking import HISTORY
+
+
+def paint(frame, tick):
+    """Two different luma markers exchange sides. The background numbers frames."""
+    if 5 <= tick <= 18:
+        y = frame.planes[0]
+        x = 126 + (tick - 5) * 20
+        for center, top, value in ((x, 30, 235), (512 - x, 42, 174)):
+            for row in range(top, top + 70):
+                start = row * y.line_size + center - 23
+                memoryview(y)[start : start + 46] = bytes([value]) * 46
+
+
+def row(center, label="person", score=0.95, width=0.08):
+    # Whole 256 x 72 image letterboxed in a square.
+    return Detection(label, score, (center - width / 2, 0.42, center + width / 2, 0.58))
+
+
+def open_tracks(clock, detector, fps=10):
+    trigger = clock.until(1000)
+    profile = replace(camera(motion=False), masks=MASKS)
+    with patch("haven_camera.ingest._now", return_value=clock.now):
+        return ClearTracks(
+            clock.capture, PLANE, trigger, profile, detector, fps=fps, **MARGINS
+        )
+
+
+class Protocol(unittest.IsolatedAsyncioTestCase):
+    async def test_preview_bound_and_wrong_frame_or_box_never_reach_sink(self):
+        self.assertEqual(preview_bytes((1536, 432), 7680, 2160), 1990656)
+        for size in ((7680, 2160), (3840, 1080), (0, 2), (True, 2), (10, 2161)):
+            with self.assertRaises(ValueError):
+                preview_bytes(size, 7680, 2160)
+        b = buffered()
+        b.push(packet(_now()), _now())
+        child = Mock()
+        child.stdin.drain = AsyncMock()
+        box = (0, 0, 1, 1)
+        for reply in (
+            b"[2,[1,1]]\n",
+            b"[1,[1,2]]\n",
+            b"[1,[1,1]]\nabc[2,[[0,0,1,1]]]\nxyz",
+            b"[1,[1,1]]\nabc[1,[[1,0,2,1]]]\nxyz",
+            b"[1,[1,1]]\nabc[1,[[0,0,1,1]]]\nxy",
+        ):
+            child.stdout = asyncio.StreamReader()
+            child.stdout.feed_data(reply)
+            child.stdout.feed_eof()
+            preview = recovery.Preview(
+                (1, 1), lambda _: True, AsyncMock(return_value=(box,))
+            )
+            with self.subTest(reply=reply), self.assertRaises((ValueError, EOFError)):
+                await recovery.decode(
+                    b.stream,
+                    b.ring,
+                    [(1, True)],
+                    self.fail,
+                    [],
+                    preview=preview,
+                    prepared=child,
+                )
+
+
+@unittest.skipUnless(EXTRAS, "requires detection and video extras")
+class ClearTrackTests(unittest.IsolatedAsyncioTestCase):
+    @classmethod
+    def setUpClass(cls):
+        tmp = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(tmp.cleanup)
+        cls.feeds = make_feeds(Path(tmp.name), paint)
+
+    def test_mask_native_plane_before_any_resize(self):
+        import av
+
+        from haven_camera.masking import Mask
+        from haven_camera.unpack import _preview
+
+        frame = av.VideoFrame(80, 24, "rgb24")
+        plane = frame.planes[0]
+        plane.update(bytes([255]) * plane.buffer_size)
+        resize = frame.reformat
+
+        def masked(*args, **kwargs):
+            # Includes the boundary pixel at x=8.
+            self.assertEqual(bytes(plane)[:30], bytes(27) + bytes([255]) * 3)
+            return resize(*args, **kwargs)
+
+        rgb = Mock(wraps=frame)
+        rgb.planes = frame.planes
+        rgb.reformat = masked
+        native = Mock(width=80, height=24)
+        native.reformat.return_value = rgb
+        out = BytesIO()
+        _preview(
+            BytesIO(b"[7, []]\n"), out, 7, native, Mask(MASKS), Mask(MASKS), (40, 12)
+        )
+        out.seek(0)
+        self.assertEqual(out.readline(), b"[7, [40, 12]]\n")
+        self.assertEqual(out.read(40 * 12 * 3)[:15], bytes(15))
+        self.assertEqual(out.read(), b"[7, []]\n")
+
+    def test_reject_wrong_camera_masks_and_sample_rate(self):
+        clock = Timeline(*self.feeds["h264"])
+        trigger = clock.until(1000)
+        profile = replace(camera(), masks=MASKS)
+        other = profile.camera.model_copy(update={"id": "other"})
+        for candidate, fps in (
+            (replace(profile, camera=other), 10),
+            (camera(), 10),
+            (profile, 0),
+            (profile, 31),
+        ):
+            with (
+                patch("haven_camera.ingest._now", return_value=clock.now),
+                self.assertRaisesRegex(ValueError, "scanner binding"),
+            ):
+                ClearTracks(
+                    clock.capture,
+                    PLANE,
+                    trigger,
+                    candidate,
+                    Recorded(),
+                    fps=fps,
+                    **MARGINS,
+                )
+
+    async def test_crossing_reorders_packets_and_keeps_exact_native_markers(self):
+        class Shapes(Recorded):
+            size = 256
+
+            async def detect(self, image, deadline):
+                # Read the shoulders of one and the lower edge of the other.
+                # Return detections left to right, reversing their order at the seam.
+                people = []
+                for y, top in ((109, 107), (145, 113)):
+                    xs = [x for x in range(256) if image.getpixel((x, y))[0] > 145]
+                    if xs:
+                        box = (
+                            min(xs) / 256,
+                            top / 256,
+                            (max(xs) + 1) / 256,
+                            (top + 35) / 256,
+                        )
+                        people.append(Detection("person", 0.95, box))
+                return tuple(sorted(people, key=lambda p: p.box[0]))
+
+        for codec, feed in self.feeds.items():
+            with self.subTest(codec=codec):
+                await self.check_crossing(feed, Shapes())
+
+    async def check_crossing(self, feed, detector):
+        clock = Timeline(*feed)
+        tracks = open_tracks(clock, detector)
+        clock.until(4000)
+        tracks.advance(clock.start + 1400, final=True)
+        seen = []
+        sequences = []
+        owners = {}
+
+        def inspect(frame):
+            stamp = frame.update.source
+            tick = 5 + len(sequences)
+            sequences.append(stamp.sequence)
+            self.assertEqual(stamp, clock.main.ring._packet(stamp.sequence).timestamp())
+            self.assertEqual(stamp, frame.scan.source)
+            self.assertEqual(stamp.observed_ms, clock.start + tick * 100)
+            self.assertIs(stamp.session, clock.main.session)
+            self.assertEqual(stamp.stream, (PLANE.camera, "main"))
+            self.assertEqual(len(frame.update.associations), 2)
+            self.assertEqual(len(frame.views), 0 if tick in (5, 11, 12) else 2)
+            for view in frame.views:
+                self.assertEqual(view.source, stamp)
+                l, t, r, b = view.region
+                head = view.head
+                self.assertEqual((head.width, head.height), (r - l, b - t))
+                self.assertEqual(len(head.rgb), (r - l) * (b - t) * 3)
+                self.assertNotIn("rgb", repr(view))
+                # Gray before the shoulder identifies the exact picture.
+                number = round((head.rgb[3 * (head.width // 2)] * 219 / 255 - 16) / 4)
+                self.assertEqual(number, tick)
+                level = head.rgb[3 * (head.width * 20 + head.width // 2)]
+                self.assertGreater(level, 155)
+                east = level > 220
+                self.assertEqual(owners.setdefault(view.key, east), east)
+                x = 126 + (tick - 5) * 20
+                self.assertAlmostEqual((l + r) / 2, x if east else 512 - x, delta=3)
+                seen.append((tick, east))
+
+        chunk = await tracks.read(inspect)
+        self.assertEqual(chunk.gaps, ())
+        self.assertTrue(tracks.complete)
+        self.assertNotEqual(sequences, sorted(sequences))
+        self.assertEqual(len(owners), 2)
+        self.assertEqual(tracks.counts["ambiguous"], 4)
+        self.assertEqual(seen[:2], [(6, True), (6, False)])
+        self.assertEqual(seen[-2:], [(18, False), (18, True)])
+        self.assertFalse(clock.capture._jobs)
+
+    async def test_seam_and_masked_edge_bounded_regions_and_non_people(self):
+        clock = Timeline(*self.feeds["hevc"])
+        batch = tuple(row(x) for x in (0.12, 0.32, 0.5, 0.68, 0.88)) + (
+            row(0.5, "vehicle"),
+        )
+        detector = Recorded(*([batch] * 7))
+        detector.size = 256
+        tracks = open_tracks(clock, detector, fps=5)
+        clock.until(4000)
+        tracks.advance(clock.start + 1400, final=True)
+        frames = []
+        chunk = await tracks.read(frames.append)
+        self.assertFalse(chunk.gaps)
+        self.assertEqual(tracks.counts["decoded"], 14)
+        self.assertEqual(
+            [f.scan.source.observed_ms - clock.start for f in frames],
+            list(range(500, 1900, 200)),
+        )
+        self.assertFalse(frames[0].views)
+        self.assertEqual(tracks.counts["capacity"], 6)
+        for image in detector.inputs:
+            self.assertEqual(image.getpixel((24, 128)), (0, 0, 0))
+            self.assertGreater(image.getpixel((28, 128))[0], 0)
+        for frame in frames[1:]:
+            self.assertEqual(len(frame.views), 4)
+            self.assertEqual(
+                [view.key for view in frame.views],
+                [a.identity_key for a in frame.update.associations[:4]],
+            )
+            left, _, seam, _ = frame.views
+            self.assertLess(seam.region[0], 256)
+            self.assertGreater(seam.region[2], 256)
+            cut = 52 - left.region[0]
+            self.assertGreater(cut, 0)
+            self.assertEqual(left.head.rgb[: cut * 3], bytes(cut * 3))
+            self.assertGreater(left.head.rgb[cut * 3], 0)
+
+    async def test_expiry_epoch_and_mask_change_during_inference(self):
+        for cause in ("evicted", "reset", "view", "scan_timeout"):
+            with self.subTest(cause=cause):
+                await self.check_invalidation(cause)
+
+    async def test_changed_session_during_crop_read_discards_the_reply(self):
+        clock = Timeline(*self.feeds["hevc"])
+        tracks = open_tracks(clock, Recorded((row(0.5),), (row(0.5),)))
+        clock.until(4000)
+        tracks.advance(clock.start + 1400, final=True)
+        read = recovery._picture
+        emitted = []
+
+        async def change_session(output, item, regions):
+            if regions:
+                clock.main.session = object()
+            return await read(output, item, regions)
+
+        with patch.object(recovery, "_picture", change_session):
+            chunk = await tracks.read(emitted.append)
+        self.assertEqual(chunk.gaps[0].reason, "reset")
+        self.assertEqual(len(emitted), 1)
+        self.assertFalse(emitted[0].views)
+        self.assertFalse(tracks.complete)
+        self.assertFalse(clock.capture._jobs)
+
+    async def check_invalidation(self, cause):
+        clock = Timeline(*self.feeds["h264"])
+        detector = Recorded()
+        tracks = open_tracks(clock, detector)
+        clock.until(4000)
+        tracks.advance(clock.start + 1400, final=True)
+        emitted = []
+
+        async def detect(image, deadline):
+            if emitted:
+                if cause == "reset":
+                    clock.main.reset("stall", clock.now)
+                elif cause == "view":
+                    clock.sub.stream.masks[0].polygon[0][0] = 0.02
+                elif cause == "evicted":
+                    clock.main.ring.expire(clock.start + 6000)
+                else:
+                    raise asyncio.TimeoutError
+            return (row(0.5),)
+
+        detector.detect = detect
+        chunk = await tracks.read(emitted.append)
+        self.assertEqual(chunk.gaps[0].reason, cause)
+        self.assertEqual(len(emitted), 1)
+        self.assertFalse(emitted[0].views)
+        self.assertFalse(tracks.complete)
+        self.assertIsNone(await tracks.read(self.fail))
+        self.assertFalse(clock.capture._jobs)
+
+    async def test_weak_match_and_bystander_withhold_crops_and_break_continuity(self):
+        clock = Timeline(*self.feeds["h264"])
+        one = (row(0.5), row(0.8, "animal"))
+        detector = Recorded(
+            one, one, one + (row(0.58, score=0.51),), (row(0.5, score=0.55),), one, one
+        )
+        tracks = open_tracks(clock, detector)
+        clock.until(4000)
+        tracks.advance(clock.start + 1400, final=True)
+        frames = []
+        self.assertFalse((await tracks.read(frames.append)).gaps)
+        self.assertEqual([len(f.views) for f in frames], [0, 1, 0, 0, 0, 1] + [0] * 8)
+        self.assertEqual(tracks.counts["ambiguous"], 1)
+        self.assertNotEqual(frames[1].views[0].key, frames[5].views[0].key)
+
+    async def test_missing_packets_end_tracking_even_at_a_reduced_scan_rate(self):
+        clock = Timeline(*self.feeds["hevc"], drop=11)
+        tracks = open_tracks(clock, Recorded(*([(row(0.5),)] * 14)), fps=5)
+        clock.until(4000)
+        tracks.advance(clock.start + 1900, final=True)
+        stamps = []
+        chunk = await tracks.read(lambda f: stamps.append(f.update.source.observed_ms))
+        self.assertEqual(chunk.gaps[0].reason, "missing")
+        self.assertEqual(stamps, [clock.start + n for n in (500, 700, 900)])
+        self.assertFalse(tracks.complete)
+        self.assertIsNone(await tracks.read(self.fail))
+
+    async def test_cancel_while_waiting_for_crop_decision_reaps_child(self):
+        clock = Timeline(*self.feeds["hevc"])
+        detector = Recorded()
+        entered = asyncio.Event()
+
+        async def hold(image, deadline):
+            entered.set()
+            await asyncio.Event().wait()
+
+        detector.detect = hold
+        tracks = open_tracks(clock, detector)
+        clock.until(4000)
+        tracks.advance(clock.start + 1400, final=True)
+        task = asyncio.create_task(tracks.read(self.fail))
+        await asyncio.wait_for(entered.wait(), 4)
+        with self.assertRaises(RuntimeError):
+            await tracks.read(self.fail)
+        task.cancel()
+        with self.assertRaises(asyncio.CancelledError):
+            await task
+        self.assertFalse(clock.capture._jobs)
+        self.assertFalse(tracks.complete)
+        self.assertIsNone(await tracks.read(self.fail))
+
+    async def test_continuation_keeps_metadata_only_and_bounds_trails(self):
+        clock = Timeline(*self.feeds["h264"])
+
+        class Fixed(Recorded):
+            async def detect(self, image, deadline):
+                return (row(0.5),)
+
+        tracks = open_tracks(clock, Fixed())
+        first = None
+        last = None
+
+        def inspect(frame):
+            nonlocal first, last
+            if frame.views:
+                if first is None:
+                    first = frame.views[0].key
+                else:
+                    self.assertEqual(first, frame.views[0].key)
+                    self.assertIsNone(last())
+                last = weakref.ref(frame.views[0].head)
+            self.assertLessEqual(len(frame.update.tracks[0].trail), HISTORY)
+            self.assertFalse(hasattr(frame.scan.source, "rgb"))
+
+        for end in (2700, 4700, 6700, 8700):
+            clock.until(end)
+            tracks.advance(clock.start + end)
+            self.assertFalse((await tracks.read(inspect)).gaps)
+        clock.until(11500)
+        tracks.advance(clock.start + 10300, final=True)
+        while chunk := await tracks.read(inspect):
+            self.assertFalse(chunk.gaps)
+        self.assertTrue(tracks.complete)
+        self.assertEqual(tracks.counts["samples"], 103)
+        self.assertEqual(tracks.counts["crops"], 102)
+        self.assertIsNone(last())
+        self.assertLessEqual(clock.main.ring.size, clock.main.ring.limits.bytes)

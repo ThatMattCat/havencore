@@ -151,7 +151,7 @@ def assign(truth, associations):
     return hits, extra
 
 
-def summary(rows):
+def summary(rows, *, step_ms=100):
     """Consecutive reliable matches exclude starts, skips and segment changes."""
     first = last = segment = previous = None
     run = longest = switches = breaks = 0
@@ -163,7 +163,7 @@ def summary(rows):
             last = track.track_id
         if hit and hit.reason == "match":
             if first is None:
-                first = (i - rows[0][0]) * 100
+                first = (i - rows[0][0]) * step_ms
             run = run + 1 if previous == i - 1 and key == segment else 1
             longest = max(longest, run)
         else:

@@ -12,7 +12,7 @@ from psycopg.rows import dict_row
 
 from .coral import CoralPool, CoverageGap
 from .cpu import CpuDetector
-from .detection import Scanner, StaleFrame
+from .detection import SCAN_MS, Scanner, StaleFrame
 from .evidence import EvidenceStore
 from .face_socket import SocketMatcher
 from .faces import FaceSelector
@@ -33,7 +33,6 @@ from .visit_feed import VisitFeed, mqtt_publisher, utcnow
 from .visit_tracks import TrackRecorder
 from .visits import VisitStore
 
-SCAN_MS = 400
 FACE_WAIT_MS = 220
 FACE_BATCH_MS = 750
 TICK_S = 0.5

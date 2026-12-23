@@ -8,21 +8,23 @@ from .decoder import _rgb
 from .face_views import MAX_PEOPLE, MAX_VIEWS, head_bytes
 from .masking import Mask
 from .settings import Region
-from .video import MAX_PIXELS, Header
+from .video import MAX_PIXELS, Header, preview_bytes
 from .worker import limit_memory
 
 
-def _write_regions(output, sequence, frame, mask, regions):
-    """Mask at full resolution. No unmasked pixel or row padding leaves here."""
-    w, h = frame.width, frame.height
-    if not isinstance(regions, list) or not 1 <= len(regions) <= MAX_PEOPLE * MAX_VIEWS:
-        raise ValueError("invalid crop request")
+def _masked(frame, mask):
+    rgb = frame.reformat(format="rgb24")
+    plane = rgb.planes[0]
+    mask.apply_to(memoryview(plane), frame.width, frame.height, plane.line_size)
+    return rgb
+
+
+def _regions(output, sequence, rgb, regions):
     for region in regions:
-        head_bytes(region, w, h)
-    plane = frame.reformat(format="rgb24").planes[0]
+        head_bytes(region, rgb.width, rgb.height)
+    plane = rgb.planes[0]
     pixels = memoryview(plane)
     stride = plane.line_size
-    mask.apply_to(pixels, w, h, stride)
     output.write(json.dumps([sequence, regions]).encode() + b"\n")
     for x, y, u, v in regions:
         output.write(
@@ -32,11 +34,43 @@ def _write_regions(output, sequence, frame, mask, regions):
         )
 
 
+def _write_regions(output, sequence, frame, mask, regions):
+    """Mask at full resolution. No unmasked pixel or row padding leaves here."""
+    if not isinstance(regions, list) or not 1 <= len(regions) <= MAX_PEOPLE * MAX_VIEWS:
+        raise ValueError("invalid crop request")
+    _regions(output, sequence, _masked(frame, mask), regions)
+
+
+def _preview(source, output, sequence, frame, mask, small_mask, size):
+    """Keep just this picture available for one round trip, even during flush."""
+    if size is None:
+        output.write(json.dumps([sequence, None]).encode() + b"\n")
+        return
+    preview_bytes(size, frame.width, frame.height)
+    rgb = _masked(frame, mask)
+    small = rgb.reformat(*size, format="rgb24", interpolation="AREA")
+    data = small_mask.apply(_rgb(small), *size)
+    output.write(json.dumps([sequence, size]).encode() + b"\n")
+    output.write(data)
+    output.flush()
+    number, boxes = json.loads(source.readline(4096))
+    if (
+        type(number) is not int
+        or number != sequence
+        or not isinstance(boxes, list)
+        or len(boxes) > MAX_PEOPLE
+    ):
+        raise ValueError("unexpected preview reply")
+    _regions(output, sequence, rgb, boxes)
+    output.flush()
+
+
 def _run():
     import av
 
     source, output = sys.stdin.buffer, sys.stdout.buffer
     mask = Mask(tuple(Region.model_validate(m) for m in json.loads(source.readline())))
+    small_mask = Mask(mask.regions)
     codec = None
     targets = {}
 
@@ -60,6 +94,16 @@ def _run():
                     rgb = mask.apply(_rgb(frame, MAX_PIXELS * 3), *dimensions)
                     output.write(f"{sequence}\n".encode())
                     output.write(rgb)
+                elif isinstance(request, dict):
+                    _preview(
+                        source,
+                        output,
+                        sequence,
+                        frame,
+                        mask,
+                        small_mask,
+                        request["preview"],
+                    )
                 else:
                     _write_regions(output, sequence, frame, mask, request)
         except (av.error.FFmpegError, ValueError):

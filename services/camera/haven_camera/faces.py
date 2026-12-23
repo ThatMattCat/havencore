@@ -25,7 +25,7 @@ from .face_views import (
 )
 from .ingest import Supervisor
 from .settings import FACE_ALIGNMENT_MS
-from .tracking import IdentityKey, Update, check_order
+from .tracking import Association, IdentityKey, Update, check_order
 from .video import Timestamp, Video
 
 
@@ -68,6 +68,47 @@ def aligned(sub: Timestamp, main: Timestamp) -> bool:
         and b >= 0
         and abs(main.observed_ms - sub.observed_ms) + a + b <= FACE_ALIGNMENT_MS
     )
+
+
+def eligible_people(update: Update) -> tuple[list[Association], dict[int, IdentityKey]]:
+    """Use only reliable matches. Keep every other person as a possible bystander."""
+    source = update.source
+    people = [a for a in update.associations if a.detection.label == "person"]
+    keys = {
+        i: a.identity_key
+        for i, a in enumerate(people)
+        if a.identity_key
+        and a.track
+        and a.reason == "match"
+        and a.track.last.source == source
+        and a.track.last.detection == a.detection
+        and a.identity_key == (a.track.track_id, a.track.segment)
+    }
+    return people, keys
+
+
+def head_regions(
+    plane: Calibration,
+    people: list[Association],
+    keys: dict[int, IdentityKey],
+    counts: Counter,
+) -> dict[IdentityKey, tuple[Crop, Crop]]:
+    """Reject oversized or shared crops before any region request."""
+    regions = [plane.region(a.detection) for a in people]
+    ready = {}
+    for i, key in keys.items():
+        region, owner = regions[i]
+        # Even weak and unassociated bystanders can own a face. Neither
+        # their score nor a better face inside the overlap breaks the tie.
+        if any(i != j and intersects(region, r) for j, (r, _) in enumerate(regions)):
+            counts["ambiguous"] += 1
+            continue
+        x, y, u, v = region
+        if (u - x) * (v - y) > MAX_HEAD_PIXELS:
+            counts["oversize"] += 1
+            continue
+        ready[key] = region, owner
+    return ready
 
 
 class FaceSelector:
@@ -146,17 +187,7 @@ class FaceSelector:
             )
             return
 
-        people = [a for a in update.associations if a.detection.label == "person"]
-        keys = {
-            i: a.identity_key
-            for i, a in enumerate(people)
-            if a.identity_key
-            and a.track
-            and a.reason == "match"
-            and a.track.last.source == source
-            and a.track.last.detection == a.detection
-            and a.identity_key == (a.track.track_id, a.track.segment)
-        }
+        people, keys = eligible_people(update)
         self._retain(set(keys.values()))
         if not keys:
             return
@@ -167,25 +198,12 @@ class FaceSelector:
         if (sub.sample.header.width, sub.sample.header.height) != self._plane.sub:
             self.counts["geometry"] += 1
             return
-        regions = [self._plane.region(a.detection) for a in people]
-        ready = {}
+        pending = {}
         for i, key in keys.items():
             old = self._live.setdefault(key, None)
-            if old and old.final:
-                continue
-            region, owner = regions[i]
-            # Even weak and unassociated bystanders can own a face. Neither
-            # their score nor a better face inside the overlap breaks the tie.
-            if any(
-                i != j and intersects(region, r) for j, (r, _) in enumerate(regions)
-            ):
-                self.counts["ambiguous"] += 1
-                continue
-            x, y, u, v = region
-            if (u - x) * (v - y) > MAX_HEAD_PIXELS:
-                self.counts["oversize"] += 1
-                continue
-            ready[key] = region, owner
+            if not old or not old.final:
+                pending[i] = key
+        ready = head_regions(self._plane, people, pending, self.counts)
         if ready:
             self.counts["queued"] += len(ready)
             if len(self._pending) == MAX_VIEWS:

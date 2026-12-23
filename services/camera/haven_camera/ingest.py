@@ -14,7 +14,7 @@ from pydantic import Field
 
 from .domain import Manifest
 from .encoding import Crop
-from .recovery import RegionSink, Sink, decode
+from .recovery import Preview, RegionSink, Sink, decode
 from .ring import PacketRing, missing
 from .settings import FACE_ALIGNMENT_MS, FRAME_MAX_AGE_MS, Model
 from .video import (
@@ -50,6 +50,26 @@ class Limits(Model, frozen=True):
     reconnect: bool = True
 
 
+class SampleClock:
+    """Keep fractional phase across ordered samples without catching up after gaps."""
+
+    def __init__(self, fps: int):
+        self._fps = fps
+        self._next: int | None = None
+
+    def take(self, at: int) -> bool:
+        """Advance only when this sample reaches the next scheduled tick."""
+        # Restarting the interval on each accepted frame can halve 15 fps
+        # (66/67 ms), or reduce a 10 fps request to 7.5 fps.
+        tick = at * self._fps
+        if self._next is None or tick >= self._next + 1000:
+            self._next = tick
+        if tick + self._fps - 1 < self._next:
+            return False
+        self._next += 1000
+        return True
+
+
 class Buffer:
     """One epoch at a time. The producer never waits for the consumer."""
 
@@ -74,7 +94,7 @@ class Buffer:
         self._last_order: int | None = None
         self._offset = 0
         self._slew_ms = 0
-        self._next_sample: int | None = None
+        self._clock = SampleClock(stream.detect_fps)
 
     @property
     def dimensions(self) -> tuple[int, int] | None:
@@ -98,7 +118,8 @@ class Buffer:
             self.ring.clear()
         self.epoch += 1
         self.start_ms = now
-        self.last_ms = self._format = self._last_order = self._next_sample = None
+        self.last_ms = self._format = self._last_order = None
+        self._clock = SampleClock(self.stream.detect_fps)
         self._opening_format = None
 
     def current(self, item: Video, now: int) -> bool:
@@ -199,18 +220,9 @@ class Buffer:
         if self.gaps and self.gaps[-1].end_ms is None:
             gap = self.gaps.pop()
             self.gaps.append(Gap(gap.reason, gap.start_ms, arrival))
-        if self.stream.role == "sub":
-            # Keep phase in fractional milliseconds. Restarting the interval
-            # on each accepted sample can discard every second 15 fps frame
-            # (66/67 ms), or reduce a 10 fps request to 7.5 fps.
-            fps = self.stream.detect_fps
-            tick = order * fps
-            if self._next_sample is None or tick >= self._next_sample + 1000:
-                self._next_sample = tick
-            if tick + fps - 1 < self._next_sample:
-                self.counts["sampled_out"] += 1
-                return False
-            self._next_sample += 1000
+        if self.stream.role == "sub" and not self._clock.take(order):
+            self.counts["sampled_out"] += 1
+            return False
         observed = self._offset + h.millis(h.pts)
         uncertainty = None
         if isinstance(self.stream.source, Path) and h.presentation_ms is not None:
@@ -457,6 +469,7 @@ class Supervisor:
         emit: Sink | RegionSink,
         *,
         prepare: bool,
+        preview: Preview | None = None,
     ) -> str | None:
         """Select once at the end of the preview wait. Never lend out a child."""
 
@@ -479,6 +492,7 @@ class Supervisor:
                         [],
                         regions=regions,
                         prepared=child,
+                        preview=preview,
                     )
 
         return await self._recovery(camera, run)

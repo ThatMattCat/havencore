@@ -1,10 +1,10 @@
 """One private Clear replay per Fluent activity interval. No live associations."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
-from .face_views import Calibration
+from .face_views import Calibration, CroppedPicture
 from .ingest import Supervisor
-from .recovery import Sink
+from .recovery import Preview, RegionSink, Sink
 from .ring import missing
 from .video import Gap, Picture, Video
 
@@ -20,7 +20,7 @@ class _Invalid(Exception):
     """Abort the supervised exchange, including any remaining picture writes."""
 
 
-class ClearReplay:
+class ClearWindow:
     """Pin both readers at onset. A single consumer drains incrementally in RAM."""
 
     def __init__(
@@ -131,7 +131,9 @@ class ClearReplay:
             and not self._invalid()
         )
 
-    async def read(self, emit: Sink) -> Chunk | None:
+    async def _read(
+        self, emit: Sink | RegionSink, *, preview: Preview | None = None
+    ) -> Chunk | None:
         """Try one chunk. None means caught up. Treat emitted pictures as provisional."""
         if self._reading:
             raise RuntimeError("concurrent replay read")
@@ -150,18 +152,20 @@ class ClearReplay:
         else:
             self._reading = True
             try:
-                gaps = await self._decode(start, end, emit)
+                gaps = await self._decode(start, end, emit, preview)
             finally:
                 self._reading = False
         self._cursor = end
         self._lost |= bool(gaps)
         return Chunk(start, end, gaps)
 
-    async def _decode(self, start: int, end: int, emit: Sink) -> tuple[Gap, ...]:
+    async def _decode(
+        self, start: int, end: int, emit: Sink | RegionSink, preview: Preview | None
+    ) -> tuple[Gap, ...]:
         ring = self._capture.buffers[self._plane.camera, "main"].ring
         prefix = None
         coverage = []
-        expected = set()
+        expected = {}
 
         def check():
             if reason := self._invalid():
@@ -176,35 +180,66 @@ class ClearReplay:
             plan = ring.plan(max(start, self._floor), end)
             if plan:
                 prefix = plan[0][0]
+            # The codec returns PTS, not packet IDs. Duplicate PTS in a decode
+            # group cannot name an exact picture, even in the dependency prefix.
+            seen = set()
             for seq, wanted in plan:
+                packet = ring._packet(seq)
+                h = packet.sample.header
+                if h.keyframe:
+                    seen.clear()
+                if h.pts in seen:
+                    raise _Invalid("ambiguous")
+                seen.add(h.pts)
                 if wanted:
-                    at = ring._packet(seq).observed_ms
+                    at = packet.observed_ms
                     if at in expected:
                         raise _Invalid("ambiguous")
-                    expected.add(at)
+                    expected[at] = seq, h.duration_ms
             return plan, None
 
-        async def receive(picture: Picture):
+        def current(picture, size):
+            # Checking retention can itself expire the keyframe.
+            retained = self._capture.current(picture)
             check()
             at = picture.observed_ms
             if (
                 picture.stream != (self._plane.camera, "main")
-                or (picture.width, picture.height) != self._plane.main
-                or not self._capture.current(picture)
+                or (picture.width, picture.height) != size
+                or not retained
                 or at not in expected
+                or expected[at][0] != picture.sequence
                 or (coverage and at <= coverage[-1][0])
             ):
                 raise _Invalid("ambiguous")
-            expected.remove(at)
+            # Never continue a reliable segment across a missing picture.
+            if preview and at > (coverage[-1][1] if coverage else self._covered_to):
+                raise _Invalid("missing")
+
+        async def choose(picture: Picture):
+            current(picture, preview.size)
+            boxes = await preview.choose(picture)
+            current(picture, preview.size)
+            return boxes
+
+        async def receive(picture: Picture | CroppedPicture):
+            current(picture, self._plane.main)
+            at = picture.observed_ms
+            _, duration = expected.pop(at)
             pending = emit(picture)
             if pending is not None:
                 await pending
             check()
-            coverage.append((at, at + max(1, picture.duration_ms)))
+            coverage.append((at, at + max(1, duration)))
 
         try:
             failure = await self._capture.recover_batch(
-                self._plane.camera, 0, select, receive, prepare=False
+                self._plane.camera,
+                0,
+                select,
+                receive,
+                prepare=False,
+                preview=replace(preview, choose=choose) if preview else None,
             )
             if failure:
                 return (Gap(failure, start, end),)
@@ -221,3 +256,11 @@ class ClearReplay:
             return (Gap("incomplete", start, end),)
         self._covered_to = max((right for _, right in coverage), default=end)
         return gaps
+
+
+class ClearReplay(ClearWindow):
+    """Recover full masked pictures for the offline interval check."""
+
+    async def read(self, emit: Sink) -> Chunk | None:
+        """Try one chunk. None means caught up. Treat pictures as provisional."""
+        return await self._read(emit)

@@ -36,6 +36,21 @@ LOCAL_NETWORKS = tuple(
 )
 
 
+def preview_bytes(size: tuple[int, int] | list[int], width: int, height: int) -> int:
+    """Bound both ends of the replay pipe before resizing or reading RGB."""
+    w, h = size
+    if not (
+        type(w) is int
+        and type(h) is int
+        and 0 < w <= width
+        and 0 < h <= height
+        and (w, h) != (width, height)
+        and w * h * 3 <= MAX_PAYLOAD
+    ):
+        raise ValueError("invalid preview dimensions")
+    return w * h * 3
+
+
 class RingLimits(Model, frozen=True):
     seconds: int = Field(ge=1, le=120)
     bytes: int = Field(ge=1, le=256 * 1024 * 1024)

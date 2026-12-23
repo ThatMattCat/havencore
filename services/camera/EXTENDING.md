@@ -132,6 +132,12 @@ missing observation require different fixes. See [scenario v1](README.md#scenari
 
 ## Upgrade or revert
 
+Camera 0.35.9 adds [independent Clear tracks](README.md#independent-clear-tracks)
+and an interactive preview and crop exchange inside supervised recovery.
+Use the parent and decoder from the same package. Reverting to 0.35.8
+and its matching launcher keeps the offline window reader. No service
+wiring, model, settings, client or data migration.
+
 Camera 0.35.8 adds [buffered Clear activity](README.md#buffered-clear-activity)
 for offline tests. No service wiring, model, client or data migration.
 The 0.35.7 package and matching launcher retain supervised shutdown

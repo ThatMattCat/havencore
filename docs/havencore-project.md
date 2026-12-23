@@ -69,9 +69,12 @@ estimate](camera-integration.md#milestones) and [queue](next-steps.md#next-steps
 CAM-23 verified [Fluent visits](services/camera/verification.md#fluent-visits)
 and a [one-reader tracking check](services/camera/verification.md#fluent-tracking-check)
 on generated video. The operator now selects Fluent or paired timing
-explicitly. CAM-24 verified [decoder shutdown](services/camera/verification.md#decoder-shutdown)
-and [delayed Clear windows](services/camera/verification.md#clear-activity-windows)
-offline. Next test independent Clear tracks and exact-frame crops.
+explicitly. CAM-24 verified [decoder shutdown](services/camera/verification.md#decoder-shutdown),
+[delayed Clear windows](services/camera/verification.md#clear-activity-windows)
+and [independent tracks with exact-frame crops](services/camera/verification.md#independent-clear-tracks)
+offline. Keep 10 fps for comparison. At 5 fps the returning walker lost
+all confirmed matches. Next check distant animal and vehicle detail,
+then whether replay keeps up alongside Fluent.
 If feasible, CAM-25 and CAM-26 connect the worker, dashboard and phone
 in isolation. Start on CPU. If object detection is slow on either
 pass, the [USB Coral](camera-integration.md#when-to-try-the-coral)

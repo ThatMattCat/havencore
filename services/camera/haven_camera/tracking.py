@@ -113,7 +113,9 @@ class Update:
     ended: tuple[Track, ...]
 
 
-def check_order(source: Timestamp, last: Timestamp | None) -> None:
+def check_order(
+    source: Timestamp, last: Timestamp | None, *, replay: bool = False
+) -> None:
     """Tracker and its consumers must agree on which updates can advance time."""
     if last and (
         source.session is not last.session
@@ -121,7 +123,9 @@ def check_order(source: Timestamp, last: Timestamp | None) -> None:
         or (
             source.epoch == last.epoch
             and (
-                source.sequence <= last.sequence
+                # Main sequence identifies the original packet in decode order.
+                source.sequence == last.sequence
+                or (not replay and source.sequence < last.sequence)
                 or source.observed_ms <= last.observed_ms
             )
         )
@@ -139,6 +143,7 @@ class Tracker:
         *,
         timeout_ms: int = 2000,
         next_id: Callable[[], UUID] = uuid4,
+        replay: bool = False,
     ):
         if adapter is None:
             adapter = ByteTrack()
@@ -148,7 +153,7 @@ class Tracker:
             or not 0 < timeout_ms <= 60000
         ):
             raise ValueError("incompatible tracker or timeout")
-        self._stream = camera, "sub"
+        self._stream = camera, "main" if replay else "sub"
         self.adapter = adapter
         self._timeout = timeout_ms
         self._next_id = next_id
@@ -204,7 +209,7 @@ class Tracker:
     def _advance(self, source: Timestamp, scan: Scan | None) -> Update:
         if self._stopped or source.stream != self._stream:
             raise StaleFrame
-        check_order(source, self._last)
+        check_order(source, self._last, replay=self._stream[1] == "main")
 
         live, ended = [], []
         for track in self._tracks:

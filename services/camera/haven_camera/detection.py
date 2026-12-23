@@ -12,7 +12,9 @@ from .domain import Adapter, Detection, Manifest
 from .masking import Mask
 from .motion import MotionWindow, movement
 from .settings import EffectiveCamera
-from .video import Timestamp, Video
+from .video import MAX_PAYLOAD, Picture, Timestamp, Video
+
+SCAN_MS = 400
 
 
 class RegionDetector(Adapter, Protocol):
@@ -164,7 +166,11 @@ class Scanner:
     """Use one instance per resolved camera and capture session on the capture loop."""
 
     def __init__(
-        self, camera: EffectiveCamera, backend: RegionDetector | FrameDetector
+        self,
+        camera: EffectiveCamera,
+        backend: RegionDetector | FrameDetector,
+        *,
+        replay: bool = False,
     ):
         manifest = backend.manifest
         if not camera.camera.enabled or (
@@ -174,6 +180,7 @@ class Scanner:
         ):
             raise ValueError("unavailable detector or camera")
         self._camera = camera
+        self._replay = replay
         self._config = camera.camera.detector
         policy = self._config.activity
         self.activity = MotionWindow(policy) if policy else None
@@ -196,9 +203,14 @@ class Scanner:
         if self._active is not None:
             self._active.cancel()
 
-    def _prepare(self, frame: Video, forced: str | None, reference: Image.Image | None):
-        h = frame.sample.header
-        data = self._mask.apply(frame.sample.data, h.width, h.height)
+    def _prepare(
+        self, frame: Video | Picture, forced: str | None, reference: Image.Image | None
+    ):
+        if isinstance(frame, Picture):
+            h, data = frame, frame.rgb
+        else:
+            h, data = frame.sample.header, frame.sample.data
+        data = self._mask.apply(data, h.width, h.height)
         # Compare consecutive masked samples without holding another frame.
         # This process-local value never leaves the scanner.
         fingerprint = (frame.epoch, h.width, h.height, hash(data))
@@ -219,13 +231,28 @@ class Scanner:
         return thumb, fingerprint, image, change, centers
 
     async def scan(
-        self, frame: Video, *, current: Callable[[Video], bool], deadline: float
+        self,
+        frame: Video | Picture,
+        *,
+        current: Callable[[Video | Picture], bool],
+        deadline: float,
     ) -> Scan:
         """Check freshness on the capture loop. Commit only complete, current scans."""
         if self._active is not None or self._preparing:
             raise RuntimeError("camera scanner busy")
         key = (self._camera.camera.id, "sub")
-        if frame.stream != key or frame.sample.header.size != len(frame.sample.data):
+        if self._replay:
+            if (
+                not isinstance(frame, Picture)
+                or frame.stream != (self._camera.camera.id, "main")
+                or len(frame.rgb) > MAX_PAYLOAD
+            ):
+                raise ValueError("expected a bounded Clear preview")
+        elif (
+            not isinstance(frame, Video)
+            or frame.stream != key
+            or frame.sample.header.size != len(frame.sample.data)
+        ):
             raise ValueError("expected packed substream RGB")
         loop = asyncio.get_running_loop()
         if not math.isfinite(deadline) or deadline <= loop.time():
@@ -239,7 +266,9 @@ class Scanner:
             or (
                 frame.epoch == last.epoch
                 and (
-                    frame.sequence <= last.sequence
+                    frame.sequence == last.sequence
+                    or (not self._replay and frame.sequence < last.sequence)
+                    or (self._replay and frame.observed_ms == last.observed_ms)
                     or frame.observed_ms < last.observed_ms
                 )
             )

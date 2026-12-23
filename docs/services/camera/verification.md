@@ -3783,6 +3783,74 @@ choices. They cannot establish physical skew or identify a subject
 across feeds. No native-size capacity result, tracking in replay,
 recognition, visit publication, live input or deployment.
 
+### Independent Clear tracks
+
+CAM-24c, 2026-12-23 UTC, camera 0.35.9. **Keep 10 fps as the offline
+reference.** At 5 fps the CPU detector and tracker could no longer
+confirm the returning person in either generated sequence. Even at
+10 fps the return had gaps and replay took longer than the input.
+
+**Ownership and bounds.** The [generated tests](../../../services/camera/tests/test_clear_tracks.py)
+use the same clock, masks and reordered H.264 and HEVC groups as the
+[interval checks](#clear-activity-windows). A fixture detector reads
+two moving markers from the 256 × 72 masked copy. The markers exchange
+sides across the seam. Their native crops carry different gray levels
+and a frame number from the 512 × 144 picture.
+
+- Each codec returned 14 ordered updates with two distinct track keys.
+  The first picture established the tracks. Each key supplied 11
+  native views, starting at 600 ms and ending at 1,800 ms. The two
+  overlapping pictures at 1,100 and 1,200 ms supplied no views.
+  Every delivered marker and number agreed with its track and original
+  packet, including when sequence numbers went backwards.
+- Separate checks covered masking before resize, the preview edge and
+  a native crop spanning an exclusion, a crop across the seam, a weak
+  bystander, a segment break, non-people and the four-region cap.
+  Wrong image IDs, sizes, boxes and short reads failed closed.
+  Expiry, a changed session during transfer, a reset, a mask edit,
+  a scan timeout, cancellation and dropped packets ended tracking.
+- Six incremental reads delivered 103 samples and 102 crops from
+  one uninterrupted scripted subject. Prior heads were released before
+  the next crop. History stayed within 32 sightings. The child waits
+  on one sampled picture at a time. The consumer must bound any views
+  it chooses to retain.
+
+**Full-size CPU comparison.** Run the [Linux comparison](../../../services/camera/README.md#independent-clear-tracks)
+with PyAV 16.1.0 and the checksum-pinned ONNX SSD. For each texture,
+replay identical HEVC packets at both rates. The [drawings](../../../services/camera/tests/clear_comparison.py)
+use the moving bicycle and two uninterrupted passes from CAM-23.
+A generated Fluent trigger at 200 ms starts a padded [0, 4,000) ms
+interval in a simulated 30 s ring. Each two-second chunk starts at a
+keyframe. Two supervised decodes covered all 80 pictures at 20 fps.
+Whole-scene scans and motion focus ran on masked 1536 × 432 copies.
+Score one-to-one at IoU ≥ 0.5 against the drawing extents.
+
+| Texture / CRF | Samples/s | Calls | Outbound views / visible | Return views / visible | Wall s | Parent CPU s | Decoder CPU s | Decoder peak MiB |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| 6 / 32 | 10 | 77 | 14 / 15 | 3 / 12 | 9.65 | 10.49 | 6.90 | 259.1 |
+| 6 / 32 | 5 | 39 | 5 / 8 | 0 / 6 | 6.45 | 5.34 | 5.02 | 259.1 |
+| 8 / 29 | 10 | 77 | 14 / 15 | 3 / 12 | 10.25 | 10.82 | 7.39 | 259.8 |
+| 8 / 29 | 5 | 39 | 5 / 8 | 0 / 6 | 7.05 | 5.38 | 5.61 | 259.4 |
+
+At 10 fps both runs confirmed the outbound person after 100 ms and
+the return after 300 ms of source time. Five confirmed return matches
+included two segment breaks. Only the samples at 2,400, 2,800 and
+3,200 ms qualified for crops. The longest consecutive return run was
+two matches. At 5 fps the first pass needed 400 ms to confirm and the
+second had two detections but no confirmation. No extra person boxes
+or track switches were observed. This is a small drawing comparison.
+The crossing detector above does not establish SSD accuracy in crowds.
+
+Times exclude video generation and model loading. Decoder CPU includes
+startup, decode, masking, resize and transfer. Peak is the larger
+Linux `VmHWM` observed in the two decoder children during callbacks,
+excluding the fixture generator. Each preview was 1,990,656 bytes.
+The largest single crop was 829,080 bytes. The worker kept the native
+panorama private throughout. These runs were unpaced, without live
+contention. Sustained capacity, physical coverage and recognition
+remain unverified. No matcher calls, visit writes, real inputs,
+deployment or alerts.
+
 ## Release and recovery
 
 Use the [quick start](runbook.md) for dashboard access.

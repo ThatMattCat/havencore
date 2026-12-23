@@ -22,7 +22,7 @@ MASKS = (
 )
 
 
-def generate(path, size, hevc=False):
+def generate(path, size, hevc=False, paint=None):
     """Two short passes. Gray level numbers each frame in the four-second trial."""
     import av
 
@@ -48,7 +48,9 @@ def generate(path, size, hevc=False):
                 plane.update(
                     bytes([128 if i else 32 + (t % 41) * 4]) * plane.buffer_size
                 )
-            if 10 <= t < 14 or 24 <= t < 28:
+            if paint:
+                paint(frame, t)
+            elif 10 <= t < 14 or 24 <= t < 28:
                 y = frame.planes[0]
                 for row in range(size[1] // 3, 2 * size[1] // 3):
                     x = row * y.line_size + size[0] * (3 + t % 4) // 10
@@ -124,30 +126,35 @@ class Timeline:
             return ClearReplay(self.capture, PLANE, trigger, **(MARGINS | options))
 
 
+def make_feeds(root, paint=None):
+    feeds = {}
+    low = root / "sub.mkv"
+    generate(low, PLANE.sub)
+    sub = Stream(
+        camera=PLANE.camera, role="sub", source=low, masks=MASKS, detect_fps=10
+    )
+    preview = asyncio.run(read(sub))
+    for codec in ("h264", "hevc"):
+        path = root / (codec + ".mkv")
+        generate(path, PLANE.main, hevc=codec == "hevc", paint=paint)
+        main = Stream(
+            camera=PLANE.camera,
+            role="main",
+            source=path,
+            masks=MASKS,
+            ring=RingLimits(seconds=6, bytes=1 << 20),
+        )
+        feeds[codec] = (sub, main), (asyncio.run(read(main)), preview)
+    return feeds
+
+
 @unittest.skipUnless(find_spec("av"), "requires video extra")
 class ClearTests(unittest.IsolatedAsyncioTestCase):
     @classmethod
     def setUpClass(cls):
         tmp = tempfile.TemporaryDirectory()
         cls.addClassCleanup(tmp.cleanup)
-        cls.feeds = {}
-        low = Path(tmp.name) / "sub.mkv"
-        generate(low, PLANE.sub)
-        sub = Stream(
-            camera=PLANE.camera, role="sub", source=low, masks=MASKS, detect_fps=10
-        )
-        preview = asyncio.run(read(sub))
-        for codec in ("h264", "hevc"):
-            path = Path(tmp.name) / (codec + ".mkv")
-            generate(path, PLANE.main, hevc=codec == "hevc")
-            main = Stream(
-                camera=PLANE.camera,
-                role="main",
-                source=path,
-                masks=MASKS,
-                ring=RingLimits(seconds=6, bytes=1 << 20),
-            )
-            cls.feeds[codec] = (sub, main), (asyncio.run(read(main)), preview)
+        cls.feeds = make_feeds(Path(tmp.name))
 
     async def test_three_seconds_late_reordered_masked_before_motion_through_tail(self):
         for codec, feed in self.feeds.items():
