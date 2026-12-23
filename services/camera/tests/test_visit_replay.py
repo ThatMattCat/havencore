@@ -54,12 +54,12 @@ if EXTRAS:
             return self.rows
 
     class Script(TrialPool):
-        def __init__(self, start):
+        def __init__(self, start, camera):
             self.start = start
             self.spans = []
             self.timeout = None
             with patch("replay_capacity.CpuDetector", return_value=Tile()):
-                super().__init__([PLANE.camera], Path("unused"), Tile(), parallel=True)
+                super().__init__([camera], Path("unused"), Tile(), parallel=True)
 
         async def detect_frame(self, source, images, current, deadline):
             tick = (source.observed_ms - self.start) // 100
@@ -69,7 +69,7 @@ if EXTRAS:
                 tile.rows = []
                 for left, right, row in self.spans:
                     x, y, u, v = row.box
-                    if left <= tick < right and (x < 0.5) == (offset == 0):
+                    if left <= tick < right and ((x + u) < 1) == (offset == 0):
                         rect = (
                             (x * 256 - offset) / 144,
                             0.25 + y / 2,
@@ -79,7 +79,7 @@ if EXTRAS:
                         tile.rows.append(replace(row, box=rect))
             return await super().detect_frame(source, images, current, deadline)
 
-    def full_feeds(root):
+    def full_feeds(root, marker=None):
         # Repeat generated closed keyframes. A one-second pass sits
         # between two empty stretches in both presentation clocks.
         sub, main = root / "sub.ts", root / "main.ts"
@@ -92,6 +92,8 @@ if EXTRAS:
                 draw.rectangle((0, 1400, 7680, 2160), fill="#87877f")
                 if visible:
                     person(draw, 3000, 800, 1030)
+                    if marker and path == main:
+                        marker(image)
                 video = encoder(path == main, 28, codec=codec)
                 picture = av.VideoFrame.from_image(image).reformat(
                     video.width, video.height, format="yuv420p"
@@ -116,24 +118,11 @@ if EXTRAS:
                 raise _Invalid(reason)
 
 
-@unittest.skipUnless(EXTRAS and HEAP_SUPPORTED, "requires CPU, video and glibc")
-class StagingTests(PostgresCase, unittest.IsolatedAsyncioTestCase):
-    @classmethod
-    def setUpClass(cls):
-        tmp = tempfile.TemporaryDirectory()
-        cls.addClassCleanup(tmp.cleanup)
-        cls.feeds = make_feeds(Path(tmp.name), ticks=1000)
+class ReplayFixture:
+    plane = PLANE
 
     def setUp(self):
         super().setUp()
-        config = camera(preferred="cpu", motion=False, layout="tiles")
-        config.camera.masks = list(MASKS)
-        config.binding.main_stream = True
-        self.draft = Settings(
-            schema_version=1, mode="replay", delivery="dry_run", cameras=[config.camera]
-        )
-        self.inventory = Inventory(schema_version=1, sources=[config.binding])
-        self.publish(0)
         self.children = []
         self.feed = VisitFeed(self.db)
 
@@ -150,7 +139,9 @@ class StagingTests(PostgresCase, unittest.IsolatedAsyncioTestCase):
         mock.start()
         self.addCleanup(mock.stop)
 
-    async def start(self, codec="h264", *, policy=None, drop=None, reuse=True):
+    async def start(
+        self, codec="h264", *, policy=None, drop=None, reuse=True, pilot=None
+    ):
         clock = self.clock = Timeline(*self.feeds[codec], drop=drop)
         mock = patch("haven_camera.ingest._now", lambda: clock.now)
         mock.start()
@@ -164,20 +155,26 @@ class StagingTests(PostgresCase, unittest.IsolatedAsyncioTestCase):
         self.now = START
         self.writer = VisitStore(
             self.db,
-            PLANE.camera,
+            self.plane.camera,
             1,
+            pilot=pilot,
             inventory=self.inventory,
             policy=policy or DEFAULT_POLICY,
             clock=lambda: self.now,
         )
         self.writer.recover()
         self.recorder = TrackRecorder(self.writer)
-        self.tracker = Tracker(PLANE.camera)
-        self.pool = Script(clock.start)
+        self.tracker = Tracker(self.plane.camera)
+        self.pool = Script(clock.start, self.plane.camera)
         await self.pool.__aenter__()
         self.addAsyncCleanup(self.pool.__aexit__, None, None, None)
         self.queue = (Reused if reuse else VisitReplay)(
-            self.recorder, clock.capture, PLANE, self.pool, **MARGINS
+            self.recorder,
+            clock.capture,
+            self.plane,
+            self.pool,
+            recognize=pilot is not None,
+            **MARGINS,
         )
         self.scan(5)
 
@@ -226,6 +223,92 @@ class StagingTests(PostgresCase, unittest.IsolatedAsyncioTestCase):
         self.assertEqual(staged is not None, reason == "complete")
         return staged
 
+    async def full_size(self, plane, *, pilot=None, marker=None):
+        model = Path(os.environ["HAVEN_CAMERA_TEST_MODEL"])
+        with tempfile.TemporaryDirectory() as tmp:
+            sub, main = await asyncio.to_thread(full_feeds, Path(tmp), marker)
+            inputs = [
+                Stream(
+                    camera=plane.camera,
+                    role="sub",
+                    source=sub,
+                    masks=MASKS,
+                    detect_fps=10,
+                ),
+                Stream(
+                    camera=plane.camera,
+                    role="main",
+                    source=main,
+                    masks=MASKS,
+                    ring=RingLimits(seconds=28, bytes=64 << 20),
+                ),
+            ]
+            store = VisitStore(
+                self.db, plane.camera, 1, inventory=self.inventory, pilot=pilot
+            )
+            store.recover()
+            recorder = TrackRecorder(store)
+            tracker = Tracker(plane.camera)
+            scanner = Scanner(store.path_config, CpuDetector(model))
+            async with (
+                TrialPool(
+                    [plane.camera], model, CpuDetector(model), parallel=True
+                ) as pool,
+                Supervisor(inputs, Limits(reconnect=False, decoders=1)) as capture,
+            ):
+                queue = Reused(
+                    recorder,
+                    capture,
+                    plane,
+                    pool,
+                    recognize=pilot is not None,
+                    **MARGINS,
+                )
+                while frame := await capture.next():
+                    scan = await scanner.scan(
+                        frame,
+                        current=capture.current,
+                        deadline=asyncio.get_running_loop().time() + 0.4,
+                    )
+                    update = tracker.update(scan)
+                    recorder.observe(update)
+                    queue.observe(frame, update)
+                before = self.snapshot()
+                staged = await asyncio.wait_for(queue.process(), 12)
+                self.assertEqual(self.snapshot(), before)
+                self.assertIsNotNone(staged, queue.counts)
+                self.assertEqual(
+                    staged.visit_id,
+                    self.feed.visits(plane.camera)["items"][0]["visit_id"],
+                )
+                self.assertEqual(len(staged.members), 1)
+                self.assertGreater(len(pool.clear_pairs), 10)
+                self.assertEqual(
+                    {r.sighting.detection.label for r in staged.observations},
+                    {"person"},
+                )
+                return staged
+
+
+@unittest.skipUnless(EXTRAS and HEAP_SUPPORTED, "requires CPU, video and glibc")
+class StagingTests(ReplayFixture, PostgresCase, unittest.IsolatedAsyncioTestCase):
+    @classmethod
+    def setUpClass(cls):
+        tmp = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(tmp.cleanup)
+        cls.feeds = make_feeds(Path(tmp.name), ticks=1000)
+
+    def setUp(self):
+        super().setUp()
+        config = camera(preferred="cpu", motion=False, layout="tiles")
+        config.camera.masks = list(MASKS)
+        config.binding.main_stream = True
+        self.draft = Settings(
+            schema_version=1, mode="replay", delivery="dry_run", cameras=[config.camera]
+        )
+        self.inventory = Inventory(schema_version=1, sources=[config.binding])
+        self.publish(0)
+
     async def test_left_before_decode_extra_animal_closed_visit_no_pixels_or_writes(
         self,
     ):
@@ -236,10 +319,13 @@ class StagingTests(PostgresCase, unittest.IsolatedAsyncioTestCase):
         self.writer.tick()
         original = self.feed.detail(visit)
         self.assertEqual(original["end_reason"], "quiet")
+        job = self.queue._queue[0]
         staged = await self.process()
         self.assertEqual(
             (staged.visit_id, staged.visit_revision), (visit, original["revision"])
         )
+        self.assertFalse(staged.faces)
+        self.assertEqual(job.counts["crops"], 0)
         self.assertEqual(staged.run_id, self.writer.run_id)
         self.assertEqual(staged.settings_revision, 1)
         self.assertEqual(staged.mask_revision, self.writer.path_mask_revision)
@@ -529,6 +615,18 @@ class StagingTests(PostgresCase, unittest.IsolatedAsyncioTestCase):
                     self.publish(1)
                 await self.process(reason)
 
+    async def test_recognition_requires_a_guarded_writer(self):
+        await self.start()
+        with self.assertRaisesRegex(ValueError, "guarded recognition"):
+            VisitReplay(
+                self.recorder,
+                self.clock.capture,
+                PLANE,
+                self.pool,
+                recognize=True,
+                **MARGINS,
+            )
+
     async def test_stale_trigger_and_wrong_camera(self):
         await self.start()
         frame = self.clock.until(1000)
@@ -569,57 +667,4 @@ class StagingTests(PostgresCase, unittest.IsolatedAsyncioTestCase):
         os.getenv("HAVEN_CAMERA_TEST_MODEL"), "requires pinned CPU SSD"
     )
     async def test_full_size_generated_visit_with_independent_cpu_detectors(self):
-        model = Path(os.environ["HAVEN_CAMERA_TEST_MODEL"])
-        with tempfile.TemporaryDirectory() as tmp:
-            sub, main = await asyncio.to_thread(full_feeds, Path(tmp))
-            inputs = [
-                Stream(
-                    camera=FULL.camera,
-                    role="sub",
-                    source=sub,
-                    masks=MASKS,
-                    detect_fps=10,
-                ),
-                Stream(
-                    camera=FULL.camera,
-                    role="main",
-                    source=main,
-                    masks=MASKS,
-                    ring=RingLimits(seconds=28, bytes=64 << 20),
-                ),
-            ]
-            store = VisitStore(self.db, FULL.camera, 1, inventory=self.inventory)
-            store.recover()
-            recorder = TrackRecorder(store)
-            tracker = Tracker(FULL.camera)
-            scanner = Scanner(store.path_config, CpuDetector(model))
-            async with (
-                TrialPool(
-                    [FULL.camera], model, CpuDetector(model), parallel=True
-                ) as pool,
-                Supervisor(inputs, Limits(reconnect=False, decoders=1)) as capture,
-            ):
-                queue = Reused(recorder, capture, FULL, pool, **MARGINS)
-                while frame := await capture.next():
-                    scan = await scanner.scan(
-                        frame,
-                        current=capture.current,
-                        deadline=asyncio.get_running_loop().time() + 0.4,
-                    )
-                    update = tracker.update(scan)
-                    recorder.observe(update)
-                    queue.observe(frame, update)
-                before = self.snapshot()
-                staged = await asyncio.wait_for(queue.process(), 12)
-                self.assertEqual(self.snapshot(), before)
-                self.assertIsNotNone(staged, queue.counts)
-                self.assertEqual(
-                    staged.visit_id,
-                    self.feed.visits(FULL.camera)["items"][0]["visit_id"],
-                )
-                self.assertEqual(len(staged.members), 1)
-                self.assertGreater(len(pool.clear_pairs), 10)
-                self.assertEqual(
-                    {r.sighting.detection.label for r in staged.observations},
-                    {"person"},
-                )
+        await self.full_size(FULL)

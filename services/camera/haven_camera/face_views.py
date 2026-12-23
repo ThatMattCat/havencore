@@ -58,6 +58,10 @@ class Reply(Model, frozen=True):
     box: Crop | None = None
     passes_review_floor: bool = False
 
+    @property
+    def final(self) -> bool:
+        return self.outcome in ("identified", "uncertain")
+
     def validate_for(self, views: tuple[Head, ...]) -> None:
         if self.index is not None and self.index >= len(views):
             raise ValueError("unverified face region")

@@ -126,19 +126,19 @@ class Timeline:
             return ClearReplay(self.capture, PLANE, trigger, **(MARGINS | options))
 
 
-def make_feeds(root, paint=None, *, ticks=121):
+def make_feeds(root, paint=None, *, ticks=121, plane=PLANE):
     feeds = {}
     low = root / "sub.mkv"
-    generate(low, PLANE.sub, ticks=ticks)
+    generate(low, plane.sub, ticks=ticks)
     sub = Stream(
-        camera=PLANE.camera, role="sub", source=low, masks=MASKS, detect_fps=10
+        camera=plane.camera, role="sub", source=low, masks=MASKS, detect_fps=10
     )
     preview = asyncio.run(read(sub))
     for codec in ("h264", "hevc"):
         path = root / (codec + ".mkv")
-        generate(path, PLANE.main, hevc=codec == "hevc", paint=paint, ticks=ticks)
+        generate(path, plane.main, hevc=codec == "hevc", paint=paint, ticks=ticks)
         main = Stream(
-            camera=PLANE.camera,
+            camera=plane.camera,
             role="main",
             source=path,
             masks=MASKS,

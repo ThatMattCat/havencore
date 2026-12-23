@@ -102,9 +102,11 @@ With searches, reuse reached 10.49–11.73 samples/s. One admission
 covered up to three chunks and child exit under one 10 s deadline.
 [Private staging](services/camera/verification.md#private-visit-staging)
 kept the original visit and its outbox unchanged in disposable tests.
-The next [CAM-25 check](camera-integration.md#cam-25) uses native
-Clear views and synthetic matcher outputs for one generated camera.
-Keep Fluent on any incomplete result.
+[Guarded Clear matching](services/camera/verification.md#recognition-within-clear)
+bound synthetic results to their own track, segment and native picture,
+including after departure. The next [CAM-25 check](camera-integration.md#cam-25)
+must publish a complete improvement atomically under the original visit ID.
+Preserve later arrivals and edits. Keep Fluent on any incomplete result.
 CAM-26 depends on verifying the integrated worker in isolation.
 There is no change to processing authority or the running service.
 If detection is slow on either pass, the [USB Coral](camera-integration.md#when-to-try-the-coral)

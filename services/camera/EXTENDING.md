@@ -132,6 +132,11 @@ missing observation require different fixes. See [scenario v1](README.md#scenari
 
 ## Upgrade or revert
 
+Camera 0.35.12 adds [guarded recognition within Clear](README.md#recognition-within-clear)
+to private replay. Matching defaults off. Discard pending work before
+reverting to 0.35.11 and its matching launcher. No settings, storage,
+model, matcher protocol or client migration.
+
 Camera 0.35.11 adds [private visit staging](README.md#private-visit-staging)
 to offline Clear replay. There is no service activation or change to
 models, settings, storage or clients. Drop in-memory work before

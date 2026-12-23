@@ -15,7 +15,7 @@ from .cpu import CpuDetector
 from .detection import SCAN_MS, Scanner, StaleFrame
 from .evidence import EvidenceStore
 from .face_socket import SocketMatcher
-from .faces import FaceSelector
+from .faces import FACE_BATCH_MS, FaceSelector
 from .ha import HAInbox
 from .ingest import Supervisor, probe
 from .legacy import LegacySource, millis
@@ -34,7 +34,6 @@ from .visit_tracks import TrackRecorder
 from .visits import VisitStore
 
 FACE_WAIT_MS = 220
-FACE_BATCH_MS = 750
 TICK_S = 0.5
 SWEEP_S = 60
 

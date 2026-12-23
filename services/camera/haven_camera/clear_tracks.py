@@ -14,7 +14,7 @@ from .faces import eligible_people, head_regions
 from .ingest import SampleClock, Supervisor
 from .recovery import Preview
 from .settings import EffectiveCamera
-from .tracking import IdentityKey, Tracker, Update
+from .tracking import IdentityKey, Sighting, Tracker, Update
 from .video import Picture, Timestamp, Video, preview_bytes
 
 
@@ -84,11 +84,15 @@ class ClearTracks(ClearWindow):
             return "view"
         return super()._invalid()
 
-    def _current(self, picture: Picture | CroppedPicture) -> bool:
+    def _current(self, picture: Timestamp) -> bool:
         if reason := self._invalid():
             raise _Invalid(reason)
         if not self._capture.current(picture):
             raise _Invalid("evicted")
+        return True
+
+    def _want_head(self, key: IdentityKey, sighting: Sighting) -> bool:
+        """Consumers can skip a crop. Its owner still counts as a bystander."""
         return True
 
     async def read(
@@ -132,7 +136,12 @@ class ClearTracks(ClearWindow):
                     return (region,)
             update = self._tracker.update(scan)
             people, keys = eligible_people(update)
-            ready = head_regions(self._plane, people, keys, self.counts)
+            wanted = {
+                i: key
+                for i, key in keys.items()
+                if self._want_head(key, people[i].track.last)
+            }
+            ready = head_regions(self._plane, people, wanted, self.counts)
             self.counts["capacity"] += max(0, len(ready) - MAX_PEOPLE)
             selected = tuple(ready.items())[:MAX_PEOPLE]
             pending = scan, update, selected, None, deadline

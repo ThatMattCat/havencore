@@ -217,6 +217,9 @@ run the [guarded matcher rehearsal](../camera/README.md#rehearse-the-guarded-mat
 It uses the same cached images and generated camera feeds. The test
 fixture supplies face geometry, embeddings and search hits. The service
 checks quality, ranks identities and verifies the SQL reference.
+The [Clear replay rehearsal](../camera/README.md#recognition-within-clear)
+uses the same fixture to test native head ownership after a person
+has left. Its decisions stay in camera process memory.
 
 ### Compare face quality offline
 

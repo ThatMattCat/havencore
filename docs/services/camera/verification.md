@@ -5495,7 +5495,58 @@ checked for cancellation.
 
 These are isolated coverage checks. Physical alignment, recognition,
 improvement quality, atomic publication and the integrated worker
-remain open. No live inputs, USB, gallery, delivery or deployment.
+were outside this check. No live inputs, USB, gallery, delivery or deployment.
+
+### Recognition within Clear
+
+CAM-25b, 2026-12-23 UTC, camera 0.35.12. The
+[ten generated cases](../../../services/camera/tests/visit_faces_smoke.py)
+used [private visit staging](#private-visit-staging), the supervised
+reuse adapter and the [guarded socket](#guarded-face-matching).
+PostgreSQL 15 and the face process ran in network-disabled containers.
+The camera tests claimed a temporary guard in the disposable catalog.
+Only Clear carried the checkerboard tags. The face fixture supplied
+geometry, pose, embeddings and vector hits. Quality checks, ranking,
+SQL reference checks and the model and gallery revision checks ran
+through the ordinary matcher.
+
+- **Full-size input.** The independent CPU SSD detectors ran on the
+  same generated H.264 Fluent and 7680 × 2160 HEVC Clear setup as
+  staging. The first confirmed Clear measurement owned the identified
+  native box (3160, 880, 3224, 944). One lookup sufficed.
+- **Brief view and exit.** Reordered 1024 × 288 Clear video used
+  scripted object detections and a simulated reader clock. A face
+  appeared on just one 100 ms sample. Matching began after the visit
+  closed for quiet. Only the person got a decision, even with tags
+  on a dog and a vehicle. In another run Fluent lost its active member
+  while a lookup was held. The result still belonged to the earlier
+  Clear packet and segment.
+- **Later evidence.** A small face and turned head gave way to a
+  match in the next chunk. Another person kept the better unmatched
+  view despite a later weaker view. Both selected observations came
+  from 2600 ms. Tests checked the staged native bounds exactly against
+  the returned crop-local box. Compression could move the detected
+  tag center one pixel from the drawing.
+- **Ownership and ambiguity.** Two walkers reversed screen order.
+  Six overlapping heads were withheld. The initial left track matched
+  on the right. The other remained unmatched. A weak bystander blocked
+  three views. A weak association broke identity reuse on the same
+  track. A person without a face stayed anonymous. A score tie and
+  a usable miss followed by a match both withheld the identity and crop.
+- **Rejected intervals.** A substituted timestamp, swapped track key,
+  face outside the owner region, changed gallery between requests,
+  timeout and reader reset returned no candidate. The original visits,
+  members, observations, paths and outbox stayed intact. No face rows,
+  evidence, reviews or alerts were created.
+
+The 202 camera regression checks included the paired selector, shadow
+restrictions, pilot timing, Clear recovery and visit history. All passed,
+as did 15 matcher and socket tests. The test environments reported
+Starlette and Pydantic deprecation warnings. See the
+[repeat command](../../../services/camera/README.md#recognition-within-clear).
+These checks establish ownership on generated inputs. They do not measure
+real recognition accuracy, sustained matching cost or safe publication.
+No household data, real gallery, device access or deployment.
 
 ## Release and recovery
 

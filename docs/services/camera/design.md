@@ -416,9 +416,25 @@ original presentation time for motion and tracking even when packet
 sequence goes backwards. The [selector](../../../services/camera/haven_camera/faces.py)
 and replay share the reliable person and overlap checks. A gap ends
 tracking for this interval. [Generated checks](verification.md#independent-clear-tracks)
-found that halving the sample rate lost the moving return. Matching,
-quality checks and enforcing ownership through the [writer](../../../services/camera/haven_camera/visit_tracks.py)
-remain separate work.
+found that halving the sample rate lost the moving return.
+
+**Recognition within Clear.** In the [guarded rehearsal](verification.md#recognition-within-clear)
+the staging consumer requests a native head only for a reliable person
+whose foot is outside the masks. Every person detection still participates
+in the overlap check. The preview, track measurement and masked crop
+must share a single Clear packet stamp. Recheck the retained packet
+around the socket call. Compare quality only within the same track
+and uninterrupted segment. A usable miss followed by an identification
+withholds the name. Different model or gallery revisions across replies
+invalidate the interval. The last reply cannot establish that a gallery
+is still current at publication.
+
+The private result points directly to a Clear measurement. This allows
+matching to finish after departure without a Fluent association, a live
+membership exception or a second decode. The decision retains no pixels.
+The [live writer](../../../services/camera/haven_camera/visit_tracks.py)
+still requires an active paired member. Publishing historical evidence
+needs a separate transaction with fresh ownership and revision checks.
 
 **Distant objects, offline.** The [optional search](../../../services/camera/README.md#distant-animals-and-vehicles)
 compares successive masked luma images up to 640 × 180. Use the

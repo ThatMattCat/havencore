@@ -8,9 +8,10 @@ especially with optional detail searches. [Parallel detector calls](services/cam
 reduced scan time but sustained searches still fell behind. [Worker
 reuse](services/camera/verification.md#clear-worker-reuse) kept up
 on both codecs with searches enabled. [Private staging](services/camera/verification.md#private-visit-staging)
-verified complete intervals for one generated camera. Next, check
-[recognition within Clear](camera-integration.md#cam-25) using synthetic
-outputs. Keep Fluent on failure. The running service is unchanged.
+verified complete intervals for one generated camera. [Guarded matching](services/camera/verification.md#recognition-within-clear)
+kept synthetic identities on their own Clear observations. Next, test
+[atomic visit revisions](camera-integration.md#cam-25) in isolation.
+Keep Fluent on failure. The running service is unchanged.
 The goal remains one visit with updates as better evidence arrives,
 including faces for people and supported details for other objects.
 The [active queue](next-steps.md#next-steps) ends with an isolated
@@ -59,7 +60,8 @@ used generated inputs only. [Camera-local tracking](../services/camera/README.md
 follows people and moving objects in replay. A [generated RTSP walk](services/camera/verification.md#generated-rtsp-visit)
 also exercised tracking, spatial facts and duplicate doorbell events
 in shadow history. [Face selection](../services/camera/README.md#face-selection)
-uses aligned main-stream crops for each reliable segment in synthetic tests.
+uses aligned main-stream crops in paired tests. Buffered [Clear recognition](../services/camera/README.md#recognition-within-clear)
+gets each masked native crop from the same picture as its track measurement.
 [Visit history](../services/camera/README.md#visit-history-v1) persists
 camera-local observations and publishes revision notices in isolation.
 Operators can [preview and bound history](../services/camera/README.md#bound-visit-history)

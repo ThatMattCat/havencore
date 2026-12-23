@@ -368,17 +368,25 @@ Isolated CPU stack, generated feeds and disposable data. Pilot off.
   upgrade notes, design, operator version, plan, milestones and
   board. No recognition, publication, deployment or live checks.
 
-- [ ] CAM-25b · Recognize only people in the second pass
+- [x] CAM-25b · Recognize only people in the second pass
   Use VisitReplay and the guarded matcher with synthetic outputs.
   Prove Clear frame and track ownership. Test a brief face, a
   better later view, crossing people, no face, unknown and delay
   past exit. Keep live selector safeguards. No real gallery.
+  **Verified privately.** [Ten guarded cases](services/camera/verification.md#recognition-within-clear)
+  passed on the 0.35.12 wheel, including full-size CPU replay
+  and a lookup held across exit. Passed 202 camera regressions,
+  15 face-service checks, queue tests, Ruff, shell syntax, Compose
+  parsing and links. Updated the [replay guide](../services/camera/README.md#recognition-within-clear),
+  face test guide, upgrade notes, design, operator version, plan,
+  milestones and board. Synthetic only. No publication, deployment,
+  real gallery, accuracy or sustained matching measurements.
 
 - [ ] CAM-25c · Publish a better revision atomically
-  Reuse the visit writer and feed. Publish finished Clear results
-  under the same visit ID. Preserve later arrivals and owner edits.
-  Test long visits, reordered updates, retries, failure, concurrent
-  reads and no duplicate subjects or notices.
+  Reuse StagedInterval, the visit writer and feed. Publish complete
+  Clear results under the same visit ID. Preserve later arrivals
+  and owner edits. Test long visits, reordered updates, retries,
+  failure, concurrent reads and no duplicate subjects or notices.
 
 - [ ] CAM-25d · Keep reviews and deletion consistent
   Exercise review eligibility, grouping edits, retention, erasure,

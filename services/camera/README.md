@@ -408,7 +408,8 @@ cancellation or incomplete final window. No service runs this path.
   A child and its pipe belong to one camera and reader epoch. The parent
   rechecks both sessions, view, masks and packet retention. The reply
   must match the exact packet sequence and requested rectangles.
-  Track keys carry no names. There is no matcher or visit writer.
+  Track keys carry no names. The [visit replay consumer](#recognition-within-clear)
+  can match a view inside this exchange.
 
 With the video and detection extras, run the [generated checks](tests/test_clear_tracks.py).
 For the [full-size comparison](tests/clear_comparison.py) on Linux, also
@@ -850,9 +851,10 @@ at construction. No service creates a queue.
   trigger, exclusive activity end, padded coverage and expiry. Trigger
   and Clear timestamps carry their own reader sessions and epochs.
   Only confirmed Clear measurements retain track and segment keys.
-  No frames, crops or face results survive. Discard the candidate at
-  expiry or loss of ownership. A later writer must recheck these bounds
-  and the visit revision before any change to history.
+  The default queue requests no heads. [Guarded matching](#recognition-within-clear)
+  can add scalar decisions. Neither path retains pixels. Discard the
+  candidate at expiry or loss of ownership. A later writer must recheck
+  these bounds and the visit revision before any change to history.
 
 For the [generated checks](tests/test_visit_replay.py), use the
 [worker reuse](#clear-worker-reuse) prerequisites, including the pinned
@@ -867,6 +869,47 @@ OPENBLAS_NUM_THREADS=1 PYTHONPATH=.:tests python -B -Walways::ResourceWarning \
 See the [coverage checks and limits](../../docs/services/camera/verification.md#private-visit-staging).
 The test adapter owns worker reuse. The ordinary library reader still
 uses a fresh supervised worker per chunk.
+
+### Recognition within Clear
+
+For the isolated [generated rehearsal](tests/visit_faces_smoke.py), pass
+`recognize=True` to `VisitReplay`. This requires the recovered writer's
+exclusive guard, enabled recognition and matching calibrated dimensions.
+The queue uses that guard's [private matcher socket](haven_camera/face_socket.py)
+and run UUID. Shadow cannot opt in. No service starts this queue.
+
+- The Clear tracker selects the first safe view of each reliable person
+  segment. A masked foot excludes the observation. Overlapping head
+  regions block selection even for a weak neighbor or someone already
+  identified. A new segment starts without a decision.
+- Send one masked native head per request while its packet is retained.
+  Up to four heads from the same picture share 750 ms inside the
+  recovery deadline. Keep trying after poor views. Keep the highest
+  quality unmatched view. A later identification after a usable miss
+  is a conflict. Identification and uncertainty both end selection
+  for that segment.
+- Each entry in `StagedInterval.faces` points to the exact Clear
+  observation in `observations`. It carries the reply, absolute native
+  face bounds when usable, and model and gallery revisions. There is
+  no Fluent face association. A completed interval can arrive after
+  exit. The [live selector](#face-selection) still needs current paired
+  views and a current track.
+- Check `queue.counts` for `face_owner`, `face_timeout`,
+  `face_unavailable` or `face_revision`. These failures withhold the
+  whole interval. A valid no-face reply keeps the person anonymous.
+  Even a usable miss above the review floor creates no review or photo.
+
+Use the [guarded matcher prerequisites](#rehearse-the-guarded-matcher)
+and the [worker reuse](#clear-worker-reuse) environment. Run from the
+repository root with the pinned CPU SSD in `HAVEN_CAMERA_TEST_MODEL`.
+
+```sh
+OPENBLAS_NUM_THREADS=1 services/camera/test-face-pilot.sh --visit-replay
+```
+
+The [checks](../../docs/services/camera/verification.md#recognition-within-clear)
+use generated files, a disposable database and synthetic face outputs.
+They require no camera, gallery files or running pilot.
 
 ## Private event evidence
 
@@ -1458,10 +1501,10 @@ The build needs the public artifacts or their build cache. The test runs
 offline without the USB overlay.
 
 ```sh
-docker build --target coral -t havencore-camera:0.35.11-coral services/camera
+docker build --target coral -t havencore-camera:0.35.12-coral services/camera
 HAVEN_CAMERA_TEST_MODEL=/absolute/path/to/ssd_mobilenet_v1_12.onnx \
 HAVEN_CAMERA_TEST_CORAL=/absolute/path/to/tflite-pair \
-  services/camera/test-shadow.sh havencore-camera:0.35.11-coral
+  services/camera/test-shadow.sh havencore-camera:0.35.12-coral
 ```
 
 The [image test](tests/coral_smoke.py) checks the model pair, the TFLite
@@ -2549,7 +2592,7 @@ and the PostgreSQL and Mosquitto images from Compose cached locally, run
 
 ```sh
 HOST_IP_ADDRESS=127.0.0.1 docker compose --env-file /dev/null --profile kokoro --profile camera-shadow config --quiet
-docker build -t havencore-camera:0.35.11 services/camera
+docker build -t havencore-camera:0.35.12 services/camera
 HAVEN_CAMERA_TEST_MODEL=/absolute/path/to/ssd_mobilenet_v1_12.onnx services/camera/test-shadow.sh
 ```
 
@@ -2714,7 +2757,7 @@ sound and rollback checks, with their optional variables unset.
 ```sh
 HAVEN_CAMERA_TEST_MODEL=/absolute/path/to/ssd_mobilenet_v1_12.onnx \
 HAVEN_CAMERA_TEST_AGENT_IMAGE=agent:latest HAVEN_CAMERA_TEST_RTSP=1 \
-services/camera/test-shadow.sh havencore-camera:0.35.11
+services/camera/test-shadow.sh havencore-camera:0.35.12
 ```
 
 The script creates a disposable internal network and generated H.264
@@ -3300,6 +3343,7 @@ and [upgrade steps](EXTENDING.md#upgrade-or-revert).
 
 | Package | Adapter interface | Scenario and report | Settings | Models and live contracts |
 |---|---|---|---|---|
+| 0.35.12 | Guarded recognition in offline Clear replay | One private decision per reliable person segment | No settings changes | Same history, matcher and paired behavior |
 | 0.35.11 | Private visit staging | Complete Clear intervals in RAM | No settings changes | Same history and paired behavior |
 | 0.35.10 | Offline Clear object detail | Bounded motion search and tentative types | No settings changes | Same history and paired behavior |
 | 0.35.9 | Offline Clear tracks and native crops | Masked previews and exact-picture regions in one decode | No settings changes | Same live and paired behavior |

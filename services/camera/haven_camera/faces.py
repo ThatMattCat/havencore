@@ -28,6 +28,28 @@ from .settings import FACE_ALIGNMENT_MS
 from .tracking import Association, IdentityKey, Update, check_order
 from .video import Timestamp, Video
 
+FACE_BATCH_MS = 750
+
+
+def improved_reply(previous: Reply | None, reply: Reply) -> Reply | None:
+    """Compare another view of the same reliable segment, in observation order."""
+    if previous and previous.outcome == "unmatched":
+        if reply.outcome == "no_face" or (
+            reply.outcome == "unmatched" and reply.quality <= previous.quality
+        ):
+            return None
+        if reply.outcome == "identified":
+            return Reply(outcome="uncertain", reason="conflicting_views")
+    return reply
+
+
+def absolute_crop(region: Crop, reply: Reply) -> Crop | None:
+    if not reply.box:
+        return None
+    a, b, _, _ = region
+    x, y, u, v = reply.box
+    return a + x, b + y, a + u, b + v
+
 
 @dataclass(frozen=True)
 class Decision:
@@ -41,7 +63,7 @@ class Decision:
 
     @property
     def final(self) -> bool:
-        return self.result.outcome in ("identified", "uncertain")
+        return self.result.final
 
 
 @dataclass(frozen=True)
@@ -471,20 +493,11 @@ class FaceSelector:
             and previous.revisions == revisions
         ):
             return None
-        if previous and previous.result.outcome == "unmatched":
-            if reply.outcome == "no_face" or (
-                reply.outcome == "unmatched"
-                and reply.quality <= previous.result.quality
-            ):
-                return None
-            if reply.outcome == "identified":
-                reply = Reply(outcome="uncertain", reason="conflicting_views")
+        reply = improved_reply(previous.result if previous else None, reply)
+        if reply is None:
+            return None
         view = fresh[reply.index or 0]
-        crop = None
-        if reply.box:
-            a, b, _, _ = view.region
-            x, y, u, v = reply.box
-            crop = a + x, b + y, a + u, b + v
+        crop = absolute_crop(view.region, reply)
         return Decision(key, reply, view.sub.timestamp(), view.main, crop, revisions)
 
     def _current(self, key, view):

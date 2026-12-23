@@ -12,9 +12,12 @@ from .clear_replay import _Invalid
 from .clear_tracks import ClearFrame, ClearTracks
 from .coral import CoverageGap
 from .detection import FrameDetector, RegionDetector, StaleFrame, iou
-from .face_views import Calibration
+from .encoding import Crop
+from .face_socket import SocketMatcher
+from .face_views import Calibration, Reply, Revisions
+from .faces import FACE_BATCH_MS, absolute_crop, improved_reply
 from .settings_store import RevisionConflict
-from .tracking import Sighting, Update
+from .tracking import IdentityKey, Sighting, Update
 from .video import Timestamp, Video
 from .visit_tracks import TrackRecorder
 from .visits import MAX_OBSERVATIONS, VisitStore
@@ -29,6 +32,16 @@ class ClearObservation:
     track_id: UUID
     segment: int
     sighting: Sighting
+
+
+@dataclass(frozen=True)
+class StagedFace:
+    """Only the owning Clear observation and scalar evidence. No paired timestamp."""
+
+    observation: ClearObservation
+    result: Reply
+    crop: Crop | None
+    revisions: Revisions
 
 
 @dataclass(frozen=True)
@@ -48,6 +61,21 @@ class StagedInterval:
     expires_ms: int
     members: frozenset[UUID]
     observations: tuple[ClearObservation, ...]
+    faces: tuple[StagedFace, ...] = ()
+
+
+def _guarded(store: VisitStore, plane: Calibration) -> bool:
+    if (
+        not store.pilot
+        or store.pilot.run_id != store.run_id
+        or not store.face_config
+        or store.face_config is not store.path_config
+    ):
+        return False
+    try:
+        return store.face_config.camera.recognition.calibration(store.camera) == plane
+    except ValueError:
+        return False
 
 
 def _conflict(update: Update) -> bool:
@@ -67,6 +95,7 @@ class _Interval(ClearTracks):
         plane,
         trigger,
         backend,
+        matcher: SocketMatcher | None,
         **options,
     ):
         super().__init__(capture, plane, trigger, store.path_config, backend, **options)
@@ -80,6 +109,9 @@ class _Interval(ClearTracks):
         self.members: dict[UUID, UUID] = {}
         self.latest: dict[UUID, Sighting] = {}
         self.rows: list[ClearObservation] = []
+        self.matcher = matcher
+        self.faces: dict[IdentityKey, StagedFace] = {}
+        self.revisions: Revisions | None = None
         self.wake = asyncio.Event()
         self.failure = None
         self.empty_at = None
@@ -103,10 +135,17 @@ class _Interval(ClearTracks):
             or self._camera.mask_revision != self.mask
         ):
             return "writer"
+        if self.matcher and (
+            self.store.pilot is not self.matcher.pilot
+            or not _guarded(self.store, self._plane)
+        ):
+            return "writer"
         return super()._invalid()
 
     def discard(self):
         self.rows.clear()
+        self.faces.clear()
+        self.revisions = None
         self.members.clear()
         self.latest.clear()
         self.wake.set()
@@ -121,6 +160,17 @@ class _Interval(ClearTracks):
                 self.latest[a.track.track_id] = a.track.last
         self.advance(update.source.observed_ms + 1)
         self.wake.set()
+
+    def _masked(self, sighting: Sighting) -> bool:
+        return any(m.contains(*sighting.foot, boundary=True) for m in self._masks)
+
+    def _want_head(self, key: IdentityKey, sighting: Sighting) -> bool:
+        previous = self.faces.get(key)
+        return (
+            self.matcher is not None
+            and not self._masked(sighting)
+            and (not previous or not previous.result.final)
+        )
 
     def receive(self, frame: ClearFrame):
         update = frame.update
@@ -137,17 +187,72 @@ class _Interval(ClearTracks):
         if not self.left_clear:
             raise _Invalid("boundary")
         self.empty_at = None
+        owners = {}
         for association in update.associations:
             if association.reason != "match":
                 continue
             track = association.track
-            if any(m.contains(*track.last.foot, boundary=True) for m in self._masks):
+            if self._masked(track.last):
                 continue
             if len(self.rows) >= MAX_SIGHTINGS:
                 raise _Invalid("capacity")
-            self.rows.append(
-                ClearObservation(track.track_id, track.segment, track.last)
-            )
+            row = ClearObservation(track.track_id, track.segment, track.last)
+            self.rows.append(row)
+            if association.identity_key:
+                owners[association.identity_key] = row
+        if self.matcher and frame.views:
+            return self._recognize(frame, owners)
+
+    async def _recognize(
+        self, frame: ClearFrame, owners: dict[IdentityKey, ClearObservation]
+    ):
+        # Run inside the supervised picture exchange. Never queue crops or use
+        # the Fluent recorder's current membership as authority for a Clear name.
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + FACE_BATCH_MS / 1000
+        for view in frame.views:
+            row = owners.get(view.key)
+            if not row or not self._want_head(view.key, row.sighting):
+                raise _Invalid("face_owner")
+            stamp, head = view.source, view.head
+            region, owner = self._plane.region(row.sighting.detection)
+            x, y, u, v = region
+            if (
+                view.key != (row.track_id, row.segment)
+                or row.sighting.detection.label != "person"
+                or stamp != row.sighting.source
+                or stamp != frame.scan.source
+                or stamp != frame.update.source
+                or stamp.stream != (self._plane.camera, "main")
+                or view.region != region
+                or (head.width, head.height, head.owner) != (u - x, v - y, owner)
+            ):
+                raise _Invalid("face_owner")
+            self._current(stamp)
+            try:
+                data = await asyncio.wait_for(
+                    self.matcher.match(self._plane.camera, (head,)),
+                    deadline - loop.time(),
+                )
+                data.result.validate_for((head,))
+            except asyncio.TimeoutError:
+                raise _Invalid("face_timeout") from None
+            except RevisionConflict:
+                raise
+            except (OSError, ValueError, EOFError):
+                raise _Invalid("face_unavailable") from None
+            self._current(stamp)
+            if loop.time() >= deadline:
+                raise _Invalid("face_timeout")
+            if self.revisions and self.revisions != data.revisions:
+                raise _Invalid("face_revision")
+            self.revisions = data.revisions
+            previous = self.faces.get(view.key)
+            reply = improved_reply(previous.result if previous else None, data.result)
+            if reply:
+                self.faces[view.key] = StagedFace(
+                    row, reply, absolute_crop(region, reply), data.revisions
+                )
 
     def _original(self):
         """Read the first pass under its existing writer and settings fences."""
@@ -298,6 +403,7 @@ class _Interval(ClearTracks):
             self.expires,
             frozenset(self.members),
             tuple(self.rows),
+            tuple(self.faces.values()),
         )
 
 
@@ -315,10 +421,13 @@ class VisitReplay:
         tail_ms: int,
         skew_ms: int,
         detail: bool = False,
+        recognize: bool = False,
     ):
         store = recorder.store
         if not store.path_config or store.camera != plane.camera:
             raise ValueError("expected the writer's resolved camera and common view")
+        if type(recognize) is not bool or (recognize and not _guarded(store, plane)):
+            raise ValueError("expected guarded recognition for the calibrated camera")
         self.recorder = recorder
         self.capture = capture
         self.plane = plane
@@ -328,6 +437,9 @@ class VisitReplay:
             "tail_ms": tail_ms,
             "skew_ms": skew_ms,
             "detail": detail,
+            "matcher": SocketMatcher(store.pilot.directory, pilot=store.pilot)
+            if recognize
+            else None,
         }
         self._queue: deque[_Interval] = deque()
         self._open = self._busy = None
