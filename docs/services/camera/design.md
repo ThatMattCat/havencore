@@ -466,6 +466,31 @@ too. The [read checks](verification.md#atomic-visit-revisions) cover
 a request spanning commit. An old path revision requires a fresh
 read. There is no service integration or delivery change.
 
+**Review and deletion during replay.** The [guarded writer](../../../services/camera/README.md#review-and-deletion-during-replay)
+checks the active inventory and settings, member paths and mask
+revision, moves and erasure ledger under the publication locks.
+After inserting a report with face decisions, request a short hold on
+the original [model and gallery revisions](../face-recognition/README.md#private-track-matcher).
+Since profile deletion can hold the gallery lock while calling camera
+erasure, the listener declines a contested hold. Roll back on failure.
+Release the socket after the transaction. This assumes one local face
+process and the existing gallery write lock.
+
+The review writer takes the exclusive settings lock. Only a closed,
+current member with matching, unexpired evidence can offer a review.
+Clear evidence must also agree with the retained path mask. Review
+proofs bind the visit revision. A concurrent improvement invalidates
+an older proof. A correction that commits first survives a retry on a
+disjoint interval.
+
+The private replay ID records a replacement interval through grouping
+edits. When a current member expires or loses its path through erasure,
+withdraw hidden paths of the same class in that interval. This can
+remove multiple archived paths. It does not identify a Fluent person
+or affect another current subject. [Recovery](verification.md#review-and-deletion-during-replay)
+also checks the latest permitted media IDs and deadlines even if the
+visit revision never changed.
+
 **Distant objects, offline.** The [optional search](../../../services/camera/README.md#distant-animals-and-vehicles)
 compares successive masked luma images up to 640 × 180. Use the
 camera delta. Ignore a change over a quarter of the image. Require

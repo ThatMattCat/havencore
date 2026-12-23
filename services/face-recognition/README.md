@@ -10,6 +10,9 @@ Assistant person-sensor triggers into identified / unknown events.
 For isolated replay and the [single-camera pilot](../camera/README.md#single-camera-pilot) the service also has an optional
 [read-only track matcher](../../docs/services/face-recognition/README.md#private-track-matcher).
 It uses a private Unix socket with no HTTP route. Compose leaves it off.
+The [generated Clear rehearsal](../camera/README.md#review-and-deletion-during-replay)
+also checks revisions there before committing a visit. Only the guarded
+writer can hold those revisions and the check carries no pictures.
 
 ## HTTP API
 

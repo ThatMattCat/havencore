@@ -4,10 +4,13 @@ import asyncio
 import unittest
 from contextlib import ExitStack, asynccontextmanager
 from dataclasses import replace
+from datetime import timedelta
+from threading import Event
 from unittest.mock import patch
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import av
+import psycopg
 from face_pilot_smoke import (
     GUEST,
     KNOWN,
@@ -23,11 +26,16 @@ from test_clear_replay import MARGINS, MASKS, make_feeds
 from test_pilot import CAMERA
 from test_visit_replay import DOG, FULL, OTHER, PERSON, ReplayFixture
 
+from haven_camera import visit_history, visit_review
+from haven_camera.evidence import EvidenceStore, Unavailable
 from haven_camera.face_views import Calibration
-from haven_camera.settings import Recognition
+from haven_camera.settings import Media, Recognition, Retention
+from haven_camera.settings_store import RevisionConflict
 from haven_camera.shadow import claim
 from haven_camera.tracking_replay import box
+from haven_camera.visit_feed import VisitFeed
 from haven_camera.visit_replay import VisitReplay
+from haven_camera.worker import worker
 
 
 def paint(frame, markers):
@@ -40,23 +48,23 @@ def paint(frame, markers):
         dest.update(src)
 
 
-class ClearFaces(ReplayFixture, GuardedPilot, unittest.IsolatedAsyncioTestCase):
+class GuardedReplay(ReplayFixture, GuardedPilot, unittest.IsolatedAsyncioTestCase):
     plane = Calibration(camera=CAMERA, sub=(256, 72), main=(1024, 288))
 
     @asynccontextmanager
-    async def guarded(self, plane):
+    async def guarded(self, plane, masks=MASKS):
         self.camera.capture.detect_fps = 10
         self.camera.capture.pre_roll_s = 28
         self.camera.capture.ring_mib = 64
         self.camera.detector.motion = False
         self.camera.detector.layout = "tiles"
-        self.camera.masks = list(MASKS)
+        self.camera.masks = list(masks)
         self.inventory.sources[0].masks.clear()
         self.camera.recognition = Recognition(
             enabled=True, sub=list(plane.sub), main=list(plane.main)
         )
         self.publish(0)
-        server = self.supervisor()
+        server = self.server = self.supervisor()
         async with self.listener():
             with ExitStack() as stack:
                 _, settings = claim(self.db, self.draft, self.inventory, False)
@@ -66,18 +74,20 @@ class ClearFaces(ReplayFixture, GuardedPilot, unittest.IsolatedAsyncioTestCase):
                 yield pilot
 
     @asynccontextmanager
-    async def replay(self, tags, *, codec="h264", ticks=50):
+    async def replay(self, tags, *, codec="h264", ticks=50, masks=MASKS):
         def mark(frame, tick):
             if tick in tags:
                 paint(frame, tags[tick])
 
         self.feeds = await asyncio.to_thread(
-            make_feeds, self.root, mark, ticks=ticks, plane=self.plane
+            make_feeds, self.root, mark, ticks=ticks, plane=self.plane, masks=masks
         )
-        async with self.guarded(self.plane) as pilot:
+        async with self.guarded(self.plane, masks) as pilot:
             await self.start(codec, pilot=pilot)
             yield
 
+
+class ClearFaces(GuardedReplay):
     def check_face(self, staged, face, tick, outcome):
         self.assertEqual(face.result.outcome, outcome)
         self.assertEqual(face.revisions.model, self.initial["model"])
@@ -412,6 +422,434 @@ class ClearFaces(ReplayFixture, GuardedPilot, unittest.IsolatedAsyncioTestCase):
             self.assertEqual(face.result.person_id, UUID(self.person))
             self.assertEqual(face.crop, (3160, 880, 3224, 944))
             self.assertEqual((await self.command("status"))["queries"], 1)
+
+
+class ClearReview(GuardedReplay):
+    """Opt in to a disposable volume only for the explicit evidence checks."""
+
+    @asynccontextmanager
+    async def recording(self, tags):
+        self.camera.media = Media(save_stills=True)
+        self.inventory.sources[0].allow_stills = True
+        async with self.replay(tags, ticks=140):
+            self.feed = VisitFeed(self.db, clock=lambda: self.now)
+            self.files = EvidenceStore(
+                self.db,
+                self.media,
+                self.inventory,
+                1,
+                clock=lambda: self.now,
+                visit_run=self.writer.run_id,
+                pilot=self.writer.pilot,
+            )
+            yield
+
+    def available(self, visit):
+        return visit_review.offers(
+            self.feed, self.media, CAMERA, visit, self.feed.detail(visit)["revision"]
+        )
+
+    def apply(self, visit, item, action, person=None):
+        command = visit_review.Command(
+            camera=CAMERA,
+            request_id=uuid4(),
+            action=action,
+            person_id=person,
+            evidence_id=item["proof"],
+            expected_revision=item["revision"],
+        )
+        with psycopg.connect(self.dsn, autocommit=True) as db:
+            return visit_review.apply(
+                VisitFeed(db, clock=lambda: self.now),
+                self.media,
+                visit,
+                item["evidence_id"],
+                command,
+            )
+
+    async def attach(self, staged, face):
+        # Use the ordinary exact-packet decoder and media writer. Publication
+        # itself does not retain pixels or schedule a photo.
+        stamp = face.observation.sighting.source
+        at = stamp.observed_ms
+        pictures = []
+        capture = self.clock.capture
+        with patch("haven_camera.recovery.worker", worker):
+            self.assertFalse(await capture.recover(CAMERA, at, at + 1, pictures.append))
+        (picture,) = pictures
+        self.assertEqual(picture.timestamp(), stamp)
+        (owner,) = [
+            row["decision_id"]
+            for row in self.feed.detail(staged.visit_id)["observations"]
+            if row["main_timing"] == stamp.timing() and row["crop"] == list(face.crop)
+        ]
+        return self.files.save_still(
+            picture,
+            (owner,),
+            current=capture.current,
+            track_id=face.observation.track_id,
+            crop=face.crop,
+            known=bool(face.result.person_id),
+            thumbnail=True,
+        )
+
+    def close_visit(self):
+        self.scan(130)
+        self.writer.tick()
+
+    async def during_write(self, staged, change):
+        entered, release = Event(), Event()
+        emit = self.writer._emit
+
+        def pause(*args, **kwargs):
+            emit(*args, **kwargs)
+            entered.set()
+            if not release.wait(5):
+                raise TimeoutError
+
+        with patch.object(self.writer, "_emit", pause):
+            task = asyncio.create_task(asyncio.to_thread(self.queue.publish, staged))
+            try:
+                self.assertTrue(await asyncio.to_thread(entered.wait, 5))
+                await change()
+            finally:
+                release.set()
+            return await task
+
+    async def test_gallery_changes_after_sql_inserts_rollback_all_rows(self):
+        async with self.replay({11: [(286, 96, KNOWN)]}):
+            self.pool.spans = [(10, 14, PERSON)]
+            self.burst()
+            staged = await self.process()
+            before = self.snapshot()
+
+            async def edit():
+                changed = await self.command("edit")
+                self.assertNotEqual(
+                    changed["gallery"], staged.faces[0].revisions.gallery
+                )
+
+            self.assertIsNone(await self.during_write(staged, edit))
+            self.assertEqual(self.snapshot(), before)
+            self.assertFalse(self.queue._ready)
+            self.assertIsNone(self.queue.publish(staged))
+
+    async def test_guard_loss_after_inserts_discards_both_results(self):
+        async with self.replay(
+            {11: [(286, 96, KNOWN)], 41: [(286, 96, GUEST)]}, ticks=80
+        ):
+            self.pool.spans = [(10, 14, PERSON), (40, 44, PERSON)]
+            self.burst()
+            self.burst(40)
+            first, second = await self.process(), await self.process()
+            before = self.snapshot()
+
+            async def lose_guard():
+                (self.guard_root / "guard.lock").rename(self.guard_root / "lost")
+
+            self.assertIsNone(await self.during_write(first, lose_guard))
+            self.assertNotIn(first, self.queue._ready)
+            self.queue.expire()
+            self.assertFalse(self.queue._ready)
+            self.assertIsNone(self.queue.publish(second))
+            self.assertEqual(self.snapshot(), before)
+
+    async def test_profile_erased_during_lookup_cannot_leave_staged_name(self):
+        async with self.recording({11: [(286, 96, KNOWN)]}):
+            self.pool.spans = [(10, 14, PERSON)]
+            self.burst()
+            job = self.queue._queue[0]
+            await self.command("hold")
+            task = asyncio.create_task(self.queue.process())
+            try:
+                await self.command("pending")
+                # The camera erasure must fence even a reply from the old
+                # gallery before the face service commits the SQL deletion.
+                self.files.erase_profile(UUID(self.person))
+            finally:
+                await self.command("release")
+            self.assertIsNone(await asyncio.wait_for(task, 5))
+            self.assertEqual(self.queue.counts["erased"], 1)
+            self.assertFalse(job.report or job.faces or job.rows or self.queue._ready)
+            self.assertEqual(self.snapshot()[-2:], (0, 0))
+
+    async def test_matcher_offline_after_staging_drops_unknown(self):
+        async with self.replay({11: [(286, 96, GUEST)]}):
+            self.pool.spans = [(10, 14, PERSON)]
+            self.burst()
+            staged = await self.process()
+            before = self.snapshot()
+            self.assertTrue((await self.command("missing"))["offline"])
+            self.assertIsNone(self.queue.publish(staged))
+            self.assertFalse(self.queue._ready)
+            self.assertEqual(self.snapshot(), before)
+
+    async def test_switchback_while_matching_revokes_both_intervals(self):
+        async with self.replay(
+            {11: [(286, 96, KNOWN)], 41: [(286, 96, KNOWN)]}, masks=(), ticks=80
+        ):
+            self.pool.spans = [(10, 14, PERSON), (40, 44, PERSON)]
+            self.burst()
+            self.burst(40)
+            first = await self.process()
+            job = self.queue._queue[0]
+            await self.command("hold")
+            task = asyncio.create_task(self.queue.process())
+            try:
+                await self.command("pending")
+                self.draft.owner = "legacy"
+                self.publish(1)
+                self.queue.expire()
+                self.assertFalse(job.report or job.rows or self.queue._ready)
+            finally:
+                await self.command("release")
+            self.assertIsNone(await asyncio.wait_for(task, 5))
+            self.assertIsNone(self.queue.publish(first))
+            self.assertFalse(self.queue._queue or self.clock.capture._jobs)
+            self.assertEqual(self.snapshot()[-2:], (0, 0))
+            self.assertFalse((await self.command("legacy"))["legacy"])
+
+    async def test_concurrent_review_waits_for_publication_then_rechecks_proof(self):
+        async with self.recording({11: [(286, 96, GUEST)], 41: [(286, 96, KNOWN)]}):
+            self.pool.spans = [(10, 14, PERSON), (40, 44, PERSON)]
+            visit = self.burst()
+            self.burst(40)
+            self.close_visit()
+            first = await self.process()
+            self.assertTrue(self.queue.publish(first))
+            await self.attach(first, first.faces[0])
+            (item,) = self.available(visit)
+            pending = await self.queue.process()
+            entered = Event()
+            review = None
+
+            class Contender(psycopg.Cursor):
+                def execute(self, query, *args, **kwargs):
+                    if "camera_settings_state FOR UPDATE" in query:
+                        entered.set()
+                    return super().execute(query, *args, **kwargs)
+
+            with psycopg.connect(self.dsn, autocommit=True) as db:
+                db.cursor_factory = Contender
+
+                async def compete():
+                    nonlocal review
+                    command = visit_review.Command(
+                        camera=CAMERA,
+                        request_id=uuid4(),
+                        action="dismiss",
+                        evidence_id=item["proof"],
+                        expected_revision=0,
+                    )
+                    review = asyncio.create_task(
+                        asyncio.to_thread(
+                            visit_review.apply,
+                            VisitFeed(db, clock=lambda: self.now),
+                            self.media,
+                            visit,
+                            item["evidence_id"],
+                            command,
+                        )
+                    )
+                    self.assertTrue(await asyncio.to_thread(entered.wait, 3))
+                    self.assertFalse(review.done())
+
+                self.assertTrue(await self.during_write(pending, compete))
+                with self.assertRaises(RevisionConflict):
+                    await review
+            (new,) = self.available(visit)
+            self.assertNotEqual(new["proof"], item["proof"])
+            self.apply(visit, new, "dismiss")
+            self.assertFalse(self.available(visit))
+
+    async def test_one_best_unmatched_only_after_close_and_exact_media(self):
+        tags = {11: [(286, 96, GUEST), (738, 96, WEAK)], 14: [(286, 96, GUEST)]}
+        async with self.recording(tags):
+            self.pool.spans = [
+                (10, 12, PERSON),
+                (12, 13, replace(PERSON, score=0.55)),
+                (13, 15, PERSON),
+                (10, 15, OTHER),
+            ]
+            visit = self.burst(10, PERSON, OTHER)
+            self.assertFalse(self.available(visit))
+            staged = await self.process()
+            self.assertFalse(self.available(visit))
+            self.assertTrue(self.queue.publish(staged))
+            self.assertEqual(len(staged.faces), 3)
+            photos = {}
+            for face in staged.faces:
+                photos[face] = await self.attach(staged, face)
+            self.assertFalse(self.available(visit))
+            self.close_visit()
+            good = [f for f in staged.faces if f.result.passes_review_floor]
+            self.assertEqual(len(good), 2)
+            self.assertEqual(good[0].observation.track_id, good[1].observation.track_id)
+            (item,) = self.available(visit)
+            best = max(good, key=lambda f: f.result.quality)
+            self.assertEqual(item["evidence_id"], photos[best].id)
+            self.files.erase(item["evidence_id"])
+            with self.assertRaises(RevisionConflict):
+                self.apply(visit, item, "label", UUID(self.person))
+            (fallback,) = self.available(visit)
+            self.assertIn(
+                fallback["evidence_id"], {photos[f].id for f in good if f != best}
+            )
+            self.apply(visit, fallback, "dismiss")
+            self.assertFalse(self.available(visit))
+            self.assertIn("dismissed", str(self.feed.detail(visit)))
+            self.files.erase_owner(visit)
+            self.assertFalse(list(self.media.rglob("*.blob")))
+            with self.assertRaises(Unavailable):
+                await self.attach(staged, best)
+            self.assertFalse(
+                self.db.execute("SELECT 1 FROM camera_evidence").fetchone()
+            )
+
+    async def test_correction_during_second_replay_survives_retry_and_regroup(self):
+        async with self.recording({11: [(286, 96, KNOWN)], 41: [(286, 96, GUEST)]}):
+            self.pool.spans = [(10, 14, PERSON), (40, 44, PERSON)]
+            visit = self.burst()
+            self.assertEqual(self.burst(40), visit)
+            self.close_visit()
+            first = await self.process()
+            self.assertTrue(self.queue.publish(first))
+            self.assertFalse(self.available(visit))
+            await self.attach(first, first.faces[0])
+            (item,) = self.available(visit)
+            # The second interval stages against the original visit revision.
+            pending = await self.queue.process()
+            other = uuid4()
+            self.apply(visit, item, "correct", other)
+            self.assertIsNone(self.queue.publish(pending))
+            current = self.feed.detail(visit)
+            self.assertTrue(
+                self.queue.publish(pending, expected_revision=current["revision"])
+            )
+            current = self.feed.detail(visit)
+            (owner,) = [
+                o
+                for o in current["observations"]
+                if o["decision"] and o["decision"].get("person_id") == str(other)
+            ]
+            self.assertEqual(owner["decision"]["reason"], "owner_label")
+            (old,) = self.available(visit)
+            moved = self.writer.move(
+                owner["member_id"], source=visit, expected=current["revision"]
+            )
+            with self.assertRaises(RevisionConflict):
+                self.apply(visit, old, "dismiss")
+            self.assertFalse(self.available(visit))
+            self.assertEqual(self.available(moved)[0]["revision"], 1)
+            await self.delete_profile()
+            self.assertIn(str(other), str(self.feed.detail(moved)))
+            self.files.erase_profile(other)
+            self.assertFalse(self.available(moved))
+            self.assertFalse(list(self.media.rglob("*.blob")))
+            self.assertNotIn(str(other), str(self.feed.detail(moved)))
+            self.assertEqual(
+                self.db.execute("SELECT count(*) FROM camera_member_paths").fetchone(),
+                (2,),
+            )
+            self.assertFalse(
+                self.db.execute("SELECT 1 FROM camera_visit_reviews").fetchone()
+            )
+
+    async def test_profile_hook_drops_pending_name_and_keeps_unrelated_current_review(
+        self,
+    ):
+        tags = {11: [(286, 96, KNOWN), (738, 96, GUEST)], 41: [(286, 96, KNOWN)]}
+        async with self.recording(tags):
+            self.pool.spans = [(10, 14, PERSON), (10, 14, OTHER), (40, 44, PERSON)]
+            visit = self.burst(10, PERSON, OTHER)
+            self.burst(40)
+            self.close_visit()
+            first, pending = await self.process(), await self.process()
+            self.assertTrue(self.queue.publish(first))
+            for face in first.faces:
+                await self.attach(first, face)
+            self.assertEqual(len(self.available(visit)), 2)
+            await self.delete_profile()
+            detail = self.feed.detail(visit)
+            self.assertNotIn(self.person, str(detail))
+            self.assertIn("identity_removed", str(detail))
+            self.assertEqual(len(self.available(visit)), 1)
+            self.assertEqual(len(list(self.media.rglob("*.blob"))), 2)
+            self.assertEqual(
+                self.db.execute("""
+                SELECT count(*),count(m.superseded_revision) FROM camera_member_paths p
+                JOIN camera_visit_members m ON m.id=p.member_id""").fetchone(),
+                (2, 0),
+            )
+            self.assertIsNone(
+                self.queue.publish(pending, expected_revision=detail["revision"])
+            )
+            self.assertFalse(self.queue._ready)
+            self.assertEqual(self.feed.detail(visit), detail)
+
+    async def test_review_rechecks_mask_and_expiry_even_on_same_visit_revision(self):
+        async with self.recording({11: [(286, 96, GUEST)]}):
+            self.pool.spans = [(10, 14, PERSON)]
+            visit = self.burst()
+            self.close_visit()
+            staged = await self.process()
+            self.assertTrue(self.queue.publish(staged))
+            saved = await self.attach(staged, staged.faces[0])
+            (item,) = self.available(visit)
+            revision = self.feed.detail(visit)["revision"]
+            self.db.execute("CREATE TEMP TABLE old_media AS TABLE camera_evidence")
+            self.db.execute("CREATE TEMP TABLE old_paths AS TABLE camera_member_paths")
+            self.camera.media.unidentified = Retention(seconds=30)
+            self.publish(1)
+            short = self.root / "short"
+            visit_history.checkpoint(self.db, short)
+            self.camera.masks.pop()
+            self.publish(2)
+            self.assertFalse(self.available(visit))
+            with self.assertRaises(RevisionConflict):
+                self.apply(visit, item, "label", UUID(self.person))
+            revoked = self.root / "revoked"
+            visit_history.checkpoint(self.db, revoked)
+            self.assertEqual(self.feed.detail(visit)["revision"], revision)
+        # Restore only after the guard is down, with the original (less
+        # restrictive) settings and bytes. No visit edit distinguishes these.
+        self.db.execute("SELECT pg_advisory_unlock(714265,1)")
+        self.db.execute("""
+            UPDATE camera_settings_state SET active=1;
+            DELETE FROM camera_evidence;
+            INSERT INTO camera_evidence TABLE old_media;
+            INSERT INTO camera_member_paths TABLE old_paths
+        """)
+        self.files.restore_history(short)
+        self.assertEqual(self.available(visit), [item])
+        self.assertEqual(
+            self.db.execute(
+                "SELECT expires_at-start_at FROM camera_evidence WHERE id=%s",
+                (saved.id,),
+            ).fetchone(),
+            (timedelta(seconds=30),),
+        )
+        self.now += timedelta(seconds=30)
+        self.assertFalse(self.available(visit))
+        with self.assertRaises(RevisionConflict):
+            self.apply(visit, item, "dismiss")
+        self.now -= timedelta(seconds=30)
+        self.files.restore_history(revoked)
+        self.assertFalse(self.available(visit))
+        self.assertFalse(self.feed.detail(visit)["face_evidence"])
+        self.assertFalse(
+            self.db.execute("SELECT 1 FROM camera_member_paths").fetchone()
+        )
+        with self.assertRaises(Unavailable):
+            self.files.read(
+                saved.id,
+                camera=CAMERA,
+                owner=next(
+                    o["decision_id"]
+                    for o in self.feed.detail(visit)["observations"]
+                    if o["decision_id"]
+                ),
+            )
 
 
 if __name__ == "__main__":

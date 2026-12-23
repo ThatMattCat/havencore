@@ -132,6 +132,22 @@ missing observation require different fixes. See [scenario v1](README.md#scenari
 
 ## Upgrade or revert
 
+Camera 0.35.14 extends [review and deletion during replay](README.md#review-and-deletion-during-replay).
+With writers stopped, run `haven-camera-settings init` and reconcile
+the private volume before reading. A nullable `replay_id` groups members
+for cleanup only. A 0.35.13 replacement lacks an interval ID, so
+erasure can remove hidden paths of the same class across that writer
+run. Current tracks keep their individual owners. Create a fresh
+[history checkpoint](README.md#recover-a-history-backup) with 0.35.14.
+Older checkpoints cannot attest to media access after a restriction.
+
+Use the matching [face listener](../../docs/services/face-recognition/README.md#private-track-matcher)
+for guarded replay. Its new revision check requires the producer lock.
+Ordinary v1 matches, settings and client requests are unchanged. For
+rollback, stop replay, release all candidates and retain the newer
+catalog, cleanup and recovery code. Compare earlier versions on a
+separate disposable catalog.
+
 Camera 0.35.13 adds [atomic visit revisions](README.md#atomic-visit-revisions)
 for isolated replay. Run the repeatable `haven-camera-settings init`
 before starting any 0.35.13 reader. It adds a nullable
@@ -141,7 +157,7 @@ erasure still reach the originals. There are no changes to settings,
 models or wire formats.
 
 Stop replay and discard pending results to return to Fluent alone.
-Keep the 0.35.13 readers for any catalog containing replacements.
+Keep readers at least as new as 0.35.13 for catalogs with replacements.
 Earlier readers would show both passes. Use a fresh disposable
 catalog for 0.35.12 comparisons. No running worker uses the new write.
 

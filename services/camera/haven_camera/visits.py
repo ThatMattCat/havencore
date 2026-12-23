@@ -170,6 +170,7 @@ class VisitStore:
             ).fetchone()
             if row != (revision, host.media_revision):
                 raise RevisionConflict("reload camera settings")
+            self.media_revision = host.media_revision
             resolved = resolve(settings, host)[camera]
             if resolved.binding.video:
                 self.path_config = resolved

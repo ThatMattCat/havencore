@@ -5609,6 +5609,65 @@ review, retention, erasure and restore across both passes remains
 did not measure sustained matching cost or enable an integrated
 worker, pilot, client update, live capture or delivery.
 
+### Review and deletion during replay
+
+CAM-25d, 2026-12-23 UTC, camera 0.35.14. The [generated rehearsal](../../../services/camera/README.md#review-and-deletion-during-replay)
+used a disposable PostgreSQL 15 catalog, CPU replay and the same
+synthetic face fixture and private guard as [recognition within Clear](#recognition-within-clear).
+Only the evidence tests explicitly saved selected generated crops and
+thumbnails. The queue still writes history alone.
+
+- **Eligibility.** The [guarded cases](../../../services/camera/tests/visit_faces_smoke.py)
+  recovered the exact Clear pictures for two useful misses on different
+  segments of one track and a below-floor miss on another. Fluent,
+  staging and an open visit with all three photos offered nothing.
+  After quiet close the best useful crop yielded one review. Deleting
+  it invalidated its proof. The other useful crop became available.
+  Dismissing it left no review. A named result without its photo
+  also offered nothing. A delayed photo save failed after visit erasure.
+- **Concurrent decisions.** A second database connection tried to
+  dismiss a face during publication. The review waited for the writer
+  and rejected the old proof. A fresh proof worked. In the other
+  order an owner correction survived a retry for a different interval,
+  a split and deletion of the original profile. The old group could
+  no longer use the offer. Deleting the corrected profile retired
+  the photo, thumbnail, review and paths.
+- **Publication.** A gallery edit after SQL inserts rolled back the
+  entire report. So did loss of the guard. A missing listener withheld
+  the unmatched result. A switch back to the legacy owner during a held
+  lookup discarded both that interval and a completed result. The
+  [socket tests](../../../services/face-recognition/app/tests/test_track_socket.py)
+  checked the producer lock, both digests, contention with gallery
+  writes and release on close and timeout. The hold is local and
+  bounded. These checks did not simulate a stalled database commit.
+- **Erasure.** A profile erased during a lookup could not leave a
+  staged name. The face deletion hook also removed a published match
+  and blocked its pending repeat. Another current visitor retained
+  their review, photo and path. Both hidden Fluent person paths in
+  the affected interval were removed because the streams cannot prove
+  which one belonged to that visitor. Other intervals and classes
+  survived. A 0.35.13 catalog without replay IDs used the broader
+  writer run for cleanup after two initializations.
+- **Retention and restore.** [Cleanup tests](../../../services/camera/tests/test_visit_cleanup.py)
+  exercised edits, stop during decode, writer replacement, a missing
+  inventory revision, mask changes, pause, expiry and restore with
+  both passes present and a second result waiting. Expiry removed
+  the entire closed visit. Restoring an exact visit fenced the pending
+  result. Restoring older paths and photos at an unchanged visit
+  revision respected a later 30-second deadline and mask withdrawal.
+  Use the [current recovery procedure](../../../services/camera/README.md#recover-a-history-backup).
+
+Across runs, 369 distinct camera checks passed, including 61 on the
+0.35.14 wheel. The sound setup check skipped without its model and
+passed twice with the pinned model. Both reruns logged an asyncio
+child process warning. All 254 face service tests passed. Starlette
+and Pydantic emitted deprecation warnings.
+
+These checks cover isolated camera and matcher behavior. They do not
+establish sustained recognition capacity, physical accuracy or client
+behavior. The integrated worker remains [CAM-25e work](../../camera-integration.md#cam-25).
+No live camera, USB, household data, real alerts or deployment.
+
 ## Release and recovery
 
 Use the [quick start](runbook.md) for dashboard access.

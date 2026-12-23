@@ -2,7 +2,7 @@
 # Exercise the built image without joining Compose or using any household input.
 set -euo pipefail
 cd "$(dirname "$0")"
-image=${1:-havencore-camera:0.35.13}
+image=${1:-havencore-camera:0.35.14}
 previous=${HAVEN_CAMERA_TEST_PREVIOUS_IMAGE:-}
 if [[ -n $previous ]]; then
     : "${HAVEN_CAMERA_TEST_AGENT_IMAGE:?rollback needs the agent setup and visit checks}"

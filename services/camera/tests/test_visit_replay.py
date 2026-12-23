@@ -294,6 +294,8 @@ class ReplayFixture:
 
 @unittest.skipUnless(EXTRAS and HEAP_SUPPORTED, "requires CPU, video and glibc")
 class VisitReplayCase(ReplayFixture, PostgresCase, unittest.IsolatedAsyncioTestCase):
+    history = None
+
     @classmethod
     def setUpClass(cls):
         tmp = tempfile.TemporaryDirectory()
@@ -308,7 +310,12 @@ class VisitReplayCase(ReplayFixture, PostgresCase, unittest.IsolatedAsyncioTestC
         self.draft = Settings(
             schema_version=1, mode="replay", delivery="dry_run", cameras=[config.camera]
         )
-        self.inventory = Inventory(schema_version=1, sources=[config.binding])
+        self.inventory = Inventory(
+            schema_version=1,
+            sources=[config.binding],
+            visit_history=self.history,
+            reserve_bytes=8192,
+        )
         self.publish(0)
 
 

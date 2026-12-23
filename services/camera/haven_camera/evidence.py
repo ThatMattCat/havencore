@@ -321,6 +321,7 @@ class EvidenceStore:
             "timing": Jsonb(picture.timing()),
             "crop": list(crop) if crop else [],
             "outcome": "identified" if kind == "known" else "unmatched",
+            "mask": self._cameras[picture.stream[0]].mask_revision,
         }
         if not self.db.execute(
             """SELECT 1 FROM camera_visit_streams
@@ -343,6 +344,11 @@ class EvidenceStore:
                LEFT JOIN camera_visit_faces f ON f.observation_id=o.id
                WHERE v.camera=%(camera)s AND v.config_revision=%(revision)s
                  AND v.run_id=%(run)s AND m.track_id=%(track)s AND o.kind='object'
+                 AND (o.source<>'clear' OR EXISTS (
+                     SELECT FROM camera_member_paths p WHERE p.member_id=m.id
+                       AND p.mask_revision=%(mask)s))
+                 AND NOT EXISTS (SELECT FROM camera_evidence_erased d WHERE d.scope='owner'
+                     AND d.id IN (m.visit_id,m.id,m.track_id))
                  AND """
                 + match
                 + " LIMIT 1",
@@ -539,11 +545,22 @@ class EvidenceStore:
             return Cleanup(len(pending), orphans, len(damaged))
 
     def _apply_erasures(self):
+        # A visit owns its members, and a member owns its face decisions.
+        # Persist the detachments so regrouping cannot undo an erasure.
         self.db.execute(
-            """DELETE FROM camera_member_paths p USING camera_visit_members m
-               WHERE m.id=p.member_id AND EXISTS (
-                   SELECT FROM camera_evidence_erased d WHERE d.scope='owner'
-                     AND d.id IN (m.id,m.visit_id,m.track_id))"""
+            """WITH detached AS (
+                   SELECT m.id FROM camera_visit_members m WHERE EXISTS (
+                       SELECT FROM camera_evidence_erased d WHERE d.scope='owner'
+                         AND d.id IN (m.id,m.visit_id,m.track_id)))
+               INSERT INTO camera_evidence_erased(scope,id)
+               SELECT 'owner',id FROM detached UNION
+               SELECT 'owner',f.id FROM detached m JOIN camera_observations o ON o.member_id=m.id
+                   JOIN camera_visit_faces f ON f.observation_id=o.id
+               ON CONFLICT DO NOTHING"""
+        )
+        self.db.execute(
+            """WITH withdrawn AS (SELECT id FROM camera_evidence_erased WHERE scope='owner')"""
+            + visit_history.WITHDRAW_PATHS
         )
         self.db.execute(
             """UPDATE camera_evidence e SET state='deleting'

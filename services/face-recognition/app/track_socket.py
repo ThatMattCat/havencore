@@ -17,7 +17,7 @@ import config
 import gallery
 from db import db
 from pipeline import embedder
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, model_validator
 from track_matcher import TrackMatcher
 
 
@@ -50,6 +50,20 @@ class _Request(_Model):
     views: list[_Geometry] = Field(min_length=1, max_length=3)
 
 
+class _Hold(_Model):
+    """Pixel-free publication check. Only the locked producer can request it."""
+
+    schema_version: int = Field(ge=2, le=2)
+    request_id: UUID
+    run_id: UUID
+    camera: str = Field(pattern=r"^[a-z][a-z0-9_]{0,47}$")
+    model: str = Field(pattern=r"^[a-f0-9]{64}$")
+    gallery: str = Field(pattern=r"^[a-f0-9]{64}$")
+
+
+_HEADER = TypeAdapter(_Request | _Hold)
+
+
 @dataclass(frozen=True)
 class _Head:
     width: int
@@ -62,11 +76,15 @@ async def gallery_revision():
     # Include row versions so an in-place vector rebuild invalidates old work.
     # Sample on both sides of inference without blocking gallery edits on GPU work.
     async with gallery.lock:
-        return await db.pool.fetchval("""
-            SELECT encode(sha256(convert_to(coalesce(string_agg(
-                id::text || person_id::text || qdrant_point_id::text || xmin::text,
-                ',' ORDER BY id), ''), 'UTF8')), 'hex') FROM face_images
-        """)
+        return await _locked_revision()
+
+
+async def _locked_revision():
+    return await db.pool.fetchval("""
+        SELECT encode(sha256(convert_to(coalesce(string_agg(
+            id::text || person_id::text || qdrant_point_id::text || xmin::text,
+            ',' ORDER BY id), ''), 'UTF8')), 'hex') FROM face_images
+    """)
 
 
 def _model_revision(weights, entity):
@@ -93,10 +111,29 @@ class _Listener:
         }
         self.active = None
 
-    async def request(self, reader):
-        header = _Request.model_validate_json(await reader.readline())
+    async def request(self, reader, writer):
+        header = _HEADER.validate_json(await reader.readline())
         camera_guard.check_match(header.camera, header.run_id)
         model = self.models[header.camera]
+        if isinstance(header, _Hold):
+            # Deletion takes the gallery lock before calling the camera. Never
+            # wait for it while the camera holds its publication transaction.
+            if (
+                gallery.lock.locked()
+                or not self.matcher.healthy()
+                or model != header.model
+            ):
+                return
+            async with gallery.lock:
+                if await _locked_revision() != header.gallery:
+                    return
+                camera_guard.check_match(header.camera, header.run_id)
+                writer.write(header.request_id.hex.encode() + b"\n")
+                await writer.drain()
+                # EOF follows commit/rollback. The one-second request limit
+                # also bounds a stalled or disconnected camera writer.
+                await reader.read(1)
+            return
         heads = []
         for view in header.views:
             rgb = await reader.readexactly(3 * view.width * view.height)
@@ -131,8 +168,10 @@ class _Listener:
                 writer.write(b"busy\n")
                 return
             self.active = task
-            writer.write(await asyncio.wait_for(self.request(reader), 1.0))
-            await writer.drain()
+            reply = await asyncio.wait_for(self.request(reader, writer), 1.0)
+            if reply:
+                writer.write(reply)
+                await writer.drain()
         except BlockingIOError:
             writer.write(b"busy\n")
         except Exception:  # noqa: BLE001 - no validation, pixel or backend details

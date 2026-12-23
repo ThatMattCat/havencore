@@ -841,7 +841,8 @@ at construction. No service creates a queue.
 - From one consumer call `await queue.process()` for each interval.
   Start draining during long activity. An empty queue or rejected
   interval returns `None`. Check `queue.counts`. Call `queue.expire()`
-  during input silence. The queue checks expiry on updates, reads and
+  during input silence and after catalog maintenance. Call `queue.stop()`
+  on shutdown and await the consumer. The queue checks expiry on updates, reads and
   completion. It holds two intervals including work in progress.
   Each admits at most 512 original members and 8,192 Clear measurements.
   Work expires 28 seconds after its last confirmed activity, capped at
@@ -897,7 +898,8 @@ and run UUID. Shadow cannot opt in. No service starts this queue.
 - Check `queue.counts` for `face_owner`, `face_timeout`,
   `face_unavailable` or `face_revision`. These failures withhold the
   whole interval. A valid no-face reply keeps the person anonymous.
-  Even a usable miss above the review floor creates no review or photo.
+  Even a usable miss above the review floor creates no review or photo
+  on its own. See [review and deletion](#review-and-deletion-during-replay).
 
 Use the [guarded matcher prerequisites](#rehearse-the-guarded-matcher)
 and the [worker reuse](#clear-worker-reuse) environment. Run from the
@@ -952,8 +954,35 @@ the exact face and full-size cases.
 
 ```sh
 OPENBLAS_NUM_THREADS=1 PYTHONPATH=.:tests python -B -Walways::ResourceWarning \
-  -m unittest -v test_visit_publication test_visit_replay
+  -m unittest -v test_visit_publication test_visit_replay test_visit_cleanup
 ```
+
+### Review and deletion during replay
+
+Camera 0.35.14 requires the [matching catalog and private listener](EXTENDING.md#upgrade-or-revert)
+for the guarded rehearsal. Keep the pilot off. Follow the two test
+commands above to repeat the [generated checks](../../docs/services/camera/verification.md#review-and-deletion-during-replay).
+
+- A completed interval with face results needs the same model and gallery
+  at commit. The writer sends a [pixel-free check](../../docs/services/face-recognition/README.md#private-track-matcher)
+  after the SQL inserts. A busy, unavailable or outdated listener rolls
+  back the entire interval. The original visit stays visible.
+- Use a single writer for queue operations. `expire()` checks the catalog,
+  both readers and ownership for queued, running and publishable work.
+  `stop()` permanently closes the queue and drops its reports. Release
+  any caller-held candidates too. Always check the return from `publish()`.
+  Retry only an unchanged interval after rereading the visit.
+- Only a closed visit with a current, verified full crop can offer
+  [owner review](#review-generated-visits). The rehearsal explicitly
+  saves generated pictures in a disposable volume for those checks.
+  The queue itself still saves no media. Only the best eligible
+  unmatched crop per unresolved track is offered, across segments.
+- Erasing a Clear person removes their path and all hidden Fluent
+  person paths in that interval, including across grouping edits.
+  There is no reliable pairing between individual tracks. Other current
+  subjects retain their own paths and reviews. Mask changes, pauses and
+  history expiry cover both passes. Take a new [recovery checkpoint](#recover-a-history-backup)
+  after any restriction, correction or erasure.
 
 ## Private event evidence
 
@@ -1545,10 +1574,10 @@ The build needs the public artifacts or their build cache. The test runs
 offline without the USB overlay.
 
 ```sh
-docker build --target coral -t havencore-camera:0.35.13-coral services/camera
+docker build --target coral -t havencore-camera:0.35.14-coral services/camera
 HAVEN_CAMERA_TEST_MODEL=/absolute/path/to/ssd_mobilenet_v1_12.onnx \
 HAVEN_CAMERA_TEST_CORAL=/absolute/path/to/tflite-pair \
-  services/camera/test-shadow.sh havencore-camera:0.35.13-coral
+  services/camera/test-shadow.sh havencore-camera:0.35.14-coral
 ```
 
 The [image test](tests/coral_smoke.py) checks the model pair, the TFLite
@@ -2374,12 +2403,17 @@ haven-camera-settings history-restore latest.history.gz --inventory inventory.ya
 Switch the private DSN between environments. Keep readers, capture and
 delivery stopped. Supply the inventory matching the restored publication
 and the media parent directory containing the catalog's volume UUID.
-The checkpoint holds opaque visit, path member and current event IDs, replay cutoffs,
+The checkpoint holds opaque visit, path member and current event IDs,
+permitted media IDs and expiry times, replay cutoffs,
 incomplete route markers, the change position, volume ID, erased profile
 fingerprints and all media erasure records. These fingerprints fence late
 matcher replies and label attempts. The checkpoint holds no profile names
 or path coordinates. A path absent from the checkpoint is discarded,
 including on recovery from a pre-0.35.0 checkpoint.
+Recovery blocks media missing from the permitted set, including all
+media for checkpoints before 0.35.14. It keeps the earlier of the two
+expiry times. Use a current checkpoint even when only masks or retention
+changed and the visit revision stayed the same.
 Protect it like the database. A valid file and matching volume cannot
 prove this is the latest checkpoint.
 
@@ -2636,7 +2670,7 @@ and the PostgreSQL and Mosquitto images from Compose cached locally, run
 
 ```sh
 HOST_IP_ADDRESS=127.0.0.1 docker compose --env-file /dev/null --profile kokoro --profile camera-shadow config --quiet
-docker build -t havencore-camera:0.35.13 services/camera
+docker build -t havencore-camera:0.35.14 services/camera
 HAVEN_CAMERA_TEST_MODEL=/absolute/path/to/ssd_mobilenet_v1_12.onnx services/camera/test-shadow.sh
 ```
 
@@ -2801,7 +2835,7 @@ sound and rollback checks, with their optional variables unset.
 ```sh
 HAVEN_CAMERA_TEST_MODEL=/absolute/path/to/ssd_mobilenet_v1_12.onnx \
 HAVEN_CAMERA_TEST_AGENT_IMAGE=agent:latest HAVEN_CAMERA_TEST_RTSP=1 \
-services/camera/test-shadow.sh havencore-camera:0.35.13
+services/camera/test-shadow.sh havencore-camera:0.35.14
 ```
 
 The script creates a disposable internal network and generated H.264
@@ -3387,6 +3421,7 @@ and [upgrade steps](EXTENDING.md#upgrade-or-revert).
 
 | Package | Adapter interface | Scenario and report | Settings | Models and live contracts |
 |---|---|---|---|---|
+| 0.35.14 | Guarded publication and erasure | Recheck matcher revisions before commit | Initialize replay IDs and renew checkpoints | Keep matching cleanup and recovery tools |
 | 0.35.13 | Offline Clear publication | One history revision per improved interval | Initialize the current member view | Use matching catalog readers |
 | 0.35.12 | Guarded recognition in offline Clear replay | One private decision per reliable person segment | No settings changes | Same history, matcher and paired behavior |
 | 0.35.11 | Private visit staging | Complete Clear intervals in RAM | No settings changes | Same history and paired behavior |

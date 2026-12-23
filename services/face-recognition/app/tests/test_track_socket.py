@@ -1,17 +1,20 @@
 """Generated views through the packaged camera client and private matcher."""
 
 import asyncio
+import fcntl
 import json
 from types import SimpleNamespace
 from uuid import uuid4
 
+import camera_guard
 import config
 import pipeline
 import pytest
 import track_socket
+import visit_erasure
 from db import db
 from haven_camera.face_socket import SocketMatcher
-from haven_camera.face_views import Head
+from haven_camera.face_views import Head, Revisions
 
 from tests.compare_quality import sample, scenarios
 from tests.test_quality_gates import profiles
@@ -33,6 +36,64 @@ def client(tmp_path, monkeypatch):
 
 def head(frame):
     return Head(**vars(view(frame)))
+
+
+@pytest.mark.asyncio
+async def test_guarded_publication_holds_revisions_until_close_or_timeout(
+    client, tmp_path, monkeypatch, pool
+):
+    await db.migrate()
+    token = tmp_path / "erase"
+    token.write_text("e" * 48)
+    monkeypatch.setattr(visit_erasure, "_TOKEN", str(token))
+    monkeypatch.setenv("FACE_REC_PILOT", f"panorama camera.demo {uuid4().hex}")
+    model = track_socket._model_revision(
+        pipeline.embedder.weights_revision(), "camera.demo"
+    )
+    revisions = Revisions(model=model, gallery=await track_socket.gallery_revision())
+    run = uuid4()
+    client.pilot = SimpleNamespace(pin=SimpleNamespace(camera="panorama"), run_id=run)
+
+    def check(expected):
+        with client.hold("panorama", expected):
+            assert track_socket.gallery.lock.locked()
+
+    with camera_guard.serve(tmp_path), (tmp_path / "capture.lock").open("wb") as lock:
+        async with track_socket.serve(tmp_path):
+            with pytest.raises(OSError):
+                await asyncio.to_thread(check, revisions)
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            lock.write(run.hex.encode())
+            lock.flush()
+            for key in ("model", "gallery"):
+                with pytest.raises(OSError):
+                    await asyncio.to_thread(
+                        check, revisions.model_copy(update={key: "0" * 64})
+                    )
+            async with track_socket.gallery.lock:
+                with pytest.raises(OSError):
+                    await asyncio.to_thread(check, revisions)
+            await asyncio.to_thread(check, revisions)
+            async with asyncio.timeout(0.5):
+                await track_socket.gallery_revision()
+
+            # A client that stops after the acknowledgement must not block
+            # edits indefinitely. No pixels, inference or second request.
+            reader, writer = await asyncio.open_unix_connection(client.path)
+            request = uuid4()
+            header = dict(
+                schema_version=2,
+                request_id=str(request),
+                camera="panorama",
+                run_id=str(run),
+                **revisions.model_dump(),
+            )
+            writer.write(json.dumps(header).encode() + b"\n")
+            assert await reader.readline() == request.hex.encode() + b"\n"
+            assert track_socket.gallery.lock.locked()
+            assert await asyncio.wait_for(reader.read(), 2) == b""
+            assert not track_socket.gallery.lock.locked()
+            writer.close()
 
 
 @pytest.mark.asyncio

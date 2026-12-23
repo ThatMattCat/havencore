@@ -75,7 +75,6 @@ class ClearReport:
             or o["source"] != "tracker"
             or o["decision"]
             or o["spatial"]
-            or o["erased"]
             for o in original
         ):
             return False
@@ -143,36 +142,36 @@ class ClearReport:
         self.events.clear()
         return True
 
-    def write(self, cur, visit, staged, current):
+    def write(self, cur, visit, staged):
         """The caller holds the writer and visit locks through emit and commit."""
         recorder = self.recorder
         store = recorder.store
         if (
-            current != self.original
-            or store._size(cur, visit["id"]) - len(current) + len(self.selected)
+            store._size(cur, visit["id"]) - len(self.original) + len(self.selected)
             > MAX_OBSERVATIONS
         ):
-            raise _Invalid("original")
+            raise _Invalid("capacity")
         if cur.execute(
-            """SELECT 1 FROM camera_visit_moves WHERE from_id=%s OR to_id=%s
-               UNION ALL SELECT 1 FROM camera_evidence WHERE owners && %s::uuid[]
-               LIMIT 1""",
-            (visit["id"], visit["id"], list(staged.members)),
+            "SELECT 1 FROM camera_evidence WHERE owners && %s::uuid[] LIMIT 1",
+            (list(staged.members),),
         ).fetchone():
             raise _Invalid("edited")
 
+        # One opaque interval for deletion only. Never persist the temporary
+        # coverage comparison as a cross-stream person or track association.
+        interval = uuid4()
         count = cur.execute(
-            """UPDATE camera_visit_members SET superseded_revision=%s
+            """UPDATE camera_visit_members SET superseded_revision=%s,replay_id=%s
                WHERE visit_id=%s AND id=ANY(%s) AND superseded_revision IS NULL""",
-            (visit["revision"] + 1, visit["id"], list(staged.members)),
+            (visit["revision"] + 1, interval, visit["id"], list(staged.members)),
         ).rowcount
         if count != len(staged.members):
             raise _Invalid("original")
         for key, path in self.paths.items():
             cur.execute(
-                """INSERT INTO camera_visit_members (id,visit_id,track_id,state,end_reason)
-                   VALUES (%s,%s,%s,'ended','stop')""",
-                (path.member, visit["id"], key),
+                """INSERT INTO camera_visit_members (id,visit_id,track_id,state,end_reason,replay_id)
+                   VALUES (%s,%s,%s,'ended','stop',%s)""",
+                (path.member, visit["id"], key, interval),
             )
         for row, face, facts in self.selected:
             sighting = row.sighting
@@ -199,14 +198,6 @@ class ClearReport:
                     cur, store, observation, sighting.detection.label, facts
                 )
             if face:
-                if (
-                    face.result.person_id
-                    and cur.execute(
-                        "SELECT 1 FROM camera_erased_profiles WHERE fingerprint=sha256(%s)",
-                        (face.result.person_id.bytes,),
-                    ).fetchone()
-                ):
-                    raise _Invalid("erased")
                 recorder._save_face(
                     cur,
                     observation,

@@ -3,11 +3,14 @@
 import asyncio
 import json
 import os
+import socket
 import stat
+import time
+from contextlib import contextmanager
 from pathlib import Path
 from uuid import UUID, uuid4
 
-from .face_views import Head, MatchReply
+from .face_views import Head, MatchReply, Revisions
 from .settings import Version
 
 
@@ -36,6 +39,34 @@ class SocketMatcher:
             and stat.S_ISSOCK(endpoint.st_mode)
             and stat.S_IMODE(endpoint.st_mode) == 0o600
         )
+
+    @contextmanager
+    def hold(self, camera: str, revisions: Revisions):
+        """Final synchronous writer check. The guarded listener holds gallery.lock
+        until we close after commit. Leave headroom under its one-second bound.
+        """
+        if not self.pilot or self.pilot.pin.camera != camera or not self.healthy():
+            raise ConnectionError("private matcher unavailable")
+        request_id = uuid4()
+        header = {
+            "schema_version": 2,
+            "request_id": str(request_id),
+            "camera": camera,
+            "run_id": str(self.pilot.run_id),
+            **revisions.model_dump(),
+        }
+        deadline = time.monotonic() + 0.4
+        with socket.socket(socket.AF_UNIX) as channel:
+            channel.settimeout(0.4)
+            channel.connect(str(self.path))
+            channel.sendall(json.dumps(header).encode() + b"\n")
+            with channel.makefile("rb") as reader:
+                if (
+                    reader.readline(34) != request_id.hex.encode() + b"\n"
+                    or time.monotonic() >= deadline
+                ):
+                    raise ConnectionError("matcher revisions unavailable")
+                yield
 
     async def match(self, camera: str, views: tuple[Head, ...]) -> MatchReply:
         if not self.healthy():

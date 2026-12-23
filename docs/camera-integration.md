@@ -7,8 +7,8 @@ Frigate still records. The trial reader is gone. The CPU 0.35.4 image is
 local and off. The 0.35.5 focus change, 0.35.6 Fluent walk, 0.35.7
 decoder cleanup, 0.35.8 Clear windows, 0.35.9 independent Clear
 tracks, 0.35.10 object search, 0.35.11 private visit staging, 0.35.12
-recognition within Clear and 0.35.13 atomic visit revisions have only
-been tested on generated inputs.
+recognition within Clear, 0.35.13 atomic visit revisions and 0.35.14
+review and deletion checks have only been tested on generated inputs.
 No new processor owns a household camera.
 
 Use [Next steps](next-steps.md#next-steps) as the single checklist for
@@ -66,12 +66,12 @@ and its calibration checks intact.
 | Earlier integration | [CAM-21 and CAM-22](#earlier-paired-implementation) exercised generated video, recognition, review and rollback. All 19 live timing probes reached 750 ms without an estimate. | Paired timing remains unknown. This blocks projecting boxes across streams. It does not block tracking or testing replay. |
 | [CAM-23](#cam-23) · Fluent | All four offline steps complete. [Preview-only visits](services/camera/verification.md#fluent-visits) and [tracking check](services/camera/verification.md#fluent-tracking-check) passed. | Two generated passes on one connection. The return still had gaps between reliable matches. |
 | [CAM-24](#cam-24) · Buffered Clear | Fourteen offline checks complete. [Worker reuse](services/camera/verification.md#clear-worker-reuse) kept up on both codecs with and without searches. | Passed for one generated camera. Keep the experiments outside the running service. |
-| [CAM-25](#cam-25) · One evolving report | [Atomic revisions](services/camera/verification.md#atomic-visit-revisions) verified with generated video, including guarded Clear decisions. Two steps remain. | Verify review and deletion, then fallback in one isolated worker. |
+| [CAM-25](#cam-25) · One evolving report | [Atomic revisions](services/camera/verification.md#atomic-visit-revisions) and [review and deletion](services/camera/verification.md#review-and-deletion-during-replay) checked using generated video. One step remains. | Verify both passes and fallback in one isolated worker. |
 | [CAM-26](#cam-26) · Clients and release | Depends on CAM-25, 5 steps, 4–8 hours | Rehearse both clients, optional evidence and rollback for one camera. |
 | [CAM-15 to CAM-20](#from-rehearsal-to-daily-use) · Real service | Only limited trials and dashboard release completed | Approved comparison, calibration, one-camera history, selected options, stability and expansion. |
 
-**Estimate after CAM-25c.** One-camera CPU replay and history updates
-passed on generated video. Allow **7 further sessions, roughly 7–14 hours** through
+**Estimate after CAM-25d.** One-camera CPU replay and history updates
+passed on generated video. Allow **6 further sessions, roughly 6–12 hours** through
 the isolated rehearsal. New models, hardware trials, approval
 waits and rollout are additional work.
 The three-camera results rule out expansion on this configuration,
@@ -319,14 +319,13 @@ Finish the report once the full visit has been assessed.
    Keep the current result on failure. Use matching readers for this
    catalog. The earlier [live face writer](../services/camera/haven_camera/visit_tracks.py)
    still requires a current segment and active member.
-4. **25d — Respect decisions and deletion.** Start with the
-   [current and superseded members](../services/camera/haven_camera/visits.sql)
-   and the [publication checks](services/camera/verification.md#atomic-visit-revisions).
-   Test concurrent review, group edits, changed masks, pauses,
-   restarts, switchback, expiry, profile deletion, erasure and restore. Reject obsolete work. Verify
-   staged data is purged. No review for a preliminary or poor face.
-   At most one eligible unmatched review per unresolved person under
-   the existing evidence rules.
+4. **25d — Respect decisions and deletion.** [Generated checks](services/camera/verification.md#review-and-deletion-during-replay)
+   covered review races, grouping edits, erasure and recovery across
+   both passes. Recheck model and gallery revisions at write. Use
+   [matching cleanup tools](../services/camera/EXTENDING.md#upgrade-or-revert).
+   Expire pending results during input silence and after maintenance.
+   Stop the queue before releasing ownership. Only a closed visit
+   with verified media can offer a review. Keep media off for 25e.
 5. **25e — Run the worker.** Explicitly opt one generated camera into
    both passes in isolation. Use one reader per feed and one writer.
    Keep shadow unable to match or deliver. Exercise settings migration,

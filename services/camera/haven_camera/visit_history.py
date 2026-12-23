@@ -14,6 +14,25 @@ from .visit_feed import transaction, utcnow
 GRACE = timedelta(minutes=5)
 BATCH = 128
 
+# A split can leave the hidden first pass in a different visit. There is no
+# safe person-to-person mapping. Withdraw all archived paths of the same
+# class in that interval, without touching a surviving Clear subject.
+WITHDRAW_PATHS = """
+    , affected AS (
+        SELECT DISTINCT m.replay_id,o.label FROM withdrawn w
+        JOIN camera_visit_members m ON m.id=w.id
+        JOIN camera_observations o ON o.member_id=m.id
+        WHERE m.replay_id IS NOT NULL AND m.superseded_revision IS NULL
+    )
+    DELETE FROM camera_member_paths p WHERE p.member_id IN (
+        SELECT id FROM withdrawn UNION ALL
+        SELECT m.id FROM affected a JOIN camera_visit_members m USING(replay_id)
+        JOIN camera_member_paths path ON path.member_id=m.id
+        JOIN camera_observations o ON o.id=path.anchor_id AND o.label=a.label
+        WHERE m.superseded_revision IS NOT NULL
+    )
+"""
+
 _DUE = """
     SELECT id FROM (
         SELECT id,last_at,row_number() OVER (
@@ -79,6 +98,7 @@ def _remove(cur):
         """CREATE TEMP TABLE lost_members ON COMMIT DROP AS
            SELECT id FROM camera_visit_members WHERE visit_id IN (SELECT id FROM doomed)"""
     )
+    cur.execute("WITH withdrawn AS (SELECT id FROM lost_members)" + WITHDRAW_PATHS)
     cur.execute(
         """CREATE TEMP TABLE lost_observations ON COMMIT DROP AS
            SELECT id FROM camera_observations WHERE member_id IN (SELECT id FROM lost_members)"""
@@ -160,6 +180,8 @@ _CHECKPOINT = """
         UNION ALL SELECT 'visit',v.id::text,o.event_id::text FROM camera_visits v
             JOIN camera_visit_outbox o ON o.visit_id=v.id AND o.revision=v.revision
         UNION ALL SELECT 'path',member_id::text,'' FROM camera_member_paths
+        UNION ALL SELECT 'media',id::text,expires_at::text FROM camera_evidence
+            WHERE state='ready' AND NOT blocked
         UNION ALL SELECT 'profile',encode(fingerprint,'hex'),'' FROM camera_erased_profiles
         UNION ALL SELECT 'incomplete',observation_id::text,route_id
             FROM camera_route_passages WHERE incomplete
@@ -241,6 +263,17 @@ def restore(cur, path, policy: VisitHistory | None, now):
     # restore a withdrawn path, even from an otherwise matching older backup.
     cur.execute("""DELETE FROM camera_member_paths p WHERE NOT EXISTS (
         SELECT FROM recovery r WHERE r.kind='path' AND r.key=p.member_id::text)""")
+    # A mask, pause or shorter deadline need not change the visit revision
+    # or erase the file. Only preserve access attested by both catalogs.
+    cur.execute("""
+        CREATE TEMP TABLE permitted_media ON COMMIT DROP AS
+            SELECT key::uuid AS id,value::timestamptz AS deadline
+            FROM recovery WHERE kind='media';
+        UPDATE camera_evidence e SET blocked=true
+            WHERE NOT EXISTS (SELECT FROM permitted_media p WHERE p.id=e.id);
+        UPDATE camera_evidence e SET expires_at=least(e.expires_at,p.deadline)
+            FROM permitted_media p WHERE p.id=e.id
+    """)
     _compact_edits(cur)
     cur.execute(
         "UPDATE camera_visit_cursor SET position=%s, discarded_through=%s",

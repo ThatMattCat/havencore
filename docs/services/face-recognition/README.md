@@ -263,7 +263,7 @@ with disposable inputs. The synthetic review case and
 delete a fixture profile through the [visit erasure hook](#visit-erasure).
 The latter checks that a different visitor's review and path survive.
 
-Each connection carries one newline-terminated JSON header up to 1,024
+Each match connection carries one newline-terminated JSON header up to 1,024
 bytes with `schema_version=1`, a fresh UUID `request_id`, the logical
 `camera` and ordered `views`. Each view declares `width`, `height` and
 a half-open `owner` rectangle. Concatenate exactly three RGB bytes per
@@ -292,6 +292,19 @@ result. Rebuilds that update the same image invalidate earlier work.
 The digest tracks SQL references. Auditing vector contents is separate.
 Restoring SQL may change row versions. Treat different gallery revisions
 as distinct when comparing visits.
+
+The [isolated Clear writer](../../../services/camera/README.md#review-and-deletion-during-replay)
+uses a separate connection for a final check. Its single newline-terminated
+JSON header has `schema_version=2`, fresh `request_id`, `camera`, locked
+`run_id` and the exact `model` and `gallery` digests. There are no views
+or pixels. An unguarded listener refuses the request. A busy gallery
+also refuses it immediately because deletion can already be waiting
+for the camera transaction. On success the listener echoes the request
+UUID as 32 lowercase hex characters and a newline under the gallery
+lock. The camera allows 400 ms for acknowledgement. It closes the
+socket after commit or rollback. The one-second server bound releases
+the lock if the writer stalls. No response, a mismatch or a timeout
+prevents publication. Keep the existing v1 request for inference.
 
 ### Gallery coverage and suggestions
 

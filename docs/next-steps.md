@@ -397,13 +397,22 @@ Isolated CPU stack, generated feeds and disposable data. Pilot off.
   Earlier readers can show both passes. History only. No service
   activation, deployment, live access, client changes or real alerts.
 
-- [ ] CAM-25d · Keep reviews and deletion consistent
+- [x] CAM-25d · Keep reviews and deletion consistent
   Exercise review eligibility, grouping edits, retention, erasure,
   revocation, restore and guard loss during and after replay. Check
   masks and revisions again at write. No provisional face review,
   overwritten correction or resurrected evidence.
   Use [atomic revisions](services/camera/verification.md#atomic-visit-revisions).
   Check both current and superseded members and pending results.
+  **Verified in isolation.** [Review and deletion checks](services/camera/verification.md#review-and-deletion-during-replay)
+  passed across both passes and pending work. Passed 369 distinct
+  camera checks including 61 on the 0.35.14 wheel, 254 face tests,
+  queue tests, Ruff, Compose parsing, shell syntax and link checks.
+  Updated the [camera guide](../services/camera/README.md#review-and-deletion-during-replay),
+  [matcher protocol](services/face-recognition/README.md#private-track-matcher),
+  upgrade notes, design, operator version, plan, milestones and board.
+  Synthetic only. No stalled commit trial, worker integration, live
+  access, deployment, client changes or real alerts.
 
 - [ ] CAM-25e · Integrate both passes in one guarded worker
   Add explicit opt-in and test real readers with generated inputs.

@@ -84,7 +84,7 @@ class ObjectPath:
         cur.execute(
             """INSERT INTO camera_member_paths
                    (member_id,anchor_id,mask_revision,simplified,points)
-               SELECT m.id,%s,%s,%s,%s FROM camera_visit_members m
+               SELECT m.id,%s,%s,%s,%s FROM camera_current_members m
                WHERE m.visit_id=%s AND m.id=%s AND NOT EXISTS (
                    SELECT FROM camera_evidence_erased d WHERE d.scope='owner'
                      AND d.id IN (m.id,m.visit_id,m.track_id))

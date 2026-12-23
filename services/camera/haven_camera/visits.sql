@@ -84,6 +84,15 @@ CREATE INDEX IF NOT EXISTS camera_observation_fallback
     ON camera_observations (camera,source,epoch,label,observed_at) WHERE source_event_id IS NULL;
 CREATE INDEX IF NOT EXISTS camera_member_history ON camera_observations (member_id,observed_at);
 
+-- Deletion scope only, including after a split or merge. Earlier offline
+-- replacements have no interval ID. Conservatively group those by writer run.
+ALTER TABLE camera_visit_members ADD COLUMN IF NOT EXISTS replay_id uuid;
+UPDATE camera_visit_members m SET replay_id=v.run_id FROM camera_visits v
+    WHERE v.id=m.visit_id AND m.replay_id IS NULL AND (m.superseded_revision IS NOT NULL
+        OR EXISTS (SELECT FROM camera_observations o WHERE o.member_id=m.id AND o.source='clear'));
+CREATE INDEX IF NOT EXISTS camera_replay_members ON camera_visit_members (replay_id)
+    WHERE replay_id IS NOT NULL;
+
 -- One bounded series follows the member through grouping edits. Older
 -- observations have no series. Never backfill a path from selected boxes.
 CREATE TABLE IF NOT EXISTS camera_member_paths (

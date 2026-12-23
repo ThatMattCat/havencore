@@ -66,7 +66,7 @@ terminal stops the test.
 **Operator.** Confirm the physical camera, no pause, reviewed masks and
 1536 × 432 Fluent view. For paired mode also verify the same upright view
 including edges and panorama seam on 7680 × 2160 Clear. Use the matching
-local 0.35.13 CPU image and [pinned model](../../../services/camera/README.md#reproduce-the-benchmark).
+local 0.35.14 CPU image and [pinned model](../../../services/camera/README.md#reproduce-the-benchmark).
 With logging off, choose **one** command below from the repository.
 Enter the verified private address at the hidden prompt. Keep the address
 and credentials out of chat, command arguments and notes.
@@ -291,6 +291,9 @@ establish physical coverage or host capacity.
    visits apply the [latest checkpoint](../../../services/camera/README.md#recover-a-history-backup)
    before any reads. It discards obsolete revisions, merges erasures and
    fences old writers, cursors and notices. It cannot recreate newer visits.
+   Use 0.35.14 or later for replay cleanup and the final checkpoint.
+   Renew it after a mask, pause or retention change even at the same
+   visit revision. Earlier checkpoints leave restored media blocked.
 3. **Prove withdrawals.** Compare authoritative SQL with gallery files,
    snapshots, references, vector IDs and model versions. Check corrections,
    cleanup and recheck retries, expired evidence, thumbnails, orphans and

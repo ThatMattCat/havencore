@@ -3,8 +3,10 @@
 import asyncio
 from bisect import bisect_left, bisect_right
 from collections import Counter, deque
+from contextlib import ExitStack
 from dataclasses import dataclass
 from datetime import timedelta
+from hashlib import sha256
 from uuid import UUID
 from weakref import WeakKeyDictionary
 
@@ -106,6 +108,7 @@ class _Interval(ClearTracks):
         self.run = store.run_id
         self.revision = store.revision
         self.mask = store.path_mask_revision
+        self.pilot = store.pilot
         self.report = ClearReport(store, plane)
         self.start = self._cursor
         self.limit = trigger.observed_ms + store.policy.maximum_s * 1000 + DRAIN_MS
@@ -136,8 +139,14 @@ class _Interval(ClearTracks):
             or self.store.path_config is not self._camera
             or self.store.path_mask_revision != self.mask
             or self._camera.mask_revision != self.mask
+            or self.store.pilot is not self.pilot
         ):
             return "writer"
+        if self.pilot:
+            try:
+                self.pilot.check(self._plane.camera, self.revision, self.run)
+            except (RevisionConflict, OSError):
+                return "writer"
         if self.matcher and (
             self.store.pilot is not self.matcher.pilot
             or not _guarded(self.store, self._plane)
@@ -145,7 +154,9 @@ class _Interval(ClearTracks):
             return "writer"
         return super()._invalid()
 
-    def discard(self):
+    def discard(self, *, keep_report=False):
+        if not keep_report:
+            self.report = None
         self.rows.clear()
         self.faces.clear()
         self.revisions = None
@@ -259,24 +270,53 @@ class _Interval(ClearTracks):
                     row, reply, absolute_crop(region, reply), data.revisions
                 )
 
-    def _original(self, cur, members):
-        """Re-read the complete interval under the same locks at staging and commit."""
+    def _authority(self, cur, members, faces, *, lock=False):
+        """Also usable while waiting for the last Fluent update or publication."""
         visit = cur.execute(
-            """SELECT v.* FROM camera_visits v
-               JOIN camera_visit_streams s USING(camera,run_id,epoch)
+            """SELECT v.* FROM camera_settings_state s, camera_visits v
+               JOIN camera_visit_streams w USING(camera,run_id,epoch)
                WHERE v.id=%s AND v.camera=%s AND v.run_id=%s AND v.epoch=%s
-                 AND v.config_revision=%s
-                 AND (v.end_reason IS NULL OR v.end_reason='quiet') FOR UPDATE OF v""",
+                 AND v.config_revision=%s AND s.active=v.config_revision
+                 AND s.media_inventory=%s AND (v.end_reason IS NULL OR v.end_reason='quiet')"""
+            + (" FOR UPDATE OF v" if lock else ""),
             (
                 self.visit_id,
                 self._plane.camera,
                 self.run,
                 self._trigger.epoch,
                 self.revision,
+                self.store.media_revision,
             ),
         ).fetchone()
         if not visit:
             raise _Invalid("writer")
+        profiles = [
+            sha256(f.result.person_id.bytes).digest()
+            for f in faces
+            if f.result.person_id
+        ]
+        if cur.execute(
+            """SELECT 1 FROM camera_erased_profiles WHERE fingerprint=ANY(%s::bytea[])
+               UNION ALL SELECT 1 FROM camera_current_members m
+               JOIN camera_evidence_erased d ON d.scope='owner'
+                 AND d.id IN (m.id,m.visit_id,m.track_id)
+               WHERE m.id=ANY(%s::uuid[]) LIMIT 1""",
+            (profiles, list(members)),
+        ).fetchone():
+            raise _Invalid("erased")
+        if cur.execute(
+            """SELECT 1 FROM camera_visit_moves WHERE from_id=%s OR to_id=%s
+               UNION ALL SELECT 1 WHERE (
+                   SELECT count(*) FROM camera_current_members
+                   WHERE visit_id=%s AND id=ANY(%s::uuid[]))<>%s LIMIT 1""",
+            (self.visit_id, self.visit_id, self.visit_id, list(members), len(members)),
+        ).fetchone():
+            raise _Invalid("edited")
+        return visit
+
+    def _original(self, cur, members, faces):
+        """Re-read the complete interval under the same locks at staging and commit."""
+        visit = self._authority(cur, members, faces, lock=True)
 
         # A continuation or a late independent visit can have its own ID
         # without changing either reader epoch. Do not borrow its padding.
@@ -303,9 +343,7 @@ class _Interval(ClearTracks):
                       o.source, o.box, o.epoch, o.sequence, o.observed_at, o.animal_type,
                       (o.timing->>'observed_ms')::bigint AS ms,
                       o.spatial<>'[]' AS spatial, f.id AS decision,
-                      p.anchor_id AS anchor, p.points,
-                      EXISTS (SELECT FROM camera_evidence_erased d WHERE d.scope='owner'
-                              AND d.id IN (m.id,m.visit_id,m.track_id)) AS erased
+                      p.anchor_id AS anchor, p.points, p.mask_revision
                FROM camera_current_members m JOIN camera_observations o ON o.member_id=m.id
                LEFT JOIN camera_visit_faces f ON f.observation_id=o.id
                LEFT JOIN camera_member_paths p ON p.member_id=m.id AND p.anchor_id=o.id
@@ -324,6 +362,8 @@ class _Interval(ClearTracks):
                     raise _Invalid("gap")
                 if row["id"] not in members:
                     raise _Invalid("boundary")
+                if row["anchor"] and row["mask_revision"] != self.mask:
+                    raise _Invalid("mask")
                 original.append(row)
             elif row["id"] in members:
                 raise _Invalid("boundary")
@@ -404,7 +444,7 @@ class _Interval(ClearTracks):
         ):
             raise _Invalid("boundary")
         with self.store._write() as cur:
-            visit, original = self._original(cur, self.members)
+            visit, original = self._original(cur, self.members, self.faces.values())
         covered = self._check_subjects(original)
         if reason := self._invalid():
             raise _Invalid(reason)
@@ -431,11 +471,23 @@ class _Interval(ClearTracks):
         return staged
 
     def publish(self, staged, expected):
-        with self.store._write() as cur:
-            visit, original = self._original(cur, staged.members)
-            if not self.complete or visit["revision"] != expected:
+        # Acquire the short, non-waiting gallery hold only after the SQL work.
+        # ExitStack releases it after the writer commits or rolls back.
+        report = self.report
+        with ExitStack() as stack, self.store._write() as cur:
+            visit, original = self._original(cur, staged.members, staged.faces)
+            if not report or not self.complete or original != report.original:
+                raise _Invalid("original")
+            if visit["revision"] != expected:
                 raise _Invalid("stale")
-            self.report.write(cur, visit, staged, original)
+            report.write(cur, visit, staged)
+            if staged.faces:
+                try:
+                    stack.enter_context(
+                        self.matcher.hold(self._plane.camera, staged.faces[0].revisions)
+                    )
+                except OSError:
+                    raise _Invalid("face_revision") from None
             if reason := self._invalid():
                 raise _Invalid(reason)
         return visit["revision"]
@@ -482,6 +534,7 @@ class VisitReplay:
         self._open = self._busy = None
         self._clear: Timestamp | None = None
         self._previous_end = None
+        self._stopped = False
         self.counts = Counter()
 
     def _discard(self, job, reason):
@@ -502,33 +555,69 @@ class VisitReplay:
         expected = (
             staged.visit_revision if expected_revision is None else expected_revision
         )
+        if not job:
+            return None
         if (
-            not job
-            or type(expected) is not int
-            or expected < staged.visit_revision
-            or job._invalid()
+            job._invalid()
             or job.store.mode == "shadow"
             or (job.store.origin and job.store.origin["delivery_authorized"])
         ):
+            self._release(staged)
+            return None
+        if type(expected) is not int or expected < staged.visit_revision:
             return None
         try:
             revision = job.publish(staged, expected)
-        except (RevisionConflict, _Invalid):
+        except RevisionConflict:
+            self._release(staged)
             return None
-        self._ready.pop(staged, None)
+        except _Invalid as error:
+            if str(error) not in ("stale", "capacity"):
+                self._release(staged)
+            return None
+        self._release(staged)
         return revision
 
-    def expire(self):
-        for staged, job in list(self._ready.items()):
-            if job._invalid():
-                self._ready.pop(staged, None)
+    def _release(self, staged):
+        if job := self._ready.pop(staged, None):
+            job.failure = "released"
+            job.discard()
+
+    def stop(self):
+        """Withdraw even caller-held write permissions and wake an idle decoder."""
+        self._stopped = True
+        self._clear = None
+        for staged in list(self._ready):
+            self._release(staged)
         for job in tuple(self._queue):
+            self._discard(job, "stopped")
+
+    def expire(self, *, check_catalog=True):
+        """Recheck idle work after maintenance, even without another frame."""
+
+        def invalid(job, members, faces):
             if reason := job._invalid():
+                return reason
+            if check_catalog:
+                try:
+                    with job.store.db.cursor() as cur:
+                        job._authority(cur, members, faces)
+                except _Invalid as error:
+                    return str(error)
+            return None
+
+        for staged, job in list(self._ready.items()):
+            if invalid(job, staged.members, staged.faces):
+                self._release(staged)
+        for job in tuple(self._queue):
+            if reason := invalid(job, job.members, job.faces.values()):
                 self._discard(job, reason)
 
     def observe(self, video: Video, update: Update):
         """Call after TrackRecorder.observe, including gaps and empty scans."""
-        self.expire()
+        if self._stopped:
+            return
+        self.expire(check_catalog=False)
         stamp = update.source
         if stamp != video.timestamp() or stamp.stream != (self.plane.camera, "sub"):
             raise StaleFrame
@@ -620,7 +709,7 @@ class VisitReplay:
                 # The caller may keep results for inspection. Bound how many
                 # still hold publication state independently of the decode queue.
                 if len(self._ready) >= MAX_INTERVALS:
-                    del self._ready[next(iter(self._ready))]
+                    self._release(next(iter(self._ready)))
                 self._ready[result] = job
             self.counts["complete"] += 1
             return result
@@ -636,7 +725,7 @@ class VisitReplay:
                 self._open = self._clear = None
             self._queue.popleft()
             self._busy = None
-            job.discard()
+            job.discard(keep_report=job in self._ready.values())
             job._scanner.stop()
             job._tracker.stop()
             job._motion = None

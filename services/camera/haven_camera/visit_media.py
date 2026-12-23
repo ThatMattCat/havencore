@@ -24,9 +24,13 @@ JOIN camera_evidence e ON e.camera=v.camera AND e.revision=v.config_revision
        AND e.start_at=(f.main_timing->>'observed_at')::timestamptz))
 WHERE v.camera=%(camera)s
   AND o.kind='object' AND e.state='ready' AND NOT e.blocked AND e.expires_at>%(now)s
+  AND (o.source<>'clear' OR EXISTS (
+       SELECT FROM camera_member_paths path WHERE path.member_id=m.id
+         AND path.mask_revision=e.mask_revision))
   AND (e.parent_id IS NULL OR EXISTS (
        SELECT FROM camera_evidence p WHERE p.id=e.parent_id AND p.owners=e.owners
-         AND p.camera=e.camera AND p.revision=e.revision AND p.track_id=e.track_id
+         AND p.camera=e.camera AND p.revision=e.revision AND p.mask_revision=e.mask_revision
+         AND p.track_id=e.track_id
          AND p.epoch=e.epoch AND p.start_at=e.start_at AND p.crop=e.crop
          AND p.state='ready' AND NOT p.blocked AND p.expires_at>%(now)s))
   AND NOT EXISTS (SELECT FROM camera_evidence_erased d
