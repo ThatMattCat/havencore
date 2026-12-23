@@ -13,8 +13,10 @@ kept synthetic identities on their own Clear observations.
 [Atomic visit revisions](services/camera/verification.md#atomic-visit-revisions)
 updated history once per improved interval. [Review and deletion](services/camera/verification.md#review-and-deletion-during-replay)
 covered corrections and erasure through replay and restore.
-Next, verify both passes in [one isolated worker](camera-integration.md#cam-25).
-Keep Fluent on failure. The running service is unchanged.
+[One guarded worker](services/camera/verification.md#guarded-two-pass-worker)
+updated the same visit on both codecs and kept Fluent during Clear
+loss. Next, verify [agent and client reads](camera-integration.md#cam-26).
+The running service is unchanged.
 The goal remains one visit with updates as better evidence arrives,
 including faces for people and supported details for other objects.
 The [active queue](next-steps.md#next-steps) ends with an isolated

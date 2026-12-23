@@ -10,6 +10,7 @@ from uuid import uuid4
 import psycopg
 from psycopg.rows import dict_row
 
+from .clear_detector import ClearDetector
 from .coral import CoralPool, CoverageGap
 from .cpu import CpuDetector
 from .detection import SCAN_MS, Scanner, StaleFrame
@@ -17,7 +18,7 @@ from .evidence import EvidenceStore
 from .face_socket import SocketMatcher
 from .faces import FACE_BATCH_MS, FaceSelector
 from .ha import HAInbox
-from .ingest import Supervisor, probe
+from .ingest import Limits, Supervisor, probe
 from .legacy import LegacySource, millis
 from .media_volume import StoragePressure, locked_volume
 from .microphone import Microphone
@@ -30,6 +31,7 @@ from .sound_context import SoundGroups
 from .tracking import Tracker
 from .video import bind_stream
 from .visit_feed import VisitFeed, mqtt_publisher, utcnow
+from .visit_replay import PilotReplay
 from .visit_tracks import TrackRecorder
 from .visits import VisitStore
 
@@ -136,6 +138,7 @@ class CameraWorker:
         inlet,
         *,
         matcher=None,
+        clear=None,
         evidence=None,
     ):
         self.config = config
@@ -145,11 +148,21 @@ class CameraWorker:
         self.source, self.store = source, store
         self.ref = config.binding.ref
         self.producer = config.binding.adapter
+        self.replay = None
         self.faces = self._face_job = self._face_visit = None
         plane = None
         private = (store.mode == "replay" and self.producer == "fixture") or (
             store.pilot and self.producer == "rtsp"
         )
+        if config.camera.clear_replay and (
+            not store.pilot
+            or config != store.path_config
+            or not store.clear_replay
+            or matcher is not None
+            or evidence is not None
+            or not isinstance(source, Supervisor)
+        ):
+            raise ValueError("Clear replay requires a private history-only supervisor")
         if matcher is not None:
             if (
                 not private
@@ -164,6 +177,8 @@ class CameraWorker:
             self.scanner = Scanner(config, pool)
             self.tracker = Tracker(store.camera)
             self.recorder = TrackRecorder(store, plane)
+        if clear is not None:
+            self.replay = PilotReplay(self.recorder, source, clear, self.cycle)
         self.ha = (
             HAInbox(config.camera.ha_inputs, inlet)
             if store.mode == "shadow"
@@ -171,6 +186,8 @@ class CameraWorker:
         )
         self.microphone = Microphone(config.camera.audio, sound_groups)
         self.counts = Counter()
+        if config.camera.clear_replay and not self.replay:
+            self.counts["clear_unavailable"] += 1
         self.status = "waiting" if source is not None else "sensor_only"
         self.started_at = utcnow()
         self.last_sample = self.last_scan = self.lag_ms = None
@@ -234,9 +251,13 @@ class CameraWorker:
             visit = await asyncio.to_thread(self.recorder.observe, update)
         except StaleFrame:
             self.counts["expired"] += 1
+            if self.replay:
+                self.replay.interrupt()
             if self.faces:
                 self.faces.reset()
         else:
+            if self.replay:
+                self.replay.observe(frame, update)
             if self.recording:
                 self.recording.observe(visit, update, self.recorder.recorded)
             if self.faces:
@@ -294,6 +315,9 @@ class CameraWorker:
                 stopping.set()
             raise
         finally:
+            if self.replay:
+                async with self.cycle:
+                    self.replay.stop()
             if self.faces:
                 self.faces.stop()
                 if self._face_job:
@@ -320,6 +344,8 @@ class CameraWorker:
                 if not stopping.is_set() and loop.time() >= tick:
                     preview = self.epoch if self.producer == "rtsp" else None
                     await asyncio.to_thread(self.store.tick, preview_epoch=preview)
+                    if self.replay:
+                        await self.replay.check_pending()
                     tick = loop.time() + TICK_S
             if ended:
                 await asyncio.sleep(TICK_S)
@@ -380,7 +406,8 @@ class CameraWorker:
             "objects": sorted(self.config.objects),
             "sounds": sorted(audio.classes) if audio.enabled else [],
             "ha": sorted(set(self.ha.labels.values()) - {"main", "sub"}),
-            "recognition": self.faces is not None,
+            "recognition": self.faces is not None
+            or bool(self.replay and self.store.face_config),
             "zones": spatial.thresholds if spatial else {},
             "lines": sorted(line.id for line in spatial.options.lines)
             if spatial
@@ -406,6 +433,8 @@ class CameraWorker:
         ):
             status = "stalled"
         counts = dict(self.counts)
+        if self.replay:
+            counts.update({f"clear_{key}": n for key, n in self.replay.counts.items()})
         if self.faces:
             # Private counters only. Do not expose keys, geometry or matcher replies.
             counts.update({f"face_{key}": n for key, n in self.faces.counts.items()})
@@ -453,6 +482,7 @@ class Shadow:
         self.sources = {}
         self.tasks = []
         self.failure = None
+        self.history_only = any(c.clear_replay for c in settings.cameras)
         self.broker = "offline"
         self.storage = "pending"
         self.sweeps = 0
@@ -484,7 +514,12 @@ class Shadow:
         cameras = {key: worker.health(now) for key, worker in self.cameras.items()}
         degraded = (
             (self.pool is not None and not self.pool.healthy())
-            or self.broker != "connected"
+            or (not self.history_only and self.broker != "connected")
+            or any(
+                worker.config.camera.clear_replay
+                and (not worker.replay or not worker.replay.backend.healthy())
+                for worker in self.cameras.values()
+            )
             or self.storage != "ok"
             or any(c["status"] == "stalled" for c in cameras.values())
             or any(
@@ -547,6 +582,10 @@ class Shadow:
                     self.storage = await asyncio.to_thread(
                         maintain, self.evidence, self.root, self.inventory.reserve_bytes
                     )
+                    for camera in self.cameras.values():
+                        if camera.replay:
+                            async with camera.cycle:
+                                await camera.replay.check_pending()
                     self.sweeps += 1
                     sweep = loop.time() + SWEEP_S
             await asyncio.sleep(TICK_S)
@@ -600,17 +639,27 @@ class Shadow:
             "rtsp",
         ):
             return []
-        return [
-            self.stream(
+
+        def bind(role):
+            return self.stream(
                 config.binding,
                 role,
                 config.camera.reverse_streams,
                 config.capture,
                 config.masks,
             )
-            for role in ("sub", "main")
-            if role == "sub" or config.capture.pre_roll_s
-        ]
+
+        streams = [bind("sub")]
+        if config.capture.pre_roll_s:
+            try:
+                main = bind("main")
+            except SettingsError:
+                if not config.camera.clear_replay:
+                    raise
+            else:
+                if not config.camera.clear_replay or main.source != streams[0].source:
+                    streams.append(main)
+        return streams
 
     async def _ensure_pool(self, backend):
         if self.pool is not None:
@@ -644,7 +693,7 @@ class Shadow:
             and worker.config.camera.audio == config.camera.audio
         )
 
-    def _worker(self, config, streams, writer, evidence=None):
+    def _worker(self, config, streams, writer, evidence=None, *, clear=None):
         if streams is None:
             source = self.cameras[writer.camera].source
         elif not config.binding.video:
@@ -652,7 +701,12 @@ class Shadow:
         elif config.binding.adapter == "legacy":
             source = LegacySource(writer.camera, config.capture.detect_fps)
         else:
-            source = Supervisor(streams)
+            source = Supervisor(
+                streams,
+                Limits(decoders=1, wait_for_keyframe=True)
+                if writer.clear_replay
+                else None,
+            )
         return CameraWorker(
             config,
             source,
@@ -661,9 +715,10 @@ class Shadow:
             self.sound_groups,
             self.inlet(config.binding),
             matcher=SocketMatcher(self.pilot.directory, pilot=self.pilot)
-            if self.pilot and writer.face_config
+            if self.pilot and writer.face_config and not writer.clear_replay
             else None,
             evidence=evidence,
+            clear=clear,
         )
 
     async def _start(self, worker):
@@ -673,6 +728,8 @@ class Shadow:
             self.sources[worker.ref] = worker.source
         self.cameras[worker.store.camera] = worker
         operations = [worker.run(self.stopping)]
+        if worker.replay:
+            operations.append(worker.replay.run())
         if worker.microphone.audio.enabled and not self.stopping.is_set():
             operations.append(
                 worker.microphone.run(
@@ -829,7 +886,7 @@ class Shadow:
                 self.inventory.reserve_bytes,
                 startup=True,
             )
-            feed = VisitFeed(await database())
+            feed = None if self.history_only else VisitFeed(await database())
             if backends:
                 await self._ensure_pool(next(iter(backends)))
             workers = []
@@ -854,14 +911,25 @@ class Shadow:
                         visit_run=writer.run_id,
                         pilot=self.pilot,
                     )
+                streams = self.streams(config)
+                clear = None
+                if writer.clear_replay and len(streams) == 2:
+                    try:
+                        clear = await asyncio.to_thread(
+                            ClearDetector, key, self.models / "ssd_mobilenet_v1_12.onnx"
+                        )
+                    except Exception:  # noqa: BLE001 - native session errors stay private
+                        # The independent Fluent model is already loaded.
+                        streams = streams[:1]
                 workers.append(
-                    self._worker(config, self.streams(config), writer, evidence)
+                    self._worker(config, streams, writer, evidence, clear=clear)
                 )
             operations = [
                 self._watch(leader),
-                self._publish(feed, client),
                 self._stop_microphones(),
             ]
+            if feed:
+                operations.append(self._publish(feed, client))
             self.tasks = [asyncio.create_task(self._guard(op)) for op in operations]
             try:
                 for camera in workers:

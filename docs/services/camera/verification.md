@@ -5665,8 +5665,70 @@ and Pydantic emitted deprecation warnings.
 
 These checks cover isolated camera and matcher behavior. They do not
 establish sustained recognition capacity, physical accuracy or client
-behavior. The integrated worker remains [CAM-25e work](../../camera-integration.md#cam-25).
+behavior. See the [integrated worker checks](#guarded-two-pass-worker).
 No live camera, USB, household data, real alerts or deployment.
+
+### Guarded two-pass worker
+
+CAM-25e, 2026-12-23 UTC, camera 0.35.15. The
+[isolated commands](../../../services/camera/README.md#guarded-two-pass-worker)
+used one generated camera, disposable PostgreSQL 15 and the pinned CPU
+SSD. The [guarded rehearsal](../../../services/camera/tests/two_pass_smoke.py)
+used the private face listener with synthetic detections and gallery
+hits. Both readers and the supervised recovery child ran as processes.
+There was no paired timing calibration. The successful comparisons
+scanned every sampled preview. The failure checks used motion focus.
+
+| Generated pair | Fluent scans through the amendment | Scan gaps | Preview overwrites by first report / later | Clear path points |
+|---|---:|---:|---:|---:|
+| Moving person on loopback RTSP, 540 × 320 and 2160 × 1280 H.264 at 5 fps | 46 | 0 | 0 / 0 | 23 |
+| Paced files, 1536 × 432 H.264 at 10 fps and 7680 × 2160 HEVC at 20 fps, tiled and masked | 53 | 0 | 2 / 0 | 9 |
+
+The source rerun and wheel gave the same counts. An earlier full-size
+run had three overwrites in total. The file test substitutes only the
+private input paths and uses a shared presentation clock. Repeated
+keyframes put a one-second appearance between blank stretches. These
+short samples do not establish sustained throughput.
+
+- **History.** Each case first exposed one unnamed Fluent visit. One
+  independent Clear track and a decision on its own picture replaced
+  the displayed member. The visit ID, start and writer run stayed
+  fixed. One reader opened per feed and a second writer was refused.
+  The catalog contained one amendment and only history rows. No
+  notice, broker publish, evidence row, saved still or clip appeared.
+  The service entry point skipped broker connection and loop startup
+  with a fake client. The ordinary pilot still made both calls.
+- **Coverage.** Earlier smaller drawings missed a subject or retained
+  fewer points. Both kept the first result. A separate loopback run
+  exposed a 1 ms gap caused by the reader adjusting its clock. The
+  [ring regression](../../../services/camera/tests/test_ring.py)
+  distinguishes continuous source timestamps from an actual 1 ms
+  hole. Only replay coverage uses that correction. The paired selector
+  still declines the uncertain picture.
+- **Fallback.** [Generated RTSP checks](../../../services/camera/tests/test_two_pass.py)
+  exercised a missing main binding, duplicate endpoint and failed
+  second detector startup. Each left one Fluent reader. Disconnecting
+  Clear during recovery changed the epoch. Blocking its scan exhausted
+  the 400 ms deadline. In both cases Fluent continued with at least
+  six more observed frames, no scan gaps and no partial amendment.
+- **Ownership.** A settings v1 revision without the option stayed off.
+  Reinitialization retained the explicit opt-in and the old approval
+  failed. Restart and pause during decode reaped the child, cleared
+  the ring and queue and released the capture lock. Restart closed
+  the old visit. Pause opened no reader. A separately published legacy
+  revision returned capture to the guarded legacy path and preserved
+  the completed history.
+
+Across runs 400 distinct camera checks passed, including 147 against
+the 0.35.15 wheel. The alignment CLI subprocess cleared `PYTHONPATH`
+and initially found an older installation. All nine alignment checks
+passed from the unpacked wheel. The API test client emitted a
+Starlette deprecation warning.
+
+Keep the pilot off. No hardware, real identities, physical alignment,
+household inputs, client rehearsal, delivery or deployment. Optional
+native object searches stayed off. [CAM-26](../../camera-integration.md#cam-26)
+starts with reads across the revision change.
 
 ## Release and recovery
 

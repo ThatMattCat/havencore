@@ -59,7 +59,7 @@ class CapacityTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         self.stamp = Timestamp(("test", "sub"), 1, 1, 0, START, START, 1, object())
 
-    def test_frame_threads_are_test_only_and_keep_decoder_guards(self):
+    def test_frame_threads_are_separate_and_keep_decoder_guards(self):
         for codec in ("hevc", "h264"):
             header = Mock(codec=codec, width=7680, height=2160)
             normal = unpack._codec(header, b"parameters")
@@ -77,7 +77,7 @@ class CapacityTests(unittest.IsolatedAsyncioTestCase):
         with patch.dict(os.environ, {"PYTHONPATH": "tests", "OTHER": "ignored"}):
             control = {"PYTHONPATH": "tests", "OPENBLAS_NUM_THREADS": "1"}
             self.assertEqual(worker_env(), control)
-            with patch("replay_worker.HEAP_SUPPORTED", True):
+            with patch("haven_camera.clear_worker.HEAP_SUPPORTED", True):
                 self.assertEqual(
                     worker_env(True),
                     dict(
@@ -87,7 +87,7 @@ class CapacityTests(unittest.IsolatedAsyncioTestCase):
                     ),
                 )
             with (
-                patch("replay_worker.HEAP_SUPPORTED", False),
+                patch("haven_camera.clear_worker.HEAP_SUPPORTED", False),
                 self.assertRaisesRegex(ValueError, "glibc"),
             ):
                 worker_env(True)
@@ -249,7 +249,7 @@ class CapacityTests(unittest.IsolatedAsyncioTestCase):
         pipeline = Lookahead(None)
         decoder = Mock()
         decoder.decode.side_effect = [[3], [4, 5]]
-        with patch("replay_worker.frame_codec", return_value=decoder):
+        with patch("haven_camera.clear_worker.frame_codec", return_value=decoder):
             codec = pipeline.codec(None, b"")
             self.assertEqual(list(codec.decode(b"packet")), [3])
             self.assertEqual(list(codec.decode(None)), [4, 5])

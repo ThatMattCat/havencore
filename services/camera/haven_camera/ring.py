@@ -132,6 +132,36 @@ class PacketRing:
             return item.timestamp(), item.sample.header
         return None
 
+    def replay_ends(self) -> dict[int, int]:
+        """Project continuous presentation spans through the reader's clock slew."""
+        ends = {}
+        previous_seq, previous = None, None
+        for seq, item in sorted(
+            self._packets.items(), key=lambda pair: pair[1].observed_ms
+        ):
+            at = item.observed_ms
+            h = item.sample.header
+            ends[seq] = at + max(1, h.duration_ms)
+            if previous and at == ends[previous_seq] + 1:
+                before = previous.sample.header
+                # The live reader can advance its offset 1 ms per second.
+                # Only a measured PTS boundary in this epoch can prove that
+                # millisecond belongs to the old picture. Never use jitter
+                # tolerance, estimated cadence or fixture wall time as proof.
+                if (
+                    item.stream == previous.stream
+                    and item.session is previous.session
+                    and item.epoch == previous.epoch
+                    and before.presentation_ms is None
+                    and h.presentation_ms is None
+                    and before.duration_ms > 0
+                    and before.millis(before.pts) + before.duration_ms
+                    == h.millis(h.pts)
+                ):
+                    ends[previous_seq] = at
+            previous_seq, previous = seq, item
+        return ends
+
     def covering_start(self, at: int) -> int:
         """Include the picture already on screen at a replay boundary, if known."""
         previous = max(
@@ -139,7 +169,7 @@ class PacketRing:
             key=lambda p: p.observed_ms,
             default=None,
         )
-        if previous and at < previous.observed_ms + previous.sample.header.duration_ms:
+        if previous and at < self.replay_ends()[previous.sequence]:
             return previous.observed_ms
         return at
 

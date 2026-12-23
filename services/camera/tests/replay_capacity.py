@@ -22,16 +22,18 @@ from detail_comparison import generate as objects
 from focus_comparison import assign, reference, summary
 from replay_profile import OverlapProfile
 from replay_reuse import Reuse
-from replay_worker import BANDS, HEAP_SUPPORTED, experiment
+from replay_worker import BANDS, experiment
 from stream_choice import MASKS, PLANE, generate
 
 from haven_camera.benchmark import camera
 from haven_camera.clear_detail import DetailMotion, tentative_type
+from haven_camera.clear_detector import infer_pair
 from haven_camera.clear_replay import ClearWindow
 from haven_camera.clear_tracks import ClearFrame, ClearTracks
+from haven_camera.clear_worker import HEAP_SUPPORTED
 from haven_camera.coral import CoralPool, CoverageGap
 from haven_camera.cpu import CpuDetector
-from haven_camera.detection import Inference, Scanner, StaleFrame, infer
+from haven_camera.detection import Scanner
 from haven_camera.domain import Detection
 from haven_camera.face_views import CroppedPicture
 from haven_camera.ingest import Limits, SampleClock, Supervisor, _now
@@ -241,7 +243,9 @@ class TrialPool(CoralPool):
         start = perf_counter()
         try:
             if self.partner and role == "main" and len(images) == 2:
-                result = await self._pair(images, current, deadline)
+                result = await infer_pair(
+                    self._cpu, self.partner, images, current, deadline, self.counts
+                )
                 self.counts["cpu_frames"] += 1
             else:
                 result = await super()._dispatch(source, images, current, deadline)
@@ -253,35 +257,6 @@ class TrialPool(CoralPool):
             return result
         finally:
             self.service[role] += perf_counter() - start
-
-    async def _pair(self, images, current, deadline):
-        """Run the two windows of one Clear frame under the scanner's deadline."""
-        loop = asyncio.get_running_loop()
-        if loop.time() >= deadline:
-            raise asyncio.TimeoutError
-        jobs = [
-            asyncio.create_task(infer(cpu, (image,), current, deadline))
-            for cpu, image in zip((self._cpu, self.partner), images, strict=True)
-        ]
-        try:
-            # gather preserves window order even when the second call wins.
-            first, second = await asyncio.gather(*jobs)
-        except BaseException as error:
-            # A failure in one child does not automatically cancel its sibling.
-            for job in jobs:
-                job.cancel()
-            await asyncio.gather(*jobs, return_exceptions=True)
-            if isinstance(error, RuntimeError):
-                self.counts["cpu_unavailable"] += 1
-                raise CoverageGap("cpu_unavailable") from None
-            raise
-        if loop.time() >= deadline:
-            raise asyncio.TimeoutError
-        if current() is not True:
-            raise StaleFrame
-        if first.producer != second.producer:
-            raise ValueError("inconsistent Clear detector")
-        return Inference(first.producer, first.regions + second.regions)
 
 
 class Usage:

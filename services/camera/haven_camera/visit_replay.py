@@ -11,6 +11,7 @@ from uuid import UUID
 from weakref import WeakKeyDictionary
 
 from . import ingest
+from .clear_recovery import ClearRecovery
 from .clear_replay import _Invalid
 from .clear_tracks import ClearFrame, ClearTracks
 from .coral import CoverageGap
@@ -535,6 +536,7 @@ class VisitReplay:
         self._clear: Timestamp | None = None
         self._previous_end = None
         self._stopped = False
+        self._pending = asyncio.Event()
         self.counts = Counter()
 
     def _discard(self, job, reason):
@@ -586,11 +588,21 @@ class VisitReplay:
     def stop(self):
         """Withdraw even caller-held write permissions and wake an idle decoder."""
         self._stopped = True
+        self._pending.set()
         self._clear = None
         for staged in list(self._ready):
             self._release(staged)
         for job in tuple(self._queue):
             self._discard(job, "stopped")
+
+    @staticmethod
+    def _revoked(job, members, faces):
+        try:
+            with job.store.db.cursor() as cur:
+                job._authority(cur, members, faces)
+        except _Invalid as error:
+            return str(error)
+        return None
 
     def expire(self, *, check_catalog=True):
         """Recheck idle work after maintenance, even without another frame."""
@@ -599,11 +611,7 @@ class VisitReplay:
             if reason := job._invalid():
                 return reason
             if check_catalog:
-                try:
-                    with job.store.db.cursor() as cur:
-                        job._authority(cur, members, faces)
-                except _Invalid as error:
-                    return str(error)
+                return self._revoked(job, members, faces)
             return None
 
         for staged, job in list(self._ready.items()):
@@ -612,6 +620,12 @@ class VisitReplay:
         for job in tuple(self._queue):
             if reason := invalid(job, job.members, job.faces.values()):
                 self._discard(job, reason)
+
+    def interrupt(self, reason="gap"):
+        """No pending interval may bridge an uncommitted Fluent update."""
+        if self._open:
+            self._discard(self._open, reason)
+        self._clear = None
 
     def observe(self, video: Video, update: Update):
         """Call after TrackRecorder.observe, including gaps and empty scans."""
@@ -624,9 +638,7 @@ class VisitReplay:
         visit = self.recorder.visit_for(stamp)
         at, job = stamp.observed_ms, self._open
         if _conflict(update) or (job and visit != job.visit_id):
-            if job:
-                self._discard(job, "neighbor" if visit != job.visit_id else "conflict")
-            self._clear = None
+            self.interrupt("neighbor" if job and visit != job.visit_id else "conflict")
             return
         if update.coverage == "empty" and not update.tracks:
             if job:
@@ -674,6 +686,7 @@ class VisitReplay:
                 return
             self._open = job
             self._queue.append(job)
+            self._pending.set()
         # Extend the same cursor even when the consumer is already decoding.
         job.extend(update, self.recorder.recorded)
         if len(job.members) > MAX_OBSERVATIONS:
@@ -694,17 +707,22 @@ class VisitReplay:
             except asyncio.TimeoutError:
                 pass
 
+    _check_on_start = True
+
+    async def _finish(self, job):
+        return job.finish()
+
     async def process(self) -> StagedInterval | None:
         """Consume one interval exactly once. No partial result or DB writes."""
         if self._busy:
             raise RuntimeError("concurrent visit replay")
-        self.expire()
+        self.expire(check_catalog=self._check_on_start)
         if not self._queue:
             return None
         job = self._busy = self._queue[0]
         try:
             await self._drain(job)
-            result = job.finish()
+            result = await self._finish(job)
             if job.report:
                 # The caller may keep results for inspection. Bound how many
                 # still hold publication state independently of the decode queue.
@@ -729,3 +747,73 @@ class VisitReplay:
             job._scanner.stop()
             job._tracker.stop()
             job._motion = None
+
+
+class PilotReplay(VisitReplay):
+    """One consumer. Only catalog operations share the Fluent writer lock."""
+
+    _check_on_start = False  # Tick and post-maintenance checks hold the writer lock.
+
+    def __init__(self, recorder, capture, backend, cycle):
+        store = recorder.store
+        camera = store.path_config.camera
+        if (
+            not store.clear_replay
+            or not store.pilot
+            or store.origin["delivery_authorized"]
+            or store.media_config
+            or store.audio_config
+        ):
+            raise ValueError("expected a guarded history-only writer")
+        super().__init__(
+            recorder,
+            capture,
+            camera.recognition.view(store.camera),
+            backend,
+            pre_ms=300,
+            tail_ms=300,
+            skew_ms=200,
+            recognize=camera.recognition.enabled,
+        )
+        self.cycle = cycle
+
+    async def check_pending(self):
+        """Called under cycle. Decoding can still progress during a catalog read."""
+        self.expire(check_catalog=False)
+        for job in tuple(self._queue):
+            reason = await asyncio.to_thread(
+                self._revoked, job, tuple(job.members), tuple(job.faces.values())
+            )
+            if reason and job in self._queue:
+                self._discard(job, reason)
+
+    async def _drain(self, job):
+        adapter = ClearRecovery(self.capture)
+        job._capture = adapter
+        try:
+            reason = await adapter.run(job, job.wake, job.receive)
+        except (ValueError, RuntimeError, OSError, EOFError) as error:
+            # Malformed recovery replies and detector failures lose only detail.
+            raise _Invalid("unavailable") from error
+        if reason:
+            raise _Invalid(reason)
+
+    async def _finish(self, job):
+        async with self.cycle:
+            if reason := job._invalid():
+                raise _Invalid(reason)
+            return await asyncio.to_thread(job.finish)
+
+    async def run(self):
+        while not self._stopped:
+            if not self._queue:
+                self._pending.clear()
+                await self._pending.wait()
+                continue
+            staged = await self.process()
+            if staged is not None:
+                async with self.cycle:
+                    revision = await asyncio.to_thread(self.publish, staged)
+                    self.counts["published" if revision else "unchanged"] += 1
+                    self._release(staged)
+                del staged

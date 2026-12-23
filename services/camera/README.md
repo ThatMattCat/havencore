@@ -22,7 +22,8 @@ service still owns normal capture, recognition and review. Generated
 visits support a separate [opt-in owner review](#review-generated-visits).
 The [single-camera pilot](#single-camera-pilot) pairs an exclusive RTSP
 writer with a guard on both legacy trigger paths. The pilot and its
-[separate audio input](#pilot-sound) default off.
+[separate audio input](#pilot-sound) default off. The [two-pass worker](#guarded-two-pass-worker)
+is an explicit history-only option for one generated camera.
 Use the [connected rehearsal](#rehearse-a-connected-visit) to check
 one generated camera through the agent and back to legacy ownership.
 The [private preflight](../../docs/services/camera/preflight.md) compares
@@ -76,9 +77,9 @@ haven-camera-settings validate fixtures/settings.yaml --inventory fixtures/inven
 
 `schema` generates JSON Schema for both inputs, including capture units,
 bounds, expected restart costs and preset overrides. `validate` reports
-effective capture and score settings in camera order. The first example
-inherits a 64 MiB ring from its profile, sets five samples/s explicitly
-and combines two masks. The second inherits a 12 s post-roll.
+effective capture, score and `clear_replay` settings in camera order.
+The first example inherits a 64 MiB ring from its profile, sets five
+samples/s explicitly and combines two masks. The second inherits a 12 s post-roll.
 
 - Use one UTF-8 YAML document per file, up to 256 KiB, 16,384 nodes,
   24 levels and 128 characters per scalar. Use lowercase `true` and
@@ -328,9 +329,10 @@ exercises timing-dependent cancellation on generated HEVC.
 
 ### Buffered Clear activity
 
-[ClearReplay](haven_camera/clear_replay.py) is an offline library check.
-No service starts it. Use a single supervisor with a buffered main input
-and an explicit [common view](haven_camera/face_views.py) for that camera.
+[ClearReplay](haven_camera/clear_replay.py) provides the window checks
+used by the [two-pass worker](#guarded-two-pass-worker). Use a single
+supervisor with a buffered main input and an explicit
+[common view](haven_camera/face_views.py) for that camera.
 Matching dimensions alone cannot establish that the views agree.
 
 1. Open one replay on the **current** Fluent trigger. Pass `pre_ms`,
@@ -391,7 +393,8 @@ while chunk := await tracks.read(consume):
 
 For ongoing activity drain at each advance as above. The first gap
 ends tracking. Discard all provisional results after a failure,
-cancellation or incomplete final window. No service runs this path.
+cancellation or incomplete final window. The [guarded worker](#guarded-two-pass-worker)
+uses the same tracker with private staging.
 
 - The worker masks the native RGB plane before resizing to `plane.sub`,
   then masks the preview edges again. A preview must be smaller than
@@ -582,10 +585,11 @@ of ready Clear previews alongside Fluent. Both preparations use four
 frame threads and reply with no crops. With `resize_bands=1` the
 worker resizes the whole masked picture. With `resize_bands=4` four
 additional threads resize horizontal bands of that picture in parallel.
-The [experimental worker](tests/replay_worker.py) requires tightly
+The [parallel resize](haven_camera/clear_worker.py) requires tightly
 packed RGB24, integer scaling and four equal output bands. It keeps
-the masked native plane available for exact crops. The service still
-uses one decoder thread and a whole-picture resize.
+the masked native plane available for exact crops. Other layouts use
+a whole-picture resize in the two-pass worker. Ordinary recovery
+continues to use one decoder thread.
 
 Each candidate preview must match the corresponding control bytes.
 The first 40 replace the control in the same bounded fixture. Later
@@ -655,7 +659,7 @@ stamps and independent trackers. With `cpu_sessions=1`, both streams
 share a FIFO and one SSD session. With `cpu_sessions=2`, Clear gets
 its own FIFO and a second copy of the same model. Each stream admits
 one frame at a time including queueing. The 400 ms scan deadline
-includes that wait. The extra detector is confined to the test.
+includes that wait. The [two-pass worker](#guarded-two-pass-worker) uses separate sessions.
 
 Compare `stage.under_load_scans_s` in `cameras[0]` with the 10 scans/s
 target. It uses the same whole chunks and elapsed service time as
@@ -743,14 +747,14 @@ against the serial control. Compare moving passes, crop ownership,
 useful search hits, Fluent first track and person p95, overwrites,
 CPU and peak RSS. Check lag throughout input as well as time to
 drain. Faster pairs alone cannot establish sustained capacity.
-The extra session is confined to the test harness.
+Only the [two-pass worker](#guarded-two-pass-worker) uses these extra sessions outside the comparison.
 
 #### Clear worker reuse
 
 Use the [parallel Clear calls](#parallel-clear-calls) setup, including
 the pinned CPU model and working local asyncio wake-ups. Run these
-commands sequentially in `services/camera`. Only the test launcher
-can request reuse.
+commands sequentially in `services/camera`. The comparison instruments
+the [same recovery slot](haven_camera/clear_recovery.py) as the two-pass worker.
 
 ```sh
 out=$(mktemp -d)
@@ -771,7 +775,7 @@ holds one supervisor slot and one 10 s deadline from admission
 through child exit. It accepts up to three consecutive two-second
 chunks of one interval. Each chunk gets its own packet plan, decoder,
 masks and lookahead. A gap or invalidation ends the interval.
-The service continues to launch a fresh child per recovery.
+Paired recognition and recording still use fresh children.
 
 Check `recovery_ms` for child lifetimes including waits for input.
 A complete 24 s walk uses twelve fresh children or four reused ones.
@@ -826,11 +830,11 @@ chunks validated by 24,000 ms to measure sustained throughput.
 
 ### Private visit staging
 
-[VisitReplay](haven_camera/visit_replay.py) is an offline library for one
+[VisitReplay](haven_camera/visit_replay.py) is a staging queue for one
 camera. The first pass owns the visit. Use the recovered [TrackRecorder](haven_camera/visit_tracks.py)
 with the published inventory, its supervisor, the common view and a
 separate Clear detector. Supply the [window margins](#buffered-clear-activity)
-at construction. No service creates a queue.
+at construction. The [guarded worker](#guarded-two-pass-worker) supplies these inputs.
 
 - After every committed Fluent update, including gaps and empty scans,
   call `queue.observe(video, update)`. Start with an empty scan. The
@@ -868,8 +872,8 @@ OPENBLAS_NUM_THREADS=1 PYTHONPATH=.:tests python -B -Walways::ResourceWarning \
 ```
 
 See the [coverage checks and limits](../../docs/services/camera/verification.md#private-visit-staging).
-The test adapter owns worker reuse. The ordinary library reader still
-uses a fresh supervised worker per chunk.
+The ordinary library reader uses a fresh supervised worker per chunk.
+The pilot and capacity harness can reuse one for up to three chunks.
 
 ### Recognition within Clear
 
@@ -877,7 +881,8 @@ For the isolated [generated rehearsal](tests/visit_faces_smoke.py), pass
 `recognize=True` to `VisitReplay`. This requires the recovered writer's
 exclusive guard, enabled recognition and matching calibrated dimensions.
 The queue uses that guard's [private matcher socket](haven_camera/face_socket.py)
-and run UUID. Shadow cannot opt in. No service starts this queue.
+and run UUID. Shadow cannot opt in. Only the [two-pass pilot](#guarded-two-pass-worker)
+can start this queue in a supervisor.
 
 - The Clear tracker selects the first safe view of each reliable person
   segment. A masked foot excludes the observation. Overlapping head
@@ -915,10 +920,11 @@ They require no camera, gallery files or running pilot.
 
 ### Atomic visit revisions
 
-Camera 0.35.13 adds an explicit history write to the [offline queue](#private-visit-staging).
+Camera 0.35.13 adds an explicit history write to the [staging queue](#private-visit-staging).
 Use generated inputs and a disposable, initialized catalog only.
-No service calls this method. Keep delivery off. Shadow and writers
-authorized for agent delivery cannot publish a Clear revision.
+The two-pass pilot calls it on the same writer. Keep delivery off.
+Shadow and writers authorized for agent delivery cannot publish a
+Clear revision.
 
 - Call `queue.publish(staged)` on the writer with the exact object
   returned by `await queue.process()`. Success returns the new visit
@@ -1574,10 +1580,10 @@ The build needs the public artifacts or their build cache. The test runs
 offline without the USB overlay.
 
 ```sh
-docker build --target coral -t havencore-camera:0.35.14-coral services/camera
+docker build --target coral -t havencore-camera:0.35.15-coral services/camera
 HAVEN_CAMERA_TEST_MODEL=/absolute/path/to/ssd_mobilenet_v1_12.onnx \
 HAVEN_CAMERA_TEST_CORAL=/absolute/path/to/tflite-pair \
-  services/camera/test-shadow.sh havencore-camera:0.35.14-coral
+  services/camera/test-shadow.sh havencore-camera:0.35.15-coral
 ```
 
 The [image test](tests/coral_smoke.py) checks the model pair, the TFLite
@@ -2318,7 +2324,9 @@ use `mqtt_publisher(client)` with a connected Paho 2.1.0 client and a
 separate network loop. It waits up to two seconds for acknowledgement.
 A failure leaves a five-second claim. Retry with the same event ID until
 superseded or expired (default 30 s from last evidence). Restarts, resets,
-late amendments and grouping edits are history only.
+late amendments and grouping edits are history only. The
+[two-pass pilot](#guarded-two-pass-worker) makes every change history
+only, including the first sighting.
 
 Use `resolve(payload)` to compare an incoming notice to the authoritative
 current revision, settings and expiry. Deduplicate by event ID at each
@@ -2448,8 +2456,9 @@ and [rollout boundary](../../docs/next-steps.md#owner-approved-rollout).
 ### Prepare a disposable catalog
 
 1. Start with the [private RTSP inputs](#private-rtsp-inputs), generated
-   preview and main streams, CPU model and isolated PostgreSQL, MQTT and
-   media volumes. Use the same private service paths as shadow. Stop any
+   preview and main streams, CPU model, disposable PostgreSQL and an
+   isolated media volume. Only the ordinary pilot needs isolated MQTT.
+   Use the same private service paths as shadow. Stop any
    previous supervisor and drain the old face process and its queue.
    Use one stable mapping between physical camera, logical ID, RTSP pair
    and exact HA entity. Inventory any other alias or processor separately
@@ -2489,7 +2498,8 @@ and [rollout boundary](../../docs/next-steps.md#owner-approved-rollout).
    the worker. Never unlink lock files or run an unfenced copy of the
    face service. A partial outage can stop all capture for this camera.
 
-**Independent options.** Start with history alone. Recognition requires
+**Independent options for the paired pilot.** Start with history alone.
+Paired recognition requires
 the [private matcher](../../docs/services/face-recognition/README.md#private-track-matcher),
 calibrated sizes, timing and paired buffered streams. The selector uses
 both mask sets. [Recording](#record-replay-evidence) requires separate
@@ -2501,6 +2511,72 @@ available without review. For isolated fake recipients only, publishing
 [production checks](../../docs/services/camera/design.md#deliver-camera-alerts).
 The agent still requires the exact policy pin, current grants and consent.
 The worker sends no user notifications.
+
+### Guarded two-pass worker
+
+Camera 0.35.15 adds `clear_replay` to a single camera in settings v1.
+It defaults off. Existing profiles, paired recognition and shadow
+processing stay as configured. Use only the isolated CPU rehearsal.
+No Compose service or fixture enables this option.
+
+Follow the [disposable pilot prerequisites](#prepare-a-disposable-catalog).
+Keep one approved RTSP pair with the same upright view and masks,
+`owner: pilot`, `mode: production` and `delivery: dry_run`. Pin a new
+revision after import. These example camera fields describe the generated
+loopback case with matching disabled. The example scans every sampled
+preview. The failure tests also check motion with focus enabled.
+The two reader dimensions belong to this example only.
+
+```yaml
+clear_replay: true
+capture: {detect_fps: 10, pre_roll_s: 20, post_roll_s: 8, ring_mib: 64}
+detector: {preferred: cpu, motion: false}
+recognition: {enabled: false, sub: [540, 320], main: [2160, 1280]}
+```
+
+- Require 28 seconds total pre-roll plus post-roll, positive pre-roll,
+  64 MiB and at most 10 Fluent samples/s. Declare both sizes even when
+  recognition is off. Only explicit `recognition.enabled: true` allows
+  the [private matcher](#recognition-within-clear) on Clear. Paired
+  matching stays off in this mode. No projecting faces between feeds.
+- One supervisor owns both readers and the writer. Fluent keeps its
+  detector. A separate pair of pinned CPU sessions handles one Clear
+  scan at a time with a shared 400 ms deadline. Use Linux with glibc.
+  The [recovery child](haven_camera/clear_worker.py) prepares at most one
+  extra masked picture and shares startup for up to three chunks.
+  The optional native animal and vehicle search stays off.
+- Allow 300 ms on either side plus 200 ms of skew per side. These
+  rehearsal margins do not establish physical alignment. Check private
+  health counts such as `clear_complete`, `clear_published`,
+  `clear_unchanged`, `clear_reset` and `clear_scan_timeout`. A missing
+  main binding or duplicate endpoint leaves Fluent alone with
+  `clear_unavailable`. Fix the private files and restart for another
+  attempt. An established reader can reconnect in a new epoch.
+- No sound, saved stills, clips or delivery. Every revision stays in
+  history. The broker remains offline. Check the [limits on replacement](#atomic-visit-revisions).
+  On [pause or switchback](#stop-or-switch-back), drain replay before
+  releasing ownership. Remove `clear_replay` for a legacy revision.
+
+With the [guarded matcher prerequisites](#rehearse-the-guarded-matcher)
+and `HAVEN_CAMERA_TEST_MODEL` set to the pinned SSD, run from the repo
+root. The script creates its own database and local synthetic gallery.
+
+```sh
+OPENBLAS_NUM_THREADS=1 services/camera/test-face-pilot.sh --two-pass
+```
+
+For [failure and ownership checks](tests/test_two_pass.py) set
+`HAVEN_CAMERA_TEST_DSN` to a separate disposable PostgreSQL database.
+Include the `mqtt` extra to check broker startup with a fake client.
+From `services/camera` run the following with the same CPU model.
+
+```sh
+OPENBLAS_NUM_THREADS=1 HAVEN_CAMERA_TEST_LOOPBACK=1 PYTHONPATH=.:tests \
+  python -B -m unittest -v test_two_pass test_ring
+```
+
+Check for skipped tests. See [results](../../docs/services/camera/verification.md#guarded-two-pass-worker)
+and [upgrade limits](EXTENDING.md#upgrade-or-revert). Leave the pilot off.
 
 ### Policy verification
 
@@ -2604,7 +2680,8 @@ HAVEN_CAMERA_TEST_LOOPBACK=1 python -B -m unittest discover -s tests -p test_pil
 - For a planned switchback disable the agent pin and drain old automation
   and delivery work. Stop the pilot and wait for the readers, matcher
   requests and media writer to finish. Publish a fresh production
-  revision with `owner: legacy`, `delivery: dry_run` and sound disabled.
+  revision with `owner: legacy`, `delivery: dry_run`, sound disabled
+  and `clear_replay` omitted.
   Keep the camera enabled, same ID, source, host inventory and media
   permissions. The legacy HA path cannot honor masks. A pause, existing
   mask or changed binding blocks the handoff. Leave capture off if the
@@ -2670,7 +2747,7 @@ and the PostgreSQL and Mosquitto images from Compose cached locally, run
 
 ```sh
 HOST_IP_ADDRESS=127.0.0.1 docker compose --env-file /dev/null --profile kokoro --profile camera-shadow config --quiet
-docker build -t havencore-camera:0.35.14 services/camera
+docker build -t havencore-camera:0.35.15 services/camera
 HAVEN_CAMERA_TEST_MODEL=/absolute/path/to/ssd_mobilenet_v1_12.onnx services/camera/test-shadow.sh
 ```
 
@@ -2835,7 +2912,7 @@ sound and rollback checks, with their optional variables unset.
 ```sh
 HAVEN_CAMERA_TEST_MODEL=/absolute/path/to/ssd_mobilenet_v1_12.onnx \
 HAVEN_CAMERA_TEST_AGENT_IMAGE=agent:latest HAVEN_CAMERA_TEST_RTSP=1 \
-services/camera/test-shadow.sh havencore-camera:0.35.14
+services/camera/test-shadow.sh havencore-camera:0.35.15
 ```
 
 The script creates a disposable internal network and generated H.264
@@ -3421,6 +3498,7 @@ and [upgrade steps](EXTENDING.md#upgrade-or-revert).
 
 | Package | Adapter interface | Scenario and report | Settings | Models and live contracts |
 |---|---|---|---|---|
+| 0.35.15 | Guarded two-pass CPU worker | Generated RTSP and HEVC file pair | Camera `clear_replay` defaults off | History only, same reader and erasure contracts |
 | 0.35.14 | Guarded publication and erasure | Recheck matcher revisions before commit | Initialize replay IDs and renew checkpoints | Keep matching cleanup and recovery tools |
 | 0.35.13 | Offline Clear publication | One history revision per improved interval | Initialize the current member view | Use matching catalog readers |
 | 0.35.12 | Guarded recognition in offline Clear replay | One private decision per reliable person segment | No settings changes | Same history, matcher and paired behavior |

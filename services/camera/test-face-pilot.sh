@@ -29,6 +29,11 @@ for attempt in {1..30}; do
     sleep 1
 done
 export HAVEN_CAMERA_TEST_DSN="host=$socket dbname=cam_test user=postgres"
+if [[ ${1:-} == --two-pass ]]; then
+    shift
+    PYTHONPATH="$PWD" python -B tests/two_pass_smoke.py -v "$@"
+    exit
+fi
 if [[ ${1:-} == --visit-replay ]]; then
     shift
     PYTHONPATH="$PWD" python -B tests/visit_faces_smoke.py -v "$@"

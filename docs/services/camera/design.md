@@ -308,12 +308,12 @@ new arrival. Keep a degraded sensor-only path when video is unavailable.
 
 ### Choosing a stream for the front camera
 
-**Planned two-pass visit.** Use Fluent for the first report. Buffer
+**Two-pass visit.** Use Fluent for the first report. Buffer
 compressed Clear packets in RAM during capture. A few seconds of delay
 is acceptable for detail. One camera fell behind until the ring
 evicted a required keyframe with [one decode thread](verification.md#paced-replay-capacity)
-and with [four](verification.md#clear-decoder-threads). Keep the
-single-threaded service decoder. [Separate tests](verification.md#separate-clear-stages)
+and with [four](verification.md#clear-decoder-threads). Ordinary
+recovery still uses a single decode thread. [Separate tests](verification.md#separate-clear-stages)
 found that even with no crops, masked preparation and shared CPU
 scanning each fell behind. [Parallel resize](verification.md#parallel-clear-resize)
 preserved masks and picture ownership but still accumulated lag.
@@ -339,7 +339,8 @@ three consecutive two-second chunks of one interval. Keep one
 supervised slot through exit and one 10 s deadline including waits.
 Flush and reset the decoder, check packet ownership and verify
 coverage on every chunk. Close the child on any gap, invalidation,
-failure or cancellation. The service still uses fresh children.
+failure or cancellation. Only the guarded two-pass option shares
+startup across chunks in the worker.
 
 Use a broad window around the activity, then build a self-contained
 result entirely on Clear.
@@ -357,12 +358,30 @@ can open the preview alone. [Generated Fluent visits](verification.md#fluent-vis
 confirmed class filtering, measured paths and zone events without a main
 connection or external trigger. Count overwritten previews separately from
 failed scans when comparing coverage. The [walk launcher](operator.md#one-login-for-the-front-camera)
-can now check tracking on Fluent alone. Only paired mode opens Clear
-and measures relative timing. Pilot recognition uses
+can check tracking on Fluent alone. Its paired mode opens Clear
+and measures relative timing. Ordinary pilot recognition requires
 the calibrated paired path. The [stream comparison](verification.md#front-stream-comparison)
 did not test a completed second pass.
 
-**Offline interval recovery.** [ClearReplay](../../../services/camera/README.md#buffered-clear-activity)
+**Guarded two-pass worker.** Camera 0.35.15 accepts an explicit
+[`clear_replay` setting](../../../services/camera/README.md#guarded-two-pass-worker)
+for one CPU pilot. Both streams use the same supervisor and owner.
+The option requires dry run, disables the broker and writes every
+revision to history alone. Keep recording and audio off. Only Clear
+can request matching here. A missing main input or unavailable second
+detector leaves the first report running.
+
+[One background consumer](../../../services/camera/haven_camera/visit_replay.py)
+drains intervals from committed Fluent updates. Give Clear two
+dedicated SSD sessions and one pending scan. Recovery, scans and face
+lookups run independently of Fluent. Serialize catalog checks, final
+comparison and publication with the Fluent writer. A stale revision
+keeps the current report. Recheck pending work on quiet ticks and
+after maintenance. On shutdown invalidate pending work, empty the
+ring and wait for readers and recovery before releasing ownership.
+See the [generated checks](verification.md#guarded-two-pass-worker).
+
+**Interval recovery.** [ClearReplay](../../../services/camera/README.md#buffered-clear-activity)
 pins a current Fluent trigger to both reader sessions and epochs. Its
 only input from tracking is the time interval. The caller supplies
 neighboring activity and a skew margin. Refuse overlapping padded
@@ -371,10 +390,11 @@ window back to its presentation time within the same epochs and clear
 of the previous window. Decode dependencies stay private. Recheck
 the view and masks around callbacks and retain only the measured end
 of coverage across chunk boundaries. The [generated trials](verification.md#clear-activity-windows)
-tested delayed decoding and gaps. The capacity harness can put Clear
-scans in the Fluent CPU queue or use a separate CPU detector in tests.
-The service still admits only preview scans. Real view alignment
-remains unverified.
+tested delayed decoding and gaps. When the reader slews its clock
+forward by 1 ms, replay extends the preceding span only if consecutive
+presentation timestamps and measured duration prove adjacency in the
+same reader epoch. Keep paired selection and packet times unchanged.
+Real view alignment remains unverified.
 
 **Private visit staging.** [VisitReplay](../../../services/camera/README.md#private-visit-staging)
 opens on a committed Fluent match. Overlapping arrivals share the
@@ -402,13 +422,14 @@ leave history and delivery unchanged.
 | Fluent triggers independent Clear analysis | Replay the buffered activity and replace the preliminary result with complete Clear tracks and their own evidence | Must bound the backlog and separate neighboring visits. A face in that window has no proven link to a Fluent path. Starting late, sampling only keyframes or taking one snapshot can miss a short pass or a later useful view. |
 | Project Fluent boxes onto Clear | Reuse the existing selector with less continuous main decoding | Requires verified common crop, orientation and seam, bounded timing error and unique ownership. A second detector on Clear can reject a bad crop but linking two sets of detections still requires proving which person is which. |
 
-**Same-picture replay, offline.** [ClearTracks](../../../services/camera/README.md#independent-clear-tracks)
+**Same-picture replay.** [ClearTracks](../../../services/camera/README.md#independent-clear-tracks)
 opens an independent scanner and tracker on the interval. The worker
 masks the native RGB plane before resizing and reapplies the mask at
-preview resolution. It keeps one native RGB picture available during
-the scan. A 7680 × 2160 picture takes 47.5 MiB. Its 1536 × 432 copy
-fits the existing 8 MiB preview limit. Other decoded pictures still
-contribute to the coverage check.
+preview resolution. During a scan only that native RGB picture can
+supply crops. The child may prepare one more picture ahead.
+A 7680 × 2160 picture takes 47.5 MiB. Its 1536 × 432 copy fits the
+existing 8 MiB preview limit. Other decoded pictures still contribute
+to the coverage check.
 
 One private pipe serves a single camera, session and epoch. Request
 regions on the exact sequence before advancing the decoder. Use the
@@ -464,7 +485,7 @@ the visit ID, clock and lifecycle. Emit one history-only amendment
 under the existing feed cursor. Failed writes roll back that cursor
 too. The [read checks](verification.md#atomic-visit-revisions) cover
 a request spanning commit. An old path revision requires a fresh
-read. There is no service integration or delivery change.
+read. The two-pass worker never requests delivery.
 
 **Review and deletion during replay.** The [guarded writer](../../../services/camera/README.md#review-and-deletion-during-replay)
 checks the active inventory and settings, member paths and mask

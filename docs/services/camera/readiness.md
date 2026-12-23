@@ -10,7 +10,15 @@ used generated streams, synthetic detections and vector hits with the
 actual matcher and disposable SQL references. Physical timing, real
 recognition accuracy and delivery remain outside that check.
 
-The pilot and [panorama comparison](verification.md#supervised-decoder-crops)
+**CAM-25e update.** The [two-pass option](verification.md#guarded-two-pass-worker)
+in camera 0.35.15 kept the first report running through Clear loss and
+timeout. It amended a generated visit on both H.264 and HEVC. Some
+full-size previews were overwritten before the first report. Keep
+this option off outside disposable CPU checks. All revisions stay
+in history. Client behavior, sustained load and physical alignment
+remain open.
+
+The paired pilot and [panorama comparison](verification.md#supervised-decoder-crops)
 now share a selector that transfers masked head regions and gives each
 person a first view. Evidence recovery still requests whole pictures.
 The [full-resolution guarded rehearsal](verification.md#full-resolution-guarded-matching)

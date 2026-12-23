@@ -19,13 +19,14 @@ if EXTRAS:
     from PIL import Image, ImageDraw
     from replay_capacity import TrialPool, mux
     from replay_reuse import Reuse
-    from replay_worker import HEAP_SUPPORTED, experiment
+    from replay_worker import experiment
     from stream_choice import PLANE as FULL
     from stream_choice import encoder
     from test_detection import Recorded
 
     from haven_camera.benchmark import camera
     from haven_camera.clear_replay import _Invalid
+    from haven_camera.clear_worker import HEAP_SUPPORTED
     from haven_camera.cpu import CpuDetector
     from haven_camera.detection import Scan, Scanner, StaleFrame
     from haven_camera.domain import Signal

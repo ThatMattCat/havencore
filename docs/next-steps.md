@@ -414,16 +414,26 @@ Isolated CPU stack, generated feeds and disposable data. Pilot off.
   Synthetic only. No stalled commit trial, worker integration, live
   access, deployment, client changes or real alerts.
 
-- [ ] CAM-25e · Integrate both passes in one guarded worker
+- [x] CAM-25e · Integrate both passes in one guarded worker
   Add explicit opt-in and test real readers with generated inputs.
   Keep tracking independent during Clear loss, overload, restart,
   pause and switchback. Check single ownership and history alone.
   No default activation, saved media or delivery.
 
+  [Generated checks](services/camera/verification.md#guarded-two-pass-worker)
+  passed on H.264 and HEVC. Clear loss and timeout preserved Fluent.
+  Full-size previews saw two overwrites by the first report on repeat,
+  none later and no scan gaps. Passed 400 distinct camera checks
+  including 147 on the 0.35.15 wheel, three queue tests, Ruff, Compose,
+  shell, settings example and link checks. Updated the [camera guide](../services/camera/README.md#guarded-two-pass-worker),
+  upgrade notes, design, readiness, operator guide, plan, milestones
+  and board. Synthetic only. No sustained trial, clients, deployment,
+  household inputs, saved evidence or alerts. Pilot off.
+
 ### CAM-26 · Connect and rehearse the two passes
 
-Read CAM-26 in docs/camera-integration.md. Isolated tests only.
-Keep existing grants. Follow both repositories' instructions.
+Read [CAM-26](camera-integration.md#cam-26) and its guarded worker checks.
+Isolated tests only. Keep existing grants and the worker history-only.
 
 - [ ] CAM-26a · Serve one current visit through the agent
   Verify preliminary and complete revisions, path reads, search,

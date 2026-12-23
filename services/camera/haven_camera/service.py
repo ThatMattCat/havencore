@@ -409,8 +409,9 @@ async def serve(*, pilot=False):
     loop = asyncio.get_running_loop()
     for sig in (signal.SIGTERM, signal.SIGINT):
         loop.add_signal_handler(sig, shadow.stopping.set)
-    client.connect_async(SOCKET)
-    client.loop_start()
+    if not shadow.history_only:
+        client.connect_async(SOCKET)
+        client.loop_start()
     try:
         async with shadow.supervise(Path("/models"), Path("/fixtures"), client):
             listener = asyncio.create_task(server.serve())
@@ -421,8 +422,9 @@ async def serve(*, pilot=False):
             await listener
             return int(bool(shadow.failure or not server.started))
     finally:
-        client.disconnect()
-        client.loop_stop()
+        if not shadow.history_only:
+            client.disconnect()
+            client.loop_stop()
         for sig in (signal.SIGTERM, signal.SIGINT):
             loop.remove_signal_handler(sig)
 

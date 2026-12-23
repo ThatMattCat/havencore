@@ -77,7 +77,7 @@ def _codec(header, parameters):
     return codec
 
 
-def _run(make_codec=_codec):
+def _run(make_codec=_codec, *, preview=_preview):
     import av
 
     source, output = sys.stdin.buffer, sys.stdout.buffer
@@ -107,7 +107,7 @@ def _run(make_codec=_codec):
                     output.write(f"{sequence}\n".encode())
                     output.write(rgb)
                 elif isinstance(request, dict):
-                    _preview(
+                    preview(
                         source,
                         output,
                         sequence,

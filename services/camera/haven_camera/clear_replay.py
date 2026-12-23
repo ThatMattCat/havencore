@@ -182,6 +182,7 @@ class ClearWindow:
                 prefix = plan[0][0]
             # The codec returns PTS, not packet IDs. Duplicate PTS in a decode
             # group cannot name an exact picture, even in the dependency prefix.
+            ends = ring.replay_ends()
             seen = set()
             for seq, wanted in plan:
                 packet = ring._packet(seq)
@@ -195,7 +196,7 @@ class ClearWindow:
                     at = packet.observed_ms
                     if at in expected:
                         raise _Invalid("ambiguous")
-                    expected[at] = seq, h.duration_ms
+                    expected[at] = seq, ends[seq]
             return plan, None
 
         def current(picture, size):
@@ -225,12 +226,12 @@ class ClearWindow:
         async def receive(picture: Picture | CroppedPicture):
             current(picture, self._plane.main)
             at = picture.observed_ms
-            _, duration = expected.pop(at)
+            _, right = expected.pop(at)
             pending = emit(picture)
             if pending is not None:
                 await pending
             check()
-            coverage.append((at, at + max(1, duration)))
+            coverage.append((at, right))
 
         try:
             failure = await self._capture.recover_batch(

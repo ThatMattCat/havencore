@@ -109,10 +109,11 @@ kept one visit and one current set of subjects through out-of-order
 updates and retries. The isolated catalog retains original observations.
 [Review and deletion](services/camera/verification.md#review-and-deletion-during-replay)
 kept corrections and restrictions across replacement and restore.
-Use 0.35.14 cleanup and checkpoints with the matching private face
-listener. The next [CAM-25 check](camera-integration.md#cam-25)
-integrates one isolated worker. Keep Fluent on any incomplete result.
-CAM-26 depends on verifying the integrated worker in isolation.
+Use 0.35.14 or later cleanup and checkpoints with the matching private
+face listener. The [0.35.15 worker](services/camera/verification.md#guarded-two-pass-worker)
+updated one generated visit and retained Fluent through Clear loss.
+Keep both passes history-only and off by default. [CAM-26](camera-integration.md#cam-26)
+starts with coherent agent reads across that replacement.
 There is no change to processing authority or the running service.
 If detection is slow on either pass, the [USB Coral](camera-integration.md#when-to-try-the-coral)
 is available for short bursts after motion. Sustained use is unverified.

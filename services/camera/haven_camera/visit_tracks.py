@@ -309,6 +309,7 @@ class TrackRecorder:
         if store.mode != "replay" and not (
             store.pilot
             and store.face_config
+            and not store.clear_replay
             and decision.revisions
             and self.calibration
             == store.face_config.camera.recognition.calibration(store.camera)

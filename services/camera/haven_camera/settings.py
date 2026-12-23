@@ -346,10 +346,12 @@ class Recognition(Model):
     main: list[int] | None = Field(None, min_length=2, max_length=2)
 
     def calibration(self, camera: str):
+        return self.view(camera) if self.enabled else None
+
+    def view(self, camera: str):
+        """Both passes need the common field of view, even without matching."""
         from .face_views import Calibration
 
-        if not self.enabled:
-            return None
         if not self.sub or not self.main:
             raise ValueError("missing calibrated dimensions")
         return Calibration(camera=camera, sub=tuple(self.sub), main=tuple(self.main))
@@ -461,6 +463,7 @@ class Camera(Model):
     audio: Audio = Field(default_factory=Audio)
     media: Media = Field(default_factory=Media)
     recognition: Recognition = Field(default_factory=Recognition)
+    clear_replay: bool = Field(False, exclude_if=lambda value: not value)
     min_score: Unit = Field(0.5, description="Object score fraction, hot")
     modes: list[ModeOverride] = Field(default_factory=list, max_length=3)
     zones: list[Zone] = Field(default_factory=list, max_length=16)
@@ -691,6 +694,38 @@ def resolve(settings: Settings, inventory: Inventory) -> dict[str, EffectiveCame
                 settings.owner != "pilot" or not camera.enabled
             ):
                 raise SettingsError("delivery requires an enabled pilot")
+        if camera.clear_replay:
+            from .video import preview_bytes
+
+            capture = result[camera.id].capture
+            if (
+                not production
+                or settings.owner != "pilot"
+                or settings.delivery != "dry_run"
+                or camera.audio.enabled
+                or camera.media.save_stills
+                or camera.media.save_clips
+                or camera.detector.preferred != "cpu"
+            ):
+                raise SettingsError(
+                    f"{path}.clear_replay requires a history-only CPU pilot"
+                )
+            if (
+                not capture.pre_roll_s
+                or capture.pre_roll_s + capture.post_roll_s != 28
+                or capture.ring_mib != 64
+                or capture.detect_fps > 10
+            ):
+                raise SettingsError(
+                    f"{path}.clear_replay requires a 28 s, 64 MiB ring and at most 10 fps"
+                )
+            try:
+                plane = camera.recognition.view(camera.id)
+                preview_bytes(plane.sub, *plane.main)
+            except ValueError:
+                raise SettingsError(
+                    f"{path}.clear_replay requires calibrated preview and main sizes"
+                ) from None
         if camera.recognition.enabled:
             if (
                 settings.mode == "shadow"
@@ -706,7 +741,12 @@ def resolve(settings: Settings, inventory: Inventory) -> dict[str, EffectiveCame
                 raise SettingsError(
                     f"{path}.recognition requires calibrated sizes"
                 ) from None
-            if production and settings.owner == "pilot" and camera.enabled:
+            if (
+                production
+                and settings.owner == "pilot"
+                and camera.enabled
+                and not camera.clear_replay
+            ):
                 binding.rtsp.check_face_timing(f"{path}.recognition")
         # Fixture routes can refer to synthetic HA labels. Only the shadow
         # supervisor exposes an inlet for actual reports.

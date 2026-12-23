@@ -132,6 +132,18 @@ missing observation require different fixes. See [scenario v1](README.md#scenari
 
 ## Upgrade or revert
 
+Camera 0.35.15 adds the [guarded two-pass worker](README.md#guarded-two-pass-worker).
+Settings v1 omits `clear_replay` when false. Initialization leaves
+previous revisions and the inventory digest intact. Use one disposable
+catalog, a matching guard and an explicit new approval. Older settings
+readers reject an enabled flag. Before reverting, stop both readers and
+reap the Clear child, then import a fresh compatible revision with the
+flag omitted. Recheck paired timing or disable recognition before
+returning to the paired selector. Preserve all masks and restrictions.
+Keep the 0.35.14 or later catalog, cleanup tools and private listener
+for published history. Use the [switchback procedure](README.md#stop-or-switch-back)
+to change owners. Removing the flag alone never hands off capture.
+
 Camera 0.35.14 extends [review and deletion during replay](README.md#review-and-deletion-during-replay).
 With writers stopped, run `haven-camera-settings init` and reconcile
 the private volume before reading. A nullable `replay_id` groups members

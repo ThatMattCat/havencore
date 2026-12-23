@@ -2,7 +2,7 @@
 # See services/camera/README.md before using this on an approved trial host.
 services:
   camera-shadow:
-    image: havencore-camera:0.35.14-coral
+    image: havencore-camera:0.35.15-coral
     build:
       target: coral
     group_add:

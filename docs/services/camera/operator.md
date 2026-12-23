@@ -16,7 +16,10 @@ change. See [rollout decisions](../../next-steps.md#owner-approved-rollout).
    and stop before any real stream. For a later pilot, run the
    [connected check](../../../services/camera/README.md#rehearse-a-connected-visit)
    and [panorama check](../../../services/camera/README.md#rehearse-full-resolution-matching)
-   with generated inputs. Record missed passes, unknown reviews, gaps,
+   with generated inputs. For independent Clear replay use the
+   [isolated two-pass check](../../../services/camera/README.md#guarded-two-pass-worker)
+   with disposable inputs and history only. Leave the pilot off.
+   Record missed passes, unknown reviews, gaps,
    stale frames, resource use and whether erasure survived restart.
    Stop here without approval for a specific camera, scope and time limit.
 2. **Start within scope.** The [video-only walk](#video-only-walk)
@@ -66,7 +69,7 @@ terminal stops the test.
 **Operator.** Confirm the physical camera, no pause, reviewed masks and
 1536 × 432 Fluent view. For paired mode also verify the same upright view
 including edges and panorama seam on 7680 × 2160 Clear. Use the matching
-local 0.35.14 CPU image and [pinned model](../../../services/camera/README.md#reproduce-the-benchmark).
+local 0.35.15 CPU image and [pinned model](../../../services/camera/README.md#reproduce-the-benchmark).
 With logging off, choose **one** command below from the repository.
 Enter the verified private address at the hidden prompt. Keep the address
 and credentials out of chat, command arguments and notes.

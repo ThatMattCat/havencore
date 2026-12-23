@@ -30,6 +30,20 @@ def packet(at, key=True, pts=None, order=None, data=b"abcdef", duration=100):
 
 
 class RingTests(unittest.TestCase):
+    def test_replay_accounts_only_for_proven_clock_slew(self):
+        for pts, expected in ((1000, 1001), (1001, 1000)):
+            with self.subTest(pts=pts):
+                b = buffered()
+                for t in range(0, 1000, 100):
+                    b.push(packet(t), t)
+                b.push(packet(1001, pts=pts, order=pts), 1001)
+                self.assertEqual(b.ring._packet(11).observed_ms, 1001)
+                self.assertEqual(b.ring.replay_ends()[10], expected)
+                self.assertEqual(
+                    b.ring.covering_start(1000), 900 if pts == 1000 else 1000
+                )
+                self.assertIsNone(b.ring.nearest(1000, 80))
+
     def test_bounded_variable_cadence_preserves_dependencies_not_coverage(self):
         b = buffered()
         b.ring.limits = RingLimits(seconds=20, bytes=1024, packet_jitter_ms=75)

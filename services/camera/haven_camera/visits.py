@@ -139,6 +139,7 @@ class VisitStore:
             raise ValueError("camera unavailable")
         self._rtsp = config.source.adapter == "rtsp"
         self.mode = settings.mode
+        self.clear_replay = config.clear_replay
         self.pilot = pilot
         self.origin = None
         if settings.mode == "production":
@@ -294,7 +295,7 @@ class VisitStore:
             cur,
             visit,
             change,
-            history=history,
+            history=history or self.clear_replay,
             notice_s=self.policy.notice_s,
             clock=self.clock,
             next_id=self.next_id,

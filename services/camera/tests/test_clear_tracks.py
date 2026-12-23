@@ -22,11 +22,12 @@ from haven_camera.video import preview_bytes
 EXTRAS = all(find_spec(n) for n in ("av", "PIL", "numpy", "lap"))
 if EXTRAS:
     from replay_profile import OverlapProfile
-    from replay_worker import HEAP_SUPPORTED, experiment
+    from replay_worker import experiment
     from test_detection import Recorded
 
     from haven_camera.benchmark import camera
     from haven_camera.clear_tracks import ClearTracks
+    from haven_camera.clear_worker import HEAP_SUPPORTED
     from haven_camera.tracking import HISTORY
 
     VARIANTS = [{}, {"bands": True}]

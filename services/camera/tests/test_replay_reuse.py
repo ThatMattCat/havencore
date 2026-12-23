@@ -14,12 +14,13 @@ from test_replay_capacity import EXTRAS
 
 if EXTRAS:
     from replay_capacity import Replay, TrialPool
-    from replay_worker import HEAP_SUPPORTED, experiment
+    from replay_worker import experiment
     from test_clear_tracks import row
     from test_detection import Recorded
 
     from haven_camera import recovery, worker
     from haven_camera.benchmark import camera
+    from haven_camera.clear_worker import HEAP_SUPPORTED
     from haven_camera.cpu import CpuDetector
     from haven_camera.ingest import Limits
 
