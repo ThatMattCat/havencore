@@ -174,15 +174,25 @@ grants and isolated builds. No device install, hardware trial or rollout.
   Each range regenerates a part. Sustained load and device decoding remain
   unverified. No player UI, installation, deployment or hardware trial.
 
-- [ ] CAM-29b · Show the path overview and video overlays on the dashboard
+- [x] CAM-29b · Show the path overview and video overlays on the dashboard
   Draw paths on a still and optional boxes and labels on the clip.
   Check clean playback, seeks, resizing, missing data, delayed analysis,
   permissions, keyboard access and mobile coverage.
+  [Dashboard verification](services/camera/verification.md#dashboard-recording-review)
+  passed all 83 browser tests, including nine recording cases, generated
+  camera seeks, 320 and 1366 px renders, queue checks and links. Updated
+  the [dashboard](../services/agent/frontend/README.md), [owner guide](companion-pairing.md#dashboard-event-recordings),
+  plan, board and [mobile inventory](../../havencore-companion-app/docs/mobile-coverage.md#cameras-and-people)
+  with companion roadmap `9ad20d6`. Checked 190 routes. Parts load
+  individually. No rollout, device trial or combined load check.
 
 - [ ] CAM-29c · Review the same event on a granted personal phone
   Support the overview, toggles and timed boxes. Check seeking, fallback,
   offline refresh, corrections, access loss, accessibility and older
   servers. Keep kiosk access separate. Record hardware checks still due.
+  See the [paired contract](../../havencore-companion-app/docs/wire-protocol.md#recorded-visit-playback)
+  and [dashboard checks](services/camera/verification.md#dashboard-recording-review).
+  Update the open event review group in the mobile inventory.
 
 - [ ] CAM-29d · Rehearse capture, deferred analysis and playback together
   Use generated single and simultaneous events with competing load.

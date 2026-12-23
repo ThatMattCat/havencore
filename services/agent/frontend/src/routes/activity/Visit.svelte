@@ -2,8 +2,9 @@
 	import { AudioLines, CircleAlert, MapPin } from '$lib/icons';
 	import { day, time, groupMembers, label, title, words, reviewLabels, explainFace, report, trackCount } from './visits';
 	import Evidence from './Evidence.svelte';
+	import Recording from './Recording.svelte';
 
-	let {visit, people, accessDenied, stale, reviewFace, rows, canEdit, save, follow} = $props();
+	let {visit, people, access, accessDenied, stale, reviewFace, rows, canEdit, save, follow} = $props();
 	let members = $derived(groupMembers(visit.observations));
 	let tracks = $derived(trackCount(visit));
 	let targets = $derived(rows.filter(r => r.visit_id !== visit.visit_id && r.state === 'closed' && r.camera === visit.camera));
@@ -75,6 +76,11 @@
 		{#if lastObservation}<p>Last observation · {label(lastObservation.label)} · {day(lastObservation.observed_at)} · {time(lastObservation.observed_at)}</p>{/if}
 	{/if}
 	<p>Recorded alert decision unavailable. Delivery unknown.</p>
+	{#if visit.state === 'closed' && visit.recording && visit.path_version && access.clip_cameras?.includes(visit.camera)}
+		{#key JSON.stringify([visit.revision, visit.path_version, visit.recording, access.people])}
+			<Recording {visit} {members} people={access.people === true} {accessDenied} {stale}/>
+		{/key}
+	{/if}
 </div>
 <div class="detail">
 	<aside aria-label="Visit evidence and actions">

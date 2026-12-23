@@ -84,8 +84,12 @@ and [Android contract](../../havencore-companion-app/docs/wire-protocol.md#recor
 with generated video. Companion docs `cd3c423` record the compatibility
 checks. Use the recording UUID and current path version
 for both clean parts and optional timed strokes. History and clip
-grants are required. Only people access adds current names. CAM-29b
-and CAM-29c own the dashboard and phone controls. No grant changes.
+grants are required. Only people access adds current names.
+[CAM-29b](services/camera/verification.md#dashboard-recording-review)
+verified clean playback, the path still and optional overlays in an
+isolated dashboard build. Open the [phone comparison](../../havencore-companion-app/docs/mobile-coverage.md#cameras-and-people)
+for CAM-29c. Recheck the current detail and index for playback and seeks,
+including on an unchanged version. No grant changes.
 Keep recording and replay off.
 
 **Earlier two-pass work.**
@@ -392,13 +396,13 @@ is checked out alongside this repository.
 ### Dashboard coverage
 
 The [Android inventory](../../havencore-companion-app/docs/mobile-coverage.md)
-covers 20 dashboard pages and 135 action groups as of 2026-12-23.
-The phone comparison includes 89 native, 15 partial and 20 open groups.
+covers 20 dashboard pages and 136 action groups as of 2026-12-23.
+The phone comparison includes 89 native, 15 partial and 21 open groups.
 Eleven dashboard-only groups cover Permissions, dashboard stills, visit grouping, camera
 recipient selection, HA discovery and the calibration simulator.
 Phones filter visits by camera. Other search filters remain on the dashboard.
 The original milestone counts below are historical.
-The coverage script checked 186 method and path references against the agent.
+The coverage script checked 190 method and path references against the agent.
 Eight Android extras include opening private camera alerts and digests.
 Device trials remain separate.
 

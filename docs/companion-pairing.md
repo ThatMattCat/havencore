@@ -821,7 +821,7 @@ evenly. Read the offsets for elapsed time. Gaps leave the intervening
 movement unknown. The sequence lists zone crossings and, with people
 access, face decisions and quality explanations for individual views.
 
-Paths work without a recording. To seek a recording, open a permitted
+Paths work without a recording. To seek a subject clip, open a permitted
 silent clip first, then show paths. Only points for that subject within
 the clip can seek it. The diagram uses preview coordinates. Timing is
 approximate. Both clients recheck paths on playback and every ten seconds
@@ -920,13 +920,37 @@ docker compose exec agent python -m selene_agent.devices visits PAIRING_UUID
 The [recording API](api-reference.md#recorded-visit-playback) uses the
 same history and clip grants for local event video and timed boxes.
 Only people access adds names. The trusted dashboard has access to
-all of these when private reads are connected. No extra grant, rollout
-or player change accompanies the API. The new recording mode stays off.
+all of these when private reads are connected. The [dashboard event
+player](#dashboard-event-recordings) has been checked offline. Phone
+controls are pending. The new recording mode stays off.
 
 The original `/me` scopes stay unchanged for compatibility. Use
 `GET /api/companion/pairing/visits/access` for the current selections.
 A shared display, snapshot permission or people permission alone has no
 visit access. Nothing here enables recording or microphone analysis.
+
+### Dashboard event recordings
+
+In the [offline dashboard build](services/camera/verification.md#dashboard-recording-review),
+expand a closed visit under **Camera visits**. If **Open recording** is
+available, it loads a silent, paused picture. The event can be ready
+before detailed analysis. **Play** starts clean. The slider measures time
+from the start of the recording, including any missing video. Arrow keys
+step by 100 ms. Page Up and Page Down move by one second. Playback pauses
+at a gap. **Play next part** resumes at the next available picture.
+
+- Choose **Path overview** to pause on a measured picture. Select a
+  **Recorded subject**. Squares show separate starts and arrows show
+  direction. Choose a row in **Recorded path timeline** to see that
+  picture. **Play** returns to moving video.
+- Toggle **Boxes** and **Labels** separately. Read the class confidence,
+  any tentative animal or vehicle type and the measured video time in
+  that segment below the picture. This percentage rates the object class.
+  A name needs a separate identification. On narrow screens with large
+  text, match the numbers above the subjects to the labels below.
+- Reopen the recording after a report change. A failed check, loss of
+  access or expiry clears the player. The visit sequence and **Show object
+  paths** can still be available with history access alone.
 
 ## Operations access (HC-17)
 

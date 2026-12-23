@@ -147,7 +147,7 @@
 		<Clapperboard size={16}/> Load silent clip · {caption(item)}
 	</button>
 {:else}
-	<p>No saved clip available.</p>
+	<p>{visit.recording ? 'No separate clip for an individual subject.' : 'No saved clip available.'}</p>
 {/each}
 {#if url && current}
 	<figure>

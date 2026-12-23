@@ -71,3 +71,39 @@ export const recap = {
 			sources:[{visit_id:'sensor', observed_at:at(-5200)}], preview:null}
 	]
 };
+
+// recording.mp4 is a generated 640 x 360 silent Baseline clip, ten 200 ms
+// frames. The amber block disappears between two passes. A violet circle
+// overlaps in time. A second, differently sized part uses synthetic.mp4.
+export function recorded(revision = 4, stage = 'complete') {
+	const {visit, paths} = reportAt(revision, stage);
+	visit.recording = {recording_id:'original', review_at:at(0), duration_ms:6300, expires_at:expiry};
+	const {schema_version, camera, visit_id, path_version} = visit;
+	const index = {schema_version, camera, visit_id, path_version, ...visit.recording,
+		parts:[[0,2000],[2300,4300],[4300,6300]], gaps:[[2000,2300]]};
+	const strokes = [];
+	if (stage === 'complete') {
+		const [person, dog] = visit.observations;
+		const observed = ms => new Date(Date.parse(at(0)) + ms).toISOString();
+		person.observed_at = observed(200);
+		dog.observed_at = observed(400);
+		const track = {member_id:'track', anchor_id:'clear', anchor_ms:200, label:'person'};
+		const pass = frames => frames.map(i => ({
+			ms:i*200, end_ms:(i+1)*200, score:.94, box:[(i+.5)/10,.25,(i+1.5)/10,.75]
+		}));
+		strokes.push(
+			{...track, identity_observation_id:'clear', person_name:'Robin', samples:pass([1,2,3])},
+			{...track, samples:pass([5,6,7])},
+			{member_id:'dog', anchor_id:'animal', anchor_ms:400, label:'animal',
+				samples:[{ms:400, end_ms:600, score:.87, box:[.65,.5,.8,.7], detail:'cat'}]},
+			{...track, samples:[{ms:2300, end_ms:2500, score:.8, box:[0,0,.25,.25]}]}
+		);
+		for (const path of paths.items) {
+			path.points = strokes.filter(stroke => stroke.member_id === path.member_id)
+				.flatMap(stroke => stroke.samples.map(({ms, box}, i) => ({
+					ms:ms - stroke.anchor_ms, start:!i, x:(box[0]+box[2])/2, y:box[3]
+				})));
+		}
+	}
+	return {visit, paths, index, strokes, clips:['demo_entry'], people:true};
+}

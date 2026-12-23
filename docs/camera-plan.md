@@ -36,8 +36,10 @@ saved original video during generated Fluent visits.
 [Post-event replay](services/camera/verification.md#recorded-replay)
 scanned that video after closure. [Recorded reports](services/camera/verification.md#recorded-reports)
 published Clear paths, timed boxes and guarded synthetic identities in
-one update. The [coding queue](next-steps.md#next-steps) continues with
-client playback and access checks in CAM-29a.
+one update. The [playback API](api-reference.md#recorded-visit-playback)
+and [dashboard player](services/camera/verification.md#dashboard-recording-review)
+passed offline checks. The [coding queue](next-steps.md#next-steps)
+continues with phone playback in CAM-29c.
 The [one-camera check](services/camera/operator.md#one-camera-checklist)
 needs separate approval.
 

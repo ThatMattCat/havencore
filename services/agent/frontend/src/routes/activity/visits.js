@@ -40,7 +40,7 @@ const stages = new Map([
 export const report = visit => stages.get(visit?.report_stage);
 export const trackCount = visit => new Set(visit.observations.filter(o => o.kind === 'object').map(o => o.member_id)).size;
 
-export function summary({observations, moves, evidence, links, path_version, ...row}) {
+export function summary({observations, moves, evidence, links, path_version, recording, ...row}) {
 	return row;
 }
 

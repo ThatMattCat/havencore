@@ -460,7 +460,7 @@
 					<ChevronDown size={18}/>
 				</button>
 				{#if expanded && detail}
-					<Visit visit={detail} {accessDenied} stale={stalePlayback} {rows} {people} {reviewFace} canEdit={access.edit_cameras?.includes(detail.camera)} {save}
+					<Visit visit={detail} {access} {accessDenied} stale={stalePlayback} {rows} {people} {reviewFace} canEdit={access.edit_cameras?.includes(detail.camera)} {save}
 						follow={(peer, link) => open(peer, {...link, from:'/' + detail.visit_id + '?camera=' + detail.camera})}/>
 				{/if}
 			</article>

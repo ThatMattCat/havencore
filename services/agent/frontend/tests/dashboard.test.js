@@ -5,7 +5,7 @@ import { fixtures } from './fixtures.js';
 import { simulation } from './setup.js';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { entry, other, peer, summary, recap, reportAt } from './visits.js';
+import { entry, other, peer, summary, recap, reportAt, recorded } from './visits.js';
 
 let browser;
 before(async () => { browser = await chromium.launch(); });
@@ -771,7 +771,8 @@ async function activity(t, width = 1366, report = null) {
 		const path = pathname.slice('/api/camera-visits'.length);
 		state.requests.push(path);
 		if (request.headers()['x-havencore-dashboard'] !== 'camera-visits' || request.headers().authorization) state.errors.push(path);
-		if (path === '/access') return route.fulfill({json:{schema_version:1,visit_cameras:['demo_entry','drive'],edit_cameras:state.editable ? ['demo_entry'] : []}});
+		if (path === '/access') return route.fulfill({json:{schema_version:1,visit_cameras:['demo_entry','drive'],
+			clip_cameras:state.report?.clips, people:state.report?.people, edit_cameras:state.editable ? ['demo_entry'] : []}});
 		if (path === '') {
 			state.queries.push(Object.fromEntries(searchParams));
 			if (state.list) return route.fulfill(state.list(searchParams));
@@ -791,6 +792,21 @@ async function activity(t, width = 1366, report = null) {
 			return route.fulfill({json:{...recap.encounters[0].preview, camera:recap.camera, schema_version:1,
 				expires_at:state.expired ? '2000-01-01T00:00:00Z' : '2099-01-01T00:00:00Z',
 				png:readFileSync('tests/wildlife.png','base64')}});
+		}
+		if (path.startsWith('/entry/recordings/') && state.report) {
+			const {visit, index, strokes, failure} = state.report;
+			if (request.method() !== 'GET' || searchParams.get('camera') !== visit.camera ||
+				searchParams.get('version') !== visit.path_version) state.errors.push('recording');
+			if (failure) return route.fulfill({status:failure});
+			if (path === '/entry/recordings/original') {
+				const annotations = searchParams.get('annotations') === 'true';
+				state.annotated = annotations;
+				return route.fulfill({json:annotations ? {...index, strokes} : index});
+			}
+			const part = index.parts.findIndex((_, i) => path === '/entry/recordings/original/parts/' + i);
+			if (part >= 0 && !searchParams.has('annotations')) {
+				return route.fulfill({path:part === 1 ? 'tests/synthetic.mp4' : 'tests/recording.mp4'});
+			}
 		}
 		if (path === '/entry/paths' && state.report) {
 			if (searchParams.get('version') !== state.report.visit.path_version) state.errors.push('stale path version');
@@ -2553,4 +2569,343 @@ test('two-pass explicit refresh wins a delayed poll and failed access clears an 
 	assert.equal(await page.locator('article').count(),0);
 	assert.equal(await page.getByRole('link',{name:'Robin'}).count(),0);
 	assert.deepEqual(state.writes,[]);
+});
+
+async function recording(t, report = recorded(), width = 1366) {
+	const {page, first, state} = await activity(t, width, report);
+	await first.press('Enter');
+	const panel = page.getByRole('region', {name:'Event recording'});
+	const button = name => panel.getByRole('button', {name, exact:true});
+	const slider = panel.getByRole('slider', {name:'Recording position'});
+	const video = panel.locator('video');
+	async function ready(ms) {
+		await panel.locator('button[aria-disabled=false]').first().waitFor();
+		await panel.locator('input[aria-valuetext="+' + ms / 1000 + 's"]').waitFor();
+	}
+	async function seek(ms) {
+		await slider.fill(String(ms));
+		await ready(ms);
+	}
+	async function open() {
+		await button('Open recording').press('Enter');
+		await ready(0);
+	}
+	return {page, panel, state, first, button, slider, video, open, ready, seek};
+}
+
+test('recording opens clean and seeks on the original clock, including gaps and adjacent parts', async t => {
+	const {page, panel, state, button, slider, video, open, ready, seek} = await recording(t);
+	assert.equal(state.requests.some(p => p.includes('recordings')),false);
+	await open();
+	assert.equal(state.annotated,false);
+	assert.equal(await video.evaluate(v => v.muted && v.paused && v.videoWidth === 640),true);
+	await slider.press('ArrowRight');
+	await ready(100);
+	await slider.press('ArrowRight');
+	await ready(200);
+	assert.equal(await video.evaluate(v => v.currentTime),.2);
+	assert.equal(await panel.getByText(/Robin/).count(),0);
+	assert.equal(state.requests.filter(p => p.endsWith('/parts/0')).length,1);
+	assert.equal(state.requests.filter(p => p.endsWith('/original')).length,3);
+	await seek(2000);
+	await panel.getByText('Video gap · +2s to +2.3s').waitFor();
+	assert.equal(await video.getAttribute('src'),null);
+	await button('Play next part').press('Enter');
+	await button('Pause').waitFor();
+	await button('Pause').press('Space');
+	assert.equal(await video.evaluate(v => v.videoWidth),240);
+	await seek(4000);
+	assert.equal(await video.evaluate(v => v.currentTime),1.7);
+	await button('Play').press('Enter');
+	await page.waitForFunction(() => document.querySelector('video')?.videoWidth === 640);
+	await button('Pause').press('Enter');
+	await seek(1800);
+	await button('Play').press('Enter');
+	await panel.getByText(/Video gap ·/).waitFor();
+	assert.equal(await page.evaluate(() => window.released.length),4);
+	await seek(0);
+	await button('Close recording').press('Enter');
+	assert.equal(await video.count(),0);
+	assert.equal(await page.evaluate(() => window.released.length),5);
+	assert.deepEqual(state.writes,[]);
+});
+
+test('recording overlays fit the displayed picture and use only the current measured stroke', async t => {
+	const {page, panel, button, video, open, ready, seek} = await recording(t);
+	await open();
+	await seek(400);
+	const url = await video.getAttribute('src');
+	// Check the actual decoded image underneath the two overlay locations.
+	assert.equal(await video.evaluate(v => {
+		const c = document.createElement('canvas');
+		c.width = v.videoWidth;
+		c.height = v.videoHeight;
+		const ctx = c.getContext('2d');
+		ctx.drawImage(v,0,0);
+		return ctx.getImageData(192,146,1,1).data[0] > 200 && ctx.getImageData(470,220,1,1).data[2] > 160;
+	}),true);
+	await button('Boxes').press('Space');
+	await ready(400);
+	const boxes = panel.locator('.box');
+	assert.equal(await boxes.count(),2);
+	assert.equal(await panel.getByText(/Robin/).count(),0);
+	await button('Labels').press('Enter');
+	await ready(400);
+	await panel.getByText('Robin · 94% class confidence · 0.4s measured').waitFor();
+	await panel.getByText('Possible cat · 87% class').waitFor();
+	assert.equal(await video.getAttribute('src'),url);
+	async function checkBox(left,top,width,height) {
+		const image = await video.boundingBox();
+		const box = await boxes.first().boundingBox();
+		for (const [actual,expected] of [[box.x-image.x,left*image.width],[box.y-image.y,top*image.height],
+			[box.width,width*image.width],[box.height,height*image.height]]) assert.ok(Math.abs(actual-expected) < 1);
+	}
+	await checkBox(.25,.25,.1,.5);
+	await cameraRender(page, 'recording-labels', video);
+	await page.setViewportSize({width:320,height:844});
+	await checkBox(.25,.25,.1,.5);
+	await seek(600);
+	assert.equal(await boxes.count(),1);
+	await seek(800);
+	assert.equal(await boxes.count(),0);
+	await seek(1000);
+	assert.equal(await boxes.count(),1);
+	assert.equal(await panel.getByText(/Robin/).count(),0);
+	await seek(2300);
+	await checkBox(0,0,.25,.25);
+	await seek(200);
+	await button('Boxes').press('Enter');
+	await ready(200);
+	assert.equal(await boxes.count(),0);
+	await panel.getByText('Robin · 94%').waitFor();
+	await button('Labels').press('Enter');
+	await ready(200);
+	assert.equal(await panel.getByText(/Robin/).count(),0);
+});
+
+test('recording path still keeps direction, breaks, measured offsets and a keyboard timeline', async t => {
+	const {page, panel, state, button, video, open, ready} = await recording(t);
+	await open();
+	await button('Path overview').press('Enter');
+	const subject = panel.getByLabel('Recorded subject');
+	await ready(1000);
+	await subject.press('ArrowDown');
+	await ready(400);
+	assert.equal(await panel.locator('svg rect').count(),1);
+	await subject.press('ArrowUp');
+	await ready(1000);
+	assert.equal(await video.evaluate(v => v.paused && v.currentTime === 1),true);
+	assert.equal(await panel.locator('polyline[marker-end]').count(),2);
+	assert.equal(await panel.locator('svg rect').count(),3);
+	await cameraRender(page,'recording-path',video);
+	await panel.getByText('Recorded path timeline').press('Enter');
+	await button('+0.4s · right · 30% across, 75% down').press('Enter');
+	await ready(400);
+	assert.equal(await video.evaluate(v => v.currentTime),.4);
+	assert.equal(await panel.getByText(/Gap · new start/).count(),2);
+	await panel.getByText(/\+2.3s · Gap/).press('Enter');
+	await ready(2300);
+	assert.equal(await video.evaluate(v => v.currentTime),0);
+	assert.equal(await video.evaluate(v => v.videoWidth),240);
+	state.report.paths.items = [];
+	await button('Path overview').press('Enter');
+	await ready(2300);
+	await button('Path overview').press('Enter');
+	await panel.getByText(/No matching measurements/).waitFor();
+	assert.equal(await panel.locator('polyline').count(),0);
+	await button('Play').press('Enter');
+	await button('Pause').waitFor();
+});
+
+test('recording stays clean through delayed analysis and drops superseded media and names', async t => {
+	const {page, panel, state, button, video, open, ready, seek} = await recording(t, recorded(3,'first_pass_only'), 320);
+	await page.clock.install();
+	await open();
+	await button('Path overview').press('Enter');
+	await panel.getByText(/No matching measurements/).waitFor();
+	assert.equal(state.requests.includes('/entry/paths'),false);
+	assert.equal(await panel.locator('polyline').count(),0);
+	await button('Play').press('Enter');
+	await button('Pause').waitFor();
+	await button('Pause').press('Enter');
+	state.report = recorded();
+	await page.clock.fastForward(10100);
+	await page.getByText(/Complete report/).waitFor();
+	await button('Open recording').waitFor();
+	assert.equal(await video.count(),0);
+	assert.equal(await page.evaluate(() => window.released.length),1);
+	await open();
+	await seek(200);
+	await button('Labels').press('Enter');
+	await ready(200);
+	await panel.getByText('Robin · 94%').waitFor();
+	state.report.strokes[0].person_name = 'New profile';
+	await page.clock.fastForward(9100);
+	await panel.getByText(/measurements changed/).waitFor();
+	assert.equal(await panel.getByText(/Robin|New profile/).count(),0);
+	assert.equal(await video.count(),0);
+	await open();
+	await seek(200);
+	await button('Labels').press('Enter');
+	await panel.getByText('New profile · 94%').waitFor();
+	state.report = recorded(5);
+	delete state.report.visit.recording;
+	await page.getByRole('button',{name:'Refresh', exact:true}).press('Enter');
+	await page.getByText(/Revision 5 ·/).waitFor();
+	assert.equal(await panel.count(),0);
+	assert.equal(await page.evaluate(() => window.released.length),3);
+});
+
+test('recording checks history, clip and identity independently and releases on a denied seek', async t => {
+	const fixture = recorded();
+	fixture.clips = ['drive'];
+	fixture.people = false;
+	const {page, panel, state, button, open, ready, seek, slider} = await recording(t, fixture);
+	const refresh = page.getByRole('button',{name:'Refresh',exact:true});
+	await page.getByText(/Complete report/).waitFor();
+	assert.equal(await panel.count(),0);
+	fixture.clips = ['demo_entry'];
+	await refresh.press('Enter');
+	await open();
+	await seek(400);
+	await button('Labels').press('Enter');
+	await ready(400);
+	await panel.getByText('Possible cat · 87%').waitFor();
+	assert.equal(await panel.getByText(/Robin/).count(),0);
+	fixture.people = true;
+	fixture.strokes[0].identity_observation_id = 'animal';
+	await refresh.press('Enter');
+	await open();
+	await seek(400);
+	await button('Labels').press('Enter');
+	await ready(400);
+	assert.equal(await panel.getByText(/Robin/).count(),0);
+	fixture.failure = 403;
+	await slider.press('ArrowRight');
+	await page.getByText(/Visit access denied/).waitFor();
+	assert.equal(await page.locator('article').count(),0);
+	assert.equal(await page.evaluate(() => window.released.length),2);
+	assert.deepEqual(state.writes,[]);
+});
+
+test('recording discards withdrawn paths, malformed coverage and failed annotation reads', async t => {
+	const {page, panel, state, button, video, open, ready} = await recording(t);
+	await page.clock.install();
+	await open();
+	await button('Path overview').press('Enter');
+	await ready(1000);
+	state.report.paths.items = [];
+	await page.clock.fastForward(9100);
+	await panel.getByText(/measurements changed/).waitFor();
+	assert.equal(await video.count(),0);
+	state.report.index.gaps = [];
+	await button('Open recording').press('Enter');
+	await panel.getByText(/Recording unavailable/).waitFor();
+	assert.equal(await video.count(),0);
+	state.report = recorded();
+	state.report.strokes[0].samples[0].box[2] = 1.1;
+	await open();
+	await button('Boxes').press('Enter');
+	await panel.getByText(/Measurements unavailable/).waitFor();
+	assert.equal(await video.count(),0);
+	await open();
+	state.report.failure = 503;
+	await page.clock.fastForward(9100);
+	await panel.getByText(/Recording unavailable/).waitFor();
+	assert.equal(await video.count(),0);
+	assert.equal(await page.evaluate(() => window.released.length),3);
+	await page.getByText(/Crossing · gate/).waitFor();
+});
+
+test('recording shows missing video, checks expiry locally and clears even a pending transfer on hide', async t => {
+	const fixture = recorded();
+	fixture.index.parts = [];
+	fixture.index.gaps = [[0,6300]];
+	const {page, panel, state, button, video, open} = await recording(t,fixture);
+	await page.clock.install();
+	await button('Open recording').press('Enter');
+	await panel.getByText(/No video available/).waitFor();
+	assert.equal(state.requests.some(p => p.includes('/parts/')),false);
+	await button('Close recording').press('Enter');
+	const refresh = page.getByRole('button',{name:'Refresh',exact:true});
+	state.report = recorded(5);
+	const expiry = new Date(await page.evaluate(() => Date.now()) + 6000).toISOString();
+	state.report.visit.recording.expires_at = state.report.index.expires_at = expiry;
+	await refresh.press('Enter');
+	await page.getByText(/Revision 5 ·/).waitFor();
+	await open();
+	await page.clock.fastForward(6100);
+	await panel.getByText('Recording expired.').waitFor();
+	assert.equal(await video.count(),0);
+	assert.equal(await page.evaluate(() => window.released.length),1);
+	state.report = recorded(6);
+	await refresh.press('Enter');
+	await page.getByText(/Revision 6 ·/).waitFor();
+	let intercepted;
+	const transfer = new Promise(resolve => intercepted = resolve);
+	await page.route('**/recordings/*/parts/**', route => intercepted(route));
+	await button('Open recording').press('Enter');
+	await panel.getByText(/Checking recording/).waitFor();
+	const pending = await transfer;
+	await page.evaluate(() => window.dispatchEvent(new Event('pagehide')));
+	await page.getByText(/History cleared/).waitFor();
+	await pending.fulfill({path:'tests/recording.mp4'});
+	await page.getByRole('button',{name:'Resume history'}).waitFor();
+	assert.equal(await panel.count(),0);
+	assert.equal(await page.evaluate(() => window.released.length),1);
+});
+
+test('recording follows the measured pictures while playing and never labels a gap or later stroke', async t => {
+	const {page, panel, button, video, open, ready} = await recording(t);
+	await open();
+	for (const option of ['Boxes','Labels']) {
+		await button(option).press('Enter');
+		await ready(0);
+	}
+	await video.evaluate(v => {
+		const numbers = v.closest('section');
+		const slider = numbers.querySelector('input');
+		window.samples = {};
+		function inspect() {
+			const box = numbers.querySelector('.box');
+			window.samples[slider.value] = [box?.style.left ?? '', numbers.innerText.includes('Robin')];
+			if (v.src) requestAnimationFrame(inspect);
+		}
+		inspect();
+	});
+	await button('Play').press('Enter');
+	await panel.getByText(/Video gap ·/).waitFor();
+	const samples = await page.evaluate(() => window.samples);
+	// Chromium may drop individual pictures. Check every reported position,
+	// including both reliable runs and unmeasured time.
+	const times = Object.keys(samples).map(Number);
+	assert.ok(times.some(ms => ms >= 200 && ms < 800));
+	assert.ok(times.some(ms => ms >= 1000 && ms < 1600));
+	assert.ok(times.some(ms => ms >= 1600 && ms < 2000));
+	for (const ms of times) {
+		const named = ms >= 200 && ms < 800;
+		const measured = named || (ms >= 1000 && ms < 1600);
+		assert.deepEqual(samples[ms], [measured ? (5 + ms / 20) + '%' : '', named], 'at ' + ms);
+	}
+	assert.equal(await panel.locator('.box').count(),0);
+	assert.equal(await panel.getByText(/Robin/).count(),0);
+});
+
+test('recording starts after a leading gap and drops a stale version before playing again', async t => {
+	const report = recorded();
+	report.index.parts.shift();
+	report.index.gaps = [[0,2300]];
+	const {page, panel, state, button, open, video} = await recording(t, report);
+	await open();
+	await panel.getByText('Video gap · +0s to +2.3s').waitFor();
+	assert.equal(await video.getAttribute('src'),null);
+	await button('Play next part').press('Enter');
+	await button('Pause').waitFor();
+	await button('Pause').press('Enter');
+	state.report.failure = 409;
+	await button('Play').press('Enter');
+	await page.getByText(/Playback changed/).waitFor();
+	assert.equal(await video.count(),0);
+	await button('Open recording').waitFor();
+	assert.equal(await page.evaluate(() => window.released.length),1);
 });

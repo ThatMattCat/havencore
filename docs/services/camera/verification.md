@@ -17,7 +17,7 @@ household activity out of published test results.
 [Sizing](#first-sizing-calculation) · [CPU](#cpu-detection-baseline) · [Coral](#direct-usb-coral-trial) · [Coral image](#coral-image-and-fallback) ·
 [Tracking](#tracker-comparison) · [Face selection](#track-face-selection) · [Shadow](#shadow-comparison) ·
 [Extension kit](#extension-kit) · [Release rehearsal](#isolated-release-rehearsal) · [Test scenes](#required-scenarios) · [Scorecard](#scorecard) ·
-[Vision comparison](#video-model-experiment) · [Connected rehearsal](#connected-system-rehearsal) · [Clear worker reuse](#clear-worker-reuse) · [Private staging](#private-visit-staging) · [Atomic revisions](#atomic-visit-revisions) · [Two-pass rehearsal](#connected-two-pass-rehearsal) · [CPU candidate](#two-pass-release-rehearsal) · [Recorded playback](#recorded-playback) · [Rollout](#release-and-recovery)
+[Vision comparison](#video-model-experiment) · [Connected rehearsal](#connected-system-rehearsal) · [Clear worker reuse](#clear-worker-reuse) · [Private staging](#private-visit-staging) · [Atomic revisions](#atomic-visit-revisions) · [Two-pass rehearsal](#connected-two-pass-rehearsal) · [CPU candidate](#two-pass-release-rehearsal) · [Recorded playback](#recorded-playback) · [Dashboard player](#dashboard-recording-review) · [Rollout](#release-and-recovery)
 
 ## Single-server budget
 
@@ -6746,6 +6746,59 @@ Each read verifies the sealed set. A range triggers a new encode. These
 results do not establish sustained throughput under concurrent recording
 and analysis. Keep the pilot off. No household access, USB trial,
 installation, deployment or real notification.
+
+### Dashboard recording review
+
+CAM-29b, 2026-12-23 UTC. Built the [static dashboard](../../../services/agent/frontend/README.md#build-and-check)
+in a private temporary copy with Node 20.19.5 and Chromium 151.
+Intercepted HTTP and WebSockets. Repeat the [browser cases](../../../services/agent/frontend/tests/dashboard.test.js)
+from the frontend directory with matching dependencies installed.
+
+```sh
+npm run build
+npm test
+CAMERA_RENDER_DIR="$(mktemp -d)" node --test --test-name-pattern='^recording' tests/dashboard.test.js
+```
+
+- **Media and clock.** The [fixtures](../../../services/agent/frontend/tests/visits.js)
+  pair a generated 640 × 360 silent AVC clip with 240 × 128 bars.
+  Checked clean playback, decoded pixels under the two subjects, a
+  leading gap, a 300 ms interruption, an adjacent join, forward and
+  backward seeks, an entirely missing interval and a delayed report.
+  The [player](../../../services/agent/frontend/src/routes/activity/Recording.svelte)
+  holds one part and pauses at gaps. There can be a delay while loading
+  a new part. Part changes and closing the view released the old URLs.
+- **Drawing.** The [reader](../../../services/agent/frontend/src/routes/activity/recording.js)
+  joins measured paths by member, anchor and exact sample time.
+  A single point, two separate arrows, a later unnamed stroke,
+  tentative animal type and class confidence stayed distinct. Browser
+  playback can skip pictures. Checked the reported frame times across
+  both passes and separately sought to the shared picture at 400 ms.
+  A seek could briefly show new labels over the previous picture.
+  Kept both layers hidden through repaint and checked again.
+- **Rechecks.** Detail and index reads precede playback and seeks and
+  repeat after nine seconds while open. The path still also rechecks
+  paths. Exercised dashboard headers, independent clip and people access,
+  mismatched identity, expiry, late transfer after hiding, revised
+  analysis, stale version, replacement name, withdrawn path, malformed
+  coverage and boxes, denial and outage. Changes discard the affected
+  view. A new open starts clean. The text sequence and separate member
+  evidence keep their existing access rules.
+- **Generated camera export.** In a temporary browser check, mapped
+  the [CAM-29a export](#recorded-playback) to simulated dashboard reads.
+  The five-second part from HEVC played with its measured boxes.
+  Sought to 100, 1,800, 4,900, 2,400 and 100 ms. The first pixel's red
+  values were 47, 126, 79, 154 and 47. The normalized box left edge
+  and height matched the index within 0.001 at each seek.
+
+All 83 cases passed, including nine recording cases. Reviewed the path
+still and overlays with reduced motion, keyboard input, 320 and 1366 px
+widths and 100% and 200% text. No horizontal overflow. Compact numbers
+leave room for the subjects at large text sizes and match the full
+labels below. The [coverage inventory](../../../../havencore-companion-app/docs/mobile-coverage.md#cameras-and-people)
+checked 20 pages and 190 route references. Phone playback remains open.
+No household data, device install, physical trial, deployment or alerts.
+Combined load, recovery and device decoding remain unverified.
 
 ## Release and recovery
 
