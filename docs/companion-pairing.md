@@ -920,14 +920,34 @@ docker compose exec agent python -m selene_agent.devices visits PAIRING_UUID
 The [recording API](api-reference.md#recorded-visit-playback) uses the
 same history and clip grants for local event video and timed boxes.
 Only people access adds names. The trusted dashboard has access to
-all of these when private reads are connected. The [dashboard event
-player](#dashboard-event-recordings) has been checked offline. Phone
-controls are pending. The new recording mode stays off.
+all of these when private reads are connected. The [dashboard](#dashboard-event-recordings)
+and [phone](#phone-event-recordings) players have been checked offline.
+The new recording mode stays off.
 
 The original `/me` scopes stay unchanged for compatibility. Use
 `GET /api/companion/pairing/visits/access` for the current selections.
 A shared display, snapshot permission or people permission alone has no
 visit access. Nothing here enables recording or microphone analysis.
+
+### Phone event recordings
+
+In the [offline Android build](services/camera/verification.md#phone-recording-review),
+open **More → Camera visits** on an unlocked personal phone. Select a
+visit and tap **Open recording**. A silent event can be ready before
+analysis finishes. The slider includes missing time. Playback pauses
+at gaps. **Play next part** skips to the next available picture.
+
+Choose **Path overview** to see one subject’s path on a paused picture.
+Squares mark separate starts and arrows show direction. Use **Recorded
+path timeline** to seek to a measured point. **Play** returns to video.
+Turn on **Boxes** and **Labels** independently. Match numbers to the
+text below the picture. Class confidence describes the object type.
+Only a separate identification can supply a name for that pass.
+
+After a change, reopen the recording. If playback fails, read **Sequence**
+or try **Show object paths** with history access alone. Leaving the app
+clears private media. See the [phone guide](../../havencore-companion-app/docs/phone-guide.md#snapshots-and-visits)
+for older clips and refresh after an outage.
 
 ### Dashboard event recordings
 

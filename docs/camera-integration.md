@@ -2,9 +2,9 @@
 
 **Current direction.** [Record Clear locally during the event](#local-event-recording).
 Fluent supplies the immediate report. Detailed tracking and recognition
-wait for closure. The [queue](next-steps.md#next-steps) starts with CAM-29c.
+wait for closure. The [queue](next-steps.md#next-steps) starts with CAM-29d.
 
-**Through CAM-29b, 2026-12-23 UTC.** The existing dashboard is live.
+**Through CAM-29c, 2026-12-24 UTC.** The existing dashboard is live.
 The new worker has tracked two front-camera passes in a temporary trial.
 Everyday processing still uses the existing HA face capture and routines.
 Frigate still records. The trial reader is gone. The CPU 0.35.4 image is
@@ -26,7 +26,8 @@ published Clear measurements and guarded identities together.
 [Camera 0.35.24 and the agent](services/camera/verification.md#recorded-playback)
 served playable parts and optional annotations. The [dashboard event
 player](services/camera/verification.md#dashboard-recording-review)
-ran in an isolated build only. These checks used generated inputs.
+and [phone player](services/camera/verification.md#phone-recording-review)
+ran in isolated builds only. These checks used generated inputs.
 No new processor owns a household camera.
 
 Use [Next steps](next-steps.md#next-steps) as the single checklist for
@@ -87,7 +88,7 @@ and its calibration checks intact.
 | [CAM-26](#cam-26) · Detection, clients and release | All seven offline steps complete. [Connected recovery](services/camera/verification.md#connected-two-pass-rehearsal) and [CPU release checks](services/camera/verification.md#two-pass-release-rehearsal) passed. | Keep the worker off and history-only. No hardware or rollout approval. |
 | [CAM-27](#cam-27) · Local event video | All three offline steps complete. [Guarded recording](services/camera/verification.md#guarded-event-recording) kept generated H.264 and HEVC through activity, late arrivals and continuation. | Keep recording off. Use finalized media and closed visits for the next phase. |
 | [CAM-28](#cam-28) · Deferred analysis | Both offline steps complete. [Closed recording replay](services/camera/verification.md#recorded-replay) and [recorded reports](services/camera/verification.md#recorded-reports) passed. | One history amendment preserves the original. Client playback follows in CAM-29. |
-| [CAM-29](#cam-29) · Event review | [Playback API](api-reference.md#recorded-visit-playback) and [dashboard](services/camera/verification.md#dashboard-recording-review) verified offline. | Add the phone controls and rehearse recovery. |
+| [CAM-29](#cam-29) · Event review | [Playback API](api-reference.md#recorded-visit-playback), [dashboard](services/camera/verification.md#dashboard-recording-review) and [phone](services/camera/verification.md#phone-recording-review) verified offline. | Rehearse combined load and recovery. Physical decoding remains open. |
 | [CAM-15 to CAM-20](#from-rehearsal-to-daily-use) · Real service | Only limited trials and dashboard release completed | Approved comparison, calibration, one-camera history, selected options, stability and expansion. |
 
 **CAM-26e · History-only baseline, 2026-12-23 UTC.** Server runtime `7cfa53b`,
@@ -235,8 +236,9 @@ history and identity grants independent. Use the existing visit UI.
    revised results and access loss. Keep a text timeline available.
    The [dashboard player](companion-pairing.md#dashboard-event-recordings)
    passed [generated checks](services/camera/verification.md#dashboard-recording-review).
-   Use the [paired contract](../../havencore-companion-app/docs/wire-protocol.md#recorded-visit-playback)
-   for the phone implementation.
+   The [phone player](companion-pairing.md#phone-event-recordings)
+   passed [simulated checks](services/camera/verification.md#phone-recording-review)
+   with the [paired contract](../../havencore-companion-app/docs/wire-protocol.md#recorded-visit-playback).
 3. **29d — Integrated check.** Rehearse both codecs, short and long
    visits, rollback, disk pressure and deletion. Demonstrate playback
    even when no face is found or analysis fails. Record what still needs

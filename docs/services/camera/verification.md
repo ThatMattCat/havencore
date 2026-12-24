@@ -17,7 +17,7 @@ household activity out of published test results.
 [Sizing](#first-sizing-calculation) · [CPU](#cpu-detection-baseline) · [Coral](#direct-usb-coral-trial) · [Coral image](#coral-image-and-fallback) ·
 [Tracking](#tracker-comparison) · [Face selection](#track-face-selection) · [Shadow](#shadow-comparison) ·
 [Extension kit](#extension-kit) · [Release rehearsal](#isolated-release-rehearsal) · [Test scenes](#required-scenarios) · [Scorecard](#scorecard) ·
-[Vision comparison](#video-model-experiment) · [Connected rehearsal](#connected-system-rehearsal) · [Clear worker reuse](#clear-worker-reuse) · [Private staging](#private-visit-staging) · [Atomic revisions](#atomic-visit-revisions) · [Two-pass rehearsal](#connected-two-pass-rehearsal) · [CPU candidate](#two-pass-release-rehearsal) · [Recorded playback](#recorded-playback) · [Dashboard player](#dashboard-recording-review) · [Rollout](#release-and-recovery)
+[Vision comparison](#video-model-experiment) · [Connected rehearsal](#connected-system-rehearsal) · [Clear worker reuse](#clear-worker-reuse) · [Private staging](#private-visit-staging) · [Atomic revisions](#atomic-visit-revisions) · [Two-pass rehearsal](#connected-two-pass-rehearsal) · [CPU candidate](#two-pass-release-rehearsal) · [Recorded playback](#recorded-playback) · [Dashboard player](#dashboard-recording-review) · [Phone player](#phone-recording-review) · [Rollout](#release-and-recovery)
 
 ## Single-server budget
 
@@ -6799,6 +6799,56 @@ labels below. The [coverage inventory](../../../../havencore-companion-app/docs/
 checked 20 pages and 190 route references. Phone playback remains open.
 No household data, device install, physical trial, deployment or alerts.
 Combined load, recovery and device decoding remain unverified.
+
+### Phone recording review
+
+CAM-29c, 2026-12-24 UTC. Used an isolated copy of the companion,
+JDK 17, SDK 35, Robolectric native graphics and mock HTTPS on loopback.
+Repeat from the companion checkout with the cached Android test runtime.
+
+```sh
+./gradlew --offline :app:testDebugUnitTest --tests '*.RecordingTest' --tests '*VisitHistoryTest.recording*'
+python3 scripts/check-mobile-coverage.py
+```
+
+- **Same event.** The [recording tests](../../../../havencore-companion-app/app/src/test/kotlin/ai/havencore/companion/RecordingTest.kt)
+  pair the dashboard’s generated silent AVC scene with the same
+  6,300 ms clock. Media3 parsed the 640 × 360 track and accepted
+  seeks to 400, 1,400 and 200 ms. Simulated callbacks exercised
+  the [phone controls](../../companion-pairing.md#phone-event-recordings),
+  the gap at 2,000–2,300 ms, the adjacent part at 4,300 ms,
+  replay and backward seeking. Parts load individually. Each seek
+  rechecks the report and index, even within the same downloaded part.
+- **Drawing.** The [visit tests](../../../../havencore-companion-app/app/src/test/kotlin/ai/havencore/companion/VisitHistoryTest.kt)
+  render Compose over a still decoded offline from the 400 ms picture.
+  Checked the two boxes, numbered labels, tentative type, separate
+  class confidence and measured time. The name disappears on a later
+  stroke. A simplified path keeps separate starts and arrows even when
+  only the recording index marks a break. A single point stays separate.
+  Checked keyboard input, accessible slider actions, a 390 dp light
+  layout, 320 dp dark at 200% text and an 800 dp dynamic color layout.
+  See `app/build/reports/visits/recording-*.png`.
+- **Privacy and recovery.** Checked the paired headers and full reads,
+  no clip or people grant, local expiry rejection, stale version,
+  changed name, withdrawn path, changed report, access lost during
+  transfer, interruption and offline recovery. An older detail with no
+  recording starts no recording read. Missing measurements leave clean
+  playback. An empty interval or unsupported decoder leaves the sequence.
+  A kiosk has no visit session. No new grants or dashboard requests.
+- **Generated camera export.** In a separate temporary Android test,
+  mapped the [CAM-29a export](#recorded-playback) to phone fields with
+  a synthetic path version and no people access. Coverage stayed the
+  same before and after analysis. The reader matched all 59 measured
+  pictures across the 5,000 ms cut. Media3 parsed the first five-second
+  part from HEVC. Its reported seek positions matched the sample starts
+  at 100, 1,800, 4,900, 2,400 and 100 ms.
+
+See the [companion build record](../../../../havencore-companion-app/docs/companion-roadmap.md#implementation-handoff).
+These tests simulate the decoder surface. Physical decoding, frame
+release timing, resizing at part changes, playback stalls, touch,
+TalkBack, system insets and interruption on a real phone remain open.
+Combined load and recovery follow separately. No household media,
+installation, deployment, hardware trial or alerts.
 
 ## Release and recovery
 

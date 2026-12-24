@@ -88,6 +88,13 @@ type. A closed visit can still improve. Compare the number of tracks
 with the observations in **Sequence**. When the selected path changes,
 check the subject and the new start before continuing playback.
 
+**CAM-29 follow-up.** The [dashboard](../../companion-pairing.md#dashboard-event-recordings)
+and [personal phone](../../companion-pairing.md#phone-event-recordings)
+now have an offline check for **Open recording**. Compare the clean
+picture with **Boxes** and **Labels**. The **Path overview** uses a
+still from that recording. Inspect the timeline across separate starts.
+A later pass can be unnamed even if the earlier one was identified.
+
 ### Decide whether to review
 
 **People → Activity** on the dashboard (`detections`) and **Camera activity**

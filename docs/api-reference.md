@@ -1111,7 +1111,10 @@ agent checks again after transfer. A stale version returns 409. Discard
 old parts, names and geometry on changes, expiry, loss of access or a
 failed recheck. Fetch fresh detail before resuming. A path or recording
 can disappear at an unchanged version. Keep responses in memory only.
-See the [Android contract](../../havencore-companion-app/docs/wire-protocol.md#recorded-visit-playback).
+The [Android reader](../../havencore-companion-app/docs/wire-protocol.md#recorded-visit-playback)
+uses a full GET for each selected part and adds the part start to
+Media3 picture timestamps. Compare the [phone](services/camera/verification.md#phone-recording-review)
+and [dashboard](services/camera/verification.md#dashboard-recording-review) checks.
 
 ### Private visit analysis
 

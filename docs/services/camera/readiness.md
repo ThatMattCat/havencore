@@ -80,7 +80,9 @@ coverage can leave the first report unchanged.
 **CAM-29a update.** Camera 0.35.24 and the agent served [silent playback
 and optional timed measurements](verification.md#recorded-playback)
 on generated visits. Exact history and clip permissions apply. Only
-people access adds names. Client controls, physical decoding, sustained
+people access adds names. The [dashboard](verification.md#dashboard-recording-review)
+and [phone](verification.md#phone-recording-review) controls passed
+isolated checks in CAM-29b and CAM-29c. Physical decoding, sustained
 capacity, recognition quality and rollout remain unverified.
 
 The paired pilot and [panorama comparison](verification.md#supervised-decoder-crops)

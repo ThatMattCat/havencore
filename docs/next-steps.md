@@ -186,13 +186,20 @@ grants and isolated builds. No device install, hardware trial or rollout.
   with companion roadmap `9ad20d6`. Checked 190 routes. Parts load
   individually. No rollout, device trial or combined load check.
 
-- [ ] CAM-29c · Review the same event on a granted personal phone
+- [x] CAM-29c · Review the same event on a granted personal phone
   Support the overview, toggles and timed boxes. Check seeking, fallback,
   offline refresh, corrections, access loss, accessibility and older
   servers. Keep kiosk access separate. Record hardware checks still due.
   See the [paired contract](../../havencore-companion-app/docs/wire-protocol.md#recorded-visit-playback)
   and [dashboard checks](services/camera/verification.md#dashboard-recording-review).
   Update the open event review group in the mobile inventory.
+  Companion `d7d7721` passed [phone checks](services/camera/verification.md#phone-recording-review),
+  debug assembly, lint (10 unrelated warnings), 520 tests, generated
+  Media3 seeks, 190 route references, queue tests and changed links.
+  Updated the [roadmap](../../havencore-companion-app/docs/companion-roadmap.md#implementation-handoff),
+  inventory, guides, wire and API notes, plan, readiness and board.
+  Simulated surfaces only. Device decoding and TalkBack remain open.
+  No installation, rollout, hardware trial or combined load check.
 
 - [ ] CAM-29d · Rehearse capture, deferred analysis and playback together
   Use generated single and simultaneous events with competing load.
@@ -200,6 +207,8 @@ grants and isolated builds. No device install, hardware trial or rollout.
   clients, late arrivals, cleanup, restart, rollback and package recovery.
   Compare live coverage and background drain, record outstanding limits
   and stop before rollout. No automatic performance tuning loop.
+  Reuse [dashboard](services/camera/verification.md#dashboard-recording-review)
+  and [phone](services/camera/verification.md#phone-recording-review) checks.
 
 ### CAM-23 · Independent detection on Fluent
 

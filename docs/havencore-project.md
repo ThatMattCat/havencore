@@ -87,9 +87,13 @@ for both clean parts and optional timed strokes. History and clip
 grants are required. Only people access adds current names.
 [CAM-29b](services/camera/verification.md#dashboard-recording-review)
 verified clean playback, the path still and optional overlays in an
-isolated dashboard build. Open the [phone comparison](../../havencore-companion-app/docs/mobile-coverage.md#cameras-and-people)
-for CAM-29c. Recheck the current detail and index for playback and seeks,
-including on an unchanged version. No grant changes.
+isolated dashboard build. [CAM-29c](services/camera/verification.md#phone-recording-review)
+verified the same event in the personal phone UI with mock HTTPS and
+simulated frames. The [phone comparison](../../havencore-companion-app/docs/mobile-coverage.md#cameras-and-people)
+now includes recording review. Recheck the detail and index for playback
+and seeks, including on an unchanged version. No grant changes.
+CAM-29d combines capture, replay and client checks under load. Physical
+Android decoding and accessibility checks need separate scheduling.
 Keep recording and replay off.
 
 **Earlier two-pass work.**
@@ -396,8 +400,8 @@ is checked out alongside this repository.
 ### Dashboard coverage
 
 The [Android inventory](../../havencore-companion-app/docs/mobile-coverage.md)
-covers 20 dashboard pages and 136 action groups as of 2026-12-23.
-The phone comparison includes 89 native, 15 partial and 21 open groups.
+covers 20 dashboard pages and 136 action groups as of 2026-12-24.
+The phone comparison includes 90 native, 15 partial and 20 open groups.
 Eleven dashboard-only groups cover Permissions, dashboard stills, visit grouping, camera
 recipient selection, HA discovery and the calibration simulator.
 Phones filter visits by camera. Other search filters remain on the dashboard.
