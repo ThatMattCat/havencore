@@ -76,6 +76,8 @@ def _dashboard(request: Request):
     require_dashboard(request, "camera-rules")
 
 
+# Not mounted by the agent since the shadow service was removed (2026-12-24).
+# The policy and alert tests save through it, so this goes with them.
 router = APIRouter(
     prefix="/camera-rules", route_class=PrivateRoute, dependencies=[Depends(_dashboard)]
 )

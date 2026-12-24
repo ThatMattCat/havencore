@@ -13,41 +13,20 @@ from uuid import UUID
 
 import aiohttp
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
-from fastapi.exceptions import RequestValidationError
-from fastapi.routing import APIRoute
 from pydantic import TypeAdapter
 
 from selene_agent.api import camera_health, face_review, visit_playback, visit_recap
 from selene_agent.api import visit_models as wire
+from selene_agent.api.private_routes import HEADERS as _HEADERS
+from selene_agent.api.private_routes import PrivateRoute, deny, require_dashboard
 from selene_agent.utils.conversation_db import conversation_db
 from selene_agent.utils.device_registry import Device
-from selene_agent.utils.origins import is_same_host_origin
 
 _ROOT = "http://camera-shadow:6070/v1"
 _TOKEN = Path("/run/camera-visits/read")
 _REVIEW = Path("/run/camera-visits/review")
 _EDIT = Path("/run/camera-visits/edit")
-_HEADERS = {"Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff"}
 _PATH_KEY = secrets.token_bytes(32)
-
-
-def deny(status=404):
-    raise HTTPException(status, "Camera activity unavailable", headers=_HEADERS)
-
-
-class PrivateRoute(APIRoute):
-    def get_route_handler(self):
-        handle = super().get_route_handler()
-
-        async def private(request):
-            try:
-                response = await handle(request)
-            except RequestValidationError:
-                deny(422)
-            response.headers.update(_HEADERS)
-            return response
-
-        return private
 
 
 def _read_token(path):
@@ -132,21 +111,6 @@ class Reader:
     def require(self, camera):
         if camera not in self.access.visit_cameras:
             deny(403)
-
-
-def require_dashboard(request: Request, marker: str):
-    headers = request.headers
-    if (
-        headers.getlist("x-havencore-dashboard") != [marker]
-        or "authorization" in headers
-        or headers.getlist("sec-fetch-site") not in ([], ["same-origin"])
-        or len(headers.getlist("origin")) > 1
-        or (
-            ("origin" in headers or request.method != "GET")
-            and not is_same_host_origin(headers.get("origin"), headers.get("host"))
-        )
-    ):
-        deny(403)
 
 
 async def _dashboard(request: Request):
@@ -640,6 +604,8 @@ def routes(prefix, authorize, filters=wire.Filters):
     return router
 
 
+# Not mounted by the agent since the shadow service was removed (2026-12-24).
+# The paired reader tests still compare both readers, so this goes with them.
 dashboard = routes("/camera-visits", _dashboard, wire.Timeline)
 
 

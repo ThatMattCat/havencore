@@ -29,7 +29,6 @@ from selene_agent.providers import build_provider
 from selene_agent.providers.vllm import VLLMProvider
 from selene_agent.utils.session_pool import SessionOrchestratorPool
 from selene_agent.utils.origins import install_origin_policy
-from selene_agent.services.camera_bridge import camera_bridge
 
 # API routers
 from selene_agent.api.chat import router as chat_router, ws_router as chat_ws_router
@@ -52,11 +51,7 @@ from selene_agent.api.camera_events import router as camera_events_router
 from selene_agent.api.agent import router as agent_router
 from selene_agent.api.logs import ws_router as logs_ws_router
 from selene_agent.api.pairing import router as pairing_router
-from selene_agent.api.camera_visits import dashboard as camera_visit_router
 from selene_agent.api import visit_analysis
-from selene_agent.api.camera_rules import router as camera_rules_router
-from selene_agent.api.camera_calibration import router as camera_calibration_router
-from selene_agent.api.camera_setup import router as camera_setup_router
 from selene_agent.api.permissions import router as permissions_router
 from selene_agent.api.push import router as push_router
 from selene_agent.utils import log_stream
@@ -353,8 +348,7 @@ async def lifespan(app: FastAPI):
 
     logger.info("Selene Agent initialized successfully")
 
-    async with camera_bridge():
-        yield
+    yield
 
     logger.info("Shutting down Selene Agent")
     try:
@@ -418,10 +412,6 @@ app.include_router(camera_overview_router, prefix="/api")
 app.include_router(camera_events_router, prefix="/api")
 app.include_router(agent_router, prefix="/api")
 app.include_router(pairing_router, prefix="/api")
-app.include_router(camera_visit_router, prefix="/api")
-app.include_router(camera_calibration_router, prefix="/api")
-app.include_router(camera_setup_router, prefix="/api")
-app.include_router(camera_rules_router, prefix="/api")
 app.include_router(permissions_router, prefix="/api")
 app.include_router(push_router, prefix="/api")
 app.include_router(chat_ws_router, prefix="/ws")
