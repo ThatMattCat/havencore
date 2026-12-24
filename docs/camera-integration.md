@@ -1,45 +1,9 @@
-# HavenCore camera progress and remaining work
+# HavenCore camera implementation history
 
-**Current direction.** [Record Clear locally during the event](#local-event-recording).
-Fluent supplies the immediate report. Detailed tracking and recognition
-wait for closure. The [coding queue](next-steps.md#next-steps) is complete.
-Keep processing off pending separate [rollout decisions](next-steps.md#owner-approved-rollout).
-
-**Through CAM-29d, 2026-12-24 UTC.** The existing dashboard is live.
-The new worker has tracked two front-camera passes in a temporary trial.
-Everyday processing still uses the existing HA face capture and routines.
-Frigate still records. The trial reader is gone. The CPU 0.35.4 image is
-local and off. The 0.35.5 focus change, 0.35.6 Fluent walk, 0.35.7
-decoder cleanup, 0.35.8 Clear windows, 0.35.9 independent Clear
-tracks, 0.35.10 object search, 0.35.11 private visit staging, 0.35.12
-recognition within Clear, 0.35.13 atomic visit revisions, 0.35.14
-review and deletion checks, the 0.35.15 guarded two-pass worker,
-0.35.16 history reads, 0.35.17 split detection and 0.35.18 load
-counters have only been tested on generated inputs. The
-[connected rehearsal](services/camera/verification.md#connected-two-pass-rehearsal)
-simulated Coral and kept the worker history-only. The [0.35.18 CPU
-candidate](services/camera/verification.md#two-pass-release-rehearsal)
-is packaged locally and off. The [0.35.21 guarded recorder](services/camera/verification.md#guarded-event-recording)
-uses the 0.35.19 writer and 0.35.20 storage. The
-[0.35.22 replay worker](services/camera/verification.md#recorded-replay)
-tracked closed recordings. [Camera 0.35.23](services/camera/verification.md#recorded-reports)
-published Clear measurements and guarded identities together.
-[Camera 0.35.24 and the agent](services/camera/verification.md#recorded-playback)
-served playable parts and optional annotations. The [dashboard event
-player](services/camera/verification.md#dashboard-recording-review)
-and [phone player](services/camera/verification.md#phone-recording-review)
-ran in isolated builds only. The [combined rehearsal](services/camera/verification.md#recording-and-review-rehearsal)
-checked simultaneous events, recovery and both players on generated inputs.
-No new processor owns a household camera.
-
-Use [Next steps](next-steps.md#next-steps) as the single checklist for
-the [camera plan](camera-plan.md).
-`haven-next --show` previews the first open item. `fresh next` in Codex
-starts the sequence. Each verified item gets its own commit and hands
-off once. Stop on a blocker or an empty queue. Update the milestone
-below when a phase finishes or the route changes. Keep measurements in
-[verification](services/camera/verification.md) and separately approved
-physical results on the [board](havencore-project.md#device-checks).
+See [camera goals and status](next-steps.md#camera-goals-and-status)
+for what works on the owner's cameras. Use only real feeds or
+recordings from them. The [current workflow](next-steps.md#workflow)
+supersedes the old milestones, test instructions and handoffs below.
 
 ## Goal · One visit in two passes
 

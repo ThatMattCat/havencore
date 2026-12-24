@@ -3,10 +3,10 @@
 Read [AGENTS.md](../AGENTS.md) and the [active workflow](../docs/next-steps.md#workflow)
 first. Update affected docs with each step. Consult the [shared board](../docs/havencore-project.md)
 for decisions, deployment and device checks. Read the Android checkout's instructions before editing it.
-Keep server ideas in [todo.md](../docs/todo.md). Use synthetic data
-and keep credentials, private content and device identifiers out of
-logs and handoffs. Coding work alone does not authorize deployments,
-device access, real notifications or live household actions.
+Keep server ideas in [todo.md](../docs/todo.md). Use only real feeds or
+recordings from the owner's cameras. Read-only camera checks are routine.
+Keep credentials, media and device identifiers out of logs and handoffs.
+Deployments, device changes and sending alerts need an owner request.
 
 ## Repository map
 
@@ -62,7 +62,7 @@ docker compose exec -T -w /app agent python -m pytest --ignore=tests/test_integr
 Build the dashboard with `npm ci` and `npm run build` in
 `services/agent/frontend`. With both checkouts, verify coverage using
 `python3 ../havencore-companion-app/scripts/check-mobile-coverage.py`.
-Report simulated tests, rollout and hardware evidence separately.
+For cameras, report what happened on the actual equipment.
 
 ## Build and runtime
 

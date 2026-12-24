@@ -40,23 +40,17 @@ python3 scripts/check-mobile-coverage.py
 ./gradlew :app:assembleDebug :app:lintDebug :app:testDebugUnitTest
 ```
 
-Use synthetic data for both roles. Cover revocation, stale data and
-recovery without repeating a write. Record local results separately
-from deployment, APK installation and [hardware checks](havencore-project.md#device-checks).
+For camera work, use only live feeds or real recordings from the owner's
+cameras and check playback on the actual clients. Report what was
+observed in [device checks](havencore-project.md#device-checks).
 Review and commit each repository separately.
 
 ### Coding queue
 
-The [active workflow](next-steps.md#workflow) covers both checkouts.
-Put coding tasks under `## Next steps`, grouped by `###` headings. Keep
-the short section guidance before its first checkbox. Start each task
-with `- [ ] ` and indent its details by two spaces. Keep separately
-authorized work under a different level-two heading. Update affected
-docs with each task and link verification details from its completion note.
-
-Preview with `python3 scripts/next-step.py` or `haven-next --show`.
-Aim for a request within the 1,000-byte new-chat limit. Test selection,
-completion and errors with `python3 -m unittest discover -s scripts -p test_next_step.py`.
+The [workflow](next-steps.md#workflow) covers both checkouts. Put tasks
+under `## Next steps`. Write the request after `- [ ] ` and indent any
+details by two spaces. Preview just that task with `python3 scripts/next-step.py`
+or `haven-next --show`.
 
 ## Development Environment Setup
 
@@ -144,7 +138,8 @@ docker compose config --quiet
 Follow [Getting started](getting-started.md) for certificates, both
 offline model snapshots and image weights before starting the stack.
 Starting nginx also starts its dependencies. Use a development environment
-with isolated databases and synthetic fixtures.
+with isolated databases. Use the [camera workflow](next-steps.md#workflow)
+for checks against the owner's cameras.
 
 ### Development Workflow
 

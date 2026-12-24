@@ -14,19 +14,22 @@ supports [natural conversation](#ask-selene-on-shared-displays) and
 device proposals. The separate [mounted tablet checks](#device-checks)
 remain open.
 
-**Camera dashboard live, 2026-12-23 UTC.** [All cameras](services/camera/runbook.md#first-run)
-at `/cameras` lists Home Assistant camera entities without a manual
-inventory. [Live discovery](services/camera/verification.md#live-dashboard-release)
-passed. The owner selected dashboard stills. Phone and display grants
-are unchanged. Both devices have the [lakeside design](../../havencore-companion-app/docs/companion-roadmap.md#implementation-handoff).
-Both APKs include the [Kiosk power and banner update](#deployment-and-hardware-evidence).
-The temporary comparison ended with the original services restored.
-Keep Frigate recording, the existing face service and routines
-authoritative, the new processor off and
-`AUTONOMY_CAMERA_ALERTS={}`. The [continuous recording plan](camera-plan.md#continuous-recording-plan)
-is future work.
+**Cameras, 2026-12-24 UTC.** See the [six goals and current status](next-steps.md#camera-goals-and-status)
+and [live checks](#device-checks). The owner reset the plan. Both
+repositories use only real camera feeds or their actual recordings.
+Use the real client for playback. If evidence is missing, report the gap.
+Future handoffs contain only the chosen task. Companion `ff6eae0`
+uses the same workflow. Checked the launcher from both repositories
+and task selection against 50 previous queue revisions. The previous
+queue is in Git at `bfbd9a4:docs/next-steps.md`.
 
-**Current integration.** [CAM-21](camera-integration.md) connects motion
+### Earlier camera work
+
+These notes describe the earlier builds and decisions. The
+[shared workflow](next-steps.md#workflow) supersedes their test and
+handoff instructions.
+
+**Earlier integration.** [CAM-21](camera-integration.md) connects motion
 to recognition, measured object paths and a shared visit experience.
 The first [generated handoff](services/camera/verification.md#motion-to-face-handoff)
 used real CPU detection and scripted matcher replies.
@@ -1833,6 +1836,14 @@ household media, real notifications and deployment remain separate.
     device changes or real notifications.
 
 ## Device checks
+
+**Cameras, 2026-12-24 UTC.** The deployed dashboard API reported six
+available and seven disabled Home Assistant views. All three enabled
+stills decoded in memory, two at 4608 × 1728 and one at 7680 × 2160.
+Home Assistant may cache stills. This checks image access only.
+The existing face service reported ready and connected to MQTT.
+No visit worker was running in Compose. `GET /api/camera-visits/access`
+returned 503. No images saved, service changes or notifications.
 
 **Kiosk, 2026-12-23 UTC.** After the [Ask Selene rollout](#deployment-and-hardware-evidence),
 the tablet held the screen awake on AC at 80 percent with charging

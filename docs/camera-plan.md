@@ -1,10 +1,10 @@
 # HavenCore cameras
 
-**Current work.** [Record events locally](camera-integration.md#local-event-recording)
-at original Clear quality. Keep live Fluent detection and initial
-reports. Wait for closure before detailed tracking or recognition.
-Review the same visit with a path overview and optional video overlays.
-SMB and continuous recording can follow independently.
+See [camera goals and status](next-steps.md#camera-goals-and-status)
+for the current plan. Use only the owner's live cameras or their actual
+recordings. The earlier proposals and test procedures below are for reference.
+
+## Earlier design and implementation
 
 **History-only baseline.** See [progress and remaining work](camera-integration.md#milestones).
 Keep Fluent for the first report. [Combined CPU replay](services/camera/verification.md#combined-clear-replay)
@@ -143,7 +143,7 @@ can run independently of Frigate, a second server or VM passthrough.
 
 | Start here | Purpose |
 |---|---|
-| [Active queue](next-steps.md) | Production readiness, integration and staged rollout decisions |
+| [Camera goals and status](next-steps.md) | Real camera results and shared queue |
 | [Implementation history](havencore-project.md#camera-work) | Completed steps, ownership and verification evidence |
 | [Service design](services/camera/design.md) | Components, contracts, extension points, configuration and upgrades |
 | [Verification and rollout](services/camera/verification.md) | Test scenes, hardware budget, Coral trial, quality measures and recovery |

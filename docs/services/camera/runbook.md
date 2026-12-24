@@ -24,10 +24,9 @@ face service and routines remain in charge. New processing stays off.
    be cached upstream and can bypass worker masks. **Close still** drops
    the picture. **Disable stills** blocks further dashboard requests.
 
-Stop here for normal use. These controls leave processing, recordings,
-phone grants, kiosk streams and notification settings alone.
-To try settings without changing a camera, open **Calibration**.
-It runs a simulation on labeled examples.
+These controls leave processing, recordings, phone grants, kiosk streams
+and notification settings alone. Use only real camera feeds or recordings
+from them for [camera checks](../../next-steps.md#workflow).
 
 **Direct motion testing** uses a separate [temporary worker](../../../services/camera/README.md#local-motion-trial).
 It can follow motion without turning on general motion alerts on the
@@ -44,7 +43,7 @@ Enabling dashboard stills does not start the worker.
 
 ## Release decisions
 
-A live check or deployment still needs owner approval. For dashboard
+Read-only camera checks are routine. Deployments need an owner request. For dashboard
 access, verify the matching agent, static build and nginx configuration,
 restricted network and recovery path. Keep `camera-shadow`, overlays
 and pilot off and `AUTONOMY_CAMERA_ALERTS={}`. Check the list first.
@@ -52,7 +51,7 @@ Media access and location changes are separate actions.
 
 For a full service upgrade or a change to who captures, stores or sends
 events, use the [operator appendix](operator.md) and
-[staged approvals](../../next-steps.md#owner-approved-rollout). Discovery
+[rollout guidance](../../next-steps.md#owner-approved-rollout). Discovery
 cannot identify all subscribers, privacy rules or recovery dependencies.
 
 ## Stop controls
@@ -69,5 +68,5 @@ The [private checklist](operator.md#approved-scope-checklist),
 
 ## Disposable command checks
 
-The [isolated commands](operator.md#disposable-command-checks) use synthetic
-fixtures. Keep them separate from a household installation.
+The [old command examples](operator.md#disposable-command-checks) are
+historical. Never run them against the household installation.

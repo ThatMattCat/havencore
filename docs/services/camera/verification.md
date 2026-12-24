@@ -2,17 +2,11 @@
 
 [Owner plan](../../camera-plan.md) · [Service design](design.md) · [Owner walkthrough](owner-review.md#repeat-the-review) · [Queue](../../next-steps.md) · [Past evidence](../../havencore-project.md#camera-work)
 
-These are proposed experiments and release criteria. The
-[offline smoke test](../../../services/camera/README.md#offline-smoke-test)
-covers synthetic logic only. The [USB check](#usb-coral-results) used
-generated pixels. [Dashboard discovery](#live-dashboard-release) is live.
-The [limited comparison](#temporary-camera-comparison) ended early.
-Extended trials and the new processor rollout remain pending.
-Use generated fixtures and isolated data stores for coding.
-Record hardware checks,
-deployment, phone installation and owner observations separately on the
-board. Keep images, private audio, addresses, device IDs, names and
-household activity out of published test results.
+See [current status](../../next-steps.md#camera-goals-and-status) and
+[real camera results](../../havencore-project.md#device-checks). Use only
+the owner's live cameras or recordings from them. The old experiments
+and test instructions below are historical. Keep images, private audio,
+addresses, names and household activity out of published results.
 
 [Sizing](#first-sizing-calculation) · [CPU](#cpu-detection-baseline) · [Coral](#direct-usb-coral-trial) · [Coral image](#coral-image-and-fallback) ·
 [Tracking](#tracker-comparison) · [Face selection](#track-face-selection) · [Shadow](#shadow-comparison) ·

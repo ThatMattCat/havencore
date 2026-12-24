@@ -82,11 +82,7 @@ The [optional camera service](services/camera/README.md) groups related observat
 
 [Home Assistant camera discovery](docs/services/camera/verification.md#live-dashboard-release) is live on my dashboard. The existing face service and [camera routines](docs/services/agent/autonomy/cameras.md) handle everyday events. **Frigate still records.** Continuous recording in HavenCore is [planned](docs/camera-plan.md#continuous-recording-plan).
 
-**Direct video processing is experimental and off by default.** A [temporary camera trial](docs/services/camera/verification.md#live-one-login-walk) tracked a person on both walks past the camera. Timing between streams remains unverified. The trial ran without face matching or saving visits. The [end-to-end rehearsal](docs/services/camera/verification.md#connected-system-rehearsal) used generated inputs. Keep new camera alerts disabled with `AUTONOMY_CAMERA_ALERTS={}` outside isolated tests.
-
-In [two-pass tests](docs/camera-integration.md#cam-26), the lower-resolution feed produced the first report. Buffered high-resolution video then added detail to the same visit. The [CPU candidate](docs/services/camera/verification.md#two-pass-release-rehearsal) passed isolated upgrade and recovery checks. Live comparison and calibration still need separate approval.
-
-The [next camera phase](docs/camera-integration.md#local-event-recording) will save original-quality event video locally, then add detailed paths and recognition to the same visit after it closes. The [private recorder](docs/services/camera/verification.md#visit-recording-recovery) has saved and recovered silent H.264 and HEVC recordings for generated visits only. The worker stays off.
+**The new visit service is off.** A [front-camera walk](docs/services/camera/verification.md#live-one-login-walk) detected a person on both passes. The new recorder, post-event recognition and dashboard and phone players still need to work together on an actual event. See [camera goals and status](docs/next-steps.md#camera-goals-and-status).
 
 ---
 
@@ -342,12 +338,12 @@ havencore/
 
 | | |
 |---|---|
-| [Next steps](docs/next-steps.md) | Active coding queue and separately authorized camera rollout |
+| [Goals and status](docs/next-steps.md) | Camera results and shared work queue |
 | [Shared HC plan](docs/havencore-project.md) | Milestones, verification and open decisions |
 | [Camera quick start](docs/services/camera/runbook.md) | Discover Home Assistant cameras, set locations and request stills |
 | [Camera service](services/camera/README.md) | Local video, tracking, sound, visits and offline replay |
 | [Face recognition](docs/services/face-recognition/README.md) | Recognition, review, gallery references and retention |
-| [Camera progress](docs/camera-integration.md) and [roadmap](docs/camera-plan.md) | Trial results, remaining work and rollout |
+| [Camera history](docs/camera-integration.md) and [design](docs/camera-plan.md) | Earlier decisions and implementation details |
 | [Android coverage](https://github.com/ThatMattCat/havencore-companion-app/blob/main/docs/mobile-coverage.md) | Phone actions, dashboard administration and gaps |
 | [Companion pairing](docs/companion-pairing.md) | Phone grants, room displays, alerts, playback and management |
 | [Architecture](docs/architecture.md) | System diagrams, data flow, scaling notes |

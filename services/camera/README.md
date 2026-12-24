@@ -16,38 +16,18 @@ The [shadow service](#shadow-service) compares object tracks with coarse
 legacy burst outcomes. A separate [private RTSP source](#private-rtsp-inputs)
 can feed the same scanner. [Local motion](#local-motion-trial) can start
 tracking work directly from video, with no sensor or broker trigger.
-The [production path audit](../../docs/services/camera/readiness.md)
-distinguishes worker behavior from library tests. The existing face
-service still owns normal capture, recognition and review. Generated
-visits support a separate [opt-in owner review](#review-generated-visits).
-The [single-camera pilot](#single-camera-pilot) pairs an exclusive RTSP
-writer with a guard on both legacy trigger paths. The pilot and its
-[separate audio input](#pilot-sound) default off. The [two-pass worker](#guarded-two-pass-worker)
-is an explicit history-only option for one generated camera.
-Use the [two-pass rehearsal](#rehearse-two-passes-through-the-agent) to
-check one generated camera through the agent and back to legacy ownership.
-The [CPU candidate](../../docs/services/camera/verification.md#two-pass-release-rehearsal)
-has passed isolated release checks. Keep processing off.
-The [next architecture](../../docs/camera-integration.md#local-event-recording)
-copies original Clear video to local storage and defers detailed
-analysis until the event closes. The [guarded recorder](#guarded-event-recording)
-uses the [private writer](#local-event-recording) and [visit storage](#visit-recording-storage)
-on generated inputs. [Recorded replay](#recorded-replay) can scan those
-originals after closure and [revise the same visit](#recorded-reports).
-Both options default off. [Recorded playback](#recorded-playback) serves
-silent parts and optional measurements. The [recording rehearsal](#rehearse-recording-and-review)
-checks the dashboard and personal phone with the same generated clips.
-The [paired rehearsal](#rehearse-a-connected-visit) covers optional consumers.
-The [private preflight](../../docs/services/camera/preflight.md) compares
-a local worksheet with settings and inventory. Run the synthetic example
-from the checkout or source archive. The checker stays outside the
-service image and wheel. Actual inventory needs separate owner approval.
-Start with the [operator runbook](../../docs/services/camera/runbook.md)
-for scope, startup order, stop controls, recovery and switchback.
-See the [design](../../docs/services/camera/design.md)
-and [verification plan](../../docs/services/camera/verification.md).
-The [extension and upgrade guide](EXTENDING.md) covers the offline
-benchmark kit, dependency and model inventories, contracts and rollback.
+For [current camera work](../../docs/next-steps.md#camera-goals-and-status)
+use only live feeds or recordings from the owner's cameras. See the
+[real camera check](../../docs/services/camera/operator.md#one-camera-checklist).
+The offline examples and test commands below document earlier development.
+They are outside the current workflow. Keep private data out of those tools.
+
+The existing face service handles normal capture and review. The
+[single-camera pilot](#single-camera-pilot) can [save Clear video](#guarded-event-recording)
+and [analyze it after closure](#recorded-replay) to [update one visit](#recorded-reports).
+[Playback](#recorded-playback) supports optional paths and labels.
+These features are off. See the [operator guide](../../docs/services/camera/operator.md)
+for service changes and recovery.
 
 ## Offline smoke test
 
@@ -1311,14 +1291,7 @@ whichever comes first. Both calls share a deadline, masks and
 camera-plane deduplication. Motion alone cannot write a person visit,
 establish identity or generate an unknown-face review.
 
-For offline verification use the [benchmark prerequisites](#reproduce-the-benchmark)
-and the pinned model. The loopback test serves generated video only.
-
-```sh
-HAVEN_CAMERA_TEST_LOOPBACK=1 python -m unittest discover -s tests -p test_motion.py -v
-```
-
-**Live runs require separate approval.** The [trial](haven_camera/motion_trial.py)
+The [read-only trial](haven_camera/motion_trial.py)
 takes one enabled CPU shadow camera and the paired video endpoints for
 the same host. Use a trusted isolated network, a read-only installation,
 disabled swap and core dumps, and no persistent console logging. Copy
@@ -1427,26 +1400,9 @@ command above still checks rewind without calibration. Walk mode skips
 that full-picture rewind and never starts the pilot, a gallery client,
 any writer or an audio reader.
 
-**Offline rehearsal.** From `services/camera` use the [kit environment](EXTENDING.md#first-run)
-with video and detection extras and the [pinned SSD](#reproduce-the-benchmark).
-Set `HAVEN_CAMERA_TEST_MODEL` to its absolute local path. This command
-uses generated video only, one or two loopback peers and temporary synthetic
-files on Linux tmpfs. It needs no camera configuration or credentials.
+Use the [real front-camera walk](../../docs/services/camera/operator.md#video-only-walk).
 
-```sh
-OPENBLAS_NUM_THREADS=1 HAVEN_CAMERA_TEST_LOOPBACK=1 HAVEN_CAMERA_TEST_WALK=1 \
-  timeout --kill-after=3s 220s python -B -m unittest discover -s tests -p 'test_*walk.py' -v
-```
-
-The [front walk tests](tests/test_front_walk.py) check startup, private
-inputs, [two passes on Fluent](../../docs/services/camera/verification.md#fluent-tracking-check)
-and stopping. The [video tests](tests/test_walk.py) exercise
-the command with CPU detection,
-then the supervised crop path at 7680 × 2160 with a painted detector.
-See [results and limits](../../docs/services/camera/verification.md#video-only-walk-rehearsal).
-Stop here unless the owner approves a specific [timed walk](../../docs/services/camera/operator.md#video-only-walk).
-
-**Interpreting an approved run**
+**Interpreting the results**
 
 - `--verified-upright-view SUB_W SUB_H MAIN_W MAIN_H` attests that the
   operator verified the same upright field, crop and seam. Both sizes are
@@ -1494,7 +1450,7 @@ Stop here unless the owner approves a specific [timed walk](../../docs/services/
 
 #### One-login front walk
 
-For a separately approved front-camera walk, follow the
+For a front-camera walk, follow the
 [operator instructions](../../docs/services/camera/operator.md#one-login-for-the-front-camera).
 The walker runs just `services/camera/walk` after operator preparation.
 The [launcher](walk) runs a disposable read-only Linux CPU container
@@ -2591,8 +2547,8 @@ No recording setting changes.
 ## Single-camera pilot
 
 Camera 0.31.0 adds `haven-camera-pilot` for **one selected camera on one
-Linux host**. Use generated inputs in isolation. Keep normal capture on
-the face service and `AUTONOMY_CAMERA_ALERTS={}` outside the tests.
+Linux host**. Keep normal capture on the face service and
+`AUTONOMY_CAMERA_ALERTS={}` until a rollout is requested.
 No Compose profile starts the pilot. The existing shadow command refuses
 production settings. Read the [ownership checks](../../docs/services/camera/verification.md#single-camera-ownership)
 and [rollout boundary](../../docs/next-steps.md#owner-approved-rollout).
@@ -2776,8 +2732,7 @@ for coverage and remaining limits.
 
 Camera 0.35.21 adds `local_recording` to camera settings v1. It defaults
 off and is omitted from portable templates. No shipped profile enables it.
-Use only generated streams, the [disposable catalog](#prepare-a-disposable-catalog)
-and a private local volume. Keep one paired RTSP binding with
+Use a private catalog and a private local volume. Keep one paired RTSP binding with
 `main_stream: true` and `allow_clips: true`. Both the binding and camera
 must be free of masks. Never remove required exclusions to enable recording.
 Use `mode: production`, `owner: pilot` and `delivery: dry_run` with a fresh
@@ -2840,8 +2795,8 @@ See [guarded recording results](../../docs/services/camera/verification.md#guard
 ### Recorded replay
 
 Camera 0.35.22 adds an optional [background worker](haven_camera/recorded_replay.py)
-to [guarded event recording](#guarded-event-recording). Use generated
-media only. With writers stopped, run `haven-camera-settings init` on
+to [guarded event recording](#guarded-event-recording). With writers
+stopped, run `haven-camera-settings init` on
 the disposable catalog to add `camera_recording_replays` and
 `camera_recording_boxes`. In a new approved revision add these camera
 fields to the recording example.

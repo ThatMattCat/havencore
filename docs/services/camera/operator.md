@@ -11,32 +11,12 @@ change. See [rollout decisions](../../next-steps.md#owner-approved-rollout).
 
 ## One camera checklist
 
-1. **Rehearse offline.** For the front-camera walk, run the
-   [generated video diagnostic](../../../services/camera/README.md#video-only-walk-diagnostic)
-   and stop before any real stream. For a later pilot, run the
-   [connected check](../../../services/camera/README.md#rehearse-a-connected-visit)
-   and [panorama check](../../../services/camera/README.md#rehearse-full-resolution-matching)
-   with generated inputs. For independent Clear replay use the
-   [isolated worker](../../../services/camera/README.md#guarded-two-pass-worker)
-   and [agent rehearsal](../../../services/camera/README.md#rehearse-two-passes-through-the-agent)
-   with disposable inputs and history only. Check the [CPU package and
-   recovery limits](verification.md#two-pass-release-rehearsal). Rehearse
-   [original recording](../../../services/camera/README.md#guarded-event-recording)
-   and [recorded replay](../../../services/camera/README.md#recorded-replay)
-   separately with generated, unmasked video and disposable storage.
-   For [recorded reports](verification.md#recorded-reports) also check
-   the guarded matcher, one amendment, clean original playback and
-   erasure of the timed series. Check [recorded playback](verification.md#recorded-playback)
-   through both agent prefixes with generated media. Confirm a removed
-   clip grant denies even a range and that private reads stay on the
-   trusted network. Keep recognition off for capture alone.
-   Leave the pilot off.
-   Record missed passes, unknown reviews, gaps,
-   stale frames, resource use and whether erasure survived restart.
-   Stop here without approval for a specific camera, scope and time limit.
+1. **Check a real event.** Use the owner's live camera or footage from it.
+   Compare each observed pass with what HavenCore detected. Report missed
+   subjects, gaps and any part of the event that could not be checked.
 2. **Start within scope.** The [video-only walk](#video-only-walk)
    needs only a temporary reader. Keep Frigate, legacy capture and routines
-   in place. Compare moving subjects alongside traffic. For approved paired
+   in place. Compare moving subjects alongside traffic. For paired
    checks also review geometry, time offset, uncertainty and any crop
    deadlines. Leave matching, retained media and delivery off.
    A later history pilot needs its own
@@ -51,23 +31,18 @@ change. See [rollout decisions](../../next-steps.md#owner-approved-rollout).
    settings as a new revision and re-pin. Preserve erasures and current
    restrictions. Never combine an unpause and [legacy switchback](#rollback-and-switchback).
    If eligible, verify zero pilot readers and fresh legacy permission
-   on the same binding. Otherwise stay stopped. Record aggregate results
-   separately from the rehearsal.
+   on the same binding. Otherwise stay stopped. Record aggregate results.
 
 ### Video-only walk
 
-**Approval required.** In a fresh conversation agree on the front camera,
-time limit, stop operator and whether masked crop delivery is in scope.
-Keep Frigate, HA capture, routines and alerts unchanged. No audio, gallery,
-recognition, retained media, visit writes, settings changes or deployment.
+Use the front camera in read-only mode. Keep Frigate, Home Assistant
+capture, routines and alerts running as usual.
 
 #### One login for the front camera
 
-Agree on one mode for a three-minute session with the standalone front
-camera. Use [Fluent alone](verification.md#fluent-tracking-check) for
-tracking. Choose paired mode only with approval for Clear and a need
-to compare when the same movement reaches both feeds. Neither mode
-handles head crops. Check startup before anyone walks.
+Use Fluent alone for tracking. Paired mode compares when the same
+movement reaches Fluent and Clear. The launcher runs for up to three
+minutes. Check startup before anyone walks.
 
 **Walker.** After the operator says the prompt is ready, run
 `services/camera/walk` from the repository in an SSH tab with logging off.
@@ -90,7 +65,7 @@ and credentials out of chat, command arguments and notes.
 # Tracking on Fluent alone
 services/camera/walk prepare fluent "$model"
 
-# Only for approved timing and tracking on both feeds
+# Timing and tracking on both feeds
 services/camera/walk prepare paired "$model"
 ```
 
@@ -125,7 +100,7 @@ separate approval before any head crops.
    before reusing the example sizes. Stop if uncertain and clean up
    the trial files.
 2. **Start once.** Example for verified reference sizes and a window of
-   at least two minutes. Shorten both timers within the approval. Leave
+   at least two minutes. Adjust both timers to the observation window. Leave
    `--crops` off unless the owner included it and both roles already have
    reviewed timing. Append that flag to this same invocation if eligible.
 
@@ -242,9 +217,8 @@ Do not replay missed triggers, outbox events or notifications.
 
 This worksheet covers changes to capture, storage, recognition or delivery.
 [Dashboard discovery](runbook.md#first-run) requires no worksheet.
-For a read-only review agree on systems, records, operator and time
-window with the owner. Stop at verified facts and gaps. Copying data,
-recovery, deployment, sampling, trials and delivery need their own scope.
+Read-only camera checks are routine. Use the worksheet for changes to
+production capture or delivery.
 
 Use the [private worksheet](preflight.md#collect-only-within-the-approved-scope)
 only within the approved boundary. Keep the alias key separate. Store

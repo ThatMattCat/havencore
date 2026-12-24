@@ -28,7 +28,7 @@ class NextStepTest(unittest.TestCase):
             text=True,
         )
 
-    def test_one_open_item_and_its_section_only(self):
+    def test_only_the_open_item_and_its_details(self):
         queue = """# Queue
 - [ ] Outside
 ## Next steps
@@ -50,17 +50,9 @@ See [guide](guide.md).
 """
         result = self.run_queue(queue)
         self.assertEqual(result.returncode, 0, result.stderr)
-        for expected in (
-            "First open", "Required checks", "Outstanding blocker", "### Current",
-            "[guide](guide.md)", "docs/next-steps.md", "Update affected docs", "fresh next",
-            "local `main`", "reuse `work/havencore`", "No push",
-        ):
-            self.assertIn(expected, result.stdout)
-        for excluded in ("Outside", "Earlier", "Old evidence", "Later", "Live trial"):
-            self.assertNotIn(excluded, result.stdout)
+        self.assertEqual(result.stdout, "First open\nRequired checks\n\nOutstanding blocker\n")
         advanced = self.run_queue(queue.replace("[ ] First open", "[x] First open"))
-        self.assertIn("Later", advanced.stdout)
-        self.assertNotIn("Outstanding blocker", advanced.stdout)
+        self.assertEqual(advanced.stdout, "Later\nMore context\n")
 
     def test_completion_is_silent_even_with_pending_rollout(self):
         result = self.run_queue("## Next steps\n- [x] Done\n## Rollout\n- [ ] Live trial\n")

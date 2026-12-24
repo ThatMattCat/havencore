@@ -30,81 +30,11 @@ The [device trial](havencore-project.md#device-checks) is tracked separately.
 
 ## Camera service follow-ups
 
-[One evolving visit](camera-integration.md#cam-25), the dashboard, the
-phone and the [CPU candidate](services/camera/verification.md#two-pass-release-rehearsal)
-passed synthetic checks. The [integrated rehearsal](services/camera/verification.md#recording-and-review-rehearsal)
-completed the offline [local event recording and review](camera-integration.md#local-event-recording) work.
-Keep [rollout](next-steps.md#owner-approved-rollout) separate.
-
-- **After local recording is reliable**, revisit SMB when the owner has
-  a share. Preserve local recording IDs, queue limits, verified copies,
-  deletion and recovery through outages. The [24/7 recorder](camera-plan.md#continuous-recording-plan)
-  remains separate.
-
-- **Later, consider best-effort Fluent recognition** only if prompt
-  identity becomes useful. Measure quality and impact on capture first.
-  Keep all face matching after closure for the current architecture.
-
-- **If paired timing is still needed**, build on the [timeout reporting](services/camera/verification.md#fluent-tracking-check)
-  in CAM-23d. Give diagnostic recovery its own measured, bounded work
-  budget and stop promptly. Retain the selector limits.
-  [Synthetic replay](services/camera/verification.md#timing-probe-cost)
-  reproduced timeouts but cannot establish their physical cause.
-
-- **After the one-camera pilot**, queue [multi-camera ownership](camera-integration.md#from-rehearsal-to-daily-use).
-  Test independent guards, revocation, erasure and switchback while
-  other cameras keep running. Before expansion, compare bounded parallel
-  CPU detection for Fluent against the [overlap measurements](services/camera/verification.md#simultaneous-camera-activity)
-  and [USB load check](next-steps.md#coral-load-check). Measure recording
-  loss and post-event backlog separately from live detection.
-  Review [runtime and packaging](../services/camera/README.md#coral-image-and-device-free-check)
-  and continuous reliability before considering Coral for daily use.
-
-- **Validate direct tracking before expanding CAM-16.** The
-  [temporary motion trial](services/camera/verification.md#direct-motion-trial)
-  confirmed both walks. The moving pass had much less coverage than the
-  paused pass. Repeat with and without competing motion, distance and
-  lighting changes. Check the second close crop, possible animal false
-  positives, parked vehicles, track fragmentation and misses by pass.
-  The [one-login walk](services/camera/verification.md#live-one-login-walk)
-  covered a parked vehicle. Moving traffic remains unverified on the
-  front camera. Any new live comparison requires separate approval.
-  Compare window counts with ground truth.
-  The [offline rehearsal](services/camera/verification.md#video-only-walk-rehearsal)
-  covered generated motion and crop delivery. Check true
-  packet loss separately from nominal timing jitter. For the paired
-  selector, verify preview and main geometry, delay and uncertainty
-  on each role before testing crops. Keep weak, distant and rear views
-  out of unknown reviews.
-  The earlier burst cannot be reconstructed from single saved stills.
-  The [guarded rehearsal](services/camera/verification.md#guarded-face-matching)
-  checked visit decisions with generated inputs. The [connected replay](services/camera/verification.md#connected-system-rehearsal)
-  uses painted classes and a virtual clock for the long visit. Actual
-  model accuracy, stream timing under load and gallery query costs
-  remain open. Record separately authorized trials under
-  [device checks](havencore-project.md#device-checks).
-
-Follow the [active queue](next-steps.md) for production readiness.
-The [camera plan](camera-plan.md) and [completed steps](havencore-project.md#camera-work)
-cover the earlier face work.
-CAM-01a preserves HA source IDs. CAM-02b covers per-camera quality.
-CAM-05e and CAM-10c group visits and suppress duplicate alerts while
-keeping new arrivals visible. Avoid a blanket trigger cooldown that
-could discard a second person or a better face.
-
-- **[Continuous recording](camera-plan.md#continuous-recording-plan).**
-  Keep Frigate recording. Prototype weeks of playback on ZFS over SMB,
-  bounded outage buffering and verified recovery with generated video.
-  Schedule separately from event processing and release work.
-- **Retained per-camera status for outside subscribers.** CAM-12a
-  includes health and freshness for HavenCore clients. If an external
-  HA card needs status on reconnect, evaluate retained per-camera
-  MQTT state with expiry, offline handling and removal on deregistration.
-  Keep the existing global lifecycle topic unretained.
-- **Alternative local scene models.** Use the [camera video comparison](services/camera/verification.md#video-model-experiment)
-  if selected clips still miss important actions or slow interactive
-  work. Compare larger frame budgets and a dedicated worker separately
-  from changing the chat model.
+The [camera goals and status](next-steps.md#camera-goals-and-status)
+replace the old task list. Use only real feeds or recordings from
+the owner's cameras. [Continuous recording](camera-plan.md#continuous-recording-plan)
+and storage on a network share remain longer-term ideas. Frigate is
+the current recorder.
 
 ## Stretch goals
 
