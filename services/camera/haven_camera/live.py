@@ -20,7 +20,7 @@ import tempfile
 import time
 import traceback
 from collections import Counter, deque
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from urllib.parse import quote
 
@@ -42,7 +42,7 @@ MODEL = Path(os.environ.get("CAMERA_MODEL", "/models/ssd_mobilenet_v1_12.onnx"))
 MEDIA = Path(os.environ.get("CAMERA_MEDIA", "/media"))
 PORT = int(os.environ.get("CAMERA_PORT", "6020"))
 MAX_GB = float(os.environ.get("CAMERA_MAX_GB", "100"))
-QUIET_MS = int(os.environ.get("CAMERA_QUIET_MS", "8000"))
+QUIET_MS = int(os.environ.get("CAMERA_QUIET_MS", "20000"))
 MAX_EVENT_MS = int(os.environ.get("CAMERA_MAX_EVENT_MS", "300000"))
 EVENTS = MEDIA / "events"
 STAGING = MEDIA / "staging"
@@ -82,12 +82,31 @@ def moving(track) -> bool:
     return max(xs) - min(xs) > 0.02 or max(ys) - min(ys) > 0.04
 
 
+def clear_start(source, camera, wanted_ms, floor_ms):
+    """Where a clip may begin so that it shares no Clear with the one before.
+
+    A recording begins at the key frame before its start. If that frame is
+    older than the previous clip's end, begin at the first key frame after
+    it instead. None means that key frame has not arrived yet.
+    """
+    buffer = source.buffers.get((camera, "main")) if source else None
+    ring = buffer.ring if buffer else None
+    if floor_ms is None or ring is None:
+        return wanted_ms
+    keys = [p.observed_ms for p in ring._packets.values() if p.sample.header.keyframe]
+    before = [k for k in keys if k <= wanted_ms]
+    if before and before[-1] >= floor_ms:
+        return wanted_ms
+    return next((k for k in keys if k >= floor_ms), None)
+
+
 class Event:
     def __init__(self, state, update, frame, pre_ms):
         stamp = update.source
         self.state = state
         self.camera = state.camera
         self.t0 = stamp.observed_ms - pre_ms
+        self.wanted_ms = self.t0
         self.trigger_ms = stamp.observed_ms
         self.last_active = stamp.observed_ms
         when = stamp.observed_at
@@ -117,6 +136,18 @@ class Event:
     def record(self):
         if self.rec is not None or self.rec_attempts >= 50:
             return
+        # The previous clip's exact end is known once it is sealed.
+        if self.state.finishing and millis() - self.trigger_ms < 10000:
+            return
+        start = clear_start(
+            self.state.source, self.camera, self.wanted_ms, self.state.clear_end
+        )
+        if start is None:
+            return
+        if start != self.t0:
+            for sample in self.samples:
+                sample["t"] += self.t0 - start
+            self.t0 = start
         self.rec_attempts += 1
         try:
             STAGING.mkdir(parents=True, exist_ok=True)
@@ -186,6 +217,7 @@ class Event:
             segments = []
             for i, seg in enumerate(video.segments):
                 rows = list(seg.presentation())
+                self.state.clear_end = max(self.state.clear_end or 0, rows[-1][2])
                 segments.append(
                     {
                         "file": f"clear/{i}.mp4",
@@ -197,7 +229,12 @@ class Event:
                         "size": [seg.width, seg.height],
                     }
                 )
+            wall = lambda ms: (  # noqa: E731
+                self.started_at + timedelta(milliseconds=ms - (self.trigger_ms - self.t0))
+            ).isoformat()
             extra["clear"] = {
+                "from": wall(min(s["start"] for s in segments)),
+                "to": wall(max(s["end"] for s in segments)),
                 "segments": segments,
                 "dropped": video.dropped,
                 "gaps": [
@@ -247,6 +284,7 @@ class State:
         self.health = {}
         self.errors = deque(maxlen=20)
         self.manual_until = 0
+        self.clear_end = None  # where the last saved Clear clip stopped
 
     def snapshot(self):
         source = self.source
@@ -353,6 +391,8 @@ async def capture(state: State):
 
 def close(state: State, end_ms, reason):
     event, state.event = state.event, None
+    if event.rec is not None:
+        state.clear_end = max(state.clear_end or 0, end_ms)
     task = asyncio.create_task(event.finish(end_ms, reason))
     state.finishing.add(task)
     task.add_done_callback(state.finishing.discard)
