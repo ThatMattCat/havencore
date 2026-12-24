@@ -10,7 +10,7 @@
 		recorded: 'Analysing Clear',
 		analysed: 'Clear analysed',
 		empty: 'Nothing moving, video not kept',
-		fluent_only: 'Fluent only',
+		fluent_only: 'No Clear video',
 		analysis_failed: 'Analysis failed'
 	};
 
@@ -27,6 +27,11 @@
 	let showStatic = $state(false);
 	let busy = $state(false);
 	let hideEmpty = $state(true);
+	let camera = $state(''); // the camera in the live card
+	let only = $state(''); // the camera whose events are listed, or all
+	let offered = $state(null); // Home Assistant cameras, while the picker is open
+	let pickBusy = $state('');
+	let pickNote = $state(null); // { ok, text }
 	let people = $state([]);
 	let naming = $state(null); // { track, file }
 	let choice = $state('');
@@ -80,7 +85,7 @@
 
 	async function record() {
 		busy = true;
-		await fetch(`${API}/record?seconds=15`, { method: 'POST' }).catch(() => {});
+		await fetch(`${API}/record?seconds=15&camera=${encodeURIComponent(cam?.id ?? '')}`, { method: 'POST' }).catch(() => {});
 		setTimeout(() => { busy = false; refresh(); }, 1500);
 	}
 
@@ -106,6 +111,51 @@
 			);
 		}
 		return data;
+	}
+
+	async function openPicker() {
+		pickNote = null;
+		try {
+			offered = await get('cameras/available');
+		} catch {
+			offered = [];
+			pickNote = { ok: false, text: 'Could not read the camera list from Home Assistant.' };
+		}
+	}
+
+	async function addCamera(device) {
+		pickBusy = device.device;
+		pickNote = null;
+		try {
+			const added = await send(`${API}/cameras?device=${encodeURIComponent(device.device)}`);
+			pickNote = { ok: true, text: `Added ${added.name}. Its person, vehicle and animal sensors now open events.` };
+			camera = added.id;
+			await Promise.all([refresh(), openPicker()]);
+		} catch (error) {
+			pickNote = { ok: false, text: `${device.name} was not added: ${error.message}` };
+		} finally {
+			pickBusy = '';
+		}
+	}
+
+	async function removeCamera(row) {
+		if (!confirm(`Stop watching ${row.name}? Its saved events stay.`)) return;
+		pickBusy = row.id;
+		await fetch(`${API}/cameras/${row.id}`, { method: 'DELETE' }).catch(() => {});
+		pickBusy = '';
+		await refresh();
+		if (offered) await openPicker();
+	}
+
+	const KINDS = ['person', 'vehicle', 'animal', 'motion'];
+
+	// What opened an event, in words.
+	function opener(event) {
+		const trigger = event.trigger;
+		if (!trigger || trigger.source === 'fluent') return 'the Fluent detector';
+		if (trigger.source === 'manual') return '“Record now”';
+		const kinds = [...new Set(trigger.sensors.filter((s) => s.on <= event.pre_roll_ms && KINDS.includes(s.kind)).map((s) => s.kind))];
+		return `the camera's ${kinds.filter((k) => k !== 'motion').join(' and ') || 'own'} sensor`;
 	}
 
 	async function reanalyse(id) {
@@ -269,45 +319,106 @@
 	});
 
 	const tracks = $derived((detail?.analysis?.tracks ?? []).filter((t) => showStatic || !t.static));
-	const hidden = $derived(events.filter(isEmpty).length);
-	const shown = $derived(hideEmpty ? events.filter((e) => !isEmpty(e) || e.id === selected) : events);
+	const cams = $derived(health?.cameras ?? []);
+	const cam = $derived(cams.find((c) => c.id === camera) ?? cams[0] ?? null);
+	const ha = $derived(health?.home_assistant);
+	const nameOf = (id) => cams.find((c) => c.id === id)?.name ?? id;
+	const listed = $derived(only ? events.filter((e) => e.camera === only) : events);
+	const hidden = $derived(listed.filter(isEmpty).length);
+	const shown = $derived(hideEmpty ? listed.filter((e) => !isEmpty(e) || e.id === selected) : listed);
 </script>
 
 {#if issue}<p class="issue">{issue}</p>{/if}
 
 <section class="card">
 	<div class="row">
-		<h2>Live — {health?.camera ?? 'camera'}</h2>
-		<span class="pill" class:ok={health?.healthy}>{health?.healthy ? 'Feeds healthy' : 'Not connected'}</span>
-		{#if health?.event}<span class="pill rec">Recording {health.event}</span>{/if}
-		{#if health?.analysing}<span class="pill">Analysing {health.analysing}</span>{/if}
+		<h2>Live</h2>
+		{#each cams as row (row.id)}
+			<button class="btn sm" aria-pressed={cam?.id === row.id} onclick={() => (camera = row.id)}>
+				{row.name}{row.event ? ' · recording' : ''}
+			</button>
+		{/each}
+		{#if cam}
+			<span class="pill" class:ok={cam.healthy}>{cam.healthy ? 'Clear connected' : 'Not connected'}</span>
+			{#if cam.event}<span class="pill rec">Recording {cam.event}</span>{/if}
+		{/if}
+		{#if health?.analysing}<span class="pill">Analysing {health.analysing}{health.queued ? ` · ${health.queued} waiting` : ''}</span>{/if}
 		<span class="grow"></span>
 		<label><input type="checkbox" bind:checked={showLive} /> Live view</label>
-		<button class="btn sm" disabled={busy} onclick={record}>Record 15 s now</button>
+		<button class="btn sm" disabled={busy || !cam} onclick={record}>Record 15 s now</button>
 	</div>
-	{#if showLive}
-		<img class="live" src={`${API}/live.jpg?t=${liveTick}`} alt="Latest Fluent frame with detections" />
+	{#if showLive && cam}
+		<img class="live" src={`${API}/live.jpg?camera=${cam.id}&t=${liveTick}`} alt={`Latest Fluent picture from ${cam.name}`} />
 	{/if}
-	{#if health}
+	{#if cam}
 		<p class="meta">
-			Fluent {health.sub?.size?.join('×') ?? '—'} · Clear {health.main?.size?.join('×') ?? '—'} ·
-			{health.main?.ring?.seconds ?? 0} s of Clear in memory ({health.main?.ring?.mib ?? 0} MiB) ·
-			{health.counts?.events ?? 0} events since start · {health.counts?.restarts ?? 0} reconnects
+			{#if cam.trigger === 'fluent'}
+				<span class="warn">The Fluent detector is opening events{ha?.connected ? ' because this camera has no person, vehicle or animal sensor' : ', because Home Assistant has been unreachable for over ' + Math.round((ha?.fallback_after_s ?? 300) / 60) + ' minutes'}.</span>
+			{:else}
+				Events open on this camera's own sensors:
+				{#each KINDS.filter((k) => cam.sensors[k]) as kind (kind)}
+					<span class="sensor" class:on={cam.sensors[kind].state === 'on'} title={cam.sensors[kind].entity}>{kind}{kind === 'motion' ? ' (extends only)' : ''}</span>
+				{/each}
+				{#if cam.rules.length}· {cam.rules.filter((r) => r.state === 'on').length} of {cam.rules.length} line and area rules on (extend only){/if}
+				{#if ha && !ha.connected}<span class="warn"> · Home Assistant is unreachable ({ha.down_s} s). No events open until it returns or the Fluent detector takes over.</span>{/if}
+			{/if}
+			<br />Fluent {cam.sub?.size?.join('×') ?? '—'} · Clear {cam.main?.size?.join('×') ?? '—'} ·
+			{cam.main?.ring?.seconds ?? 0} s of Clear in memory ({cam.main?.ring?.mib ?? 0} MiB) ·
+			{cam.counts?.events ?? 0} events since start · {cam.counts?.restarts ?? 0} reconnects ·
+			events close after {(health.quiet_ms ?? 15000) / 1000} s of quiet
 			{#if health.archive?.enabled}
 				<br />Share {health.archive.available ? 'connected' : 'unavailable, new events stay on the local disk'} ·
 				{health.archive.share_events} events ({health.archive.share_gb} GB) on the share ·
 				{health.archive.waiting} waiting locally ({health.archive.local_gb ?? 0} GB)
 			{/if}
 		</p>
+	{:else if health}
+		<p class="meta">No camera yet. Save the camera login with <code>scripts/cam</code> on the host, then add a camera below.</p>
+	{/if}
+</section>
+
+<section class="card">
+	<div class="row">
+		<h2>Cameras</h2>
+		<span class="meta">{cams.length} watched</span>
+		<span class="grow"></span>
+		{#if offered}
+			<button class="btn sm" onclick={() => { offered = pickNote = null; }}>Done</button>
+		{:else}
+			<button class="btn sm" onclick={openPicker}>Add or remove a camera</button>
+		{/if}
+	</div>
+	{#if offered}
+		<p class="meta">Cameras in Home Assistant. An added camera brings its own person, vehicle, animal and motion sensors. All cameras use the login saved by <code>scripts/cam</code>.</p>
+		<ul class="tracks">
+			{#each offered as device (device.device)}
+				<li>
+					<strong>{device.name}</strong>
+					<span class="meta">
+						{device.model ?? 'Camera'} ·
+						{#if device.usable}sensors: {KINDS.filter((k) => device.sensors[k]).join(', ')}{device.extra.length ? ` and ${device.extra.length} line or area rules` : ''}{:else}{device.reason}{/if}
+					</span>
+					<span class="grow"></span>
+					{#if device.added}
+						<span class="pill ok">Watching</span>
+						<button class="btn sm" disabled={!!pickBusy} onclick={() => removeCamera({ id: device.added, name: device.name })}>Remove</button>
+					{:else if device.usable}
+						<button class="btn sm" disabled={!!pickBusy} onclick={() => addCamera(device)}>{pickBusy === device.device ? 'Checking its streams…' : 'Add'}</button>
+					{/if}
+				</li>
+			{/each}
+		</ul>
+		{#if !offered.length && !pickNote}<p class="meta">Home Assistant lists no cameras.</p>{/if}
+		{#if pickNote}<p class="note" class:bad={!pickNote.ok} role="status">{pickNote.text}</p>{/if}
 	{/if}
 </section>
 
 {#if detail}
 	<section class="card">
 		<div class="row">
-			<h2>{when(detail.started_at)}</h2>
+			<h2>{nameOf(detail.camera)} · {when(detail.started_at)}</h2>
 			<span class="pill">{STATES[detail.state] ?? detail.state}</span>
-			<span class="meta">{(detail.duration_ms / 1000).toFixed(0)} s</span>
+			<span class="meta">{(detail.duration_ms / 1000).toFixed(0)} s · opened by {opener(detail)}</span>
 			<span class="grow"></span>
 			{#if detail.clear && detail.state !== 'empty'}<button class="btn sm" onclick={() => reanalyse(detail.id)}>Re-analyse</button>{/if}
 			<button class="btn sm" onclick={() => remove(detail.id)}>Delete</button>
@@ -322,7 +433,7 @@
 			<div class="row toggles">
 				<label><input type="checkbox" bind:checked={showClear} /> Clear boxes</label>
 				<label><input type="checkbox" bind:checked={showPaths} /> Paths</label>
-				<label><input type="checkbox" bind:checked={showFluent} /> Fluent boxes</label>
+				{#if detail.fluent?.samples?.length}<label><input type="checkbox" bind:checked={showFluent} /> Fluent boxes</label>{/if}
 				<label><input type="checkbox" bind:checked={showStatic} /> Parked / still objects</label>
 				<a href={`${API}/events/${detail.id}/clear/0.mp4`} download>Original Clear file</a>
 			</div>
@@ -391,15 +502,21 @@
 <section class="card">
 	<div class="row">
 		<h2>Events</h2>
+		{#if cams.length > 1}
+			<select bind:value={only} aria-label="Camera">
+				<option value="">All cameras</option>
+				{#each cams as row (row.id)}<option value={row.id}>{row.name}</option>{/each}
+			</select>
+		{/if}
 		<span class="grow"></span>
 		<label>
 			<input type="checkbox" bind:checked={hideEmpty} /> Hide events with nothing moving
 		</label>
 		{#if hidden}
-			<span class="meta">{hidden} of {events.length} {hideEmpty ? 'hidden' : 'have nothing moving'}</span>
+			<span class="meta">{hidden} of {listed.length} {hideEmpty ? 'hidden' : 'have nothing moving'}</span>
 		{/if}
 	</div>
-	{#if !events.length}
+	{#if !listed.length}
 		<p class="meta">No events yet. Walk past the camera or use “Record 15 s now”.</p>
 	{:else if !shown.length}
 		<p class="meta">Every recent event had nothing moving in its Clear analysis. Untick the filter to see them.</p>
@@ -409,6 +526,7 @@
 			<button class="event" aria-pressed={selected === event.id} onclick={() => open(event.id)}>
 				<img src={`${API}/events/${event.id}/thumb.jpg`} alt="" loading="lazy" />
 				<span class="title">{when(event.started_at)}</span>
+				<span class="meta">{nameOf(event.camera)}</span>
 				<span class="meta">
 					{(event.duration_ms / 1000).toFixed(0)} s · {STATES[event.state] ?? event.state}
 					{#if event.names.length} · {event.names.join(', ')}{/if}
@@ -432,6 +550,12 @@
 	.pill { font-size: .75rem; padding: 3px 9px; border-radius: 999px; background: var(--selected); color: var(--secondary); }
 	.pill.ok { color: #7be08a; }
 	.pill.rec { color: #ff7d7d; }
+	.warn { color: #ffb86b; }
+	.sensor { display: inline-block; margin: 0 2px; padding: 1px 8px; border-radius: 999px; background: var(--selected); color: var(--secondary); }
+	.sensor.on { background: #7be08a; color: #10121c; font-weight: 600; }
+	.card select { font: inherit; font-size: .8125rem; padding: 4px 8px; border-radius: 8px; border: 1px solid var(--muted); background: var(--surface); color: var(--heading); }
+	.btn[aria-pressed='true'] { color: var(--accent); background: var(--selected); }
+	code { font-size: .8125rem; }
 	.live { width: 100%; border-radius: 10px; display: block; margin-bottom: 8px; }
 	.stage { position: relative; line-height: 0; }
 	.stage video { width: 100%; border-radius: 10px; background: #000; }

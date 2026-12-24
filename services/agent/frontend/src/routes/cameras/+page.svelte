@@ -3,7 +3,7 @@
 	import Overview from './Overview.svelte';
 
 	const descriptions = {
-		events: 'Live front camera, with each detected event saved in full Clear quality and analysed afterwards.',
+		events: 'Live cameras. Each camera\'s own person, vehicle and animal sensors open an event, which is saved in full Clear quality and analysed afterwards.',
 		all: 'Home Assistant supplies the camera list. Choose which stills to share on this dashboard and set locations for routines.'
 	};
 	let tab = $state('events');
