@@ -532,7 +532,12 @@ services:
       # Clear analysis uses this many MiB of the GPU at most, then the CPU.
       - CAMERA_GPU_LIMIT_MIB=${CAMERA_GPU_LIMIT_MIB:-2048}
       - FACE_URL=http://face-recognition:6006
-      - CAMERA_MAX_GB=${CAMERA_MAX_GB:-100}
+      # Local event buffer. Oldest local events are deleted past it.
+      - CAMERA_MAX_GB=${CAMERA_MAX_GB:-50}
+      # Container path of a network share for finished events, e.g.
+      # /archive/cameras with CAMERA_ARCHIVE_PARENT=/mnt. Empty keeps events local.
+      - CAMERA_ARCHIVE=${CAMERA_ARCHIVE:-}
+      - CAMERA_ARCHIVE_MAX_GB=${CAMERA_ARCHIVE_MAX_GB:-1800}
       # Quiet time before an event closes. 1 keeps video of events with nothing moving.
       - CAMERA_QUIET_MS=${CAMERA_QUIET_MS:-20000}
       - CAMERA_KEEP_EMPTY=${CAMERA_KEEP_EMPTY:-0}
@@ -545,6 +550,10 @@ services:
       - ./services/camera/live:/config:ro
       - ./volumes/camera/models:/models:ro
       - ./volumes/camera/media:/media
+      # The host folder that CONTAINS the share's mount point, not the share
+      # itself. rslave lets a mount or unmount on the host reach the running
+      # container, so the worker starts without the share and sees it return.
+      - ${CAMERA_ARCHIVE_PARENT:-./volumes/camera/archive}:/archive:rslave
       - ${HOME}/.havencore-camera/login:/run/camera-login:ro
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request,json,sys; sys.exit(0 if json.load(urllib.request.urlopen('http://localhost:6020/health'))['healthy'] else 1)"]

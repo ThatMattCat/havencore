@@ -10,6 +10,9 @@ then analysed afterwards by ``live_post``. Events are plain directories:
 
 An event whose analysis finds nothing moving keeps only event.json and
 thumb.jpg (state "empty") unless CAMERA_KEEP_EMPTY=1.
+
+With CAMERA_ARCHIVE set, finished events move to that network share (see
+``archive``). Recording and new analysis always use the local disk.
 """
 
 import asyncio
@@ -33,6 +36,7 @@ from urllib.parse import quote
 from PIL import Image, ImageDraw
 
 from . import __version__
+from .archive import FINAL, Archive, Unavailable, detached, summary, tree
 from .cpu import CpuDetector
 from .detection import SCAN_MS, Scanner, StaleFrame
 from .ingest import Supervisor
@@ -47,7 +51,11 @@ LOGIN = Path(os.environ.get("CAMERA_LOGIN", "/run/camera-login"))
 MODEL = Path(os.environ.get("CAMERA_MODEL", "/models/ssd_mobilenet_v1_12.onnx"))
 MEDIA = Path(os.environ.get("CAMERA_MEDIA", "/media"))
 PORT = int(os.environ.get("CAMERA_PORT", "6020"))
-MAX_GB = float(os.environ.get("CAMERA_MAX_GB", "100"))
+MAX_GB = float(os.environ.get("CAMERA_MAX_GB", "50"))
+# Container path of the network share for finished events. Empty turns it off.
+ARCHIVE = os.environ.get("CAMERA_ARCHIVE", "").strip()
+ARCHIVE_MAX_GB = float(os.environ.get("CAMERA_ARCHIVE_MAX_GB", "1800"))
+ARCHIVE_EVERY_S = 15
 QUIET_MS = int(os.environ.get("CAMERA_QUIET_MS", "20000"))
 MAX_EVENT_MS = int(os.environ.get("CAMERA_MAX_EVENT_MS", "300000"))
 EVENTS = MEDIA / "events"
@@ -395,6 +403,42 @@ class State:
         self.errors = deque(maxlen=20)
         self.manual_until = 0
         self.clear_end = None  # where the last saved Clear clip stopped
+        self.share: Archive | None = None
+        self.archiving = None  # event being moved to the share
+        self.deleting = set()
+        self.archive = {"last_archived_at": None, "last_event": None, "waiting": 0,
+                        "local_bytes": None, "last_error": None}
+
+    def busy(self, event: str) -> bool:
+        """Is this event recording, queued, under analysis or being deleted?"""
+        return (
+            (self.event is not None and self.event.id == event)
+            or self.job == event
+            or event in self.jobs._queue
+            or event in self.deleting
+        )
+
+    def archive_state(self):
+        share = self.share
+        if share is None:
+            return {"enabled": False}
+        gib = lambda n: None if n is None else round(n / 2**30, 2)  # noqa: E731
+        return {
+            "enabled": True,
+            "mounted": share.mounted_now,
+            "available": not share.down,
+            "archiving": self.archiving,
+            "waiting": self.archive["waiting"],
+            "last_archived_at": self.archive["last_archived_at"],
+            "last_event": self.archive["last_event"],
+            "last_error": self.archive["last_error"],
+            "local_gb": gib(self.archive["local_bytes"]),
+            "local_max_gb": MAX_GB,
+            "share_gb": gib(share.used()),
+            "share_max_gb": ARCHIVE_MAX_GB,
+            "share_events": len(share.sizes),
+            "share_free_gb": gib(share.free),
+        }
 
     def snapshot(self):
         source = self.source
@@ -408,6 +452,7 @@ class State:
             "queued": self.jobs.qsize(),
             "counts": dict(self.counts),
             "errors": list(self.errors),
+            "archive": self.archive_state(),
         }
         if source:
             for (camera, role), buffer in source.buffers.items():
@@ -539,20 +584,98 @@ async def analyse_forever(state: State):
             write_json(path / "event.json", data)
     while True:
         event = await state.jobs.get()
-        state.job = event
+        state.job = event  # set before any wait, so the archiver leaves it alone
         started = time.time()
         try:
+            while state.archiving == event:
+                await asyncio.sleep(0.5)
+            share = state.share
+            directory = EVENTS / event
+            archived = not (directory / "event.json").is_file()
+            if archived:
+                # Re-analysis of an archived event reads and writes the share.
+                directory = share.events / event if share and share.has(event) else None
+                if directory is None or not await asyncio.to_thread(
+                    share.call, (directory / "event.json").is_file
+                ):
+                    raise FileNotFoundError(event)
             child = await asyncio.create_subprocess_exec(
-                sys.executable, "-m", "haven_camera.live_post", str(EVENTS / event)
+                sys.executable, "-m", "haven_camera.live_post", str(directory)
             )
-            code = await child.wait()
+            try:
+                code = await asyncio.wait_for(child.wait(), 3600 if archived else None)
+            except asyncio.TimeoutError:
+                child.kill()
+                code = await child.wait()
             log("analysis", event, "exit", code, f"{time.time() - started:.1f}s")
             state.counts["analysed" if code == 0 else "analysis_failed"] += 1
+            if archived:
+                await asyncio.to_thread(share.call, lambda: share.refresh(event), 30)
         except asyncio.CancelledError:
             raise
         except Exception as error:  # noqa: BLE001
             log("analysis failed", event, type(error).__name__)
         state.job = None
+
+
+def local_events():
+    """Each local event's name, state and size, oldest first."""
+    rows = []
+    for path in sorted(EVENTS.iterdir()) if EVENTS.exists() else ():
+        try:
+            stage = json.loads((path / "event.json").read_text()).get("state")
+            rows.append((path.name, stage, sum(tree(path).values())))
+        except (OSError, ValueError):
+            continue
+    return rows
+
+
+async def archive_forever(state: State):
+    """Move finished events to the share, one at a time, oldest first."""
+    share, info = state.share, state.archive
+    reconciled = 0.0
+    was_up = None
+
+    def failed(error):
+        note = f"{type(error).__name__}: {getattr(error, 'strerror', None) or error}"
+        info["last_error"] = {"at": datetime.now().isoformat(), "error": note}
+        log("archive failed:", note)
+
+    while True:
+        try:
+            up = await asyncio.to_thread(share.probe)
+            if up != was_up:
+                log("archive share", "available" if up else "unavailable - events stay local")
+                was_up = up
+                reconciled = 0.0  # the share may have changed while it was away
+            rows = await asyncio.to_thread(local_events)
+            info["local_bytes"] = sum(row[2] for row in rows)
+            waiting = [name for name, stage, _ in rows if stage in FINAL]
+            info["waiting"] = len(waiting)
+            if up and time.time() - reconciled > 3600:
+                await detached(share.reconcile)
+                reconciled = time.time()
+            for name in waiting if up else ():
+                if state.busy(name):
+                    continue
+                state.archiving = name
+                try:
+                    size = await detached(lambda: share.store(EVENTS / name))
+                finally:
+                    state.archiving = None
+                info["waiting"] -= 1
+                info["local_bytes"] -= size
+                info["last_archived_at"] = datetime.now().astimezone().isoformat(timespec="seconds")
+                info["last_event"] = name
+                log("archived", name, f"{size / 2**20:.1f} MiB")
+            if up:
+                keep = {state.job, *state.jobs._queue}
+                await detached(lambda: share.prune(keep))
+        except asyncio.CancelledError:
+            raise
+        except Exception as error:  # noqa: BLE001
+            failed(error)
+        await asyncio.sleep(ARCHIVE_EVERY_S)
 
 
 def build_app(state: State):
@@ -561,11 +684,48 @@ def build_app(state: State):
 
     app = FastAPI(title="HavenCore camera", version=__version__)
 
+    share = state.share
+
+    def shared(function, timeout=5.0):
+        """Share I/O for a request: a quick answer or 503, never a hang."""
+        try:
+            return share.call(function, timeout)
+        except Unavailable:
+            raise HTTPException(503, "The recordings share is unavailable") from None
+        except FileNotFoundError:
+            raise HTTPException(404) from None
+        except OSError:
+            raise HTTPException(503, "The recordings share returned an error") from None
+
+    def local(path: Path) -> bool:
+        return EVENTS in path.parents
+
     def folder(event: str) -> Path:
-        path = EVENTS / event
-        if not EVENT_ID.match(event) or not (path / "event.json").is_file():
+        """The event's folder, on the local disk or on the share."""
+        if not EVENT_ID.match(event):
             raise HTTPException(404)
-        return path
+        path = EVENTS / event
+        if (path / "event.json").is_file():
+            return path
+        if share and share.has(event):
+            path = share.events / event
+            if shared((path / "event.json").is_file):
+                return path
+        raise HTTPException(404)
+
+    def present(path: Path) -> bool:
+        return path.is_file() if local(path) else shared(path.is_file)
+
+    def is_dir(path: Path) -> bool:
+        return path.is_dir() if local(path) else shared(path.is_dir)
+
+    def read(path: Path) -> bytes:
+        return path.read_bytes() if local(path) else shared(path.read_bytes, 15)
+
+    def send(path: Path, media_type: str):
+        if not present(path):
+            raise HTTPException(404)
+        return FileResponse(path, media_type=media_type)
 
     @app.get("/health")
     def health():
@@ -574,58 +734,56 @@ def build_app(state: State):
     @app.get("/events")
     def events(limit: int = 100):
         rows = []
-        names = sorted((p.name for p in EVENTS.iterdir()), reverse=True) if EVENTS.exists() else []
+        here = {p.name for p in EVENTS.iterdir()} if EVENTS.exists() else set()
+        names = sorted(here | set(share.names() if share else ()), reverse=True)
         for name in names[: max(1, min(limit, 500))]:
-            try:
-                data = json.loads((EVENTS / name / "event.json").read_text())
-            except (OSError, ValueError):
-                continue
-            data.pop("fluent", None)
-            tracks = (data.pop("analysis", None) or {}).get("tracks", [])
-            data["names"] = sorted({t["name"] for t in tracks if t.get("name")})
-            data["tracks"] = len([t for t in tracks if not t.get("static")])
-            data["faces"] = sum(len(t.get("faces") or ()) for t in tracks)
-            data["has_video"] = (EVENTS / name / "play.mp4").is_file()
-            data.pop("clear", None)
-            rows.append(data)
+            data = None
+            if name in here:
+                try:
+                    data = summary(
+                        json.loads((EVENTS / name / "event.json").read_text()),
+                        (EVENTS / name / "play.mp4").is_file(),
+                    )
+                    data["stored"] = "local"
+                except (OSError, ValueError):
+                    pass
+            if data is None and share and share.has(name):
+                # Archived rows come from the local index, never from the share.
+                try:
+                    data = share.row(name)
+                except (OSError, ValueError):
+                    continue
+                data["stored"] = "share"
+                data["available"] = not share.down
+            if data is not None:
+                rows.append(data)
         return rows
 
     @app.get("/events/{event}")
     def detail(event: str):
         path = folder(event)
-        data = json.loads((path / "event.json").read_text())
-        data["has_video"] = (path / "play.mp4").is_file()
+        data = json.loads(read(path / "event.json"))
+        data["has_video"] = present(path / "play.mp4")
+        data["stored"] = "local" if local(path) else "share"
         return data
 
     @app.get("/events/{event}/thumb.jpg")
     def thumb(event: str):
-        path = folder(event) / "thumb.jpg"
-        if not path.is_file():
-            raise HTTPException(404)
-        return FileResponse(path, media_type="image/jpeg")
+        return send(folder(event) / "thumb.jpg", "image/jpeg")
 
     @app.get("/events/{event}/video.mp4")
     def video(event: str):
-        path = folder(event) / "play.mp4"
-        if not path.is_file():
-            raise HTTPException(404)
-        return FileResponse(path, media_type="video/mp4")
+        return send(folder(event) / "play.mp4", "video/mp4")
 
     @app.get("/events/{event}/clear/{index}.mp4")
     def original(event: str, index: int):
-        path = folder(event) / "clear" / f"{index}.mp4"
-        if not path.is_file():
-            raise HTTPException(404)
-        return FileResponse(path, media_type="video/mp4")
+        return send(folder(event) / "clear" / f"{index}.mp4", "video/mp4")
 
     @app.get("/events/{event}/faces/{name}.jpg")
     def face(event: str, name: str):
         if not re.fullmatch(r"[a-z0-9]{1,16}", name):
             raise HTTPException(404)
-        path = folder(event) / "faces" / f"{name}.jpg"
-        if not path.is_file():
-            raise HTTPException(404)
-        return FileResponse(path, media_type="image/jpeg")
+        return send(folder(event) / "faces" / f"{name}.jpg", "image/jpeg")
 
     @app.post("/events/{event}/faces/{name}/enrol")
     async def enrol(event: str, name: str, person: str = "", check: bool = False):
@@ -633,7 +791,6 @@ def build_app(state: State):
 
         With `check=true` and no person, only the quality checks run.
         """
-        path = folder(event)
         if not re.fullmatch(r"[a-z0-9]{1,16}", name):
             raise HTTPException(404)
         if person:
@@ -647,21 +804,28 @@ def build_app(state: State):
             raise HTTPException(503, "Face service is not configured")
         if state.job == event:
             raise HTTPException(409, "This event is being analysed. Try again when it finishes.")
-        tracks = (json.loads((path / "event.json").read_text()).get("analysis") or {}).get("tracks", [])
-        entry = next(
-            (f for t in tracks for f in t.get("faces") or () if f.get("file") == name), None
-        )
-        if entry is None:
-            raise HTTPException(404, "No such face picture")
-        region = path / "faces" / f"{name}.region.jpg"
-        if "box" not in entry or not region.is_file():
-            raise HTTPException(
-                409, "This picture was saved before naming was supported. Re-analyse the event first."
+
+        def saved():
+            """The face's box and head region, from the local disk or the share."""
+            path = folder(event)
+            tracks = (json.loads(read(path / "event.json")).get("analysis") or {}).get("tracks", [])
+            entry = next(
+                (f for t in tracks for f in t.get("faces") or () if f.get("file") == name), None
             )
+            if entry is None:
+                raise HTTPException(404, "No such face picture")
+            region = path / "faces" / f"{name}.region.jpg"
+            if "box" not in entry or not present(region):
+                raise HTTPException(
+                    409, "This picture was saved before naming was supported. Re-analyse the event first."
+                )
+            return entry, read(region)
+
+        entry, jpeg = await asyncio.to_thread(saved)
         # The face service decides. Its limits for a view a person confirmed
         # are looser than the ones used to rank views during analysis.
         status, reply = await asyncio.to_thread(
-            face_enrol, region.read_bytes(), entry["box"], None if check else person
+            face_enrol, jpeg, entry["box"], None if check else person
         )
         if status >= 400:
             raise HTTPException(status, reply.get("detail"))
@@ -672,16 +836,24 @@ def build_app(state: State):
         return reply
 
     @app.delete("/events/{event}")
-    def delete(event: str):
-        path = folder(event)
+    async def delete(event: str):
+        await asyncio.to_thread(folder, event)
         if state.event and state.event.id == event:
             raise HTTPException(409, "event is still recording")
-        shutil.rmtree(path, ignore_errors=True)
+        if state.archiving == event:
+            raise HTTPException(409, "This event is being moved to the share. Try again shortly.")
+        state.deleting.add(event)  # keeps the archiver away until both copies are gone
+        try:
+            if share and share.has(event):
+                await asyncio.to_thread(shared, lambda: share.remove(event), 60)
+            await asyncio.to_thread(shutil.rmtree, EVENTS / event, True)
+        finally:
+            state.deleting.discard(event)
         return {"deleted": event}
 
     @app.post("/events/{event}/analyse")
     async def analyse(event: str):
-        if not (folder(event) / "clear").is_dir():
+        if not await asyncio.to_thread(lambda: is_dir(folder(event) / "clear")):
             raise HTTPException(409, "No Clear video is stored for this event")
         await state.jobs.put(event)
         return {"queued": event}
@@ -724,6 +896,8 @@ async def main():
     EVENTS.mkdir(parents=True, exist_ok=True)
     shutil.rmtree(STAGING, ignore_errors=True)
     state = State()
+    if ARCHIVE:
+        state.share = Archive(ARCHIVE, MEDIA / "archived", ARCHIVE_MAX_GB * 2**30, log)
     server = uvicorn.Server(
         uvicorn.Config(build_app(state), host="0.0.0.0", port=PORT, log_level="warning")
     )
@@ -732,6 +906,8 @@ async def main():
         asyncio.create_task(capture_forever(state)),
         asyncio.create_task(analyse_forever(state)),
     ]
+    if state.share:
+        tasks.append(asyncio.create_task(archive_forever(state)))
     log(f"camera worker {__version__} on port {PORT}")
     await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
     for task in tasks:
