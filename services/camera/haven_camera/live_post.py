@@ -582,7 +582,11 @@ class FaceFinder:
                         int(min(image.height, cy + half)),
                     )
                 ).save(directory / "faces" / f"{track['id']}{suffix}.jpg", "JPEG", quality=92)
-                entry = {"file": track["id"] + suffix, "t": view["t"]}
+                # The measured head region and face box, for naming it later.
+                (directory / "faces" / f"{track['id']}{suffix}.region.jpg").write_bytes(
+                    view["jpeg"]
+                )
+                entry = {"file": track["id"] + suffix, "t": view["t"], "box": row["box"]}
                 for key in ("score", "width", "sharpness", "frontal", "yaw", "pitch", "reason"):
                     if row.get(key) is not None:
                         entry[key] = row[key]

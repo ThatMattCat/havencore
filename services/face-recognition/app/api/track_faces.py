@@ -9,18 +9,26 @@ best few and sends only those to `POST /api/track-faces/identify`.
 Neither route stores a picture, writes a detection row or publishes MQTT.
 A region with no detectable face (the back of a head, a torso) yields no
 candidate, so the worker has nothing to save for it.
+
+`POST /api/track-faces/enrol` is the one writer. After a person names a
+saved view on the dashboard, it adds that view to the named gallery.
 """
 
 import asyncio
 import json
+import uuid
+from pathlib import Path
 
 import cv2
 import numpy as np
 from fastapi import APIRouter, File, Form, HTTPException, UploadFile
 
+import config
+import gallery
 import matching
 import pipeline
 from db import db
+from evidence import Evidence
 from embedder import embedder
 from quality import FaceQuality, measure_face
 from quality_gates import QualityLimits, rejection_reason
@@ -165,4 +173,94 @@ async def identify(files: list[UploadFile] = File(...), boxes: str = Form(...)) 
         name = await db.get_person_name(match.person)
         if name is not None:
             result.update(found=True, name=name, person_id=str(match.person))
+    return result
+
+
+ENROL_SOURCE = "camera_event"
+# Gallery pictures are found again later at the standard detector size.
+# Small head regions are placed on a plain canvas, never enlarged.
+ENROL_CANVAS = 640
+ENROL_REASONS = {
+    "not_detected": "the standard detector cannot find it again (too small or soft)",
+    "more_than_one_face": "more than one face in the picture",
+}
+
+
+def _canvas(image: np.ndarray, box: list[float]) -> tuple[np.ndarray, list[float]]:
+    height, width = image.shape[:2]
+    side_w, side_h = max(width, ENROL_CANVAS), max(height, ENROL_CANVAS)
+    if (side_w, side_h) == (width, height):
+        return image, box
+    x, y = (side_w - width) // 2, (side_h - height) // 2
+    frame = np.zeros((side_h, side_w, 3), np.uint8)
+    frame[y:y + height, x:x + width] = image
+    return frame, [box[0] + x, box[1] + y, box[2] + x, box[3] + y]
+
+
+def _reference(image: np.ndarray, box: list[float]):
+    """The named face as the gallery will find it again, or why not."""
+    frame, box = _canvas(image, box)
+    faces = pipeline.detect_faces_for_fov(frame, pipeline.FOV_STANDARD)
+    if len(faces) > 1:
+        return frame, None, None, "more_than_one_face"
+    faces = [f for f in faces if pipeline._iou(f.bbox, box) >= 0.5]
+    if not faces:
+        return frame, None, None, "not_detected"
+    face = faces[0]
+    q = measure_face(frame, face)
+    reason = rejection_reason(frame, face, q, LIMITS, config.QUALITY_FLOOR)
+    if reason is None and not matching.valid_embedding(face):
+        reason = "invalid_embedding"
+    return frame, face, q, reason
+
+
+@router.post("/enrol")
+async def enrol(
+    file: UploadFile = File(...),
+    box: str = Form(...),
+    person_id: uuid.UUID | None = Form(None),
+    check_only: bool = Form(False),
+) -> dict:
+    """Add one reviewed track view to a person's gallery.
+
+    `check_only` runs the same detection and quality checks and stores nothing.
+    """
+    try:
+        region = [float(v) for v in json.loads(box)]
+        assert len(region) == 4
+    except (ValueError, TypeError, AssertionError):
+        raise HTTPException(status_code=400, detail="box must be four numbers") from None
+    if person_id is None and not check_only:
+        raise HTTPException(status_code=400, detail="person_id is required")
+    person = None
+    if person_id is not None:
+        person = await db.get_person(person_id)
+        if person is None:
+            raise HTTPException(status_code=404, detail="person not found")
+    image = _decode(await file.read())
+    frame, face, q, reason = await asyncio.to_thread(_reference, image, region)
+    if reason is not None:
+        told = ENROL_REASONS.get(reason, reason.replace("_", " "))
+        raise HTTPException(status_code=422, detail=f"Face not accepted for the gallery: {told}")
+    result = {
+        "accepted": True,
+        "stored": False,
+        "quality_score": round(float(q.score), 4),
+        "width": q.crop_width_px,
+    }
+    if check_only:
+        return result
+    first = not await db.list_face_images(person_id)
+    async with gallery.write() as conn:
+        saved = await gallery.persist(
+            conn=conn,
+            directory=Path(config.SNAPSHOT_DIR) / "enrollments",
+            person_id=person_id,
+            evidence=Evidence.capture(frame, face, None, pipeline.FOV_STANDARD, 0),
+            embedding=face.normed_embedding,
+            quality_score=float(q.score),
+            is_primary=first,
+            source=ENROL_SOURCE,
+        )
+    result.update(stored=True, id=str(saved["row"]["id"]), name=person["name"])
     return result

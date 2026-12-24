@@ -19,6 +19,9 @@ import sys
 import tempfile
 import time
 import traceback
+import urllib.error
+import urllib.request
+import uuid
 from collections import Counter, deque
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -46,6 +49,7 @@ QUIET_MS = int(os.environ.get("CAMERA_QUIET_MS", "20000"))
 MAX_EVENT_MS = int(os.environ.get("CAMERA_MAX_EVENT_MS", "300000"))
 EVENTS = MEDIA / "events"
 STAGING = MEDIA / "staging"
+FACE_URL = os.environ.get("FACE_URL", "")
 EVENT_ID = re.compile(r"^[0-9]{8}-[0-9]{6}-[a-z0-9_]{1,48}$")
 LIMITS = RecordingLimits(
     queue_bytes=256 << 20, file_bytes=2**32, packets=262144, segments=256
@@ -253,6 +257,39 @@ class Event:
             self.save("fluent_only", **extra)
         log("event closed", self.id, reason, extra.get("recording_error", "saved"))
         await asyncio.to_thread(prune)
+
+
+def face_enrol(jpeg: bytes, box, person: str | None):
+    """Send one saved head region to the face service. Returns (status, reply)."""
+    fields = {"box": json.dumps(box), "check_only": "false" if person else "true"}
+    if person:
+        fields["person_id"] = person
+    boundary = uuid.uuid4().hex
+    body = b""
+    for name, value in fields.items():
+        body += (
+            f'--{boundary}\r\nContent-Disposition: form-data; name="{name}"\r\n\r\n{value}\r\n'
+        ).encode()
+    body += (
+        f'--{boundary}\r\nContent-Disposition: form-data; name="file"; filename="f.jpg"\r\n'
+        "Content-Type: image/jpeg\r\n\r\n"
+    ).encode() + jpeg + f"\r\n--{boundary}--\r\n".encode()
+    request = urllib.request.Request(
+        FACE_URL + "/api/track-faces/enrol",
+        data=body,
+        headers={"Content-Type": f"multipart/form-data; boundary={boundary}"},
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=60) as reply:
+            return reply.status, json.load(reply)
+    except urllib.error.HTTPError as error:
+        try:
+            detail = json.load(error).get("detail")
+        except ValueError:
+            detail = None
+        return error.code, {"detail": detail if isinstance(detail, str) else "Face service refused the picture"}
+    except (OSError, ValueError):
+        return 503, {"detail": "Face service unavailable"}
 
 
 def prune():
@@ -474,6 +511,7 @@ def build_app(state: State):
             tracks = (data.pop("analysis", None) or {}).get("tracks", [])
             data["names"] = sorted({t["name"] for t in tracks if t.get("name")})
             data["tracks"] = len([t for t in tracks if not t.get("static")])
+            data["faces"] = sum(len(t.get("faces") or ()) for t in tracks)
             data["has_video"] = (EVENTS / name / "play.mp4").is_file()
             data.pop("clear", None)
             rows.append(data)
@@ -515,6 +553,53 @@ def build_app(state: State):
         if not path.is_file():
             raise HTTPException(404)
         return FileResponse(path, media_type="image/jpeg")
+
+    @app.post("/events/{event}/faces/{name}/enrol")
+    async def enrol(event: str, name: str, person: str = "", check: bool = False):
+        """Add a saved face to an enrolled person's gallery, then re-analyse.
+
+        With `check=true` and no person, only the quality checks run.
+        """
+        path = folder(event)
+        if not re.fullmatch(r"[a-z0-9]{1,16}", name):
+            raise HTTPException(404)
+        if person:
+            try:
+                person = str(uuid.UUID(person))
+            except ValueError:
+                raise HTTPException(422, "person must be an enrolled person's id") from None
+        if not person and not check:
+            raise HTTPException(422, "Choose a person first")
+        if not FACE_URL:
+            raise HTTPException(503, "Face service is not configured")
+        if state.job == event:
+            raise HTTPException(409, "This event is being analysed. Try again when it finishes.")
+        tracks = (json.loads((path / "event.json").read_text()).get("analysis") or {}).get("tracks", [])
+        entry = next(
+            (f for t in tracks for f in t.get("faces") or () if f.get("file") == name), None
+        )
+        if entry is None:
+            raise HTTPException(404, "No such face picture")
+        region = path / "faces" / f"{name}.region.jpg"
+        if "box" not in entry or not region.is_file():
+            raise HTTPException(
+                409, "This picture was saved before naming was supported. Re-analyse the event first."
+            )
+        if entry.get("reason"):
+            raise HTTPException(
+                422,
+                f"Face not accepted for the gallery: {entry['reason'].replace('_', ' ')}",
+            )
+        status, reply = await asyncio.to_thread(
+            face_enrol, region.read_bytes(), entry["box"], None if check else person
+        )
+        if status >= 400:
+            raise HTTPException(status, reply.get("detail"))
+        if reply.get("stored"):
+            log("face named", event, name)
+            await state.jobs.put(event)
+            reply["reanalysing"] = True
+        return reply
 
     @app.delete("/events/{event}")
     def delete(event: str):
