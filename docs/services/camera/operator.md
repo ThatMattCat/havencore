@@ -11,6 +11,9 @@ change. See [rollout decisions](../../next-steps.md#owner-approved-rollout).
 
 ## One camera checklist
 
+For one reusable sample, follow [Private front capture](#private-front-capture).
+The older video-only walk below retains no media.
+
 1. **Check a real event.** Use the owner's live camera or footage from it.
    Compare each observed pass with what HavenCore detected. Report missed
    subjects, gaps and any part of the event that could not be checked.
@@ -32,6 +35,56 @@ change. See [rollout decisions](../../next-steps.md#owner-approved-rollout).
    restrictions. Never combine an unpause and [legacy switchback](#rollback-and-switchback).
    If eligible, verify zero pilot readers and fresh legacy permission
    on the same binding. Otherwise stay stopped. Record aggregate results.
+
+### Private front capture
+
+Use the owner's SSH terminal with session logging off. Keep the address,
+login and footage out of chat and shell commands. From the server checkout
+run [the helper](../../../scripts/cam) with no arguments.
+
+```sh
+scripts/cam
+```
+
+Enter the front camera's private IPv4 address, username and password at
+the hidden prompts. Use a read-only camera account. This saves or replaces
+the login without contacting the camera. The file is **plaintext** at
+`~/.havencore-camera/login`, mode 0600 in an owner-only 0700 directory
+outside Git and the service mounts. Keep the directory out of sync and
+backup jobs. Anyone with access to this account or root can read it.
+
+**Only the owner starts a recording.** Check that this is the unmasked
+front view and it is safe to record. Allow at least 1 GiB free. Run
+this separate command once and keep the tab open.
+
+```sh
+scripts/cam capture
+```
+
+1. Wait out of view for **WALK**. Both feeds must have at least 20 seconds
+   of common history, Clear must have a 15-second ring span and Fluent must
+   have completed a live CPU scan. Stop if the camera is paused or privacy
+   is in doubt. The helper cannot see dashboard pauses.
+2. Cross, wait out of view for about ten seconds, then walk back and leave
+   the view. Keep the last 20 seconds quiet. **Ctrl+C** cancels and
+   discards an unfinished attempt. Losing the terminal also stops capture.
+   The 90-second limit includes opening, warm-up and the quiet tail.
+3. Wait for **STOP**. The private pair stays under
+   `~/.havencore-camera/front/` until removed. There is no automatic
+   retry, restart or overwrite. An incomplete run needs investigation.
+   A host crash can leave an unpublished temporary directory under
+   `~/.havencore-camera/`. Check for it privately before repeating.
+
+| Separate command | Effect |
+| --- | --- |
+| `scripts/cam replay` | Replay the same pair once on CPU at recorded speed, with networking disabled. No login needed. |
+| `scripts/cam forget` | Remove the login. Leave the pair available. |
+| `scripts/cam erase` | Delete the saved pair. Leave the login available. |
+
+Files are removed locally. Backups, snapshots and camera credentials
+remain separate. The helper uses video only. It has no sound, matching,
+gallery, visit writes, delivery or camera controls. Frigate, Home Assistant
+and running services stay in place. See [transport checks and limitations](verification.md#private-paired-input).
 
 ### Video-only walk
 

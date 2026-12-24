@@ -13,6 +13,41 @@ addresses, names and household activity out of published results.
 [Extension kit](#extension-kit) · [Release rehearsal](#isolated-release-rehearsal) · [Test scenes](#required-scenarios) · [Scorecard](#scorecard) ·
 [Vision comparison](#video-model-experiment) · [Connected rehearsal](#connected-system-rehearsal) · [Clear worker reuse](#clear-worker-reuse) · [Private staging](#private-visit-staging) · [Atomic revisions](#atomic-visit-revisions) · [Two-pass rehearsal](#connected-two-pass-rehearsal) · [CPU candidate](#two-pass-release-rehearsal) · [Recorded playback](#recorded-playback) · [Dashboard player](#dashboard-recording-review) · [Phone player](#phone-recording-review) · [Rollout](#release-and-recovery)
 
+## Private paired input
+
+2026-12-24 UTC. The [SSH procedure](operator.md#private-front-capture)
+prepares one bounded front-camera sample. The pinned local 0.35.4 CPU
+image supplied dependencies with current 0.35.24 camera source mounted
+read-only. The 0.35.18 image was absent from the local Docker cache.
+The launcher preflight loaded the CPU SSD and paired profile with
+networking disabled. No deployment or installation.
+
+**Helper safety checks.** [Terminal tests](../../../scripts/test_cam.py)
+used a disposable home and fake login. Hidden prompts, cancellation,
+file permissions, link refusal, video overwrite refusal and independent
+removal passed. The [transport tests](../../../scripts/test_camera_pair.py)
+used isolated inputs during helper development. A loopback pair opened
+once per feed. Two replays retained a deliberate 170 ms difference in
+first packet arrivals. The existing recorder accepted all 13 reordered
+HEVC packets in each replay without a review gap. Truncation failed
+verification. A stalled session never cued. The watchdog and lost
+operator pipe were also checked inside a network-disabled container.
+A local sandbox test stalled at shutdown and was stopped. The isolated
+container completed the transport checks.
+
+**What still needs real input.** These checks provide no camera or
+accelerator performance result. Use the owner's saved pair for the
+comparison. Check both real passes independently against observed
+motion. A count of matched person frames cannot establish recall.
+The [transport](../../../scripts/camera_pair.py) reports first packet
+arrival offsets. Sensor alignment remains unknown. Measure missing video
+against the available Clear packets and the requested review interval
+separately, including the warm prefix. The earlier [CAM-29d](#recording-and-review-rehearsal)
+gaps remain unresolved on real footage. Verify deferred work during a
+new capture separately. Three-camera claims require three distinct
+cameras and shared hardware. No physical USB, live media or gallery
+access during helper preparation.
+
 ## Single-server budget
 
 The initial target is a 16-core EPYC 7302 host with about 251 GiB of

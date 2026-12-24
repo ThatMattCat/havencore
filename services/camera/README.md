@@ -19,6 +19,8 @@ tracking work directly from video, with no sensor or broker trigger.
 For [current camera work](../../docs/next-steps.md#camera-goals-and-status)
 use only live feeds or recordings from the owner's cameras. See the
 [real camera check](../../docs/services/camera/operator.md#one-camera-checklist).
+Use the [private front capture](../../docs/services/camera/operator.md#private-front-capture)
+for a live Fluent check and a repeatable video-only pair.
 The offline examples and test commands below document earlier development.
 They are outside the current workflow. Keep private data out of those tools.
 
@@ -28,6 +30,41 @@ and [analyze it after closure](#recorded-replay) to [update one visit](#recorded
 [Playback](#recorded-playback) supports optional paths and labels.
 These features are off. See the [operator guide](../../docs/services/camera/operator.md)
 for service changes and recovery.
+
+## Private paired replay
+
+The checkout-only [launcher](../../scripts/cam) uses a disposable
+non-root CPU container. The local 0.35.4 image supplies dependencies.
+The current camera package and [front profile](fixtures/motion) mount
+read-only. The pinned SSD comes from `HAVEN_CAMERA_TEST_MODEL` or the
+owner's existing local camera test cache under `/tmp`. Set the variable
+to a trusted local copy if the cache has expired. No pull or install.
+The login passes over stdin only for explicit capture.
+[Front walk](haven_camera/front_walk.py) validates the address and binds
+channel one on port 554 in temporary RAM. Each role opens once using
+the video-only private reader. Capture expects 1536 × 432 Fluent and
+7680 × 2160 Clear. It refuses masks, a changed format, a stalled reader
+or a missing warm-up. The CPU scanner and tracker use Fluent. Clear
+stays compressed.
+
+The [paired transport](../../scripts/camera_pair.py) saves original
+H.264 or HEVC access units beginning at usable keys. The two private
+`.video` files use the decoder pipe framing with numeric headers,
+codec setup and packet bytes. Use the helper to replay them. Each file
+is capped at 256 MiB and 9,000 packets. The manifest contains hashes
+and aggregate live counters. The network-disabled CPU replay checks
+both digests and feeds the same preview slot and Clear ring from
+read-only files. It preserves PTS, DTS, durations, order and every
+arrival relative to **one** monotonic start. Using the ordinary
+per-file fixture clock here would discard the start difference.
+Cross-feed timing uncertainty stays unknown.
+
+For later isolated detector comparisons, reuse `Replay(root, config)`
+with the same pair mounted read-only, independently of backend choice.
+It implements the supervisor interface including the Clear recorder.
+Keep new recording output separate. The SSH commands expose only a
+CPU diagnostic. They cannot start USB, database jobs or a pilot.
+See [verification](../../docs/services/camera/verification.md#private-paired-input).
 
 ## Offline smoke test
 

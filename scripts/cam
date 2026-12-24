@@ -1,0 +1,297 @@
+#!/usr/bin/python3 -IB
+"""Owner's SSH terminal only. With no arguments, save a login and stop."""
+
+import fcntl
+import getpass
+import hashlib
+import ipaddress
+import json
+import os
+import pwd
+import resource
+import secrets
+import shutil
+import signal
+import stat
+import subprocess
+import sys
+import tempfile
+import warnings
+from pathlib import Path
+from urllib.parse import quote
+
+HOME = Path(pwd.getpwuid(os.getuid()).pw_dir)
+PRIVATE = HOME / ".havencore-camera"
+SCRIPTS = Path(__file__).resolve().parent
+CAMERA = SCRIPTS.parent / "services/camera"
+IMAGE = "sha256:a8d248f49dd8594ff1c0eec61926c95e738677bb5b444375c3175611b133fdcc"
+MODEL = "b8fba5e404077d4048d27fcd1667e85e27e192eb9bf51e696c46a3acd7d21058"
+DOCKER = ["/usr/bin/docker", "--host", "unix:///var/run/docker.sock"]
+ENV = {"PATH": "/usr/bin:/bin", "HOME": "/nonexistent"}
+FILES = {"sub.video", "main.video", "pair.json"}
+METRICS = {
+    "fluent_packets",
+    "clear_packets",
+    "clear_minus_fluent_ms",
+    "overlap_ms",
+    "scans",
+    "overwrites",
+    "gaps",
+    "person_frames",
+    "clear_stale",
+    "mean_person_ms",
+    "motion_windows",
+    "fluent_decoded",
+    "clear_gaps",
+    "missing_key",
+}
+CUES = {
+    b"WARM\n": "Both readers starting. Wait out of view for WALK. Ctrl+C cancels.",
+    b"WALK\n": "WALK now. Cross, pause out of view, walk back and leave the view.",
+    b"LEAVE\n": "Stay out of view for the last 20 seconds.",
+}
+
+
+def check(info, *, directory=False):
+    expected = stat.S_IFDIR | 0o700 if directory else stat.S_IFREG | 0o600
+    if info.st_uid != os.getuid() or info.st_mode != expected:
+        raise ValueError
+    if not directory and info.st_nlink != 1:
+        raise ValueError
+
+
+def prepare():
+    if HOME.resolve() != HOME or HOME.stat().st_uid != os.getuid():
+        raise ValueError
+    PRIVATE.mkdir(mode=0o700, exist_ok=True)
+    check(PRIVATE.lstat(), directory=True)
+
+
+def login():
+    print("Front camera login only. All entries hidden. Ctrl+C cancels.", flush=True)
+    address = getpass.getpass("Private IPv4 address: ")
+    host = ipaddress.IPv4Address(address)
+    if not any(
+        host in ipaddress.IPv4Network(net)
+        for net in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16")
+    ):
+        raise ValueError
+    user = getpass.getpass("Camera username: ")
+    password = getpass.getpass("Camera password: ")
+    if any(not s or not s.isprintable() for s in (user, password)):
+        raise ValueError
+    if len(quote(user, safe="")) + len(quote(password, safe="")) > 1980:
+        raise ValueError
+    # No URL on disk. Keep the previous login until all three prompts succeed.
+    with tempfile.TemporaryDirectory(dir=PRIVATE) as tmp:
+        path = Path(tmp) / "login"
+        with path.open("x", encoding="ascii") as out:
+            check(os.fstat(out.fileno()))
+            json.dump([address, user, password], out)
+        path.replace(PRIVATE / "login")
+    print("Login saved privately. No camera connection or recording started.")
+
+
+def model():
+    # The operator may point at a model outside the checkout. Otherwise use
+    # the existing private camera test cache. Mount only the verified file.
+    override = os.environ.get("HAVEN_CAMERA_TEST_MODEL")
+    paths = (
+        [Path(override)]
+        if override
+        else Path("/tmp").glob("cam-*/ssd_mobilenet_v1_12.onnx")
+    )
+    for path in paths:
+        if not override and (
+            path.parent.is_symlink() or path.parent.stat().st_uid != os.getuid()
+        ):
+            continue
+        if path.is_symlink() or not path.is_file() or path.stat().st_size != 29461455:
+            continue
+        if hashlib.sha256(path.read_bytes()).hexdigest() == MODEL:
+            return path.resolve()
+    raise SystemExit("Pinned local camera model unavailable. No readers started.")
+
+
+def command(name, directory, action):
+    options = [
+        *DOCKER,
+        "run",
+        "--pull",
+        "never",
+        "--rm",
+        "--init",
+        "-i",
+        "--name",
+        name,
+        "--read-only",
+        "--log-driver",
+        "none",
+        "--cap-drop",
+        "ALL",
+        "--security-opt",
+        "no-new-privileges",
+        "--ulimit",
+        "core=0:0",
+        "--memory",
+        "2g",
+        "--memory-swap",
+        "2g",
+        "--pids-limit",
+        "128",
+        "--cpus",
+        "6",
+        "--workdir",
+        "/src",
+        "--user",
+        f"{os.getuid()}:{os.getgid()}",
+        "--env",
+        "PYTHONPATH=/src",
+    ]
+    if action == "replay":
+        options.extend(["--network", "none"])
+    for source, destination in (
+        (SCRIPTS / "camera_pair.py", "/pair_tool.py"),
+        (CAMERA / "haven_camera", "/src/haven_camera"),
+        (CAMERA / "fixtures/motion", "/config"),
+        (model(), "/model.onnx"),
+        (directory, "/pair"),
+    ):
+        if "," in str(source):
+            raise ValueError
+        mode = "" if destination == "/pair" and action == "capture" else ",readonly"
+        options.extend(["--mount", f"type=bind,src={source},dst={destination}{mode}"])
+    return [
+        *options,
+        "--entrypoint",
+        "timeout",
+        IMAGE,
+        "-k",
+        "2s",
+        "115s",
+        "python",
+        "-Bu",
+        "/pair_tool.py",
+        action,
+    ]
+
+
+def read_login():
+    fd = os.open(PRIVATE / "login", os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    with os.fdopen(fd, "rb") as file:
+        check(os.fstat(fd))
+        return json.dumps(json.loads(file.read(16384))).encode() + b"\n"
+
+
+def session(directory, action):
+    name = "hc-pair-" + secrets.token_hex(8)
+    cmd = command(name, directory, action)
+    data = read_login() if action == "capture" else b""
+    print("Starting a single bounded session. Ctrl+C cancels.", flush=True)
+    with subprocess.Popen(
+        cmd,
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL,
+        env=ENV,
+        start_new_session=True,
+    ) as child:
+        try:
+            child.stdin.write(data)
+            child.stdin.flush()
+            del data
+            result = None
+            while line := child.stdout.readline(2048):
+                if line in CUES:
+                    print(CUES[line], flush=True)
+                else:
+                    result = json.loads(line)
+                    if not isinstance(result, dict) or result.keys() != METRICS:
+                        raise ValueError
+                    if not all(type(value) is int for value in result.values()):
+                        raise ValueError
+            if child.wait(timeout=5) or not result:
+                raise SystemExit(
+                    "Session incomplete. Check setup or input. No automatic retry."
+                )
+            print(json.dumps(result))
+        finally:
+            if child.poll() is None:
+                try:
+                    child.stdin.close()
+                    subprocess.run(
+                        [*DOCKER, "kill", name],
+                        env=ENV,
+                        capture_output=True,
+                        timeout=5,
+                        check=False,
+                    )
+                finally:
+                    child.kill()
+
+
+def verify(directory):
+    check(directory.lstat(), directory=True)
+    if {p.name for p in directory.iterdir()} != FILES:
+        raise ValueError
+    for name in FILES:
+        check((directory / name).lstat())
+
+
+def stop(*_):
+    raise KeyboardInterrupt
+
+
+def main():
+    os.umask(0o077)
+    resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
+    warnings.simplefilter("error", getpass.GetPassWarning)
+    if not os.getuid() or not all(os.isatty(i) for i in (0, 1, 2)):
+        raise SystemExit("Use a private, non-root SSH terminal with logging off.")
+    args = sys.argv[1:]
+    if args and args not in (["capture"], ["replay"], ["forget"], ["erase"]):
+        raise SystemExit("Use scripts/cam [capture|replay|forget|erase].")
+    signal.signal(signal.SIGHUP, stop)
+    signal.signal(signal.SIGTERM, stop)
+    prepare()
+    lock = os.open(PRIVATE, os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        sample = PRIVATE / "front"
+        if not args:
+            login()
+        elif args == ["forget"]:
+            (PRIVATE / "login").unlink(missing_ok=True)
+            print("Saved login removed. Any saved video remains separate.")
+        elif args == ["erase"]:
+            verify(sample)
+            shutil.rmtree(sample)
+            print("Saved pair removed. The login remains separate.")
+        elif args == ["replay"]:
+            verify(sample)
+            session(sample, "replay")
+        else:
+            if sample.exists() or sample.is_symlink():
+                raise SystemExit("A pair already exists. No readers started.")
+            if shutil.disk_usage(PRIVATE).free < 1024**3:
+                raise SystemExit("Leave at least 1 GiB free. No readers started.")
+            with tempfile.TemporaryDirectory(dir=PRIVATE) as tmp:
+                stage = Path(tmp) / "stage"
+                stage.mkdir(mode=0o700)
+                session(stage, "capture")
+                verify(stage)
+                stage.rename(sample)
+            print("STOP. Paired video saved privately. Both readers closed.")
+    finally:
+        os.close(lock)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except KeyboardInterrupt:
+        raise SystemExit("Cancelled.") from None
+    except Exception:  # noqa: BLE001 - never print credentials or native errors
+        raise SystemExit(
+            "Failed. Check private directory permissions and input."
+        ) from None
