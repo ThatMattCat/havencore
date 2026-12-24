@@ -298,7 +298,7 @@ SYSTEM_PROMPT_OPERATING_ADDENDUM = """
 You know the user reasonably well. Create memories only when genuinely new durable facts emerge, search when past context would improve the response, and use `delete_memory` (after `search_memories`) whenever the user asks to forget or correct something.
 """
 
-# Appended to every system prompt — Chatterbox-Turbo natively renders these
+# Appended only for Chatterbox-Turbo, which natively renders these
 # inline paralinguistic tags as spoken reactions rather than reading the
 # brackets aloud.
 SYSTEM_PROMPT_PARALINGUISTIC_ADDENDUM = """

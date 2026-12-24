@@ -8,7 +8,7 @@ The engine is the same FastAPI process that serves the dashboard, so a single re
 
 - **Dispatch** — a 30-second tick (configurable) reads `agenda_items`, fires what's due, and writes a row to `autonomy_runs` for every outcome (success, error, cooldown skip, rate-limited, deferred).
 - **Schedule + react** — items can be cron-driven (`schedule_cron`), reactive (`trigger_spec` against MQTT topics or HA webhooks), or both.
-- **Isolate** — every fire constructs a fresh `AgentOrchestrator` with its own `session_id`. User chat sessions in `app.state.session_pool` are never touched.
+- **Isolate** — handlers that run an agent loop use a fresh `AgentOrchestrator` with its own `session_id`. User chat sessions in `app.state.session_pool` are never touched.
 - **Notify** — handlers select a delivery channel; the engine swaps in the right `Notifier`.
 - **Audit** — every dispatch outcome is persisted, including skips and rate-limits, so `autonomy_runs` is a complete ledger.
 - **Stream** — `WS /ws/autonomy/runs` pushes new runs to the dashboard via Postgres `LISTEN/NOTIFY`.
@@ -25,7 +25,7 @@ The engine is the same FastAPI process that serves the dashboard, so a single re
 | `routine` | Goal-oriented LLM turn — fresh `AutonomousTurn` with a per-item prompt, optional `tools_override` (must be a subset of the current tier's allow-list), result delivered via `deliver.channel`. | Cron |
 | `act` | Two-phase, permission-gated actuation. Plan-only `observe`-tier turn produces a strict-JSON step list; engine validates each step against a per-item `action_allow_list` and either executes inline or parks `status='awaiting_confirmation'` with a deep-link to confirm. **Flagged off by default** — set `AUTONOMY_ACT_ENABLED=true` to enable. | Cron |
 | `memory_review` | Nightly memory-tier consolidation pass. See [memory/README.md](memory/README.md). | Cron |
-| `warmup` | 1-token vLLM ping with the live chat system prompt + tools schema. Refreshes the prefix cache's LRU position so user turns hit a warm cache between idle stretches. Bypasses `AUTONOMY_MAX_RUNS_PER_HOUR` (it's a maintenance ping, not a budgeted run) and is hidden from the default run-history view. | Cron (default `*/5 * * * *`) |
+| `warmup` | One-token ping through the chat provider to refresh the [vLLM prefix cache](../../vllm/README.md#chat-prefix-warmup). It bypasses `AUTONOMY_MAX_RUNS_PER_HOUR` and stays hidden from the default run history. | Cron (default `*/5 * * * *`) |
 
 Camera/sensor events plug into the same surface via a generic `haven/<domain>/<kind>` MQTT topic schema — face-recognition is the first source, vehicles/motion/doorbell can drop in the same way. Camera-to-zone mapping lives in Postgres + a `/cameras` dashboard page so the LLM reasons about zones rather than raw camera entity_ids. See [cameras.md](cameras.md).
 
@@ -67,7 +67,7 @@ Camera/sensor events plug into the same surface via a generic `haven/<domain>/<k
 └──────────────────────────────────────────────────────────────────┘
 ```
 
-**Invariant:** autonomous turns never touch any user session in `app.state.session_pool`. Each run constructs a fresh `AgentOrchestrator` directly (bypassing the pool entirely), drives its event stream to completion, captures the trace into `autonomy_runs.messages`, and is discarded. User conversation state stays clean.
+**Session isolation.** An `AutonomousTurn` creates a fresh `AgentOrchestrator` outside the session pool and captures its trace in `autonomy_runs.messages`. Warmup calls the provider directly with a synthetic `ping`. It creates no session, retrieves no per-turn memories and executes no tools.
 
 ## Components
 
@@ -92,7 +92,7 @@ Code lives in `services/agent/selene_agent/autonomy/`:
 | `handlers/watch_llm.py` | Triage gather + LLM JSON judgment → notification; severity floor |
 | `handlers/routine.py` | Generic `AutonomousTurn` with per-item tools_override and delivery channel |
 | `handlers/act.py` | Plan / validate / execute three-phase actuator pipeline; awaiting-confirmation persistence |
-| `handlers/warmup.py` | Direct vLLM 1-token ping with the live chat prefix; rebuilds the system prompt the same way `AgentOrchestrator.initialize()` does so the rendered prefix matches byte-for-byte |
+| `handlers/warmup.py` | Uses `orchestrator.build_system_prompt()` and the same ordered tool list as chat, without autonomy tool filtering |
 
 REST router: `services/agent/selene_agent/api/autonomy.py`. Wired into the FastAPI lifespan at `services/agent/selene_agent/selene_agent.py`.
 

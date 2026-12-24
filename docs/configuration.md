@@ -569,12 +569,10 @@ AUTONOMY_DISPATCH_INTERVAL_SECONDS=30
 AUTONOMY_BRIEFING_CRON="0 8 * * *"
 AUTONOMY_ANOMALY_CRON="*/15 * * * *"
 
-# vLLM prefix-cache warmup — fires a 1-token completion with the live
-# chat system prompt + tools schema so the prefix stays resident in the
-# KV-cache LRU. Without it, autonomy turns with their own system prompts
-# evict the chat prefix between user turns and the next chat pays a cold
-# prefill (~10s for a 12k-token prefix vs. ~100ms warm). Disable via the
-# row's enabled flag in /autonomy if you'd rather not run it.
+# A one-token ping refreshes the vLLM prefix cache using the current
+# chat system prompt and tool schemas in chat order. A changed prefix
+# or eviction can make the next ping or chat pay for a cold prefill.
+# Disable the warmup row in /autonomy to stop the pings.
 AUTONOMY_WARMUP_CRON="*/5 * * * *"
 
 # Anomaly-sweep cooldown: minutes before re-notifying on the same signature

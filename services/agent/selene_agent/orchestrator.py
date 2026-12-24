@@ -247,7 +247,7 @@ async def build_system_prompt() -> str:
     """Assemble the agent's system prompt from current config and state.
 
     Base ``SYSTEM_PROMPT`` + the phase-specific addendum + (the paralinguistic
-    addendum only when the v2 TTS engine is active) + the engine-agnostic
+    addendum only when Chatterbox is active) + the engine-agnostic
     expression-cue addendum, with the L4 persistent-memory block prepended
     when present.
 
@@ -255,7 +255,7 @@ async def build_system_prompt() -> str:
     in messages[0] — so it is safe to (re)build for a fresh session, a phase
     change, or a cold-resumed session whose persisted snapshot predates a
     prompt change. Single source of truth for ``initialize()``, the pool's
-    ``rebuild_system_prompts()``, and cold-resume.
+    ``rebuild_system_prompts()``, cold-resume and prefix-cache warmup.
     """
     system_prompt = config.SYSTEM_PROMPT
 

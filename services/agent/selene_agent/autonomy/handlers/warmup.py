@@ -1,58 +1,19 @@
-"""vLLM prefix-cache warmup handler.
+"""Refresh the vLLM chat prefix between user turns with a one-token ping.
 
-Sends a minimal chat completion to the chat model with the *same* system
-prompt + tools schema the live ``AgentOrchestrator`` builds, so vLLM's
-prefix cache treats the warmup ping and a real user turn as the same
-prefix. ``max_tokens=1`` keeps the decode phase trivial; the ping's
-purpose is the prefill, which is mostly a cache hit and refreshes the
-prefix's LRU position.
-
-Without this, autonomy turns (briefing, anomaly_sweep, watch, ...) build
-their own handler-specific system prompts, which compete for KV-cache
-slots and evict the chat prefix over a few minutes of idle chat — making
-the next user turn pay a full prefill (the "first request slow after
-waiting" symptom).
-
-This is a direct vLLM call. It does NOT run an agent loop, does NOT
-consume real tools, and does NOT touch session state.
+Muse renders tools after the system instructions. Even a missing addendum
+prevents reuse of the entire tool list, so use the chat prompt builder and
+pass the ordered chat tools through unchanged. Calling the provider directly
+keeps the ping out of user sessions and never executes tools.
 """
 from __future__ import annotations
 
 import time
 from typing import Any, Dict, List
 
-from selene_agent.utils import config
+from selene_agent.orchestrator import build_system_prompt
 from selene_agent.utils import logger as custom_logger
 
 logger = custom_logger.get_logger('loki')
-
-
-async def _build_chat_system_prompt() -> str:
-    """Replicate ``AgentOrchestrator.initialize`` exactly.
-
-    Diverging from the live path defeats the warmup — vLLM keys the prefix
-    cache on rendered tokens, so any drift here means the warmup populates
-    a different cache slot than real chat.
-    """
-    system_prompt = config.SYSTEM_PROMPT
-    try:
-        from selene_agent.utils.agent_state import get_agent_phase
-        phase = await get_agent_phase()
-        if phase == "learning":
-            system_prompt = system_prompt + "\n" + config.SYSTEM_PROMPT_LEARNING_ADDENDUM
-        else:
-            system_prompt = system_prompt + "\n" + config.SYSTEM_PROMPT_OPERATING_ADDENDUM
-    except Exception as e:
-        logger.warning(f"[warmup] phase lookup failed: {e}")
-
-    try:
-        from selene_agent.utils.l4_context import build_l4_block
-        block = await build_l4_block()
-        if block:
-            system_prompt = block + "\n\n" + system_prompt
-    except Exception as e:
-        logger.warning(f"[warmup] L4 block build failed: {e}")
-    return system_prompt
 
 
 async def handle(
@@ -75,9 +36,8 @@ async def handle(
             "metrics": {},
         }
 
-    system_prompt = await _build_chat_system_prompt()
     messages = [
-        {"role": "system", "content": system_prompt},
+        {"role": "system", "content": await build_system_prompt()},
         {"role": "user", "content": "ping"},
     ]
 

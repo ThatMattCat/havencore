@@ -60,6 +60,33 @@ same local endpoint on port 8000. Set `LLM_MODEL_FALLBACK` and
 `VISION_SERVED_NAME` to `meta-models/Muse-Glimmer-1.5-30B`. Recreate
 `agent` and `mcp-tools` after changing their environment.
 
+### Chat prefix warmup
+
+The [scheduled warmup](../agent/autonomy/README.md#agenda-kinds) and fresh
+chat sessions call `orchestrator.build_system_prompt()`. Both include
+approved L4 memories, the current phase, Chatterbox-only voice guidance
+and avatar instructions for either TTS engine. Muse renders the tool
+definitions **after** these instructions. A missing addendum prevents
+reuse of all the tool definitions that follow it. Keep the shared tool
+list in discovery order. History, per-turn retrieval and the timestamped
+user message follow the tools and can differ from the warmup ping.
+
+Muse also puts the current date near the start of the prompt. A new day,
+changed instructions or tool order, or cache eviction can require another
+prefill. An existing session can retain an earlier L4 snapshot.
+
+To verify reuse, compare the rendered prompt token IDs and check deltas
+of `vllm:prefix_cache_hits_total` and `vllm:prefix_cache_queries_total`
+on `/metrics`. These counters cover the whole server. Check that each
+sample covers one request and that the query delta matches its prompt
+length. The OpenAI-compatible `cached_tokens` field can be empty on a hit.
+
+On 2026-12-24, one-token probes with 69 tools, learning mode and Kokoro
+shared 14,675 tokens, up from 957. Using a fresh `cache_salt` for the
+pair isolated the test from existing cache entries. Warmup took 20.256 s
+with zero hits. The first synthetic chat took 0.238 s with 14,592 of
+14,712 tokens cached. These timings cover the local model request only.
+
 ### Parsers and chat-template quirks
 
 The server uses `muse_glimmer` for tool calls and reasoning. Reasoning
