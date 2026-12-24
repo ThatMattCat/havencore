@@ -12,7 +12,7 @@ dependencies = ["pydantic==2.13.4", "PyYAML==6.0.3"]
 [project.optional-dependencies]
 video = ["av==16.1.0"]
 detection = ["numpy==2.2.6", "onnxruntime==1.23.2", "Pillow==12.2.0", "lap==0.5.13"]
-api = ["fastapi==0.136.3", "uvicorn==0.35.0"]
+api = ["fastapi==0.136.3", "uvicorn==0.35.0", "websockets==15.0.1"]
 
 [tool.setuptools.dynamic]
 version = {attr = "haven_camera.__version__"}

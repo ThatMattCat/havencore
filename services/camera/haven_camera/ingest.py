@@ -83,6 +83,8 @@ class Buffer:
         self, stream: Stream, limits: Limits, start_ms: int, *, fixture_utc=None
     ):
         self.stream = stream
+        if stream.stall_ms:
+            limits = limits.model_copy(update={"stall_ms": stream.stall_ms})
         self.limits = limits
         self.session = object()
         self.ring = PacketRing(stream.ring) if stream.ring else None
@@ -318,6 +320,7 @@ async def _decoder(stream: Stream, origin: int):
             if fixture
             else stream.source.get_secret_value(),
             "role": stream.role,
+            "keyframes": stream.keyframes,
             "masks": [m.model_dump() for m in stream.masks],
             "origin_ms": origin if fixture else None,
         }

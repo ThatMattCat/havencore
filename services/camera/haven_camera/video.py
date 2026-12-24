@@ -67,6 +67,10 @@ class Stream(Model, frozen=True):
     timing: Timing | None = None
     ring: RingLimits | None = None
     masks: tuple[Region, ...] = Field((), max_length=32, repr=False)
+    # Decode only key frames of a sub stream: a cheap live picture.
+    keyframes: bool = False
+    # Longer than the default for a stream that is quiet between key frames.
+    stall_ms: int | None = Field(None, ge=100, le=60000)
 
     @property
     def key(self) -> StreamKey:

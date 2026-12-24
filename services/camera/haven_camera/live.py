@@ -1,15 +1,22 @@
 """Always-on camera worker.
 
-Fluent drives detection. Clear is kept in RAM and saved around each event,
-then analysed afterwards by ``live_post``. Events are plain directories:
+Each camera's own person, vehicle and animal sensors, read from Home
+Assistant, open and close events. Clear is kept in RAM and saved around each
+event, then analysed afterwards by ``live_post``. Fluent only supplies the
+live picture, from its key frames. Its detector is loaded as the trigger
+only while Home Assistant has been unreachable for CAMERA_HA_FALLBACK_S, or
+for a camera with no such sensors. Events are plain directories:
 
-    /media/events/<id>/event.json   Fluent report, then the Clear analysis
-    /media/events/<id>/thumb.jpg    Fluent frame at the trigger
+    /media/events/<id>/event.json   trigger report, then the Clear analysis
+    /media/events/<id>/thumb.jpg    Fluent picture at the trigger
     /media/events/<id>/clear/*.mp4  original Clear packets
     /media/events/<id>/play.mp4     browser-friendly copy of Clear
 
 An event whose analysis finds nothing moving keeps only event.json and
 thumb.jpg (state "empty") unless CAMERA_KEEP_EMPTY=1.
+
+The cameras are listed in /media/cameras.json, written through the API.
+They share the login saved by ``scripts/cam``.
 
 With CAMERA_ARCHIVE set, finished events move to that network share (see
 ``archive``). Recording and new analysis always use the local disk.
@@ -39,8 +46,9 @@ from . import __version__
 from .archive import FINAL, Archive, Unavailable, detached, summary, tree
 from .cpu import CpuDetector
 from .detection import SCAN_MS, Scanner, StaleFrame
-from .ingest import Supervisor
+from .ingest import Supervisor, probe
 from .recording import RecordingLimits
+from .sensors import KINDS, Feed, slug, websocket_url
 from .settings import FRAME_MAX_AGE_MS, Inventory, Settings, resolve
 from .settings_io import load
 from .tracking import Tracker
@@ -56,10 +64,19 @@ MAX_GB = float(os.environ.get("CAMERA_MAX_GB", "50"))
 ARCHIVE = os.environ.get("CAMERA_ARCHIVE", "").strip()
 ARCHIVE_MAX_GB = float(os.environ.get("CAMERA_ARCHIVE_MAX_GB", "1800"))
 ARCHIVE_EVERY_S = 15
-QUIET_MS = int(os.environ.get("CAMERA_QUIET_MS", "20000"))
+QUIET_MS = int(os.environ.get("CAMERA_QUIET_MS", "15000"))
 MAX_EVENT_MS = int(os.environ.get("CAMERA_MAX_EVENT_MS", "300000"))
+# Home Assistant supplies the camera sensors. The token is only used to read.
+HA_URL = websocket_url(os.environ.get("HAOS_URL", ""))
+HA_TOKEN = os.environ.get("HAOS_TOKEN", "")
+# The Fluent detector takes over as the trigger after this long without it.
+HA_FALLBACK_S = int(os.environ.get("CAMERA_HA_FALLBACK_S", "300"))
+SYNC_EVERY_S = 900
+# A Fluent stream read for its key frames is quiet for seconds at a time.
+PICTURE_STALL_MS = 15000
 EVENTS = MEDIA / "events"
 STAGING = MEDIA / "staging"
+CAMERAS = MEDIA / "cameras.json"
 FACE_URL = os.environ.get("FACE_URL", "")
 EVENT_ID = re.compile(r"^[0-9]{8}-[0-9]{6}-[a-z0-9_]{1,48}$")
 LIMITS = RecordingLimits(
@@ -82,9 +99,9 @@ def write_json(path: Path, data):
     tmp.replace(path)
 
 
-def endpoints(directory: Path):
-    """Write the two Reolink RTSP addresses to RAM from the saved login."""
-    address, user, password = json.loads(LOGIN.read_text())
+def endpoints(directory: Path, address: str):
+    """Write one camera's two Reolink RTSP addresses to RAM, with the saved login."""
+    _, user, password = json.loads(LOGIN.read_text())
     auth = f"{quote(user, safe='')}:{quote(password, safe='')}"
     for role in ("sub", "main"):
         path = directory / role
@@ -92,12 +109,22 @@ def endpoints(directory: Path):
         path.chmod(0o600)
 
 
-def inputs(directory: Path, endpoints: Path):
-    """The one camera in the settings and its Fluent and Clear streams."""
+def inputs(directory: Path, endpoints: Path, camera: str):
+    """One camera's capture settings and its Fluent and Clear streams.
+
+    The settings files describe one camera. Every camera uses them under
+    its own id.
+    """
     settings = load(Settings, directory / "settings.yaml")
     inventory = load(Inventory, directory / "inventory.yaml")
-    if len(settings.cameras) != 1:
+    if len(settings.cameras) != 1 or len(inventory.sources) != 1:
         raise ValueError("expected one camera")
+    settings = settings.model_copy(
+        update={"cameras": [settings.cameras[0].model_copy(update={"id": camera})]}
+    )
+    inventory = inventory.model_copy(
+        update={"sources": [inventory.sources[0].model_copy(update={"camera": camera})]}
+    )
     (config,) = resolve(settings, inventory).values()
     camera = config.camera
     if (
@@ -121,6 +148,38 @@ def inputs(directory: Path, endpoints: Path):
         for role in ("sub", "main")
     ]
     return config, streams
+
+
+def streams_for(camera: str, address: str):
+    with tempfile.TemporaryDirectory(dir="/dev/shm") as tmp:
+        endpoints(Path(tmp), address)
+        return inputs(CONFIG, Path(tmp), camera)
+
+
+async def reachable(camera: str, address: str) -> bool:
+    """Do both of this camera's streams open with the saved login?"""
+    try:
+        _, streams = streams_for(camera, address)
+        for stream in streams:
+            await probe(stream)
+        return True
+    except Exception:  # noqa: BLE001 - messages can hold the address
+        return False
+
+
+def read_cameras() -> list[dict]:
+    """The configured cameras. The first start lists the one saved by scripts/cam."""
+    try:
+        rows = json.loads(CAMERAS.read_text())["cameras"]
+        return [r for r in rows if EVENT_ID.match(f"00000000-000000-{r['id']}") and r["address"]]
+    except FileNotFoundError:
+        pass
+    try:
+        camera = load(Settings, CONFIG / "settings.yaml").cameras[0].id
+        address = json.loads(LOGIN.read_text())[0]
+    except Exception:  # noqa: BLE001
+        return []
+    return [{"id": camera, "name": camera, "address": address, "sensors": {}, "extra": []}]
 
 
 async def analyze(frame, current, scanner, tracker, counts, start, lag_ms):
@@ -186,15 +245,14 @@ def clear_start(source, camera, wanted_ms, floor_ms):
 
 
 class Event:
-    def __init__(self, state, update, frame, pre_ms):
-        stamp = update.source
-        self.state = state
-        self.camera = state.camera
-        self.t0 = stamp.observed_ms - pre_ms
+    def __init__(self, cam, trigger_ms, when, source):
+        self.cam = cam
+        self.camera = cam.id
+        self.source = source
+        self.t0 = trigger_ms - cam.pre_ms
         self.wanted_ms = self.t0
-        self.trigger_ms = stamp.observed_ms
-        self.last_active = stamp.observed_ms
-        when = stamp.observed_at
+        self.trigger_ms = trigger_ms
+        self.last_active = trigger_ms
         if when.tzinfo is None:
             when = when.replace(tzinfo=timezone.utc)
         self.started_at = when
@@ -202,31 +260,35 @@ class Event:
         self.dir = EVENTS / self.id
         self.dir.mkdir(parents=True, exist_ok=True)
         self.samples = []
+        self.sensors = []  # every on and off of this camera's sensors, in ms
+        self.held = {}
         self.labels = Counter()
         self.rec = None
         self.rec_attempts = 0
         self.rec_error = None
         self.saved = 0
-        h = frame.sample.header
-        self.fluent_size = [h.width, h.height]
-        try:
-            Image.frombytes("RGB", (h.width, h.height), frame.sample.data).save(
-                self.dir / "thumb.jpg", quality=85
-            )
-        except Exception:  # noqa: BLE001
-            pass
+        self.fluent_size = None
+        latest = cam.latest
+        if latest and time.time() - latest[4] < 20:
+            width, height, rgb = latest[:3]
+            self.fluent_size = [width, height]
+            try:
+                Image.frombytes("RGB", (width, height), rgb).save(
+                    self.dir / "thumb.jpg", quality=85
+                )
+            except Exception:  # noqa: BLE001
+                pass
         self.record()
         self.save("recording")
 
     def record(self):
         if self.rec is not None or self.rec_attempts >= 50:
             return
+        cam = self.cam
         # The previous clip's exact end is known once it is sealed.
-        if self.state.finishing and millis() - self.trigger_ms < 10000:
+        if cam.finishing and millis() - self.trigger_ms < 10000:
             return
-        start = clear_start(
-            self.state.source, self.camera, self.wanted_ms, self.state.clear_end
-        )
+        start = clear_start(cam.clear, self.camera, self.wanted_ms, cam.clear_end)
         if start is None:
             return
         if start != self.t0:
@@ -236,13 +298,27 @@ class Event:
         self.rec_attempts += 1
         try:
             STAGING.mkdir(parents=True, exist_ok=True)
-            self.rec = self.state.source.record(self.camera, STAGING, self.t0, LIMITS)
+            self.rec = cam.clear.record(self.camera, STAGING, self.t0, LIMITS)
             self.rec_error = None
         except Exception as error:  # noqa: BLE001 - busy with the previous clip
             self.rec_error = f"{type(error).__name__}: {error}"
 
+    def sense(self, on, now):
+        """Note which of the camera's sensors are on. Any of them keeps the event open."""
+        current = {entity for _, entity in on}
+        for kind, entity in on:
+            if entity not in self.held and len(self.sensors) < 1000:
+                row = self.held[entity] = {"kind": kind, "entity": entity, "on": now, "off": None}
+                self.sensors.append(row)
+                if kind in KINDS:
+                    self.labels[kind] += 1
+        for entity in [e for e in self.held if e not in current]:
+            self.held.pop(entity)["off"] = now
+        if on:
+            self.last_active = now
+
     def observe(self, update, active):
-        self.record()
+        """Fluent detections, while the Fluent detector is the trigger."""
         stamp = update.source
         boxes = []
         for a in update.associations:
@@ -264,9 +340,7 @@ class Event:
         if boxes:
             self.samples.append({"t": stamp.observed_ms - self.t0, "boxes": boxes})
         if active:
-            self.last_active = stamp.observed_ms
-        if millis() - self.saved > 2000:
-            self.save("recording")
+            self.last_active = max(self.last_active, stamp.observed_ms)
 
     def summary(self, stage, **extra):
         return {
@@ -278,6 +352,18 @@ class Event:
             "pre_roll_ms": self.trigger_ms - self.t0,
             "duration_ms": max(0, self.last_active - self.t0),
             "labels": dict(self.labels),
+            "trigger": {
+                "source": self.source,
+                "sensors": [
+                    {
+                        "kind": row["kind"],
+                        "entity": row["entity"],
+                        "on": row["on"] - self.t0,
+                        "off": None if row["off"] is None else row["off"] - self.t0,
+                    }
+                    for row in self.sensors
+                ],
+            },
             "fluent": {"size": self.fluent_size, "samples": self.samples},
             **extra,
         }
@@ -287,7 +373,10 @@ class Event:
         write_json(self.dir / "event.json", self.summary(stage, **extra))
 
     async def finish(self, end_ms, reason):
-        """Seal the Clear clip, publish the Fluent report and queue analysis."""
+        """Seal the Clear clip, publish the trigger report and queue analysis."""
+        cam = self.cam
+        for row in self.held.values():
+            row["off"] = end_ms
         extra = {"closed": reason, "duration_ms": max(0, end_ms - self.t0)}
         video = None
         if self.rec is None:
@@ -302,7 +391,7 @@ class Event:
             segments = []
             for i, seg in enumerate(video.segments):
                 rows = list(seg.presentation())
-                self.state.clear_end = max(self.state.clear_end or 0, rows[-1][2])
+                cam.clear_end = max(cam.clear_end or 0, rows[-1][2])
                 segments.append(
                     {
                         "file": f"clear/{i}.mp4",
@@ -330,7 +419,7 @@ class Event:
                 ],
             }
             self.save("recorded", **extra)
-            await self.state.jobs.put(self.id)
+            await cam.state.jobs.put(self.id)
         else:
             if video is not None:
                 shutil.rmtree(video.directory, ignore_errors=True)
@@ -388,35 +477,180 @@ def prune():
         log("pruned", name)
 
 
-class State:
-    def __init__(self):
-        self.camera = None
-        self.source = None
-        self.jobs: asyncio.Queue = asyncio.Queue()
-        self.counts = Counter()
-        self.started = time.time()
+class Cam:
+    """One camera: its Clear ring, its Fluent picture and its open event."""
+
+    def __init__(self, state, row: dict):
+        self.state = state
+        self.row = row
+        self.id = row["id"]
+        self.clear = None  # the Clear reader and its ring
+        self.fluent = None  # the Fluent reader
+        self.mode = None  # "picture", or "detect" while Fluent is the trigger
+        self.pre_ms = 30000
         self.event: Event | None = None
         self.latest = None  # (width, height, rgb, boxes, wall time)
         self.finishing = set()
-        self.job = None
-        self.health = {}
-        self.errors = deque(maxlen=20)
-        self.manual_until = 0
         self.clear_end = None  # where the last saved Clear clip stopped
+        self.manual_until = 0
+        self.counts = Counter()
+        self.errors = deque(maxlen=20)
+        self.task = None
+
+    def sensors(self) -> list[str]:
+        return [*self.row.get("sensors", {}).values(), *self.row.get("extra", [])]
+
+    def on(self) -> list[tuple[str, str]]:
+        """This camera's sensors that are on now, as (kind, entity)."""
+        feed = self.state.feed
+        if feed is None:
+            return []
+        found = [(k, e) for k, e in self.row.get("sensors", {}).items() if feed.on(e)]
+        return found + [("rule", e) for e in self.row.get("extra", []) if feed.on(e)]
+
+    def detecting(self) -> bool:
+        """Must the Fluent detector be the trigger for this camera now?"""
+        sensors = self.row.get("sensors", {})
+        return self.state.fallback() or not any(sensors.get(kind) for kind in KINDS)
+
+    def open(self, trigger_ms, when, source):
+        self.event = Event(self, trigger_ms, when, source)
+        self.counts["events"] += 1
+        self.counts["events_" + source] += 1
+        log("event opened", self.event.id, source)
+
+    def tick(self, now):
+        """Open on a person, vehicle or animal sensor. Close after the quiet time."""
+        on = self.on()
+        manual = now < self.manual_until
+        event = self.event
+        if event is not None:
+            # Plain motion and the camera's line or area rules extend an event
+            # but never open one.
+            event.sense(on, now)
+            if manual:
+                event.last_active = now
+            if (
+                now - event.last_active > QUIET_MS
+                or event.last_active - event.trigger_ms > MAX_EVENT_MS
+            ):
+                close(self, now, "quiet" if now - event.last_active > QUIET_MS else "max")
+        if self.event is None:
+            source = (
+                "sensors" if any(kind in KINDS for kind, _ in on)
+                else "manual" if manual
+                else None
+            )
+            if source:
+                self.open(now, datetime.now(timezone.utc), source)
+                self.event.sense(on, now)
+        event = self.event
+        if event is not None:
+            event.record()
+            if now - event.saved > 2000:
+                event.save("recording")
+
+    def snapshot(self):
+        feed = self.state.feed
+        row = {
+            "id": self.id,
+            "name": self.row.get("name") or self.id,
+            "model": self.row.get("model"),
+            "healthy": bool(self.clear and self.clear.healthy()),
+            "picture": bool(self.fluent and self.fluent.healthy()),
+            "trigger": "fluent" if self.mode == "detect" else "sensors",
+            "event": self.event.id if self.event else None,
+            "sensors": {
+                kind: {"entity": entity, "state": feed.states.get(entity) if feed else None}
+                for kind, entity in self.row.get("sensors", {}).items()
+            },
+            "rules": [
+                {"entity": entity, "state": feed.states.get(entity) if feed else None}
+                for entity in self.row.get("extra", [])
+            ],
+            "counts": dict(self.counts),
+            "errors": list(self.errors),
+        }
+        for role, source in (("sub", self.fluent), ("main", self.clear)):
+            for buffer in source.buffers.values() if source else ():
+                info = {
+                    "size": buffer.dimensions,
+                    "epoch": buffer.epoch,
+                    "counts": dict(buffer.counts),
+                }
+                if buffer.ring is not None:
+                    info["ring"] = {
+                        "seconds": round(buffer.ring.span_ms / 1000, 1),
+                        "mib": round(buffer.ring.size / 2**20, 1),
+                        "packets": len(buffer.ring),
+                        "counts": dict(buffer.ring.counts),
+                    }
+                row[role] = info
+        return row
+
+
+class State:
+    def __init__(self):
+        self.cams: dict[str, Cam] = {}
+        self.feed: Feed | None = None
+        self.jobs: asyncio.Queue = asyncio.Queue()
+        self.counts = Counter()
+        self.started = time.time()
+        self.job = None
         self.share: Archive | None = None
         self.archiving = None  # event being moved to the share
         self.deleting = set()
         self.archive = {"last_archived_at": None, "last_event": None, "waiting": 0,
                         "local_bytes": None, "last_error": None}
 
+    def fallback(self) -> bool:
+        """Has Home Assistant been away long enough for Fluent to take over?"""
+        return self.feed is None or self.feed.down_for() > HA_FALLBACK_S
+
     def busy(self, event: str) -> bool:
         """Is this event recording, queued, under analysis or being deleted?"""
         return (
-            (self.event is not None and self.event.id == event)
+            any(cam.event is not None and cam.event.id == event for cam in self.cams.values())
             or self.job == event
             or event in self.jobs._queue
             or event in self.deleting
         )
+
+    def save(self):
+        write_json(CAMERAS, {"version": 1, "cameras": [cam.row for cam in self.cams.values()]})
+
+    def follow(self):
+        """Subscribe to exactly the sensors of the configured cameras."""
+        if self.feed is not None:
+            self.feed.want(e for cam in self.cams.values() for e in cam.sensors())
+
+    def start(self, row: dict) -> Cam:
+        cam = self.cams[row["id"]] = Cam(self, row)
+        cam.task = asyncio.create_task(camera_forever(cam))
+        self.follow()
+        return cam
+
+    async def stop(self, camera: str):
+        cam = self.cams.pop(camera)
+        cam.task.cancel()
+        await asyncio.gather(cam.task, return_exceptions=True)
+        self.follow()
+
+    def ha_state(self):
+        feed = self.feed
+        if feed is None:
+            return {"configured": False, "connected": False, "fallback": True}
+        return {
+            "configured": True,
+            "connected": feed.connected,
+            "down_s": int(feed.down_for()),
+            "fallback_after_s": HA_FALLBACK_S,
+            "fallback": self.fallback(),
+            "sensors": len(feed.wanted),
+            "changes": feed.changes,
+            "connects": feed.connects,
+            "last_error": feed.last_error,
+        }
 
     def archive_state(self):
         share = self.share
@@ -441,60 +675,55 @@ class State:
         }
 
     def snapshot(self):
-        source = self.source
-        row = {
+        cams = [cam.snapshot() for cam in self.cams.values()]
+        return {
             "version": __version__,
-            "camera": self.camera,
             "uptime_s": int(time.time() - self.started),
-            "healthy": bool(source and source.healthy()),
-            "event": self.event.id if self.event else None,
+            "healthy": bool(cams) and all(cam["healthy"] for cam in cams),
+            "home_assistant": self.ha_state(),
+            "cameras": cams,
+            "event": next((cam["event"] for cam in cams if cam["event"]), None),
             "analysing": self.job,
             "queued": self.jobs.qsize(),
             "counts": dict(self.counts),
-            "errors": list(self.errors),
+            "quiet_ms": QUIET_MS,
             "archive": self.archive_state(),
         }
-        if source:
-            for (camera, role), buffer in source.buffers.items():
-                info = {
-                    "size": buffer.dimensions,
-                    "epoch": buffer.epoch,
-                    "counts": dict(buffer.counts),
-                }
-                if buffer.ring is not None:
-                    info["ring"] = {
-                        "seconds": round(buffer.ring.span_ms / 1000, 1),
-                        "mib": round(buffer.ring.size / 2**20, 1),
-                        "packets": len(buffer.ring),
-                        "counts": dict(buffer.ring.counts),
-                    }
-                row[role] = info
-        return row
 
 
-async def capture(state: State):
-    """One session: open both feeds and run until the readers fail."""
-    with tempfile.TemporaryDirectory(dir="/dev/shm") as tmp:
-        endpoints(Path(tmp))
-        config, streams = inputs(CONFIG, Path(tmp))
+async def picture(cam: Cam, stream):
+    """Fluent key frames for the live picture and the event thumbnail. No detector."""
+    last = millis()
+    async with Supervisor([stream]) as source:
+        cam.fluent = source
+        try:
+            while True:
+                try:
+                    frame = await asyncio.wait_for(source.next(), 1.0)
+                except asyncio.TimeoutError:
+                    if millis() - last > 30000:
+                        raise RuntimeError("no Fluent picture for 30 s") from None
+                    continue
+                if frame is None:
+                    raise RuntimeError("reader stopped")
+                last = millis()
+                header = frame.sample.header
+                cam.latest = (header.width, header.height, frame.sample.data, [], time.time())
+                cam.counts["pictures"] += 1
+        finally:
+            cam.fluent = None
+
+
+async def detect(cam: Cam, config, stream):
+    """The Fluent detector as the trigger, while the camera's sensors are out of reach."""
     backend = CpuDetector(MODEL)
-    camera = state.camera = config.camera.id
-    pre_ms = config.capture.pre_roll_s * 1000
-    scanner, tracker = Scanner(config, backend), Tracker(camera)
-    counts = state.counts
+    scanner, tracker = Scanner(config, backend), Tracker(cam.id)
+    counts = cam.counts
     last_frame = millis()
     try:
-        async with Supervisor(streams) as source:
-            state.source = source
-            log("readers started for", camera)
+        async with Supervisor([stream]) as source:
+            cam.fluent = source
             while True:
-                now = millis()
-                event = state.event
-                if event and (
-                    now - event.last_active > QUIET_MS
-                    or event.last_active - event.trigger_ms > MAX_EVENT_MS
-                ):
-                    close(state, now, "quiet" if now - event.last_active > QUIET_MS else "max")
                 try:
                     frame = await asyncio.wait_for(source.next(), 0.5)
                 except asyncio.TimeoutError:
@@ -518,7 +747,7 @@ async def capture(state: State):
                     a.detection.label != "vehicle" or moving(a.track) for a in confirmed
                 )
                 opening = in_motion and any(moving(a.track) for a in confirmed)
-                state.latest = (
+                cam.latest = (
                     header.width,
                     header.height,
                     frame.sample.data,
@@ -528,46 +757,151 @@ async def capture(state: State):
                     ],
                     time.time(),
                 )
-                manual = start < state.manual_until
-                if state.event is None and (opening or manual):
-                    state.event = Event(state, update, frame, pre_ms)
-                    counts["events"] += 1
-                    log("event opened", state.event.id)
-                elif state.event is not None:
-                    state.event.observe(update, active or manual)
+                if cam.event is None and opening:
+                    cam.open(update.source.observed_ms, update.source.observed_at, "fluent")
+                if cam.event is not None:
+                    cam.event.observe(update, active)
                 del frame
     finally:
-        if state.event:
-            close(state, millis(), "stopped")
         scanner.stop()
         tracker.stop()
-        state.source = None
+        cam.fluent = None
 
 
-def close(state: State, end_ms, reason):
-    event, state.event = state.event, None
+def close(cam: Cam, end_ms, reason):
+    event, cam.event = cam.event, None
     if event.rec is not None:
-        state.clear_end = max(state.clear_end or 0, end_ms)
+        cam.clear_end = max(cam.clear_end or 0, end_ms)
     task = asyncio.create_task(event.finish(end_ms, reason))
-    state.finishing.add(task)
-    task.add_done_callback(state.finishing.discard)
+    cam.finishing.add(task)
+    task.add_done_callback(cam.finishing.discard)
 
 
-async def capture_forever(state: State):
+def failure(cam: Cam, error, what):
+    where = traceback.extract_tb(error.__traceback__)[-1]
+    note = f"{what}: {type(error).__name__} at {Path(where.filename).name}:{where.lineno}"
+    cam.errors.append({"at": datetime.now().isoformat(), "error": note})
+    return note
+
+
+async def camera(cam: Cam):
+    """One session: keep Clear in its ring and run the Fluent reader beside it.
+
+    The two readers are separate, so the Fluent reader can change between
+    the live picture and the detector without losing the Clear ring.
+    """
+    config, (sub, main) = streams_for(cam.id, cam.row["address"])
+    cam.pre_ms = config.capture.pre_roll_s * 1000
+    still = sub.model_copy(update={"keyframes": True, "stall_ms": PICTURE_STALL_MS})
+    side = None
+    retry_at = 0
+    async with Supervisor([main]) as clear:
+        cam.clear = clear
+        clear_ok = millis()
+        log("Clear reader started for", cam.id)
+        try:
+            while True:
+                now = millis()
+                want = "detect" if cam.detecting() else "picture"
+                if side is not None and (side.done() or want != cam.mode):
+                    if not side.done():
+                        side.cancel()
+                    (result,) = await asyncio.gather(side, return_exceptions=True)
+                    if isinstance(result, Exception):
+                        cam.counts["fluent_restarts"] += 1
+                        log(cam.id, failure(cam, result, "Fluent"), "- retrying in 5 s")
+                        retry_at = now + 5000
+                    side = None
+                if side is None and now >= retry_at:
+                    cam.mode = want
+                    side = asyncio.create_task(
+                        detect(cam, config, sub) if want == "detect" else picture(cam, still)
+                    )
+                    log(cam.id, "Fluent:", "detector is the trigger" if want == "detect" else "live picture only")
+                if clear.healthy():
+                    clear_ok = now
+                elif now - clear_ok > 60000:
+                    raise RuntimeError("no Clear video for 60 s")
+                cam.tick(now)
+                await asyncio.sleep(0.25)
+        finally:
+            if cam.event:
+                close(cam, millis(), "stopped")
+            if side is not None:
+                side.cancel()
+                await asyncio.gather(side, return_exceptions=True)
+            # Seal the open clip while the Clear reader still exists.
+            if cam.finishing:
+                await asyncio.gather(*cam.finishing, return_exceptions=True)
+            cam.clear = None
+
+
+async def camera_forever(cam: Cam):
     while True:
         try:
-            await capture(state)
+            await camera(cam)
         except asyncio.CancelledError:
-            if state.finishing:
-                await asyncio.gather(*state.finishing, return_exceptions=True)
             raise
         except Exception as error:  # noqa: BLE001 - messages can hold the address
-            where = traceback.extract_tb(error.__traceback__)[-1]
-            note = f"{type(error).__name__} at {Path(where.filename).name}:{where.lineno}"
-            state.errors.append({"at": datetime.now().isoformat(), "error": note})
-            state.counts["restarts"] += 1
-            log("capture failed:", note, "- retrying in 5 s")
+            cam.counts["restarts"] += 1
+            log(cam.id, failure(cam, error, "capture"), "- retrying in 5 s")
             await asyncio.sleep(5)
+
+
+def matched(row: dict, found: list[dict]) -> dict | None:
+    """The Home Assistant device for a configured camera: by id, then by address."""
+    for key in ("device", "address"):
+        for device in found:
+            if row.get(key) and device.get(key) == row[key]:
+                return device
+    return None
+
+
+async def sync(state: State):
+    """Take each camera's name, sensors and address from Home Assistant."""
+    found = await state.feed.registry()
+    changed = False
+    for cam in list(state.cams.values()):
+        device = matched(cam.row, found)
+        if device is None:
+            continue
+        new = {
+            **cam.row,
+            "device": device["device"],
+            "name": device["name"],
+            "model": device["model"],
+            "sensors": device["sensors"],
+            "extra": device["extra"],
+            "address": device["address"] or cam.row["address"],
+        }
+        if new == cam.row:
+            continue
+        moved = new["address"] != cam.row["address"]
+        cam.row = new
+        changed = True
+        log(cam.id, "sensors from Home Assistant:", ", ".join(sorted(new["sensors"])) or "none",
+            f"and {len(new['extra'])} rules")
+        if moved:
+            # A new address needs new readers.
+            await state.stop(cam.id)
+            state.start(new)
+    if changed:
+        state.save()
+        state.follow()
+
+
+async def sync_forever(state: State):
+    while True:
+        await state.feed.up.wait()
+        try:
+            await sync(state)
+        except asyncio.CancelledError:
+            raise
+        except Exception as error:  # noqa: BLE001
+            log("camera sync failed:", type(error).__name__)
+            await asyncio.sleep(30)
+            continue
+        await asyncio.sleep(SYNC_EVERY_S)
 
 
 async def analyse_forever(state: State):
@@ -838,7 +1172,7 @@ def build_app(state: State):
     @app.delete("/events/{event}")
     async def delete(event: str):
         await asyncio.to_thread(folder, event)
-        if state.event and state.event.id == event:
+        if any(cam.event and cam.event.id == event for cam in state.cams.values()):
             raise HTTPException(409, "event is still recording")
         if state.archiving == event:
             raise HTTPException(409, "This event is being moved to the share. Try again shortly.")
@@ -858,20 +1192,28 @@ def build_app(state: State):
         await state.jobs.put(event)
         return {"queued": event}
 
+    def chosen(camera: str) -> Cam:
+        """The named camera, or the first one."""
+        cam = state.cams.get(camera) if camera else next(iter(state.cams.values()), None)
+        if cam is None:
+            raise HTTPException(404, "No such camera")
+        return cam
+
     @app.post("/record")
-    def record(seconds: int = 15):
-        """Record now, with the usual pre-roll, without waiting for motion."""
-        state.manual_until = millis() + max(1, min(seconds, 120)) * 1000
-        return {"recording_s": max(1, min(seconds, 120))}
+    def record(seconds: int = 15, camera: str = ""):
+        """Record now, with the usual pre-roll, without waiting for a sensor."""
+        cam = chosen(camera)
+        cam.manual_until = millis() + max(1, min(seconds, 120)) * 1000
+        return {"camera": cam.id, "recording_s": max(1, min(seconds, 120))}
 
     @app.get("/live.jpg")
-    def live(boxes: bool = True):
-        latest = state.latest
+    def live(camera: str = "", boxes: bool = True):
+        latest = chosen(camera).latest
         if latest is None:
-            raise HTTPException(503, "no frame yet")
+            raise HTTPException(503, "no picture yet")
         width, height, rgb, found, when = latest
         image = Image.frombytes("RGB", (width, height), rgb)
-        if boxes:
+        if boxes and found:
             draw = ImageDraw.Draw(image)
             for label, (x, y, u, v), confirmed in found:
                 draw.rectangle(
@@ -887,6 +1229,75 @@ def build_app(state: State):
             headers={"Cache-Control": "no-store", "X-Frame-Age-Ms": str(int((time.time() - when) * 1000))},
         )
 
+    async def offered():
+        """Camera devices in Home Assistant, each with the camera it already is here."""
+        if state.feed is None:
+            raise HTTPException(503, "Home Assistant is not configured for the camera worker")
+        try:
+            found = await state.feed.registry()
+        except (ConnectionError, asyncio.TimeoutError, RuntimeError):
+            raise HTTPException(503, "Home Assistant is not answering") from None
+        for device in found:
+            device["added"] = next(
+                (
+                    cam.id
+                    for cam in state.cams.values()
+                    if cam.row.get("device") == device["device"]
+                    or (device["address"] and cam.row["address"] == device["address"])
+                ),
+                None,
+            )
+        return found
+
+    @app.get("/cameras")
+    def cameras():
+        return {
+            "cameras": [cam.snapshot() for cam in state.cams.values()],
+            "home_assistant": state.ha_state(),
+        }
+
+    @app.get("/cameras/available")
+    async def available():
+        return [{k: v for k, v in d.items() if k != "address"} for d in await offered()]
+
+    @app.post("/cameras")
+    async def add(device: str):
+        """Add a camera by its Home Assistant device. Its sensors come with it."""
+        found = next((d for d in await offered() if d["device"] == device), None)
+        if found is None:
+            raise HTTPException(404, "Home Assistant has no such camera")
+        if found["added"]:
+            raise HTTPException(409, "This camera is already added")
+        if not found["usable"]:
+            raise HTTPException(422, found["reason"])
+        name = slug(found["name"])
+        camera = next(
+            c for c in (name, *(f"{name[:45]}_{n}" for n in range(2, 99))) if c not in state.cams
+        )
+        if not LOGIN.is_file():
+            raise HTTPException(503, "No camera login is saved. Run scripts/cam on the host first.")
+        if not await reachable(camera, found["address"]):
+            raise HTTPException(
+                422,
+                "The saved camera login could not open this camera's Clear and Fluent streams. "
+                "The cameras share the login saved by scripts/cam.",
+            )
+        row = {k: found[k] for k in ("device", "name", "model", "address", "sensors", "extra")}
+        cam = state.start({"id": camera, **row})
+        state.save()
+        log("camera added", camera)
+        return cam.snapshot()
+
+    @app.delete("/cameras/{camera}")
+    async def remove(camera: str):
+        """Stop watching a camera. Its events stay."""
+        if camera not in state.cams:
+            raise HTTPException(404, "No such camera")
+        await state.stop(camera)
+        state.save()
+        log("camera removed", camera)
+        return {"removed": camera}
+
     return app
 
 
@@ -898,21 +1309,32 @@ async def main():
     state = State()
     if ARCHIVE:
         state.share = Archive(ARCHIVE, MEDIA / "archived", ARCHIVE_MAX_GB * 2**30, log)
+    if HA_URL and HA_TOKEN:
+        state.feed = Feed(HA_URL, HA_TOKEN, log)
+    else:
+        log("Home Assistant is not configured: the Fluent detector is the trigger")
+    for row in read_cameras():
+        state.start(row)
+    if not state.cams:
+        log("no camera: run scripts/cam on the host, then restart")
     server = uvicorn.Server(
         uvicorn.Config(build_app(state), host="0.0.0.0", port=PORT, log_level="warning")
     )
     tasks = [
         asyncio.create_task(server.serve()),
-        asyncio.create_task(capture_forever(state)),
         asyncio.create_task(analyse_forever(state)),
     ]
+    if state.feed:
+        tasks += [asyncio.create_task(state.feed.run()), asyncio.create_task(sync_forever(state))]
     if state.share:
         tasks.append(asyncio.create_task(archive_forever(state)))
-    log(f"camera worker {__version__} on port {PORT}")
+    log(f"camera worker {__version__} on port {PORT}, {len(state.cams)} cameras")
     await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
-    for task in tasks:
+    for task in [*tasks, *(cam.task for cam in state.cams.values())]:
         task.cancel()
-    await asyncio.gather(*tasks, return_exceptions=True)
+    await asyncio.gather(
+        *tasks, *(cam.task for cam in state.cams.values()), return_exceptions=True
+    )
 
 
 if __name__ == "__main__":

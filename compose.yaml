@@ -518,13 +518,14 @@ services:
       retries: 3
       start_period: 40s
     restart: unless-stopped
-  # Always-on camera worker: Fluent detection, Clear event recording and
-  # post-event analysis. Login comes from `scripts/cam` (~/.havencore-camera/login).
+  # Always-on camera worker: events opened by the cameras' own sensors (read
+  # from Home Assistant), Clear event recording and post-event analysis.
+  # Login comes from `scripts/cam` (~/.havencore-camera/login).
   camera:
     build:
       context: ./services/camera
       target: gpu
-    image: havencore-camera:0.35.25-gpu
+    image: havencore-camera:0.35.26-gpu
     user: "1000:1000"
     working_dir: /app
     entrypoint: ["python", "-m", "haven_camera.live"]
@@ -538,8 +539,14 @@ services:
       # /archive/cameras with CAMERA_ARCHIVE_PARENT=/mnt. Empty keeps events local.
       - CAMERA_ARCHIVE=${CAMERA_ARCHIVE:-}
       - CAMERA_ARCHIVE_MAX_GB=${CAMERA_ARCHIVE_MAX_GB:-1800}
+      # The cameras' person, vehicle and animal sensors come from Home
+      # Assistant. The worker only reads. After this many seconds without
+      # Home Assistant the Fluent detector becomes the trigger.
+      - HAOS_URL=${HAOS_URL:-}
+      - HAOS_TOKEN=${HAOS_TOKEN:-}
+      - CAMERA_HA_FALLBACK_S=${CAMERA_HA_FALLBACK_S:-300}
       # Quiet time before an event closes. 1 keeps video of events with nothing moving.
-      - CAMERA_QUIET_MS=${CAMERA_QUIET_MS:-20000}
+      - CAMERA_QUIET_MS=${CAMERA_QUIET_MS:-15000}
       - CAMERA_KEEP_EMPTY=${CAMERA_KEEP_EMPTY:-0}
       - TZ=${TZ:-UTC}
       - OPENBLAS_NUM_THREADS=1

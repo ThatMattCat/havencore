@@ -46,7 +46,9 @@ def _leading_dts(packets):
     raise ValueError("incomplete decode clock")
 
 
-def _run(source: str, role: str, origin_ms: int | None, masks: list) -> None:
+def _run(
+    source: str, role: str, origin_ms: int | None, masks: list, keyframes: bool = False
+) -> None:
     import av
 
     mask = Mask(tuple(Region.model_validate(m) for m in masks))
@@ -91,6 +93,8 @@ def _run(source: str, role: str, origin_ms: int | None, masks: list) -> None:
                 raise ValueError("corrupt video")
             if role == "main" and not packet.size:
                 continue  # PyAV's decoder flush sentinel
+            if keyframes and role == "sub" and not packet.is_keyframe:
+                continue  # the live picture only needs key frames
             if extract is not None:
                 (packet,) = extract.filter(packet)
             side = packet.get_sidedata("new_extradata")
