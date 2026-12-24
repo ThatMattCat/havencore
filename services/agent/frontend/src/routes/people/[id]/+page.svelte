@@ -143,6 +143,7 @@
 			detection_auto: 'Automatic',
 			detection_confirmed: 'Approved event',
 			agent_enroll: 'Camera enrollment',
+			camera_event: 'Named camera event',
 		};
 		return map[s] ?? s;
 	}
