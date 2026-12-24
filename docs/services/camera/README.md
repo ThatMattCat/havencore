@@ -1,0 +1,77 @@
+# Camera service
+
+The `camera` compose service runs one always-on worker,
+[`haven_camera.live`](../../../services/camera/haven_camera/live.py), against
+the front camera. The [live worker notes](../../../services/camera/README.md#live-worker)
+hold the settings, file formats and measurements. This page is the short version.
+
+The earlier shadow, pilot and visit work was removed on 2026-12-24. It is in git history.
+
+## Pipeline
+
+1. **Trigger on Fluent.** The low-resolution Reolink stream (`Preview_01_sub`)
+   runs a small CPU detector and tracker. A moving, confirmed person,
+   vehicle or animal opens an event.
+2. **Clear in memory.** The full-resolution stream (`Preview_01_main`) is
+   kept in a 60 s, 256 MiB RAM ring. Nothing is written until an event opens.
+3. **Event recording.** An event saves the original Clear packets from up to
+   30 s before the trigger until 20 s of quiet (`CAMERA_QUIET_MS`), for at
+   most five minutes. Activity inside the quiet time extends the open event.
+   A later event starts after the previous clip ends, so two events never
+   share footage.
+4. **Analysis afterwards.** [`live_post.py`](../../../services/camera/haven_camera/live_post.py)
+   runs once per event in its own process. It decodes the clip and runs
+   YOLOX-L on the GPU named by `CAMERA_GPU` (default `FACE_RECOGNITION_GPU`),
+   capped by `CAMERA_GPU_LIMIT_MIB`. If the GPU stays full after two
+   retries, the clip finishes on the CPU.
+5. **Best faces.** Every Clear frame of a person track is sent to
+   `face-recognition` to be [measured](../face-recognition/README.md#on-demand-identify).
+   The best three views, at least 0.4 s apart, are identified and saved.
+   Views that disagree name nobody.
+6. **Empty events.** When the first analysis of a new recording finds no
+   moving track and no face, the video is deleted. The report and thumbnail
+   stay and the event is marked `empty`. `CAMERA_KEEP_EMPTY=1` keeps the video.
+
+## Review
+
+Dashboard → Cameras → **Events** shows the live frame, the event list and
+playback with overlays. Empty events and events with nothing moving are
+hidden by default, with a count. "Re-analyse" and "Delete" act on one event.
+
+**Who is this?** on a saved face adds it to an enrolled or new person's
+gallery. The face service must find the face again and pass its quality
+checks, or it returns the reason and stores nothing. The event is then
+analysed again so the name can appear.
+
+The **All cameras** tab is separate. It lists Home Assistant cameras, shares
+chosen stills on the dashboard and sets [locations for routines](../agent/autonomy/cameras.md).
+
+This worker sends no alerts. The existing [camera routines](../agent/autonomy/cameras.md)
+remain in charge. Phone playback is not wired to this worker.
+
+## Files
+
+| Path | Contents |
+|---|---|
+| `~/.havencore-camera/login` | Camera address and login, written by `scripts/cam` and mounted read-only |
+| `services/camera/live/settings.yaml`, `inventory.yaml` | Worker settings |
+| `volumes/camera/models/yolox_l.onnx` | Clear detector. The worker checks its SHA-256 |
+| `volumes/camera/media/events/<id>/` | `event.json`, `thumb.jpg`, `clear/*.mp4`, `play.mp4` and `faces/` |
+
+The oldest events are deleted past `CAMERA_MAX_GB` (default 100).
+
+## API
+
+The worker listens on `127.0.0.1:6020`. The agent relays it to the
+dashboard under `/api/camera-events/*`. See the [API reference](../../api-reference.md#camera-events).
+
+## Run and restart
+
+```bash
+scripts/cam                      # save the camera login once
+docker compose up -d camera
+docker compose restart camera    # load worker code edits
+docker compose build camera      # after a dependency change
+```
+
+The package is bind-mounted. Analysis edits apply to the next job without a restart.
