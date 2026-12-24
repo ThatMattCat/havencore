@@ -79,11 +79,10 @@ export const fixtures = {
 	'/face/people': [person], '/face/people/sample': person, '/face/detections': [], '/face/cameras': [],
 	'/cameras/overview': {states_available:true, registry_available:true, settings_available:true, cameras: [{camera_entity:'camera.porch',name:'Porch',status:'available',preview_enabled:false,zone:'porch',zone_label:'Porch'}],zones:['porch']},
 	'/permissions': {
-		revision: 'example', requires: {people_enroll:'people_review', people_review:'people_read', clip_read: 'visit_read', sound_read: 'visit_read'},
+		revision: 'example', requires: {people_enroll:'people_review', people_review:'people_read'},
 		roles: [{id: 'guest', name: 'Guest', display: false, grants: ['home_read']}],
 		devices: [{id: 'sample-phone', label: 'Test phone', display: false, scopes: ['home_read'],
-			access: {role_id: null, display: false, grants: ['home_read'], home_entities: [], speakers: [], cameras: [],
-				visit_cameras: [], clip_cameras: [], sound_cameras: [], config_cameras: [], audio_targets: []}}]
+			access: {role_id: null, display: false, grants: ['home_read'], home_entities: [], speakers: [], cameras: [], audio_targets: []}}]
 	}, '/permissions/catalog': {entities: [],areas:{}},
 	'/tts/voices': { voices: [{id: 'test', label: 'Sample',kind: 'bundled'}], formats: ['wav'], default: 'test' },
 	...Object.fromEntries(['stt','tts','comfy','vision'].map(key => ['/'+key+'/health', {status:'healthy'}]))

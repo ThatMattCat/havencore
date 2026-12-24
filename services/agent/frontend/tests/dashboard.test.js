@@ -708,52 +708,6 @@ test('lost rescan reply recovers with a read and polling stops on exit', async t
 	assert.equal(reads, 2);
 });
 
-test('camera setup grants are independent and require an exact service ID', async t => {
-	const {page} = await dashboard(t, 320);
-	await page.goto(origin + '/permissions');
-	await page.getByRole('switch', {name:'Camera setup'}).check();
-	assert.equal(await page.getByRole('switch', {name:'Visit history'}).isChecked(), false);
-	const camera = page.getByLabel('Setup cameras', {exact:true});
-	await camera.fill('*');
-	await camera.press('Enter');
-	await page.getByText(/Enter a camera service ID/).waitFor();
-	await camera.fill('demo_entry');
-	await camera.press('Enter');
-	await page.getByRole('button', {name:'Review changes'}).click();
-	const dialog = page.getByRole('dialog');
-	await dialog.getByText('Add Camera setup · demo_entry').waitFor();
-	await dialog.getByRole('button', {name:'Cancel'}).click();
-	await page.getByRole('button', {name:'Remove setup for demo_entry'}).click();
-	assert.equal(await page.locator('#camera_configure .target').count(), 0);
-});
-
-test('visit targets use service IDs and removing history clears dependent selections', async t => {
-	const {page} = await dashboard(t, 390);
-	await page.goto(origin + '/permissions');
-	await page.getByRole('switch', {name: 'Visit clips'}).check();
-	assert.equal(await page.getByRole('switch', {name: 'Visit history'}).isChecked(), true);
-	await page.getByRole('switch', {name: 'Sound labels'}).check();
-	const camera = page.getByLabel('History cameras', {exact: true});
-	await camera.fill('camera.entry');
-	await camera.press('Enter');
-	await page.getByText(/Enter a camera service ID/).waitFor();
-	await camera.fill('demo_entry');
-	await camera.press('Enter');
-	for (const id of ['clip_read', 'sound_read']) {
-		await page.locator('#' + id).getByRole('checkbox', {name: 'demo_entry'}).check();
-	}
-	await page.getByRole('button', {name: 'Review changes'}).click();
-	const dialog = page.getByRole('dialog');
-	for (const title of ['Visit history', 'Visit clips', 'Sound labels']) {
-		await dialog.getByText('Add ' + title + ' · demo_entry').waitFor();
-	}
-	await dialog.getByRole('button', {name:'Cancel'}).click();
-	await page.getByRole('button', {name:'Remove history for demo_entry'}).click();
-	await camera.fill('demo_entry');
-	await camera.press('Enter');
-	assert.equal(await page.locator('#clip_read input:checked, #sound_read input:checked').count(), 0);
-});
-
 test('best crop and opt-in appearances, exclusions, saved receipts and undo', async t => {
 	const {page} = await dashboard(t,320);
 	const row = {...face,id:priorId,revision:7,group_revision:evidence,appearances:3};

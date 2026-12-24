@@ -5,10 +5,6 @@ export const permissions = {
 	home_control: ['Device controls', 'Change selected lights, fans and switches.'],
 	speakers: ['Direct speakers', 'Play, adjust volume and stop on selected Home Assistant speakers.'],
 	camera_read: ['Camera snapshots', 'Request still images from selected cameras.'],
-	visit_read: ['Visit history', 'See activity on selected cameras. People access also reveals identities and face crops.'],
-	clip_read: ['Visit clips', 'Play silent video on selected history cameras.'],
-	camera_configure: ['Camera setup', 'Start or pause selected cameras, change privacy exclusions, microphone analysis and retention, and save profiles.'],
-	sound_read: ['Sound labels', 'See sound types, times and scores on selected history cameras.'],
 	memory_read: ['Read memory', 'Search all household memories and their sources.'],
 	memory_manage: ['Manage memory', 'Add, edit, approve and permanently delete memories.'],
 	people_read: ['People and detections', 'See profiles and detection photos from every camera.'],
@@ -31,16 +27,14 @@ export const permissions = {
 	'climate.target': ['Thermostats', 'Change the target temperature.'],
 	'camera.stream': ['Live camera tiles', 'Requires individual selection and consent on the tablet.'],
 	alerts: ['Household alerts', 'Allow selected public announcements.'],
-	alert_camera: ['Event snapshots', 'Allow separately approved snapshots during camera activity, security or doorbell alerts.'],
+	alert_camera: ['Event snapshots', 'Allow separately approved snapshots during security or doorbell alerts.'],
 	remote_management: ['Owner phone', 'Allow one phone to monitor and adjust screen settings after local opt-in.']
 };
 
-export const visitTargets = { visit_read: 'visit_cameras', clip_read: 'clip_cameras', sound_read: 'sound_cameras', camera_configure: 'config_cameras' };
-export const targets = { home_control: 'home_entities', speakers: 'speakers', camera_read: 'cameras', audio_send: 'audio_targets', ...visitTargets };
+export const targets = { home_control: 'home_entities', speakers: 'speakers', camera_read: 'cameras', audio_send: 'audio_targets' };
 
 export const phoneGroups = [
 	['Home', ['home_read', 'home_control', 'camera_read', 'speakers']],
-	['Camera activity', Object.keys(visitTargets)],
 	['Personal', ['reminders', 'memory_read', 'memory_manage', 'people_read', 'people_review', 'people_enroll']],
 	['Automations', ['automation_read', 'automation_manage', 'automation_decide', 'automation_admin']],
 	['Audio and system', ['audio_send', 'audio_receive', 'operations_read', 'display_manager']]
@@ -97,9 +91,6 @@ export function changes(before, after, devices) {
 		diff(alerts(before), alerts(after), v => v);
 	} else {
 		for (const key of ['home_entities', 'cameras', 'speakers']) diff(before[key], after[key], v => v);
-		for (const [key, field] of Object.entries(visitTargets)) {
-			diff(before[field], after[field], v => permissions[key][0] + ' · ' + v);
-		}
 		diff(before.audio_targets, after.audio_targets, v => 'receiver ' + name(v));
 	}
 	return lines;
