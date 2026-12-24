@@ -3,21 +3,32 @@
 ## Camera goals and status
 
 24 December 2026. The front camera runs on the always-on `camera` worker.
-Two real clips were recorded and analysed. A real motion-triggered visit,
-a recognised face and browser playback are still unverified.
+Real clips are recorded and analysed on GPU 4. One real night visit was
+followed as a single person path with three face pictures. A recognised
+face, a real animal and browser playback are still unverified.
 
-- **Detect on Fluent.** Live at 1536 × 432. A moving confirmed person,
-  vehicle or animal opens an event. Untested on a real pass since deploy.
+- **Detect on Fluent.** Live at 1536 × 432 with the small CPU model. A moving
+  confirmed person, vehicle or animal opens an event. A real person opened
+  one at 03:21. Night events also open about every ten minutes with no
+  real mover in the Clear analysis.
 - **Save Clear.** 60 s of 7680 × 2160 Clear stays in memory. Each event
-  saves up to 30 s before the trigger through 8 s of quiet. Two manual
-  clips saved with no dropped packets. The only gap was pre-roll
-  requested before the worker had started.
-- **Analyse Clear afterwards.** Tracks, paths and head crops come from
-  the saved clip on its own clock and replace the Fluent placeholder.
-  About 0.8× clip length on CPU. The SSD model is weak. Still objects are hidden.
-- **Faces.** Head crops go to the existing face service. No match yet on real footage.
+  saves up to 30 s before the trigger through 8 s of quiet.
+- **Analyse Clear afterwards.** YOLOX-L on GPU 4 (about 0.7 GiB) replaces
+  the SSD model. Three real night clips of 39 to 44 s took 62 to 103 s.
+  The person was one track for 18 s, across a pillar. A parked car wider
+  than a tile is one still track. A porch light still reads as a weak
+  still "person" and stays hidden. A forced GPU failure finished on the
+  CPU in about 15 times the clip length. No real animal has been seen.
+- **Faces.** Every Clear frame of a person track is searched for a face.
+  The face service scores size, sharpness and pose and matches the best
+  three. On the real visit it searched 352 frames, kept three forward
+  views and saved nothing while the person walked away. Those infrared
+  faces were 70 to 86 px wide. They matched nobody (0.10 to 0.29 against
+  a 0.50 threshold) and disagreed with each other, so no name was given.
+  A daylight or closer pass is needed to check a real match.
 - **Review.** Dashboard → Cameras → Events shows live view, events and
-  playback with overlays. The API works. The page has not been checked in a browser.
+  playback with overlays. The API works. The page has not been checked in a
+  browser. The extra face pictures and match notes need an agent rebuild.
   Phone playback is not wired to this worker.
 - **Alerts.** None from this worker. Existing routines remain in charge.
 

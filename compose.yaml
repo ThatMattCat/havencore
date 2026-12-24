@@ -576,12 +576,14 @@ services:
   camera:
     build:
       context: ./services/camera
-      target: cpu
-    image: havencore-camera:0.35.24
+      target: gpu
+    image: havencore-camera:0.35.24-gpu
     user: "1000:1000"
     working_dir: /app
     entrypoint: ["python", "-m", "haven_camera.live"]
     environment:
+      # Clear analysis uses this many MiB of the GPU at most, then the CPU.
+      - CAMERA_GPU_LIMIT_MIB=${CAMERA_GPU_LIMIT_MIB:-2048}
       - FACE_URL=http://face-recognition:6006
       - CAMERA_MAX_GB=${CAMERA_MAX_GB:-100}
       - TZ=${TZ:-UTC}
@@ -600,6 +602,14 @@ services:
       timeout: 10s
       retries: 3
       start_period: 60s
+    # One host GPU for the Clear detector, shared with the other helpers.
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              device_ids: ["${CAMERA_GPU:-${FACE_RECOGNITION_GPU:-4}}"]
+              capabilities: [gpu]
     restart: unless-stopped
   face-recognition:
     # InsightFace buffalo_l (RetinaFace + ArcFace); host GPU from FACE_RECOGNITION_GPU.

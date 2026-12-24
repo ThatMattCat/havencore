@@ -18,15 +18,38 @@ this section documents the earlier shadow and pilot work, which is unused.
   `volumes/camera/media/events/<id>/`: `event.json`, `thumb.jpg`,
   `clear/*.mp4` (original packets) and `play.mp4` (3840-wide H.264).
 - **Analysis.** [`live_post.py`](haven_camera/live_post.py) runs per event
-  in its own process. It decodes Clear once, scans only tiles that changed,
-  tracks on the recording clock and posts head crops to
-  `face-recognition` `/api/identify`.
+  in its own process. It decodes Clear once, scans only tiles that changed
+  or hold a tracked object, and tracks on the recording clock.
+- **Clear detector.** YOLOX-L (Apache-2.0) from the
+  [0.1.1rc0 release](https://github.com/Megvii-BaseDetection/YOLOX/releases/tag/0.1.1rc0),
+  saved as `volumes/camera/models/yolox_l.onnx`. The worker checks its SHA-256
+  (`7860ae79…a411`, pinned in `live_post.py`). It runs on the GPU named by
+  `CAMERA_GPU` (default `FACE_RECOGNITION_GPU`) and took about 0.7 GiB there.
+  `CAMERA_GPU_LIMIT_MIB` (default 2048) caps it. If the GPU is full, a load
+  or call is retried after 10 s and 30 s, then the clip finishes on the CPU,
+  which took about 15 times the clip length in one forced test.
+  `analysis.detector` in `event.json` records the device and any retry.
+  Animals and vehicles carry a `type` such as `dog` or `truck`.
+  Fluent still uses the small CPU model for live detection.
+- **Faces.** For every Clear frame of a person track, the head region goes to
+  `face-recognition` [`/api/track-faces/measure`](../../docs/services/face-recognition/README.md#on-demand-identify),
+  which finds the face and scores its size, sharpness and how frontal it is.
+  Only the best three views, at least 0.4 s apart, go to
+  `/api/track-faces/identify` and are saved as `faces/<track>.jpg`,
+  `<track>b.jpg` and `<track>c.jpg`. A track with no usable face saves no
+  picture. Each track records `face_frames`, `face_detected`, `face_usable`,
+  `faces`, `face_result` and `face_agreement`. Views that disagree name nobody.
+- **Tracks.** A box cut by a tile edge loses to the whole object, and when one
+  object earns two labels the longer track wins. Objects that never move
+  are marked `static` and hidden by default, unless a face was found.
 - **API on port 6020** (localhost on the host, `/api/camera-events/*`
   through the agent): `/health`, `/live.jpg`, `/events`, `/events/<id>`,
   `/events/<id>/video.mp4`, `POST /record?seconds=15`,
   `POST /events/<id>/analyse`, `DELETE /events/<id>`.
 - **Code changes.** The package is bind-mounted. `docker compose restart camera`
   loads worker edits. Analysis edits apply to the next job.
+- **Image.** The `gpu` build target adds `onnxruntime-gpu` with CUDA and cuDNN
+  wheels (about 3.9 GB). `docker compose build camera` after a dependency change.
 - **Storage.** Oldest events are deleted past `CAMERA_MAX_GB` (default 100).
 
 ## Earlier work

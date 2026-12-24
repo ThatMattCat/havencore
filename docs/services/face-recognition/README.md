@@ -554,6 +554,8 @@ All paths below are served on port 6006 directly. The [agent proxy](../../api-re
 | Method | Path | Notes |
 |---|---|---|
 | `POST` | `/api/identify` | Multipart `file` (JPEG/PNG). Runs detect+embed on the upload, queries the gallery, returns `{found: bool, name?, person_id?, confidence?, face_count}`. 200 even when no face matches (face-not-recognized is a normal result). Used by the agent's `who_is_in_view` companion-camera chain — the agent calls this directly, not through the `/api/face/*` proxy. Does **not** create a `face_detections` row, save a snapshot, or publish MQTT. EXIF orientation is honored automatically by `cv2.imdecode` in OpenCV ≥ 3.4, so phone-camera portraits decode upright without extra preprocessing |
+| `POST` | `/api/track-faces/measure` | Multipart `files` (up to 64 head regions of one tracked person). Finds the face in each region and returns its box, quality measurements, rejection `reason`, `usable` flag and a `score` from size, sharpness and frontal pose. Stores nothing. Used by the [camera worker](../../../services/camera/README.md#live-worker). |
+| `POST` | `/api/track-faces/identify` | Multipart `files` (up to 5 kept regions) and `boxes` (JSON list of the measured face boxes). Embeds each face again, requires the views to agree, then matches them against the gallery. Returns `found`, `name`, `confidence`, `reason` and the `views` used. Stores nothing. |
 
 ### Detections
 

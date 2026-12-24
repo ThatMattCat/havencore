@@ -143,6 +143,15 @@ async def identify(files: list[UploadFile] = File(...), boxes: str = Form(...)) 
     if not faces:
         result["reason"] = "not_detected"
         return result
+    # How each view scores alone and how alike the views are, for review.
+    alone = await asyncio.to_thread(lambda: [matching.match_views([f]) for f in faces])
+    scores = iter(None if m.score is None else round(m.score, 3) for m in alone)
+    result["view_scores"] = [next(scores) if view is not None else None for view in views]
+    if len(faces) > 1:
+        result["agreement"] = round(min(
+            float(np.dot(a.normed_embedding, b.normed_embedding))
+            for i, a in enumerate(faces) for b in faces[i + 1:]
+        ), 3)
     # Views of one track must agree before any of them can name a person.
     if not all(matching.consistent(faces[0], other) for other in faces[1:]):
         result["reason"] = "ambiguous_subject"

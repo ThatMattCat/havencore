@@ -139,6 +139,11 @@ Docker `device_ids` instead and the container sees exactly one device
 (the image's hardcoded `--default-device 3` is overridden to `0` via a
 compose `command`).
 
+The camera worker's Clear detector also uses Docker `device_ids`. `CAMERA_GPU`
+defaults to `FACE_RECOGNITION_GPU`. `CAMERA_GPU_LIMIT_MIB` (default 2048)
+caps its memory, and a full GPU sends that clip to the CPU. See the
+[live worker notes](../services/camera/README.md#live-worker).
+
 #### Pronunciation Tuning
 
 Both speech services have optional knobs for handling the assistant's proper

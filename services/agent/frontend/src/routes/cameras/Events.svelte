@@ -70,6 +70,23 @@
 		return new Date(iso).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', second: '2-digit' });
 	}
 
+	const FACE_RESULTS = {
+		unknown_person: 'not an enrolled person',
+		ambiguous_subject: 'faces disagree, no name given',
+		ambiguous_identity: 'two people equally likely',
+		conflicting_views: 'faces match different people',
+		not_detected: 'face lost on recheck',
+		service_unavailable: 'face service unavailable'
+	};
+
+	function faceNote(track) {
+		if (track.label !== 'person' || track.face_frames === undefined) return '';
+		if (!track.face_frames) return ' · too small for a face';
+		if (!track.faces?.length) return ` · no usable face in ${track.face_frames} frames`;
+		const result = track.name ? '' : ` · ${FACE_RESULTS[track.face_result] ?? track.face_result?.replaceAll('_', ' ') ?? ''}`;
+		return ` · best ${track.faces.length} of ${track.face_usable} usable faces from ${track.face_frames} frames${result}`;
+	}
+
 	function boxAt(points, t) {
 		// Interpolate between the two analysed samples around the playhead.
 		let before = null, after = null;
@@ -210,11 +227,17 @@
 			<ul class="tracks">
 				{#each tracks as track (track.id)}
 					<li>
-						{#if track.face}<img src={`${API}/events/${detail.id}/faces/${track.id}.jpg`} alt="" />{/if}
+						{#each track.faces ?? (track.face ? [{ file: track.id }] : []) as face (face.file)}
+							<img
+								src={`${API}/events/${detail.id}/faces/${face.file}.jpg`}
+								alt="Face picked from this track"
+								title={face.score ? `Score ${face.score} · ${face.width} px wide · sharpness ${face.sharpness} · frontal ${face.frontal}${face.reason ? ` · ${face.reason.replaceAll('_', ' ')}` : ''}` : ''}
+							/>
+						{/each}
 						<span class="dot" style:background={COLORS[track.label]}></span>
 						<strong>{track.name ?? track.type ?? track.label}</strong>
 						<span class="meta">
-							{((track.points.at(-1).t - track.points[0].t) / 1000).toFixed(1)} s in view{track.static ? ' · still' : ''}{track.confidence ? ` · match ${track.confidence}` : ''}
+							{((track.points.at(-1).t - track.points[0].t) / 1000).toFixed(1)} s in view{track.static ? ' · still' : ''}{track.confidence ? ` · match ${track.confidence}` : ''}{faceNote(track)}
 						</span>
 						<button class="btn sm" onclick={() => { if (video) video.currentTime = Math.max(0, (track.points[0].t - (detail.video?.offset_ms ?? 0)) / 1000); }}>Jump</button>
 					</li>
@@ -224,7 +247,7 @@
 		{#if detail.analysis}
 			<p class="meta">
 				Clear analysis took {detail.analysis.seconds} s for {detail.analysis.frames} frames ({detail.analysis.samples} sampled,
-				{detail.analysis.detector_calls} detector calls). Fluent logged {detail.fluent?.samples?.length ?? 0} samples with boxes.
+				{detail.analysis.detector_calls} detector calls{detail.analysis.detector ? ` on ${detail.analysis.detector.device === 'gpu' ? 'the GPU' : 'the CPU'}` : ''}{detail.analysis.detector?.note ? `, ${detail.analysis.detector.note}` : ''}). Fluent logged {detail.fluent?.samples?.length ?? 0} samples with boxes.
 			</p>
 		{/if}
 	</section>

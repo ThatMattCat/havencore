@@ -43,3 +43,11 @@ RUN --network=none /opt/coral/bin/python -I -B haven_camera/edgetpu.py --check-r
 
 # BuildKit skips both Coral stages by default.
 FROM camera AS cpu
+
+# The live worker's Clear detector runs on a GPU and falls back to the CPU.
+# CUDA 12 and cuDNN 9 come from wheels. The base image stays slim.
+FROM camera AS gpu
+USER root
+RUN pip uninstall -y onnxruntime \
+    && pip install --no-cache-dir 'onnxruntime-gpu[cuda,cudnn]==1.23.2'
+USER 1883:1883
