@@ -10,7 +10,12 @@ face, a real animal and browser playback are still unverified.
 - **Trigger on the cameras' own sensors.** Since the evening of 24
   December each camera's person, vehicle and animal sensors, read from
   Home Assistant, open and close events. Fluent only supplies the live
-  picture. Manual records on all three cameras recorded and analysed. The
+  picture. Manual records on all three cameras recorded and analysed.
+  The first real sensor event was a person in the back yard at 15:40: the
+  person sensor opened it, the 109 s clip began 30 s earlier, and the
+  Clear analysis picked the person up 1.7 s before the sensor did. The
+  camera sent nothing for 1.8 s and 2.3 s during it, so the clip is in
+  three parts and the person is three tracks. The
   Fluent detector it replaces opened 59 events on the front camera in 18
   hours: 31 had no moving track in the Clear analysis, 25 were vehicles
   only and 3 had a person. Over the same hours the camera's sensors
