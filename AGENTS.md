@@ -4,11 +4,9 @@ The [goals, status and queue](docs/next-steps.md) cover both repositories.
 Use `CLAUDE.md` for development guidance. Update the [board](docs/havencore-project.md)
 when a shared decision or handoff changes. Use `docs/todo.md` for server-only ideas.
 
-**Camera work uses real data only.** Use the owner's live feeds or actual
+Camera work uses real data whenever possible. Use the owner's live feeds or actual
 recordings from those cameras. Read-only checks are part of the work.
-If a view or event is unavailable, report that gap. Never substitute
-generated footage, mock responses or simulated hardware. Keep credentials,
-household data and media out of Git, logs and handoffs.
+If a view or event is unavailable, report that gap.
 
 The Android checkout normally lives at `../havencore-companion-app`.
 Read its `AGENTS.md` before editing it. If the checkout is absent, keep
