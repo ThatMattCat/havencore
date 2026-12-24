@@ -36,10 +36,11 @@ cameras. Frigate stays the independent recorder. Build in this order:
 
 1. **Recordings on the network share.** In progress: finished events move
    from local disk to the share; local disk is a 50 GB buffer.
-2. **Camera sensors as the trigger.** Use the cameras' own person, vehicle
-   and animal sensors from Home Assistant to open and close events. Decide
-   whether Fluent decoding stays. Add the other two cameras, and add more
-   from the dashboard by picking from the Home Assistant list.
+2. **Camera sensors as the trigger.** Built on 2026-12-24: the cameras'
+   own person, vehicle and animal sensors from Home Assistant open and
+   close events, Fluent only supplies the live picture, the two backyard
+   cameras are added, and more are added from the dashboard's Home
+   Assistant list. See the [worker notes](../services/camera/README.md#live-worker).
 3. **One person stays one person.** Join tracks in a clip when a person
    leaves view briefly, using time, position, appearance and face. Pool
    their face views into one vote. Later, join across events and cameras
@@ -60,8 +61,8 @@ The paired visit, rule, alert and setup routes and the matching Android
 screens [are removed](havencore-project.md#paired-camera-clean-up). The
 phone's camera alert code was visit-specific and went with them. Build
 steps 6 and 7 on the reminder pattern: a content-free push hint, then a
-paired HTTPS pickup. A better live Fluent model matters only if step 2
-keeps Fluent as a trigger. Continuous recording remains a longer-term idea.
+paired HTTPS pickup. The Fluent detector is now only the fallback while Home
+Assistant is away, so a better live model is not needed. Continuous recording remains a longer-term idea.
 
 ## Stretch goals
 

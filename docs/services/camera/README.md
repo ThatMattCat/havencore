@@ -2,21 +2,25 @@
 
 The `camera` compose service runs one always-on worker,
 [`haven_camera.live`](../../../services/camera/haven_camera/live.py), against
-the front camera. The [live worker notes](../../../services/camera/README.md#live-worker)
+the front camera and the two backyard cameras. The [live worker notes](../../../services/camera/README.md#live-worker)
 hold the settings, file formats and measurements. This page is the short version.
 
 The earlier shadow, pilot and visit work was removed on 2026-12-24. It is in git history.
 
 ## Pipeline
 
-1. **Trigger on Fluent.** The low-resolution Reolink stream (`Preview_01_sub`)
-   runs a small CPU detector and tracker. A moving, confirmed person,
-   vehicle or animal opens an event.
-2. **Clear in memory.** The full-resolution stream (`Preview_01_main`) is
-   kept in a 60 s, 256 MiB RAM ring. Nothing is written until an event opens.
+1. **Trigger on the camera's own sensors.** The worker reads each
+   camera's person, vehicle and animal sensors from Home Assistant over a
+   read-only websocket. Any of them opens an event. Plain motion and the
+   camera's line or area rules only keep an open event open. Tune false
+   triggers in the Reolink app (sensitivity, no-detection areas).
+2. **Clear in memory.** Each camera's full-resolution stream
+   (`Preview_01_main`) is kept in a 60 s, 256 MiB RAM ring. Nothing is
+   written until an event opens. The low-resolution stream
+   (`Preview_01_sub`) only supplies the live picture, from its key frames.
 3. **Event recording.** An event saves the original Clear packets from up to
-   30 s before the trigger until 20 s of quiet (`CAMERA_QUIET_MS`), for at
-   most five minutes. Activity inside the quiet time extends the open event.
+   30 s before the trigger until 15 s of quiet (`CAMERA_QUIET_MS`), for at
+   most five minutes. A sensor inside the quiet time extends the open event.
    A later event starts after the previous clip ends, so two events never
    share footage.
 4. **Analysis afterwards.** [`live_post.py`](../../../services/camera/haven_camera/live_post.py)
@@ -37,8 +41,10 @@ The earlier shadow, pilot and visit work was removed on 2026-12-24. It is in git
 
 ## Review
 
-Dashboard → Cameras → **Events** shows the live frame, the event list and
-playback with overlays. Empty events and events with nothing moving are
+Dashboard → Cameras → **Events** shows each camera's live picture and
+sensors, the event list (all cameras or one) and playback with overlays.
+"Add or remove a camera" lists Home Assistant's cameras. An added camera
+brings its sensors with it. Empty events and events with nothing moving are
 hidden by default, with a count. "Re-analyse" and "Delete" act on one event.
 
 **Who is this?** on a saved face adds it to an enrolled or new person's
@@ -56,8 +62,9 @@ remain in charge. Phone playback is not wired to this worker.
 
 | Path | Contents |
 |---|---|
-| `~/.havencore-camera/login` | Camera address and login, written by `scripts/cam` and mounted read-only |
-| `services/camera/live/settings.yaml`, `inventory.yaml` | Worker settings |
+| `~/.havencore-camera/login` | The login all cameras share, written by `scripts/cam` and mounted read-only |
+| `volumes/camera/media/cameras.json` | The cameras, each with its Home Assistant device, address and sensors. Written by the worker |
+| `services/camera/live/settings.yaml`, `inventory.yaml` | Capture settings every camera uses |
 | `volumes/camera/models/yolox_l.onnx` | Clear detector. The worker checks its SHA-256 |
 | `volumes/camera/media/events/<id>/` | `event.json`, `thumb.jpg`, `clear/*.mp4`, `play.mp4` and `faces/`. New events, and all events when no share is set |
 | `<share>/events/<id>/` | The same files after the move to the share (`/mnt/cameras` on this host) |
@@ -65,6 +72,14 @@ remain in charge. Phone playback is not wired to this worker.
 
 The oldest local events are deleted past `CAMERA_MAX_GB` (default 50) and
 the oldest on the share past `CAMERA_ARCHIVE_MAX_GB` (default 1800).
+
+## Without Home Assistant
+
+No event opens while Home Assistant is unreachable. After five minutes
+(`CAMERA_HA_FALLBACK_S`) the worker loads the Fluent detector and uses it
+as the trigger, as it did before. It unloads when Home Assistant returns.
+`GET /health` reports the link under `home_assistant` and each camera's
+`trigger` (`sensors` or `fluent`). The Events tab says so in words.
 
 ## Share storage
 

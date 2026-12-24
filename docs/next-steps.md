@@ -2,19 +2,23 @@
 
 ## Camera goals and status
 
-24 December 2026. The front camera runs on the always-on `camera` worker.
-Real clips are recorded and analysed on GPU 4. One real night visit was
+24 December 2026. The front camera and both backyard cameras run on the
+always-on `camera` worker. Real clips are recorded and analysed on GPU 4. One real night visit was
 followed as a single person path with three face pictures. A recognised
 face, a real animal and browser playback are still unverified.
 
-- **Detect on Fluent.** Live at 1536 × 432 with the small CPU model. A moving
-  confirmed person, vehicle or animal opens an event. A real person opened
-  one at 03:21. Of the 42 natural events still saved from 18:26 to 04:31
-  (seven were deleted from the dashboard), 23 had no moving track in the
-  YOLOX-L Clear analysis, about two an hour. The rest moved 30 vehicle
-  tracks and the one person.
+- **Trigger on the cameras' own sensors.** Since the evening of 24
+  December each camera's person, vehicle and animal sensors, read from
+  Home Assistant, open and close events. Fluent only supplies the live
+  picture. Manual records on all three cameras recorded and analysed. The
+  Fluent detector it replaces opened 59 events on the front camera in 18
+  hours: 31 had no moving track in the Clear analysis, 25 were vehicles
+  only and 3 had a person. Over the same hours the camera's sensors
+  turned on 18 times and caught all 3 people. The owner has since changed
+  the camera's detection areas. The fallback to the Fluent detector after
+  five minutes without Home Assistant has only been unit-tested.
 - **Save Clear.** 60 s of 7680 × 2160 Clear stays in memory. Each event
-  saves up to 30 s before the trigger through 20 s of quiet. The 03:21
+  saves up to 30 s before the trigger through 15 s of quiet. The 03:21
   walk had split into two events sharing footage. Now activity within
   the quiet time extends the event, and a later clip starts after the
   previous one ends. Two real manual records 15 s apart made one 69 s

@@ -665,14 +665,18 @@ routes are for the dashboard only. There is no paired or display access.
 
 | Request relative to `/api/camera-events` | Result |
 |---|---|
-| `GET /health` | Worker state. `archive` reports the [recordings share](../services/camera/README.md#share-storage) |
-| `GET /live.jpg` | Latest live frame. `X-Frame-Age-Ms` gives its age |
+| `GET /health` | Worker state. `cameras` has one row per camera with its sensors and `trigger`. `home_assistant` reports the sensor link. `archive` reports the [recordings share](../services/camera/README.md#share-storage) |
+| `GET /cameras` | The watched cameras and the Home Assistant link |
+| `GET /cameras/available` | Home Assistant's camera devices with their sensors, `usable`, a `reason` when not, and `added` (the camera id here, or null) |
+| `POST /cameras?device=<id>` | Watch a Home Assistant camera. 422 when it lacks sensors or the saved login cannot open its streams, 409 when already added |
+| `DELETE /cameras/<id>` | Stop watching a camera. Its events stay |
+| `GET /live.jpg?camera=<id>` | Latest Fluent key frame of one camera (the first when omitted). `X-Frame-Age-Ms` gives its age |
 | `GET /events` | Event list. Each row counts moving `tracks` and saved `faces` and has `stored` (`local` or `share`). Rows on the share also have `available` |
 | `GET /events/<id>` | One event report (`event.json`) |
 | `GET /events/<id>/thumb.jpg`, `GET /events/<id>/faces/<file>.jpg` | Event thumbnail and saved face pictures |
 | `GET /events/<id>/video.mp4` | Playback video. `Range` requests are supported for seeking |
 | `GET /events/<id>/clear/<n>.mp4` | One original Clear recording file |
-| `POST /record?seconds=15` | Record a manual event |
+| `POST /record?seconds=15&camera=<id>` | Record a manual event on one camera (the first when omitted) |
 | `POST /events/<id>/analyse` | Analyse the event again. An `empty` event cannot be re-analysed |
 | `POST /events/<id>/faces/<file>/enrol?person=<id>` | Add a saved face to a person's gallery after the face service's checks. `?check=true` without a person runs the checks only and stores nothing |
 | `DELETE /events/<id>` | Delete one event |

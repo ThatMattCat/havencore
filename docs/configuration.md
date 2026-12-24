@@ -158,12 +158,16 @@ writes to it while it is a mount point. See
 #CAMERA_ARCHIVE_PARENT="/mnt" # Host folder that contains the recordings share's mount point
 #CAMERA_ARCHIVE="/archive/cameras"  # The share inside the container. Empty keeps every event local
 #CAMERA_ARCHIVE_MAX_GB="1800" # Limit on the share. The oldest archived events are deleted past it
-#CAMERA_QUIET_MS="20000"      # Quiet time before an open event closes
+#CAMERA_QUIET_MS="15000"      # Quiet time before an open event closes
+#CAMERA_HA_FALLBACK_S="300"   # Seconds without Home Assistant before the Fluent detector becomes the trigger
 #CAMERA_KEEP_EMPTY="0"        # 1 keeps the video of events with nothing moving
 ```
 
-The camera address and login are not environment variables. `scripts/cam`
-saves them to `~/.havencore-camera/login`. See the [camera service](services/camera/README.md)
+The worker reads the cameras' own sensors from Home Assistant with
+`HAOS_URL` and `HAOS_TOKEN`. It only reads. The camera login is not an
+environment variable. `scripts/cam` saves it to
+`~/.havencore-camera/login` and every camera uses it. Cameras are added
+on the dashboard, and their addresses come from Home Assistant. See the [camera service](services/camera/README.md)
 and the [live worker notes](../services/camera/README.md#live-worker).
 
 #### Pronunciation Tuning
