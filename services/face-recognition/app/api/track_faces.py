@@ -160,21 +160,38 @@ async def identify(files: list[UploadFile] = File(...), boxes: str = Form(...)) 
             float(np.dot(a.normed_embedding, b.normed_embedding))
             for i, a in enumerate(faces) for b in faces[i + 1:]
         ), 3)
-    # Views of one track must agree before any of them can name a person.
-    if not all(matching.consistent(faces[0], other) for other in faces[1:]):
-        result["reason"] = "ambiguous_subject"
+    # Each view votes on its own. A view that matches nobody (a turned head,
+    # a soft frame) does not veto the others, but two different names do.
+    named = [m for m in alone if m.person is not None and m.score is not None]
+    if len({m.person for m in named}) > 1:
+        result["reason"] = "conflicting_views"
         return result
-    match = await asyncio.to_thread(matching.match_views, faces)
-    if match.score is not None:
-        result["confidence"] = match.score
-    if match.reason:
-        result["reason"] = match.reason
-    if match.person is not None and await db.resolve_match(match) is not None:
+    if not named:
+        best = max((m.score for m in alone if m.score is not None), default=None)
+        if best is not None:
+            result["confidence"] = best
+        return result
+    named.sort(key=lambda m: m.score, reverse=True)
+    result["votes"] = len(named)
+    # Two agreeing views need only pass the usual threshold each. One view
+    # alone has to be a clearly stronger match.
+    if len(named) == 1:
+        result["confidence"] = named[0].score
+        if named[0].score < SINGLE_VIEW_MIN:
+            result["reason"] = "single_weak_view"
+            return result
+    else:
+        result["confidence"] = named[1].score
+    match = named[0]
+    if await db.resolve_match(match) is not None:
         name = await db.get_person_name(match.person)
         if name is not None:
             result.update(found=True, name=name, person_id=str(match.person))
     return result
 
+
+# A lone matching view must beat the match threshold by this margin.
+SINGLE_VIEW_MIN = config.MATCH_THRESHOLD + 0.10
 
 ENROL_SOURCE = "camera_event"
 # Gallery pictures are found again later at the standard detector size.

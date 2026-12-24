@@ -172,6 +172,8 @@
 	const FACE_RESULTS = {
 		unknown_person: 'not an enrolled person',
 		ambiguous_subject: 'faces disagree, no name given',
+		conflicting_views: 'faces match different people, no name given',
+		single_weak_view: 'only one weak match, no name given',
 		ambiguous_identity: 'two people equally likely',
 		conflicting_views: 'faces match different people',
 		not_detected: 'face lost on recheck',
