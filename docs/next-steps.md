@@ -15,8 +15,9 @@ face, a real animal and browser playback are still unverified.
   hours: 31 had no moving track in the Clear analysis, 25 were vehicles
   only and 3 had a person. Over the same hours the camera's sensors
   turned on 18 times and caught all 3 people. The owner has since changed
-  the camera's detection areas. The fallback to the Fluent detector after
-  five minutes without Home Assistant has only been unit-tested.
+  the camera's detection areas. The fallback to the Fluent detector was
+  run once on the real cameras with an unreachable Home Assistant address
+  and a 20 s limit. No event has opened in fallback yet.
 - **Save Clear.** 60 s of 7680 × 2160 Clear stays in memory. Each event
   saves up to 30 s before the trigger through 15 s of quiet. The 03:21
   walk had split into two events sharing footage. Now activity within

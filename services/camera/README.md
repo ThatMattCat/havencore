@@ -42,13 +42,16 @@ earlier shadow, pilot and Coral work was removed in 0.35.25 and is in git histor
   `fluent`) and each sensor's on and off time in ms from the clip start.
 - **Fluent.** Only its key frames are decoded, for `/live.jpg` and the
   event thumbnail: about one picture a second on the Duo 3 and one every
-  2.7 s on the Duo 2. The Fluent detector is not loaded. It becomes the
+  3 to 4 s on the Duo 2. A Fluent reader with no picture for 30 s is
+  restarted on its own. The Fluent detector is not loaded. It becomes the
   trigger, with the old rules, only after Home Assistant has been
   unreachable for `CAMERA_HA_FALLBACK_S` (default 300), for a camera with
   no person, vehicle or animal sensor, or when `HAOS_URL` is unset. It
   unloads when Home Assistant returns. The switch restarts only the
   Fluent reader, so the Clear ring is kept. Before the fallback starts,
-  no event opens.
+  no event opens. With an unreachable address and a 20 s limit, all three
+  real cameras changed to the detector within 25 s and the worker then
+  used 1.7 cores.
 - **Duo 2 headers.** The Duo 2 alternates between two sets of HEVC
   headers from one key frame to the next. The ring continues across a
   change of headers alone. A new picture size or codec still restarts it,
