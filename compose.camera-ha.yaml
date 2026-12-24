@@ -1,8 +1,0 @@
-# Optional, read-only HA observation for an authorized shadow trial.
-services:
-  agent:
-    networks:
-      camera_private: {}
-    volumes:
-      - ./volumes/camera-shadow/config/ha:/run/camera-ha/ha:ro
-      - ./volumes/camera-shadow/ha-bindings.json:/run/camera-ha/bindings.json:ro

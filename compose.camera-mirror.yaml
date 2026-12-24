@@ -1,8 +1,0 @@
-# Additional opt-in only for an authorized legacy burst comparison.
-# The shadow profile alone never changes the face service.
-services:
-  face-recognition:
-    networks: [default, camera_private]
-    volumes:
-      - ./volumes/camera-shadow/config/mirror:/run/camera-mirror/mirror:ro
-      - ./volumes/camera-shadow/bindings.json:/run/camera-mirror/bindings.json:ro
