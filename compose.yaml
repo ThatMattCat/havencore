@@ -524,7 +524,7 @@ services:
     build:
       context: ./services/camera
       target: gpu
-    image: havencore-camera:0.35.24-gpu
+    image: havencore-camera:0.35.25-gpu
     user: "1000:1000"
     working_dir: /app
     entrypoint: ["python", "-m", "haven_camera.live"]
