@@ -293,6 +293,11 @@
 			Fluent {health.sub?.size?.join('×') ?? '—'} · Clear {health.main?.size?.join('×') ?? '—'} ·
 			{health.main?.ring?.seconds ?? 0} s of Clear in memory ({health.main?.ring?.mib ?? 0} MiB) ·
 			{health.counts?.events ?? 0} events since start · {health.counts?.restarts ?? 0} reconnects
+			{#if health.archive?.enabled}
+				<br />Share {health.archive.available ? 'connected' : 'unavailable, new events stay on the local disk'} ·
+				{health.archive.share_events} events ({health.archive.share_gb} GB) on the share ·
+				{health.archive.waiting} waiting locally ({health.archive.local_gb ?? 0} GB)
+			{/if}
 		</p>
 	{/if}
 </section>
@@ -407,6 +412,7 @@
 				<span class="meta">
 					{(event.duration_ms / 1000).toFixed(0)} s · {STATES[event.state] ?? event.state}
 					{#if event.names.length} · {event.names.join(', ')}{/if}
+					{#if event.available === false} · share unavailable{/if}
 				</span>
 				<span class="meta">
 					{Object.keys(event.clear_labels ?? event.labels ?? {}).join(', ') || 'no confirmed objects'}
