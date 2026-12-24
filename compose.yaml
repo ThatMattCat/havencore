@@ -586,6 +586,9 @@ services:
       - CAMERA_GPU_LIMIT_MIB=${CAMERA_GPU_LIMIT_MIB:-2048}
       - FACE_URL=http://face-recognition:6006
       - CAMERA_MAX_GB=${CAMERA_MAX_GB:-100}
+      # Quiet time before an event closes. 1 keeps video of events with nothing moving.
+      - CAMERA_QUIET_MS=${CAMERA_QUIET_MS:-20000}
+      - CAMERA_KEEP_EMPTY=${CAMERA_KEEP_EMPTY:-0}
       - TZ=${TZ:-UTC}
       - OPENBLAS_NUM_THREADS=1
     ports:

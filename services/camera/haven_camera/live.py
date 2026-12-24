@@ -7,6 +7,9 @@ then analysed afterwards by ``live_post``. Events are plain directories:
     /media/events/<id>/thumb.jpg    Fluent frame at the trigger
     /media/events/<id>/clear/*.mp4  original Clear packets
     /media/events/<id>/play.mp4     browser-friendly copy of Clear
+
+An event whose analysis finds nothing moving keeps only event.json and
+thumb.jpg (state "empty") unless CAMERA_KEEP_EMPTY=1.
 """
 
 import asyncio
@@ -611,7 +614,8 @@ def build_app(state: State):
 
     @app.post("/events/{event}/analyse")
     async def analyse(event: str):
-        folder(event)
+        if not (folder(event) / "clear").is_dir():
+            raise HTTPException(409, "No Clear video is stored for this event")
         await state.jobs.put(event)
         return {"queued": event}
 

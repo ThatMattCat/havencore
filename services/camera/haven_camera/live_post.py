@@ -51,6 +51,8 @@ LOST_MS = 1500
 # A face narrower than about 48 px cannot be matched. That is a person
 # roughly 260 px tall in the Clear picture.
 FACE_MIN_PERSON_PX = 260
+# Video of an event with nothing moving is deleted after its first analysis.
+KEEP_EMPTY = os.environ.get("CAMERA_KEEP_EMPTY", "0").lower() in ("1", "true", "yes")
 FACE_VIEWS = 3
 FACE_SPACING_MS = 400
 FACE_BATCH = 24
@@ -615,6 +617,8 @@ def process(directory: Path):
     started = time.time()
     path = directory / "event.json"
     data = json.loads(path.read_text())
+    # Only a new recording may lose its video. Re-analysis never deletes.
+    fresh = data.get("state") == "recorded"
     segments = data["clear"]["segments"]
     detector, tracks, finder = Detector(), Tracks(), FaceFinder()
     pending = []
@@ -755,6 +759,25 @@ def process(directory: Path):
         if not track["static"]:
             data["clear_labels"][track["label"]] = data["clear_labels"].get(track["label"], 0) + 1
     data["state"] = "analysed"
+    report = data["analysis"]["detector"]
+    if (
+        fresh
+        and not KEEP_EMPTY
+        and not any(not track["static"] for track in rows)
+        # A fallback or a face service error could have missed something.
+        and report.get("device") == "gpu"
+        and not report.get("note")
+        and not face_summary.get("errors")
+    ):
+        freed = 0
+        for file in [directory / "play.mp4", *(directory / "clear").glob("*")]:
+            freed += file.stat().st_size
+            file.unlink()
+        (directory / "clear").rmdir()
+        shutil.rmtree(directory / "faces", ignore_errors=True)
+        data.pop("video", None)
+        data["state"] = "empty"
+        data["freed_bytes"] = freed
     write_json(path, data)
 
 

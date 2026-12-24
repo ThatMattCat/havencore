@@ -9,6 +9,7 @@
 		recording: 'Recording',
 		recorded: 'Analysing Clear',
 		analysed: 'Clear analysed',
+		empty: 'Nothing moving, video not kept',
 		fluent_only: 'Fluent only',
 		analysis_failed: 'Analysis failed'
 	};
@@ -162,7 +163,7 @@
 	}
 
 	// A finished Clear analysis with nothing moving, no face and no name.
-	const isEmpty = (e) => e.state === 'analysed' && !e.tracks && !e.faces && !e.names?.length;
+	const isEmpty = (e) => e.state === 'empty' || (e.state === 'analysed' && !e.tracks && !e.faces && !e.names?.length);
 
 	function when(iso) {
 		return new Date(iso).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', second: '2-digit' });
@@ -301,7 +302,7 @@
 			<span class="pill">{STATES[detail.state] ?? detail.state}</span>
 			<span class="meta">{(detail.duration_ms / 1000).toFixed(0)} s</span>
 			<span class="grow"></span>
-			{#if detail.clear}<button class="btn sm" onclick={() => reanalyse(detail.id)}>Re-analyse</button>{/if}
+			{#if detail.clear && detail.state !== 'empty'}<button class="btn sm" onclick={() => reanalyse(detail.id)}>Re-analyse</button>{/if}
 			<button class="btn sm" onclick={() => remove(detail.id)}>Delete</button>
 			<button class="btn sm" onclick={() => (selected = detail = null)}>Close</button>
 		</div>
@@ -321,7 +322,7 @@
 		{:else}
 			<img class="live" src={`${API}/events/${detail.id}/thumb.jpg`} alt="Fluent frame at the trigger" />
 			<p class="meta">
-				{detail.state === 'recorded' ? 'Clear video is saved and being analysed. This is the Fluent frame at the trigger.' : detail.recording_error ?? detail.analysis_error ?? 'No Clear video for this event.'}
+				{detail.state === 'recorded' ? 'Clear video is saved and being analysed. This is the Fluent frame at the trigger.' : detail.state === 'empty' ? `Clear analysis found nothing moving, so the video was not kept${detail.freed_bytes ? ` (${(detail.freed_bytes / 2 ** 20).toFixed(0)} MiB freed)` : ''}. This is the Fluent frame at the trigger.` : detail.recording_error ?? detail.analysis_error ?? 'No Clear video for this event.'}
 			</p>
 		{/if}
 		{#if tracks.length}
