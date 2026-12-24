@@ -16,8 +16,6 @@ done
 
 docker run --pull never --rm --network "container:$pg" \
     -v "$here/app:/services/face-recognition/app:ro" \
-    -v "$here/../camera/haven_camera:/services/camera/haven_camera:ro" \
-    -e PYTHONPATH=/services/camera \
     -v "$here/../postgres/init.sql:/services/postgres/init.sql:ro" \
     -w /services/face-recognition/app \
     -e FACE_TEST_DSN=postgresql://postgres@127.0.0.1/face_test \

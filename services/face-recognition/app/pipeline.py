@@ -384,8 +384,6 @@ async def process_event(
     *,
     source_event_id: Optional[str] = None,
     status_emitter: Optional[StatusEmitter] = None,
-    mirror=None,
-    recheck: Callable[[], Awaitable[None]] | None = None,
 ) -> PipelineResult:
     """Run one trigger end-to-end. Capture failures raise; expected outcomes
     (no_frames, no_face, unknown, identified) all return a PipelineResult.
@@ -416,8 +414,6 @@ async def process_event(
             camera=camera,
             n=config.BURST_FRAMES,
             interval_ms=config.BURST_INTERVAL_MS,
-            mirror=mirror,
-            recheck=recheck,
         )
 
         if not frames:
@@ -431,8 +427,6 @@ async def process_event(
                 faces_kept=0,
             )
 
-        if recheck:
-            await recheck()
         await _emit("matching")
         # insightface inference is CPU-blocking from asyncio's perspective;
         # offload so the FastAPI event loop stays responsive.
@@ -449,8 +443,6 @@ async def process_event(
             # The DB row gets person_id=NULL/confidence=NULL/quality=0.0 so
             # the existing /detections endpoint can serve the snapshot.
             mid_frame = frames[len(frames) // 2]
-            if recheck:
-                await recheck()
             no_face_snapshot = _save_snapshot(encode(mid_frame), captured_at, event_id)
             no_face_detection = await db.insert_face_detection(
                 event_id=event_id,
@@ -464,8 +456,6 @@ async def process_event(
                 quality_score=0.0,
                 snapshot_path=no_face_snapshot,
             )
-            if mirror is not None:
-                mirror.rejected(best.rejection)
             return PipelineResult(
                 outcome="no_face",
                 event_id=event_id,
@@ -490,8 +480,6 @@ async def process_event(
             if person_name is None:
                 person_id = None
 
-            if recheck:
-                await recheck()
             snapshot_rel_path = _save_snapshot(evidence.photo, captured_at, event_id)
 
             # genderage submodel ships in buffalo_l and runs on every face by
@@ -531,12 +519,8 @@ async def process_event(
             )
             detection_id: uuid.UUID = detection["id"]
 
-        if mirror is not None and (unresolved or reason == "below_review_floor"):
-            mirror.rejected(reason)
         embedding_contributed = False
         if person_id is not None and confidence is not None:
-            if recheck:
-                await recheck()
             embedding_contributed = await contribute_embedding_for_detection(
                 person_id=person_id,
                 detection_id=detection_id, expected_revision=detection["revision"],

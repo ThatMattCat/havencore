@@ -11,11 +11,9 @@ import asyncio
 import logging
 from contextlib import asynccontextmanager
 
-import camera_guard
 import config
 import gallery
 import rescan
-import track_socket
 from api import admin as admin_api
 from api import cameras as cameras_api
 from api import detections as detections_api
@@ -68,9 +66,8 @@ async def repair_reviews():
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
-    with camera_guard.serve(enabled=config.ENABLED):
-        async with services():
-            yield
+    async with services():
+        yield
 
 
 @asynccontextmanager
@@ -98,9 +95,8 @@ async def services():
     await sweeper.start()
 
     try:
-        async with track_socket.serve():
-            logger.info("Service ready on port %d", config.PORT)
-            yield
+        logger.info("Service ready on port %d", config.PORT)
+        yield
     finally:
         logger.info("Shutting down face-recognition service")
         await admin_api.stop_rescan()
