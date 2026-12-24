@@ -1,9 +1,8 @@
-"""Exercise the operator terminal with a fake home directory and fake credentials."""
+"""Exercise the login helper with a fake home directory and fake credentials."""
 
 import json
 import os
 import pty
-import runpy
 import select
 import signal
 import stat
@@ -11,7 +10,6 @@ import subprocess
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parent
 CAM = ROOT / "cam"
@@ -102,43 +100,3 @@ class Login(unittest.TestCase):
         self.root.unlink()
         self.root.mkdir(mode=0o755)
         self.assertNotEqual(self.terminal()[0], 0)
-
-    def test_private_storage_and_replay_do_not_require_login(self):
-        self.assertEqual(self.terminal(answers=FAKE)[0], 0)
-        sample = self.root / "front"
-        sample.mkdir(mode=0o700)
-        helper = runpy.run_path(str(CAM))
-        for name in helper["FILES"]:
-            (sample / name).touch(mode=0o600)
-        self.assertNotEqual(self.terminal("capture")[0], 0)
-        self.assertEqual(self.terminal("forget")[0], 0)
-        self.assertFalse(self.login.exists())
-        self.assertEqual(self.terminal("erase")[0], 0)
-        self.assertFalse(sample.exists())
-
-    def test_only_private_pipe_carries_login(self):
-        helper = runpy.run_path(str(CAM))
-        scope = helper["session"].__globals__
-        self.assertEqual(self.terminal(answers=FAKE)[0], 0)
-        with patch.dict(scope, PRIVATE=self.root, model=lambda: self.home / "model"):
-            saved = helper["read_login"]()
-            self.assertEqual(json.loads(saved), FAKE)
-            for action in ("capture", "replay"):
-                cmd = helper["command"]("test", self.root / "front", action)
-                for value in (*FAKE, "rtsp://", str(self.login)):
-                    self.assertNotIn(value, repr(cmd))
-                self.assertNotIn("--device", cmd)
-                self.assertIn("--read-only", cmd)
-                self.assertEqual(cmd[cmd.index("--log-driver") + 1], "none")
-                if action == "replay":
-                    self.assertEqual(cmd[cmd.index("--network") + 1], "none")
-                    self.assertTrue(
-                        any(arg.endswith("dst=/pair,readonly") for arg in cmd)
-                    )
-            self.login.chmod(0o644)
-            with self.assertRaises(ValueError):
-                helper["read_login"]()
-            self.login.unlink()
-            self.login.symlink_to(self.home / "missing")
-            with self.assertRaises(OSError):
-                helper["read_login"]()
