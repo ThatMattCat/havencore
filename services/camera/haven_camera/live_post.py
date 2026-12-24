@@ -8,6 +8,7 @@ the recording's own clock, and the best head crops go to the face service.
 import io
 import json
 import os
+import shutil
 import sys
 import time
 import urllib.request
@@ -31,7 +32,12 @@ MOTION_DELTA = int(os.environ.get("CAMERA_MOTION_DELTA", "14"))
 MOTION_PIXELS = int(os.environ.get("CAMERA_MOTION_PIXELS", "5"))
 HOT_MS = 2000
 LOST_MS = 1500
-MIN_FACE_PX = 110
+# A face narrower than about 48 px cannot be matched. That is a person
+# roughly 260 px tall in the Clear picture.
+FACE_MIN_PERSON_PX = 260
+FACE_VIEWS = 3
+FACE_SPACING_MS = 400
+FACE_BATCH = 24
 
 
 def write_json(path: Path, data):
@@ -172,7 +178,6 @@ class Tracks:
                     "label": d["label"],
                     "types": {},
                     "points": [],
-                    "crops": [],
                 }
                 self.live.append(track)
                 self.add(track, t, d)
@@ -184,10 +189,6 @@ class Tracks:
         )
         if d.get("type"):
             track["types"][d["type"]] = track["types"].get(d["type"], 0) + 1
-        if d.get("crop"):
-            track["crops"].append(d["crop"])
-            track["crops"].sort(key=lambda c: -c[0])
-            del track["crops"][4:]
 
     def finish(self):
         rows = []
@@ -204,66 +205,186 @@ class Tracks:
         return rows
 
 
-def head_crop(full, box):
-    """Head and shoulders from the original-resolution picture."""
-    height, width, _ = full.shape
+def head_region(box, width, height):
+    """Clear-pixel bounds of a person's head and shoulders, or None if too small."""
     left, top, right, bottom = box
-    if (bottom - top) * height < MIN_FACE_PX:
+    w, h = (right - left) * width, (bottom - top) * height
+    if h < FACE_MIN_PERSON_PX:
         return None
-    pad = (right - left) * 0.15
-    x0 = int(max(0, left - pad) * width)
-    x1 = int(min(1, right + pad) * width)
-    y0 = int(max(0, top - (bottom - top) * 0.05) * height)
-    y1 = int((top + (bottom - top) * 0.5) * height)
-    if x1 - x0 < 40 or y1 - y0 < 40:
+    # A person cut off by the frame edge is wider than tall. Keep a square.
+    tall = min(h, max(0.38 * h, 0.9 * w))
+    x0 = int(max(0, left * width - 0.12 * w)) // 2 * 2
+    x1 = int(min(width, right * width + 0.12 * w)) // 2 * 2
+    y0 = int(max(0, top * height - 0.06 * h)) // 2 * 2
+    y1 = int(min(height, top * height + tall))
+    y1 = y0 + (y1 - y0) // 4 * 4  # whole chroma rows for crop_rgb
+    if x1 - x0 < 64 or y1 - y0 < 64:
         return None
-    out = io.BytesIO()
-    Image.fromarray(full[y0:y1, x0:x1]).save(out, "JPEG", quality=92)
-    return ((x1 - x0) * (y1 - y0), out.getvalue())
+    return x0, y0, x1, y1
 
 
-def identify(jpeg):
+def crop_rgb(frame, x0, y0, x1, y1):
+    """One region of a decoded frame as RGB, without converting the whole picture."""
+    import av
+
+    if frame.format.name not in ("yuv420p", "yuvj420p"):
+        return frame.to_ndarray(format="rgb24")[y0:y1, x0:x1]
+    luma, blue, red = (
+        np.frombuffer(plane, np.uint8).reshape(-1, plane.line_size) for plane in frame.planes[:3]
+    )
+    w, h = x1 - x0, y1 - y0
+    packed = np.empty((h * 3 // 2, w), np.uint8)
+    packed[:h] = luma[y0:y1, x0:x1]
+    packed[h : h + h // 4] = blue[y0 // 2 : y1 // 2, x0 // 2 : x1 // 2].reshape(h // 4, w)
+    packed[h + h // 4 :] = red[y0 // 2 : y1 // 2, x0 // 2 : x1 // 2].reshape(h // 4, w)
+    small = av.VideoFrame.from_ndarray(packed, format=frame.format.name)
+    small.colorspace, small.color_range = frame.colorspace, frame.color_range
+    return small.to_ndarray(format="rgb24")
+
+
+def post(path, files, fields=()):
     boundary = uuid.uuid4().hex
-    body = (
-        f'--{boundary}\r\nContent-Disposition: form-data; name="file"; filename="face.jpg"\r\n'
-        "Content-Type: image/jpeg\r\n\r\n"
-    ).encode() + jpeg + f"\r\n--{boundary}--\r\n".encode()
+    body = b""
+    for name, value in fields:
+        body += (
+            f'--{boundary}\r\nContent-Disposition: form-data; name="{name}"\r\n\r\n{value}\r\n'
+        ).encode()
+    for jpeg in files:
+        body += (
+            f'--{boundary}\r\nContent-Disposition: form-data; name="files"; filename="f.jpg"\r\n'
+            "Content-Type: image/jpeg\r\n\r\n"
+        ).encode() + jpeg + b"\r\n"
+    body += f"--{boundary}--\r\n".encode()
     request = urllib.request.Request(
-        FACE_URL + "/api/identify",
+        FACE_URL + path,
         data=body,
         headers={"Content-Type": f"multipart/form-data; boundary={boundary}"},
     )
-    with urllib.request.urlopen(request, timeout=30) as reply:
+    with urllib.request.urlopen(request, timeout=60) as reply:
         return json.load(reply)
 
 
-def faces(directory, tracks):
-    summary = {"requests": 0, "errors": 0}
-    for track in tracks:
-        crops = track.pop("crops")
-        if track["label"] != "person" or not crops:
-            continue
-        best = None
-        for _, jpeg in crops[:3]:
-            if not FACE_URL:
-                break
-            summary["requests"] += 1
-            try:
-                result = identify(jpeg)
-            except Exception as error:  # noqa: BLE001
-                summary["errors"] += 1
-                summary["last_error"] = type(error).__name__
+class FaceFinder:
+    """Score the head region of every frame and keep each track's best faces.
+
+    The face service finds and measures the face in each region. A region
+    with no usable face (the back of a head, a blur, a profile) leaves
+    nothing behind. Only the kept views are matched and saved.
+    """
+
+    def __init__(self):
+        self.queue = []
+        self.tracks = {}
+        self.summary = {"regions": 0, "requests": 0, "errors": 0, "seconds": 0.0}
+
+    def add(self, track, t, rgb):
+        out = io.BytesIO()
+        Image.fromarray(rgb).save(out, "JPEG", quality=95, subsampling=0)
+        self.queue.append((track, int(t), out.getvalue()))
+        if len(self.queue) >= FACE_BATCH:
+            self.flush()
+
+    def call(self, path, files, fields=()):
+        started = time.time()
+        try:
+            for attempt in range(2):
+                self.summary["requests"] += 1
+                try:
+                    return post(path, files, fields)
+                except Exception as error:  # noqa: BLE001 - the GPU may be busy
+                    self.summary["errors"] += 1
+                    self.summary["last_error"] = type(error).__name__
+                    if attempt == 0:
+                        time.sleep(3)
+            return None
+        finally:
+            self.summary["seconds"] = round(self.summary["seconds"] + time.time() - started, 2)
+
+    def flush(self):
+        queue, self.queue = self.queue, []
+        if not queue:
+            return
+        self.summary["regions"] += len(queue)
+        reply = self.call("/api/track-faces/measure", [jpeg for _, _, jpeg in queue])
+        for (track, t, jpeg), row in zip(queue, (reply or {}).get("results", [])):
+            state = self.tracks.setdefault(
+                track, {"frames": 0, "detected": 0, "usable": 0, "rejected": {}, "best": {}}
+            )
+            state["frames"] += 1
+            if not row.get("faces"):
                 continue
-            track["faces_seen"] = max(track.get("faces_seen", 0), result.get("face_count", 0))
-            score = result.get("confidence") or 0
-            if result.get("found") and (best is None or score > best[0]):
-                best = (score, result["name"], jpeg)
-        (directory / "faces").mkdir(exist_ok=True)
-        (directory / "faces" / f"{track['id']}.jpg").write_bytes(best[2] if best else crops[0][1])
-        track["face"] = True
-        if best:
-            track["name"], track["confidence"] = best[1], round(best[0], 3)
-    return summary
+            state["detected"] += 1
+            if not row.get("usable"):
+                reason = row.get("reason") or "unknown"
+                state["rejected"][reason] = state["rejected"].get(reason, 0) + 1
+                continue
+            state["usable"] += 1
+            rank = (row.get("reason") is None, row["score"])
+            # Neighbouring frames look alike. Keep one view per short interval.
+            bucket = t // FACE_SPACING_MS
+            best = state["best"]
+            if bucket not in best or rank > best[bucket]["rank"]:
+                best[bucket] = {"rank": rank, "t": t, "jpeg": jpeg, "row": row}
+            if len(best) > 24:
+                for key in sorted(best, key=lambda k: best[k]["rank"])[:12]:
+                    del best[key]
+
+    def finish(self, directory, tracks):
+        self.flush()
+        shutil.rmtree(directory / "faces", ignore_errors=True)
+        for track in tracks:
+            state = self.tracks.get(track["id"])
+            if track["label"] != "person" or not state:
+                continue
+            track["face_frames"] = state["frames"]
+            track["face_detected"] = state["detected"]
+            track["face_usable"] = state["usable"]
+            if state["rejected"]:
+                track["face_rejected"] = state["rejected"]
+            views = sorted(state["best"].values(), key=lambda c: c["rank"], reverse=True)
+            if views and views[0]["rank"][0]:
+                views = [c for c in views if c["rank"][0]]
+            views = views[:FACE_VIEWS]
+            if not views:
+                continue
+            reply = self.call(
+                "/api/track-faces/identify",
+                [c["jpeg"] for c in views],
+                [("boxes", json.dumps([c["row"]["box"] for c in views]))],
+            )
+            (directory / "faces").mkdir(exist_ok=True)
+            track["face"] = True
+            track["faces"] = []
+            for suffix, view in zip(("", "b", "c", "d", "e"), views):
+                row = view["row"]
+                image = Image.open(io.BytesIO(view["jpeg"]))
+                x0, y0, x1, y1 = row["box"]
+                half = max(x1 - x0, y1 - y0) * 0.8
+                cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
+                image.crop(
+                    (
+                        int(max(0, cx - half)),
+                        int(max(0, cy - half)),
+                        int(min(image.width, cx + half)),
+                        int(min(image.height, cy + half)),
+                    )
+                ).save(directory / "faces" / f"{track['id']}{suffix}.jpg", "JPEG", quality=92)
+                entry = {"file": track["id"] + suffix, "t": view["t"]}
+                for key in ("score", "width", "sharpness", "frontal", "yaw", "pitch", "reason"):
+                    if row.get(key) is not None:
+                        entry[key] = row[key]
+                track["faces"].append(entry)
+            if reply is None:
+                track["face_result"] = "service_unavailable"
+            elif reply.get("found"):
+                track["name"] = reply["name"]
+                track["confidence"] = round(reply["confidence"], 3)
+                track["face_result"] = "recognised"
+            else:
+                track["face_result"] = reply.get("reason") or "unknown_person"
+                if reply.get("confidence") is not None:
+                    track["nearest_confidence"] = round(reply["confidence"], 3)
+        return self.summary
 
 
 def process(directory: Path):
@@ -273,7 +394,8 @@ def process(directory: Path):
     path = directory / "event.json"
     data = json.loads(path.read_text())
     segments = data["clear"]["segments"]
-    detector, tracks = Detector(), Tracks()
+    detector, tracks, finder = Detector(), Tracks(), FaceFinder()
+    pending = []
     width, height = segments[0]["size"]
     play_w = min(PLAY_WIDTH, width) // 2 * 2
     play_h = int(height * play_w / width) // 2 * 2
@@ -340,24 +462,35 @@ def process(directory: Path):
                     active = [w for w in windows if hot[w] > t]
                     skipped += len(windows) - len(active)
                     found = detector.detect(rgb, active) if active else []
-                    people = [
-                        d
-                        for d in found
-                        if d["label"] == "person"
-                        and (d["box"][3] - d["box"][1]) * height >= MIN_FACE_PX
-                    ]
-                    if people:
-                        full = frame.to_ndarray(format="rgb24")
-                        for d in people:
-                            d["crop"] = head_crop(full, d["box"])
-                        del full
                     tracks.update(t, found)
+                    pending.append((t, frame))
+                    for track in tracks.live if FACE_URL else ():
+                        points = track["points"]
+                        if track["label"] != "person" or points[-1]["t"] != int(t):
+                            continue
+                        # Follow the person through the frames between samples.
+                        near = len(points) > 1 and t - points[-2]["t"] <= 2 * SAMPLE_MS + 100
+                        for when, picture in pending if near else pending[-1:]:
+                            k = 1.0
+                            if near and when < t:
+                                if when <= points[-2]["t"]:
+                                    continue
+                                k = (when - points[-2]["t"]) / (t - points[-2]["t"])
+                            start = points[-2 if near else -1]["box"]
+                            box = [a + (b - a) * k for a, b in zip(start, points[-1]["box"])]
+                            region = head_region(box, width, height)
+                            if region:
+                                finder.add(track["id"], when, crop_rgb(picture, *region))
+                    pending.clear()
+                else:
+                    pending.append((t, frame))
+                    del pending[:-8]
     for packet in dest.encode(None):
         output.mux(packet)
     output.close()
     out_path.replace(directory / "play.mp4")
     rows = tracks.finish()
-    face_summary = faces(directory, rows)
+    face_summary = finder.finish(directory, rows)
     data = json.loads(path.read_text())
     data["analysis"] = {
         "source": "clear",

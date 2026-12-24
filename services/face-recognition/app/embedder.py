@@ -12,6 +12,7 @@ from dataclasses import dataclass
 import config
 import numpy as np
 from insightface.app import FaceAnalysis
+from insightface.app.common import Face
 
 logger = logging.getLogger("face-recognition.embedder")
 
@@ -111,6 +112,33 @@ class Embedder:
         if self._app is None:
             raise RuntimeError("Embedder.prepare() has not been called")
         return self._app.get(bgr_image)
+
+    def analyse(self, bgr_image: np.ndarray, det_size: int = 640, embed: bool = False) -> list:
+        """Detect faces with landmarks and head pose. Embed only when asked.
+
+        Scoring every frame of a track needs the detector and pose model
+        only, at a detector size suited to a head crop. Each detected face
+        carries `.bbox`, `.kps`, `.det_score` and `.pose`, plus
+        `.normed_embedding` when `embed` is set.
+        """
+        if self._app is None:
+            raise RuntimeError("Embedder.prepare() has not been called")
+        models = self._app.models
+        boxes, points = models["detection"].detect(
+            bgr_image, input_size=(det_size, det_size), max_num=0, metric="default",
+        )
+        faces = []
+        for i in range(boxes.shape[0]):
+            face = Face(
+                bbox=boxes[i, :4], det_score=boxes[i, 4],
+                kps=points[i] if points is not None else None,
+            )
+            if "landmark_3d_68" in models:
+                models["landmark_3d_68"].get(bgr_image, face)
+            if embed:
+                models["recognition"].get(bgr_image, face)
+            faces.append(face)
+        return faces
 
 
 embedder = Embedder()
