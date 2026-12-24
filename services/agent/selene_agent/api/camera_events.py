@@ -1,0 +1,52 @@
+"""Dashboard pass-through to the camera worker's events, clips and live frame.
+
+The worker (`camera` in compose, `haven_camera.live`) owns the data. This
+only relays requests so the dashboard can reach it on the agent's port,
+including Range requests for video seeking.
+"""
+
+import os
+import re
+
+import aiohttp
+from fastapi import APIRouter, HTTPException, Request
+from fastapi.responses import StreamingResponse
+
+CAMERA_URL = os.environ.get("CAMERA_WORKER_URL", "http://camera:6020")
+_PATH = re.compile(r"^[A-Za-z0-9_./-]{1,200}$")
+_PASS = ("content-type", "content-length", "content-range", "accept-ranges", "cache-control", "x-frame-age-ms")
+_TIMEOUT = aiohttp.ClientTimeout(total=None, connect=5, sock_read=60)
+
+router = APIRouter(prefix="/camera-events")
+
+
+@router.api_route("/{path:path}", methods=["GET", "POST", "DELETE"])
+async def relay(path: str, request: Request):
+    if not _PATH.match(path) or ".." in path:
+        raise HTTPException(404)
+    headers = {"Range": request.headers["range"]} if "range" in request.headers else {}
+    session = aiohttp.ClientSession(timeout=_TIMEOUT)
+    try:
+        upstream = await session.request(
+            request.method,
+            f"{CAMERA_URL}/{path}",
+            params=dict(request.query_params),
+            headers=headers,
+        )
+    except aiohttp.ClientError:
+        await session.close()
+        raise HTTPException(503, "Camera worker unavailable") from None
+
+    async def body():
+        try:
+            async for chunk in upstream.content.iter_chunked(64 * 1024):
+                yield chunk
+        finally:
+            upstream.release()
+            await session.close()
+
+    return StreamingResponse(
+        body(),
+        status_code=upstream.status,
+        headers={k: v for k, v in upstream.headers.items() if k.lower() in _PASS},
+    )

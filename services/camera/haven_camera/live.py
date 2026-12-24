@@ -1,0 +1,547 @@
+"""Always-on camera worker.
+
+Fluent drives detection. Clear is kept in RAM and saved around each event,
+then analysed afterwards by ``live_post``. Events are plain directories:
+
+    /media/events/<id>/event.json   Fluent report, then the Clear analysis
+    /media/events/<id>/thumb.jpg    Fluent frame at the trigger
+    /media/events/<id>/clear/*.mp4  original Clear packets
+    /media/events/<id>/play.mp4     browser-friendly copy of Clear
+"""
+
+import asyncio
+import io
+import json
+import os
+import re
+import shutil
+import sys
+import tempfile
+import time
+import traceback
+from collections import Counter, deque
+from datetime import datetime, timezone
+from pathlib import Path
+from urllib.parse import quote
+
+from PIL import Image, ImageDraw
+
+from . import __version__
+from . import motion_trial as trial
+from .cpu import CpuDetector
+from .detection import Scanner
+from .ingest import Supervisor
+from .legacy import millis
+from .recording import RecordingLimits
+from .shadow import analyze
+from .tracking import Tracker
+
+CONFIG = Path(os.environ.get("CAMERA_CONFIG", "/config"))
+LOGIN = Path(os.environ.get("CAMERA_LOGIN", "/run/camera-login"))
+MODEL = Path(os.environ.get("CAMERA_MODEL", "/models/ssd_mobilenet_v1_12.onnx"))
+MEDIA = Path(os.environ.get("CAMERA_MEDIA", "/media"))
+PORT = int(os.environ.get("CAMERA_PORT", "6020"))
+MAX_GB = float(os.environ.get("CAMERA_MAX_GB", "100"))
+QUIET_MS = int(os.environ.get("CAMERA_QUIET_MS", "8000"))
+MAX_EVENT_MS = int(os.environ.get("CAMERA_MAX_EVENT_MS", "300000"))
+EVENTS = MEDIA / "events"
+STAGING = MEDIA / "staging"
+EVENT_ID = re.compile(r"^[0-9]{8}-[0-9]{6}-[a-z0-9_]{1,48}$")
+LIMITS = RecordingLimits(
+    queue_bytes=256 << 20, file_bytes=2**32, packets=262144, segments=256
+)
+COLORS = {"person": "#ff4d4d", "vehicle": "#4da6ff", "animal": "#5fd35f"}
+
+
+def log(*parts):
+    print(datetime.now().strftime("%H:%M:%S"), *parts, flush=True)
+
+
+def write_json(path: Path, data):
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(data, separators=(",", ":")))
+    tmp.replace(path)
+
+
+def endpoints(directory: Path):
+    """Write the two Reolink RTSP addresses to RAM from the saved login."""
+    address, user, password = json.loads(LOGIN.read_text())
+    auth = f"{quote(user, safe='')}:{quote(password, safe='')}"
+    for role in ("sub", "main"):
+        path = directory / role
+        path.write_text(f"rtsp://{auth}@{address}:554/Preview_01_{role}")
+        path.chmod(0o600)
+
+
+def moving(track) -> bool:
+    """Has this track's foot point moved, as opposed to a parked car?"""
+    if track is None or len(track.trail) < 2:
+        return False
+    xs = [s.foot[0] for s in track.trail]
+    ys = [s.foot[1] for s in track.trail]
+    return max(xs) - min(xs) > 0.02 or max(ys) - min(ys) > 0.04
+
+
+class Event:
+    def __init__(self, state, update, frame, pre_ms):
+        stamp = update.source
+        self.state = state
+        self.camera = state.camera
+        self.t0 = stamp.observed_ms - pre_ms
+        self.trigger_ms = stamp.observed_ms
+        self.last_active = stamp.observed_ms
+        when = stamp.observed_at
+        if when.tzinfo is None:
+            when = when.replace(tzinfo=timezone.utc)
+        self.started_at = when
+        self.id = f"{when.astimezone().strftime('%Y%m%d-%H%M%S')}-{self.camera}"
+        self.dir = EVENTS / self.id
+        self.dir.mkdir(parents=True, exist_ok=True)
+        self.samples = []
+        self.labels = Counter()
+        self.rec = None
+        self.rec_attempts = 0
+        self.rec_error = None
+        self.saved = 0
+        h = frame.sample.header
+        self.fluent_size = [h.width, h.height]
+        try:
+            Image.frombytes("RGB", (h.width, h.height), frame.sample.data).save(
+                self.dir / "thumb.jpg", quality=85
+            )
+        except Exception:  # noqa: BLE001
+            pass
+        self.record()
+        self.save("recording")
+
+    def record(self):
+        if self.rec is not None or self.rec_attempts >= 50:
+            return
+        self.rec_attempts += 1
+        try:
+            STAGING.mkdir(parents=True, exist_ok=True)
+            self.rec = self.state.source.record(self.camera, STAGING, self.t0, LIMITS)
+            self.rec_error = None
+        except Exception as error:  # noqa: BLE001 - busy with the previous clip
+            self.rec_error = f"{type(error).__name__}: {error}"
+
+    def observe(self, update, active):
+        self.record()
+        stamp = update.source
+        boxes = []
+        for a in update.associations:
+            if a.reason not in ("match", "start", "weak") or a.track is None:
+                continue
+            d = a.detection
+            boxes.append(
+                {
+                    "track": str(a.track.track_id)[:8],
+                    "label": d.label,
+                    "type": d.animal_type or d.vehicle_type,
+                    "score": round(d.score, 3),
+                    "box": [round(v, 4) for v in d.box],
+                    "confirmed": a.reason == "match",
+                }
+            )
+            if a.reason == "match":
+                self.labels[d.label] += 1
+        if boxes:
+            self.samples.append({"t": stamp.observed_ms - self.t0, "boxes": boxes})
+        if active:
+            self.last_active = stamp.observed_ms
+        if millis() - self.saved > 2000:
+            self.save("recording")
+
+    def summary(self, stage, **extra):
+        return {
+            "id": self.id,
+            "camera": self.camera,
+            "version": __version__,
+            "started_at": self.started_at.isoformat(),
+            "state": stage,
+            "pre_roll_ms": self.trigger_ms - self.t0,
+            "duration_ms": max(0, self.last_active - self.t0),
+            "labels": dict(self.labels),
+            "fluent": {"size": self.fluent_size, "samples": self.samples},
+            **extra,
+        }
+
+    def save(self, stage, **extra):
+        self.saved = millis()
+        write_json(self.dir / "event.json", self.summary(stage, **extra))
+
+    async def finish(self, end_ms, reason):
+        """Seal the Clear clip, publish the Fluent report and queue analysis."""
+        extra = {"closed": reason, "duration_ms": max(0, end_ms - self.t0)}
+        video = None
+        if self.rec is None:
+            extra["recording_error"] = self.rec_error or "not started"
+        else:
+            try:
+                video = await self.rec.finish(end_ms)
+            except Exception as error:  # noqa: BLE001
+                extra["recording_error"] = f"{type(error).__name__}: {error}"
+        if video is not None and video.segments:
+            await asyncio.to_thread(shutil.move, video.directory, self.dir / "clear")
+            segments = []
+            for i, seg in enumerate(video.segments):
+                rows = list(seg.presentation())
+                segments.append(
+                    {
+                        "file": f"clear/{i}.mp4",
+                        "start": rows[0][1].observed_ms - self.t0,
+                        "end": rows[-1][2] - self.t0,
+                        "frames": len(rows),
+                        "bytes": seg.size,
+                        "codec": seg.codec,
+                        "size": [seg.width, seg.height],
+                    }
+                )
+            extra["clear"] = {
+                "segments": segments,
+                "dropped": video.dropped,
+                "gaps": [
+                    {"start": g.start_ms - self.t0, "end": g.end_ms - self.t0}
+                    for g in video.gaps
+                    # The camera's frame spacing is uneven. Tens of ms is not lost video.
+                    if g.end_ms - g.start_ms >= 250
+                ],
+            }
+            self.save("recorded", **extra)
+            await self.state.jobs.put(self.id)
+        else:
+            if video is not None:
+                shutil.rmtree(video.directory, ignore_errors=True)
+                extra.setdefault("recording_error", "empty recording")
+            self.save("fluent_only", **extra)
+        log("event closed", self.id, reason, extra.get("recording_error", "saved"))
+        await asyncio.to_thread(prune)
+
+
+def prune():
+    """Delete the oldest events once the media folder passes its budget."""
+    rows = []
+    for path in EVENTS.iterdir() if EVENTS.exists() else ():
+        size = sum(f.stat().st_size for f in path.rglob("*") if f.is_file())
+        rows.append((path.name, size, path))
+    rows.sort()
+    total = sum(r[1] for r in rows)
+    while rows and total > MAX_GB * 2**30:
+        name, size, path = rows.pop(0)
+        shutil.rmtree(path, ignore_errors=True)
+        total -= size
+        log("pruned", name)
+
+
+class State:
+    def __init__(self):
+        self.camera = None
+        self.source = None
+        self.jobs: asyncio.Queue = asyncio.Queue()
+        self.counts = Counter()
+        self.started = time.time()
+        self.event: Event | None = None
+        self.latest = None  # (width, height, rgb, boxes, wall time)
+        self.finishing = set()
+        self.job = None
+        self.health = {}
+        self.errors = deque(maxlen=20)
+        self.manual_until = 0
+
+    def snapshot(self):
+        source = self.source
+        row = {
+            "version": __version__,
+            "camera": self.camera,
+            "uptime_s": int(time.time() - self.started),
+            "healthy": bool(source and source.healthy()),
+            "event": self.event.id if self.event else None,
+            "analysing": self.job,
+            "queued": self.jobs.qsize(),
+            "counts": dict(self.counts),
+            "errors": list(self.errors),
+        }
+        if source:
+            for (camera, role), buffer in source.buffers.items():
+                info = {
+                    "size": buffer.dimensions,
+                    "epoch": buffer.epoch,
+                    "counts": dict(buffer.counts),
+                }
+                if buffer.ring is not None:
+                    info["ring"] = {
+                        "seconds": round(buffer.ring.span_ms / 1000, 1),
+                        "mib": round(buffer.ring.size / 2**20, 1),
+                        "packets": len(buffer.ring),
+                        "counts": dict(buffer.ring.counts),
+                    }
+                row[role] = info
+        return row
+
+
+async def capture(state: State):
+    """One session: open both feeds and run until the readers fail."""
+    with tempfile.TemporaryDirectory(dir="/dev/shm") as tmp:
+        endpoints(Path(tmp))
+        config, streams = trial.inputs(CONFIG, Path(tmp))
+    backend = CpuDetector(MODEL)
+    camera = state.camera = config.camera.id
+    pre_ms = config.capture.pre_roll_s * 1000
+    scanner, tracker = Scanner(config, backend), Tracker(camera)
+    counts = state.counts
+    last_frame = millis()
+    try:
+        async with Supervisor(streams) as source:
+            state.source = source
+            log("readers started for", camera)
+            while True:
+                now = millis()
+                event = state.event
+                if event and (
+                    now - event.last_active > QUIET_MS
+                    or event.last_active - event.trigger_ms > MAX_EVENT_MS
+                ):
+                    close(state, now, "quiet" if now - event.last_active > QUIET_MS else "max")
+                try:
+                    frame = await asyncio.wait_for(source.next(), 0.5)
+                except asyncio.TimeoutError:
+                    if millis() - last_frame > 30000:
+                        raise RuntimeError("no Fluent frames for 30 s") from None
+                    continue
+                if frame is None:
+                    raise RuntimeError("readers stopped")
+                last_frame = start = millis()
+                header = frame.sample.header
+                lag = start - min(frame.observed_ms, header.arrival_ms)
+                update = await analyze(
+                    frame, source.current, scanner, tracker, counts, start, lag
+                )
+                in_motion = scanner.activity.started_ms is not None
+                confirmed = [
+                    a for a in update.associations if a.reason == "match" and a.track
+                ]
+                # People and animals count even standing still. A vehicle must move.
+                active = in_motion and any(
+                    a.detection.label != "vehicle" or moving(a.track) for a in confirmed
+                )
+                opening = in_motion and any(moving(a.track) for a in confirmed)
+                state.latest = (
+                    header.width,
+                    header.height,
+                    frame.sample.data,
+                    [
+                        (a.detection.label, a.detection.box, a.reason == "match")
+                        for a in update.associations
+                    ],
+                    time.time(),
+                )
+                manual = start < state.manual_until
+                if state.event is None and (opening or manual):
+                    state.event = Event(state, update, frame, pre_ms)
+                    counts["events"] += 1
+                    log("event opened", state.event.id)
+                elif state.event is not None:
+                    state.event.observe(update, active or manual)
+                del frame
+    finally:
+        if state.event:
+            close(state, millis(), "stopped")
+        scanner.stop()
+        tracker.stop()
+        state.source = None
+
+
+def close(state: State, end_ms, reason):
+    event, state.event = state.event, None
+    task = asyncio.create_task(event.finish(end_ms, reason))
+    state.finishing.add(task)
+    task.add_done_callback(state.finishing.discard)
+
+
+async def capture_forever(state: State):
+    while True:
+        try:
+            await capture(state)
+        except asyncio.CancelledError:
+            if state.finishing:
+                await asyncio.gather(*state.finishing, return_exceptions=True)
+            raise
+        except Exception as error:  # noqa: BLE001 - messages can hold the address
+            where = traceback.extract_tb(error.__traceback__)[-1]
+            note = f"{type(error).__name__} at {Path(where.filename).name}:{where.lineno}"
+            state.errors.append({"at": datetime.now().isoformat(), "error": note})
+            state.counts["restarts"] += 1
+            log("capture failed:", note, "- retrying in 5 s")
+            await asyncio.sleep(5)
+
+
+async def analyse_forever(state: State):
+    """One Clear analysis at a time, in its own low-priority process."""
+    for path in sorted(EVENTS.iterdir()) if EVENTS.exists() else ():
+        try:
+            data = json.loads((path / "event.json").read_text())
+        except (OSError, ValueError):
+            continue
+        if data.get("state") == "recorded":
+            await state.jobs.put(path.name)
+        elif data.get("state") == "recording":
+            data["state"], data["closed"] = "fluent_only", "interrupted"
+            write_json(path / "event.json", data)
+    while True:
+        event = await state.jobs.get()
+        state.job = event
+        started = time.time()
+        try:
+            child = await asyncio.create_subprocess_exec(
+                sys.executable, "-m", "haven_camera.live_post", str(EVENTS / event)
+            )
+            code = await child.wait()
+            log("analysis", event, "exit", code, f"{time.time() - started:.1f}s")
+            state.counts["analysed" if code == 0 else "analysis_failed"] += 1
+        except asyncio.CancelledError:
+            raise
+        except Exception as error:  # noqa: BLE001
+            log("analysis failed", event, type(error).__name__)
+        state.job = None
+
+
+def build_app(state: State):
+    from fastapi import FastAPI, HTTPException
+    from fastapi.responses import FileResponse, Response
+
+    app = FastAPI(title="HavenCore camera", version=__version__)
+
+    def folder(event: str) -> Path:
+        path = EVENTS / event
+        if not EVENT_ID.match(event) or not (path / "event.json").is_file():
+            raise HTTPException(404)
+        return path
+
+    @app.get("/health")
+    def health():
+        return state.snapshot()
+
+    @app.get("/events")
+    def events(limit: int = 100):
+        rows = []
+        names = sorted((p.name for p in EVENTS.iterdir()), reverse=True) if EVENTS.exists() else []
+        for name in names[: max(1, min(limit, 500))]:
+            try:
+                data = json.loads((EVENTS / name / "event.json").read_text())
+            except (OSError, ValueError):
+                continue
+            data.pop("fluent", None)
+            tracks = (data.pop("analysis", None) or {}).get("tracks", [])
+            data["names"] = sorted({t["name"] for t in tracks if t.get("name")})
+            data["tracks"] = len([t for t in tracks if not t.get("static")])
+            data["has_video"] = (EVENTS / name / "play.mp4").is_file()
+            data.pop("clear", None)
+            rows.append(data)
+        return rows
+
+    @app.get("/events/{event}")
+    def detail(event: str):
+        path = folder(event)
+        data = json.loads((path / "event.json").read_text())
+        data["has_video"] = (path / "play.mp4").is_file()
+        return data
+
+    @app.get("/events/{event}/thumb.jpg")
+    def thumb(event: str):
+        path = folder(event) / "thumb.jpg"
+        if not path.is_file():
+            raise HTTPException(404)
+        return FileResponse(path, media_type="image/jpeg")
+
+    @app.get("/events/{event}/video.mp4")
+    def video(event: str):
+        path = folder(event) / "play.mp4"
+        if not path.is_file():
+            raise HTTPException(404)
+        return FileResponse(path, media_type="video/mp4")
+
+    @app.get("/events/{event}/clear/{index}.mp4")
+    def original(event: str, index: int):
+        path = folder(event) / "clear" / f"{index}.mp4"
+        if not path.is_file():
+            raise HTTPException(404)
+        return FileResponse(path, media_type="video/mp4")
+
+    @app.get("/events/{event}/faces/{name}.jpg")
+    def face(event: str, name: str):
+        if not re.fullmatch(r"[a-z0-9]{1,16}", name):
+            raise HTTPException(404)
+        path = folder(event) / "faces" / f"{name}.jpg"
+        if not path.is_file():
+            raise HTTPException(404)
+        return FileResponse(path, media_type="image/jpeg")
+
+    @app.delete("/events/{event}")
+    def delete(event: str):
+        path = folder(event)
+        if state.event and state.event.id == event:
+            raise HTTPException(409, "event is still recording")
+        shutil.rmtree(path, ignore_errors=True)
+        return {"deleted": event}
+
+    @app.post("/events/{event}/analyse")
+    async def analyse(event: str):
+        folder(event)
+        await state.jobs.put(event)
+        return {"queued": event}
+
+    @app.post("/record")
+    def record(seconds: int = 15):
+        """Record now, with the usual pre-roll, without waiting for motion."""
+        state.manual_until = millis() + max(1, min(seconds, 120)) * 1000
+        return {"recording_s": max(1, min(seconds, 120))}
+
+    @app.get("/live.jpg")
+    def live(boxes: bool = True):
+        latest = state.latest
+        if latest is None:
+            raise HTTPException(503, "no frame yet")
+        width, height, rgb, found, when = latest
+        image = Image.frombytes("RGB", (width, height), rgb)
+        if boxes:
+            draw = ImageDraw.Draw(image)
+            for label, (x, y, u, v), confirmed in found:
+                draw.rectangle(
+                    (x * width, y * height, u * width, v * height),
+                    outline=COLORS.get(label, "#ffffff"),
+                    width=3 if confirmed else 1,
+                )
+        out = io.BytesIO()
+        image.save(out, "JPEG", quality=80)
+        return Response(
+            out.getvalue(),
+            media_type="image/jpeg",
+            headers={"Cache-Control": "no-store", "X-Frame-Age-Ms": str(int((time.time() - when) * 1000))},
+        )
+
+    return app
+
+
+async def main():
+    import uvicorn
+
+    EVENTS.mkdir(parents=True, exist_ok=True)
+    shutil.rmtree(STAGING, ignore_errors=True)
+    state = State()
+    server = uvicorn.Server(
+        uvicorn.Config(build_app(state), host="0.0.0.0", port=PORT, log_level="warning")
+    )
+    tasks = [
+        asyncio.create_task(server.serve()),
+        asyncio.create_task(capture_forever(state)),
+        asyncio.create_task(analyse_forever(state)),
+    ]
+    log(f"camera worker {__version__} on port {PORT}")
+    await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+    for task in tasks:
+        task.cancel()
+    await asyncio.gather(*tasks, return_exceptions=True)
+
+
+if __name__ == "__main__":
+    asyncio.run(main())

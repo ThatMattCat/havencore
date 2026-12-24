@@ -1,5 +1,36 @@
 # HavenCore camera service
 
+## Live worker
+
+`docker compose up -d camera` runs [`haven_camera.live`](haven_camera/live.py)
+against the front camera. This is the deployed path. Everything below
+this section documents the earlier shadow and pilot work, which is unused.
+
+- **Login.** Run `scripts/cam` once in a terminal. It saves the address,
+  username and password to `~/.havencore-camera/login`, which the
+  container mounts read-only. The streams are Reolink
+  `Preview_01_sub` (Fluent) and `Preview_01_main` (Clear).
+- **Settings.** [`live/settings.yaml`](live/settings.yaml) and
+  [`live/inventory.yaml`](live/inventory.yaml). The ring is 60 s and 256 MiB.
+- **Events.** Fluent runs the CPU detector and tracker. A moving confirmed
+  object opens an event, which records Clear from 30 s earlier until 8 s
+  of quiet, up to five minutes. Files land in
+  `volumes/camera/media/events/<id>/`: `event.json`, `thumb.jpg`,
+  `clear/*.mp4` (original packets) and `play.mp4` (3840-wide H.264).
+- **Analysis.** [`live_post.py`](haven_camera/live_post.py) runs per event
+  in its own process. It decodes Clear once, scans only tiles that changed,
+  tracks on the recording clock and posts head crops to
+  `face-recognition` `/api/identify`.
+- **API on port 6020** (localhost on the host, `/api/camera-events/*`
+  through the agent): `/health`, `/live.jpg`, `/events`, `/events/<id>`,
+  `/events/<id>/video.mp4`, `POST /record?seconds=15`,
+  `POST /events/<id>/analyse`, `DELETE /events/<id>`.
+- **Code changes.** The package is bind-mounted. `docker compose restart camera`
+  loads worker edits. Analysis edits apply to the next job.
+- **Storage.** Oldest events are deleted past `CAMERA_MAX_GB` (default 100).
+
+## Earlier work
+
 For a first look, use [Cameras → All cameras](../../docs/services/camera/runbook.md#first-run)
 on the trusted dashboard. The agent uses Home Assistant directly. The
 camera package, host inventory and overlays are optional for this view.

@@ -1,16 +1,18 @@
 <script>
 	import Calibration from './Calibration.svelte';
+	import Events from './Events.svelte';
 	import Health from './Health.svelte';
 	import Setup from './Setup.svelte';
 	import Overview from './Overview.svelte';
 
 	const descriptions = {
+		events: 'Live front camera, with each detected event saved in full Clear quality and analysed afterwards.',
 		all: 'Home Assistant supplies the camera list. Choose which stills to share on this dashboard and set locations for routines.',
 		setup: 'Optional shadow processing, rules and alert recipients. Review changes before saving.',
 		calibration: 'Try a camera setting on labeled examples. Each example starts a new simulation.',
 		health: 'Check coverage and processing for one camera at a time.'
 	};
-	let tab = $state('all');
+	let tab = $state('events');
 </script>
 
 <div class="page">
@@ -22,13 +24,16 @@
 	</header>
 
 	<nav class="sub-nav" aria-label="Camera controls">
+		<button aria-pressed={tab === 'events'} onclick={() => tab = 'events'}>Events</button>
 		<button aria-pressed={tab === 'all'} onclick={() => tab = 'all'}>All cameras</button>
 		<button aria-pressed={tab === 'setup'} onclick={() => tab = 'setup'}>Setup &amp; profiles</button>
 		<button aria-pressed={tab === 'health'} onclick={() => tab = 'health'}>Health</button>
 		<button aria-pressed={tab === 'calibration'} onclick={() => tab = 'calibration'}>Calibration</button>
 	</nav>
 
-	{#if tab === 'health'}
+	{#if tab === 'events'}
+		<Events />
+	{:else if tab === 'health'}
 		<Health />
 	{:else if tab === 'calibration'}
 		<Calibration />

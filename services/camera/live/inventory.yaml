@@ -1,0 +1,9 @@
+schema_version: 1
+sources:
+  - camera: front
+    adapter: rtsp
+    ref: front_pair
+    main_stream: true
+    rtsp:
+      sub: {endpoint_ref: sub}
+      main: {endpoint_ref: main, packet_jitter_ms: 100}

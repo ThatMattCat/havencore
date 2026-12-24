@@ -2,24 +2,27 @@
 
 ## Camera goals and status
 
-24 December 2026. The dashboard shows camera stills. The new visit
-service is off. No real event has been verified from detection to playback.
+24 December 2026. The front camera runs on the always-on `camera` worker.
+Two real clips were recorded and analysed. A real motion-triggered visit,
+a recognised face and browser playback are still unverified.
 
-- **See the cameras.** Home Assistant reports six available views and seven
-  disabled. Images opened from all three views with stills enabled.
-- **Track people, vehicles and animals.** The front camera detected a
-  person on both walks. All 19 attempts to measure the timing between
-  feeds timed out. Moving traffic and animals remain unverified.
-- **Save the entire event at original quality.** Frigate is the current
-  recorder. HavenCore's local event recorder is off.
-- **Get one accurate report per visit.** Detect activity on the Fluent feed,
-  then use the saved Clear video to refine paths and identify people.
-  The existing face service is online. The combined report is unverified.
-- **Review the same clip on the dashboard and phone.** Both players are
-  in the code. The live visit API returned HTTP 503. Playback, seeking
-  and optional boxes and names remain unverified on real events.
-- **Send useful alerts without duplicates.** Existing routines remain in
-  charge. The new visit service sends no alerts.
+- **Detect on Fluent.** Live at 1536 × 432. A moving confirmed person,
+  vehicle or animal opens an event. Untested on a real pass since deploy.
+- **Save Clear.** 60 s of 7680 × 2160 Clear stays in memory. Each event
+  saves up to 30 s before the trigger through 8 s of quiet. Two manual
+  clips saved with no dropped packets. The only gap was pre-roll
+  requested before the worker had started.
+- **Analyse Clear afterwards.** Tracks, paths and head crops come from
+  the saved clip on its own clock and replace the Fluent placeholder.
+  About 0.8× clip length on CPU. The SSD model is weak. Still objects are hidden.
+- **Faces.** Head crops go to the existing face service. No match yet on real footage.
+- **Review.** Dashboard → Cameras → Events shows live view, events and
+  playback with overlays. The API works. The page has not been checked in a browser.
+  Phone playback is not wired to this worker.
+- **Alerts.** None from this worker. Existing routines remain in charge.
+
+Run and change it with the [live worker notes](../services/camera/README.md#live-worker).
+The earlier shadow and pilot code is unused.
 
 [Live checks](havencore-project.md#device-checks) · [Front camera walk](services/camera/verification.md#live-one-login-walk)
 

@@ -48,6 +48,7 @@ from selene_agent.api.memory import router as memory_router
 from selene_agent.api.face import router as face_router
 from selene_agent.api.cameras import router as cameras_router
 from selene_agent.api.camera_overview import router as camera_overview_router
+from selene_agent.api.camera_events import router as camera_events_router
 from selene_agent.api.agent import router as agent_router
 from selene_agent.api.logs import ws_router as logs_ws_router
 from selene_agent.api.pairing import router as pairing_router
@@ -414,6 +415,7 @@ app.include_router(memory_router, prefix="/api")
 app.include_router(face_router, prefix="/api")
 app.include_router(cameras_router, prefix="/api")
 app.include_router(camera_overview_router, prefix="/api")
+app.include_router(camera_events_router, prefix="/api")
 app.include_router(agent_router, prefix="/api")
 app.include_router(pairing_router, prefix="/api")
 app.include_router(camera_visit_router, prefix="/api")

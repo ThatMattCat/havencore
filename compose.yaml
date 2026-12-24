@@ -571,6 +571,36 @@ services:
     volumes:
       - shadow_mqtt_socket:/mosquitto/data
       - ./services/camera/shadow-broker.conf:/mosquitto/config/mosquitto.conf:ro
+  # Always-on camera worker: Fluent detection, Clear event recording and
+  # post-event analysis. Login comes from `scripts/cam` (~/.havencore-camera/login).
+  camera:
+    build:
+      context: ./services/camera
+      target: cpu
+    image: havencore-camera:0.35.24
+    user: "1000:1000"
+    working_dir: /app
+    entrypoint: ["python", "-m", "haven_camera.live"]
+    environment:
+      - FACE_URL=http://face-recognition:6006
+      - CAMERA_MAX_GB=${CAMERA_MAX_GB:-100}
+      - TZ=${TZ:-UTC}
+      - OPENBLAS_NUM_THREADS=1
+    ports:
+      - "127.0.0.1:6020:6020"
+    volumes:
+      - ./services/camera/haven_camera:/app/haven_camera:ro
+      - ./services/camera/live:/config:ro
+      - ./volumes/camera/models:/models:ro
+      - ./volumes/camera/media:/media
+      - ${HOME}/.havencore-camera/login:/run/camera-login:ro
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request,json,sys; sys.exit(0 if json.load(urllib.request.urlopen('http://localhost:6020/health'))['healthy'] else 1)"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 60s
+    restart: unless-stopped
   face-recognition:
     # InsightFace buffalo_l (RetinaFace + ArcFace); host GPU from FACE_RECOGNITION_GPU.
     # Volume-mounted app dir so step-by-step changes don't require a rebuild.
