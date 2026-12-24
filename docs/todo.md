@@ -30,11 +30,37 @@ The [device trial](havencore-project.md#device-checks) is tracked separately.
 
 ## Camera service follow-ups
 
-The [camera goals and status](next-steps.md#camera-goals-and-status)
-replace the old task list. Use only real feeds or recordings from
-the owner's cameras. The [camera worker](services/camera/README.md) records
-events only. Continuous recording and storage on a network share remain
-longer-term ideas. Frigate is the current recorder.
+The [camera goals and status](next-steps.md#camera-goals-and-status) say
+what works today. Use only real feeds or recordings from the owner's
+cameras. Frigate stays the independent recorder. Build in this order:
+
+1. **Recordings on the network share.** In progress: finished events move
+   from local disk to the share; local disk is a 50 GB buffer.
+2. **Camera sensors as the trigger.** Use the cameras' own person, vehicle
+   and animal sensors from Home Assistant to open and close events. Decide
+   whether Fluent decoding stays. Add the other two cameras, and add more
+   from the dashboard by picking from the Home Assistant list.
+3. **One person stays one person.** Join tracks in a clip when a person
+   leaves view briefly, using time, position, appearance and face. Pool
+   their face views into one vote. Later, join across events and cameras
+   into a visit.
+4. **Property lines and zones.** Draw lines and areas on the camera picture
+   (the removed Geometry tab's editor is in git history, before `05d21ff`).
+   Tag each track: on the street, crossed onto the property, at the door.
+   An ignore area for the tree. No hiding or masking of video.
+5. **Is this a concern.** A verdict from the chat model per event, using
+   who was recognised, the path, the zones and the time of day.
+6. **Notifications.** Only after the owner asks for them. Replaces the
+   older snapshot-based alert routines.
+7. **Phone playback.** A small paired events API and one app screen.
+8. **Wildlife gallery.** Best frame per animal track, species named by the
+   chat model, a gallery page.
+
+Clean-up: remove the paired visit, rule, alert and setup routes and the
+matching Android screens (no data source since 2026-12-24). Before deleting
+the phone's alert plumbing (push hint, then fetch over HTTPS), check whether
+step 6 can reuse it. A better live Fluent model matters only if step 2
+keeps Fluent as a trigger. Continuous recording remains a longer-term idea.
 
 ## Stretch goals
 
