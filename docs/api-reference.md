@@ -717,8 +717,9 @@ service failures 502 or 503. Refresh after an uncertain save.
 The shadow, pilot and visit camera work was removed on 2026-12-24 in
 favour of the [live worker](services/camera/README.md). The paired routes
 it left behind were removed the same day, together with the matching
-Android screens. Under `/api/companion/pairing` these no longer exist and
-answer 404:
+Android screens. Under `/api/companion/pairing` these are no longer
+registered. A write gets 404 or 405 and a `GET` falls through to the
+dashboard page instead of JSON:
 
 - `/visits/*` (access, list, health, recap, detail, wildlife, paths,
   recordings, reviews, evidence, analysis and ask)

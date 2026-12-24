@@ -40,7 +40,7 @@ camera alert path was not kept: every part carried visit, rule or policy
 fields. A future event notification should follow the reminder path
 (content-free push hint, then paired HTTPS pickup), which is unchanged.
 The installed phone and tablet need the new Android build. Until then
-their old camera screens get 404.
+their old camera screens fail to load.
 
 The agent no longer creates or reads these. They are left in PostgreSQL
 for the owner to drop: tables `camera_alerts`, `camera_alert_visits`,
