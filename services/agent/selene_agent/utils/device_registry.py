@@ -10,7 +10,7 @@ from ipaddress import ip_address
 from uuid import UUID, uuid4
 
 from selene_agent.utils import permission_roles
-from selene_agent.utils.camera_ids import CAMERA_ENTITY, VISIT_CAMERA
+from selene_agent.utils.camera_ids import CAMERA_ENTITY
 from selene_agent.utils.conversation_db import conversation_db
 from selene_agent.utils.dashboard import Dashboard, DashboardConflict, SavedDashboard
 
@@ -41,86 +41,9 @@ ALTER TABLE paired_devices ADD COLUMN IF NOT EXISTS editor_cameras TEXT[] NOT NU
 ALTER TABLE paired_devices ADD COLUMN IF NOT EXISTS home_entities TEXT[];
 ALTER TABLE paired_devices ADD COLUMN IF NOT EXISTS operations_read BOOLEAN NOT NULL DEFAULT false;
 ALTER TABLE paired_devices ADD COLUMN IF NOT EXISTS cameras TEXT[] NOT NULL DEFAULT '{}';
-ALTER TABLE paired_devices ADD COLUMN IF NOT EXISTS visit_cameras TEXT[] NOT NULL DEFAULT '{}';
-ALTER TABLE paired_devices ADD COLUMN IF NOT EXISTS clip_cameras TEXT[] NOT NULL DEFAULT '{}';
-ALTER TABLE paired_devices ADD COLUMN IF NOT EXISTS sound_cameras TEXT[] NOT NULL DEFAULT '{}';
-ALTER TABLE paired_devices ADD COLUMN IF NOT EXISTS config_cameras TEXT[] NOT NULL DEFAULT '{}';
 ALTER TABLE paired_devices ADD COLUMN IF NOT EXISTS people_enroll BOOLEAN NOT NULL DEFAULT false;
 ALTER TABLE paired_devices ADD COLUMN IF NOT EXISTS people_access TEXT NOT NULL DEFAULT 'off'
     CHECK (people_access IN ('off', 'read', 'review'));
-CREATE TABLE IF NOT EXISTS camera_policies (
-    camera TEXT PRIMARY KEY,
-    revision BIGINT NOT NULL,
-    settings JSONB NOT NULL
-);
--- No old or unverified dry run can authorize an alert.
-ALTER TABLE camera_policies ADD COLUMN IF NOT EXISTS fact_key TEXT;
-CREATE TABLE IF NOT EXISTS camera_policy_targets (
-    camera TEXT NOT NULL REFERENCES camera_policies,
-    pairing_id UUID NOT NULL REFERENCES paired_devices,
-    kind TEXT NOT NULL CHECK (kind IN ('phone','editor','room')),
-    assignment UUID,
-    opted_in BOOLEAN NOT NULL DEFAULT false,
-    CHECK ((kind='room') = (assignment IS NOT NULL)),
-    CHECK (kind='phone' OR NOT opted_in),
-    PRIMARY KEY (camera, pairing_id, kind)
-);
-ALTER TABLE camera_policy_targets ADD COLUMN IF NOT EXISTS preview_entity TEXT;
-ALTER TABLE camera_policy_targets ADD COLUMN IF NOT EXISTS preview_revision BIGINT;
-ALTER TABLE camera_policy_targets ADD COLUMN IF NOT EXISTS preview_since TIMESTAMPTZ;
-ALTER TABLE paired_devices ADD COLUMN IF NOT EXISTS camera_alert_endpoint TEXT;
-CREATE TABLE IF NOT EXISTS camera_alert_cursor (
-    singleton BOOLEAN PRIMARY KEY DEFAULT true CHECK (singleton),
-    event_id UUID
-);
-INSERT INTO camera_alert_cursor DEFAULT VALUES ON CONFLICT DO NOTHING;
-CREATE TABLE IF NOT EXISTS camera_alert_visits (
-    visit_id UUID PRIMARY KEY,
-    event_id UUID UNIQUE NOT NULL,
-    revision BIGINT NOT NULL,
-    seen UUID[] NOT NULL,
-    crossings JSONB NOT NULL,
-    checked_at TIMESTAMPTZ NOT NULL
-);
--- Deliberately leave old visits and deliveries unbound. Current health
--- cannot tell us which writer or agent originally authorized them.
-ALTER TABLE camera_alert_visits ADD COLUMN IF NOT EXISTS source JSONB;
--- One high-water mark per recipient and subject. Digest members share
--- a delivery ID only when the batch is published to the private inbox.
-CREATE TABLE IF NOT EXISTS camera_alerts (
-    pairing_id UUID NOT NULL REFERENCES paired_devices,
-    assignment UUID,
-    camera TEXT NOT NULL REFERENCES camera_policies,
-    policy_revision BIGINT NOT NULL,
-    visit_id UUID NOT NULL,
-    member_id UUID NOT NULL,
-    sound_group UUID,
-    rule_id TEXT NOT NULL,
-    requires_people BOOLEAN NOT NULL,
-    requires_sound BOOLEAN NOT NULL,
-    label TEXT NOT NULL,
-    outcome TEXT NOT NULL CHECK (outcome IN ('digest','notify','priority')),
-    id UUID NOT NULL,
-    delivery_id UUID NOT NULL,
-    observed_at TIMESTAMPTZ NOT NULL,
-    due_at TIMESTAMPTZ NOT NULL,
-    expires_at TIMESTAMPTZ NOT NULL,
-    submitted_at TIMESTAMPTZ,
-    posted_at TIMESTAMPTZ,
-    PRIMARY KEY (pairing_id, visit_id, member_id)
-);
-ALTER TABLE camera_alerts ADD COLUMN IF NOT EXISTS control_revision UUID;
-CREATE INDEX IF NOT EXISTS camera_alert_due ON camera_alerts(due_at) WHERE submitted_at IS NULL;
-CREATE INDEX IF NOT EXISTS camera_alert_delivery ON camera_alerts(delivery_id);
-CREATE INDEX IF NOT EXISTS camera_alert_expiry ON camera_alerts(expires_at);
-CREATE INDEX IF NOT EXISTS camera_alert_sound ON camera_alerts(pairing_id, sound_group) WHERE sound_group IS NOT NULL;
--- Replacing a notification must not refund its hourly budget.
-CREATE TABLE IF NOT EXISTS camera_alert_submissions (
-    delivery_id UUID PRIMARY KEY,
-    pairing_id UUID NOT NULL REFERENCES paired_devices,
-    submitted_at TIMESTAMPTZ NOT NULL
-);
-CREATE INDEX IF NOT EXISTS camera_alert_budget ON camera_alert_submissions(pairing_id, submitted_at);
 CREATE TABLE IF NOT EXISTS companion_detection_claims (
     detection_id UUID PRIMARY KEY,
     expires_at TIMESTAMPTZ NOT NULL
@@ -231,10 +154,6 @@ class Device:
     audio_targets: list[UUID] = field(default_factory=list)
     audio_revision: UUID | None = None
     dashboard_revision: int = 0
-    visit_cameras: list[str] = field(default_factory=list)
-    clip_cameras: list[str] = field(default_factory=list)
-    sound_cameras: list[str] = field(default_factory=list)
-    config_cameras: list[str] = field(default_factory=list)
     people_enroll: bool = False
 
     @property
@@ -255,8 +174,7 @@ def _digest(secret: str) -> bytes:
 _DEVICE_FIELDS = """pairing_id, label, paired_at, revoked_at, reminders, home_entities, speakers,
                     memory_access, automation_scopes, cameras, people_access, operations_read,
                     display, assignment, area_id, display_reads, display_controls,
-                    audio_receive, audio_targets, audio_revision, dashboard_revision,
-                    visit_cameras, clip_cameras, sound_cameras, config_cameras, people_enroll"""
+                    audio_receive, audio_targets, audio_revision, dashboard_revision, people_enroll"""
 
 
 class DeviceRegistry:
@@ -283,14 +201,6 @@ class DeviceRegistry:
         async with self.transaction() as conn:
             await conn.execute(_SCHEMA)
             await permission_roles.initialize(conn)
-            await self.expire_camera_alerts(conn)
-
-    @staticmethod
-    async def expire_camera_alerts(conn):
-        # Retain deduplication state beyond the maximum one-hour visit.
-        await conn.execute("DELETE FROM camera_alert_submissions WHERE submitted_at <= now() - interval '1 hour'")
-        await conn.execute("DELETE FROM camera_alerts WHERE expires_at <= now() - interval '2 hours'")
-        await conn.execute("DELETE FROM camera_alert_visits WHERE checked_at <= now() - interval '2 hours'")
 
     async def invite(self, ttl: timedelta = timedelta(minutes=10)) -> Invitation:
         if ttl <= timedelta(0):
@@ -503,7 +413,6 @@ class DeviceRegistry:
                 return False
             await conn.execute("DELETE FROM display_management WHERE pairing_id=$1", pairing_id)
             await conn.execute("DELETE FROM display_alert_rules WHERE pairing_id=$1", pairing_id)
-            await conn.execute("DELETE FROM camera_policy_targets WHERE pairing_id=$1", pairing_id)
             await conn.executemany(
                 """INSERT INTO display_alert_rules (pairing_id, assignment, source, kind, message, camera)
                    VALUES ($1, $2, $3, $4, $5, $6)""", rules,
@@ -649,42 +558,6 @@ class DeviceRegistry:
         )
         return status == "UPDATE 1"
 
-    async def set_camera_config(self, pairing_id: UUID, cameras: list[str]) -> bool:
-        if (len(cameras) > 64 or len(cameras) != len(set(cameras))
-                or any(not re.fullmatch(VISIT_CAMERA, key) for key in cameras)):
-            raise ValueError("Choose up to 64 distinct camera service IDs.")
-        async with self.transaction() as conn:
-            status = await conn.execute(
-                """UPDATE paired_devices SET role_id=NULL, config_cameras=$2
-                   WHERE pairing_id=$1 AND NOT display AND revoked_at IS NULL""",
-                pairing_id, sorted(cameras),
-            )
-            # A later grant must never revive an old invitation or acceptance.
-            if status == "UPDATE 1":
-                await conn.execute(
-                    """DELETE FROM camera_policy_targets WHERE pairing_id=$1
-                       AND kind='editor' AND NOT camera=ANY($2::text[])""", pairing_id, cameras)
-        return status == "UPDATE 1"
-
-    async def set_visits(self, pairing_id: UUID, cameras: list[str], clips: list[str], sounds: list[str]) -> bool:
-        if (len(cameras) > 64 or any(not re.fullmatch(VISIT_CAMERA, key) for key in cameras)
-                or any(len(values) != len(set(values)) for values in (cameras, clips, sounds))):
-            raise ValueError("Choose up to 64 distinct camera service IDs.")
-        if (set(clips) | set(sounds)) - set(cameras):
-            raise ValueError("Clip and sound cameras also require visit history.")
-        async with self.transaction() as conn:
-            status = await conn.execute(
-                """UPDATE paired_devices SET role_id=NULL, visit_cameras=$2, clip_cameras=$3, sound_cameras=$4
-                   WHERE pairing_id=$1 AND NOT display AND revoked_at IS NULL""",
-                pairing_id, sorted(cameras), sorted(clips), sorted(sounds),
-            )
-            # A later grant must never revive an old invitation or acceptance.
-            if status == "UPDATE 1":
-                await conn.execute(
-                    """DELETE FROM camera_policy_targets WHERE pairing_id=$1
-                       AND kind='phone' AND NOT camera=ANY($2::text[])""", pairing_id, cameras)
-        return status == "UPDATE 1"
-
     async def set_operations(self, pairing_id: UUID, enabled: bool) -> bool:
         status = await self._pool.execute(
             """UPDATE paired_devices SET role_id=NULL, operations_read=$2
@@ -756,10 +629,9 @@ class DeviceRegistry:
                 """UPDATE paired_devices SET setup_hash=NULL, editor_hash=NULL, editor_cameras='{}',
                           dashboard=NULL, dashboard_streams=NULL, dashboard_revision=0,
                           role_id=NULL, revoked_at = clock_timestamp(), credential_hash = NULL,
-                          reminder_endpoint = NULL, camera_alert_endpoint = NULL
+                          reminder_endpoint = NULL
                    WHERE pairing_id = $1 AND revoked_at IS NULL""", pairing_id,
             )
-            await conn.execute("DELETE FROM camera_policy_targets WHERE pairing_id=$1", pairing_id)
             await conn.execute("DELETE FROM display_management WHERE pairing_id=$1 OR owner_id=$1", pairing_id)
             if status == "UPDATE 1":
                 await conn.execute(

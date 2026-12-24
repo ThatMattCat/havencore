@@ -10,8 +10,6 @@ from selene_agent.api import (
     automation_decisions,
     automations,
     autonomy,
-    camera_rules,
-    camera_visits,
     companion_memory,
     display_alerts,
     display_conversation,
@@ -21,16 +19,13 @@ from selene_agent.api import (
     face_gallery,
     face_review,
     operations,
-    phone_setup,
     review_groups,
     room_audio,
     rooms,
     speakers,
-    visit_analysis,
-    visit_history,
     visitors,
 )
-from selene_agent.utils import camera_alerts, reminders
+from selene_agent.utils import reminders
 from selene_agent.utils.device_registry import SPEAKER_ENTITY, Device, device_registry
 
 router = APIRouter(prefix="/companion/pairing")
@@ -345,144 +340,6 @@ async def display_chat(body: display_conversation.Conversation, request: Request
 @router.post("/display")
 async def adjust_display(body: displays.Adjustment, device: Paired, credential: Secret):
     return await displays.adjust(device, credential, body)
-
-
-async def rules_phone(request: Request, response: Response, device: Paired):
-    if device.display or "x-havencore-dashboard" in request.headers:
-        camera_visits.deny(403)
-    response.headers.update(_no_store)
-    return device.pairing_id
-
-
-RulesPhone = Annotated[UUID, Depends(rules_phone)]
-
-
-@router.get("/camera-rules/access")
-async def rules_access(uid: RulesPhone):
-    return await camera_rules.access(uid)
-
-
-@router.get("/camera-rules")
-async def rules_settings(target: Annotated[camera_visits.wire.Target, Query()], uid: RulesPhone):
-    return await camera_rules.policy(target.camera, uid)
-
-
-@router.post("/camera-rules")
-async def rules_change(request: Request, uid: RulesPhone):
-    item = await camera_rules.read_change(request)
-    return await camera_rules.policy(item.camera, uid, item)
-
-
-@router.post("/camera-alerts", status_code=204)
-async def camera_hint_endpoint(body: Pickup, uid: RulesPhone):
-    if not await camera_alerts.set_endpoint(uid, body.endpoint):
-        camera_visits.deny(403)
-
-
-async def alert_room(request: Request, assignment: UUID, device: Paired):
-    if "x-havencore-dashboard" in request.headers or not device.display:
-        camera_visits.deny(403)
-    if device.assignment != assignment:
-        camera_visits.deny(409)
-    return device.pairing_id
-
-
-AlertRoom = Annotated[UUID, Depends(alert_room)]
-
-
-async def active_inbox(request: Request):
-    engine = getattr(request.app.state, "autonomy_engine", None)
-    if not engine or engine.is_paused():
-        camera_visits.deny(503)
-    return engine
-
-
-@router.get("/camera-alerts")
-async def camera_inbox(request: Request, uid: RulesPhone):
-    return await camera_alerts.pickup(await active_inbox(request), uid)
-
-
-@router.delete("/camera-alerts/{delivery_id}", status_code=204)
-async def camera_receipt(request: Request, delivery_id: UUID, uid: RulesPhone):
-    engine = getattr(request.app.state, "autonomy_engine", None)
-    await camera_alerts.pickup(engine, uid, receipt=delivery_id)
-
-
-@router.get("/display/{assignment}/camera-alerts")
-async def public_camera_inbox(request: Request, assignment: UUID, uid: AlertRoom):
-    return await camera_alerts.pickup(await active_inbox(request), uid, assignment)
-
-
-@router.get("/display/{assignment}/camera-alerts/{delivery_id}/frame")
-async def public_camera_frame(request: Request, assignment: UUID, delivery_id: UUID, uid: AlertRoom):
-    async def authorized():
-        engine = await active_inbox(request)
-        entity = await camera_alerts.preview_entity(engine, uid, assignment, delivery_id)
-        if not entity:
-            camera_visits.deny(410)
-        return entity
-
-    entity = await authorized()
-    response = await visitors._download(await visitors._camera_url(entity), camera=True)
-    if await authorized() != entity:
-        camera_visits.deny(410)
-    return response
-
-
-@router.delete("/display/{assignment}/camera-alerts/{delivery_id}", status_code=204)
-async def dismiss_public_camera_alert(request: Request, assignment: UUID, delivery_id: UUID, uid: AlertRoom):
-    engine = getattr(request.app.state, "autonomy_engine", None)
-    await camera_alerts.pickup(engine, uid, assignment, delivery_id)
-
-
-async def camera_editor(request: Request, device: Paired, credential: Secret):
-    if "x-havencore-dashboard" in request.headers or device.display or not device.config_cameras:
-        camera_visits.deny(403)
-
-    async def check():
-        current = await authenticated_device(credential)
-        if (current.display or current.pairing_id != device.pairing_id
-                or current.config_cameras != device.config_cameras):
-            camera_visits.deny(403)
-
-    return phone_setup.Editor(device.pairing_id, device.config_cameras, check)
-
-
-router.include_router(phone_setup.routes(camera_editor))
-
-
-async def visit_reader(device: Paired, credential: Secret):
-    access = camera_visits.phone_access(device)
-
-    async def check():
-        current = await authenticated_device(credential)
-        if current.pairing_id != device.pairing_id or camera_visits.phone_access(current) != access:
-            camera_visits.deny(403)
-
-    return camera_visits.Reader(access, check, device=device)
-
-
-router.include_router(camera_visits.routes("/visits", visit_reader))
-
-
-@router.get("/visits/{visit_id}/analysis", response_model_exclude_none=True)
-async def analyze_visit(
-    request: Request, response: Response, visit_id: UUID,
-    target: Annotated[camera_visits.wire.Target, Query()],
-    reader: Annotated[camera_visits.Reader, Depends(visit_reader)],
-) -> visit_analysis.Analysis:
-    if "x-havencore-dashboard" in request.headers:
-        camera_visits.deny(403)
-    response.headers.update(camera_visits._HEADERS)
-    return await visit_analysis.read(request.app.state.visit_analysis, reader, target.camera, visit_id)
-
-
-@router.post("/visits/ask", response_model_exclude_none=True)
-async def ask_history(
-    request: Request, reader: Annotated[camera_visits.Reader, Depends(visit_reader)], response: Response,
-) -> visit_history.Answer:
-    response.headers.update(camera_visits._HEADERS)
-    return await visit_history.ask(request, reader)
 
 
 @router.get("/cameras")

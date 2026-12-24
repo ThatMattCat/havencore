@@ -7,14 +7,13 @@ _STARTER_PHONE = (
     "automation_read", "automation_manage", "automation_decide", "automation_admin",
     "operations_read", "audio_receive", "audio_send", "display_manager",
 )
-PHONE = _STARTER_PHONE + ("visit_read", "clip_read", "sound_read", "camera_configure", "people_enroll")
+PHONE = _STARTER_PHONE + ("people_enroll",)
 KIOSK = (
     "tiles", "light.power", "light.brightness", "fan.power", "fan.speed", "switch.power",
     "climate.target", "camera.stream", "alerts", "alert_camera", "audio_receive", "remote_management",
 )
 REQUIRES = {
     "people_enroll": "people_review",
-    "clip_read": "visit_read", "sound_read": "visit_read",
     "home_control": "home_read", "memory_manage": "memory_read", "people_review": "people_read",
     "automation_manage": "automation_read", "automation_decide": "automation_read",
     "automation_admin": "automation_read", "alert_camera": "alerts",

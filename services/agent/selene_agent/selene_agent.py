@@ -51,7 +51,6 @@ from selene_agent.api.camera_events import router as camera_events_router
 from selene_agent.api.agent import router as agent_router
 from selene_agent.api.logs import ws_router as logs_ws_router
 from selene_agent.api.pairing import router as pairing_router
-from selene_agent.api import visit_analysis
 from selene_agent.api.permissions import router as permissions_router
 from selene_agent.api.push import router as push_router
 from selene_agent.utils import log_stream
@@ -74,7 +73,7 @@ class _AccessLogFilter(_logging.Filter):
     def filter(self, record: _logging.LogRecord) -> bool:
         msg = record.getMessage()
         # Pairing URLs include temporary speaker links and private record IDs.
-        return not any(path in msg for path in ("/health", "/api/companion/pairing/", "/api/camera-visits", "/api/camera-rules", "/api/cameras/"))
+        return not any(path in msg for path in ("/health", "/api/companion/pairing/", "/api/cameras/"))
 
 
 _logging.getLogger("uvicorn.access").addFilter(_AccessLogFilter())
@@ -372,7 +371,6 @@ async def lifespan(app: FastAPI):
 # --- FastAPI app ---
 
 app = FastAPI(title="Selene Agent API", version="1.0.0", lifespan=lifespan)
-visit_analysis.install(app)
 
 # Mount static files directory for generated images
 outputs_dir = "/app/selene_agent/outputs"

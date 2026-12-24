@@ -11,7 +11,6 @@ from fastapi import HTTPException
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from selene_agent.api import rooms
-from selene_agent.utils import camera_alerts
 from selene_agent.utils.dashboard import TILE_ACTIONS, Dashboard, DashboardConflict
 from selene_agent.utils.device_registry import CAMERA_ENTITY, Device, device_registry
 
@@ -255,13 +254,11 @@ async def dashboard(device: Device, credential: str):
         for row in rows:
             if row["entity_id"] in sources:
                 row["alert_source"] = True
-        targets = await camera_alerts.room_targets(device.pairing_id, device.assignment)
         manager = await device_registry.manager(device.pairing_id)
         await _recheck(device, credential)
         return {"voice_chat": True, "revision": device.dashboard_revision,
                 "dashboard": saved.dashboard if saved else None,
                 "management": manager["grant_id"] if manager else None,
-                "camera_alerts": bool(targets), "camera_previews": any(t["preview_entity"] for t in targets),
                 "alerts": bool(rules), "alert_camera": any(rule["camera"] for rule in rules),
                 "pairing_id": device.pairing_id, "assignment": device.assignment,
                 "area_id": device.area_id, "room": names[device.area_id], "entities": rows}
