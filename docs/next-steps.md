@@ -9,10 +9,18 @@ face, a real animal and browser playback are still unverified.
 
 - **Detect on Fluent.** Live at 1536 × 432 with the small CPU model. A moving
   confirmed person, vehicle or animal opens an event. A real person opened
-  one at 03:21. Night events also open about every ten minutes with no
-  real mover in the Clear analysis.
+  one at 03:21. Of the 42 natural events still saved from 18:26 to 04:31
+  (seven were deleted from the dashboard), 23 had no moving track in the
+  YOLOX-L Clear analysis, about two an hour. The rest moved 30 vehicle
+  tracks and the one person.
 - **Save Clear.** 60 s of 7680 × 2160 Clear stays in memory. Each event
-  saves up to 30 s before the trigger through 8 s of quiet.
+  saves up to 30 s before the trigger through 20 s of quiet. The 03:21
+  walk had split into two events sharing footage. Now activity within
+  the quiet time extends the event, and a later clip starts after the
+  previous one ends. Two real manual records 15 s apart made one 69 s
+  clip, and a record right after its close started 0.8 s after that
+  clip's end. A new recording with nothing moving keeps only its report
+  and thumbnail (`empty`). Older events keep their video.
 - **Analyse Clear afterwards.** YOLOX-L on GPU 4 (about 0.7 GiB) replaces
   the SSD model. Three real night clips of 39 to 44 s took 62 to 103 s.
   The person was one track for 18 s, across a pillar. A parked car wider
@@ -27,9 +35,14 @@ face, a real animal and browser playback are still unverified.
   a 0.50 threshold) and disagreed with each other, so no name was given.
   A daylight or closer pass is needed to check a real match.
 - **Review.** Dashboard → Cameras → Events shows live view, events and
-  playback with overlays. The API works. The page has not been checked in a
-  browser. The extra face pictures and match notes need an agent rebuild.
-  Phone playback is not wired to this worker.
+  playback with overlays. Events with nothing moving are hidden by default
+  with a count. "Who is this?" on a saved face adds it to an enrolled or
+  new person's gallery after the face service's checks, then re-analyses.
+  The checks accept the best view of the 03:21 visit and refuse the other
+  two. Nobody has been enrolled this way yet, so a real enrolment and the
+  name appearing afterwards are unverified. The deployed page was opened
+  in headless Chromium with the real events. It has not been checked on
+  the owner's own browser. Phone playback is not wired to this worker.
 - **Alerts.** None from this worker. Existing routines remain in charge.
 
 Run and change it with the [live worker notes](../services/camera/README.md#live-worker).

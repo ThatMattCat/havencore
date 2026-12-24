@@ -13,10 +13,16 @@ this section documents the earlier shadow and pilot work, which is unused.
 - **Settings.** [`live/settings.yaml`](live/settings.yaml) and
   [`live/inventory.yaml`](live/inventory.yaml). The ring is 60 s and 256 MiB.
 - **Events.** Fluent runs the CPU detector and tracker. A moving confirmed
-  object opens an event, which records Clear from 30 s earlier until 8 s
-  of quiet, up to five minutes. Files land in
+  object opens an event, which records Clear from 30 s earlier until 20 s
+  of quiet (`CAMERA_QUIET_MS`, default 20000), up to five minutes. Files land in
   `volumes/camera/media/events/<id>/`: `event.json`, `thumb.jpg`,
   `clear/*.mp4` (original packets) and `play.mp4` (3840-wide H.264).
+- **No shared footage.** Activity within the quiet time extends the open
+  event. A trigger after a close starts a new clip at the first Clear key
+  frame after the previous clip's end, so its pre-roll is shorter than 30 s
+  and can be slightly negative. Up to one key-frame interval (under a
+  second here) between the two clips is in neither. `clear.from` and
+  `clear.to` in `event.json` give each clip's wall-clock range.
 - **Analysis.** [`live_post.py`](haven_camera/live_post.py) runs per event
   in its own process. It decodes Clear once, scans only tiles that changed
   or hold a tracked object, and tracks on the recording clock.
@@ -39,13 +45,36 @@ this section documents the earlier shadow and pilot work, which is unused.
   `<track>b.jpg` and `<track>c.jpg`. A track with no usable face saves no
   picture. Each track records `face_frames`, `face_detected`, `face_usable`,
   `faces`, `face_result` and `face_agreement`. Views that disagree name nobody.
+- **Empty events.** When the first analysis of a new recording finishes on
+  the GPU with no retry note, no face service error and no moving track,
+  `clear/` and `play.mp4` are deleted. `event.json` and `thumb.jpg` stay,
+  the state becomes `empty` and `freed_bytes` records the space. A track
+  with a detected face counts as moving. Re-analysis never deletes, and an
+  `empty` event cannot be re-analysed. `CAMERA_KEEP_EMPTY=1` keeps the
+  video. Events recorded before this change keep theirs.
+- **Naming a face.** Each saved view also keeps the measured head region as
+  `faces/<file>.region.jpg` and its face `box`. "Who is this?" on the Events
+  tab calls `POST /events/<id>/faces/<file>/enrol?person=<person id>`. The
+  worker sends that region to `face-recognition`
+  [`/api/track-faces/enrol`](../../docs/services/face-recognition/README.md#on-demand-identify),
+  which must find the face again with its standard detector and pass the
+  quality gates before adding it to the person's gallery as a
+  `camera_event` picture. The event is then analysed again so the name can
+  appear. A refusal returns the reason. `?check=true` without a person runs
+  the checks and stores nothing. Events analysed before this was added
+  need "Re-analyse" first. On the 03:21 night visit, the check accepted the
+  best view of the track and refused the other two (not found again, low
+  detector confidence). No picture has been enrolled this way yet.
 - **Tracks.** A box cut by a tile edge loses to the whole object, and when one
   object earns two labels the longer track wins. Objects that never move
   are marked `static` and hidden by default, unless a face was found.
 - **API on port 6020** (localhost on the host, `/api/camera-events/*`
   through the agent): `/health`, `/live.jpg`, `/events`, `/events/<id>`,
   `/events/<id>/video.mp4`, `POST /record?seconds=15`,
-  `POST /events/<id>/analyse`, `DELETE /events/<id>`.
+  `POST /events/<id>/analyse`, `POST /events/<id>/faces/<file>/enrol`,
+  `DELETE /events/<id>`. Each `/events` row counts moving `tracks` and saved
+  `faces`. The Events tab hides `empty` events and analysed events with
+  neither by default and shows how many it hid. The filter deletes nothing.
 - **Code changes.** The package is bind-mounted. `docker compose restart camera`
   loads worker edits. Analysis edits apply to the next job.
 - **Image.** The `gpu` build target adds `onnxruntime-gpu` with CUDA and cuDNN
