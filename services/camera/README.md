@@ -73,7 +73,7 @@ earlier shadow, pilot and Coral work was removed in 0.35.25 and is in git histor
   `/events/<id>/video.mp4`, `POST /record?seconds=15`,
   `POST /events/<id>/analyse`, `POST /events/<id>/faces/<file>/enrol`,
   `DELETE /events/<id>`. Each `/events` row counts moving `tracks` and saved
-  `faces`. The Events tab hides `empty` events and analysed events with
+  `faces` and says where the event is (`stored`: `local` or `share`). The Events tab hides `empty` events and analysed events with
   neither by default and shows how many it hid. The filter deletes nothing.
 - **Code changes.** The package is bind-mounted. `docker compose restart camera`
   loads worker edits. Analysis edits apply to the next job.
@@ -87,7 +87,64 @@ earlier shadow, pilot and Coral work was removed in 0.35.25 and is in git histor
   `settings_io`, `masking`, `face_views`).
 - **Tests.** The image has no test runner dependency. The unit tests use
   `unittest` with generated video and no camera:
-  `docker run --rm --network none --entrypoint python -v "$PWD/services/camera:/src:ro" -e PYTHONPATH=/src -w /src/tests --tmpfs /tmp havencore-camera:0.35.25-gpu -B -m unittest test_ingest test_load test_ring test_rtsp test_recovery test_settings`.
+  `docker run --rm --network none --entrypoint python -v "$PWD/services/camera:/src:ro" -e PYTHONPATH=/src -w /src/tests --tmpfs /tmp havencore-camera:0.35.25-gpu -B -m unittest test_ingest test_load test_ring test_rtsp test_recovery test_settings test_archive`.
+  `test_archive` uses the container's `/dev/shm` as a stand-in mount point.
   `python3 -B -m unittest test_cam` in `scripts/` checks the login helper
   with a fake home directory.
-- **Storage.** Oldest events are deleted past `CAMERA_MAX_GB` (default 100).
+- **Storage.** Oldest local events are deleted past `CAMERA_MAX_GB`
+  (default 50). With a share configured this is only the buffer for when the
+  share is away.
+
+## Share storage
+
+[`archive.py`](haven_camera/archive.py) moves finished events to a network
+share. It is off until `CAMERA_ARCHIVE` is set.
+
+- **Setup.** Mount the share on the host (here `/mnt/cameras`, cifs, `soft`,
+  writable by uid 1000). In `.env` set `CAMERA_ARCHIVE_PARENT` to the host
+  folder that contains the mount point (`/mnt`) and `CAMERA_ARCHIVE` to the
+  share's path in the container (`/archive/cameras`). Then
+  `docker compose up -d camera`.
+- **Why the parent.** Compose binds the parent at `/archive` with `rslave`
+  propagation. A mount or unmount on the host then reaches the running
+  container. A bind of the share itself would freeze whatever was there at
+  container start. The worker starts and records whether or not the share
+  is mounted. Everything else under the parent is visible to the container.
+- **Local first.** Recording, `staging/` and the first analysis only use
+  `volumes/camera/media`. Every 15 s the worker checks the share and moves
+  events in a final state (`analysed`, `fluent_only`, `analysis_failed`,
+  `empty`), oldest first and one at a time. An event that is recording,
+  queued, under analysis or being deleted is left alone.
+- **The move.** Copy to `<share>/events/.tmp-<id>/` with an fsync per file,
+  compare every file size with the local event, check the copy is on the
+  mounted filesystem, rename to `<share>/events/<id>/`, write the list row
+  `volumes/camera/media/archived/<id>.json`, then delete the local folder.
+  A move interrupted at any step is finished or redone on the next pass.
+- **Mount check.** Before every pass and every share call the worker checks
+  that `CAMERA_ARCHIVE` is a mount point (`os.path.ismount`). Folders on the
+  share are created one level at a time, never with parents, so nothing can
+  land in the plain folder under an unmounted share.
+- **Hung share.** Share calls run in their own threads with a timeout (5 s
+  for a request). After a timeout, or while unmounted, requests for archived
+  events answer 503 at once until the next check passes. Capture, local
+  events and `/events` do not touch the share. Archived rows come from the
+  local `archived/` files and carry `available: false` while it is away. A
+  stream that was already playing from a share that then hangs holds its
+  thread until the mount's own `soft` timeout.
+- **Same API.** Detail, video, Clear parts, faces, enrol, delete and
+  re-analyse work on archived events. Re-analysis reads and writes the event
+  on the share in place and stops after an hour.
+- **Limits.** `CAMERA_ARCHIVE_MAX_GB` (default 1800) deletes the oldest
+  archived events past it, by the sizes in the local rows. The rows are
+  matched to the share's contents at start, when it returns and hourly.
+- **`/health`.** `archive` holds `enabled`, `mounted`, `available`,
+  `archiving`, `waiting` (finished events still local), `last_archived_at`,
+  `last_event`, `last_error`, `local_gb`, `share_gb`, `share_events` and
+  `share_free_gb`. The Events tab shows one line from it.
+- **Measured on 2026-12-24.** 56 events (2.35 GB) moved to the share in
+  about 40 s and every file matched its SHA-256 from before the move. With
+  a stand-in share unmounted the worker started healthy, recorded and
+  analysed events locally and wrote nothing under the mount point. They
+  were archived within 20 s of the mount returning, without a restart.
+  Deleting an archived event and a hung (not unmounted) share were only
+  exercised in the unit tests.

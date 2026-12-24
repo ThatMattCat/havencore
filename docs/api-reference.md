@@ -659,14 +659,15 @@ result. Never retry a write automatically.
 [camera worker](services/camera/README.md) on `camera:6020`. The agent
 passes the path, the query and any `Range` header through unchanged and
 returns the worker's status and body. It answers 503
-(`Camera worker unavailable`) when the worker cannot be reached. These
+(`Camera worker unavailable`) when the worker cannot be reached. The
+worker itself answers 503 for an event on a recordings share that is away. These
 routes are for the dashboard only. There is no paired or display access.
 
 | Request relative to `/api/camera-events` | Result |
 |---|---|
-| `GET /health` | Worker state |
+| `GET /health` | Worker state. `archive` reports the [recordings share](../services/camera/README.md#share-storage) |
 | `GET /live.jpg` | Latest live frame. `X-Frame-Age-Ms` gives its age |
-| `GET /events` | Event list. Each row counts moving `tracks` and saved `faces` |
+| `GET /events` | Event list. Each row counts moving `tracks` and saved `faces` and has `stored` (`local` or `share`). Rows on the share also have `available` |
 | `GET /events/<id>` | One event report (`event.json`) |
 | `GET /events/<id>/thumb.jpg`, `GET /events/<id>/faces/<file>.jpg` | Event thumbnail and saved face pictures |
 | `GET /events/<id>/video.mp4` | Playback video. `Range` requests are supported for seeking |

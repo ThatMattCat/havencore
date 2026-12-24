@@ -31,6 +31,9 @@ The earlier shadow, pilot and visit work was removed on 2026-12-24. It is in git
 6. **Empty events.** When the first analysis of a new recording finds no
    moving track and no face, the video is deleted. The report and thumbnail
    stay and the event is marked `empty`. `CAMERA_KEEP_EMPTY=1` keeps the video.
+7. **Share storage.** With `CAMERA_ARCHIVE` set, a finished event is copied
+   to the network share, checked and then deleted locally. See
+   [share storage](../../../services/camera/README.md#share-storage).
 
 ## Review
 
@@ -56,9 +59,30 @@ remain in charge. Phone playback is not wired to this worker.
 | `~/.havencore-camera/login` | Camera address and login, written by `scripts/cam` and mounted read-only |
 | `services/camera/live/settings.yaml`, `inventory.yaml` | Worker settings |
 | `volumes/camera/models/yolox_l.onnx` | Clear detector. The worker checks its SHA-256 |
-| `volumes/camera/media/events/<id>/` | `event.json`, `thumb.jpg`, `clear/*.mp4`, `play.mp4` and `faces/` |
+| `volumes/camera/media/events/<id>/` | `event.json`, `thumb.jpg`, `clear/*.mp4`, `play.mp4` and `faces/`. New events, and all events when no share is set |
+| `<share>/events/<id>/` | The same files after the move to the share (`/mnt/cameras` on this host) |
+| `volumes/camera/media/archived/<id>.json` | List row for each event on the share |
 
-The oldest events are deleted past `CAMERA_MAX_GB` (default 100).
+The oldest local events are deleted past `CAMERA_MAX_GB` (default 50) and
+the oldest on the share past `CAMERA_ARCHIVE_MAX_GB` (default 1800).
+
+## Share storage
+
+Events are recorded and analysed on the local disk, then moved to the share
+one at a time. The list, playback, faces, delete and re-analyse work the
+same for both places, and each row says `stored: local` or `share`.
+
+When the share is unmounted or not answering, the worker keeps recording.
+Events collect locally up to `CAMERA_MAX_GB` and move when the share
+returns, with no restart. Archived events stay in the list, marked
+unavailable, and their video answers 503 until then. The worker never
+writes to the folder under an unmounted share. `GET /health` reports the
+state under `archive`, and the Events tab shows it in one line.
+
+`.env` needs `CAMERA_ARCHIVE_PARENT` (host folder holding the mount point)
+and `CAMERA_ARCHIVE` (the share's path under `/archive` in the container).
+The [worker notes](../../../services/camera/README.md#share-storage) explain
+the mount, the move and the checks.
 
 ## API
 

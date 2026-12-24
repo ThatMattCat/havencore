@@ -143,11 +143,21 @@ The camera worker's Clear detector also uses Docker `device_ids`. `CAMERA_GPU`
 defaults to `FACE_RECOGNITION_GPU`. `CAMERA_GPU_LIMIT_MIB` (default 2048)
 caps its memory, and a full GPU sends that clip to the CPU.
 
+Finished events can move to a network share mounted on the host. Compose
+binds `CAMERA_ARCHIVE_PARENT` at `/archive` with `rslave` propagation, so
+give it the folder above the mount point and set `CAMERA_ARCHIVE` to the
+share below `/archive`. The worker starts without the share and only
+writes to it while it is a mount point. See
+[share storage](../services/camera/README.md#share-storage).
+
 ```bash
 # Camera worker (compose `camera` service). All optional.
 #CAMERA_GPU="4"               # Host GPU index for the Clear detector. Default FACE_RECOGNITION_GPU
 #CAMERA_GPU_LIMIT_MIB="2048"  # Most GPU memory the Clear detector may take before using the CPU
-#CAMERA_MAX_GB="100"          # Event storage limit. The oldest events are deleted past it
+#CAMERA_MAX_GB="50"           # Local event storage limit. The oldest local events are deleted past it
+#CAMERA_ARCHIVE_PARENT="/mnt" # Host folder that contains the recordings share's mount point
+#CAMERA_ARCHIVE="/archive/cameras"  # The share inside the container. Empty keeps every event local
+#CAMERA_ARCHIVE_MAX_GB="1800" # Limit on the share. The oldest archived events are deleted past it
 #CAMERA_QUIET_MS="20000"      # Quiet time before an open event closes
 #CAMERA_KEEP_EMPTY="0"        # 1 keeps the video of events with nothing moving
 ```
