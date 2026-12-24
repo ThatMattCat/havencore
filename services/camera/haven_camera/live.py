@@ -33,14 +33,14 @@ from urllib.parse import quote
 from PIL import Image, ImageDraw
 
 from . import __version__
-from . import motion_trial as trial
 from .cpu import CpuDetector
-from .detection import Scanner
+from .detection import SCAN_MS, Scanner, StaleFrame
 from .ingest import Supervisor
-from .legacy import millis
 from .recording import RecordingLimits
-from .shadow import analyze
+from .settings import FRAME_MAX_AGE_MS, Inventory, Settings, resolve
+from .settings_io import load
 from .tracking import Tracker
+from .video import bind_stream
 
 CONFIG = Path(os.environ.get("CAMERA_CONFIG", "/config"))
 LOGIN = Path(os.environ.get("CAMERA_LOGIN", "/run/camera-login"))
@@ -64,6 +64,10 @@ def log(*parts):
     print(datetime.now().strftime("%H:%M:%S"), *parts, flush=True)
 
 
+def millis():
+    return time.monotonic_ns() // 1_000_000
+
+
 def write_json(path: Path, data):
     tmp = path.with_suffix(".tmp")
     tmp.write_text(json.dumps(data, separators=(",", ":")))
@@ -78,6 +82,72 @@ def endpoints(directory: Path):
         path = directory / role
         path.write_text(f"rtsp://{auth}@{address}:554/Preview_01_{role}")
         path.chmod(0o600)
+
+
+def inputs(directory: Path, endpoints: Path):
+    """The one camera in the settings and its Fluent and Clear streams."""
+    settings = load(Settings, directory / "settings.yaml")
+    inventory = load(Inventory, directory / "inventory.yaml")
+    if len(settings.cameras) != 1:
+        raise ValueError("expected one camera")
+    (config,) = resolve(settings, inventory).values()
+    camera = config.camera
+    if (
+        not camera.enabled
+        or camera.source.adapter != "rtsp"
+        or camera.detector.preferred != "cpu"
+        or not camera.detector.activity
+        or not config.capture.pre_roll_s
+    ):
+        raise ValueError("expected CPU activity detection on a recorded RTSP camera")
+    streams = [
+        bind_stream(
+            config.binding,
+            role,
+            reverse=camera.reverse_streams,
+            capture=config.capture,
+            paths={},
+            endpoints=endpoints,
+            masks=config.masks,
+        )
+        for role in ("sub", "main")
+    ]
+    return config, streams
+
+
+async def analyze(frame, current, scanner, tracker, counts, start, lag_ms):
+    """Scan one Fluent frame within its deadline and update the tracker."""
+    remaining = FRAME_MAX_AGE_MS - lag_ms
+    deadline = asyncio.get_running_loop().time() + min(SCAN_MS, remaining) / 1000
+    try:
+        scan = await scanner.scan(frame, current=current, deadline=deadline)
+    except (StaleFrame, asyncio.TimeoutError, RuntimeError, ValueError) as error:
+        if isinstance(error, asyncio.TimeoutError):
+            counts["timeouts"] += 1
+        update = tracker.gap(frame.timestamp())
+    else:
+        update = tracker.update(scan)
+        if scanner.activity and scan.reason == "followup":
+            counts["followup"] += 1
+        if scan.repeated:
+            counts["repeated"] += 1
+        if scan.calls:
+            counts["scans"] += 1
+            counts["tiles"] += scan.calls
+            counts["scan_ms"] += millis() - start
+    counts[update.coverage] += 1
+    if scanner.activity:
+        counts.update(scanner.activity.counts)
+        scanner.activity.counts.clear()
+        for association in update.associations:
+            counts[association.detection.label + "_" + association.reason] += 1
+        if any(
+            a.detection.label == "person" and a.reason == "match"
+            for a in update.associations
+        ):
+            counts["person_frames"] += 1
+            counts["person_latency_ms"] += millis() - frame.sample.header.arrival_ms
+    return update
 
 
 def moving(track) -> bool:
@@ -361,7 +431,7 @@ async def capture(state: State):
     """One session: open both feeds and run until the readers fail."""
     with tempfile.TemporaryDirectory(dir="/dev/shm") as tmp:
         endpoints(Path(tmp))
-        config, streams = trial.inputs(CONFIG, Path(tmp))
+        config, streams = inputs(CONFIG, Path(tmp))
     backend = CpuDetector(MODEL)
     camera = state.camera = config.camera.id
     pre_ms = config.capture.pre_roll_s * 1000

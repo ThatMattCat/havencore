@@ -1,9 +1,0 @@
-schema_version: 1
-mode: shadow
-delivery: dry_run
-cameras:
-  - id: demo_entry
-    profile: panoramic_yard
-    source: {adapter: legacy, ref: entry_burst}
-    capture: {detect_fps: 5, pre_roll_s: 0}
-    detector: {preferred: cpu, layout: tiles}

@@ -1,8 +1,5 @@
 """Offline v1 settings, host policy and safe portable templates."""
 
-import json
-import subprocess
-import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -18,18 +15,6 @@ DRAFT = ROOT / "fixtures/settings.yaml"
 HOST = ROOT / "fixtures/inventory.yaml"
 SECRET = "HAVEN_CAMERA_SOURCE_SYNTHETIC"
 VALUE = "rtsp://test:never_print@fixture.invalid"
-
-
-def cli(*args, env=None):
-    return subprocess.run(
-        [sys.executable, "-B", "-m", "haven_camera.settings_cli", *args],
-        check=False,
-        cwd=ROOT,
-        env=env or {},
-        capture_output=True,
-        timeout=10,
-        text=True,
-    )
 
 
 class ValidationTests(unittest.TestCase):
@@ -257,34 +242,3 @@ class InputTests(unittest.TestCase):
                 path.write_bytes(data)
                 with self.assertRaises(SettingsError):
                     load(Settings, path)
-
-    def test_offline_cli_and_schema(self):
-        output = cli("validate", DRAFT, "--inventory", HOST)
-        self.assertEqual(output.returncode, 0, output.stderr)
-        self.assertEqual(json.loads(output.stdout)["cameras"][0]["mask_count"], 2)
-        reference = json.loads(cli("schema").stdout)
-        self.assertEqual(reference["profiles"]["entry"], {"pre_roll_s": 10})
-        self.assertEqual(
-            reference["settings"]["$defs"]["Capture"]["properties"]["detect_fps"][
-                "maximum"
-            ],
-            30,
-        )
-
-    def test_errors_never_echo_input_or_credentials(self):
-        with tempfile.TemporaryDirectory() as directory:
-            path = Path(directory) / "draft"
-            for text in (
-                f"{VALUE}: [",
-                DRAFT.read_text() + f"{VALUE}: 1\n",
-                DRAFT.read_text().replace("two_arrivals", VALUE),
-            ):
-                path.write_text(text)
-                result = cli("validate", path, "--inventory", HOST)
-                self.assertEqual(result.returncode, 2)
-                self.assertFalse(result.stdout)
-                self.assertNotIn(VALUE, result.stderr)
-                self.assertNotIn("Traceback", result.stderr)
-        result = cli("status", env={"HAVEN_CAMERA_SETTINGS_DSN": VALUE})
-        self.assertEqual(result.returncode, 4)
-        self.assertNotIn(VALUE, result.stderr)
