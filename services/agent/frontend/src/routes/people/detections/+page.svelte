@@ -79,7 +79,7 @@
 	<header class="page-header">
 		<div>
 			<h1 class="page-title">Face events</h1>
-			<p class="page-subtitle">The face service keeps poor views here. Review visit crops separately in Camera visits.</p>
+			<p class="page-subtitle">The face service keeps poor views here.</p>
 		</div>
 		<nav class="sub-nav" aria-label="People">
 			<a href="/people">Known</a>

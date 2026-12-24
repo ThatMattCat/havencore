@@ -209,7 +209,7 @@
 	<header class="page-header">
 		<div>
 			<h1 class="page-title">Needs review</h1>
-			<p class="page-subtitle">Face service events only. Review visit crops in Camera visits. Add reference photos separately in Face events.</p>
+			<p class="page-subtitle">Face service events only. Add reference photos separately in Face events.</p>
 		</div>
 		<nav class="sub-nav" aria-label="People">
 			<a href="/people">Known</a>

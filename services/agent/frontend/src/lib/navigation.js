@@ -1,5 +1,5 @@
 import {
-	LayoutDashboard, MessagesSquare, History, FlaskConical, Cpu, UsersRound, Cctv, Activity,
+	LayoutDashboard, MessagesSquare, History, FlaskConical, Cpu, UsersRound, Cctv,
 	Brain, Zap, ChartNoAxesCombined, ShieldCheck, Settings2, AudioLines, Mic,
 	Image, ScanEye, ScanFace, UserRoundSearch
 } from '$lib/icons';
@@ -14,8 +14,7 @@ export const groups = [
 	{ title: 'Home', items: [
 		{ href: '/devices', label: 'Devices', icon: Cpu, keywords: 'home assistant lights sensors scenes entities' },
 		{ href: '/people', label: 'People', icon: UsersRound, keywords: 'faces profiles' },
-		{ href: '/cameras', label: 'Cameras', icon: Cctv, keywords: 'home assistant discovery stills snapshots locations zones health calibration sensitivity delay setup profiles pause sound streams retention rules recipients quiet hours alerts' },
-		{ href: '/activity', label: 'Camera visits', icon: Activity, keywords: 'activity camera visits timeline recordings clips sound' },
+		{ href: '/cameras', label: 'Cameras', icon: Cctv, keywords: 'events live recordings clips faces home assistant discovery stills snapshots locations zones' },
 		{ href: '/autonomy', label: 'Autonomy', icon: Zap, keywords: 'automations reminders routines agenda speak speakers' },
 		{ href: '/memory', label: 'Memory', icon: Brain, keywords: 'memories proposals' }
 	] },
