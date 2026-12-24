@@ -31,9 +31,25 @@ rules, health and calibration pages) was removed on 2026-12-24 in
 favour of one always-on [camera worker](services/camera/README.md).
 Its records and documents are in Git history.
 
-The paired visit, rule, alert and setup routes and the Android screens
-that call them remain until a coordinated removal. The routes have no
-source and [answer 503](api-reference.md#authorized-camera-visits).
+#### Paired camera clean-up
+
+Also on 2026-12-24 the 22 paired visit, rule, alert and setup routes,
+their grants and CLI commands, and the Android screens that called them
+[were removed](api-reference.md#removed-paired-camera-routes). The phone's
+camera alert path was not kept: every part carried visit, rule or policy
+fields. A future event notification should follow the reminder path
+(content-free push hint, then paired HTTPS pickup), which is unchanged.
+The installed phone and tablet need the new Android build. Until then
+their old camera screens get 404.
+
+The agent no longer creates or reads these. They are left in PostgreSQL
+for the owner to drop: tables `camera_alerts`, `camera_alert_visits`,
+`camera_alert_submissions`, `camera_alert_cursor`,
+`camera_policy_targets` and `camera_policies`, and the `paired_devices`
+columns `visit_cameras`, `clip_cameras`, `sound_cameras`,
+`config_cameras` and `camera_alert_endpoint`. nginx needs a reload to
+pick up the shorter private-path match.
+
 The Home Assistant [camera routines](services/agent/autonomy/cameras.md),
 face recognition and kiosk live streams are unchanged.
 

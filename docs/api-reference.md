@@ -711,55 +711,28 @@ changed or unavailable sources can return 409, invalid requests 422 and
 service failures 502 or 503. Refresh after an uncertain save.
 [Location changes](#cameras-zone-mapping) remain independent.
 
-### Authorized camera visits
+### Removed paired camera routes
 
-<a id="two-pass-visit-reports"></a><a id="measured-path-playback"></a><a id="recorded-visit-playback"></a><a id="private-visit-analysis"></a><a id="visit-face-review"></a><a id="camera-health"></a><a id="wildlife-and-activity-recap"></a><a id="private-camera-history-questions"></a>
+<a id="authorized-camera-visits"></a><a id="camera-rules-and-recipients"></a><a id="camera-alert-pickup"></a><a id="paired-camera-setup"></a>
 The shadow, pilot and visit camera work was removed on 2026-12-24 in
-favour of the [live worker](services/camera/README.md). The paired
-routes below are still registered because the installed Android app may
-call them. Their source, the `camera-shadow` service and its credentials,
-no longer exists, so authorized requests answer 503
-(`Camera activity unavailable`). They will be removed together with the
-Android code. Do not build on them.
+favour of the [live worker](services/camera/README.md). The paired routes
+it left behind were removed the same day, together with the matching
+Android screens. Under `/api/companion/pairing` these no longer exist and
+answer 404:
 
-All paths are relative to `/api/companion/pairing`.
+- `/visits/*` (access, list, health, recap, detail, wildlife, paths,
+  recordings, reviews, evidence, analysis and ask)
+- `/camera-rules/access` and `/camera-rules`
+- `/camera-alerts`, `/camera-alerts/{delivery_id}` and
+  `/display/{assignment}/camera-alerts*`
+- `/camera-setup/access` and `/camera-setup`
 
-| Requests | Former purpose |
-|---|---|
-| `GET /visits/access`, `GET /visits`, `GET /visits/health`, `GET /visits/recap` | Camera access, visit history, health and activity recap |
-| `GET /visits/{visit_id}`, `GET /visits/{visit_id}/paths`, `GET /visits/{visit_id}/wildlife/{observation_id}` | Visit detail, measured paths and wildlife clips |
-| `GET /visits/{visit_id}/recordings/{recording_id}` and its `parts` | Recorded visit playback |
-| `GET /visits/{visit_id}/evidence/{evidence_id}`, `POST /visits/{visit_id}/reviews/{evidence_id}` | Evidence media and face review |
-| `GET /visits/{visit_id}/analysis`, `POST /visits/ask` | Visit analysis and history questions |
-
-<a id="camera-calibration-simulator"></a><a id="camera-geometry-and-replay"></a>
 The dashboard routes `/api/camera-visits/*`, `/api/camera-setup`,
-`/api/camera-rules` and `/api/camera-calibration` are no longer mounted.
-
-### Camera rules and recipients
-
-`GET /camera-rules/access`, `GET /camera-rules` and `POST /camera-rules`
-under `/api/companion/pairing` are registered with no source. See
-[authorized camera visits](#authorized-camera-visits).
-
-### Camera alert pickup
-
-`GET /camera-alerts`, `POST /camera-alerts`,
-`DELETE /camera-alerts/{delivery_id}` and the display routes
-`GET /display/{assignment}/camera-alerts`,
-`DELETE /display/{assignment}/camera-alerts/{delivery_id}` and
-`GET /display/{assignment}/camera-alerts/{delivery_id}/frame` are
-registered under `/api/companion/pairing`. Nothing creates camera
-alerts since 2026-12-24. See [authorized camera visits](#authorized-camera-visits)
-and the [pairing note](companion-pairing.md#camera-alerts).
+`/api/camera-rules` and `/api/camera-calibration` are gone as well.
+Phone playback, rules and notifications will be rebuilt on the
+[camera events API](#camera-events).
 [Household display alerts](companion-pairing.md#household-alerts-hc-24)
 are separate and still work.
-
-### Paired camera setup
-
-`GET /camera-setup/access`, `GET /camera-setup` and `POST /camera-setup`
-under `/api/companion/pairing` are registered with no source. See
-[authorized camera visits](#authorized-camera-visits).
 
 ### Cameras (zone mapping)
 
@@ -822,11 +795,6 @@ Keep credentials, playback paths and payloads out of logs.
 | `POST /memory`, `POST /memory/sources`, `GET /memory/count`, `POST /memory/change` | [Search, sources, counts and reviewed changes](companion-pairing.md#memory-access-hc-14) |
 | `GET /automations`, `GET /automations/runs`, `POST /automations/forecast`, `POST /automations/change` | [Schedules, traces, management and household pause](companion-pairing.md#automation-access-hc-15) |
 | `POST /automations/runs/{run_id}/review`, `POST /automations/runs/{run_id}/decide` | [Time-limited review proof and one decision](companion-pairing.md#paired-requests) |
-| `GET /visits/access`, `GET /visits`, other `/visits/*` reads, `POST /visits/ask` | [No source since 2026-12-24](#authorized-camera-visits). Answers 503. Kept for the installed app |
-| `GET /camera-alerts`, `POST /camera-alerts`, `DELETE /camera-alerts/{delivery_id}` | [No source since 2026-12-24](#camera-alert-pickup). Kept for the installed app |
-| `GET /display/{assignment}/camera-alerts`, `DELETE /display/{assignment}/camera-alerts/{delivery_id}`, `GET /display/{assignment}/camera-alerts/{delivery_id}/frame` | [No source since 2026-12-24](#camera-alert-pickup). Kept for the installed app |
-| `GET /camera-rules/access`, `GET /camera-rules`, `POST /camera-rules` | [No source since 2026-12-24](#camera-rules-and-recipients). Answers 503. Kept for the installed app |
-| `GET /camera-setup/access`, `GET /camera-setup`, `POST /camera-setup` | [No source since 2026-12-24](#paired-camera-setup). Answers 503. Kept for the installed app |
 | `GET /cameras`, `GET /cameras/{entity}/snapshot` | [Owner-selected cameras](companion-pairing.md#camera-and-people-access-hc-16) |
 | `GET /people`, `GET /people/{person_id}`, `GET /people/{person_id}/images/{image_id}`, `GET /detections`, `GET /detections/{event}/snapshot`, `POST /detections/{event}/review` | [Household profiles and detections with separate review permission](companion-pairing.md#private-images-and-review) |
 | `GET /detections?unknowns=true&grouped=true&limit=100` | [Grouped history](companion-pairing.md#private-images-and-review) uses household people read. No camera or state filters in this mode. |

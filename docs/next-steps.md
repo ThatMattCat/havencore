@@ -46,9 +46,9 @@ face, a real animal and browser playback are still unverified.
 - **Alerts.** None from this worker. Existing routines remain in charge.
 
 Run and change it with the [live worker notes](../services/camera/README.md#live-worker).
-The earlier shadow, pilot and visit code was removed on 2026-12-24. Only
-the paired visit, rule, alert and setup routes remain for the installed
-Android app. They have no source and answer 503.
+The earlier shadow, pilot and visit code was removed on 2026-12-24,
+including the paired visit, rule, alert and setup routes and the matching
+Android screens. The installed app needs the new build.
 
 [Live checks](havencore-project.md#device-checks) · [Camera service](services/camera/README.md)
 

@@ -85,7 +85,6 @@ for permissions, method requirements and device credentials.
 | Multiple | `/api/permissions` and subroutes | [Dashboard administration](../../docs/api-reference.md#dashboard-permissions) rejects paired credentials |
 | Multiple | `/api/companion/pairing/*` | [HTTPS enrollment and paired actions](../../docs/api-reference.md#paired-companion-api) |
 | Multiple | `/api/camera-events/*` | Dashboard relay to the [camera worker](../../docs/api-reference.md#camera-events): live frame, events, playback and face naming |
-| `GET` | `/api/companion/pairing/visits` | [Paired visit reads](../../docs/api-reference.md#authorized-camera-visits). No source since the shadow camera service was removed on 2026-12-24. Kept for the installed Android app |
 | `POST` | `/api/chat` | Send a message, get full response + tool event log. Body: `{"message": "..."}`. Optional `X-Session-Id` header binds to an existing session; response echoes the active `X-Session-Id`. Returns: `{"response": "...", "session_id": "...", "events": [...]}` |
 | `GET` | `/api/status` | System health — agent (incl. `sessions: {active_sessions, max_size, sweep_running}`), MCP servers (connected/failed), database, vLLM model info |
 | `GET` | `/api/tools` | All registered tools grouped by MCP server, with descriptions and parameter schemas |
@@ -422,8 +421,6 @@ All configuration is via environment variables (loaded in `selene_agent/utils/co
 | `AUTONOMY_MQTT_ENABLED` | `false` | Enable the MQTT listener for reactive autonomy |
 | `AUTONOMY_MQTT_CLIENT_ID` | `selene-autonomy` | MQTT client id for the autonomy listener |
 | `AUTONOMY_MQTT_RECONNECT_MAX_SEC` | `60` | Max backoff for MQTT reconnect attempts |
-| `AUTONOMY_CAMERA_ALERTS` | `{}` | Keep empty. It armed [visit alerts](../../docs/companion-pairing.md#camera-alerts) from the removed shadow camera service |
-| `AUTONOMY_CAMERA_PRESENCE` | — | Keep empty. Used only by the visit alerts above |
 | `AUTONOMY_DEFAULT_QUIET_START` | — | Default quiet-hours start time (HH:MM) |
 | `AUTONOMY_DEFAULT_QUIET_END` | — | Default quiet-hours end time (HH:MM) |
 | `AUTONOMY_DEFAULT_QUIET_POLICY` | `defer` | Quiet-hours policy: `defer` or `drop` |
@@ -535,7 +532,6 @@ services/agent/
     │   ├── display_conversation.py # Paired voice answers and proposed changes
     │   ├── display_alerts.py # Assigned events and camera previews
     │   ├── visitors.py       # Camera snapshots and visitor review
-    │   ├── visit_analysis.py # Paired visit analysis (no source since 2026-12-24)
     │   ├── operations.py     # Paired provider and metric reports
     │   ├── image_jobs.py     # HTTPS image jobs
     │   ├── conversations.py  # GET /api/conversations

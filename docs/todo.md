@@ -56,10 +56,11 @@ cameras. Frigate stays the independent recorder. Build in this order:
 8. **Wildlife gallery.** Best frame per animal track, species named by the
    chat model, a gallery page.
 
-Clean-up: remove the paired visit, rule, alert and setup routes and the
-matching Android screens (no data source since 2026-12-24). Before deleting
-the phone's alert plumbing (push hint, then fetch over HTTPS), check whether
-step 6 can reuse it. A better live Fluent model matters only if step 2
+The paired visit, rule, alert and setup routes and the matching Android
+screens [are removed](havencore-project.md#paired-camera-clean-up). The
+phone's camera alert code was visit-specific and went with them. Build
+steps 6 and 7 on the reminder pattern: a content-free push hint, then a
+paired HTTPS pickup. A better live Fluent model matters only if step 2
 keeps Fluent as a trigger. Continuous recording remains a longer-term idea.
 
 ## Stretch goals

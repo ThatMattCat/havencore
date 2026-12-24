@@ -620,10 +620,6 @@ NTFY_PUBLISH_TOKEN=""                   # optional bearer token for self-hosted 
 # Handler inputs
 AUTONOMY_BRIEFING_CAMERA_ENTITIES=""    # comma-separated camera entity_ids
 
-# Still read, but the camera source was removed on 2026-12-24.
-# Keep both at these empty defaults. See companion-pairing.md#camera-alerts.
-AUTONOMY_CAMERA_ALERTS='{}'
-AUTONOMY_CAMERA_PRESENCE=""
 AUTONOMY_ANOMALY_WATCH_DOMAINS="binary_sensor,lock,cover"
 
 # Optional event-driven dispatch surfaces (off by default — the cron

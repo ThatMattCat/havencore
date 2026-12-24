@@ -61,7 +61,7 @@ CLI display assignment switches it to individual access.
 
 | Starter | Initial access |
 |---|---|
-| Owner | All original phone permissions, including display management eligibility. Visit, clip, sound and camera setup grants start off and [have no source](#phone-camera-setup) |
+| Owner | All original phone permissions, including display management eligibility |
 | Administrator | Owner permissions except memory changes and face review |
 | Adult | Reminders, home inventory, selected controls, speakers and Android audio |
 | Child | Reminders and receiving room audio |
@@ -492,7 +492,7 @@ or kiosk access. Revoking it leaves existing paired access intact.
 The dashboard has no login. Keep it on a restricted operator network.
 The [live camera worker](services/camera/README.md) and its **Events** tab
 are dashboard only. No paired grant reaches them. The earlier camera
-setup, visit, rule and alert grants [have no source](#phone-camera-setup).
+setup, visit, rule and alert grants [were removed](#phone-camera-setup).
 
 Use only on an unlocked, personal phone. Pairing and room inventory alone
 grant no photos. Each command replaces just the named grant. Match the
@@ -605,61 +605,35 @@ Revocation cannot recall a dispatched action or a photo already received.
 
 ## Phone camera setup
 
+<a id="camera-rules"></a><a id="camera-alerts"></a><a id="public-camera-snapshots"></a><a id="visit-history-and-evidence-cam-08a"></a><a id="phone-event-recordings"></a><a id="dashboard-event-recordings"></a>
 The shadow, pilot and visit camera work was removed on 2026-12-24 in
-favour of the [live worker](services/camera/README.md). This section and
-the three below cover what is left of it on the paired side.
+favour of the [live worker](services/camera/README.md). Its paired side
+was removed the same day:
 
-The **Camera setup** permission (`camera_configure`, `config_cameras`),
-the `devices camera-setup` command and the paired
-[`camera-setup` routes](api-reference.md#paired-camera-setup) still exist
-because the installed Android app may use them. They have no source and
-the routes answer 503. Do not grant it. It will be removed together
-with the Android **Camera setup** screen.
+- the **Camera setup**, **Visit history**, **Visit clips** and **Sound
+  labels** permissions (`camera_configure`, `visit_read`, `clip_read`,
+  `sound_read`) and their per-camera targets
+- the `devices camera-setup`, `devices visits` and `devices
+  camera-preview` commands
+- camera rules, recipients and camera alerts for phones and displays,
+  with the `AUTONOMY_CAMERA_ALERTS` and `AUTONOMY_CAMERA_PRESENCE`
+  settings
+- the [paired routes](api-reference.md#removed-paired-camera-routes) and
+  the Android **Camera visits**, **Camera rules**, **Camera setup** and
+  camera alert screens
 
-## Camera rules
-
-Camera rules, recipients and the dry-run comparison have no source since
-2026-12-24. The dashboard **Rules and recipients** panel is gone. The
-paired [`camera-rules` routes](api-reference.md#camera-rules-and-recipients)
-stay registered for the installed app and answer 503. They will be
-removed together with the Android **Camera rules** screen.
-
-## Camera alerts
-
-Nothing creates camera alerts since 2026-12-24. The live worker sends
-none. The paired phone and display
-[camera alert routes](api-reference.md#camera-alert-pickup) stay
-registered for the installed app until a coordinated removal.
-
-**Leave `AUTONOMY_CAMERA_ALERTS` at `{}` and `AUTONOMY_CAMERA_PRESENCE`
-empty.** The agent still reads both, but no camera source can satisfy
-a selected policy revision.
-
-Existing [camera routines](services/agent/autonomy/cameras.md), face
-routines and [household display alerts](#household-alerts-hc-24) are
-separate and still work.
-
-### Public camera snapshots
-
-The `devices camera-preview` command and the display's **Show camera
-activity for this room** and **Allow public camera snapshots** switches
-belong to camera alerts and have no source. Event-bound previews for
-[household alerts](#household-alerts-hc-24) and
-[live kiosk cameras](#live-kiosk-cameras-hc-35) are unaffected.
-
-## Visit history and evidence (CAM-08a)
-
-<a id="phone-event-recordings"></a><a id="dashboard-event-recordings"></a>
-Visit history, evidence, recordings, paths, recap and history questions
-have no source since 2026-12-24. The dashboard **Camera visits** page is
-gone. The visit, clip and sound grants (`visit_read`, `clip_read`,
-`sound_read`), the `devices visits` command and the paired
-[`visits` routes](api-reference.md#authorized-camera-visits) stay for
-the installed app. The routes answer 503. They will be removed together
-with the Android **Camera visits** screen.
+A saved role that still lists a removed permission loads without it.
+The old database tables and columns are unused and
+[left in place](havencore-project.md#paired-camera-clean-up) for the owner to drop.
 
 Recordings from the live worker are reviewed on the dashboard under
-**Cameras → Events**. Phone playback is not wired to that worker.
+**Cameras → Events**. Phone playback and notifications are
+[planned](todo.md#camera-service-follow-ups) on that worker's events.
+Reminders already use the push hint and HTTPS pickup that a future
+event notification can follow. Existing
+[camera routines](services/agent/autonomy/cameras.md), face routines,
+[household display alerts](#household-alerts-hc-24) and
+[live kiosk cameras](#live-kiosk-cameras-hc-35) are unaffected.
 
 ## Operations access (HC-17)
 

@@ -14,7 +14,7 @@ authorized camera. They run independently of the MQTT pipeline below.
 The always-on [camera worker](../../camera/README.md) records and analyses
 front camera events. It sends no alerts and publishes nothing on these
 topics. The earlier shadow and visit alert policy was removed on
-2026-12-24. Keep `AUTONOMY_CAMERA_ALERTS` at `{}`.
+2026-12-24.
 
 ## Topic contract
 
