@@ -588,11 +588,8 @@ def build_app(state: State):
             raise HTTPException(
                 409, "This picture was saved before naming was supported. Re-analyse the event first."
             )
-        if entry.get("reason"):
-            raise HTTPException(
-                422,
-                f"Face not accepted for the gallery: {entry['reason'].replace('_', ' ')}",
-            )
+        # The face service decides. Its limits for a view a person confirmed
+        # are looser than the ones used to rank views during analysis.
         status, reply = await asyncio.to_thread(
             face_enrol, region.read_bytes(), entry["box"], None if check else person
         )

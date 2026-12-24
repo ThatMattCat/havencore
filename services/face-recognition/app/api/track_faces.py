@@ -44,6 +44,9 @@ DET_SIZES = (192, 256, 320, 480, 640)
 # A face that is small, turned away, cut by the region edge or without sound
 # landmarks is never a candidate.
 LIMITS = QualityLimits(min_width_px=48, max_pose_deg=35, match_floor=0.0, review_floor=0.0)
+# A person confirmed these by eye. Soft or shadowed camera views still match
+# (real views at sharpness 20 to 33 did), so only size and pose stay strict.
+ENROL_LIMITS = LIMITS.model_copy(update={"min_sharpness": 15.0, "max_clipped_fraction": 0.5})
 # Blur and exposure failures are still faces. The worker may fall back to
 # them, flagged, when a track has nothing better.
 SOFT = frozenset({
@@ -225,7 +228,7 @@ def _reference(image: np.ndarray, box: list[float]):
         return frame, None, None, "not_detected"
     face = faces[0]
     q = measure_face(frame, face)
-    reason = rejection_reason(frame, face, q, LIMITS, config.QUALITY_FLOOR)
+    reason = rejection_reason(frame, face, q, ENROL_LIMITS, 0.0)
     if reason is None and not matching.valid_embedding(face):
         reason = "invalid_embedding"
     return frame, face, q, reason
@@ -258,6 +261,11 @@ async def enrol(
     frame, face, q, reason = await asyncio.to_thread(_reference, image, region)
     if reason is not None:
         told = ENROL_REASONS.get(reason, reason.replace("_", " "))
+        if q is not None and reason == "low_sharpness":
+            told += f" ({q.laplacian_variance:.0f}, needs {ENROL_LIMITS.min_sharpness:.0f})"
+        elif q is not None and reason.startswith("clipped"):
+            worst = max(q.dark_fraction, q.bright_fraction)
+            told += f" ({worst:.0%} of the face, limit {ENROL_LIMITS.max_clipped_fraction:.0%})"
         raise HTTPException(status_code=422, detail=f"Face not accepted for the gallery: {told}")
     result = {
         "accepted": True,
