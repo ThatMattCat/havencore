@@ -99,6 +99,27 @@ class BufferTests(unittest.TestCase):
         self.assertEqual(b.gaps[-1].end_ms, 1210)
         self.assertEqual(b.take(1220).epoch, 2)
 
+    def test_new_codec_headers_at_a_key_frame_keep_the_ring(self):
+        from haven_camera.video import RingLimits
+
+        ring = RingLimits(seconds=60, bytes=1 << 20)
+        b = Buffer(stream(role="main").model_copy(update={"ring": ring}), Limits(), 0)
+        for at, params in ((0, b"one"), (50, b"one"), (100, b"two"), (150, b"one")):
+            b.push(sample(at, dts=at, params=params), at)
+        self.assertEqual((b.epoch, len(b.ring), b.counts["parameters"]), (1, 4, 2))
+        self.assertFalse(b.gaps)
+        # A new picture size is still a new stream.
+        b.push(sample(200, dts=200, params=b"one", width=3), 200)
+        self.assertEqual((b.epoch, [g.reason for g in b.gaps]), (2, ["format"]))
+
+    def test_a_key_frame_only_stream_may_be_quiet_for_longer(self):
+        still = stream().model_copy(update={"keyframes": True, "stall_ms": 15000})
+        b = Buffer(still, Limits(), 0)
+        b.push(sample(0), 0)
+        b.push(sample(4000), 4000)
+        self.assertEqual((b.epoch, b.counts["received"]), (1, 2))
+        self.assertEqual(Buffer(stream(), Limits(), 0).limits.stall_ms, 3000)
+
     def test_format_changes_and_clock_jumps_flush_pending(self):
         b = Buffer(stream(), Limits(), 0)
         b.push(sample(0), 0)

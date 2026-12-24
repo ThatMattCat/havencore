@@ -226,8 +226,18 @@ class Buffer:
                 return self._stale("dts" if delta <= 0 else "late")
             if buffered and abs(late) > self.limits.max_age_ms:
                 self.counts["late"] += 1
-            if sample.format != self._format:
-                self.format_changes = sample.changed_fields(self._format)
+            changes = (
+                sample.changed_fields(self._format) if sample.format != self._format else ()
+            )
+            if buffered and h.keyframe and changes == ("parameters",):
+                # Some cameras (Reolink Duo 2) alternate between two sets of
+                # codec headers from one key frame to the next. Every key
+                # frame carries its own, so the video is continuous.
+                self._format = sample.format
+                self.counts["parameters"] += 1
+                changes = ()
+            if changes:
+                self.format_changes = changes
                 self.reset("format", arrival)
             elif (
                 delta > self.limits.stall_ms

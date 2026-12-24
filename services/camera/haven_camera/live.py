@@ -578,6 +578,8 @@ class Cam:
                     "epoch": buffer.epoch,
                     "counts": dict(buffer.counts),
                 }
+                if buffer.format_changes:
+                    info["format_changed"] = list(buffer.format_changes)
                 if buffer.ring is not None:
                     info["ring"] = {
                         "seconds": round(buffer.ring.span_ms / 1000, 1),

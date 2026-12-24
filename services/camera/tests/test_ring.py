@@ -115,7 +115,9 @@ class RingTests(unittest.TestCase):
         self.assertEqual(b.ring.plan(1300, 1400), [(3, True)])
         b.push(packet(1400, pts=9000, order=9000), 1400)
         self.assertEqual((b.epoch, len(b.ring)), (2, 1))
-        b.push(sample(1500, pts=9100, params=b"other"), 1500)
+        # New codec headers alone keep the ring (see test_ingest). A new
+        # picture size is a new stream.
+        b.push(sample(1500, pts=9100, params=b"info", width=3), 1500)
         self.assertEqual((b.epoch, len(b.ring)), (3, 1))
         b.push(packet(1600, pts=15000, order=9200), 1600)
         self.assertEqual((b.epoch, len(b.ring), b.counts["stale"]), (3, 1, 1))
