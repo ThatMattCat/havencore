@@ -1,6 +1,6 @@
 """Dashboard camera discovery and explicitly requested HA stills.
 
-A shadow source, a person sensor and a phone grant are independent of this list.
+A person sensor and a phone grant are independent of this list.
 """
 
 import asyncio
@@ -11,7 +11,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field
 
 from selene_agent.api import cameras, rooms, visitors
-from selene_agent.api.camera_visits import PrivateRoute, deny, require_dashboard
+from selene_agent.api.private_routes import PrivateRoute, deny, require_dashboard
 from selene_agent.autonomy import db
 from selene_agent.utils import agent_state, config
 from selene_agent.utils.camera_ids import CAMERA_ENTITY
