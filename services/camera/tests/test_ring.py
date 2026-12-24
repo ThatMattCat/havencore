@@ -53,12 +53,17 @@ class RingTests(unittest.TestCase):
         self.assertEqual(b.ring.rewind_target(160), (159, 161))
         self.assertIsNone(b.ring.rewind_target(320))
         self.assertIsNone(b.ring.nearest(110, 20))
+        # Uneven pacing past the allowance is still continuous video.
         b.push(packet(446, False, duration=50), 446)
+        self.assertEqual(b.ring.counts["uneven"], 1)
+        self.assertEqual((b.ring.counts["gap"], len(b.ring)), (0, 8))
+        # Only a timestamp hole of a second or more is missing video.
+        b.push(packet(1700, False, duration=50), 1700)
         self.assertEqual(b.ring.counts["gap"], 1)
         self.assertEqual(b.ring.counts["missing_key"], 1)
-        b.push(packet(486, True, duration=50), 486)
-        self.assertEqual(len(b.ring), 8)
-        self.assertEqual(b.ring.plan(480, 490), [(9, True)])
+        b.push(packet(1740, True, duration=50), 1740)
+        self.assertEqual(len(b.ring), 9)
+        self.assertEqual(b.ring.plan(1735, 1745), [(10, True)])
 
     def test_key_lookup_is_in_decode_order_without_unrelated_packets(self):
         b = buffered()
@@ -102,17 +107,17 @@ class RingTests(unittest.TestCase):
     def test_loss_between_keys_and_clock_or_codec_change(self):
         b = buffered()
         b.push(packet(0), 0)
-        b.push(packet(200, False), 200)
+        b.push(packet(1200, False), 1200)
         self.assertEqual(b.ring.counts["gap"], 1)
-        b.push(packet(300), 300)
-        self.assertFalse(b.ring.plan(100, 300))
-        self.assertIsNone(b.ring.nearest(290, 80))
-        self.assertEqual(b.ring.plan(300, 400), [(3, True)])
-        b.push(packet(400, pts=9000, order=9000), 400)
+        b.push(packet(1300), 1300)
+        self.assertFalse(b.ring.plan(100, 1300))
+        self.assertIsNone(b.ring.nearest(1290, 80))
+        self.assertEqual(b.ring.plan(1300, 1400), [(3, True)])
+        b.push(packet(1400, pts=9000, order=9000), 1400)
         self.assertEqual((b.epoch, len(b.ring)), (2, 1))
-        b.push(sample(500, pts=9100, params=b"other"), 500)
+        b.push(sample(1500, pts=9100, params=b"other"), 1500)
         self.assertEqual((b.epoch, len(b.ring)), (3, 1))
-        b.push(packet(600, pts=15000, order=9200), 600)
+        b.push(packet(1600, pts=15000, order=9200), 1600)
         self.assertEqual((b.epoch, len(b.ring), b.counts["stale"]), (3, 1, 1))
         self.assertEqual(
             missing(-100, 500, [(300, 400), (0, 100)]),
