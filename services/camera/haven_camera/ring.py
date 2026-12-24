@@ -9,6 +9,7 @@ if TYPE_CHECKING:
     from .recording import PacketQueue, Recording
 
 MAX_PACKETS = 4096
+TIMESTAMP_HOLE_MS = 1000
 
 
 class PacketRing:
@@ -107,9 +108,13 @@ class PacketRing:
             # video. Tolerate bounded decode jitter only by explicit binding.
             # Never stretch presentation coverage or alignment tolerances.
             error = abs(order - self._next_dts)
-            if error > self.limits.packet_jitter_ms:
+            # Over TCP an uneven timestamp is the camera's pacing, not lost
+            # video. Only a jump of a second or more means packets are missing.
+            if error > max(self.limits.packet_jitter_ms, TIMESTAMP_HOLE_MS):
                 self.counts["gap"] += 1
                 self.discontinuity()
+            elif error > self.limits.packet_jitter_ms:
+                self.counts["uneven"] += 1
             elif error > 2:
                 self.counts["jitter"] += 1
         while self.size + item.size > self.limits.bytes or len(self) >= MAX_PACKETS:

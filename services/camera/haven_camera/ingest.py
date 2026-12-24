@@ -33,6 +33,11 @@ from .worker import backoff as _backoff
 from .worker import worker
 
 
+# Clear packets may trail their timestamps by this much before the reader
+# starts a new epoch. Lateness alone never drops recorded video.
+CLEAR_DRIFT_MS = 5000
+
+
 def _now() -> int:
     return time.monotonic_ns() // 1_000_000
 
@@ -143,8 +148,9 @@ class Buffer:
             self.counts["expired"] += 1
         return None
 
-    def _stale(self) -> bool:
+    def _stale(self, why: str = "other") -> bool:
         self.counts["stale"] += 1
+        self.counts["stale_" + why] += 1
         if self.ring is not None:
             self.ring.discontinuity()
         return False
@@ -160,13 +166,17 @@ class Buffer:
             self.ring is not None
             and abs(h.millis(h.pts) - order) > self.limits.stall_ms
         ):
-            return self._stale()
-        if not self.start_ms <= arrival <= now or now - arrival > min(
-            self.limits.max_age_ms, self.limits.stall_ms
+            return self._stale("pts")
+        # A late Clear packet is still good video for the recording. Only the
+        # live Fluent picture has to be fresh.
+        buffered = self.ring is not None
+        if not self.start_ms <= arrival <= now or (
+            not buffered
+            and now - arrival > min(self.limits.max_age_ms, self.limits.stall_ms)
         ):
-            return self._stale()
+            return self._stale("arrival")
         if self.last_ms is not None and arrival < self.last_ms:
-            return self._stale()
+            return self._stale("order")
         # The walk can join mid-GOP. Until the first keyframe no main
         # packet is usable, so don't start the clock or extend open_ms.
         if (
@@ -185,18 +195,43 @@ class Buffer:
             if not h.keyframe:
                 self.counts["before_keyframe"] += 1
                 return False
+        ticks = h.pts if h.dts is None else h.dts
+        last_ticks = getattr(self, "_last_ticks", None)
+        if (
+            buffered
+            and self._last_order is not None
+            and last_ticks is not None
+            and -self.limits.stall_ms < order - self._last_order <= 0
+        ):
+            # This camera sometimes stamps two consecutive Clear frames with
+            # the same time. Both are real pictures: keep the second, one
+            # millisecond later, so the recording stays in order.
+            step = -(-h.denominator // (h.numerator * 1000))
+            shift = last_ticks + step - ticks
+            h = h.model_copy(
+                update={"pts": h.pts + shift, "dts": None if h.dts is None else h.dts + shift}
+            )
+            sample = Sample(h, sample.parameters, sample.data)
+            ticks += shift
+            order = h.millis(ticks)
+            self.counts["retimed"] += 1
         if self._last_order is not None:
             delta = order - self._last_order
             if delta <= -self.limits.stall_ms:
                 raise ClockReset
-            if delta <= 0 or now - (order + self._offset) > self.limits.max_age_ms:
-                return self._stale()
+            late = now - (order + self._offset)
+            if delta <= 0 or (not buffered and late > self.limits.max_age_ms):
+                return self._stale("dts" if delta <= 0 else "late")
+            if buffered and abs(late) > self.limits.max_age_ms:
+                self.counts["late"] += 1
             if sample.format != self._format:
                 self.format_changes = sample.changed_fields(self._format)
                 self.reset("format", arrival)
             elif (
                 delta > self.limits.stall_ms
-                or order + self._offset - arrival > self.limits.max_age_ms
+                or (not buffered and order + self._offset - arrival > self.limits.max_age_ms)
+                # The camera clock has drifted too far for the slow correction.
+                or (buffered and abs(late) > CLEAR_DRIFT_MS)
             ):
                 self.reset("jump", arrival)
         if self._last_order is None:
@@ -216,6 +251,7 @@ class Buffer:
         ):
             return self._stale()
         self._last_order = order
+        self._last_ticks = ticks
         self.last_ms = arrival
         self.counts["received"] += 1
         if self.gaps and self.gaps[-1].end_ms is None:
