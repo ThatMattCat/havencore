@@ -25,396 +25,27 @@ queue is in Git at `bfbd9a4:docs/next-steps.md`.
 
 ### Earlier camera work
 
-These notes describe the earlier builds and decisions. The
-[shared workflow](next-steps.md#workflow) supersedes their test and
-handoff instructions.
+The shadow, pilot and visit camera work (CAM-04 to CAM-26, the Coral
+detector, the visit database and the dashboard **Camera visits**, setup,
+rules, health and calibration pages) was removed on 2026-12-24 in
+favour of one always-on [camera worker](services/camera/README.md).
+Its records and documents are in Git history.
 
-**Earlier integration.** [CAM-21](camera-integration.md) connects motion
-to recognition, measured object paths and a shared visit experience.
-The first [generated handoff](services/camera/verification.md#motion-to-face-handoff)
-used real CPU detection and scripted matcher replies.
-[Panorama replay](services/camera/verification.md#paired-timing-and-crop-cost)
-found missed crop deadlines even with shared decoding. The
-[guarded matcher](services/camera/verification.md#guarded-face-matching)
-ran with generated small streams and a disposable gallery. Review,
-erasure and switchback stayed isolated. [Measured paths](services/camera/verification.md#measured-object-paths)
-now follow individual visit members. [Connected playback](services/camera/verification.md#connected-visit-playback)
-uses a separate, version-bound [agent read](api-reference.md#measured-path-playback).
-Visit history reveals measured movement even without media. Face and
-clip grants stay independent. Shared displays have no visit access.
-The [connected rehearsal](services/camera/verification.md#connected-system-rehearsal)
-checks the same generated visits through the worker and agent, including
-erasure and an exclusive switchback. This ends the CAM-21 coding queue.
-[CAM-22b](services/camera/verification.md#supervised-decoder-crops)
-integrates the [offline first-view strategy](services/camera/verification.md#full-resolution-head-recovery)
-into the pilot. The selector covered all three generated tracks on both
-H.264 and HEVC. Decoder preparation shares the media recovery limits.
-[CAM-22c](services/camera/verification.md#full-resolution-guarded-matching)
-carried three generated person tracks through the private matcher and
-visit writer on both codecs. With stills and clips together, only the
-first person reached the matcher. Keep media off for a future
-[history-only pilot](services/camera/operator.md#history-only-recognition-pilot).
-[CAM-22d](services/camera/verification.md#video-only-walk-rehearsal)
-closed the previous queue. On both generated panoramas the video-only
-reader measured 39.4 ms of a 40 ms delay and delivered masked crops for
-both tracks. The [live one-login walk](services/camera/verification.md#live-one-login-walk)
-confirmed both passes. Physical alignment remains unknown.
-Keep the pilot off. Use the [one-camera checklist](services/camera/operator.md#one-camera-checklist)
-for separately approved work.
-Earlier [CAM-13 through CAM-16 checks](camera-steps-13-16.md) are archived.
-
-**Camera decision after CAM-26e, 2026-12-23 UTC.** The owner chose
-[local event recordings](camera-integration.md#local-event-recording).
-Use Fluent for prompt detection and basic tracking. Copy original Clear
-video locally with no masking needed for this installation. Wait for
-the visit and file to close before Clear analysis and face recognition.
-Keep one report and playable footage even if analysis fails. The dashboard
-and granted personal phone should offer a path overview on a still,
-plus optional boxes and labels during playback. Keep names separate
-from video. SMB and possible best-effort live identification can wait.
-CAM-27a [verified the private writer](services/camera/verification.md#single-reader-event-recording)
-and CAM-27b [verified visit storage](services/camera/verification.md#visit-recording-recovery)
-with generated video. The visit owns the recording across track
-replacement. [CAM-27c](services/camera/verification.md#guarded-event-recording)
-connected recording to Fluent under the pilot guard with generated
-inputs. [CAM-28a](services/camera/verification.md#recorded-replay)
-replayed finalized media after closure and restart.
-[CAM-28b](services/camera/verification.md#recorded-reports) published
-one history amendment with private timed boxes, paths and optional
-recognition. [CAM-29a](services/camera/verification.md#recorded-playback)
-verified the [playback API](api-reference.md#recorded-visit-playback)
-and [Android contract](../../havencore-companion-app/docs/wire-protocol.md#recorded-visit-playback)
-with generated video. Companion docs `cd3c423` record the compatibility
-checks. Use the recording UUID and current path version
-for both clean parts and optional timed strokes. History and clip
-grants are required. Only people access adds current names.
-[CAM-29b](services/camera/verification.md#dashboard-recording-review)
-verified clean playback, the path still and optional overlays in an
-isolated dashboard build. [CAM-29c](services/camera/verification.md#phone-recording-review)
-verified the same event in the personal phone UI with mock HTTPS and
-simulated frames. The [phone comparison](../../havencore-companion-app/docs/mobile-coverage.md#cameras-and-people)
-now includes recording review. Recheck the detail and index for playback
-and seeks, including on an unchanged version. No grant changes.
-[CAM-29d](services/camera/verification.md#recording-and-review-rehearsal)
-closed the coding queue. Three separate one-camera pilots drained an
-overlapping CPU burst. Both clients opened the same generated clips
-after analysis failure and a restart with a late arrival. Restoring an
-older copy respected the newer deletion. Keep the current media tools
-through switchback. Physical Android decoding, accessibility, sustained
-capacity and rollout need separate scheduling. Keep recording and replay off.
-
-**Earlier two-pass work.**
-CAM-23 verified [Fluent visits](services/camera/verification.md#fluent-visits)
-and a [one-reader tracking check](services/camera/verification.md#fluent-tracking-check)
-on generated video. The operator now selects Fluent or paired timing
-explicitly. CAM-24 verified [decoder shutdown](services/camera/verification.md#decoder-shutdown),
-[delayed Clear windows](services/camera/verification.md#clear-activity-windows),
-[independent tracks with exact-frame crops](services/camera/verification.md#independent-clear-tracks)
-and [distant object searches](services/camera/verification.md#distant-objects)
-offline. Keep 10 fps for comparison. At 5 fps the returning walker lost
-all confirmed matches. Tight crops recovered an animal, bicycle and
-car. The animal type remained uncertain. Vehicle types are provisional
-and in memory only. In the [paced CPU trial](services/camera/verification.md#paced-replay-capacity)
-one camera lost Clear coverage during sustained motion. [Four decode
-threads](services/camera/verification.md#clear-decoder-threads) still
-lost 6 of 24 s on HEVC and 4 s on H.264. Three cameras missed moving
-returns even on Fluent alone. Keep Fluent and postpone expansion.
-[Separate CPU tests](services/camera/verification.md#separate-clear-stages)
-showed growing lag during both masked preparation and scanning alongside
-Fluent. [Parallel resize](services/camera/verification.md#parallel-clear-resize)
-kept exact masked crops and moving matches but missed 10 previews/s.
-[Reusing heap pages](services/camera/verification.md#native-rgb-allocation)
-in the experimental worker kept preparation ahead of 10 previews/s on
-both codecs with stable lag. A [dedicated CPU detector](services/camera/verification.md#dedicated-clear-detector)
-kept up on ready Clear previews alongside Fluent. Both experiments
-cost memory. [Combined replay](services/camera/verification.md#combined-clear-replay)
-held two masked native pictures at most, kept the moving passes
-and drained after input ended. Even without optional searches,
-both codecs fell behind on the final sustained walks. Keep Fluent
-and leave the service unchanged. [Regular Clear scans](services/camera/verification.md#combined-replay-delays)
-took 59–64% of chunk time. [Parallel calls](services/camera/verification.md#parallel-clear-calls)
-within one scan saved time but sustained searches still fell behind.
-[Worker reuse](services/camera/verification.md#clear-worker-reuse)
-kept up on both codecs in the one-camera test and repeat.
-With searches, reuse reached 10.49–11.73 samples/s. One admission
-covered up to three chunks and child exit under one 10 s deadline.
-[Private staging](services/camera/verification.md#private-visit-staging)
-kept the original visit and its outbox unchanged in disposable tests.
-[Guarded Clear matching](services/camera/verification.md#recognition-within-clear)
-bound synthetic results to their own track, segment and native picture,
-including after departure. [Atomic revisions](services/camera/verification.md#atomic-visit-revisions)
-kept one visit and one current set of subjects through out-of-order
-updates and retries. The isolated catalog retains original observations.
-[Review and deletion](services/camera/verification.md#review-and-deletion-during-replay)
-kept corrections and restrictions across replacement and restore.
-Use 0.35.14 or later cleanup and checkpoints with the matching private
-face listener. The [0.35.15 worker](services/camera/verification.md#guarded-two-pass-worker)
-updated one generated visit and retained Fluent through Clear loss.
-Keep both passes history-only and off by default. [CAM-26a](services/camera/verification.md#two-pass-agent-reads)
-verified one visit through both agent APIs with generated inputs.
-The [CAM-26b dashboard](services/camera/verification.md#two-pass-dashboard)
-uses the optional [report stage](api-reference.md#two-pass-visit-reports)
-and fetches fresh detail and path pages even after activity closes.
-The [CAM-26c phone](services/camera/verification.md#two-pass-phone)
-updated the same visit and rechecked evidence with a simulated server.
-The [history row](../../havencore-companion-app/docs/mobile-coverage.md#cameras-and-people)
-remains partial because the phone filters by camera alone.
-Never transfer identity across members. The existing grants still apply.
-There is no change to processing authority or the running service.
-
-**Detector decision after CAM-26b.** The owner selected a [warm Coral
-for Fluent and CPU for Clear](camera-integration.md#when-to-try-the-coral)
-with CPU fallback. [CAM-26b1](services/camera/verification.md#fluent-coral-with-cpu-clear)
-verified the split with a simulated delegate. The single-camera
-history worker remains off. [CAM-26b2](services/camera/verification.md#simultaneous-camera-activity)
-measured overlapping triggers and monitoring overhead with generated
-walks. The private supervisor counters stay out of client responses.
-[CAM-26d](services/camera/verification.md#connected-two-pass-rehearsal)
-verified both agent routes through simulated detector loss, recovery,
-switchback, deletion and expiry on generated H.264 and HEVC. Both
-paired clip strategies missed later usable views. Keep media off.
-[CAM-26e](services/camera/verification.md#two-pass-release-rehearsal)
-closed the history-only phase. CPU 0.35.18 passed isolated upgrade, virtual
-load, stop, restore and erasure checks. Only compatible shadow data
-went back to 0.35.4. Retain current readers for two-pass history.
-No live processing, client installation or grant change.
-The earlier [one-camera comparison](services/camera/verification.md#two-pass-coral-comparison)
-used generated video. Physical three-camera throughput and sustained
-use remain unverified. Schedule the [USB load check](next-steps.md#coral-load-check)
-separately. Live trials and multi-camera ownership remain separate.
-
-The full rollout retains the CAM-15b
-[operator checks](services/camera/operator.md), [Android checklist](../../havencore-companion-app/docs/mobile-design.md#camera-release-checks)
-and [remaining gates](next-steps.md#owner-approved-rollout).
-
-The owner approved verified commits on local `main` in both repositories
-across chats. If direct commits are unavailable, continue on one shared
-`work/havencore` branch per repository. Push only on explicit request.
-
-CAM-13a, 2026-12-22 UTC. The [server and Android audit](services/camera/readiness.md)
-confirmed shadow visit writing and client reads. Keep legacy capture and
-review authoritative. The worker lacks production stream, matcher and
-media connections. An armed test policy accepted shadow events. Keep
-agent camera alerts off outside isolated tests. The queue adds delivery
-isolation before integration and checks previewed rules against emitted
-facts. Synthetic verification only. No deployment or device changes.
-
-CAM-13b, 2026-12-22 UTC. The [owner walkthrough](services/camera/owner-review.md)
-records synthetic dashboard and Android renders and keyboard checks.
-Keep the delivery block in CAM-13d. Check source and pause scope,
-legacy review eligibility and simulated versus recorded outcomes as
-their connections land. CAM-14i and CAM-14i2 cover pilot wording and
-large text separately. No runtime change or physical trial.
-
-CAM-13c, 2026-12-22 UTC. Use the [private worksheet](services/camera/preflight.md)
-for the CAM-15 operator handoff. The [example report](../services/camera/fixtures/preflight-report.json)
-shows simulated gaps. Only the owner-approved preflight can establish
-actual coverage, ownership, current deletions and restore results.
-
-CAM-13d, 2026-12-22 UTC. The server [blocks shadow and replay alerts](services/camera/readiness.md#delivery-boundary)
-even with armed test policies. Paired formats are unchanged. Keep
-production authority absent during stream integration. CAM-14f must
-bind it to exclusive ownership and a new writer run after any pause,
-replacement, restart or switchback. No deployment or device changes.
-
-CAM-14a, 2026-12-22 UTC. The [opt-in RTSP adapter](../services/camera/README.md#private-rtsp-inputs)
-feeds shadow video from private role files and timing. HA availability
-is independent. The dashboard and phone can test approved roles even
-while paused and see dimensions only. [Isolated checks](services/camera/verification.md#private-rtsp-shadow-inputs)
-covered the packaged worker and both agent paths. Keep legacy ownership
-and delivery isolation. No live trial, deployment or device installation.
-
-CAM-14b, 2026-12-22 UTC. The [optional Coral build](../services/camera/README.md#coral-image-and-device-free-check)
-and filtered USB overlay leave the default CPU image unchanged in behavior.
-[Device-free checks](services/camera/verification.md#coral-image-and-fallback)
-verified fair ONNX fallback and simulated re-enumeration. Review the
-legacy interpreter and archive terms before rollout. Physical USB
-permissions and recovery remain open. No host rule installation or deployment.
-
-CAM-14c, 2026-12-22 UTC. A [generated RTSP visit](services/camera/verification.md#generated-rtsp-visit)
-passed through CPU detection, geometry, HA and private history. A silent
-preview reset ends the interrupted visit while its peer continues. Private
-gap sources distinguish reader resets and missed scans. Both still project
-as coverage gaps to clients. Keep tracking separate from identity, saved
-media and delivery. No deployment or hardware trial.
-
-CAM-14c2, 2026-12-22 UTC. [Visit expiry](../services/camera/README.md#bound-visit-history)
-defaults off. The [recovery rehearsal](services/camera/verification.md#bounded-visit-history)
-used a separate current checkpoint to exclude superseded visits, merge
-media erasures and suppress old alerts. Future evidence and review work
-must release the exact member or decision owner and preserve erasures
-across backup restore. Private cursor expiry uses the existing 400
-response. Paired contracts are unchanged. No rollout or device checks.
-
-CAM-14d, 2026-12-22 UTC. [Private face replay](services/camera/verification.md#private-face-replay)
-uses a same-user Unix socket for masked views. Keep the exact decision
-ID, member, segment, main timestamp and crop together for CAM-14e.
-The matcher supplies model and gallery revisions. Shadow cannot save
-face decisions. Keep physical recognition, review, learning and delivery
-off in this path. No paired contract change, deployment or hardware trial.
-
-CAM-14e, 2026-12-22 UTC. [Private evidence and playback](services/camera/verification.md#private-evidence-and-playback)
-use generated replay and the existing visit grants. Stills follow the
-exact decision. Silent clips follow one member. The phone checks for
-withdrawal during use. Keep review separate and recheck decision,
-evidence and owner authority for CAM-14e2. Recording defaults off.
-No shadow recording, live trial, delivery or installation.
-
-CAM-14e2, 2026-12-22 UTC. [Visit review](services/camera/verification.md#visit-owner-review)
-uses one available full crop for an unmatched track in closed history.
-Dashboard Activity and paired Camera visits can label, correct or dismiss.
-Keep the existing face inbox separate. Use only existing profiles and
-never learn from a label. CAM-14f must bind [review and erasure](../services/camera/README.md#review-generated-visits)
-to the same catalog as the capture owner. Preserve erasure and corrected
-reads on switchback. Isolated tests only. Shadow and Compose leave review
-off. No installation, deployment, hardware checks or real delivery.
-
-CAM-14f, 2026-12-22 UTC. The [one-camera pilot](services/camera/verification.md#single-camera-ownership)
-binds RTSP, matching and evidence to one guarded writer. Switchback
-retains review and erasure in the same catalog. Keep both legacy triggers
-guarded and leave agent pins empty. Use the [operator procedure](../services/camera/README.md#stop-or-switch-back)
-in isolation. The setup UI still controls shadow only. No rollout,
-device changes or real notifications.
-
-CAM-14g, 2026-12-22 UTC. [Pilot sound](services/camera/verification.md#pilot-sound)
-requires a separate approved input under the same guard. Keep sound
-off by default and clips silent. Independent RTSP clocks cannot link a
-sound to a sighting. A degraded input can withhold agent delivery while
-video keeps writing history. Keep this in the CAM-14h checks. No paired
-contract change, deployment, household capture or real delivery.
-
-CAM-14g2, 2026-12-22 UTC. [Private visit analysis](api-reference.md#private-visit-analysis)
-is an explicit paired phone read with a server profile. Ordinary reads
-start no inference. Keep movement separate from tentative clip results
-and never derive identity or alerts from them. [Synthetic checks](services/camera/verification.md#selected-visit-analysis)
-used a model stub. Android [wire notes](../../havencore-companion-app/docs/wire-protocol.md#paired-visit-history-cam-08a)
-only. Off by default, with no deployment, device change or real delivery.
-
-CAM-14h, 2026-12-22 UTC. [Policy activation](services/camera/verification.md#policy-activation)
-requires a supported review against the current worker’s configured
-facts. Old or unsupported policies need a fresh comparison and save.
-Phone opt-in and the exact server pin remain separate. Keep pins empty
-outside isolated tests. The dashboard and phone now distinguish missing
-inputs and quiet hours in examples. Preserve this in CAM-14i and identify
-recorded decisions separately. Generated RTSP and fake recipients only.
-No deployment, installation or physical trial.
-
-CAM-14i, 2026-12-22 UTC. Both clients explain [shadow pause scope,
-input samples and coverage gaps](services/camera/owner-review.md#camera-controls-and-visit-decisions).
-Keep **Camera visits** and **Face events** separate. Visit review
-requires a current offer. The visit API has no alert decision field.
-Only the personal phone can match a current inbox outcome by camera
-and visit. An example or missing item proves nothing about delivery.
-No new routes, grants, activation or deployment.
-
-CAM-14i2, 2026-12-22 UTC. Both editors support arrows for 0.01 and
-Shift+Arrow for 0.001. Keep [control and focus checks](services/camera/owner-review.md#large-text-and-keyboard-focus)
-alongside page width checks. At large text the crop label includes the
-subject and time. All five phone destinations keep their names. Only
-synthetic dashboard and Android renders were checked. Carry the
-[release rehearsal](services/camera/verification.md#release-and-recovery)
-forward without live access.
-
-CAM-15a, 2026-12-22 UTC. Use the [tested images and recovery limits](services/camera/verification.md#pinned-release-rehearsal)
-for the CAM-15b operator handoff. Only compatible shadow fixtures
-went back to old readers. Keep current privacy guards and restrictions
-through a pilot switchback. The [Android recheck](../../havencore-companion-app/docs/companion-roadmap.md#implementation-handoff)
-fixed a wall listener command lost on role changes. Keep Coral local
-for testing, legacy capture authoritative and the alert map empty.
-No deployment, device installation, physical trial or real alerts.
-
-### Completed camera development
-
-[HavenCore cameras](camera-plan.md) through CAM-12d, 2026-12-22.
-
-CAM-01a through CAM-01c separate activity from review in the server APIs,
-visitor tools, dashboard and phone. CAM-02a and CAM-02b add quality
-measurements, offline replay and opt-in checks by camera and lighting.
-CAM-03a adds complete, resumable rescans with a dashboard preview.
-CAM-03b binds recognition to one subject and preserves the face region.
-CAM-03c and CAM-03d separate labels and corrections from adding a
-reference on the dashboard and paired phones. CAM-04a adds the private
-service skeleton and deterministic offline replay. CAM-04b adds
-versioned profiles, local capability checks and settings recovery.
-CAM-04c adds independent video readers and bounded delivery queues.
-CAM-04d adds masked pre-roll, aligned main frames and per-camera stops.
-CAM-04e adds private event storage with recording off by default.
-CAM-05a adds motion filtering and CPU object detection.
-CAM-05b adds a shared USB Coral worker with reduced-rate CPU fallback.
-CAM-05c tracks people and moving objects with separate face evidence keys.
-CAM-05d selects aligned views and reuses face decisions within reliable segments.
-CAM-05e persists camera-local visits and publishes private revision notices.
-CAM-05f adds opt-in shadow comparisons from copies of legacy bursts.
-CAM-06a adds explicitly mapped Home Assistant observations with or without video.
-CAM-06b adds opt-in local sound classification and relative level changes.
-CAM-06c groups overlapping microphone reports and shows nearby video when timing permits.
-CAM-07a records confirmed zone changes, directional crossings, dwell and stops.
-CAM-07b links corroborated crossings across configured camera routes.
-CAM-08a adds separate dashboard and paired visit reads with per-camera grants.
-CAM-08b adds the Activity timeline and optional dashboard grouping edits.
-CAM-08c brings visit history and private evidence to personal phones.
-CAM-08d groups Needs review and adds optional batch review and cleanup previews.
-CAM-08e adds camera setup and profile management.
-CAM-08f adds named zones, exclusions and lines with a synthetic walk preview.
-CAM-08g adds authorized personal phone configuration.
-CAM-09a measures gallery coverage and protects approved references.
-CAM-09b guides enrollment and suggestion review on the dashboard and phone.
-CAM-10a simulates household rules without side effects.
-CAM-10b adds reviewed policies, quiet hours and per-camera opt-ins.
-CAM-10c adds deduplicated server alerts and separate paired inboxes.
-CAM-10d opens private visits on phones and optional public snapshots on shared displays.
-CAM-11a selects timed evidence for optional local Glimmer analysis.
-CAM-11b summarizes arrivals, departures and unusual movement within one authorized visit.
-CAM-11c tracks possible deliveries and removals in synthetic doorstep visits.
-CAM-11d groups wildlife sightings in a browsable activity recap on the dashboard and phone.
-CAM-11e answers private camera history questions through a paired phone API.
-CAM-12a surfaces camera health and performance on the dashboard and phone.
-CAM-12b rehearses bounded sensitivity and delay changes with fake Home Assistant devices.
-CAM-12c packages an offline detector example, benchmarks and upgrade guide.
-CAM-12d completed the [isolated release rehearsal](services/camera/verification.md#isolated-release-rehearsal).
-The legacy path remains authoritative.
-Hardware trials, installation and rollout require separate authorization.
-HC-01 through HC-38 remain complete and deployed.
-
-The [latest rollout](#deployment-and-hardware-evidence) includes the
-server, phone and tablet. Manage paired devices and roles on the
-[Permissions page](companion-pairing.md#dashboard-permissions).
-The [extended device trial](#device-checks)
-and [dashboard follow-ups](#backlog-and-open-decisions) remain separate.
-The dated notes under each milestone describe that step when verified.
-
-**Camera decision, 2026-12-21.** Build our own service for capture,
-tracking, visits, sound and evidence on the HavenCore host. Use the
-existing USB Coral directly on that host with a CPU fallback. Keep
-Glimmer for selected scenes. See the [design](services/camera/design.md)
-and [trial plan](services/camera/verification.md). The
-[initial Coral check](services/camera/verification.md#usb-coral-results)
-used generated images. Live capture and extended trials remain planned.
-
-| Milestones | What is available | Where to look |
-|---|---|---|
-| HC-01–05 | Separate device credentials, private reminders and shared Done and Snooze outcomes | [Pairing guide](companion-pairing.md) |
-| HC-06–11 | Native Home and Today, Chat, sharing, voice, image generation and vision | [Phone design and checks](../../havencore-companion-app/docs/mobile-design.md) |
-| HC-12–17 | Rooms, speakers, memory, routines, decisions, cameras, people and system metrics | [Dashboard coverage](../../havencore-companion-app/docs/mobile-coverage.md) |
-| HC-18–25 | Room dashboards, screensavers, Android receivers, voice, optional moon, alerts, camera previews and phone management | [Kiosk design and checks](../../havencore-companion-app/docs/kiosk-design.md) |
-| HC-26–37 | Per-tablet grids, cross-room selection, owner editing, live camera tiles and display-specific access for Selene | [Upgrade and recovery](../../havencore-companion-app/docs/kiosk-design.md#upgrade-and-recovery) |
-| HC-38 | Edit devices and camera tiles after one local owner PIN unlock | [Kiosk owner access](#kiosk-owner-access) |
-
-For setup use the [Android integration guide](integrations/companion-app.md).
-Android document links assume the [companion repository](https://github.com/ThatMattCat/havencore-companion-app)
-is checked out alongside this repository.
+The paired visit, rule, alert and setup routes and the Android screens
+that call them remain until a coordinated removal. The routes have no
+source and [answer 503](api-reference.md#authorized-camera-visits).
+The Home Assistant [camera routines](services/agent/autonomy/cameras.md),
+face recognition and kiosk live streams are unchanged.
 
 ### Dashboard coverage
 
 The [Android inventory](../../havencore-companion-app/docs/mobile-coverage.md)
-covers 20 dashboard pages and 136 action groups as of 2026-12-24.
-The phone comparison includes 90 native, 15 partial and 20 open groups.
-Eleven dashboard-only groups cover Permissions, dashboard stills, visit grouping, camera
-recipient selection, HA discovery and the calibration simulator.
-Phones filter visits by camera. Other search filters remain on the dashboard.
-The original milestone counts below are historical.
-The coverage script checked 190 method and path references against the agent.
-Eight Android extras include opening private camera alerts and digests.
+covers 19 dashboard pages and 123 action groups as of 2026-12-24, after
+the [camera removal](#earlier-camera-work). The phone comparison covers
+115 groups with 81 native, 14 partial and 20 open. Eight groups are
+dashboard-only. The coverage script checked 155 method and path
+references against the agent. Count the eight Android extras and nine
+companion settings separately. The milestone counts below are historical.
 Device trials remain separate.
 
 **[Web UI deployed](#deployment-and-hardware-evidence), 2026-12-21 UTC.**
@@ -515,8 +146,8 @@ loopback HTTPS comparison of synthetic HEVC video and AAC audio. See
   - 106 isolated agent tests, 63 intercepted browser tests and
     [496 Android tests](../../havencore-companion-app/docs/companion-roadmap.md#implementation-handoff)
     passed. Verified 171 agent files in the container and all 111
-    dashboard files over HTTPS, including the [visit playback](services/camera/verification.md#connected-visit-playback)
-    update. The new camera processor stays off. No grants or recording changes.
+    dashboard files over HTTPS, including the visit playback
+    update (removed on 2026-12-24). The new camera processor stays off. No grants or recording changes.
   - All 15 services running, ten healthy checks, 11 connected MCP servers
     and 69 tools. The new route rejected missing credentials with 401
     over HTTPS and 403 over HTTP. Local vLLM handled a general question,
@@ -556,8 +187,7 @@ loopback HTTPS comparison of synthetic HEVC video and AAC audio. See
   face recognition, MCP tools and the agent. Reloaded nginx. The switch
   took 35 seconds. All 15 services running, ten healthy checks, 11
   connected MCP servers and 69 tools. Verified live HA discovery over
-  HTTPS and the synthetic calibration controls. See the [release and
-  recovery evidence](services/camera/verification.md#live-dashboard-release).
+  HTTPS and the synthetic calibration controls (removed on 2026-12-24).
   No new processing, live media test, notification test or client install.
 
 - **Web UI, 2026-12-21 UTC.** Recreated only the agent, first with the
@@ -1281,19 +911,16 @@ Record gaps for hardware separately.
 
 ### Camera work
 
-Follow the [camera plan](camera-plan.md) and [service boundaries](services/camera/design.md).
-Each lettered entry is one coding step. Server includes the dashboard.
-Both means server and Android. Use the [test scenarios](services/camera/verification.md#required-scenarios)
-and [development checks](development.md#companion-development). Keep
-current API, pairing, Android wire and mobile coverage docs aligned as
-changes ship. Test changes with fixtures. Physical checks, capture of
-household media, real notifications and deployment remain separate.
+**Removed, 2026-12-24 UTC.** The owner replaced the shadow, pilot and
+visit work with the [live camera worker](services/camera/README.md).
+See [earlier camera work](#earlier-camera-work) for what was removed and
+what remains. Only the face recognition steps below are still in place.
 
 #### Improve the existing recognition path
 
+
 - [x] **CAM-01a — Persist explicit face outcomes and review eligibility.**
-  Server. Follow the [first migration](services/camera/design.md#first-migration).
-  Align fresh and upgraded schemas, preserve source IDs and history, and
+  Server. Align fresh and upgraded schemas, preserve source IDs and history, and
   test legacy no-face, null scores, deleted people, rejected and confirmed
   rows. Keep retention, cleanup and current public contracts unchanged.
   - Server, 2026-12-22. The [face service](services/face-recognition/README.md#detection-outcomes-and-review-eligibility)
@@ -1404,436 +1031,35 @@ household media, real notifications and deployment remain separate.
     lint (11 warnings, zero errors) and 375 tests passed on rerun after an
     interruption. Reviewed synthetic Chromium and Robolectric renders.
     No deployment, install, hardware checks or real notifications.
-
-#### Build the local camera service
-
-- [x] **CAM-04a — Create the camera package and deterministic replay.**
-  Server. Add the private service skeleton, adapter interfaces, fake clock,
-  scenario format and a runnable offline smoke test with no live dependencies.
-  - Server, 2026-12-22. [Offline replay](../services/camera/README.md#offline-smoke-test)
-    passed 10 standard-library tests and one in-process FastAPI test.
-    Source and installed CLI reports were byte-identical for three synthetic
-    cameras, six observations and one reset. Visits use fixture grouping.
-    No deployment, device access or notifications.
-- [x] **CAM-04b — Version camera profiles and settings.**
-  Server. Implement validated configuration, secret references, capabilities,
-  CLI import, redacted export, revision conflict tests and known-good restore.
-  - Server, 2026-12-22. [Settings v1](../services/camera/README.md#camera-settings-v1)
-    uses fixture-only YAML and a separate local inventory. All 26 camera
-    tests passed, including seven in disposable PostgreSQL 15 schemas.
-    One of four concurrent edits won. The installed CLI restored revision
-    1 as 3. Failed activation left state intact. Restore refused to drop
-    a new mask or restart a stopped input.
-    No deployment, live capture, device changes or notifications.
-- [x] **CAM-04c — Ingest concurrent local video streams.**
-  Server. Supervise independent readers, bound queues and reconnect safely.
-  Test three generated streams with stalls, format changes and stale frames.
-  - Server, 2026-12-22. All 39 camera tests passed, including disposable
-    PostgreSQL 15 and [generated video](../services/camera/README.md#concurrent-video-ingest).
-    Both peers advanced through one stall. The restarted reader rejected
-    old frames. Decoded width and compressed header changes reset epochs.
-    Both H.264 roles recovered over loopback RTSP. Installed 0.3.0 also
-    drained three files. CAM-04d must check timing uncertainty and mask
-    private frames before use. No deployment, device access or notifications.
-- [x] **CAM-04d — Recover pre-roll and aligned high-resolution frames.**
-  Server. Add compressed rings, keyframe lookup, clock alignment, privacy
-  masks and stop controls. Verify memory limits and missing intervals.
-  - Server, 2026-12-22. All 51 camera tests passed with disposable
-    PostgreSQL and generated video. Verified B-frame timing, both masks,
-    missing intervals and cancellation while two peers kept running.
-    Three [simulated rings](services/camera/verification.md#test-harness)
-    held 60 MB total and cleared on stop. Installed 0.4.0 aligned a masked
-    3840 × 1920 frame to its substream. CAM-04e can consume
-    [masked pictures and gaps](../services/camera/README.md#masked-recovery).
-    Physical calibration pending. No deployment, devices or notifications.
-- [x] **CAM-04e — Store private event evidence.**
-  Server. Add masked stills and optional silent clips, retention, quotas,
-  erasure, crash reconciliation and reserve tests. Default recording off.
-  - Server, 2026-12-22. All 67 camera tests passed with package 0.5.0,
-    disposable PostgreSQL and synthetic video. [Private event storage](../services/camera/README.md#private-event-evidence)
-    requires separate still and clip opt-ins. Verified masks, silent
-    playback, expiry, shared erasure, revocation during writes, concurrent
-    quotas and [simulated disk and crash recovery](services/camera/verification.md#test-harness).
-    CAM-05f should schedule reconciliation, sweeps and storage warnings.
-    No deployment, device access or notifications.
-- [x] **CAM-05a — Add motion filtering and a CPU object detector.**
-  Server. Compare whole-frame and tiled detections, periodic scans and
-  class coverage against known boxes. Save throughput and miss counts.
-  - Server, 2026-12-22. All 83 camera tests passed with package 0.6.0,
-    isolated PostgreSQL, generated video and the pinned ONNX CPU model.
-    Two [synthetic runs](services/camera/verification.md#cpu-detection-baseline)
-    agreed on 36 whole-frame and 8 tiled misses among 57 supported boxes
-    at full cadence. Parcels are unsupported. Tiling reached 38 calls/s
-    but exceeded the 25 ms mean target. No hardware trial, deployment,
-    device changes or real notifications.
-- [x] **CAM-05b — Support the directly attached USB Coral.**
-  Server. Add a versioned Edge TPU worker, runtime manifest and CPU
-  fallback. Simulate device loss, backpressure, reinitialization and fairness.
-  - Server, 2026-12-22. All 95 camera tests passed against package 0.7.0
-    with isolated PostgreSQL, generated video and the ONNX model.
-    Simulations covered loss mid-scan, queue pressure, timeout, cancellation,
-    three-camera fairness, CPU fallback, sensor-only gaps and recovery.
-    See [worker and runtime pins](../services/camera/README.md#usb-coral-worker)
-    and [device checks](#device-checks). No deployment or notifications.
-- [x] **CAM-05c — Track individuals and moving objects.**
-  Server. Compare tracker adapters. Test crossings, occlusion, stationary
-  subjects, camera resets, uncertain associations and independent identities.
-  - Server, 2026-12-22. All 110 camera tests passed on wheel 0.8.0
-    with isolated PostgreSQL, generated video, ONNX and simulated USB.
-    Two [tracker replays](services/camera/verification.md#tracker-comparison)
-    agreed on zero BYTE switches versus two for overlap across 34 boxes.
-    Both split the ambiguous pair. Source timing, resets, gaps, quiet
-    frames, empty scans and producer changes verified. No deployment,
-    hardware trial or notifications.
-- [x] **CAM-05d — Resolve a face from the best views of each track.**
-  Server. Map panoramic regions across streams, verify timestamps, reuse
-  face decisions and test a late clear view, two people and a busy GPU.
-  - Server, 2026-12-22. All 124 camera and 214 face tests passed with
-    generated video, isolated PostgreSQL and simulated face inference.
-    [Selection checks](services/camera/verification.md#track-face-selection)
-    covered late clear views, separate seam and visitor crops, stale
-    work, segment breaks and GPU backpressure. Private matcher only.
-    No deployment, live recognition, hardware or notifications.
-- [x] **CAM-05e — Persist visits and publish revision notices.**
-  Server. Add observations, links, visit state, outbox, private reads and
-  recovery. Test duplicate triggers, sound-only visits and reversible grouping.
-  - Keep [face decisions](../services/camera/README.md#face-selection)
-    scoped to the full `identity_key` and selected timestamps. A missing
-    decision or unusable face must never become an unmatched visitor.
-  - Verified in havencore, 2026-12-22. All 145 camera tests passed from
-    wheel 0.10.0 with disposable PostgreSQL and isolated Mosquitto.
-    [Visit checks](services/camera/verification.md#visit-persistence-and-notices)
-    covered competing triggers, sound alone, reversible membership, exact
-    face evidence, rollback, restart and notice retries. No deployment,
-    live access or real notification.
-- [x] **CAM-05f — Integrate the new service in shadow mode.**
-  Server. Add opt-in Compose wiring, private service authentication, health,
-  a legacy adapter and one producer per camera. Rehearse isolated comparisons
-  and switching back without duplicate capture, learning or delivery.
-  - Check [fallback timing](services/camera/verification.md#usb-coral-results).
-    Start with a 400 ms budget for synchronized tiled scans within the
-    sample freshness limit. Expose the pool's active backend and reason.
-  - Bind [private reads](api-reference.md#private-camera-visits) through
-    `create_app(authorized_feed=...)`. Only the supervisor should
-    [recover writers and schedule ticks](../services/camera/README.md#visit-history-v1).
-    Keep shadow state and broker traffic isolated from legacy side effects.
-  - Server, 2026-12-22. Passed 151 camera and 216 face tests. The
-    [isolated image trial](services/camera/verification.md#shadow-comparison)
-    compared generated bursts with ONNX, private PostgreSQL and Mosquitto.
-    Verified authenticated reads, one supervisor, simulated USB fallback,
-    stop, restart and rollback without extra legacy work. The opt-in
-    [mirror](../services/camera/README.md#shadow-service) copies existing
-    frames. Proxy receipt time has unknown exposure uncertainty. No
-    deployment, device access, household capture or real notifications.
-
-#### Understand events
-
-- [x] **CAM-06a — Map Home Assistant camera capabilities and events.**
-  Server. Bind person, animal, vehicle, motion, contact and doorbell inputs
-  explicitly. Test overlapping classes, renames, disconnects and HA-only fallback.
-  - Keep HA credentials in the agent. The [shadow supervisor](../services/camera/README.md#shadow-service)
-    owns the per-camera writers and ticks. A copied burst, topic suffix or
-    outcome does not establish a sensor class. Preserve opaque source IDs
-    and avoid a second capture or delivery path.
-  - Server, 2026-12-22. Passed 156 camera and 138 agent tests. The
-    [isolated trial](services/camera/verification.md#home-assistant-observation)
-    recorded six HA classes and four video observations in one visit.
-    Verified [explicit inputs](../services/camera/README.md#home-assistant-inputs),
-    opaque keys, duplicate suppression, renames, disconnects and HA alone
-    without a model. No deployment, live HA, device changes or real notifications.
-- [x] **CAM-06b — Detect selected sounds locally.**
-  Server. Add microphone opt-in, CPU classifier and level triggers. Test
-  unsupported classes, weather, echo, silence and immediate buffer clearing.
-  - Keep microphone consent independent of HA and kiosk playback. The
-    [supervisor](../services/camera/README.md#shadow-service) owns all visit
-    writers and ticks, including sensors without a video reader. Keep raw
-    samples out of observations, notices and storage.
-  - Server, 2026-12-22. Passed 173 camera tests. The
-    [isolated trial](services/camera/verification.md#local-sound) recorded
-    one generated alarm alongside six HA and four video observations.
-    Verified CPU inference, independent level triggers, interference gates,
-    opt-out, buffer clearing and a blocked reader stop. Field accuracy
-    remains unverified. No deployment, live capture or real notifications.
-- [x] **CAM-06c — Correlate sound and video.**
-  Server. Test multiple microphones, a knock off screen, an impact near a
-  vehicle, uncertain timing and sound-only history without retaining speech.
-  - [Local sound](../services/camera/README.md#local-sound) reports the
-    midpoint of a 975 ms window with 480 ms hops. Allow for placement
-    uncertainty and unknown upstream delay. Keep the supervisor's existing
-    camera writers, preserve source observations and avoid inferring a cause.
-  - Server, 2026-12-22. Passed 188 camera tests and two
-    [isolated image checks](services/camera/verification.md#sound-and-video-timing).
-    Two microphones shared a group ID while keeping separate observations.
-    Verified an off-screen knock, an impact near a vehicle, gaps, split
-    and merge, and no sighting link for uncertain legacy timing. No audio
-    retention, deployment, live capture or real notifications.
-- [x] **CAM-07a — Evaluate spatial rules.**
-  Server. Add polygon entry, exit, line direction, dwell and stopping.
-  Check jitter, masked areas, missing intervals and calibrated coordinates.
-  - [Region.contains](../services/camera/haven_camera/settings.py) excludes
-    polygon edges. The [tracker](../services/camera/haven_camera/tracking.py)
-    exposes bottom-center points and gaps. Visit history saves sparse
-    sightings, so evaluate motion on ordered updates before compaction.
-  - Server, 2026-12-22. Passed 204 camera tests and two
-    [isolated image checks](services/camera/verification.md#spatial-rules).
-    Verified opt-in spatial facts, jitter, combined masks, gaps, calibrated
-    coordinates and atomic retry. Hardware calibration remains open.
-    No deployment, live capture, device changes or real notifications.
-- [x] **CAM-07b — Link related activity across cameras.**
-  Server. Use adjacency, direction and corroboration. Test conflicting
-  evidence, simultaneous arrivals, reversible links and no identity transfer.
-  - [Private visit detail](api-reference.md#private-camera-visits) keeps
-    directed line crossings on the confirming observation. Use the
-    configured line orientation and source timing uncertainty. Legacy
-    bursts have unknown upstream delay. Preserve camera-local membership
-    and keep identity decisions on their original tracks.
-  - Server, 2026-12-22. Passed 226 camera tests and two
-    [isolated image checks](services/camera/verification.md#cross-camera-links).
-    Verified directed links, timing uncertainty, conflicting evidence,
-    simultaneous arrivals, reversible edits and separate identity decisions.
-    Field calibration remains open. No deployment, live capture, device
-    changes or real notifications.
-
-#### Give owners and paired clients control
-
-- [x] **CAM-08a — Authorize visit history and evidence.**
-  Server. Add default-off grants, typed paired and separate dashboard reads.
-  Test mixed-camera redaction, private audio metadata, range requests,
-  revocation, old roles and display isolation.
-  - [Private visit detail](api-reference.md#private-camera-visits) derives
-    `links` from both cameras on each read. Omit unauthorized references,
-    dismissed suggestions and derivatives. Recheck peer access and people
-    rights for independent face matches. The local revision alone cannot
-    validate a cached route. Keep sound groups and context private.
-  - Server, 2026-12-22. [Verified](services/camera/verification.md#visit-access)
-    228 camera, 866 agent and 26 browser tests plus an isolated image check.
-    The [optional agent connection](../services/camera/README.md#agent-visit-reads)
-    and phone grants start off. Companion 5fbf6db documents the wire contract
-    and checks both route sets. No deployment, device changes or real alerts.
-- [x] **CAM-08b — Build the Activity timeline.**
-  Server. Add web filtering, detail, text sequence, clips, gaps, split and
-  merge. Check keyboard access, narrow screens and stale revisions.
-  - Use [dashboard visit reads](api-reference.md#authorized-camera-visits).
-    The shadow supervisor keeps recording off. Use synthetic media.
-    [VisitStore.move](../services/camera/haven_camera/visits.py) checks
-    closed revisions. Add separate write authority for dashboard edits.
-  - Server, 2026-12-22. [Verified](services/camera/verification.md#activity-timeline)
-    229 camera, 867 agent and 30 Chromium tests plus isolated image checks.
-    [Grouping edits](../services/camera/README.md#dashboard-visit-edits)
-    start off. Companion 878abbd updates coverage and wire notes.
-    No deployment, device changes or real notifications.
-- [x] **CAM-08c — Bring visits to personal phones.**
-  Android. Implement scoped history, private playback and evidence detail.
-  Test mock HTTPS, keyguard, large text, interruption and clearing on revoke.
-  - Follow the [paired contract](api-reference.md#authorized-camera-visits).
-    Check playback compatibility with the [synthetic silent clip](../services/agent/frontend/tests/synthetic.mp4).
-    It uses lossless H.264 RGB 4:4:4 with explicit sRGB metadata. Chromium
-    played it. Android decoder support remains unverified. Keep the
-    sequence readable if media is unavailable.
-  - Android 8e8f65b, 2026-12-22. [Camera visits](../../havencore-companion-app/docs/mobile-design.md#camera-visits)
-    passed debug assembly, lint, all 395 simulated tests and the 144-route
-    coverage check. [Media3](services/camera/verification.md#personal-phone-visits)
-    parsed the fixture. Verified the text fallback without a decoder.
-    Hardware playback and color remain open. No deployment, installation
-    or real notifications.
 - [x] **CAM-08d — Group Needs review by unresolved subject.**
   Both. Offer best crops, optional related appearances, per-item exclusions,
   undo and scoped cleanup previews. Test stale groups and permission changes.
   - Server and Android af12fe7, 2026-12-22. [Grouped review](services/face-recognition/README.md#grouped-reviews)
     uses saved face evidence. Tracker keys remain optional. Legacy bursts
     combine only identical crops. Deletion requires an unchanged dashboard
-    preview. [Synthetic checks](services/camera/verification.md#grouped-face-review)
+    preview. Synthetic checks
     passed 230 face, 868 agent, 32 browser and 399 Android tests, both
     builds, lint and 150 route references. No deployment, installation,
     hardware changes or real notifications.
-- [x] **CAM-08e — Build camera setup and profile management.**
-  Server. Add discovery, stream mapping, presets, inheritance, sound choices,
-  quotas, preview, revision comparison, restore and per-camera pause.
-  - Server and companion docs b020c7a, 2026-12-22. [Dashboard setup](api-reference.md#dashboard-camera-setup)
-    manages preapproved shadow inputs, profiles and camera-local pause.
-    [Synthetic checks](services/camera/verification.md#dashboard-camera-setup)
-    passed 233 camera, 870 agent and 34 browser tests, both server builds,
-    an isolated rehearsal and 152 route references. No deployment, device
-    changes or real notifications. CAM-08f can reuse the preview and
-    publication path. Configuration grants remain separate for CAM-08g.
-- [x] **CAM-08f — Edit zones, exclusions and lines accessibly.**
-  Server. Combine drawing with named vertex lists, keyboard controls and
-  replay. Verify mask changes invalidate old derivatives and queued work.
-  - Server, 2026-12-22. [Editor checks](services/camera/verification.md#geometry-editor)
-    passed with 237 camera, 870 agent and 36 Chromium tests and an isolated
-    rehearsal. Mask changes blocked older media, queued frames and notices.
-    Companion documentation only. CAM-08g can reuse the [draft and replay](api-reference.md#camera-geometry-and-replay)
-    with exact camera grants. Keep host exclusions read-only. No deployment,
-    device changes or real notifications. Screen readers and optical
-    alignment still need separate trials.
-- [x] **CAM-08g — Support authorized phone configuration.**
-  Both. Add exact configuration grants and a native editor with preview,
-  revision checks and recovery. Keep administration out of kiosk mode.
-  - Server and Android `2864df3`, 2026-12-22. [Exact setup grants](companion-pairing.md#phone-camera-setup)
-    enable the native editor and synthetic comparison on personal phones.
-    [Local checks](services/camera/verification.md#personal-phone-camera-setup)
-    passed with 874 agent tests, 37 Chromium tests, 413 simulated Android
-    tests and an isolated publish, restore and pause rehearsal. No deployment,
-    installation, device changes or real notifications. TalkBack, physical
-    input and alignment remain separate checks.
 - [x] **CAM-09a — Curate a diverse gallery.**
   Server. Measure coverage, limit duplicates, protect approved photos,
   quarantine uncertain additions and reconcile corrections with the index.
-  - Verified in havencore, 2026-12-22. [Synthetic checks](services/camera/verification.md#gallery-curation)
+  - Verified in havencore, 2026-12-22. Synthetic checks
     passed with 239 face and 874 agent tests plus unchanged mobile coverage.
     Automatic learning and suggestions default off. CAM-09b can use the
     private [gallery read](services/face-recognition/README.md#gallery-coverage-and-suggestions)
     and fresh v2 previews. No paired change, deployment, device access
-    or real notifications. Camera calibration remains separate.
+    or real notifications.
 - [x] **CAM-09b — Guide enrollment and review suggestions.**
   Both. Show missing conditions, selected face and source. Test voluntary
   capture, cancellation, separate consent and discarded samples.
   - Verified in havencore and Android `4e3849b`, 2026-12-22.
     [Guided enrollment](api-reference.md#guided-enrollment) uses a separate
     default-off phone grant and one HA still. Suggestions require review.
-    [Synthetic checks](services/camera/verification.md#guided-enrollment)
+    Synthetic checks
     passed with 243 face, 876 agent, 42 Chromium and 419 Android tests.
     No deployment, installation, household media or real notifications.
     Camera alignment, TalkBack and physical checks remain separate.
-
-#### Deliver and explain useful activity
-
-- [x] **CAM-10a — Simulate household rules.**
-  Server. Resolve modes, presence freshness, schedules and priorities.
-  Replay the [example policies](camera-plan.md#rules-worth-shipping) with
-  an explanation and zero side effects.
-  - Verified in havencore, 2026-12-22. The [agent simulator](services/camera/design.md#replay-household-rules)
-    matched all 21 outcomes offline. [913 isolated tests](services/camera/verification.md#household-rule-replay)
-    passed, including 37 rule checks. No public API changes, deployment,
-    device access or notifications. CAM-10b can reuse the policy and
-    explanations for editing and comparison.
-- [x] **CAM-10b — Configure rules and recipients.**
-  Both. Offer editable policies, dry-run comparison, quiet hours and explicit
-  opt-ins. Test conflicts, missing inputs and revoked destinations.
-  - Verified in both repositories, 2026-12-22. [Policy checks](services/camera/verification.md#camera-policy-editing)
-    passed with 927 agent, 43 Chromium and 426 simulated Android tests,
-    both builds, lint and 165 route references. [Owner selection](companion-pairing.md#camera-rules)
-    separates phone editing, private opt-in and assignment-bound public
-    text. CAM-10c must recheck recipients and rights at dispatch and
-    pickup. Keep delivery off by default. No deployment, installation,
-    device changes, household capture or notifications.
-- [x] **CAM-10c — Deliver deduplicated, permission-aware alerts.**
-  Server. Integrate autonomy with visit updates, priority escalation,
-  digest, expiry and authenticated pickup. Verify only with fake recipients.
-  - Verified in havencore, 2026-12-22. [963 isolated agent tests](services/camera/verification.md#camera-alert-delivery)
-    passed, including 36 alert checks with fake recipients. The companion
-    contract and inventory cover 170 route references. [Delivery](companion-pairing.md#camera-alerts)
-    defaults off and requires an exact policy revision. CAM-10d should
-    use [paired pickup](api-reference.md#camera-alert-pickup), stable replacement
-    IDs and separate posting receipts. Keep public previews independently
-    approved. No deployment, installation, devices, capture or real notices.
-- [x] **CAM-10d — Open alerts on phones and shared displays.**
-  Both. Add private phone detail and separately approved public previews.
-  Test lock, mute, expiry, revocation and unrelated tablet isolation.
-  - Verified in both repositories, 2026-12-22. [Checks](services/camera/verification.md#opening-camera-alerts)
-    passed for 973 isolated agent tests, 43 dashboard tests, 440 Android
-    tests, both builds, Android lint and 171 route references. The private
-    viewer rechecks delivery and visit grants. [Public snapshots](companion-pairing.md#public-camera-snapshots)
-    require an explicit public HA view, local opt-in and a tap. No deployment,
-    installation, device access, household capture or real notifications.
-- [x] **CAM-11a — Select short clips and key moments for Glimmer.**
-  Server. Test timed evidence selection against the 32-frame loader with
-  generated clips. Add a local-only queue and factual fallback.
-  - Verified in havencore, 2026-12-22. The [CPU loader check](services/camera/verification.md#timed-scene-evidence)
-    recovered a one-frame action missed in the full 30 s clip. Both selected
-    windows, a still and a pair preserved it. All 990 isolated agent tests
-    passed. CAM-11b can use the [internal queue](services/camera/design.md#select-the-moments-that-matter)
-    with a scoped reader and a chat and speech activity check. Model replies
-    were simulated. No automatic submissions, deployment or device changes.
-- [x] **CAM-11b — Summarize arrivals, departures and unusual movement.**
-  Server. Combine structured context and optional validated descriptions.
-  Test conflicting presence, gaps, repeated approaches and a parked vehicle.
-  - Verified in havencore, 2026-12-22. All 1,011 isolated agent tests
-    passed. [Synthetic visits](services/camera/verification.md#movement-summaries)
-    covered all four cases, independent face matches, simulated Glimmer
-    replies and revocation. CAM-11c can reuse `read_snapshot` and the
-    [scoped findings](services/camera/design.md#summarize-movement).
-    A carrying hint alone establishes no delivery. No deployment, live
-    capture, device changes or real notifications.
-- [x] **CAM-11c — Track possible deliveries and removals.**
-  Server. Check before and after scenes, obstruction, weather reminders
-  and single-item follow-ups with synthetic visits.
-  - Verified in havencore, 2026-12-22. All 1,046 isolated agent tests
-    passed. [Synthetic clips](services/camera/verification.md#doorstep-comparisons)
-    covered placement, movement, obstruction, removal, opt-in weather
-    reminders and a second item. The [internal tracker](services/camera/design.md#compare-doorstep-visits)
-    needs a known clear reference and produces dry-run notices only.
-    CAM-11d can reuse scoped visit reads and source times. No deployment,
-    household capture, device changes or real notifications.
-- [x] **CAM-11d — Build wildlife and activity digests.**
-  Both. Group encounters, expose uncertain species and add a browsable
-  gallery and recap. Verify animal-only events skip face work.
-  - Verified in havencore and havencore-companion-app, 2026-12-22.
-    The [recap](api-reference.md#wildlife-and-activity-recap) uses existing
-    history, sound and clip grants. [Synthetic verification](services/camera/verification.md#wildlife-and-activity-recap)
-    passed 240 camera, 1,051 agent, 44 dashboard and 445 Android tests.
-    Animal-only tracking skipped alignment and face matching. Android
-    build, lint and mobile coverage passed. CAM-11e can reuse the scoped
-    observation window and source visit IDs with a verified caller.
-    No deployment, household capture, device changes or real notifications.
-- [x] **CAM-11e — Answer scoped questions about camera history.**
-  Server. Add time and zone search, evidence references and coverage gaps.
-  Test tool schema parity, caller identity, ambiguous times and privacy.
-  - Verified in havencore, 2026-12-22. The [paired question API](api-reference.md#private-camera-history-questions)
-    keeps results out of chat and memory. A phone cannot identify the
-    speaker. [Synthetic checks](services/camera/verification.md#private-history-questions)
-    passed 1,085 agent tests, the isolated shadow rehearsal, Ruff and
-    mobile coverage. Companion wire and coverage docs only. CAM-12a
-    can start with the private supervisor health report and keep camera
-    permissions separate. No deployment, household capture, device
-    changes or real notifications.
-
-#### Maintain and release
-
-- [x] **CAM-12a — Surface camera health and performance.**
-  Both. Show per-camera status, stream quality, recognition and rejection
-  reasons, resource pressure and fallback. Test stale and missing metrics.
-  - Verified in havencore and havencore-companion-app, 2026-12-22.
-    [Camera health](api-reference.md#camera-health) uses visit access with
-    separate people and sound checks. [Synthetic checks](services/camera/verification.md#camera-health)
-    passed 242 camera, 244 face, 1,087 agent, 45 dashboard and 449 Android
-    tests plus isolated replay, builds, Android lint and mobile coverage.
-    CAM-12b can use these readings for simulated advice with fake HA.
-    No deployment, household capture, device changes or real notifications.
-- [x] **CAM-12b — Preview calibration and reversible HA setting changes.**
-  Server. Simulate sensitivity and delay advice, capability bounds,
-  owner-reviewed write, readback, conflicts and restore using fake HA.
-  - Verified in havencore, 2026-12-22. The dashboard [simulator](api-reference.md#camera-calibration-simulator)
-    uses labeled examples and separate change and restore reviews.
-    [Synthetic checks](services/camera/verification.md#camera-calibration-simulator)
-    passed 1,120 agent tests, the dashboard build, 46 browser tests and
-    mobile coverage. Companion docs only. Physical calibration remains
-    separate. No deployment, household capture, device changes or real
-    notifications. CAM-12c can reuse the deterministic replay examples.
-- [x] **CAM-12c — Package the benchmark and extension kit.**
-  Server. Include a sample adapter, contract tests, dependency and model
-  manifests, repeatable resource and video comparison reports and upgrade guide.
-  - Verified in havencore, 2026-12-22. The [0.23.0 kit](../services/camera/EXTENDING.md)
-    includes adapter contracts, model and dependency manifests and generated
-    references. [Repeated comparisons](services/camera/verification.md#extension-kit)
-    matched for the sample, CPU SSD and video. All 252 camera and 14 host
-    tests passed, plus seven offline vLLM loader cases. CAM-12d can reuse
-    the kit for compatibility checks. Model interpretation and hardware
-    remain separate. No deployment, household capture, device changes
-    or real notifications.
-- [x] **CAM-12d — Rehearse migration, coexistence and rollback.**
-  Both. Run isolated end-to-end replay, compatibility, privacy, accessibility,
-  failure and recovery suites. Record remaining hardware gates separately.
-  - Verified in both checkouts, 2026-12-22. The [rehearsal](services/camera/verification.md#isolated-release-rehearsal)
-    preserved the pause, masks, current grants and history after restoring
-    PostgreSQL and reverting the worker. A virtual day covered 24 stalls.
-    Passed 252 camera, 245 face, 1,120 agent and 46 dashboard tests.
-    [Android](../../havencore-companion-app/docs/companion-roadmap.md#implementation-handoff)
-    passed assembly, lint, coverage and all 39 visit tests. The last
-    full run passed 450/451. The speaker timeout passed separately.
-    Keep [hardware checks](#device-checks) open, including memory monitoring
-    during the soak. No deployment, installation, household capture,
-    device changes or real notifications.
 
 ## Device checks
 
@@ -1842,8 +1068,7 @@ available and seven disabled Home Assistant views. All three enabled
 stills decoded in memory, two at 4608 × 1728 and one at 7680 × 2160.
 Home Assistant may cache stills. This checks image access only.
 The existing face service reported ready and connected to MQTT.
-No visit worker was running in Compose. `GET /api/camera-visits/access`
-returned 503. No images saved, service changes or notifications.
+No images saved, service changes or notifications.
 
 **Kiosk, 2026-12-23 UTC.** After the [Ask Selene rollout](#deployment-and-hardware-evidence),
 the tablet held the screen awake on AC at 80 percent with charging
@@ -1851,72 +1076,11 @@ paused and Android Stay awake off. The full 30-minute timeout, touch
 return, real voice timing, echo and TalkBack remain open. No changes
 to the listening or lookup preferences.
 
-**One-login front walk, 2026-12-23 UTC.** One approved timing and
-tracking run reached both verified sizes, with no resets in 140 s.
-[Both passes](services/camera/verification.md#live-one-login-walk)
-corresponded to person tracks, with 16 and 56 matched frames. The
-vehicle was stationary. All 19 timing attempts timed out, leaving
-feed alignment unresolved. Verified removal of the temporary reader
-and its inputs. Investigate offline. No head crops, matching, retention,
-deployment or alerts.
-
-
-**Front camera walk, 2026-12-23 UTC.** The owner approved video timing
-and tracking only, up to three minutes. Two initial starts used the wrong
-camera and are excluded. A separately approved check pinned the corrected
-source. The main reader reset on a format change after 21 packets at
-7680 × 2160. No preview or walk cue. [Results and cleanup](services/camera/verification.md#front-camera-walk)
-confirm removal of inputs, connections, processes and containers.
-No timing or pass result. The [later startup checks](services/camera/verification.md#one-login-front-walk)
-used generated inputs only. A new walk and
-any later history pilot require separate decisions.
-
-**CAM-16 direct motion, 2026-12-23 UTC.** With separate authorization
-for one camera, the temporary CPU reader processed both owner-confirmed
-passes without waiting on HA, decoded earlier high-resolution video in
-memory and stopped early. No saved footage, audio, identities, learning,
-new alerts or production change. Trial credentials and containers removed.
-The [results](services/camera/verification.md#direct-motion-trial)
-separate live behavior from later offline changes. Further trials and
-rollout remain separate.
-
-**CAM-16 limited comparison, 2026-12-23 UTC.** The owner authorized
-one temporary passive mirror after a private metadata review and
-confirmed the source had no exclusions or pauses. The CPU worker
-processed both test passes without scan gaps but confirmed no person
-track. Stopped early, removed the isolated trial and verified the
-original face service, broker connection, HA list and grants.
-The owner separately allowed inspection of the two existing test
-stills. See [results and limits](services/camera/verification.md#temporary-camera-comparison).
-Keep processing off pending [diagnostics](todo.md#camera-service-follow-ups)
-and separate approval. The full preflight and kiosk checks remain open.
-
-**Camera dashboard, 2026-12-23 UTC.** The approved release and metadata
-check passed. Every linked HA camera device had an available view.
-Disabled entities stayed disabled. See the
-[first run](services/camera/runbook.md#first-run). No camera setting
-change, physical phone or kiosk check, live recognition trial or
-processing cutover was part of this check.
-
-**Two-pass USB Coral, 2026-12-23 UTC.** The [placement comparison](services/camera/verification.md#two-pass-coral-comparison)
-used the physical accelerator with one generated camera. Without extra
-searches, Fluent on Coral and Clear on CPU reduced person confirmation
-p95 from 419 to 162 ms and total CPU work by 27%. Sharing the device with
-searches on dropped Clear below 10 samples/s. The pilot remains CPU
-only. No camera access, matching, installation or deployment.
-
-**USB Coral, 2026-12-22.** The [synthetic hardware check](services/camera/verification.md#usb-coral-results)
-verified delegated inference and 55.53–56.58 tiled calls/s. All 72 scans
-from three simulated cameras finished within 200 ms. Separately, ONNX
-fallback completed 26/36 scheduled scans at 200 ms and 36/36 at 400 ms.
-No camera access, device setting changes or physical unplug.
-
-**Extended camera trials are pending.** Follow the [operator runbook](services/camera/runbook.md)
-and [rollout gates](next-steps.md#owner-approved-rollout)
-separately for USB re-enumeration, competing workloads, HA and kiosk
-connection limits, day and IR calibration, opt-in audio, one-camera shadow
-comparison, authorized pilot, phone and tablet checks and sustained operation.
-No purchase, deployment, setting change or recording follows from the queue.
+**Earlier camera trials.** The front camera walks, CAM-16 comparisons
+and USB Coral checks from 2026-12-22 and 2026-12-23 tested the shadow
+and pilot code that was [removed on 2026-12-24](#camera-work). Their
+records are in Git history. Current results for the live worker are
+under [camera goals and status](next-steps.md#camera-goals-and-status).
 
 The [HC-25 extended tablet trial](../../havencore-companion-app/docs/kiosk-design.md#extended-device-trial)
 remains open. The initial read-only pairing reported to the owner feed.
@@ -1938,7 +1102,7 @@ remains open for the configurable kiosk builds.
 
 | Project | Owner | Next decision |
 |---|---|---|
-| [Dashboard follow-ups](../../havencore-companion-app/docs/mobile-coverage.md#remaining-work) | Both | Track the 35 partial or open groups separately from HC-18–25. Android owns chat rendering, clear and paging. Both need extended paired visit filters. Server grants are needed for saved history, voice administration, Music Assistant, memory jobs, advanced routines, camera zones, profile changes, cleanup, provider switching and redacted logs. |
+| [Dashboard follow-ups](../../havencore-companion-app/docs/mobile-coverage.md#remaining-work) | Both | Track the 34 partial or open groups separately from HC-18–25. Android owns chat rendering, clear and paging. Server grants are needed for saved history, voice administration, Music Assistant, memory jobs, advanced routines, camera zones, profile changes, cleanup, provider switching and redacted logs. |
 | Shared tasks and shopping | Both | Check available HA to-do lists. Choose stable item IDs and completion semantics before exposing tools and UI. See [server backlog](todo.md#agent-tool-surface--additions). |
 | Calendar | Both | Choose one source of truth for edits. Existing HA read/create and deferred CalDAV work are in [todo.md](todo.md). |
 | Phone capabilities | Both | Add a typed result path for cancellation, denial, launch and completion. Decide which capabilities each paired device offers. |

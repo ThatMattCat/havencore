@@ -141,8 +141,20 @@ compose `command`).
 
 The camera worker's Clear detector also uses Docker `device_ids`. `CAMERA_GPU`
 defaults to `FACE_RECOGNITION_GPU`. `CAMERA_GPU_LIMIT_MIB` (default 2048)
-caps its memory, and a full GPU sends that clip to the CPU. See the
-[live worker notes](../services/camera/README.md#live-worker).
+caps its memory, and a full GPU sends that clip to the CPU.
+
+```bash
+# Camera worker (compose `camera` service). All optional.
+#CAMERA_GPU="4"               # Host GPU index for the Clear detector. Default FACE_RECOGNITION_GPU
+#CAMERA_GPU_LIMIT_MIB="2048"  # Most GPU memory the Clear detector may take before using the CPU
+#CAMERA_MAX_GB="100"          # Event storage limit. The oldest events are deleted past it
+#CAMERA_QUIET_MS="20000"      # Quiet time before an open event closes
+#CAMERA_KEEP_EMPTY="0"        # 1 keeps the video of events with nothing moving
+```
+
+The camera address and login are not environment variables. `scripts/cam`
+saves them to `~/.havencore-camera/login`. See the [camera service](services/camera/README.md)
+and the [live worker notes](../services/camera/README.md#live-worker).
 
 #### Pronunciation Tuning
 
@@ -597,6 +609,11 @@ NTFY_PUBLISH_TOKEN=""                   # optional bearer token for self-hosted 
 
 # Handler inputs
 AUTONOMY_BRIEFING_CAMERA_ENTITIES=""    # comma-separated camera entity_ids
+
+# Still read, but the camera source was removed on 2026-12-24.
+# Keep both at these empty defaults. See companion-pairing.md#camera-alerts.
+AUTONOMY_CAMERA_ALERTS='{}'
+AUTONOMY_CAMERA_PRESENCE=""
 AUTONOMY_ANOMALY_WATCH_DOMAINS="binary_sensor,lock,cover"
 
 # Optional event-driven dispatch surfaces (off by default — the cron

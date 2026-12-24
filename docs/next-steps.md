@@ -46,9 +46,11 @@ face, a real animal and browser playback are still unverified.
 - **Alerts.** None from this worker. Existing routines remain in charge.
 
 Run and change it with the [live worker notes](../services/camera/README.md#live-worker).
-The earlier shadow and pilot code is unused.
+The earlier shadow, pilot and visit code was removed on 2026-12-24. Only
+the paired visit, rule, alert and setup routes remain for the installed
+Android app. They have no source and answer 503.
 
-[Live checks](havencore-project.md#device-checks) · [Front camera walk](services/camera/verification.md#live-one-login-walk)
+[Live checks](havencore-project.md#device-checks) · [Camera service](services/camera/README.md)
 
 ## Next steps
 
@@ -72,7 +74,3 @@ Push only on request.
 
 Read-only camera checks are part of development. Changing the recorder,
 deploying services, installing apps or sending alerts needs an owner request.
-
-### Coral load check
-
-Performance with several real cameras active at once is unknown.

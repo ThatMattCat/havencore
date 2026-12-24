@@ -1,8 +1,9 @@
 # Face Recognition Service
 
-For planned changes to capture, matching, review and sound events, see
-the [HavenCore camera plan](../../camera-plan.md). This guide describes
-the current service.
+This guide describes the current service. The always-on
+[camera worker](../camera/README.md) is a separate service. It calls the
+[track face routes](#on-demand-identify) here. The camera pilot guard,
+mirror, track socket and visit erasure were removed on 2026-12-24.
 
 Identifies known people seen by Reolink cameras (or any camera Home Assistant exposes), persists detection history, and publishes results to MQTT for HavenCore and other subscribers. The service is **log-only** — no access-control enforcement; the architecture is shaped so a "welcome home" or smart-lock action can subscribe to the same MQTT topics later without schema changes.
 
@@ -183,128 +184,6 @@ All views must agree. A mix of names or a match and a miss records
 identify the same person, the weakest winning similarity controls
 automatic learning. When all miss, history keeps the highest available
 similarity. The `confidence` field represents cosine similarity.
-
-### Visit erasure
-
-For [isolated visit review](../../../services/camera/README.md#review-generated-visits)
-or a [guarded pilot](#pilot-ownership), set `HAVEN_VISIT_ERASURE_TOKEN_FILE` to the private file holding the
-separate erasure token. Leave it unset in normal operation. With the
-setting present [profile deletion](../../../services/face-recognition/app/db.py)
-locks the profile and requires [camera confirmation](../../../services/face-recognition/app/visit_erasure.py)
-at `http://camera-shadow:6070/v1/erase-profile` before committing the
-gallery deletion. A missing credential, timeout or mismatched reply
-returns 503. Retry deletion while keeping access restricted. The camera
-can already have completed its part, which is idempotent. Do not bypass
-this path with SQL or remove the setting while linked history survives.
-Camera 0.35.0 removes [measured paths](../../../services/camera/README.md#measured-object-paths)
-for the linked physical tracks, including their retained continuations.
-The matcher remains read-only. Review adds no gallery image or vector.
-
-### Pilot ownership
-
-For the [single-camera pilot](../../../services/camera/README.md#single-camera-pilot)
-only, configure `FACE_REC_PILOT` as three space-separated values, for example
-`entry camera.demo 0123456789abcdef0123456789abcdef`. These are the logical
-camera, exact HA entity and media catalog UUID in lowercase hex. Use an
-enabled face service with [visit erasure](#visit-erasure) and the shared
-private socket directory described below. Normal Compose leaves it off.
-
-The [guard](../../../services/face-recognition/app/camera_guard.py)
-holds a process lock before accepting MQTT or manual triggers. A matching
-pilot holds the capture lock through reader shutdown. The selected
-camera cannot run a legacy burst without a fresh permission from the
-explicit switchback service. A denied manual trigger returns 409.
-Denied MQTT triggers produce no mirror, lifecycle, detection or result.
-Retained messages and triggers queued before switchback cannot start a
-burst. A permitted burst holds the capture lock through result publication
-and rechecks permission before each frame, matching, persistence, learning
-and result. Unrelated valid camera entities keep their original paths.
-
-Keep the guard configured across restarts and switchback. Restart the
-pilot against a renewed face guard. Missing permissions stop capture.
-The guard covers the exact mapped entity. Resolve aliases, other brokers,
-old services and queued automation work in [preflight](../camera/preflight.md).
-Enrollment, explicit snapshots and live tiles have separate permissions.
-
-### Private track matcher
-
-CAM-05d adds [TrackMatcher](../../../services/face-recognition/app/track_matcher.py)
-for the [camera selector](../../../services/camera/README.md#face-selection).
-CAM-14d connects it to [private face replay](../../../services/camera/README.md#private-face-replay).
-The face-service lifespan starts the [socket listener](../../../services/face-recognition/app/track_socket.py)
-only when the face service is enabled and `FACE_REC_TRACK_PROFILES`
-is supplied. Leave this variable unset in normal operation. There is no
-HTTP route, Compose mount or shadow caller.
-
-For isolated tests, use disposable PostgreSQL and a synthetic gallery,
-with MQTT disabled. Map each stable camera ID to an existing
-[day and IR profile](#camera-quality-profiles) in the face process.
-For example, `{"demo_entry":"camera.demo"}` requires the corresponding
-`camera.demo` quality settings. Use one to 32 unique bindings.
-A missing profile, duplicate key, unavailable model file or unsafe
-directory prevents startup. The detector, recognition and other loaded
-ONNX files must remain immutable through startup and use.
-
-Share only the dedicated `/run/haven-face` directory with the isolated
-camera worker, using the same numeric user. The listener requires mode
-0700 and creates `matcher.sock` at 0600. The client checks both owners,
-types and modes before connecting. Keep this mount inaccessible to other
-services. Stop the listener before discarding a test directory. It
-refuses to replace an existing socket.
-
-In guard mode, configure only the mapped camera and entity. A pilot
-request adds the current UUID `run_id`. The listener checks it against
-the locked producer before processing and before returning a decision.
-Replay omits the field and uses a separate unguarded test listener.
-The [guarded rehearsal](../../../services/camera/README.md#rehearse-the-guarded-matcher)
-checks both ownership modes, changed references and in-flight erasure
-with disposable inputs. The synthetic review case and
-[full-resolution rehearsal](../camera/verification.md#full-resolution-guarded-matching)
-delete a fixture profile through the [visit erasure hook](#visit-erasure).
-The latter checks that a different visitor's review and path survive.
-
-Each match connection carries one newline-terminated JSON header up to 1,024
-bytes with `schema_version=1`, a fresh UUID `request_id`, the logical
-`camera` and ordered `views`. Each view declares `width`, `height` and
-a half-open `owner` rectangle. Concatenate exactly three RGB bytes per
-pixel in row order, up to 2,097,152 pixels per view, then half-close
-the request. One request at a time has up to a second. Overload or a
-failed request leaves a gap in recognition. The native worker keeps
-its slot after cancellation until inference exits.
-
-Each call receives one to three masked RGB crops for the same continuous
-person segment. The camera service has already joined the panorama. Run
-single-region detection on each crop and check ownership before quality
-ranking. Apply the same view agreement, margin and gallery checks as the
-HA path. Recheck matched references and the person in PostgreSQL. Return
-the schema version and request UUID, a `result` with the outcome, reason
-or selected region and scores, review quality flag and optional person
-ID, and a `revisions` object. No embedding leaves the face service.
-The matcher creates no snapshot, detection row, reference, review or MQTT
-message. The companion upload path remains separate.
-
-Both revision strings are lowercase SHA-256 digests. `model` covers
-the loaded weight files, pack, detector size, matching thresholds,
-quality floor and bound profile. `gallery` covers the ordered SQL image,
-person and vector point IDs with their PostgreSQL row versions. Read it
-under the gallery lock before and after inference and discard a changed
-result. Rebuilds that update the same image invalidate earlier work.
-The digest tracks SQL references. Auditing vector contents is separate.
-Restoring SQL may change row versions. Treat different gallery revisions
-as distinct when comparing visits.
-
-The [isolated Clear writer](../../../services/camera/README.md#review-and-deletion-during-replay)
-uses a separate connection for a final check. Its single newline-terminated
-JSON header has `schema_version=2`, fresh `request_id`, `camera`, locked
-`run_id` and the exact `model` and `gallery` digests. There are no views
-or pixels. An unguarded listener refuses the request. A busy gallery
-also refuses it immediately because deletion can already be waiting
-for the camera transaction. On success the listener echoes the request
-UUID as 32 lowercase hex characters and a newline under the gallery
-lock. The camera allows 400 ms for acknowledgement. It closes the
-socket after commit or rollback. The one-second server bound releases
-the lock if the writer stalls. No response, a mismatch or a timeout
-prevents publication. Keep the existing v1 request for inference.
 
 ### Gallery coverage and suggestions
 
@@ -510,12 +389,6 @@ orphan points.
 `detection_id` on the result topics is the UUID of the inserted `face_detections` row. Downstream consumers (e.g. the agent's autonomy `sensor_events` normalizer) use it to synthesize the snapshot URL `{AGENT_INTERNAL_BASE_URL}/api/face/detections/{detection_id}/snapshot` for notification attachments.
 
 `no_frames` outcomes (HA `camera_proxy` returned zero decoded frames — capture itself failed) are still intentionally not published; there's nothing to attach.
-
-The optional [camera comparison](../../../services/camera/README.md#passive-legacy-comparison-and-rollback)
-copies samples from this same MQTT burst for explicitly mapped inputs.
-The face bridge remains responsible for capture, gallery policy, status and
-results. The observer cannot submit a trigger, publish a face outcome or
-delay the next capture waiting for an HTTP reply. The override is off by default.
 
 The HA-side automation that fires the trigger is documented in [`docs/integrations/home-assistant.md` → Face recognition camera triggers](../../integrations/home-assistant.md#face-recognition-camera-triggers).
 
@@ -841,7 +714,7 @@ still work per detection. No visit evidence enters the household gallery.
   JPEGs with the same verified face box on the same camera. Pre-region
   photos stay separate and require fresh verification in Review face.
   MQTT IDs, time, proximity and visit membership cannot establish identity.
-  Shadow capture and the read-only track matcher still create no reviews.
+  The camera worker's track face routes create no reviews.
 - Rank groups by newest observation, then pick the highest quality
   available photo, breaking ties by capture time and ID. Each row adds
   `revision`, opaque `group_revision`, available `appearances` and a

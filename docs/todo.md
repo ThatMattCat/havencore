@@ -32,9 +32,9 @@ The [device trial](havencore-project.md#device-checks) is tracked separately.
 
 The [camera goals and status](next-steps.md#camera-goals-and-status)
 replace the old task list. Use only real feeds or recordings from
-the owner's cameras. [Continuous recording](camera-plan.md#continuous-recording-plan)
-and storage on a network share remain longer-term ideas. Frigate is
-the current recorder.
+the owner's cameras. The [camera worker](services/camera/README.md) records
+events only. Continuous recording and storage on a network share remain
+longer-term ideas. Frigate is the current recorder.
 
 ## Stretch goals
 

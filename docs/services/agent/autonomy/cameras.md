@@ -11,6 +11,11 @@ separate current snapshots from household profile and detection review.
 owner-selected HA automation events and allow a temporary view of one
 authorized camera. They run independently of the MQTT pipeline below.
 
+The always-on [camera worker](../../camera/README.md) records and analyses
+front camera events. It sends no alerts and publishes nothing on these
+topics. The earlier shadow and visit alert policy was removed on
+2026-12-24. Keep `AUTONOMY_CAMERA_ALERTS` at `{}`.
+
 ## Topic contract
 
 Every camera/sensor source that wants its events triaged by autonomy
@@ -129,7 +134,7 @@ generalizes across deployments.
 
 Two ways:
 
-1. **Dashboard** (recommended). Open [Cameras → All cameras](../../camera/runbook.md#first-run)
+1. **Dashboard** (recommended). Open **Cameras → All cameras**
    and select **Set location** or the existing location. Saves go
    straight to the `camera_zones` table. The autonomy engine refreshes its
    in-memory zone cache via `LISTEN/NOTIFY` so changes apply immediately —

@@ -61,7 +61,7 @@ CLI display assignment switches it to individual access.
 
 | Starter | Initial access |
 |---|---|
-| Owner | All original phone permissions, including display management eligibility. Visit, clip, sound and camera setup grants start off |
+| Owner | All original phone permissions, including display management eligibility. Visit, clip, sound and camera setup grants start off and [have no source](#phone-camera-setup) |
 | Administrator | Owner permissions except memory changes and face review |
 | Adult | Reminders, home inventory, selected controls, speakers and Android audio |
 | Child | Reminders and receiving room audio |
@@ -483,17 +483,16 @@ separate from these grants.
 
 ## Camera and people access (HC-16)
 
-[All cameras](services/camera/runbook.md#first-run) lists Home Assistant
+The dashboard's **Cameras → All cameras** tab
+([routes](api-reference.md#dashboard-camera-overview)) lists Home Assistant
 entities without a person sensor or worker. Dashboard still access is
 shared by everyone who can reach the dashboard. It never grants phone
 or kiosk access. Revoking it leaves existing paired access intact.
 
-[Camera setup](../services/camera/README.md#dashboard-camera-setup),
-profiles and [geometry edits](api-reference.md#camera-geometry-and-replay)
-use trusted dashboard administration or a separate [phone setup grant](#phone-camera-setup).
-The dashboard has no login. Keep it on a restricted operator network. Pairing, visit history, live
-tiles and people review grant no setup authority. Pausing the shadow
-worker leaves separately configured HA and kiosk playback in place.
+The dashboard has no login. Keep it on a restricted operator network.
+The [live camera worker](services/camera/README.md) and its **Events** tab
+are dashboard only. No paired grant reaches them. The earlier camera
+setup, visit, rule and alert grants [have no source](#phone-camera-setup).
 
 Use only on an unlocked, personal phone. Pairing and room inventory alone
 grant no photos. Each command replaces just the named grant. Match the
@@ -606,371 +605,61 @@ Revocation cannot recall a dispatched action or a photo already received.
 
 ## Phone camera setup
 
-CAM-08g requires the [private setup integration](../services/camera/README.md#dashboard-camera-setup).
-Only grant it to a trusted personal phone. It can start and pause shadow
-processing, change exclusions, opt into bound microphone analysis, shorten
-retention and add reusable profiles. It cannot change host exclusions,
-physical devices, source references or recording permissions.
-Use a fresh service ID when replacing a camera. Revoke the retired ID.
+The shadow, pilot and visit camera work was removed on 2026-12-24 in
+favour of the [live worker](services/camera/README.md). This section and
+the three below cover what is left of it on the paired side.
 
-Under **Permissions → Camera activity**, enable **Camera setup**
-(`camera_configure`) for this phone or its role. Add each exact camera
-service ID under **Setup cameras** on the phone pairing (`config_cameras`).
-Review the list and save. No starter role grants this. Removing the
-permission clears its targets. The local owner command replaces the
-list for an individual phone. Omit targets to clear it.
-
-```sh
-docker compose exec agent python -m selene_agent.devices camera-setup PAIRING_UUID demo_entry
-docker compose exec agent python -m selene_agent.devices camera-setup PAIRING_UUID
-```
-
-On an unlocked phone, open **More → Camera setup**. Select a camera,
-edit its [settings and shapes](../../havencore-companion-app/docs/mobile-design.md#camera-setup),
-name the revision and preview it. With a keyboard, focus the selected
-point and use arrows for 0.01 steps or Shift+Arrow for 0.001. Check X
-and Y before leaving the editor. Review any exposed areas before
-publishing. **Compare and restore** keeps the current geometry.
-The setup revision names the shadow worker and its configured source.
-Test the main or sub role to read an approved local file or
-briefly open a [private RTSP feed](../services/camera/README.md#private-rtsp-inputs)
-even while paused. Compare the requested role with the input shown
-beside the dimensions. A role swap moves calibration
-with the feed. HA labels report availability independently. Publishing
-starts the preview and, with positive pre-roll, buffers main video in
-memory. Dimensions alone do not establish continuous coverage.
-**Pause shadow processing** needs a separate confirmation on the phone. It
-stops the shadow worker. The physical camera, existing face service,
-its routines and kiosk streams can continue. Existing routines can still
-send alerts. Keep [agent alerts](#camera-alerts)
-disabled for shadow sources regardless of the setup screen. If the result is
-uncertain, refresh and inspect the active revision before taking further
-action. Revoking a grant cannot cancel a write already dispatched.
-The [paired API](api-reference.md#paired-camera-setup) never returns
-camera media or household discovery results.
+The **Camera setup** permission (`camera_configure`, `config_cameras`),
+the `devices camera-setup` command and the paired
+[`camera-setup` routes](api-reference.md#paired-camera-setup) still exist
+because the installed Android app may use them. They have no source and
+the routes answer 503. Do not grant it. It will be removed together
+with the Android **Camera setup** screen.
 
 ## Camera rules
 
-CAM-10b is a dry run. It saves future choices without enabling live
-delivery. On a trusted dashboard with [camera setup](#phone-camera-setup)
-configured, open **Cameras → Setup & profiles**. Choose a service camera,
-then **Rules and recipients**. Each camera starts with history only,
-UTC and no recipients. Set the time zone, sleep schedule and quiet hours.
-Add rules and choose the one to test. **Compare dry run** shows how the
-same sample fares under both revisions. Expand a case to see why.
-The example beside the save button shows the effective result. If quiet
-hours hold Priority, the example stays in History. The comparison sends nothing.
-
-**Check camera inputs before saving.** The agent uses the private
-[visit read](../services/camera/README.md#agent-visit-reads) to check every
-proposed rule against the current worker. If the worker emits dwell at
-one and two seconds, a three-second rule stays in History. Choose an
-available time or have the operator configure that exact timer for the
-zone and class. Saving a rule cannot change capture settings. A missing
-input can also change which rule wins, so one unsupported rule blocks
-delivery for the whole policy. You can still save choices, change
-recipients or withdraw consent. After correcting the inputs or restoring
-the read connection, compare and save again. A successful check says
-only that the worker is configured to produce those facts.
-
-| Selection | What it permits |
-|---|---|
-| Edit rules | A personal phone with Camera setup for this ID can change rules and timing. It cannot see or select other devices. |
-| Private alerts | A personal phone with Visit history for this ID can opt in. The invitation alone never enables alerts. |
-| Public room alert | Approve only the generic text “Camera activity” for the current display assignment. Requires room alert authority. No image, audio, name or private details. Tablet consent and playback remain separate. |
-
-Use the full pairing ID to tell similar labels apart. Review the selected
-access list before saving. On a selected unlocked phone, open **More →
-Camera rules**. Choose **Private alerts on this phone** and confirm opt-in
-or opt-out. This choice applies to that phone and camera and clears draft
-edits. Editing and accepting are independent. No push registration or
-reminder grant is a substitute for this consent.
-
-Remove a selection on the dashboard to withdraw it. Removing the underlying
-phone permission also removes its selection. Regranting visit history
-requires a new invitation and acceptance. Reassigning a room requires a
-new public approval. Revoke access before retiring a camera ID and use a
-new ID for a replacement. If a save is uncertain, reload the [current
-revision](api-reference.md#camera-rules-and-recipients) before doing anything else.
+Camera rules, recipients and the dry-run comparison have no source since
+2026-12-24. The dashboard **Rules and recipients** panel is gone. The
+paired [`camera-rules` routes](api-reference.md#camera-rules-and-recipients)
+stay registered for the installed app and answer 503. They will be
+removed together with the Android **Camera rules** screen.
 
 ## Camera alerts
 
-CAM-10c and CAM-10d use separate [paired inboxes](api-reference.md#camera-alert-pickup)
-for phones and shared displays. Delivery is off by default. Saving or
-accepting [camera rules](#camera-rules) alone never starts it.
+Nothing creates camera alerts since 2026-12-24. The live worker sends
+none. The paired phone and display
+[camera alert routes](api-reference.md#camera-alert-pickup) stay
+registered for the installed app until a coordinated removal.
 
-**Leave `AUTONOMY_CAMERA_ALERTS` at `{}` outside isolated tests.**
-The updated agent [blocks shadow and replay alerts](services/camera/readiness.md#delivery-boundary).
-Older agents could send them even with dry-run camera settings.
-Only the [guarded pilot](../services/camera/README.md#single-camera-pilot)
-can authorize a production writer. Existing face routines and household
-automation alerts remain separate. Updated agents require the
-[reviewed camera inputs](services/camera/readiness.md#what-a-preview-proves)
-and a healthy writer. A degraded microphone can block even video alerts.
+**Leave `AUTONOMY_CAMERA_ALERTS` at `{}` and `AUTONOMY_CAMERA_PRESENCE`
+empty.** The agent still reads both, but no camera source can satisfy
+a selected policy revision.
 
-For an isolated rehearsal use [private visit reads](../services/camera/README.md#agent-visit-reads),
-synthetic cameras and fake recipients. Keep legacy mirror inputs on the
-existing alert path. In the [generated pilot test](services/camera/verification.md#policy-activation),
-the dashboard selects recipients and an editor before pilot review.
-Pilot mode has no setup catalog. An invited phone editor can review
-against its private health report without changing the recipients.
-The operator can select an exact reviewed policy revision in the agent
-environment. For example,
-`AUTONOMY_CAMERA_ALERTS='{"demo_entry":2}'` selects only revision 2 of
-that camera, including its recipient choices. Review the policy **after**
-consent. Every save or consent change advances the revision and stops
-delivery for that entire camera until the operator reviews and selects
-the new revision. An empty object disables the worker. Leave live
-systems unchanged until a separate rollout.
-
-- An optional `AUTONOMY_CAMERA_PRESENCE` names one HA `binary_sensor`
-  reporting whole-house occupancy. On means home and off means away.
-  Use a sensor with regular timestamps. Without fresh data only rules
-  explicitly matching unknown mode can deliver. Sleep and quiet windows
-  use the policy time zone. Autonomy pause and default quiet hours apply.
-- Only an opted-in phone can register a camera wake-up endpoint. The
-  trusted origin is `REMINDER_NTFY_ORIGIN`. Camera registration has its
-  own storage. No reminder permission or general push registration is
-  required. Leave the endpoint unset to rely on authenticated reads.
-- An approved room gets only “Camera activity” through its own short-lived
-  feed. Leave polling off without local consent. The [delivery rules](services/camera/design.md#deliver-camera-alerts)
-  describe expiry, replacement and missed hints.
-
-On an unlocked phone, **More → Camera visits** shows active alerts above
-the visit filter. Tap an alert to open that visit. A digest opens its latest
-visit. **Settings → Enable notifications** and Android notification
-permission allow private notices with the configured UnifiedPush distributor.
-The optional wake-up topic is registered separately for camera pickup.
-Muting notifications leaves the in-app list available. Taps check the
-exact delivery and current visit access. Old notifications cannot reopen
-expired or withdrawn alerts.
+Existing [camera routines](services/agent/autonomy/cameras.md), face
+routines and [household display alerts](#household-alerts-hc-24) are
+separate and still work.
 
 ### Public camera snapshots
 
-1. Choose the display under **Rules and recipients**. Check the exact
-   assignment and reviewed revision with `python -m selene_agent.devices list`
-   in the agent. The display's `active_camera_rules` lists armed targets.
-   A Kiosk role needs `alerts` for messages and `alert_camera` for snapshots.
-2. For public images only, choose a Home Assistant entity whose entire
-   view is safe for anyone by the tablet. Use a dedicated masked source
-   where needed. Camera service masks do not apply to an HA snapshot.
-   In an isolated stack the following example approves a synthetic view.
-   Omit the final entity to withdraw it.
-
-   ```sh
-   python -m selene_agent.devices camera-preview PAIRING_UUID ASSIGNMENT_UUID demo_entry 2 camera.public_demo
-   ```
-
-3. On that tablet unlock **Owner settings → Display and screensaver**.
-   Enable **Show camera activity for this room**. Optionally enable
-   **Allow public camera snapshots** separately. Review **Pause alerts
-   at night** and choose **Save and lock**. Existing automation previews
-   and live tiles do not enable these switches.
-4. Only activity observed after approval can offer **View camera**.
-   A tap fetches current, silent snapshots until hidden, interrupted,
-   dismissed or expired. A snapshot may differ from the original event.
-   A new rule revision or display assignment requires fresh server
-   approval. No visit history, face data, live stream or audio grant
-   comes with this view.
+The `devices camera-preview` command and the display's **Show camera
+activity for this room** and **Allow public camera snapshots** switches
+belong to camera alerts and have no source. Event-bound previews for
+[household alerts](#household-alerts-hc-24) and
+[live kiosk cameras](#live-kiosk-cameras-hc-35) are unaffected.
 
 ## Visit history and evidence (CAM-08a)
 
-[Enable the private read integration](../services/camera/README.md#agent-visit-reads)
-only on a trusted network. The dashboard has no login. Enabling reads
-makes all available history, including identities, sound labels and media,
-accessible to dashboard users. The phone grants below apply only to the
-[paired visit routes](api-reference.md#authorized-camera-visits).
+<a id="phone-event-recordings"></a><a id="dashboard-event-recordings"></a>
+Visit history, evidence, recordings, paths, recap and history questions
+have no source since 2026-12-24. The dashboard **Camera visits** page is
+gone. The visit, clip and sound grants (`visit_read`, `clip_read`,
+`sound_read`), the `devices visits` command and the paired
+[`visits` routes](api-reference.md#authorized-camera-visits) stay for
+the installed app. The routes answer 503. They will be removed together
+with the Android **Camera visits** screen.
 
-On an unlocked personal phone, open **More → Camera visits** or select
-**Visits** beside **Cameras**. Choose a camera, then a visit. Tap a still
-or silent clip to load it. The [sequence](../../havencore-companion-app/docs/mobile-design.md#camera-visits)
-remains available if the phone cannot play the recording. Leaving the
-app closes the private view. The phone checks grants during use and
-discards the page when access changes. It also checks the selected
-recording after download and every ten seconds while open. If a mask
-change, deletion or expiry withdraws it, the phone closes the media.
-Use **Refresh** to check again. [Generated replay](../services/camera/README.md#record-replay-evidence)
-and the [isolated pilot](../services/camera/README.md#single-camera-pilot)
-support recording. Shadow still saves no visit media.
-
-In isolated checks on the [dashboard](services/camera/verification.md#two-pass-dashboard)
-and [personal phone](services/camera/verification.md#two-pass-phone),
-one visit can improve even after activity ends. An open two-pass report
-checks every ten seconds. Tap **Refresh visit** beside the camera on
-the phone to check now. If a report check fails, the private view closes.
-Reconnect and choose **Refresh** to check permissions and reload history.
-On the dashboard, **Refresh** uses the last applied filters. A visit can
-leave the results when a name changes. The two-pass worker saves no
-media, offers no face review and sends no alerts.
-
-- **Preliminary** shows first-pass tracks. **Improved** means a second
-  pass has supplied more detail while the visit is open.
-- **Closed** means activity ended. **Complete** means every current track
-  has second-pass results. **Mixed** keeps some first-pass tracks.
-  **First pass only** keeps the initial results. More detail may arrive.
-  Check coverage gaps separately.
-- The [report stage](api-reference.md#two-pass-visit-reports) can be
-  absent on older services. Track counts and observation counts can
-  differ. A track can have several observations and one person can
-  appear on multiple tracks. A new track starts at its own first point.
-
-On either screen choose **Show object paths** when available. Select a
-subject and use **Play path**, the slider or **Text path timeline**.
-Squares mark separate starts. The timer steps through measurements
-evenly. Read the offsets for elapsed time. Gaps leave the intervening
-movement unknown. The sequence lists zone crossings and, with people
-access, face decisions and quality explanations for individual views.
-
-Paths work without a recording. To seek a subject clip, open a permitted
-silent clip first, then show paths. Only points for that subject within
-the clip can seek it. The diagram uses preview coordinates. Timing is
-approximate. Both clients recheck paths on playback and every ten seconds
-while open. Earlier versions and withdrawn paths can leave just the
-sequence. Shared displays have no visit history.
-
-Look above the media for the latest gap and last visible observation.
-The dashboard has no recorded alert decision for the visit. A phone can
-show the current inbox outcome for that exact camera and visit. A digest
-links to its latest visit. A posting receipt only confirms that the phone
-reported posting a notification. An empty inbox cannot establish whether an
-alert was sent, suppressed or received.
-
-The [visit analysis API](api-reference.md#private-visit-analysis) is off by
-default and has no Android control yet. With a [server profile](../services/camera/README.md#selected-visit-analysis),
-an explicit request can summarize movement. Clip access also permits the
-selected local appearance and doorstep checks. Opening a visit, granting
-people access or opting into alerts does not start analysis. A possible
-delivery or carrying hint cannot identify anyone.
-
-Choose **Camera health** for the selected camera on the phone or
-**Cameras → Health** on the trusted dashboard. The [report](api-reference.md#camera-health)
-shows the last scan and sample, scan gaps and detector fallback above
-the counters. Receiving frames can coexist with missed scans or an
-offline sensor.
-Refresh to check the latest status. The phone needs visit history for
-that service ID. People access adds counts and rejection reasons from
-copied recognition bursts. Sound access adds microphone diagnostics.
-The dashboard also shows storage and message delivery service status.
-This read starts no recording or analysis and gives no setup access.
-
-**Cameras → Calibration** on the trusted dashboard runs a [simulation](api-reference.md#camera-calibration-simulator)
-with example devices only. The dashboard has no login. The owner review
-is a rehearsal and grants no authority to control a physical camera.
-Neither phone nor kiosk has a calibration route.
-
-Choose **Wildlife and activity recap** in **Camera visits** on a personal
-phone or in **Camera visits** on the dashboard. Browse the last 24 hours for
-one camera or choose **Earlier activity**. Open the source visits to check
-an uncertain sighting. Visit history alone includes the grouped sightings.
-Sound counts and **Show clip frame** follow their separate grants below.
-This [recap](api-reference.md#wildlife-and-activity-recap) works without an
-alert invitation. It adds no room access or delivery.
-
-The [private question API](api-reference.md#private-camera-history-questions)
-uses the same visit permissions on one camera. A selected person requires
-people access. The server cannot tell who is holding a phone or infer when
-they were away. This is a server feature with no Android question control
-yet. Keep private questions out of ordinary chat and shared displays.
-
-On the dashboard, use **Camera visits** to filter and expand visits.
-[Split and merge](../services/camera/README.md#dashboard-visit-edits)
-require a separate opt-in. This lets anyone with dashboard access change
-visit grouping. Phone and display permissions cannot enable these edits.
-**People → Face events** and the phone’s **Face events** show individual
-face service events. That service still supplies **Needs review**. The
-visit end reason “quiet” describes a lull in activity, independent of
-alert quiet hours.
-
-With [isolated visit review](../services/camera/README.md#review-generated-visits)
-enabled, open a closed visit and choose **Review face** in the evidence
-list or the dashboard still selector. Check the subject number and local
-time on the selected crop, then the profile name and short ID before
-confirming. On a personal phone grant both
-visit history for that camera and people review. Anyone who can reach the
-trusted dashboard can review. Only available full crops qualify. A poor
-view or an unmatched score alone gives no action. Check the sequence
-for a later match on the same track, an unavailable crop or a missing
-review offer. Choose an existing profile to identify or correct this
-sighting, or confirm dismissal to
-clear its name and hide the crop. Dismissal is final. Check the updated
-visit before making another change. This flow never trains recognition.
-
-In **Permissions**, select the exact personal phone. Use individual
-permissions or edit its role under **Camera activity**, then set the
-targets on the phone. All three start off, including for Owner. Use
-camera service IDs from the published settings, such as `demo_entry`.
-Home Assistant entity IDs have a separate purpose. Keep service IDs stable
-and remove grants before retiring or reusing an ID.
-
-| Permission | Key and target list | What the phone can read |
-|---|---|---|
-| Visit history | `visit_read`, `visit_cameras` | Activity, measured object paths and gaps on the selected cameras. A route needs both cameras. Household `people_read` also reveals face decisions, crops and links based on identity. |
-| Visit clips | `clip_read`, `clip_cameras` | Available silent recordings on a subset of history cameras |
-| Sound labels | `sound_read`, `sound_cameras` | Sound events, times and scores on a subset of history cameras |
-
-Choose up to 64 distinct IDs. No selection grants nothing. Saving a role
-removal clears those targets across linked phones. For individual access,
-the CLI replaces all three lists together. The second example clears them.
-
-```sh
-docker compose exec agent python -m selene_agent.devices visits PAIRING_UUID demo_entry demo_drive --clips demo_drive --sounds demo_entry
-docker compose exec agent python -m selene_agent.devices visits PAIRING_UUID
-```
-
-The [recording API](api-reference.md#recorded-visit-playback) uses the
-same history and clip grants for local event video and timed boxes.
-Only people access adds names. The trusted dashboard has access to
-all of these when private reads are connected. The [dashboard](#dashboard-event-recordings)
-and [phone](#phone-event-recordings) players have been checked offline.
-The new recording mode stays off.
-
-The original `/me` scopes stay unchanged for compatibility. Use
-`GET /api/companion/pairing/visits/access` for the current selections.
-A shared display, snapshot permission or people permission alone has no
-visit access. Nothing here enables recording or microphone analysis.
-
-### Phone event recordings
-
-In the [offline Android build](services/camera/verification.md#phone-recording-review),
-open **More → Camera visits** on an unlocked personal phone. Select a
-visit and tap **Open recording**. A silent event can be ready before
-analysis finishes. The slider includes missing time. Playback pauses
-at gaps. **Play next part** skips to the next available picture.
-
-Choose **Path overview** to see one subject’s path on a paused picture.
-Squares mark separate starts and arrows show direction. Use **Recorded
-path timeline** to seek to a measured point. **Play** returns to video.
-Turn on **Boxes** and **Labels** independently. Match numbers to the
-text below the picture. Class confidence describes the object type.
-Only a separate identification can supply a name for that pass.
-
-After a change, reopen the recording. If playback fails, read **Sequence**
-or try **Show object paths** with history access alone. Leaving the app
-clears private media. See the [phone guide](../../havencore-companion-app/docs/phone-guide.md#snapshots-and-visits)
-for older clips and refresh after an outage.
-
-### Dashboard event recordings
-
-In the [offline dashboard build](services/camera/verification.md#dashboard-recording-review),
-expand a closed visit under **Camera visits**. If **Open recording** is
-available, it loads a silent, paused picture. The event can be ready
-before detailed analysis. **Play** starts clean. The slider measures time
-from the start of the recording, including any missing video. Arrow keys
-step by 100 ms. Page Up and Page Down move by one second. Playback pauses
-at a gap. **Play next part** resumes at the next available picture.
-
-- Choose **Path overview** to pause on a measured picture. Select a
-  **Recorded subject**. Squares show separate starts and arrows show
-  direction. Choose a row in **Recorded path timeline** to see that
-  picture. **Play** returns to moving video.
-- Toggle **Boxes** and **Labels** separately. Read the class confidence,
-  any tentative animal or vehicle type and the measured video time in
-  that segment below the picture. This percentage rates the object class.
-  A name needs a separate identification. On narrow screens with large
-  text, match the numbers above the subjects to the labels below.
-- Reopen the recording after a report change. A failed check, loss of
-  access or expiry clears the player. The visit sequence and **Show object
-  paths** can still be available with history access alone.
+Recordings from the live worker are reviewed on the dashboard under
+**Cameras → Events**. Phone playback is not wired to that worker.
 
 ## Operations access (HC-17)
 

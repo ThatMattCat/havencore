@@ -343,8 +343,8 @@ HA's `camera_proxy` is on-demand: face-recognition pulls a single JPEG
 per call, so having the `_clear` entity exposed in HA does not by itself
 trigger continuous high-res RTSP streaming — only an active live-view
 consumer would. Each person trigger currently requests a burst of six
-JPEGs by default. The [planned camera service](../camera-plan.md) will
-use independent stream readers and a short in-memory buffer.
+JPEGs by default. The separate [camera worker](../services/camera/README.md)
+reads the RTSP streams itself and keeps a short in-memory buffer.
 
 Different camera brands use different suffixes (`_main`, `_sub`, etc.).
 Two ways to handle them:

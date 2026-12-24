@@ -23,6 +23,7 @@ HavenCore is a collection of containerized services orchestrated via Docker Comp
 | [Embeddings](embeddings/README.md) | 3000 | Text embeddings | HuggingFace TEI |
 | [ntfy](../integrations/companion-app.md) | 8585 | General UnifiedPush fan-out and optional private reminder hints | ntfy |
 | [Mosquitto](mosquitto/README.md) | 1883, 9001 | MQTT broker | Eclipse Mosquitto |
+| [Camera](camera/README.md) | 6020 on loopback | Always-on front camera worker: events, recording, analysis | Python, PyAV, ONNXRuntime-GPU |
 | [Face Recognition](face-recognition/README.md) | 6006 | Identity for HA cameras | Python, InsightFace `buffalo_l`, ONNXRuntime-GPU |
 
 ## Service communication

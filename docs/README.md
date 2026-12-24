@@ -10,8 +10,7 @@ Welcome to the docs for **HavenCore** — a self-hosted AI smart home assistant 
 - [API Reference](api-reference.md) — OpenAI-compatible APIs and agent dashboard APIs
 - [Development](development.md) — contributing and local development workflow
 - [Camera goals and status](next-steps.md) — live results and shared work queue
-- [Camera implementation history](camera-integration.md) — earlier decisions and technical details
-- [HavenCore camera plan](camera-plan.md) — single-server video, sound, visits and facial recognition
+- [Camera service](services/camera/README.md) — the always-on live worker, event recording and review
 - [Troubleshooting](troubleshooting.md) — common issues and fixes
 - [FAQ](faq.md)
 - [TODO](todo.md) — forward-looking items not yet scheduled

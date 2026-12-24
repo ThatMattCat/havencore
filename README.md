@@ -4,7 +4,7 @@
 
 ### A self-hosted, GPU-accelerated AI that actually lives in your house.
 
-Local voice and vision, Home Assistant controls and camera visits in one web dashboard.
+Local voice and vision, Home Assistant controls and camera events in one web dashboard.
 
 [![License: LGPL v2.1](https://img.shields.io/badge/license-LGPL_v2.1-blue.svg)](./LICENSE)
 [![Docker Compose](https://img.shields.io/badge/deploy-docker_compose-2496ED?logo=docker&logoColor=white)](./compose.yaml)
@@ -33,9 +33,9 @@ You can [run a smaller model](#running-it) on a single 24 GB card.
 
 ## Cameras
 
-Open **Cameras → All cameras** to see the cameras Home Assistant already knows about. Search by name, entity ID or location. Assign a location for routines, or enable stills on one camera and choose **Show still**. [Discovery](docs/services/camera/runbook.md#first-run) works without a person sensor, an RTSP URL or a camera worker.
+Open **Cameras → All cameras** to see the cameras Home Assistant already knows about. Search by name, entity ID or location. Assign a location for routines, or enable stills on one camera and choose **Show still**. Discovery works without a person sensor, an RTSP URL or the camera worker.
 
-> **Keep the dashboard on a trusted network.** It has no login. Anyone who can reach it can administer access, request enabled stills and see available visit evidence. Home Assistant stills can bypass camera worker masks. Enabling stills leaves recording, analysis, alerts and paired access unchanged.
+> **Keep the dashboard on a trusted network.** It has no login. Anyone who can reach it can administer access, request enabled stills and watch or delete recorded camera events. Enabling stills leaves recording, analysis, alerts and paired access unchanged.
 
 ![All cameras showing a requested still of a ginger cat on a garden path at dusk](docs/images/cameras.png)
 
@@ -49,40 +49,17 @@ Follow up with “Are the garden lights on?” and she checks Home Assistant. In
 
 For people at the door, the [face service](docs/services/face-recognition/README.md#pipeline-per-trigger-event) checks a burst of frames. Ask about [recent visitors](docs/services/agent/tools/face.md), or open **People → Face events** to see why a view was inconclusive. In **Needs review**, check related appearances together. You can correct a name, undo a review or rescan older sightings. [Adding a reference photo](docs/services/face-recognition/README.md#guided-enrollment) for future matches is a separate choice.
 
-### Follow a visit
+### Review a recorded event
 
-The [optional camera service](services/camera/README.md) groups related observations into visits. In this twelve-second visit, the cat crosses the path, pauses by the steps and leaves. Open **Camera visits → Wildlife and activity recap** to find the encounter in the last 24 hours. Choose **Open visit → Show object paths** to follow it point by point.
+The always-on [camera worker](docs/services/camera/README.md) watches the front camera's low-resolution stream. A moving person, vehicle or animal opens an event. The worker then saves the full-resolution video from up to 30 seconds before the trigger until the scene is quiet.
 
-| Wildlife and activity recap | Measured path playback |
-|---|---|
-| ![Daily activity counts and three possible animal encounters with a clip frame open for the cat](docs/images/camera-wildlife.png) | ![A twelve-second visit with six events beside the animal’s plotted path and playback controls](docs/images/camera-paths.png) |
-
-- **Find a visit** by time, activity, zone, crossing direction, person or face outcome. Check for gaps and possible routes between cameras. With [grouping edits](services/camera/README.md#dashboard-visit-edits) enabled, split or merge closed visits on the same camera.
-- **Replay a path** with the slider, arrow keys or [text timeline](docs/api-reference.md#measured-path-playback). Gaps break the line. Paths work without saved video. Open an available silent clip to seek to the approximate time of a sample.
-- **Check the evidence** when recording is enabled. Review an eligible face crop or request a frame from a retained clip in the [wildlife gallery](docs/api-reference.md#wildlife-and-activity-recap). Animal labels are tentative.
-
-<details>
-<summary><b>Camera controls in pictures</b> · Filters, zones, calibration and health</summary>
-
-| Search visit history | Draw zones, exclusions and crossing lines |
-|---|---|
-| ![Visit filters open with the steps zone entered above the garden timeline](docs/images/camera-visits.png) | ![Porch zone with four editable corners, a crossing line, a masked area and a simulated walk](docs/images/camera-zones.png) |
-
-**Setup & profiles** lets you test an approved source for shadow processing, compare capture and storage settings, and restore a previous revision. [Replay a simulated walk](services/camera/README.md#edit-zones-exclusions-and-lines) before saving a shape. In [Rules and recipients](docs/companion-pairing.md#camera-rules), compare what would happen during quiet hours and who would receive an alert. Saving the rule sends nothing.
-
-| Try a sensitivity change | Inspect a camera worker |
-|---|---|
-| ![Calibration simulator comparing detected visitors and false triggers at two sensitivity settings](docs/images/camera-calibration.png) | ![Camera health showing stream lag, detector load, recognition outcomes and input status](docs/images/camera-health.png) |
-
-[Calibration](docs/api-reference.md#camera-calibration-simulator) uses labeled examples and a simulated Home Assistant device. You can try it without a camera. [Health](docs/api-reference.md#camera-health) uses a running service's reports to show missed scans, processing load and reasons a face was rejected.
-
-</details>
+Open **Cameras → Events** for the live frame, the event list and playback with overlays. Analysis runs after each recording and keeps the best three face views of each person. Choose **Who is this?** on a saved face to add it to a person's gallery after the face service's checks. Events with nothing moving are hidden by default.
 
 ### What runs today
 
-[Home Assistant camera discovery](docs/services/camera/verification.md#live-dashboard-release) is live on my dashboard. The existing face service and [camera routines](docs/services/agent/autonomy/cameras.md) handle everyday events. **Frigate still records.** Continuous recording in HavenCore is [planned](docs/camera-plan.md#continuous-recording-plan).
+The camera worker records and analyses real events from one front camera. A recognised face, a real animal and playback on the owner's own browser are still unverified. See [camera goals and status](docs/next-steps.md#camera-goals-and-status).
 
-**The new visit service is off.** A [front-camera walk](docs/services/camera/verification.md#live-one-login-walk) detected a person on both passes. The new recorder, post-event recognition and dashboard and phone players still need to work together on an actual event. See [camera goals and status](docs/next-steps.md#camera-goals-and-status).
+The worker sends no alerts. The existing face service and [camera routines](docs/services/agent/autonomy/cameras.md) handle everyday events. **Frigate still records** continuously. The earlier shadow, pilot and visit work was removed on 2026-12-24.
 
 ---
 
@@ -125,7 +102,7 @@ The [Android app](https://github.com/ThatMattCat/havencore-companion-app) has tw
 
 **Create** uses Qwen-Image 2.1 on Android and the web. Pick one of seven ratios, optionally review a local Enhance suggestion, then generate. Each mobile job has its own HTTPS grant.
 
-**Camera access** is per device. A personal phone needs separate [grants for visit history, silent clips and sound labels](docs/companion-pairing.md#visit-history-and-evidence-cam-08a). Shared displays have their own live view permissions and cannot browse visit history. [Private alerts](docs/companion-pairing.md#camera-alerts) require phone consent and separate server activation.
+**Camera access** is per device. A personal phone needs a [grant for each Home Assistant camera](docs/companion-pairing.md#camera-and-people-access-hc-16) and a separate one for people and detections. Shared displays have their own live view permissions. Recorded camera events are on the dashboard only. The app's Camera visits, rules, alerts and setup screens [have no source](docs/companion-pairing.md#phone-camera-setup) since 2026-12-24 and will be removed.
 
 Open [Permissions](docs/companion-pairing.md#dashboard-permissions) to invite a device, edit roles or revoke access. Match the full pairing ID before saving. **Anyone who can reach the dashboard can change access.** Keep the gateway and direct service ports on a trusted network.
 
@@ -137,13 +114,13 @@ The [HC plan](docs/havencore-project.md) records implementation and deployment t
 
 ## Engineering highlights
 
-### Local video and sound processing
+### Local camera recording and analysis
 
-The [camera worker](services/camera/README.md) can detect motion directly in RTSP video, track people, vehicles and animals, and record zone entries, dwell times and line crossings. It buffers compressed video in memory to recover earlier views. Detection runs on the CPU by default. An experimental [USB Coral worker](services/camera/README.md#usb-coral-worker) supports reduced-rate CPU fallback.
+The [camera worker](services/camera/README.md#live-worker) reads two RTSP streams from one camera. A small CPU detector and tracker run on the low-resolution stream. The full-resolution stream stays in a 60 second memory ring, so an event includes video from before its trigger. Nothing is written until an event opens.
 
-- **Shadow mode** compares tracks with existing camera events. The optional `camera-shadow` Compose profile has its own PostgreSQL database and MQTT broker. It can use [Home Assistant inputs](services/camera/README.md#home-assistant-inputs) alongside video or on their own. It cannot record media or send alerts.
-- **The [single-camera pilot](services/camera/README.md#single-camera-pilot)** runs separately. It can select masked face crops for a read-only match and retain [private event evidence](services/camera/README.md#private-event-evidence) under explicit storage and expiry limits. Recording defaults off. Opt in separately to [sound detection](services/camera/README.md#pilot-sound) to log events such as knocks and barks with timestamps, without saving audio.
-- **Private APIs** let a paired phone [ask about recorded visits](docs/api-reference.md#private-camera-history-questions) and request [movement and doorstep analysis](docs/api-reference.md#private-visit-analysis). These features are separate from ordinary chat. Analysis requires an enabled profile and has no app UI yet.
+- **Analysis afterwards.** Each recording is decoded once in its own process. YOLOX-L runs on a shared GPU with a memory cap and falls back to the CPU when the GPU is full.
+- **Faces.** Every full-resolution frame of a person track is measured by the face service. The best three views are matched. Views that disagree name nobody.
+- **Storage.** Recordings with nothing moving keep only a report and a thumbnail. The oldest events are deleted past a size limit.
 
 ### Single-process, event-driven agent orchestrator
 The core loop ([`orchestrator.py`](services/agent/selene_agent/orchestrator.py)) is a typed async generator that emits `THINKING` / `TOOL_CALL` / `TOOL_RESULT` / `METRIC` / `DONE` / `ERROR` events. The WebSocket handler streams them straight to the dashboard; the OpenAI-compatible endpoint assembles them into SSE. **Same code path, three surfaces.**
@@ -201,7 +178,7 @@ Wake-word + mic + speaker runs on an ESP32-S3-BOX-3 and talks to HavenCore over 
 - vLLM (Muse Glimmer 1.5 30B with DFlash, unquantized BF16, 4× tensor-parallel, 262k context)
 - Faster-Whisper (STT)
 - Kokoro TTS
-- InsightFace for recognition, optional ONNX detection for camera visits
+- InsightFace for recognition, ONNX detectors (YOLOX-L on GPU) for camera events
 - Vision via the same Muse Glimmer 1.5 30B with DFlash model (multimodal; the optional Qwen3-VL `vllm-vision` service is shelved behind a compose profile)
 - ComfyUI (image gen)
 - BGE-large embeddings (TEI)
@@ -266,7 +243,7 @@ Wake-word + mic + speaker runs on an ESP32-S3-BOX-3 and talks to HavenCore over 
 │  │                 ├─ conversation_db ───► postgres              │
 │  │                 ├─ metrics_db (turn_metrics)                  │
 │  │                 ├─ cameras ──► Home Assistant / face-rec      │
-│  │                 ├─ visits ───► optional camera service        │
+│  │                 ├─ camera-events ─► camera worker (6020)      │
 │  │                 └─ autonomy engine (asyncio)                  │
 │  │                                                               │
 │  │   stt (6001)  tts (6005)  comfy (8188)  [vllm-vision: opt]    │
@@ -296,7 +273,7 @@ docker compose up -d     # first build: 60–90 min
 curl -fsS http://localhost/health  # gateway only
 ```
 
-See the [installation guide](docs/getting-started.md) for driver pinning, first-run checks and troubleshooting. With Home Assistant connected, [open All cameras](docs/services/camera/runbook.md#first-run) in the dashboard. Leave the camera processing profile and overlays off for discovery.
+See the [installation guide](docs/getting-started.md) for driver pinning, first-run checks and troubleshooting. With Home Assistant connected, open **Cameras → All cameras** in the dashboard. The [camera worker](docs/services/camera/README.md) needs a saved login from `scripts/cam` before it can start.
 
 ### Things worth knowing
 - **Agent changes** require a fresh process. Use `docker compose up -d --build agent mcp-tools` for image or dependency changes. The production dashboard is baked into the agent image.
@@ -310,7 +287,6 @@ See the [installation guide](docs/getting-started.md) for driver pinning, first-
 ```
 havencore/
 ├── compose.yaml              # Core services, optional profiles and a one-shot installer
-├── compose.camera-*.yaml     # Optional camera integrations
 ├── .env.example              # configuration template
 ├── services/
 │   ├── agent/                # FastAPI + SvelteKit + MCP servers
@@ -324,7 +300,7 @@ havencore/
 │   ├── text-to-speech/       # Optional Chatterbox-Turbo
 │   ├── vllm/  vllm-vision/   # LLM backends (chat model also serves vision; vllm-vision shelved)
 │   ├── text-to-image/        # ComfyUI
-│   ├── camera/               # Local tracking, visit history, evidence and replay
+│   ├── camera/               # Always-on front camera worker: events, recording, analysis
 │   ├── face-recognition/     # InsightFace buffalo_l
 │   ├── postgres/ qdrant/         # Embeddings uses an upstream image
 │   ├── nginx/ mosquitto/
@@ -340,10 +316,9 @@ havencore/
 |---|---|
 | [Goals and status](docs/next-steps.md) | Camera results and shared work queue |
 | [Shared HC plan](docs/havencore-project.md) | Milestones, verification and open decisions |
-| [Camera quick start](docs/services/camera/runbook.md) | Discover Home Assistant cameras, set locations and request stills |
-| [Camera service](services/camera/README.md) | Local video, tracking, sound, visits and offline replay |
+| [Camera service](docs/services/camera/README.md) | Live worker, event recording, analysis and review |
+| [Live worker notes](services/camera/README.md#live-worker) | Settings, file formats and measurements |
 | [Face recognition](docs/services/face-recognition/README.md) | Recognition, review, gallery references and retention |
-| [Camera history](docs/camera-integration.md) and [design](docs/camera-plan.md) | Earlier decisions and implementation details |
 | [Android coverage](https://github.com/ThatMattCat/havencore-companion-app/blob/main/docs/mobile-coverage.md) | Phone actions, dashboard administration and gaps |
 | [Companion pairing](docs/companion-pairing.md) | Phone grants, room displays, alerts, playback and management |
 | [Architecture](docs/architecture.md) | System diagrams, data flow, scaling notes |
