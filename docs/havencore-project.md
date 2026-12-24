@@ -92,9 +92,13 @@ verified the same event in the personal phone UI with mock HTTPS and
 simulated frames. The [phone comparison](../../havencore-companion-app/docs/mobile-coverage.md#cameras-and-people)
 now includes recording review. Recheck the detail and index for playback
 and seeks, including on an unchanged version. No grant changes.
-CAM-29d combines capture, replay and client checks under load. Physical
-Android decoding and accessibility checks need separate scheduling.
-Keep recording and replay off.
+[CAM-29d](services/camera/verification.md#recording-and-review-rehearsal)
+closed the coding queue. Three separate one-camera pilots drained an
+overlapping CPU burst. Both clients opened the same generated clips
+after analysis failure and a restart with a late arrival. Restoring an
+older copy respected the newer deletion. Keep the current media tools
+through switchback. Physical Android decoding, accessibility, sustained
+capacity and rollout need separate scheduling. Keep recording and replay off.
 
 **Earlier two-pass work.**
 CAM-23 verified [Fluent visits](services/camera/verification.md#fluent-visits)

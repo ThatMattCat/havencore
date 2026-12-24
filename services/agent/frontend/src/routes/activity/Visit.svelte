@@ -177,7 +177,8 @@
 	</section>
 </div>
 
-<dialog bind:this={dialog} aria-labelledby="edit-title" onclose={() => change = null}>
+<!-- A queued close event can arrive after another confirmation opens. -->
+<dialog bind:this={dialog} aria-labelledby="edit-title" onclose={event => { if (!event.currentTarget.open) change = null; }}>
 	{#if change}
 		<h3 id="edit-title">{change.action === 'split' ? 'Split this visit?' : 'Merge both visits?'}</h3>
 		<p>{visit.camera} · {destination(visit)} · Revision {visit.revision}</p>

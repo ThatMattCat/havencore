@@ -32,8 +32,8 @@ The [device trial](havencore-project.md#device-checks) is tracked separately.
 
 [One evolving visit](camera-integration.md#cam-25), the dashboard, the
 phone and the [CPU candidate](services/camera/verification.md#two-pass-release-rehearsal)
-passed synthetic checks. The [active queue](next-steps.md#next-steps)
-now covers [local event recording and review](camera-integration.md#local-event-recording).
+passed synthetic checks. The [integrated rehearsal](services/camera/verification.md#recording-and-review-rehearsal)
+completed the offline [local event recording and review](camera-integration.md#local-event-recording) work.
 Keep [rollout](next-steps.md#owner-approved-rollout) separate.
 
 - **After local recording is reliable**, revisit SMB when the owner has

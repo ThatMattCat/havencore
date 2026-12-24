@@ -236,8 +236,8 @@ reference atomically. Keep deletion and revocation effective in both.
 
 ## Capture and timing
 
-**CAM-27 to CAM-29 target.** The local event recorder and the current
-in-memory replay mode are alternatives. In the new mode the main reader
+**CAM-27 to CAM-29.** The [local event recorder](verification.md#recording-and-review-rehearsal)
+and in-memory replay are alternatives. In recording mode the main reader
 feeds a bounded, independent writer. Do not run live Clear analysis,
 the paired face selector or the lossless RGB clip encoder on this path.
 The owner uses no exclusion masks. Copy original video for this case

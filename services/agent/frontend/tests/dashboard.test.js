@@ -758,6 +758,8 @@ test('visit targets use service IDs and removing history clears dependent select
 });
 
 async function activity(t, width = 1366, report = null) {
+	const visitId = report?.visit.visit_id ?? 'entry';
+	const camera = report?.visit.camera ?? 'demo_entry';
 	const {page} = await dashboard(t, width);
 	const state = {queries:[], writes:[], requests:[], editable:true, status:200, errors:[], report};
 	await page.addInitScript(() => {
@@ -771,7 +773,7 @@ async function activity(t, width = 1366, report = null) {
 		const path = pathname.slice('/api/camera-visits'.length);
 		state.requests.push(path);
 		if (request.headers()['x-havencore-dashboard'] !== 'camera-visits' || request.headers().authorization) state.errors.push(path);
-		if (path === '/access') return route.fulfill({json:{schema_version:1,visit_cameras:['demo_entry','drive'],
+		if (path === '/access') return route.fulfill({json:{schema_version:1,visit_cameras:[camera,'drive'],
 			clip_cameras:state.report?.clips, people:state.report?.people, edit_cameras:state.editable ? ['demo_entry'] : []}});
 		if (path === '') {
 			state.queries.push(Object.fromEntries(searchParams));
@@ -793,18 +795,20 @@ async function activity(t, width = 1366, report = null) {
 				expires_at:state.expired ? '2000-01-01T00:00:00Z' : '2099-01-01T00:00:00Z',
 				png:readFileSync('tests/wildlife.png','base64')}});
 		}
-		if (path.startsWith('/entry/recordings/') && state.report) {
+		if (path.startsWith('/' + visitId + '/recordings/') && state.report) {
 			const {visit, index, strokes, failure} = state.report;
 			if (request.method() !== 'GET' || searchParams.get('camera') !== visit.camera ||
 				searchParams.get('version') !== visit.path_version) state.errors.push('recording');
 			if (failure) return route.fulfill({status:failure});
-			if (path === '/entry/recordings/original') {
+			const base = '/' + visitId + '/recordings/' + visit.recording.recording_id;
+			if (path === base) {
 				const annotations = searchParams.get('annotations') === 'true';
 				state.annotated = annotations;
 				return route.fulfill({json:annotations ? {...index, strokes} : index});
 			}
-			const part = index.parts.findIndex((_, i) => path === '/entry/recordings/original/parts/' + i);
+			const part = index.parts.findIndex((_, i) => path === base + '/parts/' + i);
 			if (part >= 0 && !searchParams.has('annotations')) {
+				if (state.report.file) return route.fulfill({path:state.report.file(part)});
 				return route.fulfill({path:part === 1 ? 'tests/synthetic.mp4' : 'tests/recording.mp4'});
 			}
 		}
@@ -812,7 +816,7 @@ async function activity(t, width = 1366, report = null) {
 			if (searchParams.get('version') !== state.report.visit.path_version) state.errors.push('stale path version');
 			return route.fulfill({json:state.report.paths});
 		}
-		if (path === '/entry') return route.fulfill({json:state.report?.visit ?? (state.unlinked ? {...entry,links:[]} : entry)});
+		if (path === '/' + visitId) return route.fulfill({json:state.report?.visit ?? (state.unlinked ? {...entry,links:[]} : entry)});
 		if (path === '/peer') return route.fulfill({json:peer});
 		if (path === '/older') return route.fulfill({json:other});
 		if (path.startsWith('/entry/evidence/')) {
@@ -829,7 +833,7 @@ async function activity(t, width = 1366, report = null) {
 	});
 	t.after(() => assert.deepEqual(state.errors, []));
 	await page.goto(origin + '/activity');
-	const first = page.locator('#visit-entry');
+	const first = page.locator('#visit-' + visitId);
 	await first.waitFor();
 	return {page, state, first};
 }
@@ -994,10 +998,19 @@ test('split confirmation uses a whole member and a stale merge clears the select
 	await first.press('Enter');
 	await page.getByText('Split or merge').press('Enter');
 	await page.getByLabel('Move to a new visit').selectOption('track');
-	await page.getByRole('button',{name:'Split visit'}).press('Enter');
+	const split = page.getByRole('button',{name:'Split visit'});
+	await split.press('Enter');
 	await page.keyboard.press('Escape');
 	assert.equal(state.writes.length,0);
-	await page.getByRole('button',{name:'Split visit'}).press('Enter');
+	await split.press('Enter');
+	// Reopen before the browser dispatches the previous close event.
+	await split.evaluate(button => new Promise(resolve => {
+		const dialog = document.querySelector('dialog[open]');
+		dialog.addEventListener('close', () => requestAnimationFrame(() => resolve()), {once:true});
+		dialog.close();
+		button.click();
+	}));
+	assert.equal(state.writes.length,0);
 	await page.getByRole('button',{name:'Confirm split'}).press('Enter');
 	await page.getByText(/Visit split/).waitFor();
 	const common = {schema_version:1,camera:'demo_entry',expected:3};
@@ -2909,3 +2922,38 @@ test('recording starts after a leading gap and drops a stale version before play
 	await button('Open recording').waitFor();
 	assert.equal(await page.evaluate(() => window.released.length),1);
 });
+
+// Opt in with fresh, generated agent responses. Keep the original clocks,
+// versions and clip expiration, including the seek into the nineteenth part.
+if (process.env.HAVEN_CAMERA_TEST_CLIENTS) for (const name of ['failed', 'late']) {
+	test('recording from the recovered camera catalog · ' + name, async t => {
+		const base = join(process.env.HAVEN_CAMERA_TEST_CLIENTS, 'dashboard-' + name);
+		const [visit, {strokes, ...index}] = JSON.parse(readFileSync(base + '.json'));
+		const report = {visit, index, strokes, people:false, clips:[visit.camera], file:i => base + '-' + i + '.mp4'};
+		const {panel, state, button, video, open, ready, seek} = await recording(t, report);
+		await open();
+		await seek(400);
+		assert.equal(await video.evaluate(v => v.muted && v.videoWidth === 512 && v.currentTime === .4), true);
+		await button('Boxes').press('Space');
+		await ready(400);
+		const boxes = panel.locator('.box');
+		if (name === 'late') {
+			assert.equal(await boxes.count(), 1);
+			await button('Labels').press('Space');
+			await ready(400);
+			await seek(92600);
+			assert.equal(await video.evaluate(v => v.currentTime), 2.6);
+			await panel.getByText('Possible dog · 94% class confidence · 0.1s measured').waitFor();
+			await seek(92500);
+			assert.equal(await boxes.count(), 0);
+			await seek(400);
+			assert.equal(await boxes.count(), 1);
+		} else {
+			assert.equal(await boxes.count(), 0);
+			await seek(4900);
+			assert.equal(await video.evaluate(v => v.currentTime), 4.9);
+		}
+		await button('Close recording').press('Enter');
+		assert.deepEqual(state.writes, []);
+	});
+}

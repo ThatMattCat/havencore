@@ -148,7 +148,13 @@ Camera 0.35.24 adds [recorded playback](README.md#recorded-playback).
 Keep the 0.35.23 catalog and the matching private volume. The current
 agent uses the existing read token and grants. A 0.35.23 reader omits
 the recording reference and an older agent ignores it. No stored
-playback derivatives or schema downgrade are required.
+playback derivatives or schema downgrade are required. Repeat the
+[recording rehearsal](README.md#rehearse-recording-and-review) from the
+source archive with the unpacked wheel on the import path. Check the
+failed-analysis clip and the erasure of the later visit after applying
+the current checkpoint twice. For [producer switchback](README.md#stop-or-switch-back)
+retain the current reader, catalog and cleanup tools. The 0.35.18
+history-only package predates visit-owned media.
 
 Camera 0.35.23 adds [recorded reports](README.md#recorded-reports).
 Initialize `camera_recording_boxes` offline with the matching cleanup

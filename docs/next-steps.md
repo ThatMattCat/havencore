@@ -201,7 +201,7 @@ grants and isolated builds. No device install, hardware trial or rollout.
   Simulated surfaces only. Device decoding and TalkBack remain open.
   No installation, rollout, hardware trial or combined load check.
 
-- [ ] CAM-29d · Rehearse capture, deferred analysis and playback together
+- [x] CAM-29d · Rehearse capture, deferred analysis and playback together
   Use generated single and simultaneous events with competing load.
   Verify local originals survive analysis failure, clips open on both
   clients, late arrivals, cleanup, restart, rollback and package recovery.
@@ -209,6 +209,16 @@ grants and isolated builds. No device install, hardware trial or rollout.
   and stop before rollout. No automatic performance tuning loop.
   Reuse [dashboard](services/camera/verification.md#dashboard-recording-review)
   and [phone](services/camera/verification.md#phone-recording-review) checks.
+  The [rehearsal](services/camera/verification.md#recording-and-review-rehearsal)
+  passed 623 camera, 23 wheel, 25 agent and 85 browser checks. Fixed a
+  stale split confirmation. Companion `4961e4a` built and linted. One
+  of 521 tests timed out. All speaker and recording tests passed on rerun.
+  Checked 190 route references, links and queue tests. Updated the
+  [repeat procedure](../services/camera/README.md#rehearse-recording-and-review),
+  recovery, plan, [milestones](camera-integration.md#milestones), board,
+  readiness, inventory and [phone record](../../havencore-companion-app/docs/companion-roadmap.md#implementation-handoff).
+  Three independent pilots drained with partial video coverage. Sustained
+  load and hardware remain open. No tuning, installation or rollout.
 
 ### CAM-23 · Independent detection on Fluent
 

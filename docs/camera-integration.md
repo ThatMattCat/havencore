@@ -2,9 +2,10 @@
 
 **Current direction.** [Record Clear locally during the event](#local-event-recording).
 Fluent supplies the immediate report. Detailed tracking and recognition
-wait for closure. The [queue](next-steps.md#next-steps) starts with CAM-29d.
+wait for closure. The [coding queue](next-steps.md#next-steps) is complete.
+Keep processing off pending separate [rollout decisions](next-steps.md#owner-approved-rollout).
 
-**Through CAM-29c, 2026-12-24 UTC.** The existing dashboard is live.
+**Through CAM-29d, 2026-12-24 UTC.** The existing dashboard is live.
 The new worker has tracked two front-camera passes in a temporary trial.
 Everyday processing still uses the existing HA face capture and routines.
 Frigate still records. The trial reader is gone. The CPU 0.35.4 image is
@@ -27,7 +28,8 @@ published Clear measurements and guarded identities together.
 served playable parts and optional annotations. The [dashboard event
 player](services/camera/verification.md#dashboard-recording-review)
 and [phone player](services/camera/verification.md#phone-recording-review)
-ran in isolated builds only. These checks used generated inputs.
+ran in isolated builds only. The [combined rehearsal](services/camera/verification.md#recording-and-review-rehearsal)
+checked simultaneous events, recovery and both players on generated inputs.
 No new processor owns a household camera.
 
 Use [Next steps](next-steps.md#next-steps) as the single checklist for
@@ -88,7 +90,7 @@ and its calibration checks intact.
 | [CAM-26](#cam-26) · Detection, clients and release | All seven offline steps complete. [Connected recovery](services/camera/verification.md#connected-two-pass-rehearsal) and [CPU release checks](services/camera/verification.md#two-pass-release-rehearsal) passed. | Keep the worker off and history-only. No hardware or rollout approval. |
 | [CAM-27](#cam-27) · Local event video | All three offline steps complete. [Guarded recording](services/camera/verification.md#guarded-event-recording) kept generated H.264 and HEVC through activity, late arrivals and continuation. | Keep recording off. Use finalized media and closed visits for the next phase. |
 | [CAM-28](#cam-28) · Deferred analysis | Both offline steps complete. [Closed recording replay](services/camera/verification.md#recorded-replay) and [recorded reports](services/camera/verification.md#recorded-reports) passed. | One history amendment preserves the original. Client playback follows in CAM-29. |
-| [CAM-29](#cam-29) · Event review | [Playback API](api-reference.md#recorded-visit-playback), [dashboard](services/camera/verification.md#dashboard-recording-review) and [phone](services/camera/verification.md#phone-recording-review) verified offline. | Rehearse combined load and recovery. Physical decoding remains open. |
+| [CAM-29](#cam-29) · Event review | All four offline steps complete. [Playback API](api-reference.md#recorded-visit-playback), [dashboard](services/camera/verification.md#dashboard-recording-review), [phone](services/camera/verification.md#phone-recording-review) and [combined rehearsal](services/camera/verification.md#recording-and-review-rehearsal) passed. | Physical decoding, sustained load and household recovery remain open. |
 | [CAM-15 to CAM-20](#from-rehearsal-to-daily-use) · Real service | Only limited trials and dashboard release completed | Approved comparison, calibration, one-camera history, selected options, stability and expansion. |
 
 **CAM-26e · History-only baseline, 2026-12-23 UTC.** Server runtime `7cfa53b`,
@@ -111,8 +113,7 @@ Keep it test-only pending runtime and usage review. Schedule the
 and [rollout stages](#from-rehearsal-to-daily-use) separately. Private
 recovery, real coverage, calibration and the 72-hour soak remain open.
 
-**Remaining scope.** Three coding steps cover both players and a
-combined rehearsal. Live testing, deployment, SMB, continuous recording,
+**Remaining scope.** Live testing, deployment, SMB, continuous recording,
 sound, scene summaries, notifications and learning remain separate.
 A parcel needs [separate scene evidence](services/camera/design.md#compare-doorstep-visits).
 
@@ -243,6 +244,12 @@ history and identity grants independent. Use the existing visit UI.
    visits, rollback, disk pressure and deletion. Demonstrate playback
    even when no face is found or analysis fails. Record what still needs
    physical verification, especially Android decoding, before rollout.
+   The [generated rehearsal](services/camera/verification.md#recording-and-review-rehearsal)
+   kept each pilot within its one-camera guard. Three simultaneous walks
+   drained on CPU. The long HEVC case resumed from disk and added the late
+   animal to the same visit. Both players opened the failed-analysis clip.
+   Keep the current catalog and media tools through producer switchback.
+   These checks close the offline queue. Expansion remains blocked.
 
 ## CAM-23
 

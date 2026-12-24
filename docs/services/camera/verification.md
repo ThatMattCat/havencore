@@ -6847,8 +6847,146 @@ See the [companion build record](../../../../havencore-companion-app/docs/compan
 These tests simulate the decoder surface. Physical decoding, frame
 release timing, resizing at part changes, playback stalls, touch,
 TalkBack, system insets and interruption on a real phone remain open.
-Combined load and recovery follow separately. No household media,
-installation, deployment, hardware trial or alerts.
+See the [combined rehearsal](#recording-and-review-rehearsal) for load
+and recovery. No household media, installation, deployment, hardware
+trial or alerts.
+
+### Recording and review rehearsal
+
+CAM-29d, 2026-12-24 UTC. Camera 0.35.24, CPython 3.10.12, PyAV 16.1.0,
+ONNX Runtime 1.23.2 and disposable PostgreSQL 15. The
+[repeat procedure](../../../services/camera/README.md#rehearse-recording-and-review)
+uses generated inputs and private temporary directories. The camera
+runtime, grants and default settings are unchanged.
+
+**Paced capture.** The [load check](../../../services/camera/tests/recording_smoke.py)
+starts both RTSP roles together for each 5 fps H.264 walk, with the
+pinned CPU SSD, motion and focus on Fluent. Each pilot has its own
+process, database, volume and guard. Two independent CPU tasks compute
+checksums throughout. The 540 × 320 preview contains 23 person frames.
+Clear is 1,080 × 640. Each pilot requested the longest available part
+during replay, then opened it at the current revision.
+
+These figures are from the unpacked wheel. Times are milliseconds
+unless marked otherwise. The last three columns are the same burst.
+
+| Measure | Single | A | B | C |
+| --- | ---: | ---: | ---: | ---: |
+| Confirmed person frames | 22/23 | 22/23 | 22/23 | 22/23 |
+| Fluent scans / overwrites / scan gaps | 25 / 0 / 0 | 25 / 0 / 0 | 25 / 0 / 0 | 25 / 0 / 0 |
+| Motion onset to first report | 312 | 272 | 274 | 286 |
+| Writer peak packets / bytes | 36 / 18,161 | 35 / 18,113 | 34 / 18,065 | 34 / 18,065 |
+| Dropped packets / missing review time | 0 / 799 | 0 / 801 | 0 / 800 | 0 / 799 |
+| Stored bytes including index | 62,666 | 62,666 | 62,723 | 62,723 |
+| Clear samples / matches | 37 / 22 | 37 / 22 | 38 / 22 | 38 / 22 |
+| Read five seconds of video | 391 | 375 | 399 | 413 |
+| Peak observed job age | 2,115 | 1,397 | 1,411 | 1,802 |
+| Enqueue to completion | 2,155 | 1,494 | 1,508 | 2,000 |
+| Observed queue drain | 2,106 | 1,463 | 1,505 | 1,910 |
+| CPU seconds during observed replay | 7.42 | 5.32 | 5.39 | 6.79 |
+
+Live confirmation held steady. Each pilot opened one reader per
+stream and served its first part request with HTTP 200 before the
+queue emptied. The current read returned identical bytes. Each job
+published one amendment but remained partial. All four playback
+indexes and replay counters agreed on the missing intervals. Zero
+packet drops did not imply complete video.
+
+Drain runs from the worker's first nonempty poll to its empty poll.
+All three queues were observed pending together for 1,357 ms. CPU
+time covers each test process and reaped children from observing
+pending work at the part request to observing drain. This includes
+concurrent reads and excludes model startup. The two competing tasks
+used a combined 70.77 and 70.55 CPU seconds over the respective runs.
+The shorter drains in the second run do not establish a speedup.
+
+**Other loads.** The [same-camera burst](../../../services/camera/tests/test_recorded_replay.py)
+used a two-job test cap and scripted detections. Capture interrupted
+replay once. All three originals published with zero gaps or drops.
+The two admitted jobs drained in 1,789 ms. Peak age was 1,271 ms.
+The third kept its first report and video. In a separate paced run,
+a 7,680 × 2,160 HEVC file with simulated Coral on Fluent produced
+53 scans with two overwritten previews and no scan gaps. The writer
+peaked at 42 packets and 344,250 bytes. No packets dropped. Pre-roll
+exceeded available video by 1,400 ms. The CPU pass took 68 calls for
+34 samples and drained in 6,928 ms. This case had no concurrent player.
+
+**Failure, late arrival and recovery.** The [controlled test](../../../services/camera/tests/test_recording_review.py)
+used real encoding, queues, tracking and history with scripted boxes
+and matcher responses.
+
+- Three H.264 analysis timeouts left the six-second recording, first
+  report and clean playback unchanged. A simulated free-space failure
+  on the next reservation kept that visit in history without a recording.
+  The first original remained readable.
+- After a person and a vehicle, an animal arrived 90 seconds after
+  confirmation. The pending HEVC job resumed from disk after restart
+  with an empty ring. The worker scanned all 961 scheduled pictures
+  in the 96.1-second recording.
+  One amendment contained three measured subjects and a `no_face`
+  decision. The first possible dog measurement was at +92,600 ms.
+  Original digests matched and part 18 decoded to the same 50 pictures
+  before and after analysis. Its first picture corresponds to +90 s.
+- A new legacy-owner revision turned off `local_recording` and
+  `recorded_replay` while retaining clip access. The service admitted
+  a synthetic legacy ticket and ran no pilot readers. Both visits
+  stayed playable. Restoring older files, jobs, paths and boxes with
+  the latest checkpoint removed the erased long recording. The shorter
+  recording survived until its own expiry. Cleanup left no jobs or
+  event directories.
+
+**Same clips through both clients.** The [agent checks](../../../services/agent/tests/test_camera_visits.py)
+served those generated snapshots on loopback with disposable pairing
+history. The dashboard marker and paired phone credential stayed
+separate. Clean and annotated coverage matched. The agent returned
+identical silent MP4 bytes. The [browser](../../../services/agent/frontend/tests/dashboard.test.js)
+and [phone](../../../../havencore-companion-app/app/src/test/kotlin/ai/havencore/companion/VisitHistoryTest.kt)
+consumed the respective agent outputs in isolated builds.
+
+- Chromium decoded the failed-analysis clip without boxes. On the
+  long visit it sought to 2.6 s in part 18, displayed the tentative
+  dog and 94% class score, then stepped back to the unlabeled 2.5 s
+  picture and returned to part zero. A separate visit test exposed
+  a delayed dialog close that cleared a reopened split confirmation.
+  The handler now checks the event's dialog. The regression test reopens
+  it before dispatch and checks that no write occurs until confirmation.
+- The Android 35 paired reader used mock HTTPS. Media3 parsed both
+  five-second AVC parts and sought to 2.5, 2.6, 4.9 and 2.6 s. The
+  recording clock matched the same absent and present labels without
+  carrying a name. See also the [dashboard interaction checks](#dashboard-recording-review)
+  and [simulated phone surfaces](#phone-recording-review).
+
+**Package recovery.** Rebuilt the wheel from the source archive. The
+settings schema and generated reference matched CAM-29a. Repeated 23
+recovery, playback and storage checks using the unpacked wheel. For
+the package run, dumped the stopped test schema and copied its media
+before erasure. Restored into an empty database. Ran the wheel's
+`init` and `history-restore` twice with the newer checkpoint. The
+first pass removed one recording, the second removed none. Neither
+found damaged sets or orphans. The shorter clip remained byte-identical.
+A 0.35.23 detail read on the disposable copy omitted the recording.
+Generated a new checkpoint with 0.35.24. Keep current cleanup and
+[recovery tools](../../../services/camera/EXTENDING.md#upgrade-or-revert)
+even when switching producers.
+
+**Verification.** All 623 camera tests passed in nine isolated
+databases. The 25 agent visit tests and 85 Chromium cases passed
+with the generated exports. The offline Android build assembled,
+and lint reported 10 warnings and no errors. Of 521 tests, 520 passed
+on the first run. A speaker redirect check timed out. All 15 speaker
+and 14 recording checks then passed together, including both
+generated clips. See the [companion handoff](../../../../havencore-companion-app/docs/companion-roadmap.md#implementation-handoff).
+
+**Limits.** A single short burst with independent workers cannot
+establish sustained disk or detector capacity, multi-camera ownership
+or performance with several viewers on one service. One encoder slot
+can still return busy. Clock gaps, motion coverage and recognition
+quality need real measurements. Robolectric cannot establish physical
+decoding, frame release, resizing, interruptions, touch or TalkBack.
+Keep expansion blocked. No automatic tuning, physical USB, household
+access, SMB, installation, deployment or notifications. Keep the new
+processor off and [rollout](../../next-steps.md#owner-approved-rollout)
+separate.
 
 ## Release and recovery
 

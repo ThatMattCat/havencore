@@ -39,8 +39,9 @@ published Clear paths, timed boxes and guarded synthetic identities in
 one update. The [playback API](api-reference.md#recorded-visit-playback),
 [dashboard player](services/camera/verification.md#dashboard-recording-review)
 and [phone player](services/camera/verification.md#phone-recording-review)
-passed offline checks. The [coding queue](next-steps.md#next-steps)
-continues with combined load and recovery in CAM-29d.
+passed offline checks. The [combined rehearsal](services/camera/verification.md#recording-and-review-rehearsal)
+closed the [coding queue](next-steps.md#next-steps) with generated clips
+through restart, switchback and restore. Keep the new modes off.
 The [one-camera check](services/camera/operator.md#one-camera-checklist)
 needs separate approval.
 

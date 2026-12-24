@@ -199,6 +199,8 @@ async def source(monkeypatch, tmp_path, client):
             s.query = dict(request.query)
             if request.path.endswith("/parts/0"):
                 return web.Response(body=s.part, content_type="video/mp4")
+            if request.path.endswith("/parts/18") and hasattr(s, "late"):
+                return web.Response(body=s.late, content_type="video/mp4")
             if request.path.endswith(s.detail["recording"]["recording_id"]):
                 result = dict(s.index)
                 if request.query["annotations"] == "false":
@@ -1185,3 +1187,42 @@ async def test_generated_recording_through_both_readers(client, source):
             data = await get(client, url + "/parts/0", headers | {"Range": "bytes=4-7"}, 206, **previous)
             assert data.content == b"ftyp" and data.headers["content-range"] == f"bytes 4-7/{len(s.part)}"
             assert (await get(client, url + "/parts/0", headers, **previous)).content == s.part
+
+
+@pytest.mark.skipif(not os.getenv("HAVEN_CAMERA_TEST_REVIEW"), reason="needs generated recovery set")
+@pytest.mark.parametrize("name", ["failed", "late"])
+async def test_recording_after_recovery(client, source, name):
+    folder = Path(os.environ["HAVEN_CAMERA_TEST_REVIEW"])
+    s = source
+    s.detail, s.index = json.loads((folder / f"{name}.json").read_text())
+    s.part = (folder / f"{name}-0.mp4").read_bytes()
+    if name == "late":
+        s.late = (folder / "late-18.mp4").read_bytes()
+    s.visit = s.detail["visit_id"]
+    uid, auth = await pair(client)
+    await registry.set_visits(uid, ["entry"], ["entry"], [])
+    for root, headers, viewer in ((PHONE, auth, "phone"), (WEB, DASH, "dashboard")):
+        path = root + "/" + s.visit
+        detail = (await get(client, path, headers)).json()
+        url = path + "/recordings/" + detail["recording"]["recording_id"]
+        query = {"camera": "entry", "version": detail["path_version"]}
+        clean = (await get(client, url, headers, **query)).json()
+        index = (await get(client, url, headers, annotations=True, **query)).json()
+        assert "strokes" not in clean and clean["parts"] == index["parts"] == s.index["parts"]
+        assert all("person_name" not in stroke for stroke in index["strokes"])
+        if name == "late":
+            assert detail["report_stage"] == "complete"
+            (dog,) = (stroke for stroke in index["strokes"] if stroke["label"] == "animal")
+            assert dog["samples"][0]["ms"] == 92600 and dog["samples"][0]["detail"] == "dog"
+        else:
+            assert detail["report_stage"] == "first_pass_only" and index["strokes"] == []
+        output = os.getenv("HAVEN_CAMERA_TEST_CLIENTS")
+        if output:
+            target = Path(output) / f"{viewer}-{name}"
+            target.with_suffix(".json").write_text(json.dumps([detail, index]))
+        parts = (0, 18) if name == "late" else (0,)
+        for part in parts:
+            response = await get(client, url + f"/parts/{part}", headers, **query)
+            assert response.content == (s.late if part else s.part)
+            if output:
+                (Path(output) / f"{viewer}-{name}-{part}.mp4").write_bytes(response.content)

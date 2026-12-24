@@ -35,7 +35,8 @@ uses the [private writer](#local-event-recording) and [visit storage](#visit-rec
 on generated inputs. [Recorded replay](#recorded-replay) can scan those
 originals after closure and [revise the same visit](#recorded-reports).
 Both options default off. [Recorded playback](#recorded-playback) serves
-silent parts and optional measurements. Client controls are planned.
+silent parts and optional measurements. The [recording rehearsal](#rehearse-recording-and-review)
+checks the dashboard and personal phone with the same generated clips.
 The [paired rehearsal](#rehearse-a-connected-visit) covers optional consumers.
 The [private preflight](../../docs/services/camera/preflight.md) compares
 a local worksheet with settings and inventory. Run the synthetic example
@@ -2991,6 +2992,50 @@ HAVEN_CAMERA_TEST_LOOPBACK=1 PYTHONPATH=.:tests python -B -m unittest -v test_pl
 ```
 
 See [generated playback checks](../../docs/services/camera/verification.md#recorded-playback).
+
+### Rehearse recording and review
+
+Use the [guarded recorder](#guarded-event-recording) test environment,
+the pinned CPU model, camera extras and private temporary storage. Keep
+`AUTONOMY_CAMERA_ALERTS={}`. Use three empty **disposable** databases on
+the test PostgreSQL host. The supervisor lock applies to a whole database.
+The [load comparison](tests/recording_smoke.py) takes their names as
+arguments and gets connection options from `HAVEN_CAMERA_TEST_DSN`.
+It runs one pilot, then three independent pilots with synchronized
+loopback RTSP starts. Each still owns only one generated camera.
+
+```sh
+export OPENBLAS_NUM_THREADS=1 HAVEN_CAMERA_TEST_LOOPBACK=1
+export HAVEN_CAMERA_TEST_REVIEW="$(mktemp -d)"
+export HAVEN_CAMERA_TEST_CLIENTS="$(mktemp -d)"
+PYTHONPATH=.:tests python -B tests/recording_smoke.py cam_test cam_two cam_three
+PYTHONPATH=.:tests python -B -m unittest -v test_recording_review
+```
+
+Compare confirmed person frames, preview overwrites, first-report
+delay, writer backlog and missing milliseconds with the age and drain
+of each replay queue. Two CPU tasks compete throughout both runs.
+Each pilot requests its longest part during replay, then opens it at
+the current revision. A revision change can invalidate the first read.
+The [recovery case](tests/test_recording_review.py) uses scripted
+detections, a turned face and real codecs. It exports a failed-analysis
+clip and the beginning and late arrival from a long recording.
+
+Mount `HAVEN_CAMERA_TEST_REVIEW` read-only and `HAVEN_CAMERA_TEST_CLIENTS`
+writable in an isolated agent test container. Set each variable to its
+in-container path. With temporary pairing history run
+`python -m pytest -q tests/test_camera_visits.py -k recording_after_recovery`.
+Use the resulting **host** client directory for both of these checks
+in fresh builds before the generated media expires.
+
+- From the [dashboard](../agent/frontend/README.md#build-and-check),
+  run `npm run build` and `npm test`. Chromium intercepts all requests.
+- From the [companion](../../../havencore-companion-app/docs/companion-roadmap.md#implementation-handoff),
+  run `./gradlew --offline :app:testDebugUnitTest --rerun-tasks --tests '*VisitHistoryTest.recording*'`.
+  Robolectric uses local mock HTTPS. Force a new run when changing exports.
+
+Keep the temporary files outside both repositories. Discard them after
+verification. See [results and limits](../../docs/services/camera/verification.md#recording-and-review-rehearsal).
 
 ### Guarded two-pass worker
 

@@ -64,8 +64,8 @@ The [guarded recorder](verification.md#guarded-event-recording) in
 0.35.21 kept Fluent reports during simulated write failures and saved
 both codecs with CPU or simulated Coral on Fluent. It defaults off.
 The [local event workflow](../../camera-integration.md#local-event-recording)
-still needs client playback checks. The history-only
-release cannot save these originals.
+has since passed isolated client checks. The history-only release
+cannot save these originals.
 
 **CAM-28a update.** Camera 0.35.22 [replayed closed recordings](verification.md#recorded-replay)
 with a separate CPU detector, including after restart and ring eviction.
@@ -84,6 +84,14 @@ people access adds names. The [dashboard](verification.md#dashboard-recording-re
 and [phone](verification.md#phone-recording-review) controls passed
 isolated checks in CAM-29b and CAM-29c. Physical decoding, sustained
 capacity, recognition quality and rollout remain unverified.
+
+**CAM-29d update.** The [recording and review rehearsal](verification.md#recording-and-review-rehearsal)
+covered one and three independent generated pilots with competing CPU
+work, simultaneous playback during replay, a 90-second arrival, disk
+pressure, restart and a restored package. Keep current readers and
+cleanup through a switch to legacy ownership. Neither a short burst
+nor a simulated delegate establishes capacity for expansion. Keep the
+pilot off and [rollout](../../next-steps.md#owner-approved-rollout) separate.
 
 The paired pilot and [panorama comparison](verification.md#supervised-decoder-crops)
 now share a selector that transfers masked head regions and gives each

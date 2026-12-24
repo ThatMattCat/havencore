@@ -42,6 +42,8 @@ npm test
 
 Rebuild before testing changes. Playwright loads the compiled files from `build/`, intercepts HTTP and WebSocket traffic and supplies [synthetic fixtures](tests/fixtures.js). The tests cover all 20 routes at widths of 320, 390, 768, 1024 and 1366 pixels. The suite needs no running agent, model or household devices.
 
+For the [recording rehearsal](../../camera/README.md#rehearse-recording-and-review), set `HAVEN_CAMERA_TEST_CLIENTS` to the fresh generated agent export directory before `npm test`. Two additional cases open the failed-analysis clip and seek across the late arrival.
+
 For development against a disposable agent, `npm run dev` proxies API and WebSocket requests to `localhost:6002`. Actions in that mode reach the configured services. See the [development guide](../../../docs/development.md#live-development-with-volume-mounts) for the separate deployment process.
 
 ## Artwork

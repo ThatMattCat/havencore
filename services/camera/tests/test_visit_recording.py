@@ -280,11 +280,13 @@ class Paced(Originals):
 class Timeline(Originals):
     """Control both clocks while using the ordinary buffers, scanner, tracker and SQL."""
 
+    ticks = 460
+
     @classmethod
     def setUpClass(cls):
         tmp = tempfile.TemporaryDirectory()
         cls.addClassCleanup(tmp.cleanup)
-        cls.feeds = make_feeds(Path(tmp.name), ticks=460, masks=())
+        cls.feeds = make_feeds(Path(tmp.name), ticks=cls.ticks, masks=())
 
     @asynccontextmanager
     async def session(self, codec="h264", *, missing=False, post=3, restart=False):
