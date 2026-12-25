@@ -165,9 +165,13 @@ cameras. Frigate stays the independent recorder. Build in this order:
      the HTTPS gateway, and a clip on the share.
    - No writes from the phone: delete, "Who is this?", analyse again,
      judge again, "Was this right?", notes and zones.
-   - No overlays. The phone shows each subject's sentence and jumps to
-     its time, but draws no boxes, paths or zone shapes over the video.
-     Boxes need the tracks' points, which the paired detail leaves out.
+   - Overlays were built on 2026-12-25 on a sixth route,
+     [`/overlay`](api-reference.md#paired-event-overlay), and are not
+     yet deployed or tried on a phone. Check that a box sits on a moving
+     person at the start, middle and end of a clip on each camera shape,
+     after a seek, zoomed and in full screen. The worker keeps only a
+     camera's current shapes, so an event tagged with earlier shapes
+     shows no zones on the phone. Fluent boxes are not sent.
    - Only the worker's newest 500 events can be reached. Older ones need
      paging in the worker's own list.
    - Every thumbnail is the worker's 1536-wide JPEG. A smaller one would

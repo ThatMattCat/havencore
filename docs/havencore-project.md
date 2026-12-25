@@ -953,6 +953,22 @@ phone, seeking through the HTTPS gateway, gestures and rotation, a clip
 on the recordings share and cutting a running clip on withdrawal. The
 open follow-ups are under [step 7](todo.md#camera-service-follow-ups).
 
+**Phone overlays, 2026-12-25 UTC.** Built on branch
+`phone-event-overlays` in both checkouts, not deployed and not run on a
+phone. The server adds one read-only route,
+[`/camera-events/{event}/overlay`](api-reference.md#paired-event-overlay),
+under the same **Camera events** permission: each subject's boxes over
+time on the clip's clock, thinned, one box for a still subject, and the
+camera's shapes while they are the ones the event was tagged with. All
+88 stored events passed through it read-only: at most 16 kB (4.7 kB
+with gzip), median 2.9 kB, 2,549 of the 4,287 points of moving subjects
+kept. The app draws boxes, paths and zones over the clip in the page and
+in full screen, with remembered layer chips and a highlight from each
+subject card. Agent and Android tests use invented paths. Unverified
+until the owner deploys and installs: alignment of a box on a moving
+person on real clips of both picture shapes, after a seek, zoomed and in
+full screen, and smoothness while playing.
+
 #### Improve the existing recognition path
 
 
