@@ -25,7 +25,7 @@ Steps are those of [the implementation plan](proposal.md#7-implementation-plan).
 | 3 | Split `Events.svelte`, views as routes, state in the address | done 2026-12-25 |
 | 4 | The new list | done 2026-12-25 |
 | 5 | Selection and bulk actions | done 2026-12-25, with the one-event routes; delete is permanent until step 9 |
-| 6 | The event view | not started |
+| 6 | The event view | done 2026-12-25; the three corrections wait for step 11 |
 | 7 | Live and Settings views | not started |
 | 8 | Server list | not started |
 | 9 | Server bulk and trash | not started |
@@ -285,3 +285,139 @@ Changes of plan:
 - **The shared checkbox** (`Pick`) lets the click through its drawn box to
   the input, so a ticked box is as clickable as an empty one for a script
   as well as a person.
+
+### Step 6, as built
+
+The open event, top to bottom (`EventView` and its parts):
+
+- **The verdict's sentence is the headline**, with the verdict badge
+  before it. Under it: the camera, the day and time on the home's clock,
+  the length, and what opened the event. Its actions are at the top right
+  (previous, next, a "More actions" menu with Judge again, Analyse the
+  video again, Apply the current zones, Download the original file and
+  Delete, then delete and close); on a phone they are a bar that stays at
+  the top, with "Events" as the one way back.
+- **Who decided, "Why?" and "Was this right?"** (`VerdictPanel`). "Judged
+  by the chat model at 03:25 · the pictures lowered it from Concern", or
+  "Decided by a rule". **Why?** opens the facts as a table: what the
+  pictures showed, the verdict from the facts alone, who decided, when and
+  whether it was dark, the zones and their revision, each subject with its
+  identity, seconds in view and place, the household notes' revision with a
+  link to them, and Judge again. **Right** and **Wrong** save at once; the
+  note field appears with an answer and is saved by Enter or Save;
+  "Remove my answer" takes both back. An event without a verdict says so
+  and offers Judge again.
+- **Linked events are the steps of one visit** (`VisitChain`): "One visit,
+  6 events · 15:40 · 54 s later · 15:42 …", the open one marked, one press
+  to move along. Two steps that began in the same minute show their
+  seconds. A report names only its two neighbours, so the chain is walked
+  outwards, up to six steps each way.
+- **The player** (`PanoramaPlayer`, arithmetic in `lib/cameras/player.js`)
+  has its own controls under the picture, never over it: play, time, a
+  scrub bar with a mark where the sensor fired, speed, sound when the
+  recording has any, the wide player, full screen, and a lane per subject
+  (a bar where it is in view, dotted across a gap; a press chooses the
+  subject and jumps there).
+  - **Whole and Fill.** Fill is the default: the picture fills the height
+    and shows a window onto the panorama. Whole shows all of it. A
+    double-click or `z` switches.
+  - **Follow** keeps the chosen subject in the window. Dragging the
+    picture turns it off. In Fill **the whole picture is in the corner**,
+    with the window as a frame and a dot per subject; a press or a drag
+    there moves the window.
+  - **Zoom** 1× to 4× with the buttons on the picture, `+` and `-`,
+    Ctrl-wheel and a pinch; a zoomed picture is dragged, or moved with the
+    arrow keys while Follow is off.
+  - **Layers**: Boxes, Paths, Zones, and Still and Ignored when the event
+    has such subjects. The choice, the view, Follow, the speed and the
+    mute are remembered in the browser (`prefs.svelte.js`).
+  - **Full screen is asked on the player, never on the video**, so the
+    overlay and the controls come along. Where the browser cannot or will
+    not do that (an iPhone), the player expands over the page instead,
+    with the same controls. The `<video>` has no browser controls, so
+    there is no way into a full screen of the bare video.
+  - **The wide player** (`t`, or its button) puts the list away and gives
+    the open event the width, and brings it back. It needs two panes.
+  - **Without a clip** the still stands in with a notice: recording now
+    (with "Watch live"), waiting or being analysed, video not kept because
+    nothing moved, analysis failed (with "Analyse the video again"), the
+    share unavailable, the video gone, a clip the browser cannot read
+    (with "Original file").
+- **Subjects are cards, in the order that matters** (`SubjectCard`,
+  `subjects.js`): the one that decided the verdict first, then people,
+  animals and vehicles. A card has the name ("Resident A", "Probably
+  Resident A", "Unknown person", "Person", "Cat"), the identity chip,
+  "first seen 0:28 · 76 s in view", "Show from 0:28", then Who, Kind,
+  Where and Parts in sentences, with a button per join that plays its gap.
+  **Scores and ids are behind "Details"** on each card. "Who is this?"
+  (one per subject) opens `NameFace` with the saved faces. Vehicles that
+  only passed on the street are one line each under "Also in view"; still
+  objects and those inside an ignore area are folded away and drawn on
+  request.
+- **Recording and analysis details**, closed: the event's id, where it is
+  stored, the recording's shape, the original file, and the analysis'
+  time and counts. The words "Clear" and "Fluent" are gone from the page
+  (`words.js` holds the wording).
+
+Beside the list (the reconciliation after both branches landed):
+
+- **Esc steps back once per press**, decided in one place
+  (`shortcuts.js` `escapeStep`, heard by the page before any other
+  handler): a dialog, a menu or a field first, then the full-screen or
+  expanded player, the wide player, the selection, and last the open
+  event.
+- **Keys.** The list keeps `j` `k` Enter `o` `x` Shift `x` Delete `/` `?`;
+  the view takes Space, the arrows, `f` (full screen), `z` (whole or
+  fill), `c`, `b`, `p`, `m`, `+` `-`, `1` to `9`, `t`, `r` and `w`. No
+  letter means two things. None fires in a field, a menu or under a
+  dialog. Space on a button, link or checkbox is that control's. The
+  list's keys rest while the player has the screen. `?` lists them all.
+- **One back control on a phone**: the view's bar. The page's own link
+  above the view is gone.
+- The event view's icons moved into `src/lib/icons.js`.
+
+Not yet, and hidden until the worker can store them (step 11): **"It
+should have been …"** under Wrong, **"Not this person"** and "Yes, them"
+on a carried or recognised name, and **"Not a cat"** on an animal. The
+view asks the worker what it accepts: `/health` is to list
+`corrections` with any of `should`, `identity` and `species`, and each
+control appears when its word is there. The routes it would call are the
+proposal's (`PUT …/feedback` with `should`, `POST …/subjects/<sid>/identity`,
+`PUT …/subjects/<sid>/species`).
+
+Checked on the owner's real events on 2026-12-25, read-only, in headless
+Chromium at 1920, 1440 and 390 px: a 32:9 front event and an 8:3 back yard
+event play; the drawn boxes sit within one pixel of where the report and
+the `<video>` element's rectangle put them, at the start, middle and end
+of a track, in Fill with Follow, zoomed 2×, in Whole and in full screen
+(`document.fullscreenElement` is the player, with the canvas inside); a
+linked back yard event shows its visit of six events and moves along it;
+an event whose video was not kept shows its picture and report. Real data
+changed three things: a person too small for a face view is "No usable
+face", not "Not checked"; two steps in one minute show their seconds; a
+lost space. No real event was on an unavailable share that day, so that
+state was checked only against the invented worker.
+
+Changes of plan:
+
+- **`f` is full screen and `z` is whole or fill.** The proposal had `f`
+  for whole or fill and `z` for zones. Full screen is the more common
+  wish and `f` its usual key; Zones has its button.
+- **Esc also closes the open event**, as the last step, and leaves the
+  wide player before it clears a selection.
+- **The wide player is not in the address.** It is a state of the page
+  that ends when the event closes.
+- **The Visit mark in the list** still shows only for events whose links
+  the page has seen (step 8 brings `linked` on the rows).
+- **Lanes are capped** at six subjects (four on a phone), with "and N
+  more below".
+- **A still or ignored subject is one line each**, not grouped ("13 still"
+  lists thirteen lines when opened).
+
+Tests: `tests/event-view.test.js` (the view against the invented worker:
+header, "Why?", the answer, the chain, every state, cards, "Who is
+this?", the player's overlay alignment in both shapes, the keys, full
+screen and its fallback, the wide player, the Esc order, a phone),
+`tests/player-logic.test.js` (the player's arithmetic and the wording)
+and `tests/fixtures-event-view.js`.
+

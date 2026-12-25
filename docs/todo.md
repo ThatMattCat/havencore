@@ -136,13 +136,16 @@ cameras. Frigate stays the independent recorder. Build in this order:
    - A vehicle that arrives before its driver is recognised in a later
      event is not explained by that recognition: "Recently" only looks
      back.
-   - The Events tab shows "Probably NAME, carried over" without saying
-     that a face disagrees with it. The verdict's sentence says it. The
-     report has what the page needs: the subject's `face_result` and
-     `carried.unknown_between`.
+   - Since 2026-12-25 the open event says under "Who" when a person
+     whose face matched nobody was seen in between
+     (`carried.unknown_between`). It does not yet say that this
+     subject's own face disagreed with the carried name (`face_result`);
+     the verdict's sentence does.
    - A `none` that is refused twice stores "no verdict" for a new event.
      That has not happened on a real event.
-   - The Events tab changes were not checked in a browser.
+   - The open event was rebuilt on 2026-12-25 (step 6 of the
+     [approved Cameras design](design/cameras-ui/README.md#step-6-as-built))
+     and checked in a browser on real events of all three cameras.
    - `20261224-120814-front` has damaged Clear video in the stored file
      itself.
    - A second look that failed because no picture could be cut, or
@@ -215,7 +218,12 @@ cameras. Frigate stays the independent recorder. Build in this order:
      filters worked out in the browser (step 8 moves them to the server),
      and a delete is permanent and runs as one request per event from the
      browser (step 9 adds server jobs and "Recently deleted" with undo).
-     That README keeps the progress of the fourteen steps.
+     That README keeps the progress of the fourteen steps. Step 6, the
+     open event (verdict as the headline with "Why?", the visit chain,
+     the panoramic player with Fill, Follow, zoom and a full screen that
+     keeps the overlay, subject cards), is built too. Its three
+     corrections ("It should have been", "Not this person", "Not a cat")
+     are hidden until the worker stores them (step 11).
    - Every list in the Android app is not started. Paired phones are
      refused by the bulk routes.
 
