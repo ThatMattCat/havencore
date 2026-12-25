@@ -14,6 +14,12 @@ where, when, how long) together with the owner's household notes. The answer
 must be a small JSON object and is checked here. A bad or missing answer, a
 time-out or a model that is away gives "no verdict" with the reason.
 
+Who a person is comes only from the face in this event or from a link to a
+recognised person in a neighbouring event. A person recognised in some other
+event, by time alone, never lowers the level for a person here. That is kept
+by what the model is told (`facts`) and by a check on its answer (`hold`),
+not by the prompt alone.
+
 Only event.json is read and written. No video is decoded, no picture is sent
 and nothing is notified: this module only produces the verdict.
 """
@@ -36,9 +42,16 @@ LEVELS = ("none", "notable", "concern")
 # Bump when the rules or the wording of the facts change, so stored verdicts
 # are judged again instead of counted as unchanged. A changed prompt does
 # that by itself.
-VERSION = 2
+VERSION = 3
 # Area kinds a vehicle may be in and still be plain traffic.
 PASSING = ("street", "ignore")
+# A none for a person nothing explains must rest on the household notes, and
+# its reason must say so in these words.
+NOTED = re.compile(r"\bhousehold notes?\b", re.I)
+# What the second look may say the red box holds. The last three say that a
+# subject taken for a person is not one.
+SHOWS = ("person", "unclear", "animal", "vehicle", "object")
+NOT_A_PERSON = SHOWS[2:]
 # Subjects described one by one. More than this and the rest are counted.
 MAX_SUBJECTS = 8
 # Stays and crossings listed per subject.
@@ -80,10 +93,11 @@ Guidance:
 - A subject that stayed in one place the whole time may be a still object mistaken for a person or an animal. Keep the level the other facts give, and say in the reason that it did not move and may be an object.
 - A crossing marked inferred was not seen and is less certain.
 - A weak join means the pieces of one subject might be two different people.
-- "Recently" lists other events that ended shortly before this one, on any camera. It is by time only and never says that a subject here is the same as one there. Use it as background: a vehicle that leaves or arrives on a camera where an enrolled person was recognised in the minutes before is probably the household's own, so none, and say that the person was recognised shortly before. An unidentified person on a camera where an enrolled person was recognised in the minutes before, with nothing else unusual, may be one level lower than otherwise. Never write that the subject is that person.
-- "Carried over" means place, time and clothing link this subject to a person recognised by face in a neighbouring event on the same camera. Treat the subject as probably that person, normally none, and write "probably NAME, carried over from the event at HH:MM". Never write that the subject was recognised. With a weak link, lower the level by one at most.
+- "Recently" lists other events that ended shortly before this one, on any camera. It is by time only and never says that a subject here is the same as one there. It never lowers the level for a person. A vehicle has no identity of its own, so time alone can explain one: a vehicle that leaves or arrives on a camera where an enrolled person was recognised in the minutes before is probably the household's own, so none, and say that the person was recognised shortly before. Never write that a subject is that person.
+- "Carried over" means place, time and clothing link this subject to a person recognised by face in a neighbouring event on the same camera. Treat the subject as probably that person, normally none, and write "probably NAME, carried over from the event at HH:MM". Never write that the subject was recognised. With a weak link, lower the level by one at most. When the facts say that a face and the link disagree, lower the level by one at most and never to none, and say that a face matched nobody.
+- A person who is unknown or has no usable face, with no link to a recognised person, is never none because of somebody recognised in another event. Such a person is none only when they stayed in a drawn street area or the household notes say this is normal.
 - "Earlier separate visits by an unidentified person" counts other visits on this camera in the last hour. With two or more, an unidentified person here keeps coming back: raise the level by one and say how many visits.
-- Household notes are the owner's own words about what is normal here. They outweigh the levels above. With no notes, use this guidance alone.
+- Household notes are the owner's own words about what is normal here. They outweigh the levels above. When they decide the level, say in the reason that the household notes say so. With no notes, use this guidance alone.
 
 Answer with one JSON object and nothing else, like this:
 {"level": "none", "subject": "S1", "reason": "One plain sentence."}
@@ -110,6 +124,7 @@ Confirm the level or change it, using only what the pictures show that the facts
 
 Rules:
 - Never identify a person from the pictures. Do not say who somebody is, might be or looks like, and do not use the pictures to confirm or doubt a name. Who somebody is comes only from the facts. Do not describe a face, age, skin or build.
+- The pictures do not say who a person is. They make a person who is unknown or has no usable face none only by showing that the subject is not a person at all, or when the household notes say that what the pictures show is normal.
 - The facts stand unless the pictures plainly contradict them. When the pictures are unclear or too dark, or the subject cannot be made out, keep the level and say so.
 - Describe only what is visible. Do not guess what somebody intends.
 - A subject that is plainly not a person, animal or vehicle at all makes the level none.
@@ -119,8 +134,8 @@ Rules:
 {guidance}
 
 Answer with one JSON object and nothing else, like this:
-{{"level": "notable", "subject": "S1", "seen": "One plain sentence.", "reason": "One plain sentence."}}
-"level" is none, notable or concern. "subject" is the subject's label from the facts. "seen" is one plain sentence of at most 30 words on what the pictures show of the subject. "reason" is one plain sentence of at most 30 words for the level, written like the first verdict's reason and changed where the pictures change it. Use only letters, digits, commas and a full stop: no quotation marks, emojis or special characters. Do not write labels such as S1 in either sentence.""".format(
+{{"level": "notable", "subject": "S1", "shows": "person", "seen": "One plain sentence.", "reason": "One plain sentence."}}
+"level" is none, notable or concern. "subject" is the subject's label from the facts. "shows" is what the red box holds in the pictures, one word: person, animal, vehicle, object (a thing, a shadow, a reflection or damaged video, not a person, animal or vehicle) or unclear. "seen" is one plain sentence of at most 30 words on what the pictures show of the subject. "reason" is one plain sentence of at most 30 words for the level, written like the first verdict's reason and changed where the pictures change it. Use only letters, digits, commas and a full stop: no quotation marks, emojis or special characters. Do not write labels such as S1 in either sentence.""".format(
     guidance=SYSTEM[SYSTEM.index("Levels:") : SYSTEM.index("\n\nAnswer with one JSON object")]
 )
 PICTURE_SCHEMA = {
@@ -128,10 +143,11 @@ PICTURE_SCHEMA = {
     "properties": {
         "level": {"type": "string", "enum": list(LEVELS)},
         "subject": {"type": "string"},
+        "shows": {"type": "string", "enum": list(SHOWS)},
         "seen": {"type": "string"},
         "reason": {"type": "string"},
     },
-    "required": ["level", "subject", "seen", "reason"],
+    "required": ["level", "subject", "shows", "seen", "reason"],
     "additionalProperties": False,
 }
 
@@ -309,6 +325,11 @@ def facts(data: dict, dark=None, around=None) -> dict:
 
     `around` is the event's context from ``context.build``: its links to the
     neighbouring events of its camera and what happened shortly before.
+
+    `unexplained` lists the people nothing here explains and `lowest` is
+    the level they keep the event at. `recent` holds only what the model
+    may use: people recognised in other events are in it for a vehicle
+    alone (`recent_names`), never beside an unexplained person.
     """
     near = nearby.facts(around) if around else {"subjects": {}, "recent": [], "visits": []}
     analysis = data.get("analysis") or {}
@@ -385,6 +406,13 @@ def facts(data: dict, dark=None, around=None) -> dict:
             str(s["id"]),
         )
     )
+    # The people nothing here explains keep the event at notable or above.
+    held = [s["id"] for s in subjects if unexplained(s)]
+    # A person recognised in another event explains a vehicle of this camera,
+    # by time alone, and never a person. With an unexplained person in the
+    # event the model is not told about such people at all, so it has
+    # nothing to lower that person with.
+    named = not held and any(s["label"] == "vehicle" and not (info and passing(s)) for s in subjects)
     return {
         "camera": data.get("camera"),
         "time": began.isoformat(timespec="seconds"),
@@ -398,7 +426,10 @@ def facts(data: dict, dark=None, around=None) -> dict:
         "subjects": subjects,
         "still": sum(1 for r in rows if r.get("static") and not r.get("ignored")),
         "ignored": sum(1 for r in rows if r.get("ignored")),
-        "recent": near["recent"],
+        "lowest": "notable" if held else "none",
+        "unexplained": held,
+        "recent": nearby.told(near["recent"], data.get("camera"), named),
+        "recent_names": named,
         "visits": near["visits"],
     }
 
@@ -410,6 +441,40 @@ def passing(subject: dict) -> bool:
         and not subject["crossings"]
         and all(s["kind"] in PASSING for s in subject["stays"])
     )
+
+
+def passer_by(subject: dict) -> bool:
+    """A person who was in a drawn street area and in no other drawn area."""
+    return (
+        subject["label"] == "person"
+        and bool(subject["stays"])
+        and not subject["crossings"]
+        and all(s["kind"] == "street" for s in subject["stays"])
+    )
+
+
+def disagrees(subject: dict) -> bool:
+    """Do a face and the link to a recognised person disagree?
+
+    The subject is carried over from a recognised person, but its own usable
+    face matched nobody, or the links pass a subject whose face did.
+    """
+    carried = subject.get("carried")
+    return bool(carried) and (subject["who"] == "unknown" or bool(carried.get("unknown_between")))
+
+
+def unexplained(subject: dict) -> bool:
+    """Is this a person nothing in the facts explains?
+
+    Not recognised by face in this event, not a passer-by in a drawn street
+    area and not linked to a recognised person, or linked while a face says
+    otherwise. Such a person keeps the event at notable or above. Somebody
+    recognised in another event does not change that. Only the household
+    notes can.
+    """
+    if subject["label"] != "person" or subject["who"] == "recognised" or passer_by(subject):
+        return False
+    return not subject.get("carried") or disagrees(subject)
 
 
 # ---- rules -----------------------------------------------------------------
@@ -477,12 +542,20 @@ def _linked(subject) -> list:
     parts = []
     if carried:
         weak = " (weak)" if carried["strength"] < WEAK_JOIN else ""
-        parts.append(
+        text = (
             f"Carried over: probably the same person as in the event at {carried['at']} on this camera, "
             f"{carried['hops']} {'link' if carried['hops'] == 1 else 'links'} {carried['direction']}, "
             f"weakest link {carried['strength']}{weak}, who was recognised there by face as "
             f"{plain(carried['name'])}. This is not a recognition in this event."
         )
+        if subject.get("who") == "unknown":
+            text += " The usable face in this event matched nobody enrolled, so the face and the link disagree."
+        elif carried.get("unknown_between"):
+            text += (
+                " A usable face in a linked event between the two matched nobody enrolled, so that face and"
+                " the link disagree."
+            )
+        parts.append(text)
     for row, word in ((earlier, "earlier"), (later, "later")):
         if not row:
             continue
@@ -498,6 +571,8 @@ def _linked(subject) -> list:
                 "no_usable_face": ", who had no usable face there either",
             }.get(row.get("who"), "")
         parts.append(text + ".")
+    if label == "person" and not carried and subject.get("who") != "recognised":
+        parts.append("No link to a recognised person.")
     return parts
 
 
@@ -511,10 +586,23 @@ def _person(entry) -> str:
 
 
 def _recent(found: dict) -> list:
-    """The "Recently" lines of the message."""
+    """The "Recently" lines of the message.
+
+    People recognised in other events are only among them for a vehicle
+    (`recent_names`), so the line that says nothing was seen names what was
+    looked for.
+    """
     minutes = nearby.RECENT_S // 60
     if not found.get("recent"):
-        lines = [f"Recently: no other event with a person, or a vehicle on or off the property, ended in the {minutes} minutes before this one."]
+        people = (
+            "a person recognised on this camera, an unidentified person"
+            if found.get("recent_names")
+            else "an unidentified person"
+        )
+        lines = [
+            f"Recently: no other event with {people}, or a vehicle on or off the property, ended in the "
+            f"{minutes} minutes before this one."
+        ]
     else:
         lines = [f"Recently, by time only (other events that ended in the {minutes} minutes before this one):"]
         for row in found["recent"]:
@@ -645,17 +733,53 @@ def parse(text, labels: dict, zones: bool) -> dict:
     return {"level": level, "reason": reason, "subject": labels.get(subject)}
 
 
+def hold(answer: dict, found: dict, notes: str, labels: dict, pictured=None) -> None:
+    """Refuse a none that the facts do not allow. Raises BadAnswer.
+
+    With a person in the event whom nothing explains (see ``unexplained``),
+    the level is notable or concern. Somebody recognised in another event
+    is no ground for none, and neither is a link that a face contradicts.
+    Two things are: the household notes, when there are any and the reason
+    says that they say so, and, in the second look, pictures that show the
+    subject in the red box (`pictured`) is not a person at all.
+    """
+    if answer["level"] != "none":
+        return
+    left = [s for s in found["unexplained"] if not (s == pictured and answer.get("shows") in NOT_A_PERSON)]
+    if not left:
+        return
+    if notes and NOTED.search(answer["reason"]):
+        return
+    names = [label for label, subject in labels.items() if subject in left] or ["a person in this event"]
+    text = (
+        f"the level was none, but {', '.join(names)} "
+        + ("is not recognised and has" if len(names) == 1 else "are not recognised and have")
+        + " no sure link to a recognised person, so the level must be notable or concern"
+    )
+    unless = []
+    if pictured is not None and left == [pictured]:
+        unless.append('"shows" says that the red box holds no person')
+    if notes:
+        unless.append("the household notes say this is normal and the reason says that the household notes say so")
+    raise BadAnswer(text + (" unless " + " or ".join(unless) if unless else ""))
+
+
 def parse_seen(text, labels: dict, zones: bool) -> dict:
     """Check the answer to the second look. Raises NoVerdict with the reason."""
     found = parse(text, labels, zones)
     start, end = text.find("{"), text.rfind("}")
-    seen = json.loads(text[start : end + 1]).get("seen")
+    raw = json.loads(text[start : end + 1])
+    seen = raw.get("seen")
     seen = plain(seen, MAX_REASON) if isinstance(seen, str) else ""
     if len(seen) < 8:
         raise BadAnswer("the model's answer did not say what the pictures show")
     if seen[-1] not in ".!?":
         seen += "."
-    return {**found, "seen": seen}
+    # What the red box holds. Anything but a listed word counts as unclear,
+    # which lowers nothing.
+    shows = raw.get("shows")
+    shows = shows.strip().lower() if isinstance(shows, str) else ""
+    return {**found, "seen": seen, "shows": shows if shows in SHOWS else "unclear"}
 
 
 class Model:
@@ -749,7 +873,10 @@ def _kept(found: dict, subject=None) -> dict:
         "zones": found["zones"],
         "zones_revision": found["zones_revision"],
         "moving": len(rows),
+        "lowest": found["lowest"],
+        "unexplained": found["unexplained"],
         "recent": found["recent"],
+        "recent_names": found["recent_names"],
         "visits": found["visits"],
         "subject": subject,
         "subjects": [
@@ -774,13 +901,17 @@ def _kept(found: dict, subject=None) -> dict:
     }
 
 
-def second_look(verdict: dict, found: dict, message: str, labels: dict, model: Model, look, timeout=None):
+def second_look(
+    verdict: dict, found: dict, message: str, labels: dict, model: Model, look, timeout=None, notes: str = ""
+):
     """Check a notable or concern verdict against two pictures, in place.
 
     `look(subject id)` returns ([wide, crop] as data URLs, details). The text
     verdict is kept under "text" and the answer under "picture". "stands"
     says which one the event's level and reason are: the picture's, unless
-    the pictures could not be cut or the model gave no usable answer.
+    the pictures could not be cut or the model gave no usable answer. An
+    answer that makes a person nothing explains none is such an answer,
+    unless the pictures show no person or the `notes` say so (see ``hold``).
     """
     started = time.monotonic()
     first = {"level": verdict["level"], "reason": verdict["reason"], "ms": verdict.get("ms")}
@@ -803,17 +934,19 @@ def second_look(verdict: dict, found: dict, message: str, labels: dict, model: M
         f"{message}\n\nThe verdict from these facts alone: {first['level']}. {first['reason']}\n"
         f"The pictures show {label}."
     )
+
+    def answer(text):
+        seen = parse_seen(model.ask(PICTURE_SYSTEM, text, urls, PICTURE_SCHEMA, "second_look", timeout),
+                          labels, found["zones"])
+        hold(seen, found, notes, labels, subject)
+        return seen
+
     try:
         try:
-            seen = parse_seen(
-                model.ask(PICTURE_SYSTEM, question, urls, PICTURE_SCHEMA, "second_look", timeout),
-                labels, found["zones"],
-            )
+            seen = answer(question)
         except BadAnswer as error:
-            again = f"{question}\n\nYour last answer was rejected: {error}. Answer again with the JSON object only."
-            seen = parse_seen(
-                model.ask(PICTURE_SYSTEM, again, urls, PICTURE_SCHEMA, "second_look", timeout),
-                labels, found["zones"],
+            seen = answer(
+                f"{question}\n\nYour last answer was rejected: {error}. Answer again with the JSON object only."
             )
             picture["retried"] = str(error)
     except NoVerdict as error:
@@ -822,7 +955,7 @@ def second_look(verdict: dict, found: dict, message: str, labels: dict, model: M
         picture["retry"] = not isinstance(error, BadAnswer)
         picture["ms"] = round((time.monotonic() - asked) * 1000)
         return
-    picture.update(level=seen["level"], reason=seen["reason"], seen=seen["seen"])
+    picture.update(level=seen["level"], reason=seen["reason"], seen=seen["seen"], shows=seen["shows"])
     picture["ms"] = round((time.monotonic() - asked) * 1000)
     verdict.update(level=seen["level"], reason=seen["reason"], stands="picture")
 
@@ -858,14 +991,21 @@ def judge(
         verdict.update(by="model", error="the model verdict is turned off")
         return verdict
     message, labels = describe(found, text)
+
+    def ask(question):
+        said = parse(model.ask(SYSTEM, question, pictures), labels, found["zones"])
+        hold(said, found, text, labels)
+        return said
+
     answer = None
     try:
         try:
-            answer = parse(model.ask(SYSTEM, message, pictures), labels, found["zones"])
+            answer = ask(message)
         except BadAnswer as error:
             # One more try, telling the model what was wrong with its answer.
-            again = f"{message}\n\nYour last answer was rejected: {error}. Answer again with the JSON object only."
-            answer = parse(model.ask(SYSTEM, again, pictures), labels, found["zones"])
+            answer = ask(
+                f"{message}\n\nYour last answer was rejected: {error}. Answer again with the JSON object only."
+            )
             verdict["retried"] = str(error)
     except NoVerdict as error:
         verdict["error"] = str(error)
@@ -877,7 +1017,7 @@ def judge(
         verdict.update(level=answer["level"], reason=answer["reason"])
         verdict["facts"] = _kept(found, answer["subject"])
         if look is not None and answer["level"] in SECOND_LOOK:
-            second_look(verdict, found, message, labels, model, look, look_timeout)
+            second_look(verdict, found, message, labels, model, look, look_timeout, text)
             verdict["ms"] = round((time.monotonic() - started) * 1000)
     return verdict
 

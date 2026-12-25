@@ -385,9 +385,285 @@ class Judging(unittest.TestCase):
             verdict.feedback({}, True, "x" * (verdict.MAX_FEEDBACK + 1))
 
 
+STREET = {"stays": [{"area": "st", "name": "Road", "kind": "street", "from": 30000, "to": 52000, "ms": 22000}],
+          "crossings": [], "tags": ["on_street"]}
+CROSSED = {**OUTSIDE, "crossings": [AT_DOOR["crossings"][0]]}
+HOME = {**NOTES, "revision": 1, "global": "A person with a cat in daylight is me."}
+BY_TIME = "An unknown person was in view at 03:21, and Alex was recognised shortly before."
+BY_NOTES = "An unknown person with a cat was in view, which the household notes say is normal."
+IN_VIEW = "An unknown person was in view for 25 seconds at 03:21."
+
+
+def linked(name="Alex", between=False, recent=()):
+    """The context of an event whose person carries on from a recognised one."""
+    link = {"event": "20261224-032000-front", "subject": "sx", "gap_ms": 20000, "strength": 0.9,
+            "distance": 0.0, "who": "recognised", "name": name}
+    carried = {"name": name, "event": link["event"], "subject": "sx", "direction": "earlier", "hops": 1,
+               "strength": 0.9, "at": 1798111200000}
+    if between:
+        carried["unknown_between"] = True
+    return {"links": {"sp1": {"continues_from": link, "carried": carried}}, "neighbours": {},
+            "recent": list(recent), "visits": []}
+
+
+def before(*people, camera="front", ago=240, vehicles=()):
+    """One row of "Recently" as ``context.build`` gives it. Alex recognised, unless told otherwise."""
+    return {"event": f"20261224-0316{ago % 60:02d}-{camera}", "camera": camera, "at": 1798111000000 - ago * 1000,
+            "ago_s": ago, "people": list(people or [{"who": "recognised", "name": "Alex"}]),
+            "vehicles": list(vehicles)}
+
+
+def recently(*rows):
+    return {"links": {}, "neighbours": {}, "recent": list(rows), "visits": []}
+
+
+class Unexplained(unittest.TestCase):
+    """Who keeps an event at notable or above, and what the model is told of other events."""
+
+    def found(self, subjects, around=None, **more):
+        return verdict.facts(event(subjects, **more), None, around)
+
+    def test_a_person_nobody_can_place_is_unexplained(self):
+        for one in (stranger(), person(), person(face_result="service_unavailable"),
+                    stranger(zones=OUTSIDE), stranger(zones=None)):
+            found = self.found([one])
+            self.assertEqual((found["unexplained"], found["lowest"]), (["sp1"], "notable"), one)
+        kept = verdict.judge(event([stranger()]), NOTES, Fake(good()))["facts"]
+        self.assertEqual((kept["unexplained"], kept["lowest"], kept["recent_names"]), (["sp1"], "notable", False))
+
+    def test_a_face_a_street_or_a_link_explains(self):
+        cat = {**person(zones=OUTSIDE), "label": "animal", "type": "cat"}
+        for subjects in ([known()], [stranger(zones=STREET)], [person(zones=STREET)], [car(zones=CROSSED)], [cat]):
+            found = self.found(subjects)
+            self.assertEqual((found["unexplained"], found["lowest"]), ([], "none"), subjects)
+        found = self.found([person()], linked())
+        self.assertEqual((found["unexplained"], found["lowest"]), ([], "none"))
+        self.assertEqual(found["subjects"][0]["carried"]["name"], "Alex")
+        # A street area and something else that is drawn is not passing by.
+        both = {**STREET, "stays": STREET["stays"] + [AT_DOOR["stays"][0]]}
+        self.assertEqual(self.found([stranger(zones=both)])["unexplained"], ["sp1"])
+        self.assertEqual(self.found([stranger(zones={**STREET, "crossings": CROSSED["crossings"]})])["unexplained"], ["sp1"])
+
+    def test_a_link_that_a_face_contradicts_does_not_explain(self):
+        # The subject's own usable face matched nobody, yet the link says Alex.
+        found = self.found([stranger()], linked())
+        self.assertEqual((found["unexplained"], found["lowest"]), (["sp1"], "notable"))
+        text, _ = verdict.describe(found)
+        self.assertIn("Identity: unknown, a usable face matched nobody enrolled. Carried over: probably the same person", text)
+        self.assertIn("The usable face in this event matched nobody enrolled, so the face and the link disagree.", text)
+        self.assertNotIn("No link to a recognised person.", text)
+        # No face here, but the links pass a subject whose usable face matched nobody.
+        found = self.found([person()], linked(between=True))
+        self.assertEqual(found["unexplained"], ["sp1"])
+        self.assertIn("A usable face in a linked event between the two matched nobody enrolled, so that face and the link disagree.",
+                      verdict.describe(found)[0])
+        # A link with nothing against it says neither.
+        self.assertNotIn("disagree", verdict.describe(self.found([person()], linked()))[0])
+
+    def test_the_message_says_when_there_is_no_link(self):
+        for one in (stranger(), person(), person(face_result="service_unavailable")):
+            self.assertIn("No link to a recognised person. In view from", verdict.describe(self.found([one]))[0])
+        self.assertNotIn("No link", verdict.describe(self.found([known()]))[0])
+        self.assertNotIn("No link", verdict.describe(self.found([person()], linked()))[0])
+        self.assertNotIn("No link", verdict.describe(self.found([car(zones=CROSSED)]))[0])
+
+    def test_somebody_recognised_in_another_event_is_not_told_for_a_person(self):
+        for one in (stranger(), person(), person(face_result="service_unavailable")):
+            alone = self.found([one])
+            found = self.found([one], recently(before()))
+            self.assertEqual((found["recent"], found["recent_names"]), ([], False))
+            text = verdict.describe(found)[0]
+            self.assertNotIn("Alex", text)
+            # Word for word what the model reads without that event, and the same fingerprint.
+            self.assertEqual(text, verdict.describe(alone)[0])
+            self.assertEqual(verdict.basis(found, ""), verdict.basis(alone, ""))
+            self.assertIn("Recently: no other event with an unidentified person, or a vehicle on or off the property, "
+                          "ended in the 10 minutes before this one.", text)
+
+    def test_nor_is_somebody_probably_known_by_links_there(self):
+        probably = before({"who": "no_usable_face", "carried": "Alex"}, {"who": "unknown", "carried": "Alex"})
+        found = self.found([stranger()], recently(probably))
+        self.assertEqual(found["recent"], [])
+        self.assertEqual(verdict.describe(found)[0], verdict.describe(self.found([stranger()]))[0])
+
+    def test_a_vehicle_is_told_who_was_recognised_on_its_camera(self):
+        found = self.found([car(zones=CROSSED)], recently(before()))
+        self.assertTrue(found["recent_names"])
+        self.assertEqual(found["recent"][0]["people"], [{"who": "recognised", "name": "Alex"}])
+        text = verdict.describe(found)[0]
+        self.assertIn("ended 4 min before: a person recognised by face as Alex.", text)
+        # On a camera without drawn areas every moving vehicle is described.
+        found = self.found([car(zones=None)], recently(before(camera="backyard")), zones=None, camera="backyard")
+        self.assertEqual(len(found["recent"]), 1)
+        # A recognised person here and a vehicle: as before.
+        self.assertEqual(len(self.found([known(), car(zones=CROSSED)], recently(before()))["recent"]), 1)
+        # Somebody probably known by links counts for a vehicle as it did.
+        probably = before({"who": "no_usable_face", "carried": "Alex"})
+        self.assertIn("a person with no usable face (probably Alex, carried over from a neighbouring event)",
+                      verdict.describe(self.found([car(zones=CROSSED)], recently(probably)))[0])
+
+    def test_but_not_from_another_camera_and_not_beside_an_unexplained_person(self):
+        found = self.found([car(zones=CROSSED)], recently(before(camera="backyard")))
+        self.assertEqual((found["recent"], found["recent_names"]), ([], True))
+        self.assertIn("Recently: no other event with a person recognised on this camera, an unidentified person, "
+                      "or a vehicle on or off the property, ended in the 10 minutes before this one.",
+                      verdict.describe(found)[0])
+        # A vehicle that only passed is not described, so nothing is told for it.
+        self.assertFalse(self.found([known(), car()], recently(before()))["recent_names"])
+        # With somebody unexplained in the event the model hears of nobody recognised elsewhere,
+        # so a vehicle beside that person cannot bring the reason in.
+        pair = [stranger(), car(zones=CROSSED)]
+        found = self.found(pair, recently(before()))
+        self.assertEqual((found["recent"], found["recent_names"], found["unexplained"]), ([], False, ["sp1"]))
+        self.assertEqual(verdict.describe(found)[0], verdict.describe(self.found(pair))[0])
+
+    def test_unidentified_people_and_vehicles_are_always_told(self):
+        left = {"type": "car", "crossed": ["off"], "lines": ["Driveway Entrance 2"]}
+        rows = recently(
+            before(vehicles=[left], ago=60),
+            before({"who": "unknown"}, {"who": "recognised", "name": "Alex"}, camera="backyard", ago=120),
+            before({"who": "no_usable_face"}, ago=180),
+        )
+        found = self.found([stranger()], rows)
+        self.assertEqual([r["people"] for r in found["recent"]], [[], [{"who": "unknown"}], [{"who": "no_usable_face"}]])
+        text = verdict.describe(found)[0]
+        self.assertIn("ended 60 s before: a vehicle (car) left the property over Driveway Entrance 2.", text)
+        self.assertIn("on backyard, ended 2 min before: a person with an unknown face.", text)
+        self.assertNotIn("Alex", text)
+
+    def test_the_rows_are_counted_after_the_untold_ones_are_dropped(self):
+        rows = [before(ago=60 + n) for n in range(5)] + [before({"who": "unknown"}, ago=500)]
+        found = self.found([stranger()], recently(*rows))
+        self.assertEqual([r["ago_s"] for r in found["recent"]], [500])
+        told = self.found([car(zones=CROSSED)], recently(*rows))["recent"]
+        self.assertEqual([r["ago_s"] for r in told], [60, 61, 62, 63])
+
+    def test_the_guidance_says_so(self):
+        for words in ("It never lowers the level for a person", "A vehicle has no identity of its own",
+                      "time alone can explain one", "never none because of somebody recognised in another event",
+                      "a face and the link disagree", "never to none",
+                      "say in the reason that the household notes say so", "They outweigh the levels above"):
+            self.assertIn(words, verdict.SYSTEM)
+        self.assertNotIn("may be one level lower than otherwise", verdict.SYSTEM)
+
+
+class Hold(unittest.TestCase):
+    """A none for a person must rest on a face, a link, a street area or the household notes."""
+
+    def judge(self, subjects, *answers, notes=NOTES, around=None, **more):
+        model = Fake(*answers)
+        return verdict.judge(event(subjects, **more), notes, model, around=around), model
+
+    def test_none_for_a_person_nothing_explains_is_refused_and_asked_again(self):
+        for one in (stranger(), person(), person(face_result="service_unavailable"), stranger(zones=None)):
+            made, model = self.judge([one], good("none", reason=BY_TIME), good("notable", reason=IN_VIEW),
+                                     zones=ZONES if "zones" in one else None)
+            self.assertEqual(made["level"], "notable", one)
+            self.assertEqual(
+                made["retried"],
+                "the level was none, but S1 is not recognised and has no sure link to a recognised person, "
+                "so the level must be notable or concern",
+            )
+            self.assertTrue(model.asked[1].endswith(
+                "so the level must be notable or concern. Answer again with the JSON object only."))
+            self.assertEqual(len(model.asked), 2)
+
+    def test_twice_none_gives_no_verdict_with_the_reason(self):
+        made, model = self.judge([stranger()], good("none", reason=BY_TIME), good("none", reason=BY_TIME))
+        self.assertIsNone(made["level"])
+        self.assertIsNone(made["reason"])
+        self.assertIn("S1 is not recognised and has no sure link to a recognised person", made["error"])
+        self.assertTrue(made["answered"])  # the model is there: no reason to stop a job
+
+    def test_a_recognised_member_in_recently_cannot_lower_a_person(self):
+        # Whatever the model makes of it, the answer does not pass.
+        made, model = self.judge([stranger()], good("none", reason=BY_TIME), good("concern"),
+                                 around=recently(before()))
+        self.assertEqual(made["level"], "concern")
+        self.assertNotIn("Alex", model.asked[0])
+        self.assertEqual(made["facts"]["recent"], [])
+
+    def test_the_household_notes_can_make_it_none_when_the_reason_says_so(self):
+        made, model = self.judge([stranger()], good("none", reason=BY_NOTES), notes=HOME)
+        self.assertEqual((made["level"], len(model.asked)), ("none", 1))
+        self.assertNotIn("retried", made)
+        # The notes are there, but the reason rests on something else.
+        made, model = self.judge([stranger()], good("none", reason=BY_TIME), good("none", reason=BY_NOTES), notes=HOME)
+        self.assertEqual(made["level"], "none")
+        self.assertTrue(made["retried"].endswith(
+            "unless the household notes say this is normal and the reason says that the household notes say so"))
+        # Words about notes that do not exist prove nothing.
+        made, _ = self.judge([stranger()], good("none", reason=BY_NOTES), good("none", reason=BY_NOTES))
+        self.assertIsNone(made["level"])
+        self.assertNotIn("unless", made["error"])
+        # Notes for another camera are not notes for this one.
+        other = {**NOTES, "revision": 1, "cameras": {"backyard": "A person with a cat is me."}}
+        made, _ = self.judge([stranger()], good("none", reason=BY_NOTES), good("notable"), notes=other)
+        self.assertEqual(made["level"], "notable")
+
+    def test_a_face_a_street_or_a_link_may_be_none(self):
+        for subjects, around in (([known()], None), ([stranger(zones=STREET)], None),
+                                 ([person()], linked()), ([car(zones=CROSSED)], recently(before()))):
+            made, model = self.judge(subjects, good("none", reason="Nothing here stands out at 03:21."), around=around)
+            self.assertEqual((made["level"], len(model.asked)), ("none", 1), subjects)
+
+    def test_a_link_never_lowers_an_unknown_face_to_none(self):
+        said = "An unknown person, probably Alex carried over from the event at 03:20, stood at the door."
+        made, model = self.judge([stranger()], good("none", reason=said), good("notable", reason=said), around=linked())
+        self.assertEqual(made["level"], "notable")
+        self.assertIn("the face and the link disagree", model.asked[0])
+        self.assertIn("has no sure link to a recognised person", made["retried"])
+        # The same when the name was carried past somebody else's unknown face.
+        made, _ = self.judge([person()], good("none", reason=said), good("none", reason=said),
+                             around=linked(between=True))
+        self.assertIsNone(made["level"])
+        # The household notes still outweigh it.
+        made, _ = self.judge([stranger()], good("none", reason=BY_NOTES), notes=HOME, around=linked())
+        self.assertEqual(made["level"], "none")
+
+    def test_an_unexplained_person_beside_others_still_holds(self):
+        made, model = self.judge([known(), stranger(key="p2"), car(zones=CROSSED)],
+                                 good("none", subject="", reason=BY_TIME), good("notable", subject="S2"),
+                                 around=recently(before()))
+        self.assertEqual((made["level"], made["facts"]["subject"]), ("notable", "sp2"))
+        self.assertIn("S2 is not recognised", made["retried"])
+        made, _ = self.judge([stranger(), stranger(key="p2")], good("none"), good("none"))
+        self.assertIn("S1, S2 are not recognised and have no sure link to a recognised person", made["error"])
+
+    def test_raising_and_keeping_are_never_refused(self):
+        for level in ("notable", "concern"):
+            for subjects, around in (([stranger()], None), ([known()], None), ([person()], linked()),
+                                     ([car(zones=CROSSED)], recently(before()))):
+                made, model = self.judge(subjects, good(level), around=around)
+                self.assertEqual((made["level"], len(model.asked)), (level, 1))
+
+    def test_the_check_itself(self):
+        found = verdict.facts(event([stranger()]))
+        labels = {"S1": "sp1"}
+        none = {"level": "none", "reason": BY_NOTES}
+        with self.assertRaises(verdict.BadAnswer):
+            verdict.hold(none, found, "", labels)
+        verdict.hold(none, found, "A person with a cat is me.", labels)
+        verdict.hold({"level": "notable", "reason": BY_TIME}, found, "", labels)
+        verdict.hold({"level": "none", "reason": BY_TIME}, verdict.facts(event([known()])), "", labels)
+        for shows in verdict.SHOWS:
+            said = {"level": "none", "reason": BY_TIME, "shows": shows}
+            if shows in verdict.NOT_A_PERSON:
+                verdict.hold(said, found, "", labels, "sp1")
+            else:
+                with self.assertRaises(verdict.BadAnswer):
+                    verdict.hold(said, found, "", labels, "sp1")
+            with self.assertRaises(verdict.BadAnswer):  # pictures of another subject clear nothing
+                verdict.hold(said, found, "", labels, "sc1")
+        self.assertEqual(verdict.NOT_A_PERSON, ("animal", "vehicle", "object"))
+
+
 def seen(level="notable", subject="S1", saw="A person in a hooded jacket stands on the porch holding a parcel.",
-         reason="An unknown person stood at the door at 03:21 in darkness holding a parcel."):
-    return json.dumps({"level": level, "subject": subject, "seen": saw, "reason": reason})
+         reason="An unknown person stood at the door at 03:21 in darkness holding a parcel.", shows=None):
+    row = {"level": level, "subject": subject, "seen": saw, "reason": reason}
+    if shows:
+        row["shows"] = shows
+    return json.dumps(row)
 
 
 PICTURES = (["data:image/jpeg;base64,WIDE", "data:image/jpeg;base64,CROP"], {"t": 41000, "from": "clear"})
@@ -396,9 +672,9 @@ PICTURES = (["data:image/jpeg;base64,WIDE", "data:image/jpeg;base64,CROP"], {"t"
 class SecondLook(unittest.TestCase):
     """Pictures for verdicts that matter: asked once more, both answers kept."""
 
-    def judge(self, *answers, look=lambda subject: PICTURES, subjects=None, **more):
+    def judge(self, *answers, look=lambda subject: PICTURES, subjects=None, notes=NOTES, **more):
         model = Fake(*answers)
-        made = verdict.judge(event(subjects or [stranger()]), NOTES, model, look=look, **more)
+        made = verdict.judge(event(subjects or [stranger()]), notes, model, look=look, **more)
         return made, model
 
     def test_the_pictures_confirm_and_add_what_they_show(self):
@@ -422,15 +698,61 @@ class SecondLook(unittest.TestCase):
 
     def test_the_pictures_change_the_level(self):
         made, _ = self.judge(good("notable"), seen("none", saw="The red box holds a garden statue, not a person.",
-                                                   reason="The subject at the door is a garden statue, not a person."))
+                                                   reason="The subject at the door is a garden statue, not a person.",
+                                                   shows="object"))
         self.assertEqual((made["level"], made["stands"], made["text"]["level"]), ("none", "picture", "notable"))
         self.assertEqual(made["reason"], "The subject at the door is a garden statue, not a person.")
+        self.assertEqual(made["picture"]["shows"], "object")
         made, _ = self.judge(good("notable"), seen("concern"))
         self.assertEqual((made["level"], made["text"]["level"]), ("concern", "notable"))
+        self.assertEqual(made["picture"]["shows"], "unclear")  # not said: nothing is taken from it
+
+    def test_the_pictures_cannot_make_a_person_nothing_explains_none(self):
+        # Not by who it might be, and not by somebody recognised in another event.
+        again = "An unknown person stood at the door, and Alex was recognised shortly before."
+        made, model = self.judge(good("notable"), seen("none", reason=again, shows="person"),
+                                 seen("none", reason=again, shows="person"))
+        self.assertEqual((made["level"], made["stands"]), ("notable", "text"))
+        self.assertIn("S1 is not recognised and has no sure link to a recognised person", made["picture"]["error"])
+        self.assertFalse(made["picture"]["retry"])
+        self.assertIn('unless "shows" says that the red box holds no person', model.asked[2])
+        self.assertNotIn("household notes", model.asked[2].split("rejected:")[1])  # there are none to cite
+        # Asked again, it keeps the level: that answer stands.
+        made, model = self.judge(good("concern"), seen("none", shows="person"), seen("notable", shows="person"))
+        self.assertEqual((made["level"], made["stands"]), ("notable", "picture"))
+        self.assertIn("has no sure link", made["picture"]["retried"])
+        # A word that is not on the list is no proof that nobody is there.
+        made, _ = self.judge(good("notable"), seen("none", shows="statue"), seen("none", shows=""))
+        self.assertEqual((made["level"], made["stands"]), ("notable", "text"))
+
+    def test_pictures_that_show_no_person_can(self):
+        for shows in verdict.NOT_A_PERSON:
+            made, model = self.judge(good("notable"), seen("none", shows=shows.upper() + " "))
+            self.assertEqual((made["level"], made["stands"], len(model.asked)), ("none", "picture", 2), shows)
+            self.assertEqual(made["picture"]["shows"], shows)
+        # Only the subject in the red box is cleared. A second person nothing explains still holds.
+        two = [stranger(), stranger(key="p2")]
+        made, model = self.judge(good("notable"), seen("none", shows="object"), seen("none", shows="object"),
+                                 subjects=two)
+        self.assertEqual((made["level"], made["stands"]), ("notable", "text"))
+        self.assertIn("S2 is not recognised", made["picture"]["error"])
+        self.assertNotIn("red box", made["picture"]["error"])
+
+    def test_the_household_notes_can_with_what_the_pictures_show(self):
+        notes = {**NOTES, "revision": 1, "global": "A person with a cat in daylight is me."}
+        said = "An unknown person walks a cat, which the household notes say is normal."
+        made, model = self.judge(good("notable"), seen("none", reason=said, shows="person"), notes=notes)
+        self.assertEqual((made["level"], made["stands"], len(model.asked)), ("none", "picture", 2))
+        # The notes must be what the reason rests on.
+        made, model = self.judge(good("notable"), seen("none", shows="person"), seen("none", shows="person"),
+                                 notes=notes)
+        self.assertEqual((made["level"], made["stands"]), ("notable", "text"))
+        self.assertIn("the reason says that the household notes say so", model.asked[2])
 
     def test_a_verdict_of_none_gets_no_pictures(self):
         looked = []
-        made, model = self.judge(good("none"), look=lambda subject: looked.append(subject) or PICTURES)
+        made, model = self.judge(good("none"), look=lambda subject: looked.append(subject) or PICTURES,
+                                 subjects=[known()])
         self.assertEqual((made["level"], looked, len(model.asked)), ("none", [], 1))
         for key in ("text", "picture", "stands"):
             self.assertNotIn(key, made)
@@ -493,20 +815,26 @@ class SecondLook(unittest.TestCase):
         self.assertIn("red box", text)
         self.assertIn("- concern: the owner would want to know soon", text)
         self.assertTrue(text.isascii())
-        self.assertEqual(verdict.PICTURE_SCHEMA["required"], ["level", "subject", "seen", "reason"])
+        self.assertEqual(verdict.PICTURE_SCHEMA["required"], ["level", "subject", "shows", "seen", "reason"])
+        self.assertEqual(verdict.PICTURE_SCHEMA["properties"]["shows"]["enum"], list(verdict.SHOWS))
+        # The pictures do not say who somebody is, so they lower no unidentified person by that.
+        self.assertIn("only by showing that the subject is not a person at all", text)
+        self.assertIn('"shows" is what the red box holds', text)
+        self.assertIn("It never lowers the level for a person", text)  # the first verdict's guidance
 
     def test_a_missing_second_look_makes_a_stored_verdict_out_of_date(self):
         data = event([stranger()])
         data["verdict"], _ = self.judge(good("notable"), look=None)
         self.assertTrue(verdict.current(data, NOTES))
         self.assertFalse(verdict.current(data, NOTES, pictures=True))
-        data["verdict"], _ = self.judge(good("notable"), seen("none"))
+        data["verdict"], _ = self.judge(good("notable"), seen("none", shows="object"))
         self.assertTrue(verdict.current(data, NOTES, pictures=True))  # lowered by the pictures
         data["verdict"], _ = self.judge(good("notable"), verdict.NoVerdict("the model could not be reached"))
         self.assertFalse(verdict.current(data, NOTES, pictures=True))  # worth another try
         data["verdict"], _ = self.judge(good("notable"), look=lambda s: (_ for _ in ()).throw(OSError()))
         self.assertTrue(verdict.current(data, NOTES, pictures=True))  # no video: asking again changes nothing
-        data["verdict"], _ = self.judge(good("none"))
+        data = event([known()])
+        data["verdict"], _ = self.judge(good("none"), subjects=[known()])
         self.assertTrue(verdict.current(data, NOTES, pictures=True))
 
 

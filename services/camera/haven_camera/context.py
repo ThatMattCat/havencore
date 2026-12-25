@@ -5,13 +5,18 @@ An event is judged with what the cameras saw shortly before it:
 - **Recently.** The events on any camera that ended in the last few minutes:
   when, where, who was recognised or that an unidentified person was seen,
   and vehicles that came onto or left the property. This is by time only.
-  It never says that somebody here is the same as somebody there.
+  It never says that somebody here is the same as somebody there. So a
+  person recognised there says nothing about who a person here is: a
+  verdict is only told about them for a vehicle, which has no identity of
+  its own (`told`).
 - **Continuations.** A person or animal that starts where one of the
   previous event on the same camera ended (a short time between, the same
   spot, the same colours) is linked to it. The link is stored on both
   events. The events stay two events and the subjects keep their own
   identity. A name reached through such links is "carried over": it is
   described as probable and never written into the subject's own fields.
+  A name carried past a subject whose usable face matched nobody is
+  marked, because that face and the links disagree.
 - **Earlier visits.** How many separate times an unidentified person was on
   this camera in the last hour, for "the same unknown person keeps coming
   back".
@@ -31,7 +36,8 @@ from . import subjects as grouping
 VERSION = 1
 # Events that ended within this long before an event began are "recent".
 RECENT_S = 600
-# Recent events described one by one. More than this and the oldest are left out.
+# Recent events described one by one. More than this and the oldest are left
+# out. Counted after the rows a verdict is not told about are dropped.
 MAX_RECENT = 4
 # Separate earlier visits by an unidentified person are counted this far back.
 VISITS_S = 3600
@@ -322,23 +328,30 @@ def build(this: dict, others: list) -> dict:
         return row
 
     def carried(key):
-        """A name reached through links: (name, event, subject, direction, hops, weakest)."""
+        """A name reached through links: (name, event, subject, direction, hops, weakest).
+
+        `unknown_between` marks a name that was only reached past a subject
+        whose usable face matched nobody: that face and the links disagree.
+        """
         results = []
         for direction, table in (("earlier", back), ("later", forward)):
-            at, hops, weakest = key, 0, 1.0
+            at, hops, weakest, doubt = key, 0, 1.0, False
             while at in table and hops < MAX_HOPS:
                 event, subject, found = table[at]
                 at, hops, weakest = (event, subject), hops + 1, min(weakest, found["strength"])
                 name = subject_of[at].get("name")
                 if name:
-                    results.append(
-                        {"name": name, "event": event, "subject": subject, "direction": direction,
-                         "hops": hops, "strength": weakest, "at": subject_of[at]["start"]}
-                    )
+                    row = {"name": name, "event": event, "subject": subject, "direction": direction,
+                           "hops": hops, "strength": weakest, "at": subject_of[at]["start"]}
+                    if doubt:
+                        row["unknown_between"] = True
+                    results.append(row)
                     break
+                doubt = doubt or subject_of[at].get("who") == "unknown"
         if not results or len({r["name"] for r in results}) > 1:
             return None  # nobody, or two names: carry neither
-        return results[0]
+        # The way without an unknown face between, when there is one.
+        return min(results, key=lambda r: bool(r.get("unknown_between")))
 
     links = {}
     for subject in this["subjects"]:
@@ -437,7 +450,8 @@ def build(this: dict, others: list) -> dict:
             counted |= members
             if not any(identified(k) for k in members):
                 visits.append({"event": row["id"], "at": subject["start"]})
-    return {"links": links, "neighbours": neighbours, "recent": recent[:MAX_RECENT], "visits": visits}
+    # Every recent event, latest first. `told` chooses what a verdict hears.
+    return {"links": links, "neighbours": neighbours, "recent": recent, "visits": visits}
 
 
 def window(this: dict, row: dict) -> bool:
@@ -528,6 +542,8 @@ def facts(found: dict) -> dict:
                 "strength": carried["strength"],
                 "at": local(carried["at"]).strftime("%H:%M"),
             }
+            if carried.get("unknown_between"):
+                entry["carried"]["unknown_between"] = True
         subjects[key] = entry
     return {
         "subjects": subjects,
@@ -543,3 +559,23 @@ def facts(found: dict) -> dict:
         ],
         "visits": [local(row["at"]).strftime("%H:%M") for row in found["visits"]],
     }
+
+
+def told(recent: list, camera, named: bool) -> list:
+    """The recent events a verdict is told about, latest first, at most MAX_RECENT.
+
+    "Recently" is by time only. A person recognised in another event, or
+    probably somebody by links there, says nothing about who a person in
+    this event is. Such people are only listed with `named`, which the
+    verdict sets for a vehicle (it has no identity of its own), and only
+    from this camera. Unidentified people and vehicles are always listed.
+    A row with nothing left to say is dropped before the rows are counted.
+    """
+    rows = []
+    for row in recent:
+        people = row["people"]
+        if not (named and row["camera"] == camera):
+            people = [p for p in people if not (p.get("name") or p.get("carried"))]
+        if people or row["vehicles"]:
+            rows.append({**row, "people": people})
+    return rows[:MAX_RECENT]
