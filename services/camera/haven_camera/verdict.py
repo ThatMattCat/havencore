@@ -326,10 +326,11 @@ def facts(data: dict, dark=None, around=None) -> dict:
     `around` is the event's context from ``context.build``: its links to the
     neighbouring events of its camera and what happened shortly before.
 
-    `unexplained` lists the people nothing here explains and `lowest` is
-    the level they keep the event at. `recent` holds only what the model
-    may use: people recognised in other events are in it for a vehicle
-    alone (`recent_names`), never beside an unexplained person.
+    `unexplained` lists the people nothing here explains: with one, a none
+    is only accepted from the household notes or from pictures that show no
+    person (``hold``). `recent` holds only what the model may use: people
+    recognised in other events are in it for a vehicle alone
+    (`recent_names`), never beside an unexplained person.
     """
     near = nearby.facts(around) if around else {"subjects": {}, "recent": [], "visits": []}
     analysis = data.get("analysis") or {}
@@ -426,7 +427,6 @@ def facts(data: dict, dark=None, around=None) -> dict:
         "subjects": subjects,
         "still": sum(1 for r in rows if r.get("static") and not r.get("ignored")),
         "ignored": sum(1 for r in rows if r.get("ignored")),
-        "lowest": "notable" if held else "none",
         "unexplained": held,
         "recent": nearby.told(near["recent"], data.get("camera"), named),
         "recent_names": named,
@@ -873,7 +873,6 @@ def _kept(found: dict, subject=None) -> dict:
         "zones": found["zones"],
         "zones_revision": found["zones_revision"],
         "moving": len(rows),
-        "lowest": found["lowest"],
         "unexplained": found["unexplained"],
         "recent": found["recent"],
         "recent_names": found["recent_names"],

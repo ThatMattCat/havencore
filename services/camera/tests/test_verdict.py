@@ -427,17 +427,17 @@ class Unexplained(unittest.TestCase):
         for one in (stranger(), person(), person(face_result="service_unavailable"),
                     stranger(zones=OUTSIDE), stranger(zones=None)):
             found = self.found([one])
-            self.assertEqual((found["unexplained"], found["lowest"]), (["sp1"], "notable"), one)
+            self.assertEqual(found["unexplained"], ["sp1"], one)
         kept = verdict.judge(event([stranger()]), NOTES, Fake(good()))["facts"]
-        self.assertEqual((kept["unexplained"], kept["lowest"], kept["recent_names"]), (["sp1"], "notable", False))
+        self.assertEqual((kept["unexplained"], kept["recent_names"]), (["sp1"], False))
 
     def test_a_face_a_street_or_a_link_explains(self):
         cat = {**person(zones=OUTSIDE), "label": "animal", "type": "cat"}
         for subjects in ([known()], [stranger(zones=STREET)], [person(zones=STREET)], [car(zones=CROSSED)], [cat]):
             found = self.found(subjects)
-            self.assertEqual((found["unexplained"], found["lowest"]), ([], "none"), subjects)
+            self.assertEqual(found["unexplained"], [], subjects)
         found = self.found([person()], linked())
-        self.assertEqual((found["unexplained"], found["lowest"]), ([], "none"))
+        self.assertEqual(found["unexplained"], [])
         self.assertEqual(found["subjects"][0]["carried"]["name"], "Alex")
         # A street area and something else that is drawn is not passing by.
         both = {**STREET, "stays": STREET["stays"] + [AT_DOOR["stays"][0]]}
@@ -447,7 +447,7 @@ class Unexplained(unittest.TestCase):
     def test_a_link_that_a_face_contradicts_does_not_explain(self):
         # The subject's own usable face matched nobody, yet the link says Alex.
         found = self.found([stranger()], linked())
-        self.assertEqual((found["unexplained"], found["lowest"]), (["sp1"], "notable"))
+        self.assertEqual(found["unexplained"], ["sp1"])
         text, _ = verdict.describe(found)
         self.assertIn("Identity: unknown, a usable face matched nobody enrolled. Carried over: probably the same person", text)
         self.assertIn("The usable face in this event matched nobody enrolled, so the face and the link disagree.", text)

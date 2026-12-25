@@ -441,7 +441,7 @@ class Message(unittest.TestCase):
         self.assertEqual(found["recent"][0]["people"], [{"who": "recognised", "name": "Alex"}])  # by time, it is there
         facts, text = judged([later, seen], 0)
         self.assertEqual((facts["recent"], facts["recent_names"]), ([], False))
-        self.assertEqual((facts["unexplained"], facts["lowest"]), (["su"], "notable"))
+        self.assertEqual(facts["unexplained"], ["su"])
         self.assertIn("Identity: unknown, a usable face matched nobody enrolled. No link to a recognised person.", text)
         self.assertNotIn("Alex", text)
         # The model reads the same words as when nobody had been there before.
@@ -457,7 +457,7 @@ class Message(unittest.TestCase):
         events = Around().chain()
         for index in (0, 1, 3):
             facts, _ = judged(events, index)
-            self.assertEqual((facts["unexplained"], facts["lowest"]), ([], "none"), index)
+            self.assertEqual(facts["unexplained"], [], index)
         # Linked only to somebody who was never recognised: nothing is explained.
         facts, text = judged(events[:2], 1)
         self.assertEqual(facts["unexplained"], ["sb"])
@@ -469,7 +469,7 @@ class Message(unittest.TestCase):
         facts, text = judged(events, 3)
         person = facts["subjects"][0]
         self.assertEqual((person["who"], person["carried"]["name"]), ("unknown", "Alex"))
-        self.assertEqual((facts["unexplained"], facts["lowest"]), (["sd"], "notable"))
+        self.assertEqual(facts["unexplained"], ["sd"])
         self.assertIn("Identity: unknown, a usable face matched nobody enrolled. Carried over: probably the same person", text)
         self.assertIn("The usable face in this event matched nobody enrolled, so the face and the link disagree.", text)
 
@@ -668,8 +668,7 @@ class Worker(unittest.IsolatedAsyncioTestCase):
         made = stored["verdict"]
         self.assertEqual(made["level"], "notable")
         self.assertIn("S1 is not recognised and has no sure link to a recognised person", made["retried"])
-        self.assertEqual((made["facts"]["recent"], made["facts"]["unexplained"], made["facts"]["lowest"]),
-                         ([], ["su"], "notable"))
+        self.assertEqual((made["facts"]["recent"], made["facts"]["unexplained"]), ([], ["su"]))
         self.assertNotIn("Alex", self.state.model.asked[0])
         self.assertNotIn("continues_from", stored["analysis"]["subjects"][0])
         # The person who carries on from the recognised one is none at the first answer.
