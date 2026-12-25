@@ -7,6 +7,12 @@ with PUT: a camera's shapes (`cameras/<id>/zones`), the household notes
 (`notes`) and the owner's answer to a verdict (`events/<id>/feedback`).
 The verdict routes (`events/<id>/verdict`, `cameras/<id>/verdict`,
 `verdict`) pass through like every other path.
+
+Pictures keep what the worker says about caching: `Cache-Control`, and for
+an image also `ETag` and `Last-Modified`. The browser's `If-None-Match` and
+`If-Modified-Since` go to the worker, and its 304 comes back with no body.
+An event's small picture (`events/<id>/thumb.jpg?kind=subject&v=<version>`)
+is then fetched once and kept, and an unchanged live picture costs no bytes.
 """
 
 import os
@@ -14,11 +20,15 @@ import re
 
 import aiohttp
 from fastapi import APIRouter, HTTPException, Request
-from fastapi.responses import StreamingResponse
+from fastapi.responses import Response, StreamingResponse
 
 CAMERA_URL = os.environ.get("CAMERA_WORKER_URL", "http://camera:6020")
 _PATH = re.compile(r"^[A-Za-z0-9_./-]{1,200}$")
 _PASS = ("content-type", "content-length", "content-range", "accept-ranges", "cache-control", "x-frame-age-ms")
+# What a browser needs to ask "has it changed?". Only pictures carry them on:
+# video and JSON answer as before.
+_VALIDATORS = ("etag", "last-modified")
+_ASK = ("Range", "If-None-Match", "If-Modified-Since")
 _MAX_BODY = 256 * 1024
 _TIMEOUT = aiohttp.ClientTimeout(total=None, connect=5, sock_read=60)
 
@@ -29,7 +39,7 @@ router = APIRouter(prefix="/camera-events")
 async def relay(path: str, request: Request):
     if not _PATH.match(path) or ".." in path:
         raise HTTPException(404)
-    headers = {"Range": request.headers["range"]} if "range" in request.headers else {}
+    headers = {name: request.headers[name] for name in _ASK if name in request.headers}
     data = None
     if request.method == "PUT":
         if int(request.headers.get("content-length") or 0) > _MAX_BODY:
@@ -51,6 +61,17 @@ async def relay(path: str, request: Request):
         await session.close()
         raise HTTPException(503, "Camera worker unavailable") from None
 
+    picture = upstream.status == 304 or upstream.content_type.startswith("image/")
+    passed = _PASS + _VALIDATORS if picture else _PASS
+    found = {k: v for k, v in upstream.headers.items() if k.lower() in passed}
+    if upstream.status == 304:
+        # Not modified: the browser already has it. There is no body to relay.
+        upstream.release()
+        await session.close()
+        for name in [k for k in found if k.lower() in ("content-length", "content-type", "content-range")]:
+            del found[name]
+        return Response(status_code=304, headers=found)
+
     async def body():
         try:
             async for chunk in upstream.content.iter_chunked(64 * 1024):
@@ -59,8 +80,4 @@ async def relay(path: str, request: Request):
             upstream.release()
             await session.close()
 
-    return StreamingResponse(
-        body(),
-        status_code=upstream.status,
-        headers={k: v for k, v in upstream.headers.items() if k.lower() in _PASS},
-    )
+    return StreamingResponse(body(), status_code=upstream.status, headers=found)

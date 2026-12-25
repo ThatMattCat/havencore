@@ -7,6 +7,8 @@ import asyncio
 from argparse import Namespace
 
 from aiohttp import web
+from fastapi import FastAPI
+import httpx
 import pytest
 
 from selene_agent.api import camera_events, event_playback
@@ -27,6 +29,14 @@ OLD = "20261218-070000-porch"
 CAT = "20261220-111500-yard"
 PRIVATE = "20261220-120000-garage"
 JPEG = b"\xff\xd8synthetic\xff\xd9"
+# The worker's small pictures of an event and the version its row carries.
+VERSION = "0123456789abcdef"
+SMALL = {(kind, size): b"\xff\xd8" + f"{kind}-{size}".encode() + b"\xff\xd9"
+         for kind in ("subject", "wide") for size in ("1", "2")}
+FOREVER = "private, max-age=31536000, immutable"
+THUMBS = dict(v=VERSION, shows="subject", wide=[480, 135], subject="s1", label="person", why="verdict",
+              box=[0.4, 0.25, 0.6, 0.75], wide_box=[0.2, 0.3, 0.3, 0.7])
+SHOWN = THUMBS  # Every field of a row's `thumbs` reaches the phone as it is.
 VIDEO = bytes(range(256)) * 1024  # Not a real clip. Only the bytes and their ranges matter.
 # Nothing below may reach a phone.
 SECRETS = ("rtsp://", "192.0.2.", "viewer:secret", "binary_sensor", "/srv/", "synthetic-model",
@@ -124,6 +134,10 @@ def report(event=WALK):
                                   reason="A known person walked onto the property.",
                                   seen="A person in a dark coat walks up the path."),
                      facts=dict(camera="Front porch", subjects=[dict(id="s1", kind="person", who="Taylor")])),
+        thumbs=THUMBS | dict(made=1, basis="fbc325b249339d45", moment="face", t=4000, crop=[0.1, 0.2, 0.5, 0.9],
+                             ms=1500, at="2026-12-20T10:16:12+00:00", **{"from": "/srv/private/clear/0.mp4"},
+                             sizes=dict(subject={"1": [320, 180, 14000], "2": [640, 360, 41000]},
+                                        wide={"1": [480, 135, 13000], "2": [960, 270, 38000]})) | dict(wide=None),
         has_video=True, stored="local",
     )
 
@@ -142,11 +156,13 @@ async def worker(monkeypatch):
             summary(WALK, clear={"person": 1, "animal": 1}, labels={"person": 2, "vehicle": 1}, level="notable",
                     reason="A known person walked onto the property.", by="model:synthetic-model",
                     names=["Taylor"], tracks=2, faces=2, tags=["on_property", "outside"],
-                    seen="A person in a dark coat walks up the path."),
+                    seen="A person in a dark coat walks up the path.", thumbs=dict(THUMBS)),
             summary(CAR, clear={"vehicle": 1}, labels={"vehicle": 3}, level="concern", tracks=1,
                     reason="An unknown vehicle stopped on the driveway.", by="model:synthetic-model",
-                    stored="share", available=True),
-            summary(QUIET, state="empty", clear={}, labels={"vehicle": 1}, video=False),
+                    stored="share", available=True,
+                    thumbs=dict(v="../../cameras", shows="subject", subject="s1", label="vehicle")),
+            summary(QUIET, state="empty", clear={}, labels={"vehicle": 1}, video=False,
+                    thumbs=dict(v="fedcba9876543210", shows="wide", wide=[480, 135], subject="s9", box=[0, 0, 1, 1])),
             summary(OLD, state="recorded", labels={"person": 1}, level="missing", video=False),
             summary(PRIVATE, clear={"person": 1}, tracks=1, names=["Jordan"]),
         ],
@@ -179,9 +195,26 @@ async def worker(monkeypatch):
             return web.json_response(fake.reports[event])
         if tail == "video.mp4" and event in fake.clips:
             return await clip(request)
+        if tail == "thumb.jpg" and "kind" in request.query:
+            return small(request)
         if tail in ("thumb.jpg", "faces/aa11bb22.jpg"):
-            return web.Response(body=fake.body.get(tail, JPEG), content_type=fake.mime.get(tail, "image/jpeg"))
+            return web.Response(body=fake.body.get(tail, JPEG), content_type=fake.mime.get(tail, "image/jpeg"),
+                                headers={"ETag": '"first-picture"', "Cache-Control": "private, no-cache"}
+                                if tail == "thumb.jpg" else {})
         return web.json_response({"detail": "Not Found"}, status=404)
+
+    def small(request):
+        """A small picture as the worker answers: an ETag, a 304, and for good under its version."""
+        kind, size = request.query["kind"], request.query.get("size", "1")
+        if (kind, size) not in SMALL:
+            return web.json_response({"detail": "kind is subject or wide and size is 1 or 2"}, status=422)
+        etag = f'"{VERSION}-{kind[0]}{size}"'
+        headers = {"ETag": etag, "Set-Cookie": "worker=1", "Last-Modified": "Sun, 20 Dec 2026 10:16:12 GMT",
+                   "Cache-Control": FOREVER if request.query.get("v") == VERSION else "private, no-cache"}
+        if request.headers.get("If-None-Match") == etag:
+            return web.Response(status=304, headers=headers)
+        return web.Response(body=fake.body.get("thumb.jpg", SMALL[kind, size]),
+                            content_type=fake.mime.get("thumb.jpg", "image/jpeg"), headers=headers)
 
     async def clip(request):
         """Byte ranges as the worker's FileResponse answers them."""
@@ -293,7 +326,14 @@ async def test_list_pages_filters_and_hides_worker_fields(client, worker):
         "verdict": {"level": "notable", "reason": "A known person walked onto the property.", "by": "model",
                     "at": "2026-12-20T10:16:10+00:00", "pictures": True,
                     "seen": "A person in a dark coat walks up the path."},
+        "thumbs": SHOWN,
     }
+    # Which small pictures each event has. An event with nothing moving shows its whole view and
+    # names no subject. A version that is not a version, or no pictures yet, is null.
+    assert [row["thumbs"] and (row["thumbs"]["v"], row["thumbs"]["shows"]) for row in page["events"]] == [
+        None, (VERSION, "subject"), None, ("fedcba9876543210", "wide"), None]
+    assert page["events"][3]["thumbs"] == {"v": "fedcba9876543210", "shows": "wide", "wide": [480, 135], "subject": None,
+                                           "label": None, "why": None, "box": None, "wide_box": None}
     assert page["events"][2]["verdict"] | {"pictures": False, "seen": None} == page["events"][2]["verdict"]
     quiet, old = page["events"][3:]
     assert quiet["quiet"] and not quiet["has_video"] and quiet["labels"] == {} and quiet["verdict"]["by"] == "rule"
@@ -360,6 +400,8 @@ async def test_detail_is_trimmed_to_what_the_phone_shows(client, worker):
         "verdict": {"level": "notable", "reason": "A known person walked onto the property.", "by": "model",
                     "at": "2026-12-20T10:16:10+00:00", "pictures": True,
                     "seen": "A person in a dark coat walks up the path."},
+        # From the report, which keeps the wide picture's pixels under its sizes.
+        "thumbs": SHOWN,
         "has_video": True, "stored": "local", "video": {"width": 3840, "height": 1080, "bytes": len(VIDEO)},
         "subjects": [
             person,
@@ -477,6 +519,128 @@ async def test_pictures_and_video_ranges(client, worker):
     missing = await client.get(clip)
     assert missing.status_code == 404 and missing.json() == {"detail": "not_found"}
     assert missing.headers["cache-control"] == "private, no-store"
+
+
+async def test_small_pictures_keep_the_grant_the_checks_and_the_private_headers(client, worker):
+    uid, phone = await pair(client)
+    tablet, wall = await display(client)
+    small = [f"{BASE}/{WALK}/thumb.jpg?kind={kind}&size={size}" for kind, size in SMALL]
+    # No credential, a display, a phone without the grant and a phone with another camera's grant.
+    for path in small:
+        assert (await client.get(path)).status_code == 401
+        assert (await client.get(path, headers=wall)).status_code == 403
+        denied = await client.get(path, headers=phone)
+        assert denied.status_code == 403 and denied.json() == {"detail": "event_access_required"}
+        private(denied)
+    await events(uid, "yard")
+    for path in small:
+        other = await client.get(path, headers=phone)
+        assert other.status_code == 403 and other.json() == {"detail": "event_access_required"}
+    assert not worker.calls
+
+    await events(uid, "porch")
+    client.headers.update(phone)
+    client.cookies.set("session", "phone")
+    for (kind, size), path in zip(SMALL, small):
+        # The app adds the row's version for its own cache key. The worker is not told.
+        for asked in (path, f"{path}&v={VERSION}"):
+            picture = await client.get(asked, headers={"If-None-Match": f'"{VERSION}-{kind[0]}{size}"'})
+            assert picture.status_code == 200 and picture.content == SMALL[kind, size]
+            assert picture.headers["content-type"] == "image/jpeg"
+            # The worker caches these for good on the dashboard. A phone's answer is never stored.
+            private(picture)
+            assert not {"etag", "last-modified", "set-cookie"} & set(picture.headers)
+            assert worker.calls[-1] == f"/events/{WALK}/thumb.jpg?kind={kind}&size={size}"
+            sent = worker.headers[-1]
+            assert not {"Authorization", "Cookie", "If-None-Match", "X-Forwarded-For"} & set(sent)
+    # `size` defaults to 1, and without `kind` the first picture is served as before.
+    assert (await client.get(f"{BASE}/{WALK}/thumb.jpg?kind=wide")).content == SMALL["wide", "1"]
+    assert worker.calls[-1] == f"/events/{WALK}/thumb.jpg?kind=wide&size=1"
+    for query in ("", "?size=2", f"?v={VERSION}"):
+        assert (await client.get(f"{BASE}/{WALK}/thumb.jpg{query}")).content == JPEG
+        assert worker.calls[-1] == f"/events/{WALK}/thumb.jpg"
+    worker.calls.clear()
+    # Only the closed set of pictures. Nothing else reaches the worker.
+    for query in ("kind=face", "kind=SUBJECT", "kind=subject&size=3", "kind=subject&size=0", "kind=wide&size=1x",
+                  "kind=subject&v=../../cameras", "kind=subject&v=" + "a" * 33, "kind=subject&path=video.mp4",
+                  "kind=subject&kind=wide&size=9", "w=320"):
+        assert (await client.get(f"{BASE}/{WALK}/thumb.jpg?{query}")).status_code == 422, query
+    assert not worker.calls
+    # The answer is checked like every picture: its type, its bytes and its size.
+    worker.mime["thumb.jpg"] = "text/html"
+    assert (await client.get(small[0])).status_code == 502
+    worker.mime.clear()
+    for body in (b"<html>not a picture</html>", b"\xff\xd8" + bytes(event_playback._MAX_THUMB) + b"\xff\xd9"):
+        worker.body["thumb.jpg"] = body
+        broken = await client.get(small[0])
+        assert broken.status_code == 502 and broken.json() == {"detail": "camera_error"}
+        private(broken)
+    worker.body.clear()
+    # The share is away, the worker is down, the event is unknown.
+    worker.status = {f"/events/{WALK}/thumb.jpg": 503}
+    away = await client.get(small[1])
+    assert away.status_code == 503 and away.json() == {"detail": "storage_unavailable"}
+    private(away)
+    worker.status = {}
+    assert (await client.get(f"{BASE}/{BEFORE}/thumb.jpg?kind=subject")).json() == {"detail": "not_found"}
+    assert (await client.get(f"{BASE}/{CAT}/thumb.jpg?kind=subject")).status_code == 403
+
+    # The owner withdraws the camera while the worker answers: the picture is not sent.
+    async def withdraw(path):
+        worker.hook = None
+        await device_registry.set_event_cameras(uid, ["yard"])
+
+    worker.hook = withdraw
+    late = await client.get(small[0])
+    assert late.status_code == 403 and late.json() == {"detail": "event_access_required"}
+    private(late)
+    await events(uid, "porch")
+    assert (await client.get(small[0])).status_code == 200
+    assert await run(Namespace(command="revoke", pairing_id=uid)) == 0
+    assert (await client.get(small[0])).status_code == 401
+
+
+async def test_dashboard_relay_keeps_the_caching_headers(worker):
+    app = FastAPI()
+    app.include_router(camera_events.router, prefix="/api")
+    base = "/api/camera-events/events"
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://dashboard") as page:
+        url = f"{base}/{WALK}/thumb.jpg?kind=subject&size=2&v={VERSION}"
+        first = await page.get(url)
+        assert first.status_code == 200 and first.content == SMALL["subject", "2"]
+        assert first.headers["content-type"] == "image/jpeg"
+        # Cached for good under the address that carries the version.
+        assert first.headers["cache-control"] == FOREVER
+        assert first.headers["etag"] == f'"{VERSION}-s2"'
+        assert first.headers["last-modified"] == "Sun, 20 Dec 2026 10:16:12 GMT"
+        assert "set-cookie" not in first.headers
+        assert worker.calls == [f"/events/{WALK}/thumb.jpg?kind=subject&size=2&v={VERSION}"]
+        # The browser asks whether it changed. The worker's 304 comes back with no body.
+        again = await page.get(url, headers={"If-None-Match": first.headers["etag"]})
+        assert again.status_code == 304 and again.content == b""
+        assert again.headers["etag"] == first.headers["etag"] and again.headers["cache-control"] == FOREVER
+        assert "content-type" not in again.headers and "set-cookie" not in again.headers
+        assert worker.headers[-1]["If-None-Match"] == first.headers["etag"]
+        # Another version's ETag gets the picture.
+        stale = await page.get(url, headers={"If-None-Match": '"0000000000000000-s2"'})
+        assert stale.status_code == 200 and stale.content == SMALL["subject", "2"]
+        # Without the version in the address the browser must ask each time.
+        loose = await page.get(f"{base}/{WALK}/thumb.jpg?kind=wide")
+        assert loose.content == SMALL["wide", "1"] and loose.headers["cache-control"] == "private, no-cache"
+        assert loose.headers["etag"] == f'"{VERSION}-w1"'
+        # The first picture answers as before, now with its validator.
+        old = await page.get(f"{base}/{WALK}/thumb.jpg")
+        assert old.content == JPEG and old.headers["etag"] == '"first-picture"'
+        assert old.headers["cache-control"] == "private, no-cache"
+        assert (await page.get(f"{base}/{WALK}/thumb.jpg?kind=subject&size=9")).status_code == 422
+        # Video and reports pass as they did: ranges, and no validator of the worker's.
+        clip = await page.get(f"{base}/{WALK}/video.mp4", headers={"Range": "bytes=10-19"})
+        assert clip.status_code == 206 and clip.content == VIDEO[10:20]
+        assert clip.headers["content-range"] == f"bytes 10-19/{len(VIDEO)}" and worker.headers[-1]["Range"] == "bytes=10-19"
+        assert "etag" not in clip.headers and "set-cookie" not in clip.headers
+        report_ = await page.get(f"{base}/{WALK}")
+        assert report_.status_code == 200 and report_.json()["id"] == WALK and "etag" not in report_.headers
+        assert (await page.get(f"{base}/{BEFORE}/thumb.jpg?kind=subject")).status_code == 404
 
 
 async def test_revocation_and_withdrawal_stop_reads_and_playback(client, worker, monkeypatch):
