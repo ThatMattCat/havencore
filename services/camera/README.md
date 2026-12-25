@@ -784,8 +784,14 @@ earlier shadow, pilot and Coral work was removed in 0.35.25 and is in git histor
   `CAMERA_TRASH_HOURS` (24; 0 makes delete remove at once); archived ones
   wait while the share is away. Trashed bytes count toward both storage
   limits and are released before any stored event, the longest deleted
-  first. An event that is being recorded, waits for or is under analysis,
-  is being archived or edited cannot be deleted: 409 with the reason.
+  first. An event that is being recorded or saved, waits for or is under
+  analysis, is being archived or edited cannot be deleted: 409 with the
+  reason. One move of an event runs at a time (delete, restore, removal):
+  the thread that does it holds the claim until it has finished, also
+  when the caller stopped waiting for a slow share, so a restore can never
+  meet a removal of the same folder. The sweep looks at an event's time
+  again under that claim, and goes on past one it cannot remove. A note
+  that cannot be written puts the event back.
 - **Jobs.** [`jobs.py`](haven_camera/jobs.py). `POST /jobs` starts
   `delete`, `judge` or `right` over ids or a filter less exceptions, or
   `restore` or `purge` over Recently deleted (ids, everything, or what one

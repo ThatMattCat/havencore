@@ -344,9 +344,11 @@ class Archive:
 
         `held` is what else counts toward it: the deleted events that are
         still on the share (see ``trash``), which the caller empties first.
+        A function is asked again before every removal, so an event that is
+        restored meanwhile is not counted twice.
         """
         for name in self.names():
-            if self.used() + held <= self.max_bytes:
+            if self.used() + (held() if callable(held) else held) <= self.max_bytes:
                 break
             if name in keep:
                 continue

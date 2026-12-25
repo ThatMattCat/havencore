@@ -231,6 +231,32 @@ class Filter:
         self.words = tuple(self.q.lower().split())
         self.since, self.until = day("from"), day("to")
 
+    KEYS = (*GROUPS, "look", "quiet", "still", "q", "from", "to")
+
+    @classmethod
+    def problems(cls, source) -> list:
+        """What in a filter would not be understood, for a request that must not guess.
+
+        A filter with a misspelt key or a bad day would otherwise match more
+        than was meant: every event, for an empty one.
+        """
+        if not isinstance(source, dict):
+            return ["filter is an object"]
+        found = [f"unknown filter {key!r}" for key in source if key not in cls.KEYS]
+        for key in cls.GROUPS:
+            value = source.get(key)
+            if value is not None and not (isinstance(value, str) or (isinstance(value, list) and all(isinstance(v, str) for v in value))):
+                found.append(f"{key} is text or a list of texts")
+        for key in ("look", "quiet", "still"):
+            if source.get(key) is not None and source[key] not in (True, False, 0, 1, "0", "1", "true", "false"):
+                found.append(f"{key} is 1 or 0")
+        for key in ("from", "to"):
+            if source.get(key) not in (None, "") and not re.fullmatch(r"[0-9]{4}-?[0-9]{2}-?[0-9]{2}", str(source[key])):
+                found.append(f"{key} is a day as YYYYMMDD")
+        if source.get("q") is not None and not isinstance(source["q"], str):
+            found.append("q is text")
+        return found
+
     def plain(self) -> dict:
         """The filters as they were understood, for an answer."""
         found = {group: list(values) for group, values in self.chosen.items() if values}

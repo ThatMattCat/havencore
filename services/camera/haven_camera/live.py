@@ -55,7 +55,7 @@ from .sensors import KINDS, Feed, slug, websocket_url
 from .settings import FRAME_MAX_AGE_MS, Inventory, Settings, resolve
 from .settings_io import load
 from .tracking import Tracker
-from .trash import LOCAL, SHARE, Refused, Trash
+from .trash import LOCAL, SHARE, Busy, Refused, Trash
 from .video import bind_stream
 
 CONFIG = Path(os.environ.get("CAMERA_CONFIG", "/config"))
@@ -512,10 +512,14 @@ def prune(trash=None):
     rows.sort()
     total = sum(r[1] for r in rows)
     if trash is not None:
-        over = total + trash.used(LOCAL) - MAX_GB * 2**30
-        if over > 0 and trash.used(LOCAL):
+        # An event deleted while the folders were read is in both lists:
+        # it counts once.
+        seen = {row[0] for row in rows}
+        held = lambda: trash.used(LOCAL, seen)  # noqa: E731
+        over = total + held() - MAX_GB * 2**30
+        if over > 0 and held():
             log("emptied Recently deleted for room", f"{trash.release(LOCAL, over) / 2**20:.1f} MiB")
-        total += trash.used(LOCAL)
+        total += held()
     while rows and total > MAX_GB * 2**30:
         name, size, path = rows.pop(0)
         shutil.rmtree(path, ignore_errors=True)
@@ -652,6 +656,7 @@ class State:
         self.bulk = bulk.Jobs(job_handlers(self), log)  # jobs over many events
         self.archiving = None  # event being moved to the share
         self.deleting = set()
+        self.sealing = set()  # events whose recording is being finished and saved
         self.tagging = None  # event whose tags are being rewritten
         self.tag_lock = asyncio.Lock()
         self.retag = {"running": False}  # the last "re-tag a camera" job
@@ -676,6 +681,7 @@ class State:
             or self.job == event
             or event in self.jobs._queue
             or event in self.deleting
+            or event in self.sealing
             or event == self.tagging
         )
 
@@ -864,9 +870,14 @@ def close(cam: Cam, end_ms, reason):
     event, cam.event = cam.event, None
     if event.rec is not None:
         cam.clear_end = max(cam.clear_end or 0, end_ms)
+    # Until its video is saved and it is queued, the event is still being
+    # recorded as far as a delete or an edit is concerned.
+    sealing = cam.state.sealing
+    sealing.add(event.id)
     task = asyncio.create_task(event.finish(end_ms, reason))
     cam.finishing.add(task)
     task.add_done_callback(cam.finishing.discard)
+    task.add_done_callback(lambda _: sealing.discard(event.id))
 
 
 def failure(cam: Cam, error, what):
@@ -1581,7 +1592,7 @@ async def archive_forever(state: State):
                     log("emptied Recently deleted on the share for room", f"{freed / 2**20:.1f} MiB")
                     held = trash.used(SHARE)
                 keep = {state.job, *state.jobs._queue}
-                await detached(lambda: share.prune(keep, held))
+                await detached(lambda: share.prune(keep, (lambda: trash.used(SHARE)) if trash else 0))
         except asyncio.CancelledError:
             raise
         except Exception as error:  # noqa: BLE001
@@ -1597,7 +1608,7 @@ async def delete_event(state: State, event: str) -> tuple:
     "unavailable" (on the share, which is away), "missing" or "failed".
     With CAMERA_TRASH_HOURS=0 the event is removed at once instead.
     """
-    if any(cam.event is not None and cam.event.id == event for cam in state.cams.values()):
+    if event in state.sealing or any(cam.event is not None and cam.event.id == event for cam in state.cams.values()):
         return "recording", "This event is still being recorded."
     if state.archiving == event:
         return "busy", "This event is being moved to the share. Try again shortly."
@@ -1629,6 +1640,8 @@ async def delete_event(state: State, event: str) -> tuple:
             await asyncio.to_thread(trash.put_local, event, row)
     except Unavailable:
         return "unavailable", "The recordings share is unavailable."
+    except Busy:
+        return "busy", "This event is being moved just now. Try again shortly."
     except Refused as error:
         return "failed", f"{error}."
     except FileNotFoundError:
@@ -1661,6 +1674,8 @@ async def restore_event(state: State, event: str) -> tuple:
             await asyncio.to_thread(state.share.call, lambda: trash.restore(event), 60)
     except Unavailable:
         return "unavailable", "The recordings share is unavailable."
+    except Busy:
+        return "busy", "This event is being moved just now. Try again shortly."
     except Refused as error:
         return "exists", f"{error}."
     except FileNotFoundError:
@@ -1688,6 +1703,8 @@ async def purge_event(state: State, event: str) -> tuple:
             return "unavailable", "The recordings share is not set up."
         else:
             await asyncio.to_thread(state.share.call, lambda: trash.purge(event), 300)
+    except Busy:
+        return "busy", "This event is being moved just now. Try again shortly."
     except Unavailable:
         return "unavailable", "The recordings share is unavailable."
     except OSError as error:
@@ -1725,13 +1742,18 @@ async def trash_forever(state: State):
         try:
             trash, share = state.trash, state.share
             for name in trash.due():
-                if trash.where(name) == LOCAL:
-                    await asyncio.to_thread(trash.purge, name)
-                elif share is not None and not share.down:
-                    try:
-                        await asyncio.to_thread(share.call, lambda name=name: trash.purge(name), 300)
-                    except Unavailable:
-                        break  # the share went away: the rest waits
+                # One event that cannot be removed now never holds up the rest.
+                try:
+                    if trash.where(name) == LOCAL:
+                        await asyncio.to_thread(trash.expire, name)
+                    elif share is not None and not share.down:
+                        await asyncio.to_thread(share.call, lambda name=name: trash.expire(name), 300)
+                except Unavailable:
+                    break  # the share went away: the rest waits
+                except Busy:
+                    continue
+                except OSError as error:
+                    log("could not remove from Recently deleted", name, type(error).__name__)
         except asyncio.CancelledError:
             raise
         except Exception as error:  # noqa: BLE001
@@ -1943,6 +1965,11 @@ def build_app(state: State):
             raise HTTPException(422, "except is a list of event ids")
         if ids is None and not isinstance(body.get("filter"), dict):
             raise HTTPException(422, "Send ids, or filter with what to leave out in except")
+        if ids is None:
+            # A filter that is not understood word for word selects nothing.
+            wrong = listing.Filter.problems(body["filter"])
+            if wrong:
+                raise HTTPException(422, "; ".join(wrong))
         wanted = None if ids is None else [name for name in ids if isinstance(name, str)]
         return index.ids(listing.Filter(body.get("filter")), wanted, [n for n in without if isinstance(n, str)])
 

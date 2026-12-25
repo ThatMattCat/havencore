@@ -16,7 +16,9 @@ from unittest import mock
 from asgi import call
 from haven_camera import live
 from haven_camera.archive import Archive, Unavailable
-from haven_camera.trash import LOCAL, SHARE, Refused, Trash
+from haven_camera import index as listing
+from haven_camera import trash as trashing
+from haven_camera.trash import LOCAL, SHARE, Busy, Refused, Trash
 from test_index import local, report
 
 SHM = Path("/dev/shm")
@@ -177,6 +179,127 @@ class Local(Base):
         self.assertEqual(trash.release(SHARE, 10**9), 0)
         self.assertEqual(trash.release(LOCAL, size[B] + 1), size[B] + size[C])
         self.assertEqual(trash.names(), [])
+
+
+class OneMoveAtATime(Base):
+    """What an independent review of this code asked for."""
+
+    def test_a_restore_never_runs_into_a_removal_of_the_same_event(self):
+        folder = local(self.events, report(A))
+        before = hashes(folder)
+        trash = self.trash()
+        trash.put_local(A)
+        with trash.claim(A):  # a removal, a restore or a delete of A is under way in another thread
+            for work in (trash.restore, trash.purge, trash.expire, trash.put_local):
+                with self.assertRaises(Busy):
+                    work(A)
+            self.assertEqual(trash.release(LOCAL, 10**9), 0)  # the budget leaves it for the next time
+        self.assertEqual(hashes(self.tmp / "trash" / "events" / A), before)
+        trash.restore(A)
+        self.assertEqual(hashes(folder), before)
+
+    def test_restored_and_deleted_again_gets_its_full_time(self):
+        local(self.events, report(A))
+        trash = self.trash(hours=24)
+        trash.put_local(A)
+        self.clock.now += 25 * 3600
+        due = trash.due()  # the sweep's list, taken before the owner acts
+        trash.restore(A)
+        trash.put_local(A)
+        self.assertEqual(due, [A])
+        self.assertIsNone(trash.expire(A))  # looked at again: not due
+        self.assertTrue((self.tmp / "trash" / "events" / A / "play.mp4").is_file())
+        self.assertIsNone(trash.expire(B))  # not in the trash
+        self.clock.now += 24 * 3600
+        self.assertGreater(trash.expire(A), 0)
+        self.assertEqual(trash.names(), [])
+
+    def test_a_note_that_cannot_be_written_puts_the_event_back(self):
+        folder = local(self.events, report(A))
+        before = hashes(folder)
+        archived = self.archived(B)
+        kept = hashes(archived)
+        trash = self.trash()
+        with mock.patch.object(trashing, "write_json", side_effect=OSError(28, "No space left on device")):
+            with self.assertRaises(OSError):
+                trash.put_local(A)
+            with self.assertRaises(OSError):
+                trash.put_share(B)
+        self.assertEqual((hashes(folder), hashes(archived)), (before, kept))
+        self.assertEqual((trash.names(), self.share.has(B), list((self.tmp / "trash" / "events").iterdir())), ([], True, []))
+        self.assertEqual(list((SHM / "trash").iterdir()), [])
+
+    def test_one_folder_that_cannot_be_removed_does_not_hold_up_the_rest(self):
+        trash = self.trash()
+        for name in (A, B):
+            local(self.events, report(name))
+            trash.put_local(name)
+            self.clock.now += 60
+        real = shutil.rmtree
+
+        def stuck(path, *more, **kw):
+            if Path(path).name == A:
+                raise PermissionError(13, "busy")
+            return real(path, *more, **kw)
+
+        with mock.patch.object(trashing.shutil, "rmtree", stuck):
+            self.assertGreater(trash.release(LOCAL, 10**9), 0)
+        self.assertEqual(trash.names(), [A])  # still there, with its note, for the next time
+        self.assertTrue((self.tmp / "trash" / "events" / A / "play.mp4").is_file())
+
+    def test_a_note_is_named_by_its_file_and_a_broken_one_is_not_believed(self):
+        local(self.events, report(A))
+        trash = self.trash()
+        trash.put_local(A)
+        path = self.tmp / "trash" / f"{A}.json"
+        note = json.loads(path.read_text())
+        path.write_text(json.dumps({**note, "id": "../../etc", "bytes": "many"}))
+        again = self.trash()
+        self.assertEqual((again.names(), again.used()), ([A], 0))
+        path.write_text(json.dumps({**note, "deleted_at": "yesterday"}))
+        self.clock.now += 90 * 86400
+        again = self.trash()
+        self.assertEqual((again.names(), again.due()), ([A], []))  # dated now, never removed early
+
+    def test_the_share_check_leaves_a_move_under_way_alone(self):
+        self.archived(A)
+        self.archived(B)
+        trash = self.trash()
+        trash.put_share(A)
+        # B is on its way to the trash: renamed, its note not written yet.
+        (SHM / "events" / B).rename(SHM / "trash" / B)
+        with trash.claim(B):
+            trash.reconcile_share()
+            self.assertEqual((trash.names(), self.share.has(B)), ([A], True))
+        (SHM / "trash" / B).rename(SHM / "events" / B)
+        # A is on its way back: renamed, its note not forgotten yet.
+        (SHM / "trash" / A).rename(SHM / "events" / A)
+        with trash.claim(A):
+            trash.reconcile_share()
+            self.assertEqual(trash.names(), [A])
+        trash.reconcile_share()
+        self.assertEqual(trash.names(), [])
+
+    def test_the_share_budget_asks_again_before_every_removal(self):
+        for name in (D, A, B):
+            self.archived(name)
+        trash = self.trash()
+        trash.put_share(D)
+        asked = []
+
+        def held():
+            asked.append(len(self.share.names()))
+            return trash.used(SHARE)
+
+        self.share.max_bytes = self.share.used() + trash.used(SHARE) - 1
+        self.share.prune((), held)
+        self.assertEqual((self.share.names(), asked), ([B], [2, 1]))
+
+    def test_a_filter_must_be_understood_word_for_word(self):
+        self.assertEqual(listing.Filter.problems({"level": "none", "has": ["person"], "look": 1, "quiet": "0", "q": "van", "from": "20270105", "to": "2027-01-06"}), [])
+        self.assertEqual(listing.Filter.problems({}), [])
+        for wrong in ({"levels": ["none"]}, {"from": "2027-1-5"}, {"to": "tomorrow"}, {"level": 3}, {"has": [1]}, {"look": "yes"}, {"q": 5}, "level=none", None):
+            self.assertTrue(listing.Filter.problems(wrong), wrong)
 
 
 class OnTheShare(Base):
@@ -386,6 +509,91 @@ class Worker(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await self.ask("GET", "/trash"))[1]["rows"], [])
         self.assertEqual((await self.ask("DELETE", "/events/20270101-000000-nope"))[0], 404)
         self.assertEqual((await self.ask("DELETE", "/events/..%2F..%2Fetc"))[0], 404)
+
+    async def test_an_event_whose_recording_is_being_saved_cannot_be_deleted(self):
+        """Between the end of a recording and its place in the queue no camera holds the event."""
+        self.state.sealing.add(A)
+        status, found = await self.ask("DELETE", f"/events/{A}")
+        self.assertEqual((status, found["detail"]), (409, "This event is still being recorded."))
+        self.assertTrue(self.state.busy(A))
+        self.assertTrue((live.EVENTS / A / "play.mp4").is_file())
+        self.state.sealing.discard(A)
+        self.assertEqual((await self.ask("DELETE", f"/events/{A}"))[0], 200)
+
+    async def test_close_marks_the_event_until_its_video_is_saved(self):
+        gate = asyncio.Event()
+
+        class Event:
+            id, rec = A, None
+
+            async def finish(self, end_ms, reason):
+                await gate.wait()
+
+        cam = mock.Mock(state=self.state, event=Event(), finishing=set(), clear_end=None)
+        live.close(cam, 1000, "quiet")
+        self.assertIsNone(cam.event)
+        self.assertEqual((await self.ask("DELETE", f"/events/{A}"))[0], 409)
+        gate.set()
+        await asyncio.gather(*cam.finishing)
+        await asyncio.sleep(0)
+        self.assertEqual((self.state.sealing, (await self.ask("DELETE", f"/events/{A}"))[0]), (set(), 200))
+
+    async def test_two_moves_of_one_event_answer_busy(self):
+        self.assertEqual((await self.ask("DELETE", f"/events/{C}"))[0], 200)
+        with self.state.trash.claim(C):
+            for method, path in (("POST", f"/trash/{C}/restore"), ("DELETE", f"/trash/{C}")):
+                status, found = await self.ask(method, path)
+                self.assertEqual((status, "moved just now" in found["detail"]), (409, True))
+        with self.state.trash.claim(A):
+            self.assertEqual((await self.ask("DELETE", f"/events/{A}"))[0], 409)
+        self.assertTrue((SHM / "trash" / C / "play.mp4").is_file() and (live.EVENTS / A / "play.mp4").is_file())
+
+    async def test_zero_hours_removes_an_archived_event_at_once(self):
+        with mock.patch.object(live, "TRASH_HOURS", 0.0):
+            status, found = await self.ask("DELETE", f"/events/{C}")
+        self.assertEqual((status, found["trashed"]), (200, False))
+        self.assertFalse((SHM / "events" / C).exists() or (SHM / "trash" / C).exists())
+        self.assertEqual((await self.ids(), self.state.trash.names()), ([B, A], []))
+
+    async def test_an_event_deleted_while_the_budget_is_counted_counts_once(self):
+        size = sum(f.stat().st_size for f in (live.EVENTS / A).rglob("*") if f.is_file())
+        self.assertEqual((await self.ask("DELETE", f"/events/{A}"))[0], 200)
+        local(live.EVENTS, report(A, people=[{"who": "unknown", "next": B}], level="notable"))  # seen in both places
+        both = sum(f.stat().st_size for d in (A, B) for f in (live.EVENTS / d).rglob("*") if f.is_file())
+        self.assertGreater(self.state.trash.used(LOCAL), 0)
+        self.assertEqual(self.state.trash.used(LOCAL, {A}), 0)
+        with mock.patch.object(live, "MAX_GB", (both + size // 2) / 2**30):  # room for both stored events, not for a third
+            live.prune(self.state.trash)
+        self.assertTrue((live.EVENTS / A / "play.mp4").is_file() and (live.EVENTS / B / "play.mp4").is_file())
+        self.assertEqual(self.state.trash.names(), [A])
+
+    async def test_the_sweep_goes_on_past_an_event_it_cannot_remove(self):
+        clock = Clock()
+        self.state.trash.clock = clock
+        for name in (A, B):
+            self.assertEqual((await self.ask("DELETE", f"/events/{name}"))[0], 200)
+        clock.now += 25 * 3600
+        real = shutil.rmtree
+
+        def stuck(path, *more, **kw):
+            if Path(path).name == A:
+                raise PermissionError(13, "busy")
+            return real(path, *more, **kw)
+
+        with mock.patch.object(live, "TRASH_SETTLE_S", 0), mock.patch.object(live, "TRASH_EVERY_S", 0.01), \
+                mock.patch.object(trashing.shutil, "rmtree", stuck):
+            task = asyncio.create_task(live.trash_forever(self.state))
+            await asyncio.sleep(0.2)
+            task.cancel()
+        self.assertEqual(self.state.trash.names(), [A])
+
+    async def test_a_filter_that_is_not_understood_selects_nothing(self):
+        for body in ({"filter": {"levels": ["none"]}}, {"filter": {"from": "2027-1-5"}}, {"filter": {"level": "none", "camera": "front"}}):
+            status, found = await self.ask("POST", "/events/selection", body)
+            self.assertEqual(status, 422, body)
+            self.assertEqual((await self.ask("POST", "/jobs", {"action": "delete", **body}))[0], 422)
+        self.assertEqual((await self.ask("POST", "/events/selection", {"filter": {"level": "none"}}))[1]["events"], 2)
+        self.assertEqual(await self.ids(), [C, B, A])
 
     async def test_a_restore_while_the_share_is_away_is_refused(self):
         self.assertEqual((await self.ask("DELETE", f"/events/{C}"))[0], 200)

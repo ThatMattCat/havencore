@@ -22,6 +22,7 @@ share) must be called through ``Archive.call`` or ``archive.detached``.
 
 import errno
 import json
+from contextlib import contextmanager
 import os
 import shutil
 import threading
@@ -36,6 +37,10 @@ LOCAL, SHARE = "local", "share"
 
 class Refused(Exception):
     """The event cannot be moved now. The message says why, in plain words."""
+
+
+class Busy(Refused):
+    """Another move of this event (delete, restore or removal) is under way."""
 
 
 def _iso(at: float) -> str:
@@ -53,8 +58,26 @@ class Trash:
         self.clock = clock
         self.lock = threading.RLock()
         self.notes: dict[str, dict] = {}
+        self.moving: set[str] = set()  # events a thread is moving or removing right now
         self.local.mkdir(parents=True, exist_ok=True)
         self._load()
+
+    @contextmanager
+    def claim(self, name: str):
+        """One move of an event at a time, held by the thread that does it.
+
+        A restore can so never run into a removal of the same folder, also
+        when the caller gave up waiting for a slow share and went on.
+        """
+        with self.lock:
+            if name in self.moving:
+                raise Busy("This event is being moved just now")
+            self.moving.add(name)
+        try:
+            yield
+        finally:
+            with self.lock:
+                self.moving.discard(name)
 
     # The notes.
 
@@ -65,10 +88,14 @@ class Trash:
         for path in self.root.glob("*.json"):
             try:
                 note = json.loads(path.read_text())
-                if EVENT_ID.match(path.stem) and note.get("where") in (LOCAL, SHARE):
-                    self.notes[path.stem] = note
             except (OSError, ValueError):
                 continue
+            # The file's name says which event it is, never its contents.
+            if (EVENT_ID.match(path.stem) and isinstance(note, dict) and note.get("where") in (LOCAL, SHARE)
+                    and isinstance(note.get("deleted_at"), (int, float)) and isinstance(note.get("row"), dict)):
+                note["id"] = path.stem
+                note["bytes"] = int(note["bytes"]) if isinstance(note.get("bytes"), (int, float)) else 0
+                self.notes[path.stem] = note
         # A local folder without a note: deleted, and the worker stopped
         # before the note was written. Kept for the full time from now.
         for entry in os.scandir(self.local):
@@ -126,9 +153,11 @@ class Trash:
             found = [n for n in self.notes.values() if where is None or n["where"] == where]
             return [n["id"] for n in sorted(found, key=lambda n: (n["deleted_at"], n["id"]))]
 
-    def used(self, where: str | None = None) -> int:
+    def used(self, where: str | None = None, without=()) -> int:
+        """Bytes held by deleted events, of one disk or both, less the named ones."""
         with self.lock:
-            return sum(n["bytes"] for n in self.notes.values() if where is None or n["where"] == where)
+            return sum(n["bytes"] for n in self.notes.values()
+                       if (where is None or n["where"] == where) and n["id"] not in without)
 
     def purge_at(self, note: dict) -> float:
         return note["deleted_at"] + self.hours * 3600
@@ -170,20 +199,30 @@ class Trash:
 
     def put_local(self, name: str, row: dict | None = None) -> dict:
         """Move one local event to the trash. One rename: it is here or there."""
-        source, target = self.events / name, self.local / name
-        if not (source / "event.json").is_file():
-            raise FileNotFoundError(name)
-        if target.exists():
-            raise Refused("An event of this name is already in Recently deleted")
-        if row is None or "bytes" not in row:
-            row = {**self._row_of(source, LOCAL), **(row or {})}
-        try:
-            os.rename(source, target)
-        except OSError as error:
-            if error.errno == errno.EXDEV:
-                raise Refused("Recently deleted is on another disk than the events") from None
-            raise
-        return self._write(name, LOCAL, {**row, "stored": LOCAL})
+        with self.claim(name):
+            source, target = self.events / name, self.local / name
+            if not (source / "event.json").is_file():
+                raise FileNotFoundError(name)
+            if target.exists():
+                raise Refused("An event of this name is already in Recently deleted")
+            if row is None or "bytes" not in row:
+                row = {**self._row_of(source, LOCAL), **(row or {})}
+            try:
+                os.rename(source, target)
+            except OSError as error:
+                if error.errno == errno.EXDEV:
+                    raise Refused("Recently deleted is on another disk than the events") from None
+                raise
+            try:
+                return self._write(name, LOCAL, {**row, "stored": LOCAL})
+            except OSError:
+                # No note, no delete: the event goes back. If even that fails
+                # it is found at the next start and kept from then.
+                try:
+                    os.rename(target, source)
+                except OSError:
+                    pass
+                raise
 
     def _restore_local(self, name: str):
         source, target = self.local / name, self.events / name
@@ -226,27 +265,38 @@ class Trash:
         return folder
 
     def put_share(self, name: str) -> dict:
-        """Move one archived event to the share's trash, then take its row off the list."""
-        share = self.share
-        folder = self._checked(self._share_trash())
-        source, target = share.events / name, folder / name
-        if not source.is_dir() or not share.on_share(source):
-            raise FileNotFoundError(name)
-        if target.exists():
-            raise Refused("An event of this name is already in Recently deleted")
-        try:
-            row = share.row(name)
-        except (OSError, ValueError):
-            row = {"id": name, "camera": name[16:], "bytes": share.sizes.get(name, 0)}
-        os.rename(source, target)
-        note = self._write(name, SHARE, {**row, "stored": SHARE})
-        share.forget(name)
-        return note
+        """Move one archived event to the share's trash and take its row off the list."""
+        with self.claim(name):
+            share = self.share
+            folder = self._checked(self._share_trash())
+            source, target = share.events / name, folder / name
+            if not source.is_dir() or not share.on_share(source):
+                raise FileNotFoundError(name)
+            if target.exists():
+                raise Refused("An event of this name is already in Recently deleted")
+            try:
+                row = share.row(name)
+            except (OSError, ValueError):
+                row = {"id": name, "camera": name[16:], "bytes": share.sizes.get(name, 0)}
+            os.rename(source, target)
+            # Off the stored list before it is on the deleted one: counted
+            # once or, for a moment, not at all. Never twice.
+            share.forget(name)
+            try:
+                return self._write(name, SHARE, {**row, "stored": SHARE})
+            except OSError:
+                try:
+                    os.rename(target, source)
+                    share.keep(name, row)
+                except OSError:
+                    pass  # found by reconcile_share, and kept from then
+                raise
 
     def _restore_share(self, name: str):
         share = self.share
         folder = self._share_trash()
         source, target = folder / name, share.events / name
+        row = {**self.notes[name]["row"], "stored": SHARE}
         if source.is_dir():
             if target.exists():
                 raise Refused("An event of this name exists again")
@@ -256,11 +306,11 @@ class Trash:
         elif not target.is_dir():  # neither here nor there
             self._forget(name)
             raise FileNotFoundError(name)
+        self._forget(name)  # off the deleted list first, as above
         try:
             share.refresh(name)
         except (OSError, ValueError, KeyError):
-            share.keep(name, {**self.notes[name]["row"], "stored": SHARE})
-        self._forget(name)
+            share.keep(name, row)
 
     def _purge_share(self, name: str) -> int:
         note = self.notes.get(name) or {}
@@ -274,37 +324,48 @@ class Trash:
         return int(note.get("bytes") or 0)
 
     def reconcile_share(self):
-        """Match the notes of archived events to the share's trash folder."""
+        """Match the notes of archived events to the share's trash folder.
+
+        Each difference is looked at again while no move of that event can
+        run, so a delete or a restore under way is never mistaken for one.
+        """
         folder = self._share_trash()
         found = set()
         if folder.is_dir() and self.share.on_share(folder):
             for entry in os.scandir(folder):
                 if entry.is_dir() and EVENT_ID.match(entry.name):
                     found.add(entry.name)
-        for name in found - set(self.names(SHARE)):
-            # Moved, and the worker stopped or the share hung before the note.
-            self._write(name, SHARE, self._row_of(folder / name, SHARE))
-            self.share.forget(name)
-            self.log("trash: found on the share without a note, kept from now", name)
         if not self.share.mounted():
             raise Unavailable("not mounted")
-        for name in set(self.names(SHARE)) - found:
-            self._forget(name)
+        noted = set(self.names(SHARE))
+        for name in sorted(found ^ noted):
+            try:
+                with self.claim(name):
+                    there = (folder / name).is_dir() and self.share.on_share(folder / name)
+                    if there and not self.has(name):
+                        # Moved, and the worker stopped or the share hung before the note.
+                        self._write(name, SHARE, self._row_of(folder / name, SHARE))
+                        self.share.forget(name)
+                        self.log("trash: found on the share without a note, kept from now", name)
+                    elif not there and self.where(name) == SHARE and self.share.mounted() and folder.is_dir():
+                        self._forget(name)
+            except Busy:
+                continue
 
     # Either kind.
 
     def restore(self, name: str):
         """Put one event back where it was."""
-        where = self.where(name)
-        if where is None:
-            raise FileNotFoundError(name)
-        if where == LOCAL:
-            self._restore_local(name)
-        else:
-            self._restore_share(name)
+        with self.claim(name):
+            where = self.where(name)
+            if where is None:
+                raise FileNotFoundError(name)
+            if where == LOCAL:
+                self._restore_local(name)
+            else:
+                self._restore_share(name)
 
-    def purge(self, name: str) -> int:
-        """Remove one trashed event for good. Returns the bytes freed."""
+    def _purge(self, name: str) -> int:
         where = self.where(name)
         if where is None:
             return 0
@@ -312,11 +373,38 @@ class Trash:
         self.log("removed for good", name, f"{freed / 2**20:.1f} MiB")
         return freed
 
+    def purge(self, name: str) -> int:
+        """Remove one trashed event for good. Returns the bytes freed."""
+        with self.claim(name):
+            return self._purge(name)
+
+    def expire(self, name: str) -> int | None:
+        """Remove one trashed event for good if its time is over. None if it is not.
+
+        The time is looked at again here, while nothing else can move the
+        event: one that was restored and deleted again meanwhile stays.
+        """
+        with self.claim(name):
+            with self.lock:
+                note = self.notes.get(name)
+                if note is None or self.clock() < self.purge_at(note):
+                    return None
+            return self._purge(name)
+
     def release(self, where: str, wanted: int) -> int:
-        """Empty the trash of one disk until `wanted` bytes are free, oldest delete first."""
+        """Empty the trash of one disk until `wanted` bytes are free, oldest delete first.
+
+        An event that cannot be removed now is left for the next time; the
+        ones behind it still go.
+        """
         freed = 0
         for name in self.names(where):
             if freed >= wanted:
                 break
-            freed += self.purge(name)
+            try:
+                freed += self.purge(name)
+            except Busy:
+                continue
+            except OSError as error:
+                self.log("could not remove from Recently deleted", name, type(error).__name__)
         return freed
