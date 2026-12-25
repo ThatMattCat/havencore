@@ -36,6 +36,26 @@ export function keyOf(row, open) {
 }
 
 /**
+ * A detection row built from a key of the "all matching" list, for the
+ * checks that compare a review preview with the row it was opened from.
+ * Only an open key is a review candidate, and an open key has no profile.
+ * @param {{ id: string, revision: number, open: boolean, outcome: string, review_state: string }} item
+ */
+export function rowOf(item) {
+	return {
+		id: item.id,
+		revision: item.revision,
+		outcome: item.outcome,
+		review_state: item.review_state,
+		person_id: null,
+		person_name: null,
+		// The stored review flag. The preview checks the photo itself again.
+		review_eligible: item.open,
+		snapshot_available: item.open,
+	};
+}
+
+/**
  * Split selected detections by what each action may do with them.
  *
  * Delete takes rows without a profile, as the scoped cleanup does. A named
@@ -76,9 +96,10 @@ export function plural(count, one, many = `${one}s`) {
 /**
  * @param {number} count  Events that will be deleted.
  * @param {number} named  Selected events that have a name and are kept.
+ * @param {number} more   Faces that stand for more photos of the same visit.
  * @returns {Confirmation}
  */
-export function confirmDeleteEvents(count, named = 0) {
+export function confirmDeleteEvents(count, named = 0, more = 0) {
 	const lines = [
 		`This permanently removes ${count === 1 ? 'this event' : `these ${count} events`} and ` +
 			`${count === 1 ? 'its snapshot' : 'their snapshots'}. A snapshot that another event still uses stays.`,
@@ -88,6 +109,12 @@ export function confirmDeleteEvents(count, named = 0) {
 		lines.push(
 			`${plural(named, 'selected event has', 'selected events have')} a name and will be kept. ` +
 				'Named sightings expire on their own.',
+		);
+	}
+	if (more) {
+		lines.push(
+			`${plural(more, 'face stands', 'faces stand')} for several photos of one visit. ` +
+				'Only the photo shown is deleted, so the visit stays in Needs review with its next photo.',
 		);
 	}
 	return {
@@ -227,13 +254,18 @@ export function reviewFailure(status) {
  * @param {string} [words.many]
  * @param {(status: string) => string} words.describe
  * @param {string} [words.suffix]   Text after the count, such as " as Robin".
+ * @param {string} [words.gone]     The status of an item that was already gone, such as "missing".
+ *   It needs nothing more, so it is not a failure, but it is not counted as done by this action.
  * @returns {{ headline: string, failed: { reason: string, ids: string[] }[], notes: string[], clean: boolean }}
- *   `clean` is true when every item is done and nothing stays selected.
+ *   `clean` is true when nothing is left to do and nothing stays selected.
  */
-export function result(outcome, { done, one, many, describe, suffix = '' }) {
+export function result(outcome, { done, one, many, describe, suffix = '', gone }) {
 	const counts = tally(outcome);
 	const noun = (/** @type {number} */ count) => plural(count, one, many);
+	const absent = gone ? outcome.results.filter((item) => item.ok && item.status === gone).length : 0;
+	const did = counts.ok - absent;
 	const notes = [];
+	if (absent) notes.push(`${noun(absent)} ${absent === 1 ? 'was' : 'were'} already gone.`);
 	if (counts.unknown) {
 		notes.push(
 			`The reply for ${noun(counts.unknown)} was lost or could not be verified. ` +
@@ -244,7 +276,8 @@ export function result(outcome, { done, one, many, describe, suffix = '' }) {
 	const clean = counts.ok === counts.total;
 	if (!clean) notes.push('Everything that is not done stays selected.');
 	return {
-		headline: clean ? `${done} ${noun(counts.ok)}${suffix}.` : `${done} ${counts.ok} of ${noun(counts.total)}${suffix}.`,
+		headline:
+			clean && !absent ? `${done} ${noun(did)}${suffix}.` : `${done} ${did} of ${noun(counts.total)}${suffix}.`,
 		failed: failures(outcome, describe),
 		notes,
 		clean,

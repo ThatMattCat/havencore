@@ -119,6 +119,15 @@ test('filters write only what narrows the list and keep other parameters', () =>
 	assert.equal(filters.write(HISTORY, { ...values, state: 'bogus' }).toString(), 'camera=camera.front&limit=100');
 });
 
+test('a page address carries its filters and nothing for the defaults', () => {
+	const url = new URL('https://haven.test/people/detections?tab=2&state=auto');
+	const values = filters.change(HISTORY, filters.read(HISTORY, url.searchParams), 'who', 'unnamed');
+	assert.equal(filters.href(HISTORY, values, url), '/people/detections?tab=2&state=auto&who=unnamed');
+	// Back at the defaults the address is the plain page.
+	assert.equal(filters.href(HISTORY, filters.defaults(HISTORY), new URL('https://haven.test/people/detections?state=auto')),
+		'/people/detections');
+});
+
 test('a change is cleaned like a URL value and active filters ignore the page size', () => {
 	let values = filters.defaults(HISTORY);
 	values = filters.change(HISTORY, values, 'state', 'rejected');

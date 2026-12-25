@@ -13,7 +13,7 @@ import {
 } from '../src/lib/people/filters.js';
 import {
 	MAX_REVIEW, accessFailure, confirmAccess, confirmDeleteEvents, confirmDeletePhotos, confirmIgnore,
-	confirmLabel, eventFailure, keyOf, photoFailure, plural, result, reviewFailure, split,
+	confirmLabel, eventFailure, keyOf, photoFailure, plural, result, reviewFailure, rowOf, split,
 } from '../src/lib/people/actions.js';
 import { previews, review } from '../src/lib/people/review.js';
 
@@ -112,6 +112,16 @@ test('a selection splits into what Delete and the reviews may touch', () => {
 	assert.equal(MAX_REVIEW, 100);
 });
 
+test('a key from the matching list becomes a row the single review checks accept', () => {
+	const item = { id: 'a', revision: 4, linked: false, open: true, outcome: 'unknown', review_state: 'pending' };
+	assert.deepEqual(rowOf(item), {
+		id: 'a', revision: 4, outcome: 'unknown', review_state: 'pending', person_id: null, person_name: null,
+		review_eligible: true, snapshot_available: true,
+	});
+	const closed = rowOf({ ...item, open: false, review_state: 'rejected' });
+	assert.ok(!closed.review_eligible && !closed.snapshot_available);
+});
+
 test('confirmations state exactly how many items and what kind', () => {
 	assert.equal(plural(1, 'person', 'people'), '1 person');
 	assert.equal(plural(2, 'person', 'people'), '2 people');
@@ -126,6 +136,11 @@ test('confirmations state exactly how many items and what kind', () => {
 	assert.equal(many.lines[1], 'This cannot be undone.');
 	assert.equal(many.lines[2], '3 selected events have a name and will be kept. Named sightings expire on their own.');
 	assert.ok(confirmDeleteEvents(5, 1).lines[2].startsWith('1 selected event has a name'));
+	const grouped = confirmDeleteEvents(4, 0, 2);
+	assert.equal(grouped.lines.length, 3);
+	assert.equal(grouped.lines[2], '2 faces stand for several photos of one visit. ' +
+		'Only the photo shown is deleted, so the visit stays in Needs review with its next photo.');
+	assert.ok(confirmDeleteEvents(4, 1, 1).lines[3].startsWith('1 face stands for several photos'));
 
 	const photos = confirmDeletePhotos(4, 'Robin');
 	assert.equal(photos.title, 'Delete 4 reference photos of Robin?');
@@ -175,6 +190,25 @@ test('a result says how many succeeded, why the rest failed and what stays selec
 		'Everything that is not done stays selected.',
 	]);
 	assert.ok(!text.clean && !text.failed.length);
+});
+
+test('an item that was already gone needs nothing more and is not counted as deleted', async () => {
+	const words = { done: 'Deleted', one: 'face event', describe: eventFailure, gone: 'missing' };
+	const outcome = await run(items(4), {
+		size: 4,
+		send: async (chunk) => chunk.map((item) => ({ id: item.id, ok: true, status: item.id === 'i1' ? 'missing' : 'deleted' })),
+	});
+	assert.deepEqual(result(outcome, words), {
+		headline: 'Deleted 3 of 4 face events.', failed: [], notes: ['1 face event was already gone.'], clean: true,
+	});
+	// Without the option the same outcome reads as four deletions.
+	assert.equal(result(outcome, { ...words, gone: undefined }).headline, 'Deleted 4 face events.');
+	const mixed = await run(items(3), {
+		size: 3,
+		send: async (chunk) => chunk.map((item, index) => ({ id: item.id, ok: index < 2, status: ['missing', 'missing', 'changed'][index] })),
+	});
+	assert.deepEqual(result(mixed, words).notes, ['2 face events were already gone.', 'Everything that is not done stays selected.']);
+	assert.equal(result(mixed, words).headline, 'Deleted 0 of 3 face events.');
 });
 
 const preview = (id, extra = {}) => ({ id, revision: 0, actions: ['label', 'dismiss'], evidence_id: 'e'.repeat(64), ...extra });

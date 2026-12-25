@@ -98,6 +98,19 @@ export function write(schema, values, params = new URLSearchParams()) {
 }
 
 /**
+ * The address of the same page with these filters, for a link or a history
+ * entry. Parameters outside the schema are kept.
+ * @param {readonly Field[]} schema
+ * @param {Values} values
+ * @param {{ pathname: string, searchParams: URLSearchParams }} url
+ * @returns {string}
+ */
+export function href(schema, values, url) {
+	const query = write(schema, values, url.searchParams).toString();
+	return query ? `${url.pathname}?${query}` : url.pathname;
+}
+
+/**
  * The filters that narrow the list, for a "clear filters" control and its count.
  * @param {readonly Field[]} schema
  * @param {Values} values
