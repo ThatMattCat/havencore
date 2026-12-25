@@ -337,7 +337,7 @@
 				<dd>{detail.state === 'recording' ? 'in memory until it closes' : !detail.has_video ? 'the report and one picture' : `${detail.stored === 'share' ? 'on the share' : 'on this computer'}${detail.video?.bytes ? `, ${(detail.video.bytes / 1e6).toFixed(0)} MB` : ''}`}{detail.freed_bytes ? ` (${(detail.freed_bytes / 2 ** 20).toFixed(0)} MiB of video not kept)` : ''}</dd>
 				{#if detail.has_video}
 					<dt>Recording</dt>
-					<dd>panoramic {shapeWords(ratioOf(detail))}{detail.video?.size ? `, played at ${detail.video.size.join('×')}` : ''}{#if detail.clear} · <a class="link" href={media.original(detail.id)} download><Download size={13} aria-hidden="true" />Original file</a>{/if}</dd>
+					<dd>panoramic {shapeWords(ratioOf(detail))}{detail.video?.size ? `, played at ${detail.video.size.join('×')}` : ''}{#if detail.clear}{' · '}<a class="link" href={media.original(detail.id)} download><Download size={13} aria-hidden="true" />Original file</a>{/if}</dd>
 				{/if}
 				{#if detail.analysis}
 					<dt>Analysis</dt>

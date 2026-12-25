@@ -24,6 +24,18 @@ export function homeClock(iso, event, seconds = false) {
 export const idClock = (id) => `${id.slice(9, 11)}:${id.slice(11, 13)}`;
 
 /**
+ * The times of a visit's steps: "15:47", and with the seconds ("15:50:05",
+ * "15:50:49") where two steps began in the same minute, so that they can be
+ * told apart.
+ * @param {string[]} ids
+ */
+export function stepClocks(ids) {
+	const count = new Map();
+	for (const id of ids) count.set(idClock(id), (count.get(idClock(id)) ?? 0) + 1);
+	return ids.map((id) => (count.get(idClock(id)) > 1 ? `${idClock(id)}:${id.slice(13, 15)}` : idClock(id)));
+}
+
+/**
  * When an event started: "Today 03:21:10", "Yesterday 16:29:41",
  * "Mon 11 Jan 16:29:41", with the year when it is not this one.
  * @param {{ id?: string, started_at?: string }} event

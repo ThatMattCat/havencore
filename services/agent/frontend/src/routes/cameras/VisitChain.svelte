@@ -3,7 +3,7 @@
 	// apart. The open one is marked; a press moves along the chain.
 	import { Link2 } from '$lib/icons';
 	import { clockOf } from '$lib/cameras/format.js';
-	import { idClock, laterWords } from '$lib/cameras/words.js';
+	import { laterWords, stepClocks } from '$lib/cameras/words.js';
 
 	let {
 		chain, // { steps: [{ id, gap }], complete } from the open event's store
@@ -12,6 +12,7 @@
 	} = $props();
 
 	let nav = $state();
+	const clocks = $derived(stepClocks(chain.steps.map((step) => step.id)));
 
 	// On a phone the chain scrolls sideways: keep the open event in sight.
 	$effect(() => {
@@ -26,9 +27,9 @@
 	{#each chain.steps as step, i (step.id)}
 		{#if i && step.gap !== null}<span class="gap num">{laterWords(step.gap)}</span>{/if}
 		{#if step.id === current}
-			<span class="hop num" aria-current="true">{idClock(step.id)}</span>
+			<span class="hop num" aria-current="true">{clocks[i]}</span>
 		{:else}
-			<button class="hop num" aria-label="the event at {clockOf(step.id)}" title="Open the event at {idClock(step.id)}" onclick={() => onfollow(step.id)}>{idClock(step.id)}</button>
+			<button class="hop num" aria-label="the event at {clockOf(step.id)}" title="Open the event at {clocks[i]}" onclick={() => onfollow(step.id)}>{clocks[i]}</button>
 		{/if}
 	{/each}
 </nav>

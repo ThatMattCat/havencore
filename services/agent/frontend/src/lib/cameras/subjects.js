@@ -103,14 +103,17 @@ export function arrange(all, deciding = '') {
 /**
  * How a person is known, for the identity chip: recognised (a face matched
  * in this event), carried (the name came over a link from another event),
- * unknown (a usable face that has no name), noface, or unchecked. '' for
- * anything that is not a person.
+ * unknown (a usable face that has no name), noface, or unchecked (the face
+ * service was away). '' for anything that is not a person. The same reading
+ * as the worker's own (context.py who_of): a person the worker never cut a
+ * face view from, because they were too small in the picture, has no
+ * `face_frames` at all, and that is "no usable face", not "not checked".
  */
 export function identityOf(subject) {
 	if (subject.label !== 'person') return '';
 	if (subject.name) return 'recognised';
 	if (subject.carried?.name) return 'carried';
-	if (subject.face_frames === undefined || subject.face_result === 'service_unavailable') return 'unchecked';
+	if (subject.face_result === 'service_unavailable') return 'unchecked';
 	return subject.faces?.length ? 'unknown' : 'noface';
 }
 
@@ -137,7 +140,7 @@ export function whoWords(subject) {
 			return why ? `A usable face, but no name was given: ${why}.` : 'A usable face that matches nobody enrolled.';
 		}
 		case 'noface': return subject.face_frames ? 'No face good enough to compare.' : 'Too small or too far away for a face.';
-		case 'unchecked': return subject.face_result === 'service_unavailable' ? 'Faces were not checked: the face service was unavailable.' : 'Analysed before faces were checked.';
+		case 'unchecked': return 'Faces were not checked: the face service was unavailable.';
 		default: return '';
 	}
 }

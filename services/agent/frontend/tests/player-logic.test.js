@@ -11,7 +11,7 @@ import {
 	arrange, decidingId, detailRows, facesWords, gapAt, headingOf, identityOf, kindWords, linksOf, partsWords, subjectsOf,
 	whereWords, whoWords
 } from '../src/lib/cameras/subjects.js';
-import { dayTime, decidedWords, headlineOf, homeClock, idClock, lasts, laterWords, openedBy, whyRows } from '../src/lib/cameras/words.js';
+import { dayTime, decidedWords, headlineOf, homeClock, idClock, lasts, laterWords, openedBy, stepClocks, whyRows } from '../src/lib/cameras/words.js';
 import { events, ids } from './fixtures-event-view.js';
 
 const detail = id => events.find(event => event.id === id);
@@ -279,7 +279,10 @@ test('who a person is, and how that is known, in words', () => {
 	assert.equal(whoWords(who(ids.TALL, 's1')), 'Too small or too far away for a face.');
 	assert.equal(headingOf(who(ids.TALL, 's1')), 'Person');
 	assert.equal(identityOf({label: 'person', face_result: 'service_unavailable', face_frames: 3}), 'unchecked');
-	assert.equal(identityOf({label: 'person'}), 'unchecked');
+	// The worker leaves the face counts off a person it never cut a face view from (too small in the picture).
+	assert.equal(identityOf({label: 'person'}), 'noface');
+	assert.equal(whoWords({label: 'person'}), 'Too small or too far away for a face.');
+	assert.equal(whoWords({label: 'person', face_result: 'service_unavailable', face_frames: 3}), 'Faces were not checked: the face service was unavailable.');
 	assert.equal(identityOf(who(ids.YARD_NEXT, 's2')), '', 'only people have an identity');
 });
 
@@ -326,6 +329,9 @@ test('when, how long and what opened an event, on the home\'s clock', () => {
 	assert.equal(homeClock(night.started_at, night, true), '03:21:10');
 	assert.equal(homeClock('never', night), '');
 	assert.equal(idClock(ids.YARD_FIRST), '17:42');
+	// Two steps of a visit that began in the same minute are told apart by their seconds.
+	assert.deepEqual(stepClocks(['20261224-154759-yard', '20261224-155005-yard', '20261224-155049-yard']), ['15:47', '15:50:05', '15:50:49']);
+	assert.deepEqual(stepClocks([ids.YARD_FIRST, ids.YARD_NEXT]), ['17:42', '17:44']);
 	const noon = Date.parse('2027-01-12T20:00:00Z'); // noon at home on the 12th
 	assert.equal(dayTime(night, noon), 'Today 03:21:10');
 	assert.equal(dayTime(detail(ids.ARRIVAL), noon), 'Yesterday 16:29:00');
