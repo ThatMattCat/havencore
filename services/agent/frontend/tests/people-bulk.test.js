@@ -421,6 +421,13 @@ test('face events: the keyboard selects, clears and asks to delete, and keeps ou
 	assert.equal(await dialog(page).count(), 0);
 	await page.keyboard.press('Escape');
 	assert.equal(await selected(page), 5);
+	// Esc with the focus still on the chip of an open menu closes that menu, not the selection.
+	await menu(page, 'Camera').click();
+	await item(page, /^porch/).waitFor();
+	await menu(page, 'Camera').focus();
+	await page.keyboard.press('Escape');
+	assert.equal(await page.getByRole('menu').count(), 0);
+	assert.equal(await selected(page), 5);
 
 	// Delete asks about the selection; Ctrl Z takes back the last job that offers it.
 	await card(page, 1).focus();
@@ -512,4 +519,228 @@ test('face events on a phone: chips in one row, a menu from the bottom, Select o
 	await button(page, 'Select').tap();
 	assert.equal(await page.locator('.selectlist .pick').count(), 9);
 	assert.deepEqual(state.writes.filter(write => !write.path.endsWith('/preview')), []);
+});
+
+// --- Needs review ---
+
+// Six faces that wait: two cameras, three steps of quality, two days.
+const waiting = () => [
+	event(1), event(2, {quality_score: 0.2}), event(3, {quality_score: 0.5}), event(4), event(5, {quality_score: 0.3}),
+	event(30, {quality_score: 0.5}), event(7, named(residentA))
+];
+
+test('needs review: the chips count the queue, a filter stays in the address and clears the selection', async t => {
+	const {page, state} = await open(t, '/people/unknowns', {events: waiting(), people: [residentA]});
+	await what(page).getByText('6 faces to review').waitFor();
+	assert.equal(await cards(page).count(), 6, 'a named sighting is not in the queue');
+	assert.deepEqual([await count(page, 'Good'), await count(page, 'Usable'), await count(page, 'Low')], ['2', '4', '2']);
+	assert.deepEqual(state.lists, ['?grouped=true&unknowns_only=true&limit=100']);
+	assert.equal(state.facets.length, 0, 'the queue is counted where it is shown');
+
+	await tick(page, 1).check();
+	assert.equal(await selected(page), 1);
+	const entries = await page.evaluate(() => history.length);
+	await chip(page, 'Low').click();
+	await what(page).getByText('2 of 6 faces match').waitFor();
+	assert.equal(search(page).get('quality'), 'low');
+	assert.equal(await page.evaluate(() => history.length), entries, 'no history entry for a filter');
+	assert.equal(await selected(page), 0);
+	assert.equal(await chip(page, 'Low').getAttribute('aria-pressed'), 'true');
+	assert.deepEqual(await cards(page).evaluateAll(list => list.map(el => el.dataset.pick)), [uuid(2), uuid(5)]);
+	// One step at a time: a second chip replaces the first.
+	await chip(page, 'Usable').click();
+	await what(page).getByText('4 of 6 faces match').waitFor();
+	assert.equal(search(page).get('quality'), 'usable');
+	// The camera menu counts with the quality as it is.
+	await menu(page, 'Camera').click();
+	assert.deepEqual(await page.getByRole('menuitemcheckbox').evaluateAll(list => list.map(el => `${el.querySelector('.name').textContent} ${el.querySelector('.n').textContent}`)),
+		['drive 2', 'porch 2']);
+	await item(page, /^drive/).click();
+	await what(page).getByText('2 of 6 faces match').waitFor();
+	assert.equal(search(page).get('camera'), 'camera.drive');
+	await page.keyboard.press('Escape');
+	assert.deepEqual([await count(page, 'Good'), await count(page, 'Usable'), await count(page, 'Low')], ['0', '2', '0']);
+	// Days, behind their own chip.
+	await menu(page, 'Dates').click();
+	const form = page.getByRole('group', {name: 'Dates'});
+	assert.equal(await form.getByLabel('Face quality').count(), 0, 'quality has its chips here');
+	await form.getByLabel('From').fill('2026-12-24');
+	await what(page).getByText('1 of 6 faces matches').waitFor();
+	assert.equal(search(page).get('from'), '2026-12-24');
+	assert.match(await menu(page, 'Dates').locator('b').innerText(), /^from /);
+	await form.getByLabel('From').fill('2026-12-25');
+	await page.getByRole('heading', {name: 'No face matches'}).waitFor();
+	await page.getByText('The filters look at the 6 faces that wait for a review.').waitFor();
+	assert.equal(await cards(page).count(), 0);
+	await form.getByRole('button', {name: 'Done'}).click();
+	await page.locator('.empty').getByRole('button', {name: 'Clear filters'}).click();
+	await what(page).getByText('6 faces to review').waitFor();
+	assert.equal(new URL(page.url()).search, '');
+	assert.deepEqual(state.lists, ['?grouped=true&unknowns_only=true&limit=100'], 'a filter reads nothing again');
+	assert.equal(state.writes.length, 0);
+
+	// A link opens the queue narrowed; an edited value is dropped.
+	await page.goto(origin + '/people/unknowns?camera=camera.drive&quality=bogus');
+	await what(page).getByText('2 of 6 faces match').waitFor();
+	assert.equal(await menu(page, 'Camera').locator('b').innerText(), 'drive');
+});
+
+test('needs review: a range is labeled as a new profile, a refused face stays selected and says why, and Undo takes it back', async t => {
+	const events = Array.from({length: 5}, (_, i) => event(i + 1));
+	const {page, state} = await open(t, '/people/unknowns', {events, people: [residentA]});
+	await what(page).getByText('5 faces to review').waitFor();
+	await tick(page, 1).check();
+	await tick(page, 4).click({modifiers: ['Shift']});
+	assert.deepEqual(await picked(page), [1, 2, 3, 4].map(uuid));
+	assert.deepEqual(await acts(page), ['Clear selection', 'Label', 'Ignore', 'Delete']);
+	state.review[uuid(3)] = 409;
+
+	await act(page, 'Label').click();
+	await dialog(page).getByText('4 selected · 0 left out').waitFor();
+	// A face can be left out before anything is sent.
+	await dialog(page).getByRole('checkbox').nth(3).uncheck();
+	await dialog(page).getByText('3 selected · 1 left out').waitFor();
+	await dialog(page).getByRole('combobox').selectOption('new');
+	await dialog(page).getByLabel('New person name').fill('resident a');
+	await dialog(page).getByText('This name already has a profile. Choose it from the list.').waitFor();
+	assert.ok(await button(page, 'Label selected').isDisabled());
+	await dialog(page).getByLabel('New person name').fill('  Guest C ');
+	await button(page, 'Label selected').click();
+	await dialog(page).getByRole('heading', {name: 'Label 3 faces as Guest C?'}).waitFor();
+	assert.equal(posts(state, '/review').length, 0);
+	await button(page, 'Label 3 faces').click();
+	const result = toast(page, 'Labeled 2 of 3 faces as Guest C.');
+	await result.waitFor();
+	assert.equal(await result.locator('.msg').innerText(),
+		'Labeled 2 of 3 faces as Guest C. 1 not labeled: changed or already reviewed. Everything that is not done stays selected.');
+	// The first label creates the profile, alone; the rest carry its ID and never the name.
+	const sent = posts(state, '/review').map(write => write.body.items.map(entry => [entry.id, entry.command.name ?? null, entry.command.person_id ?? null]));
+	const made = state.people.find(p => p.name === 'Guest C');
+	assert.deepEqual(sent, [[[uuid(1), 'Guest C', null]], [[uuid(2), null, made.id], [uuid(3), null, made.id]]]);
+	assert.equal(state.people.filter(p => p.name === 'Guest C').length, 1);
+	// The queue is read again: the refused face and the one left out are still selected.
+	await what(page).getByText('3 faces to review').waitFor();
+	assert.deepEqual(await picked(page), [uuid(3), uuid(4)]);
+	await card(page, 3).getByText('Changed or already reviewed').waitFor();
+	await result.getByRole('button', {name: 'Show details'}).click();
+	await dialog(page).getByText('Changed or already reviewed · 1').waitFor();
+	await dialog(page).getByRole('button', {name: 'Close'}).click();
+
+	// Undo on the toast restores the two faces to the queue.
+	await result.getByRole('button', {name: 'Undo', exact: true}).click();
+	await toast(page, 'Undid the review of 2 faces.').waitFor();
+	await what(page).getByText('5 faces to review').waitFor();
+	assert.ok(state.events.every(e => e.person_id === null && e.review_eligible));
+	assert.equal(posts(state, '/delete').length, 0);
+});
+
+test('needs review: Delete asks with what is unusual about it, a failure offers Try again, and a hidden page closes the view', async t => {
+	const events = Array.from({length: 3}, (_, i) => event(i + 1, i === 0 ? {appearances: 3, group_revision: 'a1'.repeat(32)} : {}));
+	const {page, state} = await open(t, '/people/unknowns', {events});
+	await what(page).getByText('3 faces to review').waitFor();
+	await card(page, 1).getByText('Best of 3 available photos').waitFor();
+	assert.equal(await card(page, 1).getByRole('button', {name: 'Related appearances'}).count(), 1);
+	// Every face here still waits: the dialog says so in amber.
+	await page.keyboard.press('Control+a');
+	assert.equal(await selected(page), 3);
+	await page.keyboard.press('Delete');
+	await dialog(page).getByRole('heading', {name: 'Delete 3 face events?'}).waitFor();
+	assert.deepEqual(await facts(page), [
+		['Events and their snapshots', '3', false],
+		['Faces that still wait for a review', '3', true],
+		['Best photo of a visit with more photos', '1', true]
+	]);
+	await button(page, 'Delete 3 events').click();
+	await toast(page, 'Deleted 3 face events.').waitFor();
+	await page.getByText('No faces to review.').waitFor();
+	await page.getByRole('heading', {name: 'All caught up'}).waitFor();
+	assert.equal(await bar(page).count(), 0);
+	assert.equal(await page.locator('.chipline').count(), 0, 'nothing to filter');
+	assert.deepEqual(posts(state, '/delete')[0].body.items.map(entry => entry.id), [1, 2, 3].map(uuid));
+
+	// The face service is away: plain words and one way on.
+	state.down = true;
+	await button(page, 'Refresh').click();
+	await page.getByRole('heading', {name: 'The review queue could not be loaded'}).waitFor();
+	state.down = false;
+	state.events = [event(8), event(9)];
+	let release;
+	const held = new Promise(resolve => (release = resolve));
+	await page.route('**/api/face/detections?*', async route => { await held; return route.fallback(); });
+	await button(page, 'Try again').click();
+	const busy = page.locator('[aria-busy="true"]');
+	await busy.waitFor();
+	assert.equal(await busy.getAttribute('aria-label'), 'Loading the review queue');
+	release();
+	await what(page).getByText('2 faces to review').waitFor();
+
+	// The page is hidden: faces and the selection go, and nothing is sent.
+	await tick(page, 8).check();
+	const writes = state.writes.length;
+	await page.evaluate(() => {
+		Object.defineProperty(document, 'hidden', {configurable: true, get: () => true});
+		document.dispatchEvent(new Event('visibilitychange'));
+	});
+	await page.getByRole('heading', {name: 'Private view closed'}).waitFor();
+	assert.equal(await cards(page).count() + await bar(page).count(), 0);
+	await page.evaluate(() => { delete document.hidden; });
+	await button(page, 'Check again').click();
+	await what(page).getByText('2 faces to review').waitFor();
+	assert.equal(await selected(page), 0);
+	assert.equal(state.writes.length, writes);
+});
+
+test('needs review on a phone: Select, then ignore with the keyboard alone; every control is 44 px and nothing overflows', async t => {
+	const events = Array.from({length: 4}, (_, i) => event(i + 1));
+	const {page, state} = await open(t, '/people/unknowns', {events}, {width: 390, touch: true});
+	await what(page).getByText('4 faces to review').waitFor();
+	await card(page, 1).getByRole('button', {name: 'Review face'}).waitFor();
+	assert.equal(await overflow(page), 0);
+	assert.equal(await page.locator('.selectlist .pick').count(), 0);
+	// The wider jobs, their panel and the filters are finger sized.
+	await button(page, 'Clean up activity').tap();
+	const panel = page.getByRole('region', {name: 'Clean up activity'});
+	for (const control of [button(page, 'Rescan faces'), button(page, 'Clean up activity'), button(page, 'Refresh'), button(page, 'Select'),
+		...await panel.locator('select, input, button').all(), ...await page.locator('.chipline .chip').all(),
+		card(page, 1).getByRole('button', {name: 'Review face'}), ...await page.locator('main .sub-nav a').all()]) {
+		const size = await control.boundingBox();
+		assert.ok(size.width >= 44 && size.height >= 44, `${(await control.getAttribute('aria-label')) ?? (await control.innerText())} is ${size.width} by ${size.height}`);
+	}
+	assert.equal(await overflow(page), 0);
+	await button(page, 'Clean up activity').tap();
+	assert.equal(await panel.count(), 0);
+
+	// Select starts it. From there the keyboard does the rest.
+	await button(page, 'Select').tap();
+	assert.equal(await page.locator('.selectlist .pick').count(), 5);
+	await tick(page, 2).focus();
+	await page.keyboard.press('Space');
+	await card(page, 3).focus();
+	await page.keyboard.press('x');
+	assert.deepEqual(await picked(page), [uuid(2), uuid(3)]);
+	assert.equal(await bar(page).evaluate(el => getComputedStyle(el).position), 'fixed');
+	await act(page, 'Ignore').focus();
+	await page.keyboard.press('Enter');
+	await dialog(page).getByText('2 selected · 0 left out').waitFor();
+	assert.ok(await dialog(page).evaluate(el => el.scrollWidth <= el.clientWidth));
+	assert.equal(await focused(page), 'Cancel');
+	await page.keyboard.press('Tab');
+	assert.equal(await focused(page), 'Ignore selected');
+	await page.keyboard.press('Enter');
+	await dialog(page).getByRole('heading', {name: 'Ignore 2 faces?'}).waitFor();
+	assert.equal(await focused(page), 'Back');
+	await page.keyboard.press('Tab');
+	assert.equal(await focused(page), 'Ignore 2 faces');
+	const sizes = await dialog(page).getByRole('button').evaluateAll(list => list.map(el => el.getBoundingClientRect().height));
+	assert.ok(sizes.every(height => height >= 44), sizes.join(' '));
+	await page.keyboard.press('Enter');
+	const done = toast(page, 'Ignored 2 faces.');
+	await done.waitFor();
+	await what(page).getByText('2 faces to review').waitFor();
+	assert.deepEqual(posts(state, '/review')[0].body.items.map(entry => [entry.id, entry.command.action]), [[uuid(2), 'dismiss'], [uuid(3), 'dismiss']]);
+	// The toast sits clear of where the bar floats, inside the screen.
+	const box = await done.boundingBox();
+	assert.ok(box.x >= 0 && box.x + box.width <= 390 && box.y + box.height <= 844);
+	assert.equal(await overflow(page), 0);
+	assert.equal(posts(state, '/delete').length, 0);
 });

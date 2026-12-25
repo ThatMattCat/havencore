@@ -332,7 +332,7 @@ test('ignore and undo never carry a profile', async () => {
 import {
 	STOPPED, confirmUndo, deleteFacts, deletePlan, resultText, settle, undoFailure,
 } from '../src/lib/people/actions.js';
-import { cameraName, facetQueries, historyCounts, moreSummary, statusTone, whoOf, zeroed } from '../src/lib/people/words.js';
+import { cameraName, daysSummary, facetQueries, historyCounts, localCounts, moreSummary, statusTone, whoOf, zeroed } from '../src/lib/people/words.js';
 
 test('a delete says what it removes, what the owner might not expect and what it skips', () => {
 	const entry = (id, key, row = {}) => ({ key: { id, revision: 0, linked: false, open: false, ...key }, row });
@@ -433,4 +433,27 @@ test('each group of face event chips is counted without its own filter', () => {
 	assert.equal(moreSummary(read('')), '');
 	assert.equal(moreSummary(read('from=2026-12-01&to=2026-12-24')), '1');
 	assert.equal(moreSummary(read('to=2026-12-24&quality=low&limit=100')), '2');
+});
+
+test('a short list counts its own chips, and its days read as a few words', () => {
+	const rows = [
+		{ camera: 'camera.porch', quality_score: 0.7, captured_at: '2026-12-24T18:00:00Z' },
+		{ camera: 'camera.porch', quality_score: 0.2, captured_at: '2026-12-24T19:00:00Z' },
+		{ camera: 'camera.drive', quality_score: 0.5, captured_at: '2026-12-23T19:00:00Z' },
+	];
+	const options = { quality: ['good', 'usable', 'low'], camera: ['camera.porch', 'camera.drive'] };
+	const read = (query) => filters.read(QUEUE, new URLSearchParams(query));
+	assert.deepEqual(localCounts(rows, read(''), options, matchesQueue), {
+		quality: { good: 1, usable: 2, low: 1 }, camera: { 'camera.porch': 2, 'camera.drive': 1 },
+	});
+	// A group is counted without its own choice, and with the others.
+	assert.deepEqual(localCounts(rows, read('quality=low&camera=camera.porch'), options, matchesQueue), {
+		quality: { good: 1, usable: 1, low: 1 }, camera: { 'camera.porch': 1, 'camera.drive': 0 },
+	});
+	assert.deepEqual(localCounts(rows, read('from=2026-12-24'), options, matchesQueue).camera, { 'camera.porch': 2, 'camera.drive': 0 });
+	assert.equal(daysSummary(read('')), '');
+	assert.match(daysSummary(read('from=2026-12-24')), /^from \S+ \S+$/);
+	assert.match(daysSummary(read('to=2026-12-24')), /^to /);
+	assert.equal(daysSummary(read('from=2026-12-24&to=2026-12-24')).includes('–'), false);
+	assert.equal(daysSummary(read('from=2026-12-23&to=2026-12-24')).includes(' – '), true);
 });
