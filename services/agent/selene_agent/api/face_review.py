@@ -110,6 +110,18 @@ async def _verify(event, command, phone, body, *, conn=None):
     return expected
 
 
+def checked_preview(data, event):
+    """One preview as the dashboard may show it. Raises on anything else."""
+    preview = Preview.model_validate(data)
+    if preview.id != event or not preview.actions or ("undo" in preview.actions) != bool(preview.undo):
+        fail()
+    if set(preview.actions) - {"undo"}:
+        photo = base64.b64decode(preview.crop_jpeg or "", validate=True)
+        if not preview.evidence_id or not photo.startswith(b"\xff\xd8") or not photo.endswith(b"\xff\xd9"):
+            fail()
+    return preview.model_dump(mode="json")
+
+
 async def forward(base, event, command=None, *, device=None):
     await _authorized(device)
     phone = device.pairing_id if device else None
@@ -127,14 +139,7 @@ async def forward(base, event, command=None, *, device=None):
         if command:
             result = await _verify(event, command, phone, data)
         else:
-            preview = Preview.model_validate(data)
-            if preview.id != event or not preview.actions or ("undo" in preview.actions) != bool(preview.undo):
-                fail()
-            if set(preview.actions) - {"undo"}:
-                photo = base64.b64decode(preview.crop_jpeg or "", validate=True)
-                if not preview.evidence_id or not photo.startswith(b"\xff\xd8") or not photo.endswith(b"\xff\xd9"):
-                    fail()
-            result = preview.model_dump(mode="json")
+            result = checked_preview(data, event)
         await _authorized(device)
         return JSONResponse(result, headers=_HEADERS)
     except (aiohttp.ClientError, TimeoutError, ValueError, asyncpg.PostgresError):
