@@ -539,14 +539,14 @@ test('"Who is this?" adds a saved face to a person, and a refused face creates n
 	assert.deepEqual(state.writes, []);
 });
 
-test('the other actions are in one menu, and deleting asks first', async t => {
+test('the other actions are in one menu, and deleting moves the event to Recently deleted, with Undo', async t => {
 	const {page, state, event} = await open(t, ids.STREET);
 	await event.getByText(/zones changed after this event was tagged \(revision 2, now 3\)/).waitFor();
 	const more = button(event, 'More actions');
 	assert.equal(await more.getAttribute('aria-expanded'), 'false');
 	await more.click();
 	const menu = page.getByRole('menu', {name: 'More actions'});
-	assert.deepEqual(await menu.getByRole('menuitem').allTextContents(), ['Judge again', 'Analyse the video again', 'Apply the current zones', 'Download the original file', 'Delete this event…']);
+	assert.deepEqual(await menu.getByRole('menuitem').allTextContents(), ['Judge again', 'Analyse the video again', 'Apply the current zones', 'Download the original file', 'Delete this event']);
 	// The first item has the focus; arrows move, Esc closes and gives the focus back.
 	await page.waitForFunction(() => document.activeElement?.textContent === 'Judge again');
 	await page.keyboard.press('ArrowDown');
@@ -570,18 +570,52 @@ test('the other actions are in one menu, and deleting asks first', async t => {
 	await event.getByRole('heading', {level: 2}).click();
 	await menu.waitFor({state: 'detached'});
 
-	// Delete: from the menu or the bin, through the shared confirmation.
+	// Delete, from the menu or the bin: the event goes to Recently deleted at once, and the toast can bring it back.
 	await more.click();
+	await menu.getByRole('menuitem', {name: 'Delete this event'}).click();
+	const moved = page.locator('.toast', {hasText: 'Event moved to Recently deleted.'});
+	await moved.waitFor();
+	assert.equal(await page.getByRole('dialog').count(), 0, 'nothing is asked: nothing is lost');
+	await event.waitFor({state: 'detached'});
+	await page.locator(`[data-event="${ids.STREET}"]`).waitFor({state: 'detached'});
+	assert.equal(new URL(page.url()).searchParams.has('event'), false);
+	await moved.getByRole('button', {name: 'Undo'}).click();
+	await toast(page, 'Event restored.').waitFor();
+	await page.locator(`[data-event="${ids.STREET}"]`).click();
+	await event.getByText('Only vehicles passing on the street.').waitFor();
+	await button(event, 'Delete').click();
+	await toast(page, 'Event moved to Recently deleted.').waitFor();
+	await event.waitFor({state: 'detached'});
+	assert.deepEqual(state.writes.filter(write => /^(events|trash)\/[\w-]+(\/restore)?$/.test(write.path)).map(write => `${write.method} ${write.path}`),
+		[`DELETE events/${ids.STREET}`, `POST trash/${ids.STREET}/restore`, `DELETE events/${ids.STREET}`]);
+	assert.deepEqual(state.trash.map(item => item.event.id), [ids.STREET]);
+});
+
+test('with a worker that keeps no deleted events, deleting asks first and says it cannot be undone', async t => {
+	const {page, state, event} = await open(t, ids.STREET, {change: {trashHours: 0}});
+	await event.getByText('Only vehicles passing on the street.').waitFor();
+	const more = button(event, 'More actions');
+	await more.click();
+	const menu = page.getByRole('menu', {name: 'More actions'});
+	// The "…" says that a question follows.
 	await menu.getByRole('menuitem', {name: 'Delete this event…'}).click();
 	const dialog = page.getByRole('dialog', {name: 'Delete this event?'});
 	await dialog.getByText('Its video and pictures are removed from storage. This cannot be undone.').waitFor();
+	assert.doesNotMatch(await dialog.innerText(), /Recently deleted/);
 	await button(dialog, 'Cancel').click();
 	assert.equal(writes(state, `events/${ids.STREET}`).length, 0);
 	await button(event, 'Delete').click();
+	await page.keyboard.press('Escape');
+	await dialog.waitFor({state: 'detached'});
+	assert.equal(writes(state, `events/${ids.STREET}`).length, 0);
+	await button(event, 'Delete').click();
 	await button(dialog, 'Delete event').click();
-	await toast(page, 'Event deleted.').waitFor();
+	const gone = page.locator('.toast', {hasText: 'Event deleted.'});
+	await gone.waitFor();
+	assert.equal(await gone.getByRole('button', {name: 'Undo'}).count(), 0, 'no Undo: the delete is for good');
 	await event.waitFor({state: 'detached'});
 	assert.deepEqual(writes(state, `events/${ids.STREET}`).map(write => write.method), ['DELETE']);
+	assert.equal(state.trash.length, 0);
 });
 
 test('the player has its own controls: play, scrub, speed, layers, Whole and Fill, Follow, zoom and the corner picture', async t => {
@@ -771,8 +805,9 @@ test('the keyboard drives the player, and never while typing', async t => {
 	await page.keyboard.press('b');
 	assert.equal(await pressed(own, 'Boxes'), true);
 	await page.keyboard.press('Escape');
-	// Under a dialog nothing reaches the player.
-	await button(event, 'Delete').click();
+	// Under a dialog nothing reaches the player. The list's "?" opens one.
+	await page.locator('main').focus();
+	await page.keyboard.press('?');
 	await page.getByRole('dialog').waitFor();
 	await page.keyboard.press('p');
 	await page.keyboard.press('Escape');
@@ -907,7 +942,7 @@ test('boxes stay on their subjects on the taller 8:3 picture too', async t => {
 });
 
 test('the wide player puts the list away and brings it back, by its button and by t', async t => {
-	const {page} = await open(t, ids.CONCERN, {width: 1440});
+	const {page, state} = await open(t, ids.CONCERN, {width: 1440});
 	await ready(page);
 	const own = player(page), list = page.locator('section.list');
 	const wide = button(own, 'Wide player');
@@ -930,6 +965,9 @@ test('the wide player puts the list away and brings it back, by its button and b
 	await page.keyboard.press('x');
 	await page.keyboard.press('Delete');
 	assert.equal(await page.getByRole('dialog').count(), 0);
+	await page.waitForTimeout(100);
+	assert.equal(state.writes.filter(write => write.method === 'DELETE').length, 0, 'Delete is a key of the list, and the list is away');
+	assert.equal(await page.locator('[data-open-event]').getAttribute('data-open-event'), walked);
 	// t brings the list back, whether or not this event has a clip to play.
 	await page.keyboard.press('t');
 	await list.waitFor({state: 'visible'});
@@ -974,6 +1012,7 @@ test('Esc steps back once per press: a menu or dialog, full screen, the wide pla
 	await page.waitForTimeout(100);
 	assert.equal(await page.locator('[data-open-event]').getAttribute('data-open-event'), ids.CONCERN);
 	assert.equal(await page.getByRole('dialog').count(), 0);
+	assert.equal(state.writes.filter(write => write.method === 'DELETE').length, 0, 'nothing was deleted behind the player');
 
 	// 1. Full screen goes first, and nothing else with it.
 	await page.keyboard.press('Escape');
@@ -985,8 +1024,9 @@ test('Esc steps back once per press: a menu or dialog, full screen, the wide pla
 	await page.keyboard.press('Escape');
 	await page.getByRole('menu').waitFor({state: 'detached'});
 	assert.equal((await where()).wide, true, 'the menu closed and nothing behind it moved');
-	// And so does a dialog.
-	await button(event, 'Delete').click();
+	// And so does a dialog: the list's "?" opens one.
+	await page.locator('main').focus();
+	await page.keyboard.press('?');
 	await page.getByRole('dialog').waitFor();
 	await page.keyboard.press('Escape');
 	await page.getByRole('dialog').waitFor({state: 'detached'});

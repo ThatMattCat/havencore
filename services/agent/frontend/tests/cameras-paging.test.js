@@ -344,7 +344,7 @@ test('the chips and the day headings count the whole history, with one page of i
 	assert.equal(state.count('events'), 0, 'never the whole list');
 });
 
-test('"Select all that match" selects the events that were never read; an action reads them first and leaves out what was unticked', async t => {
+test('"Select all that match" selects the events that were never read; an action sends the filters and what was unticked, and reads no more of the list', async t => {
 	const events = crowd(1300);
 	const {page, state} = await open(t, {width: 1440, change: {events}, query: '?has=person'});
 	const matches = rowsOf(events).filter(event => event.clear_labels?.person).map(event => event.id);
@@ -409,33 +409,88 @@ test('"Select all that match" selects the events that were never read; an action
 	assert.equal(await notice(page).count(), 0);
 	assert.equal(await page.locator('li.row[data-picked]').count(), 0);
 
-	// Delete on all that match but one: the rest of the list is read, then it asks about exactly those.
+	// Delete on all that match but one: the worker counts what is in the selection for the question, and
+	// the job is the filters less the unticked row. The events that were never read are not read for it.
 	await all(page).check();
 	await notice(page).getByRole('button', {name: `Select all ${total} that match`}).click();
 	await tick(page, spared).uncheck();
 	assert.equal(await selected(page), total - 1);
 	assert.deepEqual(state.writes, []);
 	const sofar = pages(state).length;
+	const what = {filter: {has: 'person'}, except: [spared]};
 	await act(page, 'Delete').click();
 	await dialog(page).getByRole('heading', {name: `Delete ${total - 1} events?`}).waitFor();
-	const read = pages(state).slice(sofar);
-	assert.ok(read.length >= 1 && read.every(path => /^events\/page\?limit=500&days=1&before=[\w-]+&has=person$/.test(path)), 'the rest was read in large pages, with the same filters');
-	assert.equal(await noticeWords(page), `${total - 1} of the ${total} events that match are selected.`);
+	assert.deepEqual(state.selections, [what], 'the worker was asked what the selection holds');
+	assert.equal(pages(state).length, sofar, 'and no more of the list was read for the question');
+	const going = rowsOf(events).filter(event => event.clear_labels?.person && event.id !== spared);
+	assert.deepEqual(await dialog(page).locator('.facts li').evaluateAll(list => list.map(el => el.children[1].textContent)), [
+		`about ${(going.reduce((sum, event) => sum + event.bytes, 0) / 1e9).toFixed(1)} GB`,
+		String(going.filter(event => event.verdict.level === 'none').length),
+		String(going.filter(event => event.verdict.level !== 'none').length),
+		String(going.length)
+	], 'the facts are about all of them, read or not');
+	assert.equal(await noticeWords(page), `${total - 1} of the ${total} events that match are selected. Those not read yet are included.`);
 	assert.deepEqual(state.writes, [], 'nothing is deleted before the answer');
+	state.jobStep = 60;
+	state.jobHoldAt = 60;
 	await dialog(page).getByRole('button', {name: `Delete ${total - 1} events`, exact: true}).click();
-	await toast(page, `${total - 1} events deleted.`).waitFor({timeout: 30000});
-	assert.deepEqual(deletes(state).toSorted(), matches.filter(id => id !== spared).toSorted(), 'every event that matches, less the unticked one');
-	assert.equal(state.writes.length, total - 1);
+	// One job. Its progress is the worker's count.
+	const working = toast(page, `Deleting ${total - 1} events`);
+	await until(() => working.getByRole('progressbar').getAttribute('aria-valuenow'), '60');
+	assert.equal(await working.getByRole('progressbar').getAttribute('aria-valuemax'), String(total - 1));
+	assert.deepEqual(state.started, [{action: 'delete', ...what}]);
+	state.jobHoldAt = null;
+	const result = toast(page, `${total - 1} events moved to Recently deleted.`);
+	await result.waitFor({timeout: 30000});
+	assert.deepEqual(state.trash.map(item => item.event.id).toSorted(), matches.filter(id => id !== spared).toSorted(), 'every event that matches, less the unticked one');
+	assert.deepEqual(state.writes.map(write => write.path), ['jobs'], 'one request for all of them');
+	// The list reads on as its rows leave, a page at a time as for a person who scrolls: never the rest of it at once.
+	assert.deepEqual(pages(state).filter(path => path.includes('limit=500')), [], 'the rest of the list was not read for it');
 	// The one that was unticked is all that is left of the list. Events the filters hide were not touched.
 	await until(() => shown(page), [spared]);
 	await until(() => head(page).innerText().then(text => text.split(' · ')[0]), '1 event matches');
 	assert.equal(await bar(page).count(), 0);
 	assert.equal(state.events.length, 1300 - (total - 1));
 	assert.equal(await badge(page), n(1300 - (total - 1)));
+	// Undo names the job: the page never held the ids of what it deleted.
+	await result.getByRole('button', {name: 'Undo'}).click();
+	await toast(page, `${total - 1} events restored.`).waitFor({timeout: 30000});
+	assert.deepEqual(state.started[1], {action: 'restore', job: state.jobs[0].id});
+	assert.equal(state.events.length, 1300);
+	await until(() => head(page).innerText().then(text => text.split(' · ')[0]), `${total} events match`);
 	assert.equal(state.count('events'), 0, 'never the whole list');
 });
 
-test('other filters or Esc while the rest of the list is read for an action: nothing is done', async t => {
+test('Judge again and Right on all that match are the filters too', async t => {
+	const events = crowd(1300);
+	const {page, state} = await open(t, {width: 1440, change: {events, jobStep: 500}, query: '?has=person'});
+	const matches = rowsOf(events).filter(event => event.clear_labels?.person);
+	const total = matches.length;
+	const spared = matches[2].id;
+	await all(page).check();
+	await notice(page).getByRole('button', {name: `Select all ${total} that match`}).click();
+	await tick(page, spared).uncheck();
+	const sofar = pages(state).length;
+	await act(page, 'Right').click();
+	await toast(page, `${total - 1} events marked right.`).waitFor({timeout: 30000});
+	assert.deepEqual(state.started[0], {action: 'right', filter: {has: 'person'}, except: [spared]});
+	assert.equal(state.events.filter(event => event.feedback?.right === true).length, total - 1);
+	assert.equal(state.events.find(event => event.id === spared).feedback, undefined);
+	// The selection stays for the next action, with the rows that were never read.
+	assert.equal(await noticeWords(page), `${total - 1} of the ${total} events that match are selected. Those not read yet are included.`);
+	await line(page, matches[0].id).getByText('you said right').waitFor();
+	// Again: the worker says what it left alone, in the result.
+	await act(page, 'Right').click();
+	await toast(page, `0 events marked right. ${total - 1} skipped: already marked right.`).waitFor({timeout: 30000});
+	await act(page, 'Judge again').click();
+	await toast(page, `${total - 1} events judged again.`).waitFor({timeout: 30000});
+	assert.deepEqual(state.started[2], {action: 'judge', filter: {has: 'person'}, except: [spared], force: true});
+	assert.deepEqual(state.writes.map(write => write.path), ['jobs', 'jobs', 'jobs']);
+	assert.deepEqual(state.selections, [], 'neither asks first');
+	assert.equal(pages(state).length, sofar, 'no more of the list was read for them');
+});
+
+test('other filters or Esc while the worker counts the selection for the question: nothing is asked and nothing is done', async t => {
 	const events = crowd(1300);
 	const {page, state} = await open(t, {width: 1440, change: {events}, query: '?has=person'});
 	const total = rowsOf(events).filter(event => event.clear_labels?.person).length;
@@ -444,19 +499,19 @@ test('other filters or Esc while the rest of the list is read for an action: not
 		await notice(page).getByRole('button', {name: `Select all ${total} that match`}).click();
 		assert.equal(await selected(page), total);
 	};
-	// "Right" needs no answer first: it would start as soon as the list is read.
 	await everything();
-	let release = state.hold('GET events/page');
-	await act(page, 'Right').click();
-	await until(() => pages(state).some(path => path.includes('limit=500')), true);
-	assert.equal(await act(page, 'Delete').isDisabled(), true, 'one thing at a time while the list is read');
+	let release = state.hold('POST events/selection');
+	await act(page, 'Delete').click();
+	await until(() => state.selections.length, 1);
+	assert.equal(await act(page, 'Right').isDisabled(), true, 'one thing at a time while the worker counts');
 	await chip(page, 'Animal').click();
 	await page.waitForURL(url => url.searchParams.get('has') === 'person,animal');
 	release();
 	await bar(page).waitFor({state: 'detached'});
 	await page.locator('section.list[aria-busy="false"]').waitFor();
 	await page.waitForTimeout(400);
-	assert.deepEqual(state.writes, [], 'no verdict was marked right: not in the list that was selected, and not in the one that took its place');
+	assert.equal(await dialog(page).count(), 0, 'no question about a selection that other filters ended');
+	assert.deepEqual(state.writes, [], 'nothing was deleted: not in the list that was selected, and not in the one that took its place');
 	assert.equal(await page.locator('.toast').count(), 0, 'and it is not an error');
 	// The same with Esc.
 	await chip(page, 'Animal').click();
@@ -464,15 +519,24 @@ test('other filters or Esc while the rest of the list is read for an action: not
 	await until(() => head(page).innerText().then(text => text.split(' · ')[0]), `${total} events match`);
 	await settled(page);
 	await everything();
-	release = state.hold('GET events/page');
+	release = state.hold('POST events/selection');
 	await act(page, 'Delete').click();
-	await until(() => pages(state).filter(path => path.includes('limit=500')).length >= 2, true);
+	await until(() => state.selections.length, 2);
 	await page.locator('main').focus();
 	await page.keyboard.press('Escape');
 	await bar(page).waitFor({state: 'detached'});
 	release();
 	await page.waitForTimeout(400);
 	assert.equal(await dialog(page).count(), 0, 'no question about a selection that was cleared');
+	assert.deepEqual(state.writes, []);
+	assert.equal(await page.locator('.toast').count(), 0);
+	// The worker does not answer the count: the page says so, and nothing is asked.
+	await everything();
+	state.refuse['POST events/selection'] = {status: 503, detail: 'Camera worker unavailable'};
+	await act(page, 'Delete').click();
+	await toast(page, 'The selected events could not be counted: Camera worker unavailable').waitFor();
+	assert.equal(await dialog(page).count(), 0);
+	assert.equal(await selected(page), total, 'the selection is as it was');
 	assert.deepEqual(state.writes, []);
 });
 

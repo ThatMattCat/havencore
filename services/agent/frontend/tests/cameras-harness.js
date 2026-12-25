@@ -72,6 +72,20 @@ function video(route) {
  *   hold('GET cameras/porch/zones')   keep answers to a route back; returns release()
  *   frames.porch = 2   the camera has a new live picture (live.jpg answers 304 to its own ETag)
  *
+ * A delete moves the event to Recently deleted (`trash`, the last deleted
+ * last; `bin(id)` puts one there without a request). `trashHours` is how
+ * long it is kept: 0 removes at once, null is a worker without the feature.
+ * `selections` holds every `events/selection` body; it is not a write.
+ *
+ * Jobs (`POST jobs`) run one at a time and only when the page looks: each
+ * `GET jobs/<id>` moves the running job on by `jobStep` events (0 holds it
+ * still, so a test can see its progress and stop it; `jobHoldAt = 2` holds
+ * it once two of its events are done). `jobFail[id] = reason`
+ * makes one event fail, `jobSkip[id] = 'busy'` skips one with that word,
+ * `noVerdict.add(id)` makes the model give none. `forget()` is a worker that
+ * restarted: every job is gone, and asking for one answers 404. `jobLimit`
+ * is how many may wait. `started` holds the body of every job.
+ *
  * The list is the worker's: `events/page` pages and filters (with the page's
  * own arithmetic from list.js, which the worker's tests hold to the same
  * numbers), `events/counts`, `events/changes` and `events/selection`.
@@ -85,6 +99,10 @@ export async function cameraService(page, change = {}) {
 		// The live pictures: a camera's picture changes when its number does (0: none yet),
 		// `frameAge` is what the worker says about its age, `pictures` every answer given.
 		frames: {}, frameAge: 300, pictures: [],
+		trash: [], trashHours: 24, selections: [], now: Date.parse('2027-01-12T14:10:00Z'),
+		jobs: [], started: [], jobStep: 3, jobHoldAt: null, jobLimit: 4, jobFail: {}, jobSkip: {}, noVerdict: new Set(),
+		forget() { state.jobs = []; },
+		bin(id) { return discard(id); },
 		hold(key) {
 			let release;
 			state.gates[key] = new Promise(resolve => (release = resolve));
@@ -95,6 +113,158 @@ export async function cameraService(page, change = {}) {
 	};
 	const find = id => state.events.find(event => event.id === id);
 	const json = (route, body, status = 200) => route.fulfill({status, json: body});
+
+	// --- Recently deleted ---------------------------------------------------
+	// The home's clock is eight hours behind UTC (fixtures-cameras.js).
+	const homeIso = ms => new Date(ms - 8 * 3600000).toISOString().slice(0, 19) + '-08:00';
+	const shareAway = () => !!state.health.archive?.enabled && !state.health.archive.available;
+	const kept = id => state.trash.find(item => item.event.id === id);
+	const trashRow = item => ({...data.row(item.event), stored: item.event.stored ?? 'local', deleted_at: homeIso(item.at), purge_at: homeIso(item.at + state.trashHours * 3600000)});
+	function trashState() {
+		if (state.trashHours === null) return null;
+		const rows = state.trash.map(trashRow);
+		const gib = stored => Math.round(rows.filter(row => row.stored === stored).reduce((sum, row) => sum + row.bytes, 0) / 2 ** 30 * 1000) / 1000;
+		return {
+			hours: state.trashHours, events: rows.length,
+			local_events: rows.filter(row => row.stored === 'local').length, share_events: rows.filter(row => row.stored === 'share').length,
+			local_gb: gib('local'), share_gb: gib('share'),
+			next_purge_at: rows.length ? rows.map(row => row.purge_at).sort()[0] : null
+		};
+	}
+	// Each is the worker's function of the same name: [result word, reason].
+	function discard(id) {
+		const event = find(id);
+		if (!event) return ['missing', null];
+		if (event.state === 'recording') return ['recording', 'This event is still being recorded.'];
+		if (state.away.has(id)) return ['unavailable', 'The recordings share is unavailable.'];
+		state.events = state.events.filter(item => item !== event);
+		// One deleted after another: a second apart, so that the last deleted is first.
+		if (state.trashHours > 0) state.trash.push({event, at: state.now + state.trash.length * 1000});
+		return ['deleted', null];
+	}
+	function restore(id) {
+		const item = kept(id);
+		if (!item) return ['missing', null];
+		if (item.event.stored === 'share' && shareAway()) return ['unavailable', 'The recordings share is unavailable.'];
+		if (find(id)) return ['exists', 'An event of this name exists again.'];
+		state.trash = state.trash.filter(other => other !== item);
+		state.events.push(item.event);
+		return ['restored', null];
+	}
+	function purge(id) {
+		const item = kept(id);
+		if (!item) return ['missing', null];
+		if (item.event.stored === 'share' && shareAway()) return ['unavailable', 'The recordings share is unavailable.'];
+		state.trash = state.trash.filter(other => other !== item);
+		return ['removed', null];
+	}
+	const STATUS = {missing: 404, recording: 409, busy: 409, exists: 409, unavailable: 503, failed: 500};
+
+	// --- Jobs ---------------------------------------------------------------
+	const SKIPS = ['recording', 'unavailable', 'busy', 'missing', 'skipped', 'no_verdict', 'already_right', 'not_asked'];
+	const told = ([result, reason], done) => (result === done ? ['ok', result, null] : SKIPS.includes(result) ? ['skipped', result, null] : ['failed', result, reason || 'The worker could not do it.']);
+	const handlers = {
+		delete: id => told(discard(id), 'deleted'),
+		restore: id => told(restore(id), 'restored'),
+		purge: id => told(purge(id), 'removed'),
+		judge(id) {
+			const event = find(id);
+			if (!event) return ['skipped', 'missing', null];
+			if (state.away.has(id)) return ['skipped', 'unavailable', null];
+			if (!event.analysis) return ['skipped', 'skipped', null];
+			if (state.noVerdict.has(id)) return ['failed', 'no_verdict', 'The model gave no verdict.'];
+			return ['ok', 'judged', null];
+		},
+		right(id) {
+			const event = find(id);
+			if (!event) return ['skipped', 'missing', null];
+			if (state.away.has(id)) return ['skipped', 'unavailable', null];
+			if (!event.verdict?.level) return ['skipped', 'no_verdict', null];
+			if (event.feedback?.right === true) return ['skipped', 'already_right', null];
+			event.feedback = {right: true, note: event.feedback?.note ?? '', at: data.at(id, 7200000)};
+			return ['ok', 'marked', null];
+		}
+	};
+	const jobShown = (job, full = true) => ({
+		id: job.id, action: job.action, state: job.state, running: job.state === 'waiting' || job.state === 'running',
+		total: job.names.length, done: job.done, ok: job.ok, results: {...job.results}, skipped: {...job.skipped},
+		failures: job.failures, left: job.names.length - job.done, stopped: job.stopped,
+		created_at: homeIso(state.now), started_at: job.state === 'waiting' ? null : homeIso(state.now),
+		finished_at: job.state === 'done' || job.state === 'stopped' ? homeIso(state.now) : null, seconds: job.done * 0.2,
+		...job.about, ...(full ? {failed: job.failed.slice(0, 200)} : {})
+	});
+	const current = () => state.jobs.find(job => job.state === 'running') ?? null;
+	function count(job, id, [kind, word, reason]) {
+		job.done += 1;
+		job.results[word] = (job.results[word] ?? 0) + 1;
+		if (kind === 'ok') {
+			job.ok += 1;
+			job.touched.push(id);
+		} else if (kind === 'skipped') job.skipped[word] = (job.skipped[word] ?? 0) + 1;
+		else {
+			job.failures += 1;
+			job.failed.push({id, result: word, reason: reason || word});
+		}
+	}
+	// The running job does a few more events; the next one that waits starts when it ends.
+	function advance() {
+		let job = current();
+		if (!job) {
+			job = state.jobs.find(item => item.state === 'waiting');
+			if (job) job.state = 'running';
+		}
+		if (!job) return;
+		for (let step = 0; step < state.jobStep && job.state === 'running'; step += 1) {
+			if (job.stopping) job.stopped = 'Stopped. The remaining events were left as they are.';
+			else if (state.jobHoldAt !== null && job.done >= state.jobHoldAt && job.done < job.names.length) break;
+			else if (job.done < job.names.length) {
+				const id = job.names[job.done];
+				count(job, id, state.jobFail[id] ? ['failed', 'failed', state.jobFail[id]] : state.jobSkip[id] ? ['skipped', state.jobSkip[id], null] : handlers[job.action](id));
+			}
+			if (job.stopped || job.done >= job.names.length) job.state = job.stopped ? 'stopped' : 'done';
+		}
+	}
+	function chosen(body) {
+		const except = new Set(body.except ?? []);
+		const rows = rowsNow();
+		if (body.ids) {
+			const wanted = new Set(body.ids);
+			return rows.filter(row => wanted.has(row.id) && !except.has(row.id)).map(row => row.id);
+		}
+		return matching(rows, paramsOf(body.filter)).filter(row => !except.has(row.id)).map(row => row.id);
+	}
+	function submit(body) {
+		const {action} = body;
+		let names, about;
+		if (['delete', 'judge', 'right'].includes(action)) {
+			if (action === 'judge' && !state.health.verdict?.enabled) return [409, {detail: 'Verdicts are turned off (CAMERA_VERDICT)'}];
+			if (!Array.isArray(body.ids) && (typeof body.filter !== 'object' || body.filter === null)) return [422, {detail: 'Send ids, or filter with what to leave out in except'}];
+			names = chosen(body);
+			about = {selection: body.ids ? 'ids' : 'filter'};
+		} else if (['restore', 'purge'].includes(action)) {
+			const held = state.trash.map(item => item.event.id);
+			if (body.all === true) [names, about] = [held, {selection: 'all'}];
+			else if (typeof body.job === 'string') {
+				const source = state.jobs.find(job => job.id === body.job && job.action === 'delete');
+				if (!source) return [404, {detail: 'No such delete job'}];
+				[names, about] = [held.filter(id => source.touched.includes(id)), {selection: 'job', of: source.id}];
+			} else if (Array.isArray(body.ids)) [names, about] = [held.filter(id => body.ids.includes(id)), {selection: 'ids'}];
+			else return [422, {detail: 'Send ids, job or all'}];
+		} else return [422, {detail: 'action is delete, restore, purge, judge or right'}];
+		if (state.jobs.filter(job => job.state === 'waiting').length >= state.jobLimit) return [409, {detail: 'Too many jobs are waiting. Try again when one has finished.'}];
+		const job = {
+			id: `job${String(state.started.length + 1).padStart(9, '0')}`, action, names, about, state: current() ? 'waiting' : 'running',
+			done: 0, ok: 0, results: {}, skipped: {}, failed: [], failures: 0, touched: [], stopping: false, stopped: null
+		};
+		state.jobs.push(job);
+		state.started.push(body);
+		return [200, jobShown(job)];
+	}
+	function jobsState() {
+		const running = current();
+		const last = state.jobs.findLast(job => job.state === 'done' || job.state === 'stopped');
+		return {running: running ? jobShown(running, false) : null, waiting: state.jobs.filter(job => job.state === 'waiting').length, last: last ? jobShown(last, false) : null};
+	}
 
 	// The worker's list rows as they are now, newest first, and a token for them.
 	const rowsNow = () => state.events.map(event => ({...data.row(event), available: !state.away.has(event.id)})).sort((a, b) => (a.id < b.id ? 1 : -1));
@@ -116,6 +286,8 @@ export async function cameraService(page, change = {}) {
 		return token;
 	};
 	const nameOf = id => state.health.cameras.find(cam => cam.id === id)?.name ?? id;
+	// A request body's `filter` as the query the list would send.
+	const paramsOf = filter => new URLSearchParams(Object.entries(filter ?? {}).map(([key, value]) => [key, Array.isArray(value) ? value.join(',') : value === true ? '1' : String(value)]));
 	const matching = (rows, params) => listed(rows, filtersOf(params), {nameOf}).matching;
 	function counted(rows, params) {
 		const counts = countsOf(rows, filtersOf(params), nameOf);
@@ -160,8 +332,7 @@ export async function cameraService(page, change = {}) {
 	function selectionOf(rows, body) {
 		const except = new Set(body.except ?? []);
 		const wanted = body.ids ? new Set(body.ids) : null;
-		const params = new URLSearchParams(Object.entries(body.filter ?? {}).map(([key, value]) => [key, Array.isArray(value) ? value.join(',') : value === true ? '1' : String(value)]));
-		const chosen = (wanted ? rows.filter(row => wanted.has(row.id)) : matching(rows, params)).filter(row => !except.has(row.id));
+		const chosen = (wanted ? rows.filter(row => wanted.has(row.id)) : matching(rows, paramsOf(body.filter))).filter(row => !except.has(row.id));
 		const found = {events: chosen.length, bytes: 0, none: 0, flagged: 0, people: 0, recording: 0, unavailable: 0, judged: 0, right: 0};
 		for (const row of chosen) {
 			if (row.state === 'recording') found.recording += 1;
@@ -198,6 +369,7 @@ export async function cameraService(page, change = {}) {
 			state.reads.push(path);
 			state.asked.push(path + url.search);
 		}
+		else if (path === 'events/selection') state.selections.push(request.postDataJSON());
 		else state.writes.push({method, path, query: url.search, body: request.postDataJSON()});
 		if (state.gates[key]) await state.gates[key];
 		if (state.down) return json(route, {detail: 'Camera worker unavailable'}, 503);
@@ -221,7 +393,16 @@ export async function cameraService(page, change = {}) {
 		if (method === 'GET') {
 			if (path === 'health') {
 				const rows = rowsNow();
-				return json(route, {...state.health, index: {events: rows.length, token: tokenOf(rows)}});
+				return json(route, {...state.health, index: {events: rows.length, token: tokenOf(rows)}, trash: trashState(), jobs: jobsState()});
+			}
+			if (path === 'trash') return state.trashHours === null ? json(route, {detail: 'Not found'}, 404) : json(route, {...trashState(), rows: state.trash.map(trashRow).reverse()});
+			if (path.startsWith('trash/')) return kept(path.slice(6)) ? json(route, trashRow(kept(path.slice(6)))) : json(route, {detail: 'Not in Recently deleted'}, 404);
+			if (path === 'jobs') return json(route, {...jobsState(), jobs: state.jobs.map(job => jobShown(job, false)).reverse()});
+			if (path.startsWith('jobs/')) {
+				const job = state.jobs.find(item => item.id === path.slice(5));
+				if (!job) return json(route, {detail: 'No such job. Jobs are forgotten when the worker restarts.'}, 404);
+				advance();
+				return json(route, jobShown(job));
 			}
 			if (path === 'events') return json(route, rowsNow().slice(0, 500));
 			if (path === 'events/page') return json(route, pageOf(rowsNow(), url.searchParams));
@@ -239,11 +420,31 @@ export async function cameraService(page, change = {}) {
 			return json(route, {detail: 'Not found'}, 404);
 		}
 		if (path === 'events/selection') return json(route, selectionOf(rowsNow(), request.postDataJSON()));
+		if (path === 'jobs') {
+			const [status, answer] = submit(request.postDataJSON());
+			return json(route, answer, status);
+		}
+		const [, jobId] = path.match(/^jobs\/([^/]+)\/stop$/) ?? [];
+		if (jobId) {
+			const job = state.jobs.find(item => item.id === jobId);
+			if (!job) return json(route, {detail: 'No such job'}, 404);
+			if (job.state === 'waiting') [job.state, job.stopped] = ['stopped', 'Stopped before it began.'];
+			else if (job.state === 'running') job.stopping = true;
+			return json(route, jobShown(job));
+		}
+		const [, binned, back] = path.match(/^trash\/([^/]+)(\/restore)?$/) ?? [];
+		if (binned) {
+			const [result, reason] = back ? restore(binned) : method === 'DELETE' ? purge(binned) : ['missing', null];
+			if (result === 'restored' || result === 'removed') return json(route, {[result]: binned});
+			return json(route, {detail: reason ?? 'Not in Recently deleted'}, STATUS[result] ?? 500);
+		}
 		const event = id ? find(id) : null;
 		if (id && !event) return json(route, {detail: 'No such event'}, 404);
 		if (event && method === 'DELETE') {
-			state.events = state.events.filter(item => item !== event);
-			return json(route, {deleted: id});
+			const [result, reason] = discard(id);
+			if (result !== 'deleted') return json(route, {detail: reason ?? 'No such event'}, STATUS[result] ?? 500);
+			const item = kept(id);
+			return json(route, {deleted: id, trashed: !!item, purge_at: item ? trashRow(item).purge_at : null});
 		}
 		if (event && action === 'feedback') {
 			event.feedback = {...request.postDataJSON(), at: data.at(id, 7200000)};

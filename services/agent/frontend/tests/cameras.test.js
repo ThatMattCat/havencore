@@ -97,32 +97,27 @@ test('a delete the worker refuses says why and leaves the event open', async t =
 	const {page, state} = await open(t);
 	await show(page, ids.STREET);
 	const event = page.locator(`[data-open-event="${ids.STREET}"]`);
-	// Asking is not deleting: Cancel and Escape leave the event alone.
+	// The event goes to Recently deleted, so nothing is asked. The worker's refusal is said as it is.
+	state.refuse['DELETE events/' + ids.STREET] = {status: 409, detail: 'This event is being moved to the share. Try again shortly.'};
 	await button(event, 'Delete').click();
-	await page.getByRole('dialog').getByText('Delete this event?').waitFor();
-	await confirm(page, 'Cancel');
+	await toast(page, 'Not deleted: This event is being moved to the share. Try again shortly.').waitFor();
+	assert.equal(await page.getByRole('dialog').count(), 0);
+	// Its row in the list says so too.
+	await page.locator('li.row', {has: row(page, ids.STREET)}).getByText('Not deleted: this event is being moved to the share').waitFor();
+	state.refuse['DELETE events/' + ids.STREET] = {status: 503, detail: 'The recordings share is unavailable.'};
 	await button(event, 'Delete').click();
-	await page.keyboard.press('Escape');
-	await page.getByRole('dialog').waitFor({state: 'detached'});
-	assert.deepEqual(state.writes, []);
-	state.refuse['DELETE events/' + ids.STREET] = {status: 409, detail: 'The event is being moved to the share'};
-	await button(event, 'Delete').click();
-	await confirm(page, 'Delete event');
-	await toast(page, 'Not deleted: The event is being moved to the share').waitFor();
-	state.refuse['DELETE events/' + ids.STREET] = {status: 503, detail: 'The share is unavailable'};
-	await button(event, 'Delete').click();
-	await confirm(page, 'Delete event');
-	await toast(page, 'Not deleted: The share is unavailable').waitFor();
+	await toast(page, 'Not deleted: The recordings share is unavailable.').waitFor();
 	await event.getByText('Only vehicles passing on the street.').waitFor();
 	assert.equal(await row(page, ids.STREET).count(), 1);
 	assert.ok(page.url().includes('event=' + ids.STREET), 'the refused event stays in the address');
 	delete state.refuse['DELETE events/' + ids.STREET];
 	await button(event, 'Delete').click();
-	await confirm(page, 'Delete event');
 	await event.waitFor({state: 'detached'});
 	await row(page, ids.STREET).waitFor({state: 'detached'});
+	await toast(page, 'Event moved to Recently deleted.').waitFor();
 	assert.equal(posts(state, 'events/' + ids.STREET).length, 3);
 	assert.equal(new URL(page.url()).search, '');
+	assert.deepEqual(state.trash.map(item => item.event.id), [ids.STREET]);
 });
 
 test('an event on an unavailable share, or one that is gone, says so instead of opening to nothing', async t => {
@@ -495,7 +490,8 @@ test('Events, Live, Zones and Settings are pages of their own with one header', 
 });
 
 test('the event view and the view links can be used from the keyboard and fit a phone', async t => {
-	const {page} = await open(t, 'events', {width: 390});
+	// A worker that keeps no deleted events: Delete asks first, in a dialog that must fit the phone and give the focus back.
+	const {page} = await open(t, 'events', {width: 390, change: {trashHours: 0}});
 	await row(page, ids.NIGHT).waitFor();
 	for (const name of ['Events', 'Live', 'Zones', 'Settings']) {
 		const box = await view(page, name).boundingBox();
@@ -514,7 +510,7 @@ test('the event view and the view links can be used from the keyboard and fit a 
 	}
 	// Judging and analysing again moved into the menu, with rows as tall.
 	await button(event, 'More actions').click();
-	for (const name of ['Judge again', 'Analyse the video again', 'Delete this event…']) {
+	for (const name of ['Judge again', 'Analyse the video again', 'Delete this event…']) { // with "…": this worker keeps nothing, so it asks
 		const box = await page.getByRole('menuitem', {name, exact: true}).boundingBox();
 		assert.ok(box.height >= 44, name + ' is a 44 px row');
 	}

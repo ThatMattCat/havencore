@@ -1,5 +1,8 @@
 // Selecting camera events and acting on several at once, against an
-// in-memory camera worker that records every write. Invented data only.
+// in-memory camera worker that records every write and runs the jobs the
+// actions are sent as. Invented data only. Recently deleted, Undo, a job
+// found again after a reload and a worker that keeps nothing are in
+// cameras-trash.test.js.
 // Rebuild before running: the pages are loaded from build/.
 import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -42,6 +45,10 @@ const toast = (page, text) => page.locator('.toast', {hasText: text});
 const dialog = page => page.getByRole('dialog');
 const facts = page => dialog(page).locator('.facts li').evaluateAll(list => list.map(el => [el.children[0].textContent, el.children[1].textContent, el.classList.contains('warn')]));
 const deletes = state => state.writes.filter(write => write.method === 'DELETE').map(write => write.path.split('/')[1]);
+// The jobs the page asked for, and the requests that were not a job.
+const jobs = state => state.started;
+const others = state => state.writes.filter(write => !write.path.startsWith('jobs'));
+const meter = toast => toast.getByRole('progressbar');
 const chip = (page, name) => page.locator('.chip:not(.menu)').filter({hasText: new RegExp(`^\\s*${name}\\s*[\\d,]+\\s*$`)});
 
 test('rows, days, runs and everything that matches can be selected; a range with Shift', async t => {
@@ -126,8 +133,10 @@ test('rows, days, runs and everything that matches can be selected; a range with
 	assert.deepEqual(state.writes, [], 'selecting writes nothing');
 });
 
-test('Delete asks once, with what is in the selection, and says it is permanent', async t => {
+test('Delete asks once, with what is in the selection, and says how long the events can be brought back', async t => {
 	const {page, state} = await open(t, {change: {away: new Set([ids.AWAY])}});
+	const whole = await page.locator('.list .list-head .what').innerText();
+	assert.match(whole, /^11 events · /);
 	await row(page, ids.ARRIVAL).click();
 	await page.locator(`[data-open-event="${ids.ARRIVAL}"]`).waitFor();
 	await all(page).check();
@@ -148,9 +157,8 @@ test('Delete asks once, with what is in the selection, and says it is permanent'
 		['Skipped: on the share, which is unavailable', '1', true]
 	]);
 	const words = await sheet.innerText();
-	assert.match(words, /Their video, pictures and reports are removed from storage\./);
-	assert.match(words, /This is permanent\. A deleted event cannot be restored\./);
-	assert.doesNotMatch(words, /undo|recently deleted/i);
+	assert.match(words, /They leave the list now\. Their video and pictures are removed from storage after 24 hours; until then you can bring them back from Recently deleted in Settings\./);
+	assert.doesNotMatch(words, /permanent|cannot be restored/i, 'nothing is lost for a day');
 	assert.equal(await page.evaluate(() => document.activeElement?.textContent), 'Cancel', 'Cancel has the focus');
 	await sheet.getByRole('button', {name: 'Delete 9 events', exact: true}).waitFor();
 	assert.equal(await page.getByRole('dialog').count(), 1);
@@ -164,115 +172,165 @@ test('Delete asks once, with what is in the selection, and says it is permanent'
 	await sheet.waitFor({state: 'detached'});
 	assert.equal(await selected(page), 11, 'Esc closes the dialog, not the selection');
 	assert.deepEqual(state.writes, []);
+	assert.deepEqual(state.selections, [], 'the page holds these rows: the worker is not asked what is in them');
 
-	// The worker refuses two of them. The rest go; these two stay, selected, and say why.
-	state.refuse[`DELETE events/${ids.STREET}`] = {status: 409, detail: 'The event is being moved to the share'};
-	state.refuse[`DELETE events/${ids.EMPTY}`] = {status: 503, detail: 'The share is unavailable'};
+	// The worker cannot move one of them, and another is in its hands just then. The rest go; these two stay, selected.
+	state.jobFail[ids.STREET] = 'The event could not be moved. It is where it was.';
+	state.jobSkip[ids.EMPTY] = 'busy';
+	state.jobStep = 0; // the job waits for the test
 	await act(page, 'Delete').click();
 	await sheet.getByRole('button', {name: 'Delete 9 events', exact: true}).click();
-	const result = toast(page, 'events deleted');
+	// One job for the nine that can go, by their ids. More than six: its progress, with Stop.
+	const working = toast(page, 'Deleting 9 events');
+	await working.waitFor();
+	assert.deepEqual(jobs(state), [{action: 'delete', ids: jobs(state)[0].ids}]);
+	assert.deepEqual(jobs(state)[0].ids.toSorted(), rows.map(event => event.id).toSorted(), 'none for the two that were skipped');
+	assert.deepEqual(deletes(state), [], 'and no request per event');
+	assert.equal(await meter(working).getAttribute('aria-valuemax'), '9');
+	assert.equal(await meter(working).getAttribute('aria-valuenow'), '0');
+	await working.getByRole('button', {name: 'Stop'}).waitFor();
+	assert.equal(await act(page, 'Judge again').isDisabled(), true, 'one action at a time');
+	state.jobStep = 4;
+	const result = toast(page, 'moved to Recently deleted');
 	await result.waitFor();
 	assert.equal(await result.locator('.msg').innerText(), [
-		'7 events deleted.',
-		`1 not deleted: the event is being moved to the share (${time(ids.STREET)}).`,
-		`1 not deleted: the share is unavailable (${time(ids.EMPTY)}).`,
+		'7 events moved to Recently deleted.',
+		`1 not deleted: the event could not be moved (${time(ids.STREET)}).`,
 		'1 skipped: being recorded.',
-		'1 skipped: on the share, which is unavailable.'
+		'1 skipped: on the share, which is unavailable.',
+		'1 skipped: in use by the worker just then.'
 	].join(' '));
 	assert.ok(await result.evaluate(el => el.classList.contains('bad')), 'a result with failures stays until dismissed');
-	assert.equal(await page.locator('.toast').getByRole('button', {name: 'Undo'}).count(), 0, 'no Undo: the delete is permanent');
-	// One request per event that could go, none for the two that were skipped.
-	assert.deepEqual(deletes(state).toSorted(), rows.map(event => event.id).toSorted());
-	assert.equal(state.writes.length, 9);
+	await working.waitFor({state: 'detached'});
+	assert.equal(others(state).length, 0);
 	await page.waitForFunction(() => document.querySelectorAll('[data-event]').length === 4);
 	assert.deepEqual((await picked(page)).toSorted(), [ids.RECORDING, ids.STREET, ids.EMPTY, ids.AWAY].toSorted());
 	assert.equal(await selected(page), 4);
-	await line(page, ids.STREET).getByText('Not deleted: the event is being moved to the share').waitFor();
-	await line(page, ids.EMPTY).getByText('Not deleted: the share is unavailable').waitFor();
+	// The event that failed says why in its row. The worker names no skipped event, so those rows say nothing.
+	await line(page, ids.STREET).getByText('Not deleted: the event could not be moved').waitFor();
+	assert.equal(await line(page, ids.EMPTY).locator('.note.bad').count(), 0);
 	assert.equal(await line(page, ids.RECORDING).locator('.note.bad').count(), 0);
 	assert.equal(await page.locator('.list .list-head .what').innerText(), '4 events · 1 worth a look');
 	// The open event was among them: its pane closes and the address lets go of it.
 	await page.locator('[data-open-event]').waitFor({state: 'detached'});
 	assert.equal(new URL(page.url()).searchParams.has('event'), false);
 	await page.getByRole('heading', {name: 'Choose an event'}).waitFor();
+	assert.equal(state.trash.length, 7);
+
+	// Undo brings back what the job moved, as another job.
+	await result.getByRole('button', {name: 'Undo'}).click();
+	const back = toast(page, '7 events restored.');
+	await back.waitFor();
+	assert.deepEqual(jobs(state)[1], {action: 'restore', ids: jobs(state)[0].ids});
+	await until(() => page.locator('[data-event]').count(), 11);
+	assert.equal(state.trash.length, 0);
+	assert.equal(await page.locator('.list .list-head .what').innerText(), whole, 'the list is as it was');
+	assert.equal(await page.locator('.note.bad').count(), 0, 'what the delete could not do is no news after the restore');
+	assert.equal(await selected(page), 4, 'the four that stayed are still selected');
+	await back.getByRole('button', {name: 'Dismiss'}).click();
 
 	// What is left cannot be deleted at all: no dialog, and the reason.
-	delete state.refuse[`DELETE events/${ids.STREET}`];
-	delete state.refuse[`DELETE events/${ids.EMPTY}`];
+	delete state.jobFail[ids.STREET];
+	delete state.jobSkip[ids.EMPTY];
 	await tick(page, ids.STREET).uncheck();
 	await tick(page, ids.EMPTY).uncheck();
 	await act(page, 'Delete').click();
 	await toast(page, 'None of the 2 selected events can be deleted: they are being recorded, or on the share, which is unavailable.').waitFor();
 	assert.equal(await dialog(page).count(), 0);
-	assert.equal(state.writes.length, 9);
-	// A small job has no progress toast: one event, one sentence. It was already gone at the worker, which is as good.
+	assert.equal(jobs(state).length, 2);
+	// One selected event is asked about in the singular, and is a small job: no progress, one sentence.
 	await bar(page).getByRole('button', {name: 'Clear selection'}).click();
-	state.refuse[`DELETE events/${ids.STREET}`] = {status: 404, detail: 'No such event'};
-	await line(page, ids.STREET).hover();
-	await line(page, ids.STREET).getByRole('button', {name: `Delete the ${time(ids.STREET)} Front porch event`}).click();
+	await tick(page, ids.STREET).check();
+	await act(page, 'Delete').click();
 	await dialog(page).getByRole('heading', {name: 'Delete 1 event?'}).waitFor();
-	await dialog(page).getByText('Its video, pictures and report are removed from storage.').waitFor();
+	await dialog(page).getByText('It leaves the list now. Its video and pictures are removed from storage after 24 hours; until then you can bring it back from Recently deleted in Settings.').waitFor();
 	await dialog(page).getByRole('button', {name: 'Delete 1 event', exact: true}).click();
-	await toast(page, '1 event deleted.').waitFor();
+	await toast(page, '1 event moved to Recently deleted.').waitFor();
+	assert.equal(await page.locator('.toast.busy').count(), 0);
+	assert.deepEqual(jobs(state)[2], {action: 'delete', ids: [ids.STREET]});
+	await row(page, ids.STREET).waitFor({state: 'detached'});
+	assert.equal(await bar(page).count(), 0, 'nothing is left of the selection');
 	// The row's own delete is not offered for an event that cannot go.
 	assert.equal(await line(page, ids.RECORDING).getByRole('button', {name: /^Delete the/}).isDisabled(), true);
 	assert.equal(await line(page, ids.AWAY).getByRole('button', {name: /^Delete the/}).isDisabled(), true);
 });
 
-test('Judge again and Right run over the selection, show progress, and can be stopped', async t => {
+test('Judge again and Right run over the selection as jobs, show progress, and can be stopped', async t => {
 	const {page, state} = await open(t);
 	// Right: only verdicts that are there and not confirmed yet.
 	await day(page, 'Sunday').getByRole('button', {name: /^Select Sunday/}).click();
 	assert.deepEqual((await picked(page)).toSorted(), SUNDAY.toSorted());
 	await act(page, 'Right').click();
 	await toast(page, '1 event marked right. 1 skipped: already marked right. 1 skipped: no verdict to confirm.').waitFor();
-	assert.deepEqual(state.writes, [{method: 'PUT', path: `events/${ids.AWAY}/feedback`, query: '', body: {right: true, note: ''}}]);
+	assert.deepEqual(state.writes.map(write => [write.method, write.path, write.body]), [['POST', 'jobs', {action: 'right', ids: [ids.AWAY]}]], 'one job for the one verdict there is to confirm');
 	await line(page, ids.AWAY).getByText('you said right').waitFor();
 	assert.equal(await selected(page), 3, 'the selection stays, for the next action');
 	await act(page, 'Right').click();
 	await toast(page, 'All 2 verdicts are already marked right.').waitFor();
 	assert.equal(state.writes.length, 1);
 
-	// Judge again over everything: nine can be judged, two at a time, with progress and Stop.
+	// Judge again over everything: nine can be judged, as one job with progress and Stop.
 	state.writes.length = 0;
 	await all(page).check();
-	const release = state.hold(`POST events/${ids.NIGHT}/verdict`);
+	state.jobStep = 0;
 	await act(page, 'Judge again').click();
 	const working = toast(page, 'Judging 9 events again');
 	await working.waitFor();
-	const meter = working.getByRole('progressbar');
-	assert.equal(await meter.getAttribute('aria-valuemax'), '9');
-	assert.equal(await meter.getAttribute('aria-valuenow'), '0');
+	assert.equal(await meter(working).getAttribute('aria-valuemax'), '9');
+	assert.equal(await meter(working).getAttribute('aria-valuenow'), '0');
 	assert.equal(await act(page, 'Delete').isDisabled(), true, 'one job at a time');
 	assert.equal(await all(page).isDisabled(), true);
-	await page.waitForFunction(() => true);
-	assert.deepEqual(state.writes.map(write => write.path), [`events/${ids.NIGHT}/verdict`, `events/${ids.YARD_NEXT}/verdict`], 'two requests in flight, no more');
-	assert.equal(state.writes[0].query, '?force=true');
+	const sent = jobs(state).at(-1);
+	assert.deepEqual({...sent, ids: sent.ids.length}, {action: 'judge', ids: 9, force: true}, 'whatever the stored verdict rests on');
+	assert.ok(!sent.ids.includes(ids.RECORDING) && !sent.ids.includes(ids.ANALYSING), 'not the two that have no report yet');
+	// The worker does two of them, and the toast follows.
+	state.jobHoldAt = 2;
+	state.jobStep = 2;
+	await until(() => meter(working).getAttribute('aria-valuenow'), '2');
+	// Stop, while the worker has an event in hand: it ends after that one. The toast says so and offers no second Stop.
+	state.jobStep = 0;
 	await working.getByRole('button', {name: 'Stop'}).click();
-	release();
-	const result = toast(page, 'judged again');
+	await toast(page, 'Judging 9 events again: stopping after the event in hand').waitFor();
+	assert.equal(await page.locator('.toast').getByRole('button', {name: 'Stop'}).count(), 0);
+	await until(() => state.writes.at(-1).path, `jobs/${state.jobs.at(-1).id}/stop`);
+	state.jobStep = 2;
+	const result = toast(page, 'events judged again.');
 	await result.waitFor();
-	assert.match(await result.locator('.msg').innerText(), /^2 events judged again\. 7 not judged again: stopped before it was reached \((\d\d:\d\d, ){3}\d\d:\d\d and 3 more\)\. 2 skipped: being recorded or analysed, or on the share, which is unavailable\.$/);
-	assert.equal(state.writes.length, 2, 'nothing was sent after Stop');
+	assert.equal(await result.locator('.msg').innerText(), '2 events judged again. 2 skipped: being recorded or analysed, or on the share, which is unavailable. Stopped: 7 events were left as they are.');
+	assert.ok(await result.evaluate(el => el.classList.contains('bad')), 'it did not do all that was asked: the result stays until dismissed');
+	assert.equal(state.jobs.at(-1).done, 2, 'nothing was judged after Stop');
+	state.jobHoldAt = null;
+	assert.deepEqual(state.writes.map(write => write.path), ['jobs', `jobs/${state.jobs.at(-1).id}/stop`]);
 	assert.equal(await selected(page), 11);
-	await line(page, ids.CONCERN).getByText('Not judged again: stopped before it was reached').waitFor();
-	assert.equal(await line(page, ids.NIGHT).locator('.note.bad').count(), 0);
+	assert.equal(await page.locator('.note.bad').count(), 0, 'an event the job did not reach has nothing wrong with it');
 	assert.equal(await act(page, 'Delete').isDisabled(), false);
 
-	// The model gives no verdict for one: that one is a failure with its reason.
+	// The model gives no verdict for one: that one is a failure with its reason, in the toast and in its row.
+	state.jobStep = 3;
 	await bar(page).getByRole('button', {name: 'Clear selection'}).click();
-	assert.equal(await page.locator('.note.bad').count(), 0);
-	await page.route(`**/api/camera-events/events/${ids.STREET}/verdict?force=true`, route => route.fulfill({json: {result: 'no_verdict'}}));
+	state.noVerdict.add(ids.STREET);
 	await tick(page, ids.STREET).check();
 	await tick(page, ids.EMPTY).check();
 	await tick(page, ids.ANALYSING).check();
 	await act(page, 'Judge again').click();
 	await toast(page, `1 event judged again. 1 not judged again: the model gave no verdict (${time(ids.STREET)}). 1 skipped: being recorded or analysed, or on the share, which is unavailable.`).waitFor();
+	assert.deepEqual(jobs(state).at(-1), {action: 'judge', ids: [ids.STREET, ids.EMPTY], force: true});
+	await line(page, ids.STREET).getByText('Not judged again: the model gave no verdict').waitFor();
+	assert.equal(await line(page, ids.EMPTY).locator('.note.bad').count(), 0);
+	const started = jobs(state).length;
 	await tick(page, ids.STREET).uncheck();
 	await tick(page, ids.EMPTY).uncheck();
 	await act(page, 'Judge again').click();
 	await toast(page, 'None of the selected events can be judged').waitFor();
-	assert.equal(state.writes.filter(write => write.method === 'DELETE').length, 0);
+	assert.equal(jobs(state).length, started, 'no job for nothing');
+	// Verdicts are turned off in the worker: it does not take the job, and the page says why.
+	await tick(page, ids.STREET).check();
+	state.health = {...state.health, verdict: {...state.health.verdict, enabled: false}};
+	await act(page, 'Judge again').click();
+	await toast(page, 'Judging again did not start: verdicts are turned off (CAMERA_VERDICT).').waitFor();
+	assert.equal(await act(page, 'Judge again').isDisabled(), false, 'the page is free again');
+	assert.equal(state.trash.length, 0);
+	assert.equal(deletes(state).length, 0);
 });
 
 test('x selects, Shift x a range, Ctrl A everything, Delete asks, Esc clears', async t => {
@@ -323,20 +381,29 @@ test('x selects, Shift x a range, Ctrl A everything, Delete asks, Esc clears', a
 	assert.equal(await bar(page).count(), 0);
 	assert.deepEqual(state.writes, []);
 
-	// With nothing selected, Delete asks about the event the keys are on, and the keys go on from the next row.
+	// With nothing selected, Delete moves the event the keys are on to Recently deleted, without a question,
+	// and the keys go on from the next row.
 	await row(page, ids.YARD_NEXT).focus();
 	await page.keyboard.press('Delete');
-	await dialog(page).getByRole('heading', {name: 'Delete 1 event?'}).waitFor();
-	await dialog(page).getByRole('button', {name: 'Delete 1 event', exact: true}).click();
-	await toast(page, '1 event deleted.').waitFor();
+	const moved = toast(page, 'Event moved to Recently deleted.');
+	await moved.waitFor();
+	assert.equal(await dialog(page).count(), 0);
 	assert.deepEqual(deletes(state), [ids.YARD_NEXT]);
+	assert.deepEqual(jobs(state), [], 'one event needs no job');
 	await row(page, ids.YARD_NEXT).waitFor({state: 'detached'});
 	await page.waitForFunction(id => document.activeElement?.dataset.event === id, ids.YARD_FIRST);
+	// Ctrl Z is the toast's Undo.
+	await moved.getByRole('button', {name: 'Undo'}).waitFor();
+	await page.keyboard.press('Control+z');
+	await toast(page, 'Event restored.').waitFor();
+	await row(page, ids.YARD_NEXT).waitFor();
+	assert.deepEqual(state.writes.map(write => `${write.method} ${write.path}`), [`DELETE events/${ids.YARD_NEXT}`, `POST trash/${ids.YARD_NEXT}/restore`]);
 	// The sheet lists the keys.
 	await page.keyboard.press('?');
 	const sheet = page.getByRole('dialog', {name: 'Keyboard shortcuts'});
 	for (const words of ['Select the event, or a folded run', 'Select from the last one to here', 'Select every listed event that matches', 'Clear the selection']) await sheet.getByText(words).waitFor();
-	await sheet.getByText('Delete the selection, or the event the keys are on. It asks first').waitFor();
+	await sheet.getByText('Delete the selection, or the event the keys are on', {exact: true}).waitFor();
+	await sheet.getByText('Undo the last delete, while its message offers it').waitFor();
 });
 
 test('on a phone, selecting starts with Select or a long press, and the bar floats above the list', async t => {
@@ -420,13 +487,16 @@ test('with more events than are listed, the heading selects what is loaded and o
 	assert.equal(await notice(page).innerText(), 'All 500 events that match are selected. Those not read yet are included.');
 	assert.equal(await selected(page), 500);
 	assert.equal(await all(page).isChecked(), true);
-	// An action on them reads the rest of the list first, then asks about every one.
+	// An action on them asks the worker what is in the selection, and reads no more of the list for it.
+	const read = state.count('events/page');
 	await act(page, 'Delete').click();
 	await dialog(page).getByRole('heading', {name: 'Delete 500 events?'}).waitFor();
+	assert.deepEqual(state.selections, [{filter: {}, except: []}], 'no filter: every stored event');
 	await dialog(page).getByRole('button', {name: 'Cancel'}).click();
-	assert.equal(await notice(page).innerText(), 'All 500 events that match are selected.');
+	assert.equal(await notice(page).innerText(), 'All 500 events that match are selected. Those not read yet are included.');
 	assert.equal(await selected(page), 500);
-	assert.ok(await page.locator('[data-event]').count() < 150, 'the rows read for it are not all in the document');
+	assert.equal(state.count('events/page'), read, 'the rest of the list was not read');
+	assert.ok(await page.locator('[data-event]').count() < 150);
 	console.log('500 events:', JSON.stringify({selectAll: took, loaded}));
 	assert.ok(took < 1500, `selecting ${loaded} took ${took} ms`);
 	assert.equal(state.count('events'), 0, 'never the whole list');

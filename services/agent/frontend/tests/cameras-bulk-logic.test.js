@@ -1,9 +1,11 @@
 // Actions on several camera events, without a browser: what a delete would
-// remove, the loop of one-event requests, and the words for its result.
+// remove and how it asks, which rows an action applies to, and what a job
+// over these rows says when it ends. Following a job, and every way one can
+// end, are in cameras-jobs-logic.test.js.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { AT_ONCE, SMALL_JOB, applies, deleteFacts, deletePlan, each, flaws, resultWords, sizeWords } from '../src/lib/cameras/bulk.js';
-import { unfinished } from '../src/lib/bulk/runner.js';
+import { SMALL_JOB, applies, cannotDelete, deleteFacts, deletePlan, deleteWords, planOf, sizeWords } from '../src/lib/cameras/bulk.js';
+import { ACTIONS, DELETE_AT_ONCE, SKIPPED, jobFlaws, jobWords } from '../src/lib/cameras/jobs.js';
 import { events as details, ids, row } from './fixtures-cameras.js';
 
 const rows = details.map(row);
@@ -43,6 +45,58 @@ test('a delete says how much it removes, what is in it, and what it must leave',
 	// A selection of events that cannot be deleted leaves nothing to do.
 	assert.equal(deletePlan([byId[ids.RECORDING]]).go.length, 0);
 	assert.doesNotMatch(JSON.stringify(facts), /clear|fluent/i);
+	// The numbers a job needs: how many go, and how many of each kind are left out.
+	assert.equal(plan.count, 9);
+	assert.deepEqual(plan.skipped, {recording: 1, unavailable: 1});
+	assert.deepEqual(deletePlan([byId[ids.RECORDING]]).skipped, {recording: 1, unavailable: 0});
+});
+
+test('"all that match" asks with the numbers the worker counted, not with rows', () => {
+	// What the worker's events/selection answers for 1,300 events, three of them out of reach.
+	const found = {events: 1300, bytes: 31_400_000_000, none: 1100, flagged: 197, people: 420, recording: 1, unavailable: 2, judged: 1297, right: 12};
+	const plan = planOf(found);
+	assert.equal(plan.count, 1297, 'what is being recorded or on a share that is away is not counted as going');
+	assert.deepEqual(plan.skipped, {recording: 1, unavailable: 2});
+	assert.deepEqual(deleteFacts(plan).map(fact => [fact.label, fact.value, !!fact.warn]), [
+		['Video and pictures', 'about 31.4 GB', false],
+		['No concern', '1,100', false],
+		['Notable or concern', '197', true],
+		['With a person in them', '420', true],
+		['Skipped: being recorded', '1', true],
+		['Skipped: on the share, which is unavailable', '2', true]
+	]);
+	// The same facts as for rows the page holds.
+	const listed = rows.map(event => (event.id === ids.AWAY ? {...event, available: false} : event));
+	const held = deletePlan(listed);
+	const counted = planOf({events: listed.length, bytes: held.bytes, none: held.none, flagged: held.flagged, people: held.people, recording: 1, unavailable: 1});
+	assert.deepEqual(deleteFacts(counted), deleteFacts(held));
+	assert.equal(counted.count, held.count);
+	// Nothing in it can go, or the worker answered with nothing.
+	assert.equal(planOf({events: 2, recording: 1, unavailable: 1}).count, 0);
+	assert.deepEqual(planOf({}), {count: 0, skipped: {recording: 0, unavailable: 0}, bytes: 0, none: 0, flagged: 0, people: 0});
+	assert.equal(deleteFacts(planOf({events: 4, bytes: 2_000_000})).length, 4, 'no "skipped" lines without anything skipped');
+});
+
+test('the question before a delete says what happens to the events, and for how long they can come back', () => {
+	// The worker keeps deleted events for a day: they can be brought back.
+	assert.deepEqual(deleteWords(9, '24 hours'), {
+		title: 'Delete 9 events?', confirm: 'Delete 9 events',
+		text: ['They leave the list now. Their video and pictures are removed from storage after 24 hours; until then you can bring them back from Recently deleted in Settings.']
+	});
+	assert.deepEqual(deleteWords(1, '1 hour'), {
+		title: 'Delete 1 event?', confirm: 'Delete 1 event',
+		text: ['It leaves the list now. Its video and pictures are removed from storage after 1 hour; until then you can bring it back from Recently deleted in Settings.']
+	});
+	assert.equal(deleteWords(1297, '30 minutes').title, 'Delete 1,297 events?');
+	assert.doesNotMatch(deleteWords(9, '24 hours').text.join(' '), /permanent|cannot be/);
+	// The worker keeps nothing: the delete is for good, and says so.
+	assert.deepEqual(deleteWords(9, '').text, ['Their video, pictures and reports are removed from storage.', 'This is permanent. A deleted event cannot be restored.']);
+	assert.deepEqual(deleteWords(1, '').text, ['Its video, pictures and report are removed from storage.', 'This is permanent. A deleted event cannot be restored.']);
+	assert.doesNotMatch(deleteWords(9, '').text.join(' '), /Recently deleted|bring/);
+	// Nothing of the selection can go.
+	assert.equal(cannotDelete(1, {recording: 1, unavailable: 0}), 'This event cannot be deleted: it is being recorded.');
+	assert.equal(cannotDelete(1, {recording: 0, unavailable: 1}), 'This event cannot be deleted: it is on the share, which is unavailable.');
+	assert.equal(cannotDelete(1200, {recording: 1, unavailable: 1199}), 'None of the 1,200 selected events can be deleted: they are being recorded, or on the share, which is unavailable.');
 });
 
 test('judging and confirming apply only where they can', () => {
@@ -57,74 +111,64 @@ test('judging and confirming apply only where they can', () => {
 	assert.equal(applies.right(byId[ids.ANALYSING]), false);
 });
 
-test('the loop sends one request per event, a few at a time, and keeps an answer for each', async () => {
-	const items = rows.slice(0, 9);
-	let flying = 0, most = 0;
-	const sent = [], seen = [];
-	const refused = {
-		[items[2].id]: Object.assign(new Error('The event is being moved to the share'), {status: 409}),
-		[items[5].id]: Object.assign(new Error('The share is unavailable'), {status: 503}),
-		[items[6].id]: Object.assign(new Error('The share is unavailable'), {status: 503}),
-		[items[7].id]: new Error('')
+// The worker's answer for a job over these rows: `failed` is index -> reason, `skipped` is word -> count.
+function ended(items, {action = 'delete', failed = {}, skipped = {}, done = items.length, stopped = null} = {}) {
+	const list = Object.entries(failed).filter(([at]) => at < done).map(([at, reason]) => ({id: items[at].id, result: 'failed', reason: reason || 'failed'}));
+	const passed = Object.values(skipped).reduce((sum, count) => sum + count, 0);
+	return {
+		id: 'job1', action, state: stopped ? 'stopped' : 'done', running: false, total: items.length, done, left: items.length - done,
+		ok: done - list.length - passed, results: {}, skipped, failures: list.length, failed: list, stopped, selection: 'ids'
 	};
-	const outcome = await each(items, async event => {
-		sent.push(event.id);
-		most = Math.max(most, flying += 1);
-		await new Promise(done => setTimeout(done, 3));
-		flying -= 1;
-		if (refused[event.id]) throw refused[event.id];
-		// What the worker answers must not pass for the result.
-		if (event === items[0]) return undefined;
-	}, {size: 4, progress: (done, total) => seen.push([done, total])});
+}
 
-	assert.deepEqual(sent, items.map(event => event.id), 'every event was asked for, a failure does not stop the rest');
-	assert.equal(most, 4, 'never more than four requests at once');
-	assert.deepEqual(seen, [[0, 9], [4, 9], [8, 9], [9, 9]]);
-	assert.equal(outcome.stopped, false);
-	assert.deepEqual(outcome.results.filter(result => result.ok).map(result => result.id), [0, 1, 3, 4, 8].map(i => items[i].id));
-	assert.deepEqual(unfinished(outcome), [2, 5, 6, 7].map(i => items[i].id), 'what stays selected');
-	assert.equal(outcome.results[7].status, 'the request failed');
-
-	const words = resultWords(outcome, {done: 'deleted', skipped: [{count: 1, why: 'being recorded'}, {count: 0, why: 'on the share, which is unavailable'}]});
+test('a job over the selection says what happened to every event, and each event it could not do says why', () => {
+	const items = rows.slice(0, 9);
+	const job = ended(items, {failed: {
+		2: 'The event could not be moved. It is where it was.',
+		5: 'OSError', 6: 'OSError',
+		7: ''
+	}});
 	const time = id => `${id.slice(9, 11)}:${id.slice(11, 13)}`;
+	// What the page left out before it asked is in the same sentence as what the worker did.
+	const words = jobWords(job, {...ACTIONS.delete, skipped: [{count: 1, why: SKIPPED.recording}, {count: 0, why: SKIPPED.unavailable}]});
 	assert.equal(words.text, [
-		'5 events deleted.',
-		`1 not deleted: the event is being moved to the share (${time(items[2].id)}).`,
-		`2 not deleted: the share is unavailable (${time(items[5].id)}, ${time(items[6].id)}).`,
-		`1 not deleted: the request failed (${time(items[7].id)}).`,
+		'5 events moved to Recently deleted.',
+		`1 not deleted: the event could not be moved (${time(items[2].id)}).`,
+		`2 not deleted: OSError (${time(items[5].id)}, ${time(items[6].id)}).`,
+		`1 not deleted: failed (${time(items[7].id)}).`,
 		'1 skipped: being recorded.'
 	].join(' '));
 	assert.deepEqual([words.ok, words.failed, words.clean], [5, 4, false]);
-	assert.deepEqual(flaws(outcome, 'deleted'), {
-		[items[2].id]: 'Not deleted: the event is being moved to the share',
-		[items[5].id]: 'Not deleted: the share is unavailable',
-		[items[6].id]: 'Not deleted: the share is unavailable',
-		[items[7].id]: 'Not deleted: the request failed'
-	});
+	assert.deepEqual(jobFlaws(job, ACTIONS.delete.not), {
+		[items[2].id]: 'Not deleted: the event could not be moved',
+		[items[5].id]: 'Not deleted: OSError',
+		[items[6].id]: 'Not deleted: OSError',
+		[items[7].id]: 'Not deleted: failed'
+	}, 'what stays in the list says why in its row');
 
-	// All done: one sentence, and nothing to mark.
-	const clean = await each(items.slice(0, 1), async () => {}, {size: AT_ONCE.delete});
-	assert.deepEqual(resultWords(clean, {done: 'deleted'}), {text: '1 event deleted.', ok: 1, failed: 0, clean: true});
-	assert.deepEqual(flaws(clean, 'deleted'), {});
-	// An answer of its own, as when the model gives no verdict.
-	const none = await each(items.slice(0, 2), async event => (event === items[1] ? {ok: false, status: 'the model gave no verdict'} : undefined), {size: AT_ONCE.judge});
-	assert.equal(resultWords(none, {done: 'judged again'}).text, `1 event judged again. 1 not judged again: the model gave no verdict (${time(items[1].id)}).`);
+	// All done: one sentence, and nothing to mark. For good where the worker keeps nothing.
+	const clean = ended(items.slice(0, 1));
+	assert.deepEqual(jobWords(clean, ACTIONS.delete), {text: '1 event moved to Recently deleted.', ok: 1, failed: 0, clean: true});
+	assert.deepEqual(jobWords(clean, DELETE_AT_ONCE), {text: '1 event deleted.', ok: 1, failed: 0, clean: true});
+	assert.deepEqual(jobFlaws(clean, 'deleted'), {});
+	// The model gives no verdict for one.
+	const none = ended(items.slice(0, 2), {action: 'judge', failed: {1: 'The model gave no verdict.'}});
+	assert.equal(jobWords(none, ACTIONS.judge).text, `1 event judged again. 1 not judged again: the model gave no verdict (${time(items[1].id)}).`);
 	// More than four failures of one kind are counted, not listed.
-	const many = await each(items.slice(0, 7), async () => { throw new Error('The share is unavailable'); }, {size: 4});
-	assert.match(resultWords(many, {done: 'deleted'}).text, /^0 events deleted\. 7 not deleted: the share is unavailable \((\d\d:\d\d, ){3}\d\d:\d\d and 3 more\)\.$/);
-	assert.ok(AT_ONCE.judge < AT_ONCE.delete && SMALL_JOB === 6);
+	const many = ended(items.slice(0, 7), {failed: Object.fromEntries(Array.from({length: 7}, (_, at) => [at, 'The event could not be moved. It is where it was.']))});
+	assert.match(jobWords(many, ACTIONS.delete).text, /^0 events moved to Recently deleted\. 7 not deleted: the event could not be moved \((\d\d:\d\d, ){3}\d\d:\d\d and 3 more\)\.$/);
+	// What the worker passed over has no id: it is counted, and no row is marked for it.
+	const passed = ended(items, {skipped: {busy: 2, missing: 1}});
+	assert.equal(jobWords(passed, ACTIONS.delete).text, '6 events moved to Recently deleted. 2 skipped: in use by the worker just then. 1 skipped: no longer there.');
+	assert.deepEqual(jobFlaws(passed, 'deleted'), {});
+	assert.equal(SMALL_JOB, 6);
 });
 
-test('a stopped job sends nothing more and says which events it did not reach', async () => {
+test('a stopped job says how many events it did not reach, and marks none of them', () => {
 	const items = rows.slice(0, 7);
-	let stop = false;
-	const sent = [];
-	const outcome = await each(items, async event => {
-		sent.push(event.id);
-		if (sent.length === 2) stop = true;
-	}, {size: 2, stopped: () => stop});
-	assert.deepEqual(sent, items.slice(0, 2).map(event => event.id));
-	assert.equal(outcome.results.filter(result => result.ok).length, 2);
-	assert.deepEqual(unfinished(outcome), items.slice(2).map(event => event.id));
-	assert.match(resultWords(outcome, {done: 'judged again'}).text, /^2 events judged again\. 5 not judged again: stopped before it was reached \(.* and 1 more\)\.$/);
+	const job = ended(items, {action: 'judge', done: 2, stopped: 'Stopped. The remaining events were left as they are.'});
+	const words = jobWords(job, ACTIONS.judge);
+	assert.equal(words.text, '2 events judged again. Stopped: 5 events were left as they are.');
+	assert.deepEqual([words.ok, words.failed, words.clean], [2, 0, false]);
+	assert.deepEqual(jobFlaws(job, ACTIONS.judge.done), {}, 'an event that was not reached has nothing wrong with it');
 });
