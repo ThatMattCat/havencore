@@ -120,12 +120,15 @@ def settle(species: dict, answer: str) -> dict:
         # One voice is not enough for an unlikely species.
         return {**found, "name": None, "sure": "low", "source": "model"}
     agreed = answer in (species.get("votes") or {})
-    return {
-        **found,
-        "name": answer,
-        "sure": "high" if answer == top else "medium",
-        "source": "detector+model" if agreed else "model",
-    }
+    if answer == top:
+        sure = "high"
+    elif not agreed and top in HOUSE and share >= GUESS_SHARE:
+        # The detector leans to a house animal and the model names another
+        # one from a single picture: two plausible voices that disagree.
+        sure = "low"
+    else:
+        sure = "medium"
+    return {**found, "name": answer, "sure": sure, "source": "detector+model" if agreed else "model"}
 
 
 def parse(text) -> str:

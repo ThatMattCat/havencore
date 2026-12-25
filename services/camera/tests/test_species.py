@@ -90,6 +90,15 @@ class Model(unittest.TestCase):
         found = species.settle(self.bear(), "raccoon")
         self.assertEqual((found["name"], found["sure"], found["source"]), ("raccoon", "medium", "model"))
 
+    def test_the_model_against_a_leaning_detector_is_a_low_answer(self):
+        # 20261224-220314-front, infrared: the detector leaned to cat (0.55
+        # of its votes) and the model called the animal a squirrel.
+        leaning = species.decide([track("a", "cat", 6, score=0.78), track("b", "bird", 5, score=0.66), track("c", "dog", 1, score=0.57)])
+        self.assertEqual((leaning["name"], leaning["share"], leaning["ask"]), ("cat", 0.55, True))
+        found = species.settle(leaning, "squirrel")
+        self.assertEqual((found["name"], found["sure"], found["source"]), ("squirrel", "low", "model"))
+        self.assertEqual(species.words(found), "squirrel, low confidence")
+
     def test_unclear_and_other_leave_the_detector_guess(self):
         guess = species.decide([track("a", "dog", 3)])
         for answer in ("unclear", "other", "a horse, probably"):
