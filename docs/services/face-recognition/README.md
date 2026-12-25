@@ -405,6 +405,7 @@ All paths below are served on port 6006 directly. The [agent proxy](../../api-re
 | `GET` | `/api/people/{id}` | Detail with image gallery (primary first) |
 | `GET` | `/api/people/{id}/gallery/v1` | Private [coverage and suggestions](#gallery-coverage-and-suggestions) |
 | `PATCH` | `/api/people/{id}` | Partial update of `access_level` and/or `notes` |
+| `POST` | `/api/people/bulk/v1/access` | [Set one access level on up to 100 profiles](#explicit-selections). Body `{ids, access_level}`. |
 | `DELETE` | `/api/people/{id}` | Cascade: face_images rows (FK), JPEG files, Qdrant points by payload filter. Detection rows survive with `person_id=NULL` |
 
 ### Person images
@@ -414,6 +415,7 @@ All paths below are served on port 6006 directly. The [agent proxy](../../api-re
 | `POST` | `/api/people/{id}/images` | Multipart upload with optional `is_primary` and `hat`. Requires one clear face or returns 422. |
 | `POST` | `/api/people/{id}/enroll-from-camera` | Requires a single consistent subject across the HA burst or returns 422. Body `{camera, is_primary?, hat?}`. Skips detection history and MQTT. |
 | `DELETE` | `/api/people/{id}/images/{img_id}` | Deletes file + Qdrant point + DB row. Refuses to delete `is_primary` rows — set another primary first |
+| `POST` | `/api/people/{id}/images/bulk/v1/delete` | [Withdraw up to 100 references](#explicit-selections), each through the single delete. Body `{ids}`. |
 | `POST` | `/api/people/{id}/images/{img_id}/set-primary` | Atomic primary swap |
 
 ### Face image bytes
@@ -436,7 +438,9 @@ All paths below are served on port 6006 directly. The [agent proxy](../../api-re
 | Method | Path | Notes |
 |---|---|---|
 | `POST` | `/api/trigger?camera=<entity_id>` | Manually fire the pipeline for a camera (operator/debug) |
-| `GET` | `/api/detections` | Supports `camera`, `person_id`, `since_seconds_ago`, `review_state`, `unknowns_only`, `visitors_only`, `limit` (1–200, default 20) |
+| `GET` | `/api/detections` | Supports `camera`, `person_id`, `since_seconds_ago`, `review_state`, `unknowns_only`, `visitors_only`, `limit` (1–200, default 20) and the [history filters](#explicit-selections). Rows carry `revision`. The full history adds `X-Total-Count` and `X-Next-Cursor` and accepts `cursor`. |
+| `GET` | `/api/detections/matching/v1` | [IDs and revisions of every row the history filters match](#explicit-selections), up to 5000 |
+| `GET` | `/api/detections/facets/v1` | [Counts of the matching history](#explicit-selections) by camera, outcome, review state and profile |
 | `POST` | `/api/detections/availability` | Internal lookup. Send 1–200 detection UUIDs as a JSON array. Returns a map from available IDs to review eligibility. Unavailable IDs are absent. |
 | `GET` | `/api/detections/{id}/snapshot` | Streams the snapshot JPEG |
 | `GET`, `POST` | `/api/detections/{id}/review/v2` | [Preview, label, correct, dismiss, add reference or undo](#versioned-detection-review). |
@@ -445,6 +449,9 @@ All paths below are served on port 6006 directly. The [agent proxy](../../api-re
 | `GET` | `/api/detections/groups/v1` | [Grouped open reviews](#grouped-reviews) with up to 100 best views |
 | `GET`, `POST` | `/api/detections/{id}/related/v1` | Preview suggestions, review selected appearances or undo |
 | `POST` | `/api/detections/cleanup/v1`, `/api/detections/cleanup/v1/apply` | Preview ignored or all unlinked events. Only the dashboard can confirm deletion. |
+| `POST` | `/api/detections/bulk/v1/delete` | [Delete up to 200 selected unlinked events](#explicit-selections). Body `{items:[{id, revision}]}`. Dashboard only. |
+| `POST` | `/api/detections/bulk/v1/preview` | [The v2 preview of up to 25 events](#explicit-selections) with a 256 pixel crop. Body `{ids}`. Dashboard only. |
+| `POST` | `/api/detections/bulk/v1/review` | [Up to 25 label, dismiss or undo commands](#explicit-selections), each an independent v2 review. Dashboard only. |
 
 ### Cameras
 
@@ -751,6 +758,79 @@ still work per detection. No visit evidence enters the household gallery.
   cache holds up to 128 previews. Restart, eviction or a conflict requires
   fresh review. No new notification or gallery learning occurs.
 
+### Explicit selections
+
+A bulk request names every item it changes. The service does the loop,
+applies the single action's checks to each item and reports each item on
+its own. One refused item never undoes the others. No route here selects
+rows by a query. All five write routes refuse a paired phone with 403.
+The single routes are unchanged.
+
+- **History filters.** `GET /api/detections` also accepts `linked`
+  (`true` for events with a profile), `outcome`, `captured_after`
+  (inclusive) and `captured_before` (exclusive) as ISO 8601 times with a
+  UTC offset, and `min_quality` (inclusive) and `below_quality`
+  (exclusive). Invalid values return 400. The body stays a plain list.
+- **Paging.** Without `unknowns_only` and `visitors_only` the response
+  adds `X-Total-Count`, the number of rows the filters match, and
+  `X-Next-Cursor` while older rows remain. Send that value as `cursor`
+  with the same filters for the next page. Rows are ordered by capture
+  time and ID, newest first, so events arriving meanwhile never shift a
+  page. The review and visitor lists skip rows by photo availability.
+  They have neither header and refuse `cursor` with 400.
+- **Selection keys.** `GET /api/detections/matching/v1` takes the same
+  filters and `limit` (1–5000). It returns `{total, truncated, items}`
+  where each item has `id`, `revision`, `linked`, `open`, `outcome` and
+  `review_state`, newest first. `open` is the stored review flag. The
+  photo is checked again at review. `truncated` means `total` exceeds
+  the items returned. Narrow the filters in that case.
+- **Counts.** `GET /api/detections/facets/v1` takes the same filters and
+  returns `total`, `open`, `linked`, `unlinked` and counts by `cameras`,
+  `outcomes`, `review_states` and `people` (profile ID). Without filters
+  the counts cover all stored history.
+- **Delete events.** `POST /api/detections/bulk/v1/delete` takes
+  `{items:[{id, revision}]}` with 1–200 distinct IDs. It applies the
+  [scoped cleanup](#grouped-reviews) rule to each row in one
+  transaction: only an event without a profile is deleted, and only at
+  the revision the caller read. The response is `{results:[{id,
+  status}], deleted, files_unlinked}` in request order. `status` is
+  `deleted`, `missing` (already gone), `changed` (reviewed, relabeled or
+  rescanned since it was listed) or `linked` (has a profile and is
+  kept). Named sightings have no delete. They expire by
+  [retention](#retention). A snapshot another row still uses stays.
+- **Preview and review.** `POST /api/detections/bulk/v1/preview` takes
+  `{ids}` with 1–25 distinct IDs and returns `{results:[{id, status,
+  preview}]}`. `preview` is the [v2 preview](#versioned-detection-review)
+  with a crop of up to 256 pixels per side, present when `status` is
+  200. Otherwise `status` is the single route's code, such as 404, 409
+  or 410. `POST /api/detections/bulk/v1/review` takes
+  `{items:[{id, command}]}` with 1–25 distinct IDs and request IDs.
+  Each `command` is a v2 command bound to its own preview. Allowed
+  actions are `label`, `dismiss` and `undo`. A label or dismissal
+  applies to an open review only. A correction, removing a name and
+  `add_reference` stay single reviews, so a bulk request never adds a
+  gallery photo. At most one command may carry a new `name`. Label the
+  other faces with the new profile's ID from its receipt. Each command
+  runs in its own transaction and replays like a single review. The
+  response is `{results:[{id, status, receipt}]}` with the v2 receipt
+  when `status` is 200. An unexpected failure of one item is reported
+  as 500 for that item.
+- **Delete reference photos.** `POST
+  /api/people/{id}/images/bulk/v1/delete` takes `{ids}` with 1–100
+  distinct image IDs. Each goes through the single delete in its own
+  transaction. `status` is `deleted`, `missing` (not this person's, or
+  already withdrawn as an automatic descendant of an earlier item),
+  `protected` (it or a dependent automatic photo is the primary) or
+  `failed`. `deleted` counts the items. `removed` also counts the
+  automatic photos withdrawn with them. An unknown person returns 404.
+- **Access levels.** `POST /api/people/bulk/v1/access` takes `{ids,
+  access_level}` with 1–100 distinct profile IDs. `status` is `updated`
+  or `missing`. Notes and photos are untouched.
+
+After a lost reply read the list again before another write. A request
+repeated with the same items reports already deleted rows as `missing`
+and returns the same review receipts.
+
 ### Postgres + Qdrant drift suspected
 
 `POST /api/admin/rebuild-embeddings`, then poll `GET /api/admin/jobs/{job_id}`. The orphan check removes uncommitted point IDs even if their payload claims an active image. Inspect `errors[]` for skipped photos or remaining payload mismatches.
@@ -761,6 +841,7 @@ still work per detection. No visit evidence enters the household gallery.
 - `services/face-recognition/app/pipeline.py` — detection + matching + continuous improvement
 - `services/face-recognition/app/mqtt_bridge.py` — paho-on-thread → asyncio.Queue
 - `services/face-recognition/app/retention.py` — periodic sweeper
+- `services/face-recognition/app/bulk.py` — explicit selections: limits, request models and per-item loops
 - `services/face-recognition/app/api/{people,detections,face_images,cameras,admin}.py` — HTTP routes
 - `services/postgres/init.sql` — schema for fresh deployments
 

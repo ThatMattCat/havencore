@@ -560,13 +560,17 @@ checks saved results against the shared database.
 | `GET`  | `/api/face/people/{id}` | Detail with the image gallery |
 | `GET`, `POST` | `/api/face/people/{id}/gallery/v1` | [Coverage, suggestions and guided enrollment](#guided-enrollment) |
 | `PATCH`| `/api/face/people/{id}` | Partial update of `access_level` and/or `notes` |
+| `POST` | `/api/face/people/bulk/v1/access` | [Set one access level on up to 100 selected profiles](#explicit-selections). Body `{ids, access_level}`. |
 | `DELETE`| `/api/face/people/{id}` | Cascade delete (rows + files + Qdrant points) |
 | `POST` | `/api/face/people/{id}/images` | Multipart upload with optional `hat` flag. Requires one clear face or returns 422. Identical photo returns 409. |
 | `POST` | `/api/face/people/{id}/enroll-from-camera` | HA burst with `{camera, is_primary?, hat?}`. Requires one consistent subject or returns 422. Identical photo returns 409. |
 | `DELETE`| `/api/face/people/{id}/images/{img_id}` | Withdraw the image and dependent automatic references. A primary in the set blocks removal with 409. |
+| `POST` | `/api/face/people/{id}/images/bulk/v1/delete` | [Withdraw up to 100 selected references](#explicit-selections), each through the single delete. Body `{ids}`. |
 | `POST` | `/api/face/people/{id}/images/{img_id}/set-primary` | Atomic primary swap |
 | `GET`  | `/api/face/face_images/{id}/bytes` | Stream a face_image JPEG |
-| `GET`  | `/api/face/detections` | Full activity by default. Supports `camera`, `person_id`, `since_seconds_ago`, `review_state`, `unknowns_only` for reviews, `visitors_only` for sightings and `limit` (1–200). |
+| `GET`  | `/api/face/detections` | Full activity by default. Supports `camera`, `person_id`, `since_seconds_ago`, `review_state`, `unknowns_only` for reviews, `visitors_only` for sightings and `limit` (1–200). The full activity also takes `linked`, `outcome`, `captured_after`, `captured_before`, `min_quality`, `below_quality` and `cursor`, and returns [`X-Total-Count` and `X-Next-Cursor`](#explicit-selections). |
+| `GET`  | `/api/face/detections/matching/v1` | [IDs and revisions of every event the same filters match](#explicit-selections), up to 5000, for "select all matching" |
+| `GET`  | `/api/face/detections/facets/v1` | [Counts of the matching events](#explicit-selections) by camera, outcome, review state and profile |
 | `GET`  | `/api/face/detections/{id}/snapshot` | Stream a detection snapshot JPEG |
 | `GET`, `POST` | `/api/face/detections/{id}/review/v2` | [Selected crop, actions and receipts](services/face-recognition/README.md#versioned-detection-review). Label and correction never enroll a face. |
 | `POST` | `/api/face/detections/{id}/confirm` | Legacy confirmation may enroll a reference. Body `{person_id}` or `{name}` (exactly one). Check `embedding_contributed` separately from the saved label. |
@@ -574,6 +578,9 @@ checks saved results against the shared database.
 | `GET` | `/api/face/detections?grouped=true&unknowns_only=true&limit=100` | [Best available face per unresolved subject](services/face-recognition/README.md#grouped-reviews), independently of Face events filters. |
 | `GET`, `POST` | `/api/face/detections/{id}/related/v1` | Short-lived suggestion preview, selected labels or dismissals and undo. |
 | `POST` | `/api/face/detections/cleanup/v1`, `/api/face/detections/cleanup/v1/apply` | Preview by scope and optional exact camera. Only the dashboard can apply the unchanged preview. Replaces unpreviewed bulk deletion. |
+| `POST` | `/api/face/detections/bulk/v1/delete` | [Delete up to 200 selected events that have no profile](#explicit-selections). Body `{items:[{id, revision}]}`. |
+| `POST` | `/api/face/detections/bulk/v1/preview` | [The v2 preview of up to 25 selected events](#explicit-selections). Body `{ids}`. |
+| `POST` | `/api/face/detections/bulk/v1/review` | [Up to 25 label, dismiss or undo commands](#explicit-selections). Body `{items:[{id, command}]}`. |
 | `POST` | `/api/face/admin/rescan-unknowns/preview` | Start a dry run across all cameras. Returns `job_id`, `status` and `dry_run`. |
 | `GET` | `/api/face/admin/rescan-unknowns` | Recover the latest rescan as `{job}` or `{job: null}`. |
 | `GET` | `/api/face/admin/jobs/{id}` | Poll a rescan or rebuild. [Rescan progress](services/face-recognition/README.md#managing-the-review-queue) includes the fixed total, cursor, high-water mark, result counts and error samples. |
@@ -616,6 +623,44 @@ intentionally **not** proxied (not part of the dashboard surface). Hit
 them directly on port 6006. See
 [Face Recognition Service](services/face-recognition/README.md#admin--operator)
 for shapes.
+
+### Explicit selections
+
+A client sends a selection as one request per chunk. The face
+service does the loop and answers for every item, so one refused item
+never hides or undoes the others. The
+[face service](services/face-recognition/README.md#explicit-selections)
+defines the bodies, limits and rules. The agent repeats the limits and
+adds these checks:
+
+- The `matching/v1` and `facets/v1` reads and all five `bulk/v1` writes
+  require trusted LAN access like the cleanup routes. The proxy rejects
+  cross-site browser requests and Authorization headers. No paired grant
+  permits them and no companion route mirrors them.
+- A reply must name exactly the requested items in request order with
+  only the documented fields. Anything else is a 502 for the whole
+  request. Upstream error text is never relayed.
+- A reported change is relayed only after it shows in the shared
+  database. A deletion or access change that SQL does not confirm has
+  the status `unconfirmed`. A review receipt must pass the
+  [single review's receipt check](#face-recognition-agent-proxy). If it
+  does not, that item reports 409 or 502 and carries no receipt. The
+  other items keep their results.
+- A per-item preview or review status is 200, 404, 409, 410, 422, 502
+  or 503. Any upstream status outside that list becomes 502 for that
+  item. A preview that fails the single preview's checks is 502 without
+  a crop.
+
+`GET /api/face/detections` relays only `X-Total-Count` and
+`X-Next-Cursor` from upstream. Their absence means an older face
+service that ignores the newer filters and sends no `revision`. A
+client must then offer neither those filters nor a selection.
+
+A delete removes only events without a profile that are unchanged since
+the listed `revision`. Partial failure is normal: the response still has
+status 200 and each result says `deleted`, `missing`, `changed`, `linked`
+or `unconfirmed`. After a timeout or a 5xx reply the outcome of that
+chunk is unknown. Read the list again before sending anything else.
 
 ### Guided enrollment
 
