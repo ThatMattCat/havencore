@@ -253,8 +253,22 @@ test('household notes are saved with their revision and stored events judged aga
 	await toast(page, /^Saved\./).waitFor();
 	assert.deepEqual(posts(state, 'notes')[0].body, {revision: 2, global: state.notes.global, cameras: {porch: '', yard: 'The dog is out here a lot.'}});
 	await page.getByText('Revision 3').waitFor();
+	// Judging runs in the worker: one toast follows it, on every view, to its result.
+	await page.getByText('Last run: 9 of 9 in 4.2 s').waitFor();
 	await button(page, 'Judge stored events again').click();
-	await toast(page, 'Judging stored events in the background.').waitFor();
+	await toast(page, `Judging stored events again: 0 of ${state.events.length}`).waitFor();
+	assert.equal(posts(state, 'verdict').length, 1);
+	assert.ok(await button(page, 'Judge stored events again').isDisabled(), 'one run at a time');
+	const job = state.health.verdict.job;
+	state.health = {...state.health, verdict: {...state.health.verdict, job: {...job, done: 4, seconds: 1.9}}};
+	await view(page, 'Live').click();
+	await poll(page);
+	await toast(page, `Judging stored events again: 4 of ${job.total}`).waitFor();
+	assert.equal(await page.locator('.toast [role=progressbar]').getAttribute('aria-valuenow'), '4');
+	state.health = {...state.health, verdict: {...state.health.verdict, job: {...job, running: false, done: job.total, seconds: 4.4, finished_at: new Date().toISOString()}}};
+	await poll(page);
+	await toast(page, `Judged ${job.total} of ${job.total} stored events in 4.4 s.`).waitFor();
+	assert.equal(await page.locator('.toast.busy').count(), 0);
 	assert.equal(posts(state, 'verdict').length, 1);
 });
 
@@ -299,7 +313,7 @@ test('a hidden tab stops asking the worker and catches up when it is shown again
 test('small buttons look like buttons', async t => {
 	for (const where of ['live', 'zones']) {
 		const {page} = await open(t, where, {width: 390});
-		const control = button(page, where === 'live' ? 'Record 15 s now' : 'Add area');
+		const control = button(page, where === 'live' ? 'Record 15 s now' : 'Add area').first();
 		await control.waitFor();
 		const style = await control.evaluate(el => {
 			const {borderTopWidth, borderTopStyle, backgroundColor, height} = getComputedStyle(el);
@@ -395,18 +409,32 @@ test('Events, Live, Zones and Settings are pages of their own with one header', 
 	const {page, state} = await open(t, 'live', {query: '?cam=yard'});
 	await current(page, 'Live');
 	assert.equal(await page.locator('nav[aria-label="Camera views"] [aria-current]').count(), 1);
-	assert.equal(await button(page, 'Back yard').getAttribute('aria-pressed'), 'true');
+	// The address names one camera: it is shown alone, enlarged.
+	const camera = name => page.getByRole('region', {name, exact: true});
 	const picture = page.getByRole('img', {name: 'Latest picture from Back yard'});
 	await picture.waitFor();
-	assert.match(await picture.getAttribute('src'), /live\.jpg\?camera=yard&t=\d+$/);
+	assert.equal(await camera('Front porch').count(), 0);
+	assert.ok(state.asked.includes('live.jpg?camera=yard'), 'the picture is asked for at one address');
 	await page.getByText('Events close after 15 s of quiet.').waitFor();
-	await button(page, 'Front porch · recording').click();
+	await page.getByRole('link', {name: 'All cameras'}).click();
+	await page.waitForURL(url => url.pathname === '/cameras/live' && !url.search);
+	await camera('Front porch').getByText('Recording', {exact: true}).waitFor();
+	await camera('Back yard').getByText('Watching', {exact: true}).waitFor();
+	await page.getByRole('link', {name: 'Enlarge Front porch'}).click();
 	await page.waitForURL(url => url.search === '?cam=porch');
+	assert.equal(await page.getByRole('link', {name: /all cameras/i}).count(), 1, 'one way back');
 	await page.getByText(/1 of 2 line and area rules on/).waitFor();
 	await page.reload();
-	assert.equal(await button(page, 'Front porch · recording').getAttribute('aria-pressed'), 'true');
-	await page.getByLabel('Live view').uncheck();
-	assert.equal(await page.getByRole('img', {name: /Latest picture/}).count(), 0);
+	await page.getByRole('img', {name: 'Latest picture from Front porch'}).waitFor();
+	assert.equal(await camera('Back yard').count(), 0);
+	// Pictures can be paused: the one on screen stays, and no more are asked for.
+	await button(page, 'Pause pictures').click();
+	await camera('Front porch').getByText('Paused').waitFor();
+	await page.waitForTimeout(300);
+	const asked = state.pictures.length;
+	await page.waitForTimeout(1300);
+	assert.equal(state.pictures.length, asked);
+	assert.equal(await page.getByRole('img', {name: /Latest picture/}).count(), 1);
 
 	// The recording camera's line in the header goes to its live picture.
 	await view(page, 'Events').click();
@@ -431,13 +459,31 @@ test('Events, Live, Zones and Settings are pages of their own with one header', 
 	for (const name of ['Watched cameras', 'Household notes', 'Storage', 'Stills and locations']) await page.getByRole('heading', {name, exact: true}).waitFor();
 	const watched = page.getByRole('list', {name: 'Watched cameras'}).getByRole('listitem');
 	await watched.filter({hasText: 'Front porch'}).getByText('Recording', {exact: true}).waitFor();
-	await watched.filter({hasText: 'Back yard'}).getByText('Connected', {exact: true}).waitFor();
-	await watched.filter({hasText: 'Back yard'}).getByText('Details').click();
-	await watched.filter({hasText: 'Back yard'}).getByText('recording 3840×1080 · 58.2 s held in memory (61.3 MiB)').waitFor();
+	await watched.filter({hasText: 'Back yard'}).getByText('Watching', {exact: true}).waitFor();
+	// Stream sizes and memory are behind "Details".
+	assert.equal(await watched.locator('dl').count(), 0);
+	const details = button(watched.filter({hasText: 'Back yard'}), 'Details');
+	await details.click();
+	assert.equal(await details.getAttribute('aria-expanded'), 'true');
+	const fact = term => watched.filter({hasText: 'Back yard'}).locator('dl div').filter({hasText: term}).locator('dd').textContent();
+	assert.equal(await fact('Live picture'), '640×180');
+	assert.equal(await fact('Recording'), '3840×1080');
+	assert.equal(await fact('Held in memory'), '58.2 s (61.3 MiB)');
+	assert.equal(await fact('Reconnects'), '0');
 	const storage = page.getByRole('region', {name: 'Storage'});
 	await storage.getByText('Share connected').waitFor();
 	await storage.getByText('9 events · 0.9 GB of 400 GB').waitFor();
+	// Every camera Home Assistant knows is read when it is asked for.
+	assert.equal(await page.getByRole('region', {name: 'Home Assistant cameras'}).count(), 0);
+	await button(page, 'Manage cameras').click();
 	await page.getByRole('region', {name: 'Home Assistant cameras'}).waitFor();
+	// That the list is open is in the address: a reload keeps it open.
+	assert.equal(new URL(page.url()).hash, '#stills');
+	await page.reload();
+	await page.getByRole('region', {name: 'Home Assistant cameras'}).waitFor();
+	await button(page, 'Hide the cameras').click();
+	await page.getByRole('region', {name: 'Home Assistant cameras'}).waitFor({state: 'detached'});
+	assert.equal(new URL(page.url()).hash, '');
 	state.health = {...state.health, archive: {...state.health.archive, available: false, waiting: 2}};
 	await poll(page);
 	await storage.getByText('Share unavailable').waitFor();

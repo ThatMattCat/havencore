@@ -1006,9 +1006,11 @@ test('saved views identify approved and automatic sources and a stale reference 
 // A page can fit while one control clips text or folds a word in half.
 // Check the focused control and the actual text runs, including the
 // wrapping value over a native select and the space for a number spinner.
-// The Home Assistant stills list is under Settings of the Cameras pages.
+// The Home Assistant stills list is under Settings of the Cameras pages,
+// and is read from Home Assistant when it is asked for.
 async function allCameras(page) {
 	await page.goto(origin+'/cameras/settings');
+	await page.getByRole('button',{name:'Manage cameras',exact:true}).click();
 }
 
 async function readableFocus(control, minFont) {

@@ -68,12 +68,16 @@ function video(route) {
  *   away.add(id)       the event is on a share that is unavailable (503)
  *   down = true        the worker does not answer at all
  *   hold('GET cameras/porch/zones')   keep answers to a route back; returns release()
+ *   frames.porch = 2   the camera has a new live picture (live.jpg answers 304 to its own ETag)
  */
 export async function cameraService(page, change = {}) {
 	const state = {
 		health: clone(data.health), events: clone(data.events), zones: clone(data.zones), notes: clone(data.notes),
 		available: clone(data.available), people: [{id: 'person-a', name: 'Resident A'}, {id: 'person-b', name: 'Resident B'}],
 		reads: [], asked: [], writes: [], refuse: {}, away: new Set(), down: false, gates: {},
+		// The live pictures: a camera's picture changes when its number does (0: none yet),
+		// `frameAge` is what the worker says about its age, `pictures` every answer given.
+		frames: {}, frameAge: 300, pictures: [],
 		hold(key) {
 			let release;
 			state.gates[key] = new Promise(resolve => (release = resolve));
@@ -108,6 +112,17 @@ export async function cameraService(page, change = {}) {
 		if (state.gates[key]) await state.gates[key];
 		if (state.down) return json(route, {detail: 'Camera worker unavailable'}, 503);
 		if (state.refuse[key]) return json(route, {detail: state.refuse[key].detail}, state.refuse[key].status);
+		if (path === 'live.jpg') {
+			const camera = url.searchParams.get('camera');
+			if (!state.health.cameras.some(item => item.id === camera)) return json(route, {detail: 'No such camera'}, 404);
+			if (state.frames[camera] === 0) return json(route, {detail: 'no picture yet'}, 503);
+			const etag = `"${camera}-${state.frames[camera] ?? 1}-${url.searchParams.get('boxes') === 'false' ? 0 : 1}"`;
+			const headers = {etag, 'cache-control': 'no-store', 'x-frame-age-ms': String(state.frameAge)};
+			const same = request.headers()['if-none-match'] === etag;
+			state.pictures.push({camera, status: same ? 304 : 200});
+			return same ? route.fulfill({status: 304, headers})
+				: route.fulfill({status: 200, headers: {...headers, 'content-type': 'image/svg+xml'}, body: readFileSync('build/mark.svg')});
+		}
 		if (path.endsWith('.jpg')) return route.fulfill({path: 'build/mark.svg'});
 		if (path.endsWith('.mp4')) return video(route);
 
@@ -147,8 +162,13 @@ export async function cameraService(page, change = {}) {
 			const person = state.people.find(item => item.id === url.searchParams.get('person'));
 			return json(route, {ok: true, name: person?.name ?? null});
 		}
-		if (path === 'record') return json(route, {recording: true});
-		if (path === 'verdict') return json(route, {started: true});
+		if (path === 'record') return json(route, {camera: url.searchParams.get('camera'), recording_s: Number(url.searchParams.get('seconds'))});
+		if (path === 'verdict') {
+			if (state.health.verdict.job?.running) return json(route, {detail: 'Events are already being judged'}, 409);
+			const job = {running: true, camera: null, force: false, notes_revision: state.notes.revision, started_at: new Date().toISOString(), total: state.events.length, done: 0, seconds: 0};
+			state.health = {...state.health, verdict: {...state.health.verdict, job}};
+			return json(route, job);
+		}
 		if (path === 'notes') {
 			state.notes = {...state.notes, ...request.postDataJSON(), revision: state.notes.revision + 1};
 			return json(route, state.notes);
