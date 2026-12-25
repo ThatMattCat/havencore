@@ -42,7 +42,7 @@ from urllib.parse import quote
 
 from PIL import Image, ImageDraw
 
-from . import __version__, verdict, zones
+from . import __version__, pictures, species, verdict, zones
 from .archive import FINAL, Archive, Unavailable, detached, summary, tree
 from .cpu import CpuDetector
 from .detection import SCAN_MS, Scanner, StaleFrame
@@ -82,6 +82,8 @@ VERDICT_MODEL = os.environ.get("CAMERA_VERDICT_MODEL", "").strip()
 # The chat model also serves the household. One question at a time, with a
 # breath after each, and a job stops after this many unanswered in a row.
 VERDICT_PAUSE_S = 0.5
+# Animal subjects of one event put to the model for their species.
+SPECIES_MAX = 3
 VERDICT_GIVE_UP = 3
 # A Fluent stream read for its key frames is quiet for seconds at a time.
 PICTURE_STALL_MS = 15000
@@ -1075,6 +1077,96 @@ async def with_event(state: State, event: str, work, timeout=30.0):
             state.tagging = None
 
 
+async def name_animals(state: State, event: str) -> int:
+    """Settle the species of one event's animal subjects. Returns the questions asked.
+
+    The detector's votes over each whole subject decide where they can.
+    A moving animal they cannot settle is shown to the chat model once, as
+    one close crop cut from the stored video, and the answer is stored with
+    its source. The video is only read. A failure leaves the detector's
+    guess and is tried again with the next verdict.
+    """
+
+    def look(directory):
+        path = directory / "event.json"
+        data = json.loads(path.read_text())
+        analysis = data.get("analysis") or {}
+        if data.get("state") not in FINAL or not analysis.get("subjects"):
+            return [], False
+        before = json.dumps([s.get("species") for s in analysis["subjects"]], sort_keys=True)
+        pending = species.apply(analysis)
+        changed = json.dumps([s.get("species") for s in analysis["subjects"]], sort_keys=True) != before
+        if changed:
+            write_json(path, data)
+        crops = []
+        tracks = {t.get("id"): t for t in analysis.get("tracks") or ()}
+        for subject in analysis["subjects"] if state.model is not None else ():
+            if subject.get("id") not in pending[:SPECIES_MAX]:
+                continue
+            points = [p for i in subject["tracks"] for p in (tracks.get(i) or {}).get("points", ())]
+            point = pictures.best_point(points)
+            row = {"subject": subject["id"], "basis": species.fingerprint(subject["species"]), "t": point["t"]}
+            try:
+                image, row["from"] = pictures.frame(directory, data, point["t"])
+                row["picture"] = pictures.data_url(pictures.crop(image, point["box"]))
+            except Exception as error:  # noqa: BLE001 - no video, or it cannot be read
+                row["error"] = f"no picture could be cut ({type(error).__name__})"
+            crops.append(row)
+        return crops, changed
+
+    crops = await with_event(state, event, look, 60.0)
+    if isinstance(crops, str) or not crops:
+        return 0
+    for row in crops:
+        if "error" in row:
+            continue
+        started = time.monotonic()
+        async with state.model_lock:
+            try:
+                text = await asyncio.to_thread(
+                    state.model.ask, species.SYSTEM, species.QUESTION, (row.pop("picture"),),
+                    species.SCHEMA, "animal",
+                )
+                row["answer"] = species.parse(text)
+            except verdict.NoVerdict as error:
+                row["error"] = str(error)
+            except ValueError as error:
+                row["error"] = f"the model's answer was refused: {error}"
+            await asyncio.sleep(VERDICT_PAUSE_S)
+        row["ms"] = round((time.monotonic() - started) * 1000)
+
+    def store(directory):
+        path = directory / "event.json"
+        data = json.loads(path.read_text())
+        analysis = data.get("analysis") or {}
+        species.apply(analysis)
+        changed = False
+        for subject in analysis.get("subjects") or ():
+            row = next((r for r in crops if r["subject"] == subject.get("id")), None)
+            found = subject.get("species")
+            if row is None or not found or species.fingerprint(found) != row["basis"]:
+                continue  # analysed again meanwhile
+            asked = {"t": row["t"], "by": state.model.name}
+            asked.update((k, row[k]) for k in ("answer", "error", "from", "ms") if k in row)
+            if "answer" not in asked and (found.get("model") or {}).get("error") == asked.get("error"):
+                continue  # the same failure as last time
+            asked["at"] = datetime.now().astimezone().isoformat(timespec="seconds")
+            subject["species"] = {
+                **(species.settle(found, asked["answer"]) if "answer" in asked else found),
+                "model": asked,
+            }
+            changed = True
+        if changed:
+            write_json(path, data)
+        return None, changed
+
+    await with_event(state, event, store)
+    asked = [row for row in crops if "ms" in row]
+    if asked:
+        log("species", event, ", ".join(row.get("answer") or "no answer" for row in asked))
+    return len(asked)
+
+
 async def judge_event(state: State, event: str, force=False) -> str:
     """Give one stored event its verdict from its report. No video is read.
 
@@ -1085,6 +1177,8 @@ async def judge_event(state: State, event: str, force=False) -> str:
     never analysed), "busy", "unavailable", "missing" or "failed".
     """
     notes = verdict.load_notes(MEDIA)
+    # What kind of animal comes first: the verdict reads it.
+    await name_animals(state, event)
 
     def read(directory):
         data = json.loads((directory / "event.json").read_text())

@@ -29,6 +29,8 @@ import urllib.request
 from datetime import datetime, timedelta
 from pathlib import Path
 
+from . import species as naming
+
 LEVELS = ("none", "notable", "concern")
 # Bump when the rules or the wording of the facts change, so stored verdicts
 # are judged again instead of counted as unchanged. A changed prompt does
@@ -73,6 +75,7 @@ Guidance:
 - "Unknown" means a usable face matched nobody enrolled.
 - "In none of the drawn areas" means the owner has drawn no area where the subject was. It does not mean off the property. The position is then not known: say so, and do not call it on or off the property.
 - When the camera has no drawn areas at all, no position is known. Then do not say where a subject was, such as on the property, at the door or on the street. Judge from who, when and how long.
+- An animal's species is given with how sure it is. "Species not settled" means it is not known what animal it is, or whether it is one: do not name a species then.
 - A subject that stayed in one place the whole time may be a still object mistaken for a person or an animal. Keep the level the other facts give, and say in the reason that it did not move and may be an object.
 - A crossing marked inferred was not seen and is less certain.
 - A weak join means the pieces of one subject might be two different people.
@@ -316,6 +319,12 @@ def facts(data: dict, dark=None) -> dict:
             "pieces": len(row.get("tracks") or [1]),
             "weakest_join": min((j["strength"] for j in joins), default=None),
         }
+        if subject["label"] == "animal" and row.get("species"):
+            # One species over the whole subject, and how sure it is. The
+            # detector's own label for one track can be wrong.
+            found = row["species"]
+            subject["type"] = found.get("name")
+            subject["species"] = naming.words(found)
         subjects.append(subject)
     # People first, then animals, then vehicles. Within each, the ones that
     # touched a drawn area or line, then the longest.
@@ -440,7 +449,8 @@ def describe(found: dict, notes: str = "") -> tuple:
     for number, subject in enumerate(told, 1):
         label = f"S{number}"
         labels[label] = subject["id"]
-        kind = subject["label"] + (f" ({plain(subject['type'])})" if subject["type"] else "")
+        detail = subject.get("species") or subject["type"]
+        kind = subject["label"] + (f" ({plain(detail)})" if detail else "")
         parts = [f"{label}: {kind}."]
         if subject["label"] == "person":
             parts.append(_identity(subject))
@@ -538,11 +548,12 @@ class Model:
             self.name = self._post("/models", None, min(self.timeout, 10))["data"][0]["id"]
         return self.name
 
-    def ask(self, system: str, user: str, pictures=()) -> str:
+    def ask(self, system: str, user: str, pictures=(), schema=None, name="verdict", timeout=None) -> str:
         """One short answer. Raises NoVerdict when the model cannot be asked."""
         if not self.url:
             raise NoVerdict("no model address is configured")
-        deadline = time.monotonic() + self.timeout
+        limit = timeout or self.timeout
+        deadline = time.monotonic() + limit
         content = user
         if pictures:
             content = [{"type": "text", "text": user}] + [
@@ -562,7 +573,7 @@ class Model:
                     "max_tokens": 700,
                     "response_format": {
                         "type": "json_schema",
-                        "json_schema": {"name": "verdict", "schema": SCHEMA, "strict": True},
+                        "json_schema": {"name": name, "schema": schema or SCHEMA, "strict": True},
                     },
                 }
                 left = deadline - time.monotonic()
@@ -580,7 +591,7 @@ class Model:
                     getattr(error, "reason", None), TimeoutError
                 )
                 raise NoVerdict(
-                    f"the model did not answer within {self.timeout:g} s"
+                    f"the model did not answer within {limit:g} s"
                     if timed_out
                     else "the model could not be reached"
                 ) from None
