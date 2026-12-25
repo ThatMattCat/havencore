@@ -30,7 +30,7 @@
 
 	// When a camera's open event started, for "Recording · 0:37".
 	const since = (cam) => {
-		const started = cam.event && worker.events.find((event) => event.id === cam.event)?.started_at;
+		const started = cam.event && (cam.event_started_at ?? worker.events.find((event) => event.id === cam.event)?.started_at);
 		return started ? Date.parse(started) : null;
 	};
 

@@ -35,7 +35,7 @@
 		starting = true;
 		try {
 			followJob(await send('verdict'));
-			refresh();
+			await refresh(); // the button stays off until the worker's state says a run is on
 		} catch (error) {
 			fail(`Could not start: ${error.message}`);
 		}

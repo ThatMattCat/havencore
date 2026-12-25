@@ -1,11 +1,15 @@
 // The Events list: what a row says, which rows are quiet, how rows are
 // grouped by day and folded into runs, and what the filter chips match.
-// It works on the rows of GET /events. No framework, so tests can use it.
-import { counts as chipCounts, passes } from '../ui/chips.js';
+// It works on the worker's list rows (GET /events/page). The worker filters
+// and counts (haven_camera/index.py); `listed` here is the same arithmetic
+// for a set of rows in hand. No framework, so tests can use it.
+import { counts as chipCounts, passes, write } from '../ui/chips.js';
 import { homeOffset, levelOf } from './format.js';
 
-/** The most the worker lists in one answer (`events?limit=`). */
-export const LIST_LIMIT = 500;
+/** Rows asked for at a time. A page runs on to the end of its last day. */
+export const PAGE = 50;
+/** The most the worker gives in one page. */
+export const PAGE_MAX = 500;
 
 const PENDING = new Set(['recording', 'recorded']);
 /** Still being recorded or analysed. */
@@ -35,10 +39,16 @@ export function whoOf(e) {
 	return e.faces > 0 ? 'unknown' : 'noface';
 }
 
+/**
+ * Every kind of person in the event: the worker's `whos` (an event with a
+ * recognised and an unknown person has both), else the one a row can tell.
+ */
+export const whosOf = (e) => (Array.isArray(e.whos) ? e.whos : [whoOf(e)].filter(Boolean));
+
 /** Concern, notable, no verdict, or an unknown face. */
 export function isWorth(e) {
 	const level = levelFor(e);
-	return level === 'concern' || level === 'notable' || level === 'unknown' || whoOf(e) === 'unknown';
+	return level === 'concern' || level === 'notable' || level === 'unknown' || whosOf(e).includes('unknown');
 }
 
 const ON_THE_PROPERTY = ['at_door', 'on_property', 'on_driveway', 'crossed_onto', 'crossed_off', 'in_other'];
@@ -263,10 +273,24 @@ const personOf = (option) => {
  * @param {Record<string, readonly string[]>} [chosen]  Choices from the address stay listed.
  */
 export function groupsFor(events, cameras, chosen = {}) {
-	const names = [...new Set(events.flatMap((e) => e.names ?? []))].sort((a, b) => a.localeCompare(b));
-	const carried = events.some((e) => whoOf(e) === 'carried');
+	return groupsOf({
+		people: [...new Set(events.flatMap((e) => [...(e.names ?? []), ...(e.carried ?? [])]))],
+		cameras: events.map((e) => e.camera),
+		carried: events.some((e) => whosOf(e).includes('carried'))
+	}, cameras, chosen);
+}
+
+/**
+ * The same from what the worker counted over every stored event: the people
+ * named anywhere, the cameras that have events, and whether a name was
+ * carried over.
+ * @param {{ people?: readonly string[], cameras?: readonly string[], carried?: boolean }} known
+ */
+export function groupsOf(known, cameras, chosen = {}) {
+	const names = [...new Set(known.people ?? [])].sort((a, b) => a.localeCompare(b));
+	const carried = !!known.carried;
 	const cams = new Map(cameras.map((cam) => [cam.id, cam.name]));
-	for (const e of events) if (!cams.has(e.camera)) cams.set(e.camera, e.camera);
+	for (const id of known.cameras ?? []) if (!cams.has(id)) cams.set(id, id);
 	for (const id of chosen.cam ?? []) if (!cams.has(id)) cams.set(id, id);
 	return GROUPS.map((group) => {
 		if (group.id === 'cam') return { ...group, options: [...cams].map(([value, label]) => ({ value, label })) };
@@ -283,8 +307,8 @@ export function test(e, group, option) {
 	switch (group) {
 		case 'level': return levelFor(e) === option;
 		case 'has': return kindsOf(e)[option] > 0;
-		case 'who': return option.startsWith(NAMED) ? (e.names ?? []).includes(personOf(option))
-			: option === 'recognised' ? (e.names?.length ?? 0) > 0 : whoOf(e) === option;
+		case 'who': return option.startsWith(NAMED) ? [...(e.names ?? []), ...(e.carried ?? [])].includes(personOf(option))
+			: option === 'recognised' ? (e.names?.length ?? 0) > 0 || whosOf(e).includes(option) : whosOf(e).includes(option);
 		case 'tag': return (e.zones?.tags ?? []).includes(option);
 		case 'cam': return e.camera === option;
 		default: return true;
@@ -299,8 +323,8 @@ export function found(e, q, nameOf = (id) => id) {
 	const text = [
 		nameOf(e.camera), e.camera, ...(e.names ?? []), e.verdict?.reason ?? '', sentenceOf(e),
 		...Object.keys(kinds).filter((kind) => kinds[kind]),
-		...(e.zones?.tags ?? []).map((tag) => PLACE_WORDS[tag] ?? ''),
-		whoOf(e) === 'unknown' ? 'unknown' : '', isQuiet(e) ? quietWords(e) : ''
+		...(e.carried ?? []), ...(e.zones?.tags ?? []).map((tag) => PLACE_WORDS[tag] ?? ''),
+		whosOf(e).includes('unknown') ? 'unknown' : '', isQuiet(e) ? quietWords(e) : ''
 	].join(' ').toLowerCase();
 	return words.every((word) => text.includes(word));
 }
@@ -325,6 +349,54 @@ export function listed(events, filters, { open = '', groups = GROUPS, nameOf } =
 		worth: filters.look ? matching.length : matching.filter(isWorth).length,
 		look: chipped.filter(isWorth).length,
 		counts: chipCounts(filters.look ? pool.filter(isWorth) : pool, groups, filters.chosen, test)
+	};
+}
+
+/**
+ * The filters as the worker reads them: the same names as the address, so
+ * `events/page?` + this is the list the page shows. '' without any.
+ * @param {{ chosen: Record<string, readonly string[]>, look: boolean, q: string }} filters
+ */
+export function queryOf(filters) {
+	const params = write(GROUPS, filters.chosen);
+	if (filters.look) params.set('look', '1');
+	if (filters.q.trim()) params.set('q', filters.q.trim());
+	return params.toString();
+}
+
+/** The filters of a query made by queryOf, for something that answers like the worker. */
+export function filtersOf(params) {
+	const chosen = {};
+	for (const group of GROUPS) {
+		const values = (params.get(group.id) ?? '').split(',').filter(Boolean);
+		if (values.length) chosen[group.id] = values;
+	}
+	return { chosen, look: params.get('look') === '1', q: params.get('q') ?? '' };
+}
+
+/**
+ * What the worker's `events/counts` says, worked out for a set of rows.
+ * @param {readonly any[]} events @param {{ chosen: Record<string, readonly string[]>, look: boolean, q: string }} filters
+ */
+export function countsOf(events, filters, nameOf) {
+	const people = [...new Set(events.flatMap((e) => [...(e.names ?? []), ...(e.carried ?? [])]))].sort();
+	const cameras = [...new Set(events.map((e) => e.camera))].sort();
+	const groups = groupsOf({ people, cameras, carried: true }, [], filters.chosen);
+	const tags = [...new Set(events.flatMap((e) => e.zones?.tags ?? []))];
+	const found = listed(events, filters, {
+		nameOf, groups: groups.map((group) => (group.id === 'tag' ? { ...group, options: tags.map((value) => ({ value })) } : group))
+	});
+	const byDay = new Map();
+	for (const e of found.matching) {
+		const day = byDay.get(e.id.slice(0, 8)) ?? { day: e.id.slice(0, 8), events: 0, worth: 0 };
+		day.events += 1;
+		if (isWorth(e)) day.worth += 1;
+		byDay.set(day.day, day);
+	}
+	return {
+		total: events.length, matched: found.matching.length, worth: found.worth, look: found.look,
+		bytes: found.matching.reduce((sum, e) => sum + (e.bytes ?? 0), 0),
+		groups: found.counts, days: [...byDay.values()], people, cameras
 	};
 }
 

@@ -61,7 +61,7 @@
 				{@const here = page.url.pathname === view.href}
 				<a href={view.href} class:active={here} aria-current={here ? 'page' : undefined}>
 					<view.icon size={16} aria-hidden="true" /><span>{view.label}</span>
-					{#if view.href === '/cameras' && worker.loaded}<b aria-hidden="true">{worker.events.length.toLocaleString('en')}{worker.full ? '+' : ''}</b>{/if}
+					{#if view.href === '/cameras' && worker.loaded}<b aria-hidden="true">{worker.total.toLocaleString('en')}</b>{/if}
 				</a>
 			{/each}
 		</nav>

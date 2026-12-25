@@ -52,7 +52,7 @@
 	let focused = ''; // the event whose heading last took the focus
 
 	const detail = $derived(opened.detail);
-	const row = $derived(worker.events.find((e) => e.id === opened.id));
+	const row = $derived(worker.rowOf(opened.id));
 	const zones = $derived(opened.zones);
 	const everyone = $derived(subjectsOf(detail?.analysis));
 	const deciding = $derived(decidingId(detail, everyone));

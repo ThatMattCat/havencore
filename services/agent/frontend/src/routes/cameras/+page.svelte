@@ -11,10 +11,10 @@
 	import EmptyState from '$lib/ui/EmptyState.svelte';
 	import { href, readEvent, readFilters } from '$lib/cameras/address.js';
 	import { close, open, opened, probe, remove } from '$lib/cameras/event.svelte.js';
-	import { groupsFor, listed } from '$lib/cameras/list.js';
+	import { groupsOf, queryOf } from '$lib/cameras/list.js';
 	import { learn, shell } from '$lib/cameras/shell.svelte.js';
 	import { escapeStep, typing } from '$lib/cameras/shortcuts.js';
-	import { worker } from '$lib/cameras/worker.svelte.js';
+	import { show, worker } from '$lib/cameras/worker.svelte.js';
 	import EventFilters from './EventFilters.svelte';
 	import EventList from './EventList.svelte';
 	import EventView from './EventView.svelte';
@@ -24,9 +24,41 @@
 
 	const filters = $derived(readFilters(page.url.searchParams));
 	const eventId = $derived(readEvent(page.url.searchParams));
-	const groups = $derived(groupsFor(worker.events, worker.cameras, filters.chosen));
-	const rows = $derived(listed(worker.events, filters, { open: eventId, groups, nameOf: (id) => worker.nameOf(id) }));
+	// The worker filters, counts and pages. The list is told which filters
+	// to show and which event is open, and holds the rows read so far.
+	const query = $derived(queryOf(filters));
+	$effect(() => show(query, eventId));
+	const counts = $derived(worker.counts);
+	const groups = $derived(groupsOf(
+		{ people: counts?.people, cameras: counts?.cameras, carried: (counts?.groups?.who?.carried ?? 0) > 0 },
+		worker.cameras, filters.chosen
+	));
+	const rows = $derived.by(() => {
+		const matching = worker.events;
+		// The open event stays in the list when the filters would hide it.
+		const kept = worker.kept?.id === eventId && !matching.some((event) => event.id === eventId) ? worker.kept : null;
+		const shown = kept ? [...matching, kept].sort((a, b) => (a.id < b.id ? 1 : -1)) : matching;
+		return {
+			matching,
+			shown,
+			// The open event is older than every row read: its row is after them, with events not read yet between.
+			apart: !!kept && worker.more && shown.at(-1) === kept,
+			matched: counts?.matched ?? matching.length,
+			worth: counts?.worth ?? 0,
+			look: counts?.look ?? 0,
+			counts: counts?.groups ?? null,
+			days: new Map((counts?.days ?? []).map((day) => [day.day, day])),
+			// False while the list on screen is still the one for the filters before.
+			settled: worker.listed && worker.query === query
+		};
+	});
 	const archive = $derived(worker.health?.archive);
+	// The events above and below the open one, as the list shows them: also
+	// for an open event that the filters hide, which is not among the rows read.
+	const beside = $derived.by(() => {
+		const at = eventId ? rows.shown.findIndex((event) => event.id === eventId) : -1;
+		return { previous: at > 0 ? rows.shown[at - 1].id : '', next: at >= 0 ? rows.shown[at + 1]?.id ?? '' : '' };
+	});
 
 	// The address decides which event is open.
 	$effect(() => {
@@ -142,7 +174,7 @@
 		<div class="view" class:idle={!eventId}>
 			{#if eventId}
 				<!-- The view has its own way back: a bar with "Events" on a phone, a cross beside the headline otherwise. -->
-				<EventView bind:this={view} onclose={closeEvent} onfollow={follow} onremove={removeEvent} wide={shell.theatre} onwide={shell.wide ? theatre : undefined} />
+				<EventView bind:this={view} previous={beside.previous} next={beside.next} onclose={closeEvent} onfollow={follow} onremove={removeEvent} wide={shell.theatre} onwide={shell.wide ? theatre : undefined} />
 			{:else}
 				<EmptyState icon={Film} title="Choose an event">
 					<p>Pick one from the list, or press <kbd>j</kbd> and <kbd>k</kbd> to walk through them.</p>

@@ -293,7 +293,7 @@ export async function remove(id) {
 // After each refresh: read the open event again when its state moved, and
 // notice the end of an awaited analysis.
 onRefresh(async () => {
-	const row = worker.events.find((e) => e.id === opened.id);
+	const row = worker.rowOf(opened.id);
 	if (row && opened.detail && row.state !== opened.detail.state) open(opened.id);
 	if (!watching) return;
 	const health = worker.health;

@@ -7,8 +7,8 @@
 
 	let {
 		filters, // from address.js readFilters()
-		groups, // from list.js groupsFor()
-		rows, // from list.js listed(): the counts
+		groups, // from list.js groupsOf()
+		rows, // the worker's counts for these filters: counts (by group and choice) and look
 		onchange // (change) => void
 	} = $props();
 
@@ -17,7 +17,7 @@
 		level: { options: { concern: { tone: 'var(--danger)' }, notable: { tone: 'var(--amber)' }, none: { tone: '#7d86a3' }, unknown: { tone: '#7d86a3', hollow: true } } },
 		has: { options: { person: { icon: UserRound }, vehicle: { icon: Car }, animal: { icon: PawPrint } } },
 		who: {
-			icon: UsersRound, note: 'People named in the listed events are offered here.',
+			icon: UsersRound, note: 'People named in any stored event are offered here.',
 			options: { recognised: { icon: UserRoundCheck }, carried: { icon: Link2 }, unknown: { icon: UserRoundSearch }, noface: { icon: UserRound } }
 		},
 		tag: { icon: MapPin },
@@ -33,6 +33,10 @@
 			options: group.options.map((option) => ({ ...option, ...(look.options?.[option.value] ?? (option.person ? { icon: UserRoundCheck } : {})) }))
 		};
 	}));
+	// The worker leaves out a camera, a place or a person that nothing matches: that is a count of none.
+	const counts = $derived(rows.counts && Object.fromEntries(groups.map((group) => [
+		group.id, Object.fromEntries(group.options.map((option) => [option.value, rows.counts[group.id]?.[option.value] ?? 0]))
+	])));
 	const first = $derived(dressed.filter((group) => group.id === 'level'));
 	const second = $derived(dressed.filter((group) => group.id !== 'level'));
 
@@ -84,14 +88,14 @@
 		<kbd aria-hidden="true">/</kbd>
 	</label>
 	<div class="chipline">
-		<FilterChips groups={first} chosen={filters.chosen} counts={rows.counts} label="Verdict filters" onchange={chips} clear={false}>
+		<FilterChips groups={first} chosen={filters.chosen} {counts} label="Verdict filters" onchange={chips} clear={false}>
 			{#snippet lead()}
 				<button class="chip lead" aria-pressed={filters.look} data-zero={rows.look === 0 ? '' : null} onclick={() => onchange({ look: !filters.look })}>
 					<Eye aria-hidden="true" />Worth a look<span class="n">{rows.look.toLocaleString('en')}</span>
 				</button>
 			{/snippet}
 		</FilterChips>
-		<FilterChips groups={second} chosen={filters.chosen} counts={rows.counts} label="Content filters" onchange={chips} dirty={filtered(filters)} onclear={clearAll} />
+		<FilterChips groups={second} chosen={filters.chosen} {counts} label="Content filters" onchange={chips} dirty={filtered(filters)} onclear={clearAll} />
 	</div>
 </div>
 
