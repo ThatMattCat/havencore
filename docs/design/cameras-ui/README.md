@@ -396,8 +396,11 @@ linked back yard event shows its visit of six events and moves along it;
 an event whose video was not kept shows its picture and report. Real data
 changed three things: a person too small for a face view is "No usable
 face", not "Not checked"; two steps in one minute show their seconds; a
-lost space; and the corner picture, which lay over a followed person at
-the left edge of a back yard picture, now steps aside. No real event was on an unavailable share that day, so that
+lost space; the corner picture, which lay over a followed person at
+the left edge of a back yard picture, now steps aside; and a box stays on
+between two samples of one track that are up to 1.5 s apart (the worker's
+own limit for one track), where it used to go out after 1 s while a
+person stood still. No real event was on an unavailable share that day, so that
 state was checked only against the invented worker.
 
 Changes of plan:

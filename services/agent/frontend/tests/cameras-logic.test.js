@@ -76,6 +76,10 @@ test('a box is drawn between two close samples and not across a gap', () => {
 	assert.equal(boxAt(points, -10), null);
 	assert.deepEqual(boxAt(points, 5200), [0.8, 0, 1, 0.2]);
 	assert.equal(boxAt([], 0), null);
+	// One track's samples can be up to 1.5 s apart (a subject standing still): the box stays on.
+	const slow = [{t: 0, box: [0, 0, 0.2, 0.2]}, {t: 1400, box: [0.14, 0, 0.34, 0.2]}, {t: 3000, box: [0.5, 0, 0.7, 0.2]}];
+	assert.deepEqual(boxAt(slow, 700).map(v => Math.round(v * 100) / 100), [0.07, 0, 0.27, 0.2]);
+	assert.equal(boxAt(slow, 2400), null, 'further apart than the worker lets one track be');
 });
 
 test('a refused event says why in words', () => {

@@ -16,6 +16,11 @@ const INK = '#10121c';
 const SHADE = '#05060ab3';
 const FONT = '600 12px "DM Sans Variable", system-ui, sans-serif';
 
+// The worker keeps one track going while its subject is seen again within
+// this long (services/camera live_post.py LOST_MS), so two samples of one
+// track can be this far apart and still be one unbroken sighting.
+const SEEN_WITHIN = 1500;
+
 /** A track's box at a moment, between the two analysed samples around it. */
 export function boxAt(points, t) {
 	let before = null, after = null;
@@ -23,7 +28,7 @@ export function boxAt(points, t) {
 		if (p.t <= t) before = p;
 		else { after = p; break; }
 	}
-	if (before && after && after.t - before.t <= 1000) {
+	if (before && after && after.t - before.t <= SEEN_WITHIN) {
 		const k = (t - before.t) / (after.t - before.t);
 		return before.box.map((v, i) => v + (after.box[i] - v) * k);
 	}
