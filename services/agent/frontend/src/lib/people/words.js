@@ -89,3 +89,33 @@ export function moreSummary(values) {
 	const set = (values.from || values.to ? 1 : 0) + (values.quality ? 1 : 0);
 	return set ? String(set) : '';
 }
+
+/**
+ * The days a list is narrowed to, for the chip that opens the date fields.
+ * @param {{ from?: string, to?: string }} values
+ */
+export function daysSummary(values) {
+	const day = (value) => new Date(value + 'T00:00').toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+	if (values.from && values.to) return values.from === values.to ? day(values.from) : `${day(values.from)} – ${day(values.to)}`;
+	if (values.from) return `from ${day(values.from)}`;
+	return values.to ? `to ${day(values.to)}` : '';
+}
+
+/**
+ * The count beside each chip of a list that is filtered where it is shown:
+ * what the chip would show with the other filters as they are.
+ * @template T
+ * @param {readonly T[]} rows
+ * @param {Record<string, string>} values
+ * @param {Record<string, readonly string[]>} options  Chip values by filter key.
+ * @param {(row: T, values: Record<string, string>) => boolean} matches
+ * @returns {Record<string, Record<string, number>>}
+ */
+export function localCounts(rows, values, options, matches) {
+	/** @type {Record<string, Record<string, number>>} */
+	const counts = {};
+	for (const [key, list] of Object.entries(options)) {
+		counts[key] = Object.fromEntries(list.map((option) => [option, rows.filter((row) => matches(row, { ...values, [key]: option })).length]));
+	}
+	return counts;
+}

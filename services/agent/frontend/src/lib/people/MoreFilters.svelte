@@ -5,7 +5,8 @@
 	let {
 		values,
 		onchange, // (patch) => void
-		sizes = false // offer the page size
+		sizes = false, // offer the page size
+		quality = true // offer the quality step; off where the page has it as chips
 	} = $props();
 </script>
 
@@ -15,14 +16,16 @@
 <label>To
 	<input class="field" type="date" value={values.to} min={values.from || undefined} onchange={(event) => onchange({ to: event.currentTarget.value })} />
 </label>
-<label>Face quality
-	<select class="field" value={values.quality} onchange={(event) => onchange({ quality: event.currentTarget.value })}>
-		<option value="">Any quality</option>
-		<option value="low">Low · below 0.40</option>
-		<option value="usable">Usable · 0.40 and up</option>
-		<option value="good">Good · 0.65 and up</option>
-	</select>
-</label>
+{#if quality}
+	<label>Face quality
+		<select class="field" value={values.quality} onchange={(event) => onchange({ quality: event.currentTarget.value })}>
+			<option value="">Any quality</option>
+			<option value="low">Low · below 0.40</option>
+			<option value="usable">Usable · 0.40 and up</option>
+			<option value="good">Good · 0.65 and up</option>
+		</select>
+	</label>
+{/if}
 {#if sizes}
 	<label>Load at a time
 		<select class="field" value={values.limit} onchange={(event) => onchange({ limit: event.currentTarget.value })}>

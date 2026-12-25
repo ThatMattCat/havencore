@@ -1,5 +1,12 @@
 <script>
-	import { onMount, onDestroy } from 'svelte';
+	// Needs review: the faces the service could not name, best photo of each
+	// visit first. The queue is short (100 at a time), so its filters apply
+	// here; they live in the address. Cards can be selected for a bulk label,
+	// ignore or delete ($lib/people/DetectionBulk). A rescan and the cleanup
+	// of unlinked activity are the page's two wider jobs.
+	import { onMount, onDestroy, untrack } from 'svelte';
+	import { goto } from '$app/navigation';
+	import { page } from '$app/state';
 	import {
 		listDetections,
 		latestRescan,
@@ -8,24 +15,47 @@
 		getFaceJob,
 		previewCleanup, deletePreview,
 	} from '$lib/api';
-	import { needsReview } from '$lib/detections';
+	import { CalendarDays, Cctv, CircleCheck, Eraser, RefreshCw, ScanFace, Search, TriangleAlert } from '$lib/icons';
+	import { activityTitle, needsReview } from '$lib/detections';
+	import * as selection from '$lib/bulk/selection.js';
+	import { active, change, defaults, href, read } from '$lib/bulk/filters.js';
+	import { QUEUE, matchesQueue } from '$lib/people/filters.js';
+	import { plural } from '$lib/people/actions.js';
+	import { cameraName, daysSummary, localCounts } from '$lib/people/words.js';
+	import ChipLine from '$lib/people/ChipLine.svelte';
+	import DetectionBulk from '$lib/people/DetectionBulk.svelte';
+	import FormChip from '$lib/people/FormChip.svelte';
+	import MoreFilters from '$lib/people/MoreFilters.svelte';
+	import PeopleHeader from '$lib/people/PeopleHeader.svelte';
+	import PickCard from '$lib/people/PickCard.svelte';
 	import RelatedReview from '$lib/components/RelatedReview.svelte';
 	import FaceReview from '$lib/components/FaceReview.svelte';
 	import DetectionPhoto from '$lib/components/DetectionPhoto.svelte';
+	import ConfirmDialog from '$lib/ui/ConfirmDialog.svelte';
+	import EmptyState from '$lib/ui/EmptyState.svelte';
+	import FilterChips from '$lib/ui/FilterChips.svelte';
+	import Skeleton from '$lib/ui/Skeleton.svelte';
+	import StatusPill from '$lib/ui/StatusPill.svelte';
+	import { show } from '$lib/ui/toasts.svelte.js';
 
-	let events = $state([]);
+	const LIMIT = 100; // faces the queue loads at a time
+
+	let events = $state.raw([]);
 	let related = $state(false);
-	let cleanup = $state(null);
+	let cleanup = $state.raw(null);
+	let cleaning = $state(false); // the cleanup panel is open
+	let cleanupError = $state('');
 	let camera = $state('');
 	let scope = $state('rejected');
-	let selected = $state(null);
+	let selected = $state.raw(null);
 	let loading = $state(true);
-	let error = $state('');
-	let statusMessage = $state('');
+	let error = $state.raw(null); // { title, text, action }
+	let ask = $state.raw(null); // the question a wider job asks first
 	let ready = $state({});
 	let failed = $state({});
+	let picked = $state.raw(selection.none());
 
-	let rescanJob = $state(null); // FaceJob | null
+	let rescanJob = $state.raw(null); // FaceJob | null
 	let rescanPending = $state(true);
 	let rescanError = $state('');
 	let running = $derived(rescanJob?.status === 'running');
@@ -34,19 +64,21 @@
 	let generation = 0;
 	let rescanTimer = null;
 	let bulkBusy = $state(false);
-	let statusTimer = null;
-	let queue = $derived(events.filter(d => needsReview(d) && !failed[d.id]));
+	const reviewable = (d) => needsReview(d) && !failed[d.id];
+	let queue = $derived(events.filter(reviewable));
+	// The filters live in the address, so a narrowed queue can be reloaded.
+	let values = $derived(read(QUEUE, page.url.searchParams));
+	let link = $derived(href(QUEUE, values, page.url));
+	let narrowed = $derived(active(QUEUE, values).length > 0);
+	let shown = $derived(narrowed ? queue.filter((d) => matchesQueue(d, values)) : queue);
+	let selectable = $derived(shown.filter((d) => Number.isSafeInteger(d.revision)));
 	// The modal already makes the list inert. Disabling the opener here
 	// would lose focus before the dialog can remember where to return.
 	let reviewBusy = $derived(loading || rescanPending || running || bulkBusy);
 	let busy = $derived(reviewBusy || selected !== null);
 	let legacy = $derived(events.some(d => d.review_eligible == null));
 
-	function flashStatus(msg) {
-		statusMessage = msg;
-		if (statusTimer) clearTimeout(statusTimer);
-		statusTimer = setTimeout(() => (statusMessage = ''), 8000);
-	}
+	const n = (value) => value.toLocaleString('en');
 
 	async function refresh() {
 		const request = ++generation;
@@ -55,35 +87,75 @@
 		events = [];
 		failed = {};
 		ready = {};
-		error = '';
+		error = null;
 		try {
-			const rows = await listDetections({ grouped: true, unknowns_only: true, limit: 100 });
-			if (request === generation && !document.hidden) events = rows;
+			const rows = await listDetections({ grouped: true, unknowns_only: true, limit: LIMIT });
+			if (request === generation && !document.hidden) {
+				events = rows;
+				// A face that left the queue leaves the selection too.
+				picked = selection.only(picked, rows.map((d) => d.id));
+			}
 		} catch {
-			if (request === generation) error = 'Could not load the review queue. Refresh to try again.';
+			if (request === generation) error = { title: 'The review queue could not be loaded', text: 'The face service did not answer. Nothing was changed.', action: 'Try again' };
 		}
 		loading = false;
 	}
 
+	function recheck(text, title = 'Check the queue again') {
+		events = [];
+		picked = selection.none();
+		error = { title, text, action: 'Check again' };
+	}
+
 	function reviewed(message, issue) {
 		selected = null;
-		if (issue) {
-			events = [];
-			error = issue;
-		} else {
-			flashStatus(message);
+		if (issue) recheck(issue);
+		else {
+			show(message);
 			refresh();
 		}
 	}
+
+	function filter(patch) {
+		let changed = values;
+		for (const [key, value] of Object.entries(patch)) changed = change(QUEUE, changed, key, value);
+		goto(href(QUEUE, changed, page.url), { replaceState: true, keepFocus: true, noScroll: true });
+	}
+	const clearFilters = () => filter(defaults(QUEUE));
+
+	const STEPS = [
+		{ value: 'good', label: 'Good', tone: 'var(--mint)' },
+		{ value: 'usable', label: 'Usable', tone: '#7d86a3' },
+		{ value: 'low', label: 'Low', tone: 'var(--amber)' }
+	];
+	let cameras = $derived([...new Set([...queue.map((d) => d.camera), values.camera].filter(Boolean))].sort()
+		.map((id) => ({ value: id, label: cameraName(id) })));
+	let groups = $derived([
+		{ id: 'quality', label: 'Face quality', options: STEPS },
+		{ id: 'camera', label: 'Camera', menu: true, icon: Cctv, options: cameras }
+	]);
+	let chosen = $derived(Object.fromEntries(['quality', 'camera'].filter((key) => values[key]).map((key) => [key, [values[key]]])));
+	let counts = $derived(localCounts(queue, values, { quality: STEPS.map((step) => step.value), camera: cameras.map((option) => option.value) }, matchesQueue));
+	// One value for a filter: a second chip of a group replaces the first.
+	function chips(wanted) {
+		const patch = {};
+		for (const key of ['quality', 'camera']) {
+			const now = wanted[key] ?? [];
+			patch[key] = now.find((item) => item !== values[key]) ?? (now.includes(values[key]) ? values[key] : '');
+		}
+		filter(patch);
+	}
+
+	// A changed filter shows a different list, so it starts with nothing selected.
+	$effect(() => {
+		link;
+		untrack(() => (picked = selection.none()));
+	});
 
 	function formatTime(iso) {
 		if (!iso) return '';
 		const d = new Date(iso);
 		return `${d.toLocaleDateString()} ${d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }).replaceAll(' ', '\u00a0')}`;
-	}
-
-	function shortCamera(entity) {
-		return entity.replace(/^camera\./, '').replace(/_(clear|fluent|main|sub)$/, '');
 	}
 
 	function formatDemographic(d) {
@@ -102,12 +174,31 @@
 		contribute_failed: 'Could not add a reference',
 	};
 
+	// A new preview over a saved one, and applying a preview, are asked first.
+	function askRescan(action) {
+		if (action === 'preview' && resumable) {
+			ask = {
+				title: 'Start a new preview?', confirm: 'Start new preview', danger: false, icon: ScanFace,
+				text: 'This replaces the saved rescan. Completed changes stay in Face events.',
+				run: () => rescan('preview')
+			};
+		} else if (action === 'apply') {
+			const matched = rescanJob?.totals.matched ?? 0;
+			ask = {
+				title: `Confirm ${plural(matched, 'previewed match', 'previewed matches')}?`, confirm: `Confirm ${plural(matched, 'match', 'matches')}`, danger: false, icon: ScanFace,
+				text: 'Each match that still agrees is confirmed. This updates Face events.',
+				facts: [
+					{ label: 'Possible matches in the preview', value: n(matched) },
+					{ label: 'Reference photos added', value: 'None' },
+					{ label: 'Faces that changed since the preview', value: 'Left as they are' }
+				],
+				run: () => rescan('apply')
+			};
+		} else rescan(action);
+	}
+
 	// Only retry reads. A lost reply can follow a committed change.
 	async function rescan(action = 'latest') {
-		if (action === 'preview' && resumable &&
-			!confirm('Start a new preview? This replaces the saved rescan. Completed changes will stay in Face events.')) return;
-		if (action === 'apply' &&
-			!confirm('Confirm the previewed matches that still agree? This updates Face events without adding reference photos.')) return;
 		const request = ++revision;
 		clearTimeout(rescanTimer);
 		rescanPending = action !== 'poll';
@@ -143,53 +234,76 @@
 		const request = generation;
 		cleanup = null;
 		bulkBusy = true;
-		error = '';
+		cleanupError = '';
 		try {
 			const result = await previewCleanup({scope, camera: camera.trim() || null});
 			if (result.scope !== scope || (result.camera ?? '') !== camera.trim() ||
 				!Number.isSafeInteger(result.events) || result.events < 0) throw new Error();
 			if (request === generation && !document.hidden) cleanup = result;
 		} catch {
-			error = 'Could not verify the cleanup preview. Check the camera and try again.';
+			cleanupError = 'Could not verify the cleanup preview. Check the camera and try again.';
 		} finally {
 			bulkBusy = false;
 		}
 	}
 
-	async function removePreview() {
-		if (!cleanup?.token || busy || !confirm(
-			`Permanently delete ${cleanup.events} events from ${cleanup.camera ?? 'all cameras'}? This may include events outside this queue. Undo will no longer be available.`
-		)) return;
-		if (scope === 'all_unknowns' && prompt('Type DELETE in uppercase to confirm.') !== 'DELETE') {
-			flashStatus('Aborted — confirmation text did not match.');
-			return;
-		}
-		bulkBusy = true;
+	// One question. For "all unlinked activity" the list of what goes carries
+	// the weight: faces nobody has looked at are in it.
+	function askCleanup() {
+		if (!cleanup?.token || busy) return;
 		const before = cleanup;
+		const where = before.camera ?? 'all cameras';
+		const unseen = Math.max(0, before.events - before.ignored);
+		const wide = scope === 'all_unknowns';
+		ask = {
+			title: `Delete ${plural(before.events, 'event')} from ${where}?`, confirm: `Delete ${plural(before.events, 'event')}`, danger: true, icon: Eraser,
+			text: [
+				`This permanently removes ${before.events === 1 ? 'this event' : `these ${n(before.events)} events`} and ${before.events === 1 ? 'its snapshot' : 'their snapshots'}. It may include events outside this queue.`,
+				'Undo will no longer be available. This cannot be undone.'
+			],
+			facts: [
+				{ label: 'Scope', value: wide ? 'All unlinked activity' : 'Ignored only', warn: wide },
+				{ label: 'Camera', value: before.camera ?? 'All cameras' },
+				{ label: 'Ignored events', value: n(before.ignored) },
+				{ label: 'Events without a face', value: n(before.no_face) },
+				...(wide ? [{ label: 'Never reviewed, deleted without a look', value: n(unseen), warn: unseen > 0 }] : []),
+				{ label: 'Snapshot files, where no other event uses them', value: n(before.snapshots) }
+			],
+			run: () => removePreview(before)
+		};
+	}
+
+	async function removePreview(before) {
+		if (cleanup !== before || busy) return;
+		bulkBusy = true;
 		cleanup = null;
 		try {
 			const result = await deletePreview({scope, camera:before.camera ?? null}, before.token);
 			if (result.rows_deleted !== before.events || result.scope !== scope ||
 				result.camera !== before.camera) throw new Error();
-			flashStatus(`Deleted ${result.rows_deleted} events (${result.files_unlinked} files).`);
+			show(`Deleted ${plural(result.rows_deleted, 'event')} (${plural(result.files_unlinked, 'file')}).`);
 			await refresh();
 		} catch {
-			events = [];
-			error = 'Cleanup changed, expired or could not be verified. Refresh and preview again.';
+			recheck('Cleanup changed, expired or could not be verified. Refresh and preview again.');
 		} finally {
 			bulkBusy = false;
 		}
+	}
+
+	function answer(run) {
+		ask = null;
+		run?.();
 	}
 
 	function clearPrivateView() {
 		if (!document.hidden) return;
 		generation++;
 		selected = null;
-		events = [];
+		ask = null;
 		cleanup = null;
+		cleanupError = '';
 		camera = '';
-		statusMessage = '';
-		error = 'Private view closed. Refresh to check the queue and any pending changes.';
+		recheck('Refresh to check the queue and any pending changes.', 'Private view closed');
 	}
 
 	onMount(() => {
@@ -201,82 +315,77 @@
 	onDestroy(() => {
 		revision++;
 		clearTimeout(rescanTimer);
-		if (statusTimer) clearTimeout(statusTimer);
 	});
 </script>
 
-<div class="page">
-	<header class="page-header">
-		<div>
-			<h1 class="page-title">Needs review</h1>
-			<p class="page-subtitle">Face service events only. Add reference photos separately in Face events.</p>
-		</div>
-		<nav class="sub-nav" aria-label="People">
-			<a href="/people">Known</a>
-			<a href="/people/detections">Face events</a>
-			<a href="/people/unknowns" class="active" aria-current="page">Needs review</a>
-		</nav>
-	</header>
+<div class="ui people">
+	<PeopleHeader title="Needs review" subtitle="Face service events only. Add reference photos separately in Face events." />
 
-	<div class="toolbar">
-		<button class="action" onclick={refresh} disabled={busy}>Refresh</button>
+	<div class="jobs">
 		<button
-			class="action"
-			onclick={() => rescan('preview')}
+			class="btn"
+			onclick={() => askRescan('preview')}
 			disabled={busy || !queue.length || legacy || !!rescanError}
 			title="Preview matches across all cameras without changing reviews"
 		>
-			Rescan faces
+			<ScanFace aria-hidden="true" />Rescan faces
 		</button>
-		<details>
-			<summary>Clean up activity</summary>
-			<p class="muted">Unlinked activity includes ignored events, unreviewed faces and events without a face.</p>
+		<button class="btn" aria-expanded={cleaning} aria-controls="cleanup" onclick={() => (cleaning = !cleaning)}>
+			<Eraser aria-hidden="true" />Clean up activity
+		</button>
+	</div>
+
+	{#if cleaning}
+		<section class="panel job" id="cleanup" aria-label="Clean up activity">
+			<p class="lead">Unlinked activity includes ignored events, unreviewed faces and events without a face.</p>
 			<div class="scope">
 				<label>Events
-					<select bind:value={scope} disabled={busy} onchange={() => cleanup = null}>
+					<select class="field" bind:value={scope} disabled={busy} onchange={() => { cleanup = null; cleanupError = ''; }}>
 						<option value="rejected">Ignored only</option>
 						<option value="all_unknowns">All unlinked activity</option>
 					</select>
 				</label>
 				<label>Camera ID · leave blank for all
-					<input list="camera-list" bind:value={camera} disabled={busy} oninput={() => cleanup = null} placeholder="All cameras" />
+					<input class="field" type="text" list="camera-list" bind:value={camera} disabled={busy} oninput={() => { cleanup = null; cleanupError = ''; }} placeholder="All cameras" />
 					<datalist id="camera-list">
 						{#each [...new Set(events.map(d => d.camera))] as id}<option value={id}></option>{/each}
 					</datalist>
 				</label>
-				<button class="action" onclick={checkCleanup} disabled={busy}>Preview cleanup</button>
+				<button class="btn" onclick={checkCleanup} disabled={busy}>Preview cleanup</button>
 			</div>
+			{#if cleanupError}<p class="issue" role="alert">{cleanupError}</p>{/if}
 			{#if cleanup}
 				<p role="status">{cleanup.camera ?? 'All cameras'} · {cleanup.events} events · {cleanup.ignored} ignored · {cleanup.no_face} without a face · {cleanup.snapshots} snapshot paths. Shared files stay. Preview expires after two minutes.</p>
 				{#if cleanup.token && cleanup.events}
-					<button class="action danger" onclick={removePreview} disabled={busy}>Delete previewed events</button>
+					<button class="btn danger" onclick={askCleanup} disabled={busy}>Delete previewed events</button>
 				{/if}
 			{/if}
-		</details>
-	</div>
+		</section>
+	{/if}
 
 	{#if rescanError}
-		<div class="scan">
-			<p role="alert">{rescanError}</p>
-			<button class="action" disabled={rescanPending} onclick={() => rescan()}>Check rescan status</button>
+		<div class="panel job scan">
+			<p class="issue" role="alert">{rescanError}</p>
+			<button class="btn" disabled={rescanPending} onclick={() => rescan()}>Check rescan status</button>
 		</div>
 	{:else if rescanJob}
 		{@const t = rescanJob.totals}
 		{@const preview = rescanJob.dry_run}
 		{@const cancelling = rescanJob.phase === 'cancelling'}
-		<section class="scan" aria-label="Rescan details">
+		<section class="panel job scan" aria-label="Rescan details">
 			<div class="scan-info">
 				<div class="scan-head" role="status">
-					<strong>{preview ? 'Match preview' : 'Face rescan'} · {cancelling ? 'Stopping' :
+					<strong>{preview ? 'Match preview' : 'Face rescan'}</strong>
+					<StatusPill tone={cancelling || running ? 'busy' : rescanJob.status === 'done' ? 'ok' : 'warn'}>{cancelling ? 'Stopping' :
 						running ? 'In progress' : rescanJob.status === 'done' ? 'Complete' :
-						rescanJob.status === 'error' ? 'Interrupted' : 'Stopped'}</strong>
-					<span>{t.processed} of {rescanJob.total} checked</span>
+						rescanJob.status === 'error' ? 'Interrupted' : 'Stopped'}</StatusPill>
+					<span class="num">{t.processed} of {rescanJob.total} checked</span>
 					{#if rescanJob.started_at}<span>Started {formatTime(rescanJob.started_at * 1000)}</span>{/if}
 				</div>
 				{#if running && rescanJob.total}
 					<progress aria-label="Faces checked" value={t.processed} max={rescanJob.total}></progress>
 				{/if}
-				<ul aria-label="Results">
+				<ul aria-label="Results" class="num">
 					<li class="matches">{t.matched} {preview ? (t.matched === 1 ? 'possible match' : 'possible matches') : 'confirmed'}</li>
 					<li>{t.no_match} unmatched</li>
 					<li>{t.skipped_missing_snapshot} missing {t.skipped_missing_snapshot === 1 ? 'photo' : 'photos'}</li>
@@ -295,73 +404,116 @@
 				{/if}
 			</div>
 			{#if running}
-				<button class="action" disabled={cancelling || rescanPending}
+				<button class="btn" disabled={cancelling || rescanPending}
 					onclick={() => rescan('cancel')}>Cancel rescan</button>
 			{:else if resumable}
-				<button class="action" disabled={busy} onclick={() => rescan('resume')}>
+				<button class="btn" disabled={busy} onclick={() => rescan('resume')}>
 					{preview ? 'Resume preview' : 'Resume rescan'}
 				</button>
 			{:else if preview && t.matched}
-				<button class="primary" disabled={busy || legacy} onclick={() => rescan('apply')}>Apply matches</button>
+				<button class="btn primary" disabled={busy || legacy} onclick={() => askRescan('apply')}>Apply matches</button>
 			{/if}
 		</section>
 	{/if}
 
-	{#if statusMessage}
-		<div class="status-banner" role="status">{statusMessage}</div>
+	{#if queue.length || narrowed}
+		<ChipLine label="Review filters" dirty={narrowed} onclear={clearFilters}>
+			<FilterChips {groups} {chosen} {counts} label="Review filters" onchange={chips} clear={false} />
+			<FormChip label="Dates" icon={CalendarDays} summary={daysSummary(values)}>
+				<MoreFilters {values} onchange={filter} quality={false} />
+			</FormChip>
+		</ChipLine>
 	{/if}
 
-	{#if error}
-		<div class="error-banner" role="alert">{error}</div>
-	{/if}
-
-	{#if loading}
-		<p class="muted">Loading review queue...</p>
-	{:else if !error || events.length}
-		<p class="summary" role="status">Faces shown · {queue.length}</p>
-		{#if legacy}
-			<p class="muted">Some events lack review information and appear only in Face events.</p>
+	{#snippet what()}
+		{#if loading}
+			<Skeleton width="150px" height="14px" />
+		{:else if !error}
+			<span role="status">
+				{#if narrowed}
+					<strong>{n(shown.length)} of {n(queue.length)} {queue.length === 1 ? 'face' : 'faces'}</strong> {shown.length === 1 ? 'matches' : 'match'}
+				{:else}
+					<strong>{n(queue.length)} {queue.length === 1 ? 'face' : 'faces'}</strong> to review
+				{/if}
+			</span>
 		{/if}
-		{#if Object.keys(failed).length}
-			<p class="muted">Photo unavailable. Refresh to check again.</p>
-		{:else if !queue.length && !legacy}
-			<p class="muted">No faces to review.</p>
-		{/if}
-		<div class="list">
-			{#each queue as d (d.id)}
-				<article class="row">
-					<DetectionPhoto event={d} large onready={() => (ready[d.id] = true)} onmissing={() => (failed[d.id] = true)} />
-					<div class="body">
-						<div class="meta-line">
-							<span class="cam">{shortCamera(d.camera)}</span>
-							<span class="time">{formatTime(d.captured_at)}</span>
-							{#if d.confidence != null}
-								<span class="conf">closest match {d.confidence.toFixed(2)}</span>
-							{/if}
-							{#if d.quality_score != null}
-								<span class="conf">quality {d.quality_score.toFixed(2)}</span>
-							{/if}
-							{#if formatDemographic(d)}
-								<span class="conf" title="InsightFace estimate — display only">{formatDemographic(d)}</span>
-							{/if}
-						</div>
+	{/snippet}
+	{#snippet tools()}
+		<button class="btn sm refresh" onclick={refresh} disabled={busy}><RefreshCw aria-hidden="true" /><span>Refresh</span></button>
+	{/snippet}
 
-						{#if !ready[d.id]}
-							<p class="muted">Loading photo…</p>
-						{:else}
-							<button class="primary review" disabled={reviewBusy}
-								onclick={() => { statusMessage = ''; related = false; selected = d; }}>Review face</button>
-							{#if d.group_revision}
-								{#if d.appearances > 1}<span class="muted">Best of {d.appearances} available photos</span>{/if}
-								<button class="action review" disabled={reviewBusy}
-									onclick={() => { statusMessage = ''; related = true; selected = d; }}>Related appearances</button>
-							{/if}
-						{/if}
+	<DetectionBulk
+		rows={loading || error ? [] : selectable} open={reviewable} {picked} onpick={(changed) => (picked = changed)}
+		noun="faces" label="Faces to review" busy={reviewBusy} ondone={refresh} {what} {tools}
+	>
+		{#if error}
+			<EmptyState icon={TriangleAlert} tone="bad" title={error.title} text={error.text} action={error.action} onaction={refresh} />
+		{:else if loading}
+			<div class="cards" role="status" aria-busy="true" aria-label="Loading the review queue">
+				{#each [0.6, 0.45, 0.52, 0.4] as width}
+					<div class="sk-card">
+						<Skeleton width="180px" height="135px" radius="6px" />
+						<span><Skeleton width="{width * 100}%" height="14px" /><Skeleton width="{width * 130}%" height="11px" /><Skeleton width="110px" height="34px" radius="10px" /></span>
 					</div>
-				</article>
-			{/each}
-		</div>
-	{/if}
+				{/each}
+			</div>
+		{:else}
+			{#if legacy}
+				<p class="note">Some events lack review information and appear only in Face events.</p>
+			{/if}
+			{#if events.length >= LIMIT}
+				<p class="note">The queue loads {LIMIT} faces at a time. More may wait behind these.</p>
+			{/if}
+			{#if Object.keys(failed).length}
+				<p class="note">Photo unavailable. Refresh to check again.</p>
+			{:else if !queue.length && !legacy}
+				<EmptyState icon={CircleCheck} tone="good" title="All caught up" text="No faces to review." />
+			{:else if !shown.length && queue.length}
+				<EmptyState icon={Search} title="No face matches" text={`The filters look at the ${plural(queue.length, 'face')} that ${queue.length === 1 ? 'waits' : 'wait'} for a review.`} action="Clear filters" onaction={clearFilters} />
+			{/if}
+			{#if shown.length}
+				<div class="cards">
+					{#each shown as d (d.id)}
+						<PickCard id={d.id} label={`Select face from ${cameraName(d.camera)}, ${formatTime(d.captured_at)}`}>
+							<DetectionPhoto event={d} large onready={() => (ready[d.id] = true)} onmissing={() => (failed[d.id] = true)} />
+							<div class="body">
+								<span class="name">{activityTitle(d)}</span>
+								<div class="line where">
+									<span class="cam">{cameraName(d.camera)}</span>
+									<span class="time num">{formatTime(d.captured_at)}</span>
+								</div>
+								<div class="line meta num">
+									{#if d.confidence != null}
+										<span>closest match {d.confidence.toFixed(2)}</span>
+									{/if}
+									{#if d.quality_score != null}
+										<span>quality {d.quality_score.toFixed(2)}</span>
+									{/if}
+									{#if formatDemographic(d)}
+										<span title="InsightFace estimate — display only">{formatDemographic(d)}</span>
+									{/if}
+								</div>
+
+								{#if !ready[d.id]}
+									<p class="meta">Loading photo…</p>
+								{:else}
+									<div class="line acts">
+										<button class="btn primary review" disabled={reviewBusy}
+											onclick={() => { related = false; selected = d; }}>Review face</button>
+										{#if d.group_revision}
+											<button class="btn review" disabled={reviewBusy}
+												onclick={() => { related = true; selected = d; }}>Related appearances</button>
+										{/if}
+									</div>
+									{#if d.group_revision && d.appearances > 1}<span class="meta">Best of {d.appearances} available photos</span>{/if}
+								{/if}
+							</div>
+						</PickCard>
+					{/each}
+				</div>
+			{/if}
+		{/if}
+	</DetectionBulk>
 </div>
 
 {#if selected && related}
@@ -370,192 +522,51 @@
 	<FaceReview event={selected} onclose={() => (selected = null)} onresult={reviewed} />
 {/if}
 
+{#if ask}
+	<ConfirmDialog title={ask.title} text={ask.text} facts={ask.facts ?? []} confirm={ask.confirm} danger={ask.danger} icon={ask.icon}
+		onconfirm={() => answer(ask.run)} oncancel={() => answer()} />
+{/if}
+
 <style>
-	.page {
-		overflow-wrap:anywhere;
-		max-width: 1100px;
-		margin: 0 auto;
-	}
-	.page-header {
-		display: flex;
-		justify-content: space-between;
-		align-items: flex-end;
-		gap: 16px;
-		margin-bottom: 20px;
-	}
-	.page-title {
-		font-size: 1.6875rem;
-		font-weight: 600;
-		color: var(--heading);
-	}
-	.page-subtitle {
-		color: var(--muted);
-		font-size: 0.8125rem;
-		margin-top: 2px;
-	}
-	.error-banner {
-		background: rgba(239, 68, 68, 0.08);
-		border: 1px solid rgba(239, 68, 68, 0.4);
-		color: #fca5a5;
-		padding: 10px 14px;
-		border-radius: 8px;
-		margin-bottom: 16px;
-		font-size: 0.8125rem;
-	}
-	.status-banner {
-		overflow-wrap: anywhere;
-		background: rgba(34, 197, 94, 0.08);
-		border: 1px solid rgba(34, 197, 94, 0.35);
-		color: #86efac;
-		padding: 10px 14px;
-		border-radius: 8px;
-		margin-bottom: 12px;
-		font-size: 0.8125rem;
-	}
-	.toolbar {
-		display: flex;
-		gap: 8px;
-		flex-wrap: wrap;
-		margin-bottom: 14px;
-	}
-	.scope { display:flex; flex-wrap:wrap; align-items:end; gap:10px; margin:12px 0; }
-	.scope label { display:grid; gap:6px; min-width:0; }
-	.scope input, .scope select { min-width:0; background:var(--canvas); color:var(--text);
-		border:1px solid var(--strong-edge); padding:8px; border-radius:6px; }
-	details button, .scope input, .scope select { min-height:44px; }
-	details p { overflow-wrap:anywhere; }
-	details { font-size: 0.8125rem; }
-	summary {
-		cursor: pointer;
-		color: var(--secondary);
-		padding: 8px;
-	}
-	details[open] {
-		width: 100%;
-		padding: 0 10px 10px;
-		background: var(--panel);
-		border: 1px solid var(--edge);
-		border-radius: 10px;
-	}
-	details[open] summary { padding-left: 0; }
-	details .action { margin-top: 8px; }
-	.action {
-		background: var(--edge);
-		color: var(--text);
-		border: 0;
-		padding: 8px 14px;
-		border-radius: 6px;
-		font-size: 0.8125rem;
-		font-weight: 500;
-		cursor: pointer;
-	}
-	.action:hover:not(:disabled) {
-		background: var(--strong-edge);
-	}
-	.toolbar .action.danger {
-		background: rgba(239, 68, 68, 0.15);
-		color: var(--danger);
-	}
-	.toolbar .action.danger:hover:not(:disabled) {
-		background: rgba(239, 68, 68, 0.25);
-	}
-	.toolbar .action:disabled {
-		opacity: 0.5;
-		cursor: not-allowed;
-	}
-	.scan {
-		display: flex;
-		align-items: center;
-		flex-wrap: wrap;
-		gap: 14px 24px;
-		padding: 16px;
-		border-radius: var(--radius);
-		border: 1px solid var(--strong-edge);
-		background: var(--panel);
-		font-size: 0.8125rem;
-		margin-bottom: 18px;
-	}
+	.people { overflow-wrap: anywhere; }
+	.jobs { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin-bottom: 14px; }
+	.job { margin-bottom: 14px; padding: 16px; font-size: 13px; line-height: 1.5; color: var(--secondary); }
+	.job p { margin-top: 8px; }
+	.job .lead { margin-top: 0; }
+	.job .issue { color: var(--amber); }
+	.scope { display: flex; flex-wrap: wrap; align-items: end; gap: 10px; margin-top: 12px; }
+	.scope label { display: grid; gap: 6px; min-width: 0; font-size: 12.5px; color: var(--secondary); }
+	.job > .btn { margin-top: 12px; }
+	.scan { display: flex; align-items: center; flex-wrap: wrap; gap: 14px 24px; }
+	.scan > .btn { margin-top: 0; min-height: 40px; white-space: normal; }
 	.scan-info { flex: 1 1 400px; min-width: 0; }
-	.scan-head, .scan ul { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 16px; }
-	.scan-head strong { color: var(--heading); font-size: 0.9375rem; }
-	.scan-head span { color: var(--secondary); }
-	.scan ul { list-style: none; margin-top: 8px; color: var(--text); font-variant-numeric: tabular-nums; }
+	.scan-head, .scan ul { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; }
+	.scan-head strong { color: var(--heading); font-size: 15px; font-weight: 620; }
+	.scan ul { list-style: none; margin-top: 10px; color: var(--text); }
 	.matches { color: var(--accent); font-weight: 600; }
-	.scan-info p { margin-top: 6px; color: var(--muted); }
-	.scan progress { display: block; width: 100%; height: 8px; margin-top: 10px; }
-	.scan button { min-height: 40px; }
-	.scan p[role="alert"] { flex: 1 1 340px; }
-	.scan p[role="alert"], .scan-info p.issue { color: var(--amber); }
-	.muted {
-		color: var(--muted);
-		font-size: 0.8125rem;
-	}
-	.summary {
-		color: var(--secondary);
-		font-size: 0.875rem;
-	}
-	.list {
-		margin-top: 12px;
-		display: flex;
-		flex-direction: column;
-		gap: 12px;
-	}
-	.row {
-		display: flex;
-		flex-wrap: wrap;
-		gap: 16px;
-		background: var(--panel);
-		border: 1px solid var(--edge);
-		border-radius: var(--radius);
-		padding: 14px;
-	}
-	.body {
-		flex: 1 1 auto;
-		display: flex;
-		flex-direction: column;
-		justify-content: center;
-		gap: 12px;
-	}
-	.meta-line {
-		display: flex;
-		flex-wrap: wrap;
-		gap: 14px;
-		align-items: center;
-		font-size: 0.75rem;
-		color: var(--muted);
-	}
-	.cam {
-		font-family: ui-monospace, SFMono-Regular, monospace;
-		color: var(--accent);
-	}
-	.time {
-		color: var(--muted);
-	}
-	.conf {
-		color: var(--muted);
-	}
-	.review { align-self: flex-start; min-height: 44px; }
-	button.primary {
-		background: var(--primary);
-		color: white;
-		border: 0;
-		padding: 7px 14px;
-		border-radius: 6px;
-		font-size: 0.8125rem;
-		font-weight: 500;
-		cursor: pointer;
-	}
-	button.primary:hover:not(:disabled) {
-		background: #5558e6;
-	}
-	button:disabled {
-		opacity: 0.5;
-		cursor: not-allowed;
-	}
-	.body { min-width: 0; overflow-wrap: anywhere; }
-	@media(max-width: 630px) {
-		.row { flex-direction: column; }
-		.toolbar .action, summary, .scan button { min-height: 44px; }
-		summary { padding-block: 13px; }
+	.scan progress { display: block; width: 100%; height: 8px; margin-top: 10px; accent-color: var(--primary); }
+	.scan p[role='alert'] { flex: 1 1 340px; margin-top: 0; }
+	.cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 440px), 1fr)); gap: 10px; padding: 12px; }
+	.sk-card { display: grid; grid-template-columns: 180px minmax(0, 1fr); gap: 14px; align-items: center; padding: 12px; border: 1px solid var(--edge); border-radius: var(--radius-card); }
+	.sk-card span { display: grid; gap: 10px; }
+	.note { padding: 10px 16px 0; font-size: 13px; line-height: 1.5; color: var(--muted); }
+	.body { flex: 1 1 11rem; min-width: 0; display: flex; flex-direction: column; justify-content: center; align-items: flex-start; gap: 7px; }
+	.name { font-size: 14.5px; font-weight: 620; color: var(--heading); letter-spacing: -.01em; }
+	.line { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; font-size: 13px; color: var(--secondary); max-width: 100%; }
+	.where { gap: 4px 10px; }
+	.cam { color: var(--text); font-weight: 520; }
+	.time { color: var(--muted); font-size: 12.5px; }
+	.meta { gap: 2px 12px; font-size: 12px; color: var(--muted); }
+	.acts { margin-top: 4px; }
+	/* The two ways into a review follow the reader's text size and may wrap. */
+	.people .review { min-height: 2.75rem; padding-block: 0.3rem; font-size: 0.8125rem; white-space: normal; text-align: left; }
+	@media (max-width: 640px) {
+		.jobs .btn { flex: 1 1 0; min-width: min(100%, 9.5rem); white-space: normal; }
+		/* The heading keeps one line: Refresh is its icon. */
+		.refresh { min-width: 44px; padding-inline: 0; }
+		.refresh span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+		.cards { padding: 10px; }
+		.sk-card { grid-template-columns: 1fr; }
+		.scan > .btn { min-height: 44px; }
 	}
 </style>

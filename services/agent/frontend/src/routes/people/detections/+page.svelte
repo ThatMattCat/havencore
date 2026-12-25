@@ -186,7 +186,7 @@
 		selected = null;
 		if (issue) {
 			detections = [];
-			error = { title: 'Check the list again', text: issue, action: 'Refresh' };
+			error = { title: 'Check the list again', text: issue, action: 'Check again' };
 		} else {
 			refresh();
 			show(result);

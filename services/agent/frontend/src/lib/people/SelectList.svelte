@@ -82,6 +82,16 @@
 		const card = document.activeElement?.closest?.('[data-pick]');
 		return card && root?.contains(card) ? card.dataset.pick : null;
 	}
+	// A menu takes the focus a frame after it opens. Esc before that, with the
+	// focus still on its chip, closes the menu and leaves the selection alone.
+	function guard(event) {
+		if (event.key !== 'Escape') return;
+		const chip = document.activeElement?.closest?.('.chip.menu[aria-expanded="true"]');
+		if (!chip || !chip.closest('.ui')) return;
+		event.preventDefault();
+		event.stopImmediatePropagation();
+		chip.click();
+	}
 	function keys(event) {
 		if (event.defaultPrevented || event.altKey || busy || !ids.length || elsewhere(event)) return;
 		if (event.ctrlKey || event.metaKey) {
@@ -106,7 +116,7 @@
 	}
 </script>
 
-<svelte:window onkeydown={keys} />
+<svelte:window onkeydown={keys} onkeydowncapture={guard} />
 
 {#snippet extra()}
 	{@render tools?.()}
