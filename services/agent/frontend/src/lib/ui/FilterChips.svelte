@@ -3,15 +3,18 @@
 	// options; a menu chip for a group that grows (people, cameras, places).
 	// "Or" within a group, "and" between groups; a count of 0 dims a chip.
 	// The page keeps `chosen` (and puts it in the address with chips.js).
-	import { ChevronDown } from '$lib/icons';
+	import { ChevronDown, X } from '$lib/icons';
 	import { any, toggle } from './chips.js';
 
 	let {
-		groups, // [{ id, label, menu, icon, options: [{ value, label, tone, icon }] }]
+		groups, // [{ id, label, menu, icon, note, options: [{ value, label, tone, hollow, icon }] }]
 		chosen = {}, // { groupId: [values] }
 		counts = null, // { groupId: { value: n } }, from chips.js counts()
 		label = 'Filters',
 		onchange, // (chosen) => void
+		clear = true, // offer "Clear filters" here (off for all but one of several rows of chips)
+		dirty = false, // something outside `chosen` is set that "Clear filters" also clears
+		onclear = null, // () => void, when it clears more than `chosen`
 		lead // a snippet for the page's one saved combination, shown first
 	} = $props();
 
@@ -80,17 +83,21 @@
 					<ChevronDown aria-hidden="true" />
 				</button>
 				{#if open === group.id}
+					<!-- svelte-ignore a11y_no_static_element_interactions -->
+					<div class="menu-shade" aria-hidden="true" onpointerdown={() => close(false)}></div>
 					<!-- svelte-ignore a11y_interactive_supports_focus -->
 					<div class="pop" role="menu" aria-label={group.label} onkeydown={menuKeys}>
+						<div class="pop-head" role="presentation">{group.label}</div>
 						{#each group.options as option (option.value)}
 							{@const n = count(group, option)}
 							<button
 								role="menuitemcheckbox" aria-checked={values.includes(option.value)}
 								data-zero={n === 0 ? '' : null} onclick={() => set(group, option)}
 							>
-								<span class="box"></span>{option.label}{#if n !== undefined}<span class="n">{n.toLocaleString('en')}</span>{/if}
+								<span class="box"></span>{#if option.icon}<option.icon aria-hidden="true" />{/if}<span class="name">{option.label}</span>{#if n !== undefined}<span class="n">{n.toLocaleString('en')}</span>{/if}
 							</button>
 						{/each}
+						{#if group.note}<p role="presentation">{group.note}</p>{/if}
 					</div>
 				{/if}
 			</div>
@@ -102,12 +109,14 @@
 						class="chip" aria-pressed={picked(group).includes(option.value)}
 						data-zero={n === 0 ? '' : null} onclick={() => set(group, option)}
 					>
-						{#if option.icon}<option.icon aria-hidden="true" />{:else if option.tone}<i class="dot" style:color={option.tone}></i>{/if}
+						{#if option.icon}<option.icon aria-hidden="true" />{:else if option.tone}<i class="dot" class:hollow={option.hollow} style:color={option.tone}></i>{/if}
 						{option.label}{#if n !== undefined}<span class="n">{n.toLocaleString('en')}</span>{/if}
 					</button>
 				{/each}
 			</div>
 		{/if}
 	{/each}
-	{#if any(chosen)}<button class="btn quiet sm clear" onclick={() => onchange({})}>Clear filters</button>{/if}
+	{#if clear && (any(chosen) || dirty)}
+		<button class="btn quiet sm clear" onclick={() => (onclear ? onclear() : onchange({}))}><X aria-hidden="true" />Clear filters</button>
+	{/if}
 </div>

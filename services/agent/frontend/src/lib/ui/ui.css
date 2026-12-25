@@ -65,7 +65,7 @@
 
 /* Filter chips */
 .ui .chips { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
-.ui .chip-group { display: flex; gap: 6px; align-items: center; }
+.ui .chip-group { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; min-width: 0; }
 /* One divider, after the lead chip. A divider before every group would start a wrapped row. */
 .ui .chip.lead + .chip-group::before { content: ''; width: 1px; height: 18px; background: var(--edge); margin: 0 5px; }
 .ui .chip-group + :is(.chip-group, .chip-menu), .ui .chip-menu + .chip-group { margin-left: 6px; }
@@ -73,10 +73,14 @@
 .ui .chip { display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 0 7px 0 10px; border-radius: var(--radius-pill); border: 1px solid var(--edge); background: var(--panel); color: var(--secondary); font-size: 13px; font-weight: 520; white-space: nowrap; cursor: pointer; flex: none; }
 .ui .chip svg { width: 15px; height: 15px; color: var(--muted); }
 .ui .chip .dot { width: 7px; height: 7px; border-radius: 50%; flex: none; margin: 0 1px; background: currentColor; }
+.ui .chip .dot.hollow { background: transparent; box-shadow: inset 0 0 0 1.5px currentColor; }
 .ui .chip:hover { background: var(--hover); color: var(--heading); border-color: var(--strong-edge); }
 .ui .chip:active { transform: translateY(.5px); }
 .ui .chip .n { font-size: 11px; font-weight: 600; font-variant-numeric: tabular-nums; color: var(--muted); background: var(--well); border-radius: 10px; padding: 1px 6px; min-width: 20px; text-align: center; }
-.ui .chip b { font-weight: 620; color: var(--accent); }
+.ui .chip b { font-weight: 620; color: var(--accent); max-width: 140px; overflow: hidden; text-overflow: ellipsis; }
+.ui .chip.menu > svg:last-child { width: 14px; height: 14px; margin-left: -1px; transition: transform .16s; }
+.ui .chip.menu[aria-expanded=true] { border-color: var(--accent); color: var(--heading); }
+.ui .chip.menu[aria-expanded=true] > svg:last-child { transform: rotate(180deg); }
 .ui .chip[aria-pressed=true] { background: var(--selected); border-color: var(--selected-edge); color: var(--accent); }
 .ui .chip[aria-pressed=true] svg { color: inherit; }
 .ui .chip[aria-pressed=true] .n { background: var(--well-on); color: #d6c7ff; }
@@ -87,6 +91,11 @@
 .ui .pop { position: absolute; top: calc(100% + 6px); left: 0; z-index: 40; width: max-content; min-width: 250px; max-width: min(92vw, 360px); padding: 6px; border-radius: 14px; background: #1d2132; border: 1px solid var(--strong-edge); box-shadow: var(--float); animation: ui-pop .14s ease; }
 .ui .pop [role=menuitemcheckbox] { display: flex; align-items: center; gap: 9px; width: 100%; height: 36px; padding: 0 8px; border-radius: 9px; font-size: 13px; font-weight: 500; color: var(--text); text-align: left; white-space: nowrap; }
 .ui .pop [role=menuitemcheckbox]:hover { background: var(--hover); color: var(--heading); }
+.ui .pop [role=menuitemcheckbox] svg { width: 15px; height: 15px; color: var(--muted); flex: none; }
+.ui .pop [role=menuitemcheckbox] .name { overflow: hidden; text-overflow: ellipsis; }
+.ui .pop-head { display: flex; align-items: center; min-height: 30px; padding: 0 9px; font-size: 10.5px; font-weight: 700; letter-spacing: 1.2px; text-transform: uppercase; color: var(--muted); }
+.ui .pop p { padding: 7px 9px 4px; margin-top: 4px; border-top: 1px solid var(--edge); font-size: 12px; line-height: 1.45; color: var(--muted); white-space: normal; }
+.ui .menu-shade { display: none; }
 .ui .pop [role=menuitemcheckbox] .n { margin-left: auto; padding-left: 14px; font-size: 12px; font-variant-numeric: tabular-nums; color: var(--muted); }
 .ui .pop [role=menuitemcheckbox][data-zero]:not([aria-checked=true]) { opacity: .5; }
 .ui .pop .box { width: 16px; height: 16px; border-radius: 5px; border: 1.5px solid #4b5170; background: var(--canvas); display: grid; place-items: center; flex: none; }
@@ -216,6 +225,7 @@
 	.ui .chip-menu { position: static; }
 	.ui .pop { position: fixed; left: 8px; right: 8px; bottom: 8px; top: auto; width: auto; max-width: none; z-index: 70; padding: 8px 8px 10px; border-radius: 18px; animation: ui-toast .18s ease; }
 	.ui .pop [role=menuitemcheckbox] { height: 48px; font-size: 14px; }
+	.ui .menu-shade { display: block; position: fixed; inset: 0; z-index: 65; background: #03050d99; }
 	.ui .pick, .ui.pick { width: 44px; height: 44px; }
 	.ui.sheet { padding: 20px; }
 	.ui.sheet .buttons .btn { flex: 1 1 auto; }
