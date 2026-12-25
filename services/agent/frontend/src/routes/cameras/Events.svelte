@@ -325,6 +325,21 @@
 		}));
 	}
 
+	// An animal subject's one species over all its tracks. A track's own label can be wrong.
+	const titleOf = (subject) =>
+		subject.name ?? (subject.label === 'animal' && subject.species ? subject.species.name ?? 'animal' : subject.type) ?? subject.label;
+	const SPECIES_BY = { detector: 'the detector', model: 'the chat model from one picture', 'detector+model': 'the detector and the chat model' };
+
+	function speciesNote(subject) {
+		const found = subject.label === 'animal' ? subject.species : null;
+		if (!found) return '';
+		if (found.name) return ` · species ${found.sure} confidence, by ${SPECIES_BY[found.source] ?? found.source}${found.detector && found.detector !== found.name ? ` (the detector said ${found.detector})` : ''}`;
+		return ` · species not settled${found.detector ? `, the detector said ${found.detector}` : ''}${found.model?.answer === 'none' ? ', the chat model saw no animal' : ''}`;
+	}
+
+	// "20261224-154259-backyard_left_cam" as a time of day.
+	const clockOf = (id) => `${id.slice(9, 11)}:${id.slice(11, 13)}:${id.slice(13, 15)}`;
+
 	const seconds = (subject) => subject.rows.reduce((sum, t) => sum + t.points.at(-1).t - t.points[0].t, 0) / 1000;
 
 	function faceNote(track) {
@@ -404,7 +419,7 @@
 					}
 					last = track.points.at(-1);
 					const box = boxAt(track.points, t);
-					if (box) rect(box, color, subject.name ?? subject.type ?? subject.label);
+					if (box) rect(box, color, titleOf(subject));
 				}
 			}
 		}
@@ -543,9 +558,20 @@
 			<div class="verdict">
 				<span class="badge {levelOf(detail.verdict)}">{levelWord(detail.verdict)}</span>
 				<span class="reason">{detail.verdict.reason ?? `No verdict: ${detail.verdict.error ?? 'not judged'}.`}</span>
+				{#if detail.verdict.stands === 'picture'}<span class="pill" title="The chat model looked at one wide frame and one close crop">Pictures checked</span>{/if}
 				<span class="meta">
 					{detail.verdict.by?.startsWith('rule') ? 'Decided by a rule' : 'Judged by the chat model'} · {when(detail.verdict.at)}
 				</span>
+				{#if detail.verdict.picture}
+					<span class="looked">
+						{#if detail.verdict.stands === 'picture'}
+							In the pictures: {detail.verdict.picture.seen}
+							{#if detail.verdict.text.level !== detail.verdict.level} From the facts alone it was {LEVELS[detail.verdict.text.level].toLowerCase()}: {detail.verdict.text.reason}{/if}
+						{:else}
+							Pictures were not used: {detail.verdict.picture.error}.
+						{/if}
+					</span>
+				{/if}
 				<button class="btn sm" onclick={() => judge(detail.id)}>Judge again</button>
 				<span class="asked">
 					Was this right?
@@ -594,14 +620,25 @@
 							</span>
 						{/each}
 						<span class="dot" style:background={COLORS[track.label]}></span>
-						<strong>{track.name ?? track.type ?? track.label}</strong>
+						<strong>{titleOf(track)}</strong>
 						<span class="meta">
-							{seconds(track).toFixed(1)} s in view{track.rows.length > 1 ? ` in ${track.rows.length} joined pieces` : ''}{track.static ? ' · still' : ''}{track.confidence ? ` · match ${track.confidence}` : ''}{faceNote(track)}
+							{seconds(track).toFixed(1)} s in view{track.rows.length > 1 ? ` in ${track.rows.length} joined pieces` : ''}{track.static ? ' · still' : ''}{track.confidence ? ` · match ${track.confidence}` : ''}{faceNote(track)}{speciesNote(track)}
 						</span>
 						<button class="btn sm" onclick={() => { if (video) video.currentTime = Math.max(0, (track.rows[0].points[0].t - (detail.video?.offset_ms ?? 0)) / 1000); }}>Jump</button>
 						{#if track.zones?.summary}
 							<span class="where">{track.zones.summary[0].toUpperCase() + track.zones.summary.slice(1)}.</span>
 						{/if}
+						{#if track.carried}
+							<span class="where carried">Probably {track.carried.name}, carried over from the event at {clockOf(track.carried.event)}. Not recognised in this event.</span>
+						{/if}
+						{#each [['continues_from', 'Continues from'], ['continues_in', 'Continues in']] as [key, words] (key)}
+							{#if track[key]}
+								<span class="where">
+									{words} <button class="btn sm" title={track[key].why} onclick={() => open(track[key].event)}>the event at {clockOf(track[key].event)}</button>
+									{(track[key].gap_ms / 1000).toFixed(0)} s {key === 'continues_from' ? 'earlier' : 'later'} · link {track[key].strength}
+								</span>
+							{/if}
+						{/each}
 						{#if track.joins?.length}
 							<ol class="joins">
 								{#each track.joins as join (join.from + join.to)}
@@ -727,6 +764,7 @@
 				{#if event.verdict}
 					<span class="meta" title={event.verdict.reason ?? event.verdict.error ?? ''}>
 						<span class="badge {levelOf(event.verdict)}">{levelWord(event.verdict)}</span>
+						{#if event.verdict.pictures}<span title={event.verdict.seen ?? ''}>· pictures checked</span>{/if}
 						{#if event.verdict.level && event.verdict.level !== 'none'}{event.verdict.reason}{/if}
 						{#if event.feedback}· you said {event.feedback.right === false ? 'wrong' : event.feedback.right ? 'right' : 'noted'}{/if}
 					</span>
@@ -771,6 +809,8 @@
 	.dot { width: 10px; height: 10px; border-radius: 50%; }
 	.joins { flex-basis: 100%; list-style: none; margin: 0; padding: 0 0 0 20px; display: grid; gap: 4px; color: var(--muted); font-size: .8125rem; }
 	.where { flex-basis: 100%; padding-left: 20px; font-size: .8125rem; color: var(--secondary); }
+	.where.carried { color: #ffb86b; }
+	.looked { flex-basis: 100%; font-size: .8125rem; color: var(--secondary); }
 	.joins li { gap: 8px; flex-wrap: nowrap; align-items: baseline; }
 	.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 12px; margin-top: 10px; }
 	.event { display: grid; gap: 4px; text-align: left; background: transparent; border: 1px solid transparent; border-radius: 12px; padding: 8px; color: inherit; cursor: pointer; }
