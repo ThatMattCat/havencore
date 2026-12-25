@@ -53,15 +53,17 @@ async def test_history_filters_page_in_order_with_a_total(client, pool):
     assert named not in await ids(linked=False) and len(await ids(linked=False)) == 7
     assert await ids(outcome="no_face") == [empty]
     assert await ids(outcome="unknown", review_state="rejected") == [ignored]
-    assert await ids(camera="camera.side") == [side] == await ids(max_quality=.4, min_quality=.1)
+    assert await ids(camera="camera.side") == [side] == await ids(below_quality=.8, min_quality=.4)
     assert await ids(min_quality=.4, outcome="uncertain") == [blurry]
+    # The stored 0.4 is at least 0.4 and not below it.
+    assert await ids(below_quality=.4) == [empty] and side in await ids(min_quality=.4)
     moment = lambda age: (datetime.now(timezone.utc) - timedelta(seconds=age)).isoformat()
     assert await ids(captured_after=moment(35), captured_before=moment(15)) == [blurry, empty]
     assert await ids(captured_before=moment(45)) == [named]
 
     for bad in (dict(outcome="stranger"), dict(captured_after="2026-01-01T00:00:00"),
                 dict(captured_after=moment(1), captured_before=moment(2)),
-                dict(min_quality=.9, max_quality=.1), dict(cursor="not a cursor"),
+                dict(min_quality=.9, below_quality=.1), dict(min_quality=.4, below_quality=.4), dict(cursor="not a cursor"),
                 dict(cursor=base64.urlsafe_b64encode(b"2026-01-01T00:00:00|x").decode()),
                 dict(cursor=cursors[0], unknowns_only=True), dict(cursor=cursors[0], visitors_only=True)):
         assert (await client.get(BASE, params=bad)).status_code == 400, bad

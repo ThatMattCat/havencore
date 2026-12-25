@@ -305,11 +305,12 @@ class History:
     captured_after: Optional[datetime] = None
     captured_before: Optional[datetime] = None
     min_quality: Optional[float] = None
-    max_quality: Optional[float] = None
+    below_quality: Optional[float] = None
 
 
-# Compare quality as REAL on both sides. A float8 bound would exclude a
-# stored 0.4 from "at most 0.4".
+# Capture time and quality are half-open ranges, so adjacent ranges never
+# share a row. Compare quality as REAL on both sides: a float8 bound would
+# put a stored 0.4 below "at least 0.4".
 _HISTORY_WHERE = """
     WHERE ($1::text IS NULL OR d.camera = $1)
       AND ($2::int IS NULL OR d.captured_at >= now() - make_interval(secs => $2))
@@ -320,7 +321,7 @@ _HISTORY_WHERE = """
       AND ($7::timestamptz IS NULL OR d.captured_at >= $7)
       AND ($8::timestamptz IS NULL OR d.captured_at < $8)
       AND ($9::real IS NULL OR d.quality_score >= $9)
-      AND ($10::real IS NULL OR d.quality_score <= $10)
+      AND ($10::real IS NULL OR d.quality_score < $10)
 """
 
 

@@ -61,7 +61,7 @@ MAX_MATCHING = 5000
 
 
 def _history(camera, since_seconds_ago, person_id, review_state, linked=None, outcome=None,
-             captured_after=None, captured_before=None, min_quality=None, max_quality=None) -> History:
+             captured_after=None, captured_before=None, min_quality=None, below_quality=None) -> History:
     """Refuse a filter that cannot be honored before any row is read."""
     if review_state is not None and review_state not in REVIEW_STATES:
         raise HTTPException(
@@ -74,10 +74,10 @@ def _history(camera, since_seconds_ago, person_id, review_state, linked=None, ou
         raise HTTPException(status_code=400, detail="capture times need a UTC offset")
     if captured_after is not None and captured_before is not None and captured_after >= captured_before:
         raise HTTPException(status_code=400, detail="captured_after must be before captured_before")
-    if min_quality is not None and max_quality is not None and min_quality > max_quality:
-        raise HTTPException(status_code=400, detail="min_quality must not exceed max_quality")
+    if min_quality is not None and below_quality is not None and min_quality >= below_quality:
+        raise HTTPException(status_code=400, detail="min_quality must be less than below_quality")
     return History(camera, since_seconds_ago, person_id, review_state, linked, outcome,
-                   captured_after, captured_before, min_quality, max_quality)
+                   captured_after, captured_before, min_quality, below_quality)
 
 
 Linked = Annotated[Optional[bool], Query(description="true for events with a profile, false for those without")]
@@ -96,10 +96,10 @@ def history_filter(
     captured_after: Moment = None,
     captured_before: Moment = None,
     min_quality: Quality = None,
-    max_quality: Quality = None,
+    below_quality: Quality = None,
 ) -> History:
     return _history(camera, since_seconds_ago, person_id, review_state, linked, outcome,
-                    captured_after, captured_before, min_quality, max_quality)
+                    captured_after, captured_before, min_quality, below_quality)
 
 
 def _after(cursor: str) -> tuple[datetime, uuid.UUID]:
@@ -139,7 +139,7 @@ async def list_detections(
     captured_after: Moment = None,
     captured_before: Moment = None,
     min_quality: Quality = None,
-    max_quality: Quality = None,
+    below_quality: Quality = None,
     cursor: Annotated[Optional[str], Query(max_length=200, description="X-Next-Cursor of the previous page")] = None,
     response: Response = None,
 ) -> list[DetectionOut]:
@@ -150,7 +150,7 @@ async def list_detections(
     filters skip rows by photo availability, so they have neither.
     """
     history = _history(camera, since_seconds_ago, person_id, review_state, linked, outcome,
-                       captured_after, captured_before, min_quality, max_quality)
+                       captured_after, captured_before, min_quality, below_quality)
     if unknowns_only or visitors_only:
         if cursor is not None:
             raise HTTPException(status_code=400, detail="cursor applies to the full history only")
