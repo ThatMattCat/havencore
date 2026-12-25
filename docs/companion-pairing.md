@@ -613,7 +613,8 @@ Revocation cannot recall a dispatched action or a photo already received.
 **Camera events** lets one personal phone look through what the
 [live worker](services/camera/README.md) recorded on chosen cameras:
 the event list, each event's subjects with their zone sentences, the
-verdict, the thumbnail, the playback video and the saved face pictures.
+verdict, the thumbnail, the playback video, the saved face pictures and
+the boxes, paths and zone shapes to draw over the video.
 It is off for every existing pairing and on no starter role. It is a
 different permission from **Camera snapshots**, which names Home
 Assistant camera entities, and from the people permissions. A shared
@@ -642,7 +643,11 @@ and matches no event.
 
 For each chosen camera the phone can read every stored event, with the
 names recognised by face, the face pictures cut from the clip, the
-verdict sentence and the playback video. It cannot see the live picture,
+verdict sentence and the playback video. The
+[overlay](api-reference.md#paired-event-overlay) adds where each subject
+was in the picture over time and the camera's drawn areas and lines
+with their names, while those are the ones the event was tagged with.
+It cannot see the live picture,
 the original recording files or any other camera. It cannot delete an
 event, add a face to a person, analyse or judge again, answer "Was this
 right?" or change notes and zones. Those stay on the dashboard.

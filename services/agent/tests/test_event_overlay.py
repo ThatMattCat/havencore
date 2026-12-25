@@ -242,10 +242,10 @@ async def test_nothing_to_draw_and_too_much_to_draw(client, worker, monkeypatch)
 
 
 def test_thinning_keeps_the_line_within_tolerance():
-    # A walk that turns and slows: every point left out lies on the line between its kept neighbours.
+    # A swaying walk that turns and slows: every point left out lies on the line between its kept neighbours.
     points = [(t, x, 0.2 + 0.0004 * (i % 3), x + 0.1, 0.6)
               for i, t in enumerate(range(0, 20000, 200))
-              for x in [0.1 + (0.004 * i if i < 50 else 0.2 + 0.0005 * (i - 50))]]
+              for x in [0.1 + (0.004 * i if i < 50 else 0.2 + 0.0005 * (i - 50)) + 0.003 * ((i % 5) - 2)]]
     for tolerance in event_overlay.TOLERANCES:
         kept = event_overlay._thin(points, tolerance)
         assert kept[0] == points[0] and kept[-1] == points[-1] and len(kept) < len(points)
