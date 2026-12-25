@@ -1662,7 +1662,7 @@ async def restore_event(state: State, event: str) -> tuple:
     except Unavailable:
         return "unavailable", "The recordings share is unavailable."
     except Refused as error:
-        return "failed", f"{error}."
+        return "exists", f"{error}."
     except FileNotFoundError:
         return "missing", None
     except OSError as error:
@@ -2073,7 +2073,7 @@ def build_app(state: State):
             reply["reanalysing"] = True
         return reply
 
-    STATUS = {"missing": 404, "recording": 409, "busy": 409, "unavailable": 503, "failed": 500}
+    STATUS = {"missing": 404, "recording": 409, "busy": 409, "exists": 409, "unavailable": 503, "failed": 500}
 
     def refused(result, reason):
         return HTTPException(STATUS.get(result, 500), reason or "No such event")

@@ -709,8 +709,8 @@ passes the path, the query and any `Range`, `If-None-Match` and
 `If-Modified-Since` header through unchanged and returns the worker's
 status and body. `Cache-Control` passes for every reply, and `ETag` and
 `Last-Modified` for pictures, so the worker's 304 reaches the browser
-(see [event pictures](#event-pictures)). Only `PUT` carries a body, of at
-most 256 KiB. It answers 503
+(see [event pictures](#event-pictures)). `PUT` and `POST` carry a body, of at
+most 1 MiB. It answers 503
 (`Camera worker unavailable`) when the worker cannot be reached. The
 worker itself answers 503 for an event on a recordings share that is away. These
 routes are for the dashboard only. Paired phones read events through the
@@ -719,7 +719,7 @@ displays have no access.
 
 | Request relative to `/api/camera-events` | Result |
 |---|---|
-| `GET /health` | Worker state. `cameras` has one row per camera with its sensors and `trigger`. `home_assistant` reports the sensor link. `archive` reports the [recordings share](../services/camera/README.md#share-storage). `verdict` has `enabled`, `pictures` (true when verdicts and the picture second look are both on), `model`, `queued` and `unanswered` |
+| `GET /health` | Worker state. `cameras` has one row per camera with its sensors and `trigger`. `home_assistant` reports the sensor link. `archive` reports the [recordings share](../services/camera/README.md#share-storage). `verdict` has `enabled`, `pictures` (true when verdicts and the picture second look are both on), `model`, `queued` and `unanswered`. `index` has the number of stored `events`, how many are `local`, and a `token` that changes whenever any list row does. `trash` reports [Recently deleted](#the-event-list-recently-deleted-and-jobs): `hours`, `events`, `local_events`, `share_events`, `local_gb`, `share_gb` and `next_purge_at`. `jobs` has the `running` job, the number `waiting` and the `last` one finished |
 | `GET /cameras` | The watched cameras and the Home Assistant link |
 | `GET /cameras/available` | Home Assistant's camera devices with their sensors, `usable`, a `reason` when not, and `added` (the camera id here, or null) |
 | `POST /cameras?device=<id>` | Watch a Home Assistant camera. 422 when it lacks sensors or the saved login cannot open its streams, 409 when already added |
@@ -737,7 +737,7 @@ displays have no access.
 | `PUT /notes` | Replace the notes with `{"global": "...", "cameras": {"<id>": "..."}}`. An optional `revision` must be the stored one, or 409. 422 for text over 1000 characters or a bad camera id. Stored verdicts change only when events are judged again |
 | `PUT /events/<id>/feedback` | Store the owner's answer to "was this right?": `{"right": true, false or null, "note": "up to 300 characters"}`. Returns the stored `feedback` (`right`, `note`, `at`, `level`, `verdict_at`). `right: null` with an empty note removes it. Nothing else changes |
 | `GET /live.jpg?camera=<id>` | Latest Fluent key frame of one camera (the first when omitted). `X-Frame-Age-Ms` gives its age. It is `no-store` and has an `ETag` that changes with each new picture: a request with that value in `If-None-Match` gets 304 with no body until there is a new one |
-| `GET /events` | Event list. Each row counts moving subjects as `tracks` (one person in several joined tracks counts once), saved `faces` and the subjects' `names`, and has `stored` (`local` or `share`). Rows on the share also have `available`. Events analysed before 2026-12-25 count tracks. The `context` summary kept in stored list rows is not returned. A row with small pictures has `thumbs`, see [event pictures](#event-pictures) |
+| `GET /events?limit=<n>` | The newest events, newest first, 500 at most: the list as it was before paging, kept for the [paired phone routes](#paired-camera-events) and older callers. The dashboard reads [`/events/page`](#the-event-list-recently-deleted-and-jobs). Each row counts moving subjects as `tracks` (one person in several joined tracks counts once), saved `faces` and the subjects' `names`, and has `stored` (`local` or `share`). Rows on the share also have `available`. Events analysed before 2026-12-25 count tracks. The `context` summary kept in stored list rows is not returned. A row with small pictures has `thumbs`, see [event pictures](#event-pictures) |
 | `GET /events/<id>` | One event report (`event.json`). `analysis.tracks` are the tracks as tracked. `analysis.subjects` groups them: `id`, `label`, `type`, `tracks` (ids in time order), `static`, `start`, `end`, `joins` (`from`, `to`, `kind` of `hole`, `hidden`, `still` or `returned`, `gap_ms`, `strength`, `evidence`, `why`) and, for a person, the pooled `name`, `confidence`, `face_result` and `faces` (file names). `analysis.apart` lists refused joins. See the [join rule](../services/camera/README.md#live-worker). An animal subject has `species`: `name` (or null), `sure` (`high`, `medium`, `low`), `source` (`detector`, `model`, `detector+model`), `votes`, `samples`, `detector`, `share` and, when the chat model was asked, `model` (`t`, `by`, `answer` or `error`, `from`, `ms`, `at`). A person or animal subject linked to the neighbouring event on the same camera has `continues_from` and/or `continues_in`: `event`, `subject`, `strength`, `gap_ms`, `distance`, `evidence`, `why` and the other subject's `who` and `name`. A person subject with no name of its own that reaches a recognised person over links has `carried`: `event`, `subject`, `name`, `hops`, `direction` (`earlier` or `later`), `strength`, `at`, and `unknown_between: true` when the name was only reached past a subject whose usable face matched nobody. It is never a recognition in this event. Each track has `types` (the detector's votes, `{kind: [detections, summed score]}`). A person track has `face_sure` and `face_span_ms`, and `standing: true` when it never moved and was kept as a person on face proof |
 | (zones in a report) | With shapes on the camera, each subject and track in `GET /events/<id>` has `zones`: `stays` (`area`, `name`, `kind`, `from`, `to`, `ms`, optional `unseen_ms`), `crossings` (`line`, `name`, `t`, `direction` of `onto` or `off`, and `inferred` with `unseen` when it fell between two joined tracks), `tags` and `summary`. `ignored: true` marks one that stayed inside ignore areas. `analysis.zones` has the shapes' `revision`. Each `GET /events` row has `zones` with `revision`, `tags` and `ignored`, and leaves ignored subjects out of `tracks` |
 | `GET /events/<id>/thumb.jpg` | One picture of the event, see [event pictures](#event-pictures). `?kind=subject` is the small crop around the subject that matters, `?kind=wide` the small whole view, each with `&size=1` or `2` and `&v=<version>`. Without `kind` it is the first picture as saved (1536 wide, 108 to 322 KB) |
@@ -749,10 +749,60 @@ displays have no access.
 | `POST /record?seconds=15&camera=<id>` | Record a manual event on one camera (the first when omitted) |
 | `POST /events/<id>/analyse` | Analyse the event again. An `empty` event cannot be re-analysed |
 | `POST /events/<id>/faces/<file>/enrol?person=<id>` | Add a saved face to a person's gallery after the face service's checks. `?check=true` without a person runs the checks only and stores nothing |
-| `DELETE /events/<id>` | Delete one event |
+| `DELETE /events/<id>` | Move one event to [Recently deleted](#the-event-list-recently-deleted-and-jobs). Returns `deleted`, `trashed` and `purge_at`. With `CAMERA_TRASH_HOURS=0` it is removed at once (`trashed: false`). 409 with the reason while it is being recorded, analysed, moved to the share or edited, 503 when it is on a share that is away. A refused event stays where it is |
+| `GET /events/page`, `GET /events/counts`, `GET /events/changes`, `POST /events/selection` | The list for the dashboard, see [below](#the-event-list-recently-deleted-and-jobs) |
+| `GET /trash`, `GET /trash/<id>`, `POST /trash/<id>/restore`, `DELETE /trash/<id>` | Recently deleted: the list, one row, bring one back, remove one for good now |
+| `POST /jobs`, `GET /jobs`, `GET /jobs/<id>`, `POST /jobs/<id>/stop` | Jobs over many events |
 
 The [live worker notes](../services/camera/README.md#live-worker) describe
 the event files and the fields in each report.
+
+#### The event list, Recently deleted and jobs
+
+The worker keeps one row per stored event in memory, local and archived.
+It is built at start from the local disk alone (reports of local events,
+row files of archived ones), so a share that is away never delays a list.
+A row is that of `GET /events` plus `kinds` (`person`, `vehicle`, `animal`
+counts), `who` (the first of `recognised`, `carried`, `unknown`, `noface`
+that applies, or empty), `whos` (all that apply), `carried` (names carried
+over a link), `linked` (`previous` and `next` event ids on the same camera,
+only those still stored), `night` and `bytes`. `night` is what the verdict
+or the analysis found in the picture; an event that cannot say gets the
+home clock, 21:00 to 06:00.
+
+Filters are query parameters, the same for every route here: `level`,
+`has`, `who`, `tag`, `cam` (comma lists; "or" within one, "and" between
+them), `look=1` (worth a look), `quiet=1` or `0` (no concern and no answer
+from the owner), `still=1` or `0` (nothing moved), `q` (words that must all
+appear in the names, the camera or the verdict's sentence) and `from`,
+`to` (days as `YYYYMMDD`). `level` takes `concern`, `notable`, `none`,
+`unknown`; `has` takes `person`, `vehicle`, `animal`; `who` takes the four
+words above or `is:<name>`; `tag` takes a zone tag; `cam` a camera id.
+
+| Request relative to `/api/camera-events` | Result |
+|---|---|
+| `GET /events/page` | One page, newest first: `events`, `next` (pass as `before` for the next older page, null at the end), `total` (stored events) and `token`. `limit` is 50 by default and 500 at most. `days=1` extends the page to the end of its last day. `counts=1` adds `counts`. `ids=<a,b>` returns those events instead, whatever the filters (200 at most) |
+| `GET /events/counts` | For the filters given: `total`, `matched`, `worth`, `look`, `bytes`, `groups` (per group, the count each choice would show with the other groups as they are), `days` (`day`, `events`, `worth`), `people` and `cameras` (the names and ids found in stored events) and `token` |
+| `GET /events/changes?since=<token>` | What changed since a token, for a page that holds the list: `{token, total}` when nothing did, else also `changed` (rows that match and are at or after `oldest`), `gone` (ids) and `counts`. `{reset: true}` for a token from before a restart or too old: read the list again |
+| `POST /events/selection` | What a selection holds, for a confirmation. Body `{"ids": [...]}` or `{"filter": {...}, "except": [...]}`. Returns `events`, `bytes`, `none`, `flagged`, `people`, `recording`, `unavailable`, `judged` and `right`. `list: true` adds the ids. It changes nothing |
+| `GET /trash` | Recently deleted: `hours`, the counts and sizes of `/health`, and `rows`, the last deleted first. A row is the event's list row with `deleted_at` and `purge_at` |
+| `GET /trash/<id>` | One such row. 404 when the event is not in Recently deleted |
+| `POST /trash/<id>/restore` | Put the event back where it was, with every file. It is listed again and its verdict is checked against its neighbours. 503 when it is on a share that is away, 409 when an event of that name exists again |
+| `DELETE /trash/<id>` | Remove one deleted event for good, now |
+| `POST /jobs` | Start a job. `{"action": "delete" \| "judge" \| "right", "ids": [...]}` or `{"action": ..., "filter": {...}, "except": [...]}` works on stored events; `{"action": "restore" \| "purge", "ids": [...]}`, `{..., "job": "<id of a delete job>"}` or `{..., "all": true}` works on Recently deleted. `force: false` lets `judge` keep unchanged verdicts. Returns the job. 409 when five jobs are already running or waiting, or for `judge` when verdicts are off |
+| `GET /jobs/<id>` | The job: `action`, `state` (`waiting`, `running`, `done`, `stopped`), `running`, `total`, `done`, `ok`, `left`, `results` (count per result word), `skipped` (count per reason: `recording`, `busy`, `unavailable`, `missing`, `no_verdict`, `already_right`), `failures`, `failed` (`id`, `result`, `reason`; the first 200), `stopped` (why it ended early), times and `seconds`. 404 after a worker restart: jobs are kept in memory |
+| `GET /jobs` | The running job, the number waiting, and the last 20 or so, newest first |
+| `POST /jobs/<id>/stop` | Stop a job after the event in hand. What it did stays done |
+
+A deleted event is moved, never copied: one rename on the disk it is on,
+into `volumes/camera/media/trash/events/<id>/` or `<share>/trash/<id>/`,
+with a note in `volumes/camera/media/trash/<id>.json`. It leaves every
+list, count, verdict context, link and the paired phone routes at once,
+and its files answer 404. It still counts toward `CAMERA_MAX_GB` or
+`CAMERA_ARCHIVE_MAX_GB`; when a limit is passed, deleted events go first,
+the longest deleted first. After `CAMERA_TRASH_HOURS` (24) it is removed
+for good. Events on a share that is away wait for it. One job runs at a
+time and goes on when the page that started it is closed.
 
 #### Event pictures
 

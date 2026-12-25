@@ -199,9 +199,33 @@ through the agent. It cannot change anything.
 | `volumes/camera/media/events/<id>/` | `event.json`, `thumb.jpg` (the first picture), `thumbs/` (the small pictures), `clear/*.mp4`, `play.mp4` and `faces/`. New events, and all events when no share is set |
 | `<share>/events/<id>/` | The same files after the move to the share (`/mnt/cameras` on this host) |
 | `volumes/camera/media/archived/<id>.json` | List row for each event on the share |
+| `volumes/camera/media/trash/events/<id>/`, `<share>/trash/<id>/` | A deleted event, whole, until it is restored or its time is over |
+| `volumes/camera/media/trash/<id>.json` | Note for each deleted event: when, where, its size and its list row |
 
 The oldest local events are deleted past `CAMERA_MAX_GB` (default 50) and
 the oldest on the share past `CAMERA_ARCHIVE_MAX_GB` (default 1800).
+
+## Deleting and restoring
+
+Delete moves an event to Recently deleted: one rename on the disk the
+event is on, so it cannot be half moved. It leaves the list, the counts,
+other events' verdicts and the phone at once, and can be restored with
+every file for `CAMERA_TRASH_HOURS` (24) under Cameras → Settings →
+Storage, or with Undo right after the delete. After that the worker
+removes it for good. `0` removes at once. Deleted events still count
+toward both storage limits and are the first to go when one is passed. An
+archived event cannot be deleted, restored or removed while the share is
+away: the worker says so and changes nothing.
+
+Actions on many events (delete, restore, judge again, mark right) run as
+a job in the worker. A job keeps running when the page is closed, shows
+its progress, can be stopped and ends with a list of what it could not
+do. One runs at a time. A worker restart ends a job; what it did stays
+done.
+
+The worker keeps the list of all stored events in memory and builds it
+from the local disk at start, so the dashboard pages through every event,
+not only the newest 500, and its filter counts are exact.
 
 ## Without Home Assistant
 

@@ -671,12 +671,17 @@ earlier shadow, pilot and Coral work was removed in 0.35.25 and is in git histor
   are marked `static` and hidden by default. A still person track with
   face proof is kept as a person (`standing`).
 - **API on port 6020** (localhost on the host, `/api/camera-events/*`
-  through the agent): `/health`, `/live.jpg`, `/events`, `/events/<id>`,
+  through the agent): `/health`, `/live.jpg`, `/events`, `/events/page`,
+  `/events/counts`, `/events/changes`, `POST /events/selection`,
+  `/events/<id>`,
   `/events/<id>/thumb.jpg` (with `kind`, `size` and `v`),
   `POST /events/<id>/thumbs`, `POST` and `GET /thumbs`,
   `/events/<id>/video.mp4`, `POST /record?seconds=15`,
   `POST /events/<id>/analyse`, `POST /events/<id>/faces/<file>/enrol`,
-  `DELETE /events/<id>`, `GET /cameras`, `GET /cameras/available`,
+  `DELETE /events/<id>` (to Recently deleted), `GET /trash`,
+  `GET /trash/<id>`, `POST /trash/<id>/restore`, `DELETE /trash/<id>`,
+  `POST` and `GET /jobs`, `GET /jobs/<id>`, `POST /jobs/<id>/stop`,
+  `GET /cameras`, `GET /cameras/available`,
   `POST /cameras?device=<id>`, `DELETE /cameras/<id>`,
   `GET` and `PUT /cameras/<id>/zones`, `POST /cameras/<id>/retag`,
   `POST /events/<id>/retag`, `GET /retag`, `POST /events/<id>/verdict`,
@@ -710,7 +715,7 @@ earlier shadow, pilot and Coral work was removed in 0.35.25 and is in git histor
   share.
 - **Tests.** The image has no test runner dependency. The unit tests use
   `unittest` with generated video and no camera:
-  `docker run --rm --network none --entrypoint python -v "$PWD/services/camera:/src:ro" -e PYTHONPATH=/src -w /src/tests --tmpfs /tmp havencore-camera:0.35.26-gpu -B -m unittest test_ingest test_load test_ring test_rtsp test_recovery test_settings test_archive test_sensors test_subjects test_zones test_verdict test_species test_context test_thumbs`.
+  `docker run --rm --network none --entrypoint python -v "$PWD/services/camera:/src:ro" -e PYTHONPATH=/src -w /src/tests --tmpfs /tmp havencore-camera:0.35.26-gpu -B -m unittest test_ingest test_load test_ring test_rtsp test_recovery test_settings test_archive test_sensors test_subjects test_zones test_verdict test_species test_context test_thumbs test_index test_trash test_jobs`.
   `test_subjects` joins hand-written track lists.
   `test_zones` checks the shapes, the geometry and the tags of hand-written paths.
   `test_verdict` checks the rules, the message for the model, who is
@@ -722,6 +727,16 @@ earlier shadow, pilot and Coral work was removed in 0.35.25 and is in git histor
   every border, the versions, the worker's refresh and backfill and the
   picture routes with their 304, on a generated video of two coloured
   boxes.
+  `test_index` checks the list rows, that the index follows the disk, every
+  filter and count against a plain recount, paging over 5,300 invented
+  events with its timing, and the list routes.
+  `test_trash` checks delete, restore and removal for good on temporary
+  folders, local and on the stand-in share: every byte back, refusals that
+  leave the event where it is, a share that is away, a worker stopped
+  between the move and the note, the two storage limits and that the sweep
+  removes only what is past its time.
+  `test_jobs` checks the queue, progress, stop, the failures list and each
+  action through the worker's routes.
   `test_sensors` uses made-up registry rows and sensor states, with no Home Assistant.
   `test_archive` uses the container's `/dev/shm` as a stand-in mount point.
   `python3 -B -m unittest test_cam` in `scripts/` checks the login helper
@@ -737,6 +752,50 @@ earlier shadow, pilot and Coral work was removed in 0.35.25 and is in git histor
 - **Storage.** Oldest local events are deleted past `CAMERA_MAX_GB`
   (default 50). With a share configured this is only the buffer for when the
   share is away.
+- **The list.** [`index.py`](haven_camera/index.py) keeps one row per
+  stored event in memory: local events from their reports (read again when
+  `event.json` changes), archived ones from their row files in
+  `media/archived/`. It never reads the share, so a share that hangs or is
+  away changes nothing but each archived row's `available`, and a restart
+  builds the same index from the same files (89 events in 9 ms here; 5,300
+  invented ones in 0.4 s). `GET /events/page` pages by event id, newest
+  first, with the dashboard's filters; `/events/counts` gives the count
+  beside every filter choice and per day; `/events/changes?since=<token>`
+  answers a poll with only the rows that changed. `GET /events?limit=` is
+  unchanged for the paired phone routes. Measured on 5,300 events: a page
+  2 ms, the counts 40 to 60 ms, an unchanged poll 1 ms. `night` in a row is
+  what the verdict or the analysis saw in the picture, else the home clock
+  (21:00 to 06:00).
+- **Recently deleted.** [`trash.py`](haven_camera/trash.py). `DELETE
+  /events/<id>` renames the event's folder into
+  `media/trash/events/<id>/` (a local event) or `<share>/trash/<id>/` (an
+  archived one) and writes a note, `media/trash/<id>.json`, with the time,
+  the place, the size and the list row. One rename on one disk: the event
+  is where it was or in the trash, never half of each, and a move to
+  another disk is refused. A share that is away refuses with 503 and
+  nothing moves. The trash folder on the share is made without parents and
+  checked to be on the mount, like the archive's. A folder found without a
+  note (the worker stopped in between) gets one dated now, so nothing is
+  ever removed early. A trashed event is in no list, count, verdict
+  context or link, and its routes answer 404; the events it was linked to
+  are placed again. `POST /trash/<id>/restore` renames it back and queues
+  its verdict. `trash_forever` looks once a minute, not in the first five
+  minutes after a start, and removes what has been there for
+  `CAMERA_TRASH_HOURS` (24; 0 makes delete remove at once); archived ones
+  wait while the share is away. Trashed bytes count toward both storage
+  limits and are released before any stored event, the longest deleted
+  first. An event that is being recorded, waits for or is under analysis,
+  is being archived or edited cannot be deleted: 409 with the reason.
+- **Jobs.** [`jobs.py`](haven_camera/jobs.py). `POST /jobs` starts
+  `delete`, `judge` or `right` over ids or a filter less exceptions, or
+  `restore` or `purge` over Recently deleted (ids, everything, or what one
+  delete job moved there: the page's Undo). One runs at a time and four
+  may wait. A job has `total`, `done`, a count per result, the failures by
+  id with their reason (the first 200) and can be stopped between two
+  events. An event in use is tried three times, two seconds apart, then
+  skipped. Jobs are kept in memory: a restart ends them, and what they did
+  stays done. The older `POST /verdict` and `POST /cameras/<id>/verdict`
+  runs are unchanged.
 
 ## Share storage
 
