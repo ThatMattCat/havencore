@@ -940,6 +940,19 @@ visit work with the [live camera worker](services/camera/README.md).
 See [earlier camera work](#earlier-camera-work) for what was removed and
 what remains. Only the face recognition steps below are still in place.
 
+**Phone playback, 2026-12-25 UTC.** Built on branch `phone-camera-events`
+in both checkouts, not deployed and not run on a phone. The server adds
+five read-only [paired routes](api-reference.md#paired-camera-events)
+and the per-camera [Camera events](companion-pairing.md#camera-events-on-a-phone)
+permission, off for every pairing. The app adds the **Events** tab under
+Cameras and people. Agent, dashboard and Android unit tests use invented
+events. Real events were only read to check shapes: all 88 stored events
+passed through the phone projection. Unverified until the owner deploys,
+grants the phone and installs: decoding of the 3840 pixel clips on the
+phone, seeking through the HTTPS gateway, gestures and rotation, a clip
+on the recordings share and cutting a running clip on withdrawal. The
+open follow-ups are under [step 7](todo.md#camera-service-follow-ups).
+
 #### Improve the existing recognition path
 
 
