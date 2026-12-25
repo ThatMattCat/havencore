@@ -1,5 +1,6 @@
 <script>
 	import { onMount } from 'svelte';
+	import { drawZones, tagWords } from './zones.js';
 
 	const API = '/api/camera-events';
 	const PEOPLE = '/api/face/people';
@@ -25,6 +26,9 @@
 	let showFluent = $state(false);
 	let showPaths = $state(true);
 	let showStatic = $state(false);
+	let showZones = $state(true);
+	let showIgnored = $state(false);
+	let zones = $state(null); // the shapes drawn on the open event's camera
 	let busy = $state(false);
 	let hideEmpty = $state(true);
 	let camera = $state(''); // the camera in the live card
@@ -80,6 +84,18 @@
 			detail = await get(`events/${id}`);
 		} catch {
 			detail = null;
+		}
+		zones = detail ? await get(`cameras/${detail.camera}/zones`).catch(() => null) : null;
+	}
+
+	// Re-apply the camera's current shapes to this event. No video is read.
+	async function retag(id) {
+		try {
+			await send(`${API}/events/${id}/retag`);
+			await open(id);
+			note = { ok: true, text: 'Tagged with the current shapes.' };
+		} catch (error) {
+			note = { ok: false, text: `Could not re-tag: ${error.message}` };
 		}
 	}
 
@@ -276,6 +292,7 @@
 		if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
 		const ctx = canvas.getContext('2d');
 		ctx.clearRect(0, 0, w, h);
+		if (showZones && zones) drawZones(ctx, zones, w, h);
 		const t = video.currentTime * 1000 + (detail.video?.offset_ms ?? 0);
 		ctx.font = '600 13px system-ui';
 		ctx.lineWidth = 2;
@@ -345,7 +362,12 @@
 		return () => { clearInterval(poll); clearInterval(live); cancelAnimationFrame(frame); };
 	});
 
-	const subjects = $derived(subjectsOf(detail?.analysis).filter((s) => showStatic || !s.static));
+	const everyone = $derived(subjectsOf(detail?.analysis));
+	const subjects = $derived(everyone.filter((s) => (showStatic || !s.static) && (showIgnored || !s.ignored)));
+	const ignored = $derived(everyone.filter((s) => s.ignored).length);
+	const hasZones = $derived(!!zones && zones.areas.length + zones.lines.length > 0);
+	// Shapes changed since this event was tagged, or were all removed.
+	const stale = $derived(!!zones && !!detail?.analysis && (hasZones ? detail.analysis.zones?.revision !== zones.revision : !!detail.analysis.zones));
 	const cams = $derived(health?.cameras ?? []);
 	const cam = $derived(cams.find((c) => c.id === camera) ?? cams[0] ?? null);
 	const ha = $derived(health?.home_assistant);
@@ -462,6 +484,8 @@
 				<label><input type="checkbox" bind:checked={showPaths} /> Paths (dotted where a person was not seen)</label>
 				{#if detail.fluent?.samples?.length}<label><input type="checkbox" bind:checked={showFluent} /> Fluent boxes</label>{/if}
 				<label><input type="checkbox" bind:checked={showStatic} /> Parked / still objects</label>
+				{#if hasZones}<label><input type="checkbox" bind:checked={showZones} /> Zones</label>{/if}
+				{#if ignored}<label><input type="checkbox" bind:checked={showIgnored} /> In an ignore area ({ignored})</label>{/if}
 				<a href={`${API}/events/${detail.id}/clear/0.mp4`} download>Original Clear file</a>
 			</div>
 		{:else}
@@ -490,6 +514,9 @@
 							{seconds(track).toFixed(1)} s in view{track.rows.length > 1 ? ` in ${track.rows.length} joined pieces` : ''}{track.static ? ' · still' : ''}{track.confidence ? ` · match ${track.confidence}` : ''}{faceNote(track)}
 						</span>
 						<button class="btn sm" onclick={() => { if (video) video.currentTime = Math.max(0, (track.rows[0].points[0].t - (detail.video?.offset_ms ?? 0)) / 1000); }}>Jump</button>
+						{#if track.zones?.summary}
+							<span class="where">{track.zones.summary[0].toUpperCase() + track.zones.summary.slice(1)}.</span>
+						{/if}
 						{#if track.joins?.length}
 							<ol class="joins">
 								{#each track.joins as join (join.from + join.to)}
@@ -525,6 +552,12 @@
 					</li>
 				{/each}
 			</ul>
+		{/if}
+		{#if stale}
+			<p class="meta">
+				{hasZones ? `This camera's zones changed after this event was tagged${detail.analysis.zones ? ` (revision ${detail.analysis.zones.revision}, now ${zones.revision})` : ''}.` : "This event's tags are from zones that have since been removed."}
+				<button class="btn sm" onclick={() => retag(detail.id)}>Re-tag this event</button>
+			</p>
 		{/if}
 		{#if note}<p class="note" class:bad={!note.ok} role="status">{note.text}</p>{/if}
 		{#if detail.analysis}
@@ -570,7 +603,7 @@
 					{#if event.available === false} · share unavailable{/if}
 				</span>
 				<span class="meta">
-					{Object.keys(event.clear_labels ?? event.labels ?? {}).join(', ') || 'no confirmed objects'}
+					{Object.keys(event.clear_labels ?? event.labels ?? {}).join(', ') || 'no confirmed objects'}{tagWords(event.zones) ? ` · ${tagWords(event.zones)}` : ''}
 				</span>
 			</button>
 		{/each}
@@ -611,6 +644,7 @@
 	.note.bad { color: #ff8f8f; }
 	.dot { width: 10px; height: 10px; border-radius: 50%; }
 	.joins { flex-basis: 100%; list-style: none; margin: 0; padding: 0 0 0 20px; display: grid; gap: 4px; color: var(--muted); font-size: .8125rem; }
+	.where { flex-basis: 100%; padding-left: 20px; font-size: .8125rem; color: var(--secondary); }
 	.joins li { gap: 8px; flex-wrap: nowrap; align-items: baseline; }
 	.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 12px; margin-top: 10px; }
 	.event { display: grid; gap: 4px; text-align: left; background: transparent; border: 1px solid transparent; border-radius: 12px; padding: 8px; color: inherit; cursor: pointer; }

@@ -1,9 +1,11 @@
 <script>
 	import Events from './Events.svelte';
 	import Overview from './Overview.svelte';
+	import Zones from './Zones.svelte';
 
 	const descriptions = {
 		events: 'Live cameras. Each camera\'s own person, vehicle and animal sensors open an event, which is saved in full Clear quality and analysed afterwards.',
+		zones: 'Draw the property line, the street, the driveway and the door on each camera\'s picture. Events then say where each person, vehicle or animal went.',
 		all: 'Home Assistant supplies the camera list. Choose which stills to share on this dashboard and set locations for routines.'
 	};
 	let tab = $state('events');
@@ -19,11 +21,14 @@
 
 	<nav class="sub-nav" aria-label="Camera controls">
 		<button aria-pressed={tab === 'events'} onclick={() => tab = 'events'}>Events</button>
+		<button aria-pressed={tab === 'zones'} onclick={() => tab = 'zones'}>Zones</button>
 		<button aria-pressed={tab === 'all'} onclick={() => tab = 'all'}>All cameras</button>
 	</nav>
 
 	{#if tab === 'events'}
 		<Events />
+	{:else if tab === 'zones'}
+		<Zones />
 	{:else}
 		<Overview />
 	{/if}
