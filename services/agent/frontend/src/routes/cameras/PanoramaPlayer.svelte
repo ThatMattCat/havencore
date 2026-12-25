@@ -22,6 +22,8 @@
 		panTo, pans, ratioOf, recentre, secondsOf, shapeWords, snapZoom, tallness, windowOf, zoomAbout, zoomWords
 	} from '$lib/cameras/player.js';
 	import { prefs, remember } from '$lib/cameras/prefs.svelte.js';
+	import { shell } from '$lib/cameras/shell.svelte.js';
+	import { typing } from '$lib/cameras/shortcuts.js';
 	import { homeClock } from '$lib/cameras/words.js';
 
 	let {
@@ -478,30 +480,41 @@
 		slot.scrollIntoView({ block: 'nearest' });
 	}
 
+	/** Esc on the page: leave the full screen. False when the player did not have it. */
+	export function leaveFull() {
+		if (!full) return false;
+		fullscreen();
+		return true;
+	}
+
+	// The page and the list need to know that the player has the screen.
+	$effect(() => {
+		shell.full = !!full;
+		return () => (shell.full = false);
+	});
+
 	// --- Keyboard ---------------------------------------------------------------
+	// (t, the wide player, is the event view's: it also works with no clip to play.)
 	// Space plays and pauses, ← → move 1 s (5 s with Shift), f is full screen,
 	// z the whole picture or the filled height, c follow, b p boxes and paths,
 	// + − zoom, 1…9 choose a subject. Zoomed in with Follow off, the arrow
 	// keys move the picture instead (Shift ← → still move in time). Nothing
-	// fires while typing, in a menu or under a dialog.
+	// fires while typing, in a menu or under a dialog. Esc is the page's: it
+	// calls leaveFull() before anything else it would do.
 	function keydown(e) {
-		if (e.key === 'Escape' && full === 'page' && !document.querySelector('dialog[open]')) {
-			e.preventDefault();
-			return shrink();
-		}
-		if (!playable || e.ctrlKey || e.metaKey || e.altKey || e.defaultPrevented) return;
+		if (!playable || e.ctrlKey || e.metaKey || e.altKey || e.defaultPrevented || typing(e)) return;
 		const on = e.target;
-		if (on.closest?.('input, textarea, select, [contenteditable], [role=menu]') || document.querySelector('dialog[open]')) return;
 		const key = e.key.length === 1 ? e.key.toLowerCase() : e.key;
 		if (key === ' ') {
-			// On a button, a link or a slider, Space belongs to that control.
-			if (on.closest?.('button, a, summary, [role=slider]')) return;
+			// On a button, a link, a checkbox or a slider, Space belongs to that control.
+			if (on.closest?.('button, a, summary, input, [role=slider]')) return;
 			e.preventDefault();
 			return toggle();
 		}
 		const arrow = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[key];
 		if (arrow) {
-			if (zoom > 1 && !following && movable && !e.shiftKey) {
+			// With the focus in the list, up and down scroll the list.
+			if (zoom > 1 && !following && movable && !e.shiftKey && (arrow[0] || !on.closest?.('.list'))) {
 				e.preventDefault();
 				return move(-arrow[0] * 60, -arrow[1] * 60);
 			}
@@ -511,7 +524,6 @@
 		}
 		const act = {
 			f: fullscreen,
-			t: () => onwide && !narrow && !full && onwide(),
 			z: () => setMode(prefs.mode === 'whole' ? 'fill' : 'whole'),
 			c: () => follow(!following),
 			b: () => remember({ boxes: !prefs.boxes }),

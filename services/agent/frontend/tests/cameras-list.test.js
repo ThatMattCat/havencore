@@ -445,7 +445,10 @@ test('the list is beside the open event on a wide screen, and one pane at a time
 	assert.equal(await overflow(small), 0);
 	assert.ok(before >= 0);
 	// "Events" and the Back button return to the list where it was.
-	const back = small.getByRole('link', {name: 'Events', exact: true});
+	// It is the view's own bar: one control, not a link above it and another inside.
+	const back = small.getByRole('button', {name: 'Events', exact: true});
+	assert.equal(await back.count(), 1);
+	assert.equal(await small.getByRole('link', {name: 'Events', exact: true}).filter({visible: true}).count(), 0);
 	assert.ok((await back.boundingBox()).height >= 44);
 	await small.goBack();
 	await small.locator('[data-open-event]').waitFor({state: 'detached'});

@@ -35,7 +35,12 @@ async function open(t, id, {width = 1366, height = 900, change = {}, prepare, op
 
 // The clip is loaded and the first overlay is drawn.
 async function ready(page) {
-	await page.locator('[data-player] video').evaluate(el => new Promise(done => (el.readyState >= 2 ? done() : el.addEventListener('loadeddata', done, {once: true}))));
+	// A clip that never loads fails the test here; it does not leave it waiting for good.
+	await page.locator('[data-player] video').evaluate(el => new Promise((done, fail) => {
+		if (el.readyState >= 2) return done();
+		el.addEventListener('loadeddata', done, {once: true});
+		setTimeout(() => fail(new Error('the clip did not load')), 4000);
+	}));
 	await page.waitForFunction(() => !document.querySelector('[data-player] video').seeking && document.querySelector('[data-player] .stage canvas').width > 0);
 	await frames(page);
 }
@@ -846,7 +851,25 @@ test('boxes stay on their subjects on the taller 8:3 picture too', async t => {
 	await ready(page);
 	await boxesOnly(page);
 	const own = player(page), person = track(ids.TALL, 'p1'), cat = track(ids.TALL, 'a1');
-	const stage = await rect(own.locator('.stage')), video = await rect(own.locator('video'));
+	let stage = await rect(own.locator('.stage')), video = await rect(own.locator('video'));
+	assert.ok(Math.abs(video.width / video.height - 8 / 3) < 0.01, 'the picture keeps its own shape');
+	assert.ok(video.width >= stage.width - 1 && video.height >= stage.height - 1, 'and fills the viewport');
+	// Beside the list the picture is small, and from 1.4 to 3 s the cat's name
+	// lies on the person's box: the person is read before and after that.
+	for (const seconds of [0.8, 3.3]) {
+		await seek(page, seconds);
+		await mustAlign(page, person, VIOLET, `8:3 fill beside the list at ${seconds} s`);
+	}
+	await seek(page, 2.9);
+	await mustAlign(page, cat, MINT, '8:3 beside the list, the cat');
+	// The wide player puts the list away: the same picture, larger.
+	await button(own, 'Wide player').click();
+	await page.locator('section.list').waitFor({state: 'hidden'});
+	await frames(page);
+	const larger = await rect(own.locator('video'));
+	assert.ok(larger.width > video.width * 1.4, `the picture grew (${video.width} to ${larger.width})`);
+	stage = await rect(own.locator('.stage'));
+	video = larger;
 	assert.ok(Math.abs(video.width / video.height - 8 / 3) < 0.01, 'the picture keeps its own shape');
 	assert.ok(video.width >= stage.width - 1 && video.height >= stage.height - 1, 'and fills the viewport');
 	for (const seconds of [1, 2.2, 3.3]) {
@@ -881,6 +904,218 @@ test('boxes stay on their subjects on the taller 8:3 picture too', async t => {
 	await button(own, 'Ignored 1').click();
 	await frames(page);
 	assert.notEqual(await picture(), still);
+});
+
+test('the wide player puts the list away and brings it back, by its button and by t', async t => {
+	const {page} = await open(t, ids.CONCERN, {width: 1440});
+	await ready(page);
+	const own = player(page), list = page.locator('section.list');
+	const wide = button(own, 'Wide player');
+	assert.equal(await wide.getAttribute('aria-pressed'), 'false');
+	assert.equal(await list.isVisible(), true);
+	const beside = await rect(page.locator('[data-open-event]'));
+	await wide.click();
+	await list.waitFor({state: 'hidden'});
+	assert.equal(await wide.getAttribute('aria-pressed'), 'true');
+	await frames(page);
+	const alone = await rect(page.locator('[data-open-event]'));
+	assert.ok(alone.width > beside.width + 300, `the event took the list's width (${beside.width} to ${alone.width})`);
+	assert.equal(await page.locator('.filters').isVisible(), true, 'the filters stay');
+	// j and k still walk the events, as on a phone; the list's other keys rest.
+	await page.keyboard.press('j');
+	await page.waitForFunction(id => { const at = document.querySelector('[data-open-event]')?.dataset.openEvent; return at && at !== id; }, ids.CONCERN);
+	const walked = await page.locator('[data-open-event]').getAttribute('data-open-event');
+	assert.notEqual(walked, ids.CONCERN);
+	assert.equal(await list.isVisible(), false, 'the list stays away from one event to the next');
+	await page.keyboard.press('x');
+	await page.keyboard.press('Delete');
+	assert.equal(await page.getByRole('dialog').count(), 0);
+	// t brings the list back, whether or not this event has a clip to play.
+	await page.keyboard.press('t');
+	await list.waitFor({state: 'visible'});
+	assert.equal(await page.locator('.bulkbar').count(), 0, 'x selected nothing while the list was away');
+	// The open event's row is in sight again.
+	const rowBox = await rect(page.locator(`[data-event="${walked}"]`)), pane = await rect(list);
+	assert.ok(rowBox.top >= pane.top && rowBox.bottom <= pane.bottom + 1, 'its row is in sight');
+	// Closing the event ends the wide player, so the next event opens beside the list.
+	await page.keyboard.press('t');
+	await list.waitFor({state: 'hidden'});
+	await button(page.locator('[data-open-event]'), 'Close').click();
+	await page.locator('[data-open-event]').waitFor({state: 'detached'});
+	assert.equal(await list.isVisible(), true);
+	// On one pane there is no list to put away.
+	await page.setViewportSize({width: 800, height: 900});
+	await page.locator(`[data-event="${ids.CONCERN}"]`).click();
+	await ready(page);
+	assert.equal(await button(player(page), 'Wide player').count(), 0);
+});
+
+test('Esc steps back once per press: a menu or dialog, full screen, the wide player, the selection, then the event', async t => {
+	const {page, state, event} = await open(t, ids.CONCERN, {width: 1440});
+	await ready(page);
+	const own = player(page), list = page.locator('section.list'), bar = page.locator('.bulkbar');
+	const where = () => page.evaluate(() => ({
+		menu: !!document.querySelector('[data-open-event] [role=menu]'), dialog: !!document.querySelector('dialog[open]'),
+		full: !!document.fullscreenElement, wide: !document.querySelector('section.list')?.offsetParent,
+		selected: !!document.querySelector('.bulkbar'), open: !!document.querySelector('[data-open-event]')
+	}));
+	// Two events are selected, the list is put away, the player has the screen.
+	await page.locator('li.row .pick input').nth(0).check();
+	await page.locator('li.row .pick input').nth(1).check();
+	await bar.waitFor();
+	await page.locator('main').focus();
+	await page.keyboard.press('t');
+	await list.waitFor({state: 'hidden'});
+	await page.keyboard.press('f');
+	await page.waitForFunction(() => document.fullscreenElement?.matches('[data-player]'));
+	// With the screen taken, the list's keys rest: the event stays as it is.
+	await page.keyboard.press('j');
+	await page.keyboard.press('Delete');
+	await page.waitForTimeout(100);
+	assert.equal(await page.locator('[data-open-event]').getAttribute('data-open-event'), ids.CONCERN);
+	assert.equal(await page.getByRole('dialog').count(), 0);
+
+	// 1. Full screen goes first, and nothing else with it.
+	await page.keyboard.press('Escape');
+	await page.waitForFunction(() => !document.fullscreenElement);
+	assert.deepEqual(await where(), {menu: false, dialog: false, full: false, wide: true, selected: true, open: true});
+	// A menu takes the next press for itself.
+	await button(event, 'More actions').click();
+	await page.getByRole('menu').waitFor();
+	await page.keyboard.press('Escape');
+	await page.getByRole('menu').waitFor({state: 'detached'});
+	assert.equal((await where()).wide, true, 'the menu closed and nothing behind it moved');
+	// And so does a dialog.
+	await button(event, 'Delete').click();
+	await page.getByRole('dialog').waitFor();
+	await page.keyboard.press('Escape');
+	await page.getByRole('dialog').waitFor({state: 'detached'});
+	assert.equal((await where()).wide, true, 'the dialog closed and nothing behind it moved');
+	// 2. The wide player: the list comes back, with its selection.
+	await page.locator('main').focus();
+	await page.keyboard.press('Escape');
+	await list.waitFor({state: 'visible'});
+	assert.deepEqual(await where(), {menu: false, dialog: false, full: false, wide: false, selected: true, open: true});
+	assert.match(await bar.locator('.count').innerText(), /^2/);
+	// 3. The selection.
+	await page.keyboard.press('Escape');
+	await bar.waitFor({state: 'detached'});
+	assert.deepEqual(await where(), {menu: false, dialog: false, full: false, wide: false, selected: false, open: true});
+	// In a field Esc is the field's.
+	const note = page.getByLabel('Note on this verdict');
+	await note.focus();
+	await page.keyboard.press('Escape');
+	assert.equal((await where()).open, true);
+	// 4. The open event, and the focus returns to its row.
+	await page.locator('main').focus();
+	await page.keyboard.press('Escape');
+	await page.locator('[data-open-event]').waitFor({state: 'detached'});
+	assert.equal(await page.evaluate(() => document.activeElement?.dataset.event), ids.CONCERN);
+	assert.equal(new URL(page.url()).searchParams.has('event'), false);
+	// Nothing left: Esc does nothing, and Back still returns to the event.
+	await page.keyboard.press('Escape');
+	await page.goBack();
+	await page.locator(`[data-open-event="${ids.CONCERN}"]`).waitFor();
+	assert.deepEqual(state.writes, []);
+});
+
+test('where the player is expanded over the page, Esc puts it back before it clears a selection', async t => {
+	const {page} = await open(t, ids.CONCERN, {width: 1440, script: NO_FULL_SCREEN});
+	await ready(page);
+	const own = player(page), bar = page.locator('.bulkbar');
+	await page.locator('li.row .pick input').nth(0).check();
+	await bar.waitFor();
+	await button(own, 'Full screen').click();
+	await page.waitForFunction(() => document.querySelector('[data-player]').dataset.full === 'page');
+	await page.keyboard.press('Escape');
+	await page.waitForFunction(() => !document.querySelector('[data-player]').dataset.full);
+	assert.equal(await bar.count(), 1, 'the selection is still there');
+	assert.equal(await page.locator('[data-open-event]').count(), 1);
+	await page.keyboard.press('Escape');
+	await bar.waitFor({state: 'detached'});
+	assert.equal(await page.locator('[data-open-event]').count(), 1);
+});
+
+test("the list's keys and the view's keys keep out of each other's way", async t => {
+	const {page, state, event} = await open(t, ids.CONCERN, {width: 1440});
+	await ready(page);
+	const own = player(page), video = own.locator('video');
+	const row = page.locator(`[data-event="${ids.CONCERN}"]`);
+	const openId = () => page.locator('[data-open-event]').getAttribute('data-open-event');
+	// With the focus on a row, the player's letters still reach the player, once.
+	await row.focus();
+	await page.keyboard.press('b');
+	assert.equal(await pressed(own, 'Boxes'), false);
+	await page.keyboard.press('b');
+	assert.equal(await pressed(own, 'Boxes'), true);
+	// Space on a row or a checkbox is that control's, and does not play.
+	await page.keyboard.press('Space');
+	await page.waitForTimeout(80);
+	assert.equal(await video.evaluate(el => el.paused), true);
+	const box = page.locator('li.row', {has: row}).locator('.pick input');
+	await box.focus();
+	await page.keyboard.press('Space');
+	assert.equal(await box.isChecked(), true);
+	assert.equal(await video.evaluate(el => el.paused), true);
+	// A letter of the view pressed on a checkbox still acts, as x does: a checkbox takes no text.
+	await page.keyboard.press('p');
+	assert.equal(await pressed(own, 'Paths'), false);
+	await page.keyboard.press('p');
+	await page.keyboard.press('x');
+	assert.equal(await box.isChecked(), false, 'x clears the row the keys are on');
+	// The list's letters do nothing to the player, and the player's nothing to the list.
+	const before = await page.evaluate(() => [...document.querySelectorAll('[data-player] [aria-pressed]')].map(el => el.getAttribute('aria-pressed')).join());
+	await row.focus();
+	await page.keyboard.press('x');
+	await page.keyboard.press('x');
+	assert.equal(await page.evaluate(() => [...document.querySelectorAll('[data-player] [aria-pressed]')].map(el => el.getAttribute('aria-pressed')).join()), before);
+	assert.equal(await openId(), ids.CONCERN);
+	for (const key of ['c', 'c', 'z', 'z', '1']) await page.keyboard.press(key);
+	assert.equal(await openId(), ids.CONCERN);
+	assert.equal(await page.locator('.bulkbar').count(), 0);
+	// Zoomed in with Follow off, up and down move the picture; with the focus in the list they are the list's.
+	await page.keyboard.press('c');
+	await page.keyboard.press('+');
+	await page.keyboard.press('+');
+	await frames(page);
+	await page.locator('main').focus();
+	const top = (await rect(video)).top;
+	await page.keyboard.press('ArrowDown');
+	await frames(page);
+	const moved = (await rect(video)).top;
+	assert.ok(moved < top - 1, 'the picture moved');
+	await row.focus();
+	await page.keyboard.press('ArrowDown');
+	await frames(page);
+	assert.equal((await rect(video)).top, moved, 'from the list, the picture stays');
+	// r answers the verdict once; in the search field it is a letter.
+	await page.locator('main').focus();
+	await page.keyboard.press('r');
+	const answers = () => writes(state, `events/${ids.CONCERN}/feedback`).length;
+	for (let i = 0; i < 40 && !answers(); i++) await page.waitForTimeout(25);
+	await page.waitForTimeout(150);
+	assert.equal(answers(), 1, 'one press, one answer');
+	await page.keyboard.press('/');
+	await page.keyboard.type('rw');
+	await page.waitForTimeout(100);
+	assert.equal(answers(), 1);
+	assert.equal(await page.getByRole('searchbox', {name: 'Search events'}).inputValue(), 'rw');
+	await page.keyboard.press('Escape');
+	assert.equal(await openId(), ids.CONCERN, 'Esc cleared the search, not the event');
+	// "?" lists the view's keys with the list's.
+	await page.locator('main').focus();
+	await page.keyboard.press('?');
+	const sheet = page.getByRole('dialog', {name: 'Keyboard shortcuts'});
+	for (const text of ['The player', 'Play and pause', 'The whole picture, or fill and pan', 'Follow the chosen subject', 'Boxes and paths', 'Choose a subject', 'It was right, or wrong', 'Wide player: put the list away, and back', 'Full screen, and back']) await sheet.getByText(text, {exact: true}).waitFor();
+	assert.equal(await page.evaluate(() => document.activeElement?.textContent), 'Done');
+	// Under the sheet no key reaches the player or the verdict.
+	await page.keyboard.press('b');
+	await page.keyboard.press('w');
+	await page.keyboard.press('Escape');
+	await sheet.waitFor({state: 'detached'});
+	assert.equal(await pressed(own, 'Boxes'), true);
+	assert.equal(answers(), 1);
+	assert.equal(await openId(), ids.CONCERN, 'Esc closed the sheet, not the event');
 });
 
 // What must hold in any full screen: the player is what fills the screen,
@@ -1024,7 +1259,7 @@ test('on a phone the event is one pane with the player first, and it can be watc
 		const box = await locator.first().boundingBox();
 		assert.ok(box && box.height >= 44, `${name} is a 44 px target (${box?.height})`);
 	};
-	for (const name of ['Close', 'Previous event', 'Next event', 'More actions', 'Delete', 'Why?', 'Right', 'Wrong']) await tall(button(event, name), name);
+	for (const name of ['Events', 'Previous event', 'Next event', 'More actions', 'Delete', 'Why?', 'Right', 'Wrong']) await tall(button(event, name), name);
 	for (const name of ['Play', 'Full screen', 'Follow', 'Whole', 'Fill', 'Boxes', 'Paths', 'Zones', 'Playback speed, 1×', 'Zoom in', 'Zoom out', 'Resident A']) await tall(button(own, name), name);
 	await tall(own.getByRole('slider'), 'the scrub bar');
 	for (const name of ['Show from 0:01', 'Who is this?', 'Play the gap at 0:01']) await tall(button(event, name), name);
@@ -1039,8 +1274,11 @@ test('on a phone the event is one pane with the player first, and it can be watc
 	await event.locator('.more-info').last().scrollIntoViewIfNeeded();
 	const bar = await rect(event.locator('> .bar'));
 	assert.ok(bar.top >= 0 && bar.top < 120, `the bar is still in sight (${bar.top})`);
-	await button(event, 'Close').scrollIntoViewIfNeeded();
-	assert.equal((await button(event, 'Close').innerText()).trim(), 'Events');
+	// The way back is named by what it shows, and there is one of it.
+	await button(event, 'Events').scrollIntoViewIfNeeded();
+	assert.equal((await button(event, 'Events').innerText()).trim(), 'Events');
+	assert.equal(await button(event, 'Close').count(), 0);
+	assert.equal(await page.getByRole('link', {name: 'Events', exact: true}).filter({visible: true}).count(), 0, 'no second back control above the view');
 
 	// One finger moves the picture; two fingers zoom it.
 	await stage.scrollIntoViewIfNeeded();

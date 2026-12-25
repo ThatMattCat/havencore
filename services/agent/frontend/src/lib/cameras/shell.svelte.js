@@ -1,8 +1,13 @@
 // What the Cameras pages share besides the worker's state: how the Events
 // view is laid out right now, and which events are known to be linked.
 
-/** `wide`: list and event side by side. `solo`: one pane, and an event is open in it. */
-export const shell = $state({ wide: false, solo: false });
+/**
+ * `wide`: list and event side by side. `solo`: one pane, and an event is open
+ * in it. `theatre`: the wide player, with the list put away to give the open
+ * event the width. `full`: the player has the screen, the browser's full
+ * screen or expanded over the page.
+ */
+export const shell = $state({ wide: false, solo: false, theatre: false, full: false });
 
 /**
  * Events linked into one visit, by event id: { previous, next }. List rows

@@ -460,7 +460,7 @@ test('the event view and the view links can be used from the keyboard and fit a 
 	// The opened event takes the focus and is brought into sight.
 	await page.waitForFunction(() => document.activeElement?.tagName === 'H2');
 	assert.ok((await event.boundingBox()).y < 400, 'the event is in sight');
-	for (const name of ['Delete', 'Close', 'Previous event', 'Next event', 'More actions', 'Play', 'Play the gap at 0:01', 'Who is this?', 'Right', 'Wrong', 'Why?']) {
+	for (const name of ['Delete', 'Events', 'Previous event', 'Next event', 'More actions', 'Play', 'Play the gap at 0:01', 'Who is this?', 'Right', 'Wrong', 'Why?']) {
 		const box = await button(event, name).first().boundingBox();
 		assert.ok(box.height >= 44, name + ' is a 44 px target');
 	}

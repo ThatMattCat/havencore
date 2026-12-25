@@ -22,6 +22,29 @@ export const SHORTCUTS = [
 			{ what: 'Delete the selection, or the event the keys are on. It asks first', keys: ['Delete'] },
 			{ what: 'Clear the selection', keys: ['Esc'] }
 		]
+	},
+	{
+		title: 'The open event',
+		keys: [
+			{ what: 'It was right, or wrong', keys: ['r', 'w'] },
+			{ what: 'Wide player: put the list away, and back', keys: ['t'] },
+			{ what: 'Full screen, and back', keys: ['f'] },
+			{ what: 'Leave full screen, then the wide player, then the selection, then the event', keys: ['Esc'] }
+		]
+	},
+	{
+		title: 'The player',
+		keys: [
+			{ what: 'Play and pause', keys: ['Space'] },
+			{ what: 'Back and forward 1 s, with Shift 5 s', keys: ['←', '→'] },
+			{ what: 'The whole picture, or fill and pan', keys: ['z'] },
+			{ what: 'Follow the chosen subject', keys: ['c'] },
+			{ what: 'Zoom in and out', keys: ['+', '-'] },
+			{ what: 'Move a zoomed picture, with Follow off', keys: ['←', '→', '↑', '↓'] },
+			{ what: 'Boxes and paths', keys: ['b', 'p'] },
+			{ what: 'Choose a subject', keys: ['1', '…', '9'] },
+			{ what: 'Sound, when the recording has any', keys: ['m'] }
+		]
 	}
 ];
 
@@ -31,4 +54,19 @@ export function typing(event) {
 	if (!(at instanceof Element)) return false;
 	return !!at.closest('input:not([type=checkbox]), textarea, select, [contenteditable]:not([contenteditable=false]), [role=menu]')
 		|| !!document.querySelector('dialog[open]');
+}
+
+/**
+ * What Esc does on the Events page, one step per press, nearest first. A
+ * dialog, a menu and a field answer Esc themselves before the page is asked
+ * (see `typing`). Then: the player leaves the full screen, the list comes
+ * back beside a wide player, a selection is cleared, the open event closes.
+ * @param {{ full?: boolean, theatre?: boolean, selected?: boolean, open?: boolean }} state
+ * @returns {'full' | 'theatre' | 'selection' | 'event' | ''}
+ */
+export function escapeStep({ full = false, theatre = false, selected = false, open = false } = {}) {
+	if (full) return 'full';
+	if (theatre) return 'theatre';
+	if (selected) return 'selection';
+	return open ? 'event' : '';
 }

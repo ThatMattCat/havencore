@@ -233,8 +233,20 @@
 		if (run) pickSet(run.events);
 	}
 
+	/** Is anything selected, or is selecting on (one pane)? */
+	export const hasSelection = () => selecting || selection.ids.size > 0;
+
+	/** Esc on the page: clear the selection. False when there was none. */
+	export function clearSelection() {
+		if (!selecting && !selection.ids.size) return false;
+		clear();
+		return true;
+	}
+
+	// The page decides what Esc does (shortcuts.js escapeStep). While the
+	// player has the screen the list is out of sight and takes no keys.
 	function keys(event) {
-		if (event.defaultPrevented || event.altKey || typing(event)) return;
+		if (event.defaultPrevented || event.altKey || shell.full || typing(event)) return;
 		if (event.ctrlKey || event.metaKey) {
 			if (event.key.toLowerCase() !== 'a' || hidden() || !matchIds.length) return;
 			event.preventDefault();
@@ -248,12 +260,11 @@
 			x: () => pickHere(false),
 			X: () => pickHere(true),
 			Delete: () => !hidden() && askDelete(selection.ids.size ? chosen : rows.shown.filter((item) => item.id === (cursor || open))),
-			Escape: () => (selecting || selection.ids.size) && clear(),
 			'/': () => onsearch(),
 			'?': () => (help = true)
 		}[event.key];
 		if (!act) return;
-		if (event.key !== 'Escape') event.preventDefault();
+		event.preventDefault();
 		act();
 	}
 

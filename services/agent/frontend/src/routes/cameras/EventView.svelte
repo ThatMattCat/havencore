@@ -16,6 +16,8 @@
 	import { answer, judge, opened, reanalyse, recheck, retag, retry } from '$lib/cameras/event.svelte.js';
 	import { clock, ratioOf, secondsOf, shapeWords } from '$lib/cameras/player.js';
 	import { prefs, remember } from '$lib/cameras/prefs.svelte.js';
+	import { shell } from '$lib/cameras/shell.svelte.js';
+	import { typing } from '$lib/cameras/shortcuts.js';
 	import { arrange, decidingId, headingOf, seconds, startOf, subjectsOf } from '$lib/cameras/subjects.js';
 	import { STATE_PILLS, dayTime, headlineOf, idClock, lasts, openedBy } from '$lib/cameras/words.js';
 	import { worker } from '$lib/cameras/worker.svelte.js';
@@ -131,6 +133,9 @@
 
 	const show = (id, moment) => player?.showFrom(id, moment);
 
+	/** Esc on the page: the player leaves the full screen. False when it did not have it. */
+	export const leaveFull = () => player?.leaveFull() ?? false;
+
 	// --- The menu of the event's other actions -----------------------------------
 
 	async function toggleMenu() {
@@ -169,14 +174,19 @@
 		if (menu && !e.target.closest?.('.more')) closeMenu(false);
 	}
 
-	// r and w answer "Was this right?". Not while typing, in a menu or under a dialog.
+	// r and w answer "Was this right?", t puts the list away for a wide player
+	// and brings it back, also on an event with nothing to play. Not while
+	// typing, in a menu or under a dialog.
 	function keydown(e) {
-		if (!detail?.verdict?.level || e.ctrlKey || e.metaKey || e.altKey || e.defaultPrevented) return;
-		if (e.target.closest?.('input, textarea, select, [contenteditable], [role=menu]') || document.querySelector('dialog[open]')) return;
+		if (e.ctrlKey || e.metaKey || e.altKey || e.defaultPrevented || typing(e)) return;
 		const key = e.key.toLowerCase();
-		if (key !== 'r' && key !== 'w') return;
-		e.preventDefault();
-		answer(detail.id, key === 'r');
+		if (key === 't' && onwide && !shell.full) {
+			e.preventDefault();
+			onwide();
+		} else if ((key === 'r' || key === 'w') && detail?.verdict?.level) {
+			e.preventDefault();
+			answer(detail.id, key === 'r');
+		}
 	}
 </script>
 
@@ -184,8 +194,9 @@
 
 <section class="event" data-open-event={opened.id} bind:this={root} aria-busy={opened.loading} style:--tone={TONES[level] ?? '#8f9bff'}>
 	<div class="bar">
-		<button class="btn sm close" aria-label="Close" title="Close this event" onclick={onclose}>
-			<ArrowLeft class="back" aria-hidden="true" /><span class="back">Events</span><X class="cross" aria-hidden="true" />
+		<!-- Named by what it shows: "Events" on a phone, where it is the way back, and "Close" beside the headline. -->
+		<button class="btn sm close" title="Close this event" onclick={onclose}>
+			<ArrowLeft class="back" aria-hidden="true" /><span class="back">Events</span><X class="cross" aria-hidden="true" /><span class="cross sr">Close</span>
 		</button>
 		<span class="grow"></span>
 		<button class="btn sm icon" aria-label="Previous event" title="Previous event" disabled={!before} onclick={() => onfollow(before)}><ChevronUp aria-hidden="true" /></button>
@@ -428,7 +439,7 @@
 		.bar .grow { display: block; flex: 1; }
 		.bar .close { order: -1; width: auto; padding: 0 10px 0 8px; border-color: transparent; background: transparent; color: var(--accent); }
 		.bar .close :global(.back), .bar .close .back { display: inline; }
-		.bar .close :global(.cross) { display: none; }
+		.bar .close :global(.cross), .bar .close .cross { display: none; }
 		.menu [role=menuitem] { height: 48px; font-size: 14px; }
 	}
 </style>

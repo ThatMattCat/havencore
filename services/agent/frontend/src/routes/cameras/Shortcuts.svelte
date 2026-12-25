@@ -17,7 +17,9 @@
 				{/each}
 			{/each}
 		</div>
-		<div class="buttons"><button class="btn primary" onclick={onclose}>Done</button></div>
+		<!-- The sheet scrolls on a short screen, and a scrolling box would take the focus before its button. -->
+		<!-- svelte-ignore a11y_autofocus -->
+		<div class="buttons"><button class="btn primary" autofocus onclick={onclose}>Done</button></div>
 	</section>
 </Modal>
 

@@ -6,18 +6,20 @@
 	import { onDestroy, tick, untrack } from 'svelte';
 	import { afterNavigate, beforeNavigate, goto } from '$app/navigation';
 	import { page } from '$app/state';
-	import { ArrowLeft, CloudOff, Film } from '$lib/icons';
+	import { CloudOff, Film } from '$lib/icons';
 	import EmptyState from '$lib/ui/EmptyState.svelte';
 	import { href, readEvent, readFilters } from '$lib/cameras/address.js';
 	import { close, open, opened, probe, remove } from '$lib/cameras/event.svelte.js';
 	import { groupsFor, listed } from '$lib/cameras/list.js';
 	import { learn, shell } from '$lib/cameras/shell.svelte.js';
+	import { escapeStep, typing } from '$lib/cameras/shortcuts.js';
 	import { worker } from '$lib/cameras/worker.svelte.js';
 	import EventFilters from './EventFilters.svelte';
 	import EventList from './EventList.svelte';
 	import EventView from './EventView.svelte';
 
 	let search = $state();
+	let list = $state(), view = $state();
 
 	const filters = $derived(readFilters(page.url.searchParams));
 	const eventId = $derived(readEvent(page.url.searchParams));
@@ -40,6 +42,20 @@
 		shell.solo = !shell.wide && !!eventId;
 	});
 	onDestroy(() => (shell.solo = false));
+
+	// The wide player: the list is put away and the open event has the width.
+	// It needs two panes and an open event, and ends with either.
+	$effect(() => {
+		if (!shell.wide || !eventId) shell.theatre = false;
+	});
+	onDestroy(() => (shell.theatre = false));
+	async function theatre() {
+		shell.theatre = !shell.theatre;
+		if (shell.theatre) return;
+		// The list is back: its open row may have moved on meanwhile.
+		await tick();
+		document.querySelector(`[data-event="${eventId}"]`)?.scrollIntoView({ block: 'nearest' });
+	}
 
 	// With one pane, the list is put back where it was when the event closes,
 	// by Back or by "Events". The page's own scroller is not the window, so
@@ -87,7 +103,26 @@
 
 	// The keyboard walks from one open event to the next without filling the history.
 	const walkTo = (id) => goto(href(page.url, { event: id }), { replaceState: true, noScroll: true, keepFocus: true });
+
+	// Esc steps back once per press, and only here, so that the list, the bulk
+	// bar and the player never answer the same press: a dialog, a menu or a
+	// field first (theirs, see typing), then the full-screen player, the wide
+	// player, the selection, and last the open event. It is heard before any
+	// other handler, and a press that did something goes no further.
+	function escape(event) {
+		if (event.key !== 'Escape' || event.defaultPrevented || event.ctrlKey || event.metaKey || event.altKey || typing(event)) return;
+		const step = escapeStep({ full: shell.full, theatre: shell.theatre, selected: !!list?.hasSelection(), open: !!eventId });
+		if (!step) return;
+		event.preventDefault();
+		event.stopImmediatePropagation();
+		if (step === 'full') view?.leaveFull();
+		else if (step === 'theatre') theatre();
+		else if (step === 'selection') list?.clearSelection();
+		else closeEvent();
+	}
 </script>
+
+<svelte:window onkeydowncapture={escape} />
 
 <div class="events" class:has-open={!!eventId} bind:this={root}>
 	{#if archive?.enabled && !archive.available}
@@ -98,15 +133,15 @@
 		</div>
 	{/if}
 	<EventFilters bind:this={search} {filters} {groups} {rows} onchange={setFilters} />
-	<div class="workspace">
+	<div class="workspace" class:theatre={shell.theatre}>
 		<EventList
-			{rows} {filters} open={eventId} hrefFor={(id) => href(page.url, { event: id })}
+			bind:this={list} {rows} {filters} open={eventId} hrefFor={(id) => href(page.url, { event: id })}
 			onfilter={setFilters} onopen={walkTo} onsearch={() => search?.focus()} ongone={gone}
 		/>
 		<div class="view" class:idle={!eventId}>
 			{#if eventId}
-				<a class="back btn quiet sm" href={href(page.url, { event: '' })} onclick={(e) => { e.preventDefault(); closeEvent(); }}><ArrowLeft aria-hidden="true" />Events</a>
-				<EventView onclose={closeEvent} onfollow={follow} onremove={removeEvent} />
+				<!-- The view has its own way back: a bar with "Events" on a phone, a cross beside the headline otherwise. -->
+				<EventView bind:this={view} onclose={closeEvent} onfollow={follow} onremove={removeEvent} wide={shell.theatre} onwide={shell.wide ? theatre : undefined} />
 			{:else}
 				<EmptyState icon={Film} title="Choose an event">
 					<p>Pick one from the list, or press <kbd>j</kbd> and <kbd>k</kbd> to walk through them.</p>
@@ -119,7 +154,6 @@
 <style>
 	.events :global(.pane) { background: var(--panel); border: 1px solid var(--edge); border-radius: var(--radius); min-width: 0; }
 	kbd { font: 500 11px 'DM Sans Variable', system-ui, sans-serif; color: var(--secondary); border: 1px solid var(--strong-edge); border-radius: 5px; padding: 1px 5px; }
-	.back { margin-bottom: 8px; }
 
 	/* One pane at a time: the list, or the open event as its own screen. */
 	:global(.cameras:not(.wide)) .has-open :global(:is(.list, .filters)),
@@ -133,7 +167,8 @@
 	:global(.cameras.wide) .events :global(.pane-scroll) { flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; position: relative; }
 	:global(.cameras.wide) .view { min-width: 0; min-height: 0; overflow: auto; overscroll-behavior: contain; }
 	:global(.cameras.wide) .view.idle { display: grid; background: var(--panel); border: 1px solid var(--edge); border-radius: var(--radius); }
-	:global(.cameras.wide) .back { display: none; }
+	:global(.cameras.wide) .workspace.theatre { grid-template-columns: minmax(0, 1fr); }
+	:global(.cameras.wide) .workspace.theatre > :global(.list) { display: none; }
 
 	@media (max-width: 640px) {
 		/* The list runs to the edges of a phone's screen. */

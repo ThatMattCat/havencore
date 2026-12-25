@@ -9,6 +9,7 @@ import {
 	GROUPS, LIST_LIMIT, dayWords, days, filtered, found, groupsFor, homeDay, isNight, isQuiet, isWorth, kindsOf, lengthWords,
 	levelFor, listed, personOption, placeOf, quietWords, runHiding, runWords, sentenceOf, stops, strip, timeOf, whoOf
 } from '../src/lib/cameras/list.js';
+import { SHORTCUTS, escapeStep } from '../src/lib/cameras/shortcuts.js';
 import { crowd, events as details, ids, row } from './fixtures-cameras.js';
 
 const events = details.map(row); // the list's rows, newest first
@@ -230,4 +231,23 @@ test('the address holds the open event, the filters and the search, and drops wh
 	assert.equal(href(busy, {look: true}), '/cameras?cam=yard&event=20270111-174400-yard&from=push&look=1');
 	assert.equal(cleared(new URL('http://dash/cameras?cam=yard&look=1&q=a&fold=0&event=20270111-174400-yard')), '/cameras?fold=0&event=20270111-174400-yard');
 	assert.equal(LIST_LIMIT, 500);
+});
+
+test('Esc steps back from the nearest thing first, one step per press', () => {
+	const all = { full: true, theatre: true, selected: true, open: true };
+	assert.equal(escapeStep(all), 'full');
+	assert.equal(escapeStep({ ...all, full: false }), 'theatre');
+	assert.equal(escapeStep({ ...all, full: false, theatre: false }), 'selection');
+	assert.equal(escapeStep({ open: true }), 'event');
+	assert.equal(escapeStep({ selected: true }), 'selection');
+	assert.equal(escapeStep({}), '');
+	assert.equal(escapeStep(), '');
+});
+
+test('the shortcut list names every key once per part of the page', () => {
+	assert.deepEqual(SHORTCUTS.map(section => section.title), ['The list', 'Selecting', 'The open event', 'The player']);
+	// A letter means one thing on the page: the list's and the view's keys do not overlap.
+	const letters = SHORTCUTS.flatMap(section => section.keys.flatMap(line => line.keys.filter(key => /^[a-z]$/i.test(key))));
+	assert.equal(new Set(letters).size, letters.length, letters.join(' '));
+	for (const key of ['j', 'k', 'o', 'x', 'r', 'w', 't', 'f', 'z', 'c', 'b', 'p', 'm']) assert.ok(letters.includes(key), key);
 });
