@@ -63,6 +63,8 @@ export const media = {
 	video: (id) => `${API}/events/${id}/video.mp4`,
 	original: (id) => `${API}/events/${id}/clear/0.mp4`,
 	face: (id, file) => `${API}/events/${id}/faces/${file}.jpg`,
+	/** A camera's newest picture, at one address: ask with If-None-Match and an unchanged picture answers 304. */
+	newest: (camera) => `${API}/live.jpg?camera=${encodeURIComponent(camera)}`,
 	live: (camera, tick, boxes = true) => `${API}/live.jpg?camera=${camera}${boxes ? '' : '&boxes=false'}&t=${tick}`
 };
 
