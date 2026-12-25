@@ -217,3 +217,26 @@ test('on a phone the targets are 44 px, the menu is a sheet and the bulk bar flo
 	assert.ok(cancel.height >= 44 && confirm.height >= 44 && cancel.width > 100, 'full-width dialog buttons');
 	assert.ok(await page.locator('main').evaluate(el => el.scrollWidth <= el.clientWidth + 1));
 });
+
+test('settings rows and meters: a symbol, a title, the state at the end, and a bar as full as its value', async t => {
+	const page = await open(t);
+	const rows = page.getByRole('list', {name: 'Sample rows'}).getByRole('listitem');
+	assert.equal(await rows.count(), 3);
+	const [row, tile, end] = [await rows.first().boundingBox(), await rows.first().locator('.sym').boundingBox(), await rows.first().locator('.end').boundingBox()];
+	assert.deepEqual([tile.width, tile.height], [38, 38]);
+	assert.ok(end.x + end.width > row.x + row.width - 2, 'the state and the actions are at the end of the row');
+	assert.equal((await look(rows.nth(1), 'borderTopStyle')).borderTopStyle, 'solid', 'a line between rows');
+	const share = page.getByRole('meter', {name: 'Sample share used'});
+	assert.deepEqual([await share.getAttribute('aria-valuenow'), await share.getAttribute('aria-valuemax'), await share.getAttribute('aria-valuetext')], ['61', '1800', '61 GB of 1,800 GB']);
+	const part = meter => meter.evaluate(el => el.firstElementChild.getBoundingClientRect().width / el.getBoundingClientRect().width);
+	assert.ok(Math.abs(await part(share) - 61 / 1800) < 0.01);
+	const buffer = page.getByRole('meter', {name: 'Sample buffer used'});
+	assert.ok(Math.abs(await part(buffer) - 46 / 50) < 0.01);
+	// Nearly full is amber, not only longer.
+	assert.notEqual((await look(buffer.locator('i'), 'backgroundColor')).backgroundColor, (await look(share.locator('i'), 'backgroundColor')).backgroundColor);
+	// On a phone the row wraps and the actions are 44 px.
+	const phone = await open(t, 390);
+	const narrow = phone.getByRole('list', {name: 'Sample rows'}).getByRole('listitem').first();
+	assert.ok((await narrow.getByRole('button', {name: 'Stop watching'}).boundingBox()).height >= 44);
+	assert.equal(await phone.evaluate(() => document.documentElement.scrollWidth - innerWidth), 0);
+});

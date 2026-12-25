@@ -10,6 +10,7 @@
 	import FilterChips from '$lib/ui/FilterChips.svelte';
 	import IdentityChip from '$lib/ui/IdentityChip.svelte';
 	import KindChip from '$lib/ui/KindChip.svelte';
+	import Meter from '$lib/ui/Meter.svelte';
 	import Pick from '$lib/ui/Pick.svelte';
 	import SelectionHead from '$lib/ui/SelectionHead.svelte';
 	import Skeleton from '$lib/ui/Skeleton.svelte';
@@ -186,6 +187,29 @@
 		</div>
 		<EmptyState icon={Film} title="No events yet" text="A camera's person, vehicle or animal sensor opens an event." action="Open Live" primary />
 	</section>
+
+	<section aria-labelledby="ui-rows">
+		<h2 id="ui-rows">Settings rows and meters</h2>
+		<ul class="rowlist" aria-label="Sample rows">
+			<li class="rowline">
+				<span class="sym"><Cctv aria-hidden="true" /></span>
+				<span class="what"><strong>Sample camera</strong><small>Panoramic 32:9 · person, vehicle and animal sensors</small></span>
+				<span class="end"><StatusPill tone="ok">Watching</StatusPill><button class="btn sm quiet">Streams</button><button class="btn sm danger">Stop watching</button></span>
+			</li>
+			<li class="rowline">
+				<span class="sym"><Film aria-hidden="true" /></span>
+				<span class="what"><strong>Sample share</strong><small>1,276 events · 61 GB of 1,800 GB</small>
+					<span class="sample-meter"><Meter label="Sample share used" value={61} max={1800} text="61 GB of 1,800 GB" /></span>
+				</span>
+			</li>
+			<li class="rowline">
+				<span class="sym"><Film aria-hidden="true" /></span>
+				<span class="what"><strong>Sample buffer</strong><small>5 events waiting · 46 GB of 50 GB</small>
+					<span class="sample-meter"><Meter label="Sample buffer used" value={46} max={50} text="46 GB of 50 GB" /></span>
+				</span>
+			</li>
+		</ul>
+	</section>
 </div>
 
 {#if asking}
@@ -214,4 +238,5 @@
 	.row .name { margin-right: auto; min-width: 0; }
 	.loading { display: flex; gap: 12px; align-items: center; }
 	.loading > span { flex: 1; display: grid; gap: 8px; }
+	.sample-meter { display: block; width: min(420px, 100%); margin-top: 6px; }
 </style>
