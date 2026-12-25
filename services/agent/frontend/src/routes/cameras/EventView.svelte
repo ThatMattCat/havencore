@@ -205,7 +205,7 @@
 					</div>
 				{/if}
 			</span>
-			<button class="btn sm icon danger" aria-label="Delete" title={cannotDelete || 'Delete this event'} disabled={!!cannotDelete || opened.busy === 'delete'} onclick={() => (asking = true)}><Trash2 aria-hidden="true" /></button>
+			<button class="btn sm icon danger" title={cannotDelete || 'Delete this event'} disabled={!!cannotDelete || opened.busy === 'delete'} onclick={() => (asking = true)}><Trash2 aria-hidden="true" /><span class="sr">Delete</span></button>
 		{/if}
 	</div>
 
@@ -215,7 +215,7 @@
 				{#if row?.verdict && opened.problem === 'share'}<VerdictBadge level={levelOf(row.verdict)} />{/if}
 				<h2 tabindex="-1">{opened.problem === 'share' && row?.verdict?.reason ? row.verdict.reason : `${camera} · ${idClock(opened.id)}`}</h2>
 			</div>
-			{#if row}<p class="subline"><b>{camera}</b><i></i><span class="num">{dayTime(row)}</span><i></i><span class="num">{lasts(row.duration_ms)}</span></p>{/if}
+			{#if row}<p class="subline"><b>{camera}</b><i></i><span class="num">{dayTime(row)}</span><i></i><span class="num">{lasts(row.duration_ms)}</span>{#if away}<StatusPill tone="warn">On the share</StatusPill>{/if}</p>{/if}
 		</header>
 		{#if opened.problem === 'gone'}
 			<EmptyState icon={Trash2} title="This event no longer exists" text="It was deleted, or removed to make room for newer ones."
@@ -365,6 +365,7 @@
 	.bar .grow { display: none; }
 	.bar .close { order: 9; width: 30px; padding: 0; }
 	.bar .close :global(.back), .bar .close .back { display: none; }
+	.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 	.more { position: relative; display: inline-flex; }
 	.menu { position: absolute; top: calc(100% + 6px); right: 0; z-index: 40; width: max-content; min-width: 230px; max-width: min(92vw, 320px); padding: 6px; border-radius: 14px; background: #1d2132; border: 1px solid var(--strong-edge); box-shadow: var(--float); display: grid; }
 	.menu [role=menuitem] { display: flex; align-items: center; height: 36px; padding: 0 10px; border-radius: 9px; font-size: 13px; font-weight: 500; color: var(--text); text-align: left; white-space: nowrap; }

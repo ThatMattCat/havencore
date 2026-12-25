@@ -133,6 +133,9 @@
 		.ask { margin-left: 0; width: 100%; }
 		.ask > span { margin-right: auto; }
 		.said, .why { margin-inline: 14px; }
+		/* The player comes first on a phone: the saved answer is kept short. */
+		.said { padding: 10px; gap: 6px; }
+		.said .meta { display: none; }
 		dl { grid-template-columns: minmax(84px, 34%) minmax(0, 1fr); }
 	}
 </style>
