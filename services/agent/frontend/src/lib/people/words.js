@@ -1,0 +1,91 @@
+/**
+ * Words and small sums for the People lists: a camera's short name, the
+ * identity chip and status pill of a detection, and the counts beside the
+ * Face events filter chips. No framework and no markup.
+ */
+
+import { historyQuery } from './filters.js';
+
+/** @typedef {import('../bulk/filters.js').Values} Values */
+
+/** camera.front_duo_3_clear -> front_duo_3 @param {string} entity */
+export const cameraName = (entity) => entity.replace(/^camera\./, '').replace(/_(clear|fluent|main|sub)$/, '');
+
+/**
+ * Which identity chip a detection gets. `faceless` is the page's own
+ * "no usable face" test for the row.
+ * @param {{ person_id?: string | null, person_name?: string | null, review_state?: string, outcome?: string }} d
+ * @param {boolean} faceless
+ * @returns {'recognised' | 'unknown' | 'noface'}
+ */
+export function whoOf(d, faceless) {
+	if (d.person_name?.trim() || d.person_id || d.review_state === 'confirmed' || d.outcome === 'identified') return 'recognised';
+	return faceless ? 'noface' : 'unknown';
+}
+
+/**
+ * The status pill's tone: mint once a person confirmed it, amber while it
+ * waits for a review, plain otherwise.
+ * @param {{ review_state?: string }} d
+ * @param {boolean} review  The row waits in Needs review.
+ */
+export function statusTone(d, review) {
+	if (d.review_state === 'confirmed') return 'ok';
+	return review && d.review_state !== 'rejected' ? 'warn' : '';
+}
+
+const STATES = ['auto', 'confirmed', 'rejected', 'pending'];
+const OUTCOMES = ['identified', 'unknown', 'uncertain', 'no_face'];
+/** The address parameters behind each group of Face events chips. */
+const GROUPS = { state: ['state'], outcome: ['outcome'], camera: ['camera'], person: ['who', 'person'] };
+
+/**
+ * A chip's count is what it would show with the other groups as they are,
+ * so each group is counted with its own filter left out. Groups that have
+ * nothing set share one query.
+ * @param {Values} values  Values read with the HISTORY schema.
+ * @returns {Record<'state' | 'outcome' | 'camera' | 'person', string>}  Per group, the facets query as JSON.
+ */
+export function facetQueries(values) {
+	const result = /** @type {any} */ ({});
+	for (const [group, keys] of Object.entries(GROUPS)) {
+		result[group] = JSON.stringify(historyQuery({ ...values, ...Object.fromEntries(keys.map((key) => [key, ''])) }));
+	}
+	return result;
+}
+
+/**
+ * The facets replies as counts for FilterChips. A group whose reply is
+ * missing gets no counts. A fixed option nothing matches counts 0.
+ * @param {Partial<Record<'state' | 'outcome' | 'camera' | 'person', any>>} replies  One facets reply per group.
+ * @returns {Record<string, Record<string, number>>}
+ */
+export function historyCounts(replies) {
+	const fill = (/** @type {string[]} */ keys, /** @type {Record<string, number>} */ counts) =>
+		Object.fromEntries(keys.map((key) => [key, counts?.[key] ?? 0]));
+	/** @type {Record<string, Record<string, number>>} */
+	const counts = {};
+	if (replies.state) counts.state = fill(STATES, replies.state.review_states);
+	if (replies.outcome) counts.outcome = fill(OUTCOMES, replies.outcome.outcomes);
+	if (replies.camera) counts.camera = { ...replies.camera.cameras };
+	if (replies.person) counts.person = { ...replies.person.people, named: replies.person.linked ?? 0, unnamed: replies.person.unlinked ?? 0 };
+	return counts;
+}
+
+/**
+ * Give every listed option a count, so one that matches nothing shows 0.
+ * @param {Record<string, number> | undefined} counts
+ * @param {readonly { value: string }[]} options
+ */
+export function zeroed(counts, options) {
+	return counts ? { ...Object.fromEntries(options.map((option) => [option.value, 0])), ...counts } : undefined;
+}
+
+/**
+ * What the "More" chip says is set: how many of the dates and the quality.
+ * @param {Values} values
+ */
+export function moreSummary(values) {
+	const set = (values.from || values.to ? 1 : 0) + (values.quality ? 1 : 0);
+	return set ? String(set) : '';
+}

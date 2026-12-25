@@ -283,3 +283,109 @@ export function result(outcome, { done, one, many, describe, suffix = '', gone }
 		clean,
 	};
 }
+
+/** Why the last review of one face was not undone. @param {string} status */
+export function undoFailure(status) {
+	return (
+		{
+			404: 'No longer exists',
+			409: 'Changed since it was listed',
+			410: 'Photo is no longer available',
+			unverified: 'Has no review to undo',
+		}[status] ?? 'Could not be confirmed'
+	);
+}
+
+/**
+ * @param {number} count  Faces whose last review will be undone.
+ * @returns {Confirmation}
+ */
+export function confirmUndo(count) {
+	return {
+		title: `Undo the review of ${plural(count, 'face')}?`,
+		lines: [
+			`${count === 1 ? 'This face goes' : `These ${count} faces go`} back to what ` +
+				`${count === 1 ? 'it was' : 'they were'} before the last review: an ignored face returns to Needs review ` +
+				'and a label is taken off.',
+			'Profiles stay saved. No reference photos are added.',
+		],
+		confirm: `Undo ${plural(count, 'review')}`,
+		destructive: false,
+	};
+}
+
+/** The status an item gets when a job was stopped before the item was sent. */
+export const STOPPED = 'stopped';
+
+/**
+ * Move the items a stopped job never sent from the answers to `skipped`,
+ * so a result says they were not sent and not that they failed.
+ * @param {Outcome} outcome
+ * @param {string} [mark]  The status those items carry.
+ * @returns {Outcome}
+ */
+export function settle(outcome, mark = STOPPED) {
+	const held = new Set(outcome.results.filter((item) => !item.ok && item.status === mark).map((item) => item.id));
+	if (!held.size) return outcome;
+	return {
+		...outcome,
+		results: outcome.results.filter((item) => !held.has(item.id)),
+		skipped: [...held, ...outcome.skipped],
+		stopped: true,
+	};
+}
+
+/**
+ * What deleting the selected detections would do, for the confirmation's
+ * list of facts. `row` may be a loaded row or one built with `rowOf`.
+ * @param {readonly { key: Key, row: { outcome?: string, review_state?: string, appearances?: number } }[]} entries
+ */
+export function deletePlan(entries) {
+	const go = entries.filter(({ key }) => !key.linked && key.revision !== null);
+	return {
+		items: go.map(({ key }) => ({ id: key.id, revision: /** @type {number} */ (key.revision) })),
+		named: entries.filter(({ key }) => key.linked).length,
+		waiting: go.filter(({ key }) => key.open).length,
+		ignored: go.filter(({ row }) => row.review_state === 'rejected').length,
+		noFace: go.filter(({ row }) => row.outcome === 'no_face').length,
+		grouped: go.filter(({ row }) => (row.appearances ?? 0) > 1).length,
+	};
+}
+
+/**
+ * The facts of a delete confirmation: what is in the selection that the
+ * owner might not expect, and what is skipped and why.
+ * @param {ReturnType<typeof deletePlan>} plan
+ * @returns {{ label: string, value: string, warn?: boolean }[]}
+ */
+export function deleteFacts(plan) {
+	const n = (/** @type {number} */ value) => value.toLocaleString('en');
+	return [
+		{ label: 'Events and their snapshots', value: n(plan.items.length) },
+		...(plan.noFace ? [{ label: 'Without a usable face', value: n(plan.noFace) }] : []),
+		...(plan.ignored ? [{ label: 'Ignored faces', value: n(plan.ignored) }] : []),
+		...(plan.waiting ? [{ label: 'Faces that still wait for a review', value: n(plan.waiting), warn: true }] : []),
+		...(plan.grouped ? [{ label: 'Best photo of a visit with more photos', value: n(plan.grouped), warn: true }] : []),
+		...(plan.named ? [{ label: 'Skipped: named faces, which are never deleted here', value: n(plan.named), warn: true }] : []),
+	];
+}
+
+const lower = (/** @type {string} */ text) => text.charAt(0).toLowerCase() + text.slice(1);
+
+/**
+ * A result as one line for a toast: what was done, what failed and why,
+ * what was skipped. "Deleted 29 of 30 face events. 1 not deleted: changed
+ * after it was listed. 1 skipped: has a name. Everything that is not done
+ * stays selected."
+ * @param {ReturnType<typeof result>} outcome
+ * @param {object} words
+ * @param {string} words.not  As in "not deleted", "not labeled".
+ * @param {{ count: number, why: string }[]} [words.skipped]  Items the action left out before it ran.
+ */
+export function resultText(outcome, { not, skipped = [] }) {
+	const parts = [outcome.headline];
+	for (const group of outcome.failed) parts.push(`${group.ids.length.toLocaleString('en')} ${not}: ${lower(group.reason)}.`);
+	for (const { count, why } of skipped) if (count) parts.push(`${count.toLocaleString('en')} skipped: ${why}.`);
+	parts.push(...outcome.notes);
+	return parts.join(' ');
+}
