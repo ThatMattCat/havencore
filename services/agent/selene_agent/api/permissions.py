@@ -12,7 +12,9 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from selene_agent.api import display_streams, displays, pairing
 from selene_agent.utils.dashboard import Dashboard, DashboardConflict
-from selene_agent.utils.device_registry import CAMERA_ENTITY, DeviceRegistry, device_registry
+from selene_agent.utils.device_registry import (
+    CAMERA_ENTITY, MAX_EVENT_CAMERAS, DeviceRegistry, device_registry,
+)
 from selene_agent.utils.origins import is_same_host_origin
 from selene_agent.utils.permission_roles import KIOSK, KIOSK_OPTIONAL, PHONE, REQUIRES
 
@@ -65,6 +67,8 @@ class Phone(Access):
     home_entities: list[str]
     speakers: list[str]
     cameras: list[str]
+    # Camera worker ids for recorded events and clips. Separate from HA snapshot entities.
+    event_cameras: list[str] = Field(max_length=MAX_EVENT_CAMERAS)
     audio_targets: list[UUID] = Field(max_length=64)
 
     def restricted(self, grants):
@@ -73,6 +77,7 @@ class Phone(Access):
             home_entities=self.home_entities if "home_control" in grants else [],
             speakers=self.speakers if "speakers" in grants else [],
             cameras=self.cameras if "camera_read" in grants else [],
+            event_cameras=self.event_cameras if "event_read" in grants else [],
             audio_targets=self.audio_targets if "audio_send" in grants else [],
         ))
 
@@ -192,6 +197,8 @@ async def _snapshot(conn):
             # Older Android clients require a closed set of /me scopes.
             if d.people_enroll:
                 grants.append("people_enroll")
+            if d.event_cameras:
+                grants.append("event_read")
             if d.audio_receive:
                 grants.append("audio_receive")
             if d.audio_targets:
@@ -199,7 +206,8 @@ async def _snapshot(conn):
             grants.append("display_manager")  # Individual phones can be chosen on the display.
             access[uid] = Phone(**common, grants=role["grants"] if role else grants,
                                 home_entities=d.home_entities or [], speakers=d.speakers,
-                                cameras=d.cameras, audio_targets=d.audio_targets)
+                                cameras=d.cameras, event_cameras=d.event_cameras,
+                                audio_targets=d.audio_targets)
         row.update(scopes=scopes, access=access[uid])
     data = jsonable_encoder(dict(roles=list(roles.values()), devices=rows, requires=REQUIRES,
                                  kiosk_grants=KIOSK, kiosk_optional=KIOSK_OPTIONAL))
@@ -241,6 +249,7 @@ async def _phone(conn, d, access):
     uid, grants = d.pairing_id, access.grants
     await repo.set_home(uid, access.home_entities if "home_read" in grants else None)
     await repo.set_cameras(uid, access.cameras)
+    await repo.set_event_cameras(uid, access.event_cameras)
     await repo.set_speakers(uid, access.speakers)
     await repo.set_operations(uid, "operations_read" in grants)
     await repo.set_memory(uid, "manage" if "memory_manage" in grants else "read" if "memory_read" in grants else "off")

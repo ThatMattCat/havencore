@@ -10,6 +10,7 @@
 	let data = $state({ roles: [], devices: [], requires: {} });
 	let catalog = $state({ areas: {}, entities: [] });
 	let catalogFailed = $state(false);
+	let eventCameras = $state(null);
 	let catalogVersion = 0;
 	let busy = $state(false);
 	let failure = $state('');
@@ -119,6 +120,12 @@
 				catalog = { areas: {}, entities: [] };
 				catalogFailed = true;
 			});
+			// The camera service names its own cameras. Home Assistant does not list them.
+			fetch('/api/camera-events/cameras', { cache: 'no-store' })
+				.then(response => response.ok ? response.json() : Promise.reject())
+				.then(result => result.cameras.map(c => ({ id: c.id, name: c.name || c.id })))
+				.catch(() => null)
+				.then(found => { if (version === catalogVersion) eventCameras = found; });
 		} catch (e) { failure = e.message; }
 		finally { busy = false; }
 	}
@@ -302,7 +309,7 @@
 							{/if}
 							<GrantList bind:draft requires={data.requires} roleEditor={roles} />
 							{#if !roles && !draft.display}
-								<Targets bind:draft device={current} devices={data.devices} {catalog} />
+								<Targets bind:draft device={current} devices={data.devices} {catalog} {eventCameras} />
 							{/if}
 						{/key}
 						{#if !creating}

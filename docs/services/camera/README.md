@@ -163,7 +163,10 @@ The **All cameras** tab is separate. It lists Home Assistant cameras, shares
 chosen stills on the dashboard and sets [locations for routines](../agent/autonomy/cameras.md).
 
 This worker sends no alerts. The existing [camera routines](../agent/autonomy/cameras.md)
-remain in charge. Phone playback is not wired to this worker.
+remain in charge. A paired phone with the
+[Camera events](../../companion-pairing.md#camera-events-on-a-phone)
+permission reads the events, clips and face pictures through the agent.
+It cannot change anything.
 
 ## Files
 

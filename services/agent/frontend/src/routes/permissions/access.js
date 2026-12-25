@@ -5,6 +5,7 @@ export const permissions = {
 	home_control: ['Device controls', 'Change selected lights, fans and switches.'],
 	speakers: ['Direct speakers', 'Play, adjust volume and stop on selected Home Assistant speakers.'],
 	camera_read: ['Camera snapshots', 'Request still images from selected cameras.'],
+	event_read: ['Camera events', 'See recorded events, their clips and face pictures from selected cameras.'],
 	memory_read: ['Read memory', 'Search all household memories and their sources.'],
 	memory_manage: ['Manage memory', 'Add, edit, approve and permanently delete memories.'],
 	people_read: ['People and detections', 'See profiles and detection photos from every camera.'],
@@ -32,10 +33,11 @@ export const permissions = {
 	remote_management: ['Owner phone', 'Allow one phone to monitor and adjust screen settings after local opt-in.']
 };
 
-export const targets = { home_control: 'home_entities', speakers: 'speakers', camera_read: 'cameras', audio_send: 'audio_targets' };
+export const targets = { home_control: 'home_entities', speakers: 'speakers', camera_read: 'cameras',
+	event_read: 'event_cameras', audio_send: 'audio_targets' };
 
 export const phoneGroups = [
-	['Home', ['home_read', 'home_control', 'camera_read', 'speakers']],
+	['Home', ['home_read', 'home_control', 'camera_read', 'event_read', 'speakers']],
 	['Personal', ['reminders', 'memory_read', 'memory_manage', 'people_read', 'people_review', 'people_enroll']],
 	['Automations', ['automation_read', 'automation_manage', 'automation_decide', 'automation_admin']],
 	['Audio and system', ['audio_send', 'audio_receive', 'operations_read', 'display_manager']]
@@ -92,6 +94,7 @@ export function changes(before, after, devices) {
 		diff(alerts(before), alerts(after), v => v);
 	} else {
 		for (const key of ['home_entities', 'cameras', 'speakers']) diff(before[key], after[key], v => v);
+		diff(before.event_cameras, after.event_cameras, v => 'events from ' + v);
 		diff(before.audio_targets, after.audio_targets, v => 'receiver ' + name(v));
 	}
 	return lines;

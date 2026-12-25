@@ -13,7 +13,7 @@
 
 | Role | Available setup |
 |---|---|
-| Personal phone | [Private reminders](#private-reminders-hc-04) and [Done and Snooze](#done-and-snooze-hc-05) at enrollment. Add [rooms](#room-access-hc-12), [HA speakers](#speaker-playback-hc-13), [memory](#memory-access-hc-14), [routines and decisions](#automation-access-hc-15), [cameras and people](#camera-and-people-access-hc-16) and [operations](#operations-access-hc-17) independently. |
+| Personal phone | [Private reminders](#private-reminders-hc-04) and [Done and Snooze](#done-and-snooze-hc-05) at enrollment. Add [rooms](#room-access-hc-12), [HA speakers](#speaker-playback-hc-13), [memory](#memory-access-hc-14), [routines and decisions](#automation-access-hc-15), [cameras and people](#camera-and-people-access-hc-16), [camera events](#camera-events-on-a-phone) and [operations](#operations-access-hc-17) independently. |
 | Kiosk | [Set up or upgrade a tablet](#kiosk-upgrade-and-recovery). Assign any [alert rules](#household-alerts-hc-24) before publication. Choose devices on the tablet, then link an optional [manager phone](#remote-display-management-hc-25). |
 | Both | [Android receivers and room requests](#android-receivers-and-room-requests-hc-21) use separate grants. Only phones can send clips. |
 
@@ -37,8 +37,9 @@ do not limit visitors to the dashboard, legacy chat or general push.
    offline pairings. Revoked entries are read-only.
 2. Choose a role or **Individual permissions**. Existing devices keep
    their grants until you save. Phone identity stays active until revocation.
-   Choose the exact controls, camera IDs, receivers and speaker addresses
-   on each device. A permission with no selected targets allows none.
+   Choose the exact controls, camera IDs, event cameras, receivers and
+   speaker addresses on each device. A permission with no selected
+   targets allows none.
 3. For a kiosk, choose a room, tiles and actions, alerts, event cameras
    and an eligible owner phone. Check the room before changing it because
    reassignment resets local consent and pending remote edits. Expanding
@@ -73,7 +74,9 @@ CLI display assignment switches it to individual access.
 Home inventory exposes all device states. People access covers detection
 history and photos from every camera. Read the sections below before
 granting these permissions. General Android permissions and local opt-ins
-remain under device control.
+remain under device control. No starter role includes guided enrollment
+or [camera events](#camera-events-on-a-phone). Add them to one phone or
+to a role of your own.
 
 ## Owner commands
 
@@ -490,9 +493,11 @@ shared by everyone who can reach the dashboard. It never grants phone
 or kiosk access. Revoking it leaves existing paired access intact.
 
 The dashboard has no login. Keep it on a restricted operator network.
-The [live camera worker](services/camera/README.md) and its **Events** tab
-are dashboard only. No paired grant reaches them. The earlier camera
-setup, visit, rule and alert grants [were removed](#phone-camera-setup).
+The [live camera worker](services/camera/README.md)'s **Events** tab is
+dashboard only. A phone reads the same events with the separate
+[camera events](#camera-events-on-a-phone) permission. None of the
+grants in this section reach them. The earlier camera setup, visit, rule
+and alert grants [were removed](#phone-camera-setup).
 
 Use only on an unlocked, personal phone. Pairing and room inventory alone
 grant no photos. Each command replaces just the named grant. Match the
@@ -603,6 +608,59 @@ A [dashboard rescan](services/face-recognition/README.md#managing-the-review-que
 skips newer review decisions. Phones cannot start, control or apply rescans.
 Revocation cannot recall a dispatched action or a photo already received.
 
+## Camera events on a phone
+
+**Camera events** lets one personal phone look through what the
+[live worker](services/camera/README.md) recorded on chosen cameras:
+the event list, each event's subjects with their zone sentences, the
+verdict, the thumbnail, the playback video and the saved face pictures.
+It is off for every existing pairing and on no starter role. It is a
+different permission from **Camera snapshots**, which names Home
+Assistant camera entities, and from the people permissions. A shared
+display cannot have it.
+
+In [Permissions](#dashboard-permissions), select the phone, turn on
+**Camera events** in the Home group and tick cameras under **Event
+cameras**. The list comes from the camera worker. While the worker
+cannot be reached, type its camera ID. A role can carry the permission.
+Each phone still gets its own cameras, and the permission stays off
+until one is chosen.
+
+The owner command replaces the list. Without a camera it clears it.
+Like the other owner commands it switches the phone to individual
+permissions. The camera IDs below are examples.
+
+```sh
+docker compose exec agent python -m selene_agent.devices events PAIRING_UUID front back_yard
+docker compose exec agent python -m selene_agent.devices events PAIRING_UUID
+```
+
+Use the worker's own camera IDs, as listed under **Event cameras** in
+Permissions. Each is also the last part of that camera's event IDs. They
+are not `camera.` entity IDs. An ID the worker does not have is stored
+and matches no event.
+
+For each chosen camera the phone can read every stored event, with the
+names recognised by face, the face pictures cut from the clip, the
+verdict sentence and the playback video. It cannot see the live picture,
+the original recording files or any other camera. It cannot delete an
+event, add a face to a person, analyse or judge again, answer "Was this
+right?" or change notes and zones. Those stay on the dashboard.
+
+`GET /me` does not list this permission, because older Android builds
+accept only a closed set of scopes. The app asks for the list and reads
+403 as "not granted".
+
+The [routes](api-reference.md#paired-camera-events) need the
+[trusted HTTPS gateway](#https-prerequisite), like every paired route.
+The agent checks the permission before it asks the worker, again before
+it answers, and about every two seconds while a video is sent. After a
+camera is withdrawn or the pairing revoked, the next request is refused
+and a video that is being sent is cut short. Neither can recall what
+the phone already received. The app keeps pictures and video in memory
+only and shows them on an unlocked personal phone, never on a shared
+display.
+
 ## Phone camera setup
 
 <a id="camera-rules"></a><a id="camera-alerts"></a><a id="public-camera-snapshots"></a><a id="visit-history-and-evidence-cam-08a"></a><a id="phone-event-recordings"></a><a id="dashboard-event-recordings"></a>
@@ -627,7 +685,8 @@ The old database tables and columns are unused and
 [left in place](havencore-project.md#paired-camera-clean-up) for the owner to drop.
 
 Recordings from the live worker are reviewed on the dashboard under
-**Cameras → Events**. Phone playback and notifications are
+**Cameras → Events** and, since 2026-12-25, on a phone with the
+[camera events](#camera-events-on-a-phone) permission. Notifications are
 [planned](todo.md#camera-service-follow-ups) on that worker's events.
 Reminders already use the push hint and HTTPS pickup that a future
 event notification can follow. Existing

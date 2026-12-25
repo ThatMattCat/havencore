@@ -10,7 +10,7 @@ from ipaddress import ip_address
 from uuid import UUID, uuid4
 
 from selene_agent.utils import permission_roles
-from selene_agent.utils.camera_ids import CAMERA_ENTITY
+from selene_agent.utils.camera_ids import CAMERA_ENTITY, EVENT_CAMERA
 from selene_agent.utils.conversation_db import conversation_db
 from selene_agent.utils.dashboard import Dashboard, DashboardConflict, SavedDashboard
 
@@ -19,6 +19,7 @@ CONTROL_ENTITY = r"^(light|switch|fan)\.[a-z0-9_]+$"
 
 DISPLAY_ENTITY = r"^(light|climate|sensor|binary_sensor|media_player|weather|automation)\.[a-z0-9_]+$"
 DISPLAY_CONTROL = r"^(light|climate)\.[a-z0-9_]+$"
+MAX_EVENT_CAMERAS = 32
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS pairing_invitations (
@@ -42,6 +43,8 @@ ALTER TABLE paired_devices ADD COLUMN IF NOT EXISTS home_entities TEXT[];
 ALTER TABLE paired_devices ADD COLUMN IF NOT EXISTS operations_read BOOLEAN NOT NULL DEFAULT false;
 ALTER TABLE paired_devices ADD COLUMN IF NOT EXISTS cameras TEXT[] NOT NULL DEFAULT '{}';
 ALTER TABLE paired_devices ADD COLUMN IF NOT EXISTS people_enroll BOOLEAN NOT NULL DEFAULT false;
+-- Camera worker ids whose recorded events and clips this phone may view.
+ALTER TABLE paired_devices ADD COLUMN IF NOT EXISTS event_cameras TEXT[] NOT NULL DEFAULT '{}';
 ALTER TABLE paired_devices ADD COLUMN IF NOT EXISTS people_access TEXT NOT NULL DEFAULT 'off'
     CHECK (people_access IN ('off', 'read', 'review'));
 CREATE TABLE IF NOT EXISTS companion_detection_claims (
@@ -157,6 +160,7 @@ class Device:
     dashboard_revision: int = 0
     people_enroll: bool = False
     audio_assistant: bool = False
+    event_cameras: list[str] = field(default_factory=list)
 
     @property
     def outputs(self) -> dict[str, str]:
@@ -177,7 +181,7 @@ _DEVICE_FIELDS = """pairing_id, label, paired_at, revoked_at, reminders, home_en
                     memory_access, automation_scopes, cameras, people_access, operations_read,
                     display, assignment, area_id, display_reads, display_controls,
                     audio_receive, audio_targets, audio_revision, dashboard_revision, people_enroll,
-                    audio_assistant"""
+                    audio_assistant, event_cameras"""
 
 
 class DeviceRegistry:
@@ -571,6 +575,25 @@ class DeviceRegistry:
             pairing_id, sorted(set(cameras)),
         )
         return status == "UPDATE 1"
+
+    async def set_event_cameras(self, pairing_id: UUID, cameras: list[str]) -> bool:
+        """Replace the worker cameras whose recorded events and clips a phone may view."""
+        if len(cameras) > MAX_EVENT_CAMERAS or any(not re.fullmatch(EVENT_CAMERA, key) for key in cameras):
+            raise ValueError("Specify exact camera worker IDs")
+        status = await self._pool.execute(
+            """UPDATE paired_devices SET role_id=NULL, event_cameras=$2
+               WHERE pairing_id=$1 AND NOT display AND revoked_at IS NULL""",
+            pairing_id, sorted(set(cameras)),
+        )
+        return status == "UPDATE 1"
+
+    async def can_view_events(self, pairing_id: UUID, cameras: list[str]) -> bool:
+        """Whether an active phone still holds every one of these event cameras."""
+        return bool(cameras) and bool(await self._pool.fetchval(
+            """SELECT $2::text[] <@ event_cameras FROM paired_devices
+               WHERE pairing_id=$1 AND NOT display AND revoked_at IS NULL""",
+            pairing_id, cameras,
+        ))
 
     async def set_operations(self, pairing_id: UUID, enabled: bool) -> bool:
         status = await self._pool.execute(

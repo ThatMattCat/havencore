@@ -710,7 +710,9 @@ returns the worker's status and body. Only `PUT` carries a body, of at
 most 256 KiB. It answers 503
 (`Camera worker unavailable`) when the worker cannot be reached. The
 worker itself answers 503 for an event on a recordings share that is away. These
-routes are for the dashboard only. There is no paired or display access.
+routes are for the dashboard only. Paired phones read events through the
+separate [paired camera events](#paired-camera-events) routes. Shared
+displays have no access.
 
 | Request relative to `/api/camera-events` | Result |
 |---|---|
@@ -796,8 +798,9 @@ dashboard page instead of JSON:
 
 The dashboard routes `/api/camera-visits/*`, `/api/camera-setup`,
 `/api/camera-rules` and `/api/camera-calibration` are gone as well.
-Phone playback, rules and notifications will be rebuilt on the
-[camera events API](#camera-events).
+Phone playback was rebuilt on 2026-12-25 as
+[paired camera events](#paired-camera-events). Rules and notifications
+are not rebuilt.
 [Household display alerts](companion-pairing.md#household-alerts-hc-24)
 are separate and still work.
 
@@ -863,6 +866,7 @@ Keep credentials, playback paths and payloads out of logs.
 | `GET /automations`, `GET /automations/runs`, `POST /automations/forecast`, `POST /automations/change` | [Schedules, traces, management and household pause](companion-pairing.md#automation-access-hc-15) |
 | `POST /automations/runs/{run_id}/review`, `POST /automations/runs/{run_id}/decide` | [Time-limited review proof and one decision](companion-pairing.md#paired-requests) |
 | `GET /cameras`, `GET /cameras/{entity}/snapshot` | [Owner-selected cameras](companion-pairing.md#camera-and-people-access-hc-16) |
+| `GET /camera-events`, `GET /camera-events/{event}`, `GET /camera-events/{event}/thumb.jpg`, `GET /camera-events/{event}/video.mp4`, `GET /camera-events/{event}/faces/{name}.jpg` | [Recorded events, clips and face pictures](#paired-camera-events) from owner-selected cameras. Read-only. |
 | `GET /people`, `GET /people/{person_id}`, `GET /people/{person_id}/images/{image_id}`, `GET /detections`, `GET /detections/{event}/snapshot`, `POST /detections/{event}/review` | [Household profiles and detections with separate review permission](companion-pairing.md#private-images-and-review) |
 | `GET /detections?unknowns=true&grouped=true&limit=100` | [Grouped history](companion-pairing.md#private-images-and-review) uses household people read. No camera or state filters in this mode. |
 | `GET /detections/{event}/related/v1`, `POST /detections/{event}/related/v1`, `POST /detections/cleanup/v1` | [Suggestions, selected reviews, undo and cleanup counts](services/face-recognition/README.md#grouped-reviews) require `people_review`. No paired deletion. |
@@ -879,6 +883,116 @@ Keep credentials, playback paths and payloads out of logs.
 | `POST /display/catalog` with `cameras_only:true`, `POST /display/cameras/select` | [Stage one live camera](companion-pairing.md#live-kiosk-cameras-hc-35) with the display editor before publishing |
 | `POST /display/streams`, `GET /display/streams/{stream_id}/{resource}`, `DELETE /display/streams/{stream_id}` | [HLS video with optional multiplexed AAC-LC](companion-pairing.md#live-kiosk-cameras-hc-35) for one published camera. Require the display bearer for every playlist, initialization file, segment and key. |
 | `POST /display/report`, `GET /displays`, `POST /displays/{target}` | [Local consent, owner phone reports and appearance edits](companion-pairing.md#remote-display-management-hc-25). A 202 means queued. Verify the next report. |
+
+### Paired camera events
+
+A personal phone reads recorded events from the
+[camera worker](../services/camera/README.md#live-worker) through five
+read-only routes. They need the **Camera events** permission with at
+least one camera chosen for that phone. See
+[camera events on a phone](companion-pairing.md#camera-events-on-a-phone).
+Shared displays and phones without the permission get 403. The dashboard
+relay under [`/api/camera-events`](#camera-events) is not involved and
+stays dashboard-only.
+
+| Request relative to `/api/companion/pairing` | Result |
+|---|---|
+| `GET /camera-events` | One page of events, newest first, from this phone's cameras only |
+| `GET /camera-events/{event}` | One event, trimmed to what the phone shows |
+| `GET /camera-events/{event}/thumb.jpg` | The event's thumbnail. JPEG of at most 4 MiB |
+| `GET /camera-events/{event}/video.mp4` | The playback video, with `Range` for seeking |
+| `GET /camera-events/{event}/faces/{name}.jpg` | One saved face picture. JPEG of at most 1 MiB |
+
+`{event}` is the worker's event id, `YYYYMMDD-HHMMSS-<camera id>`. The
+agent reads the camera from the id and checks it against the phone's
+cameras before it asks the worker. An id on another camera gets 403
+whether or not the event exists. The agent checks the phone again after
+the worker answers, and about every two seconds while a video is sent.
+After the owner withdraws a camera or revokes the phone, the next
+request gets 403 or 401 and a video that is being sent is cut short.
+
+The list takes these query parameters. Any other parameter gets 422.
+
+| Parameter | Meaning |
+|---|---|
+| `camera` | One camera id. 403 when this phone does not have it |
+| `kind` | `person`, `vehicle` or `animal`. Matches the confirmed subjects once an event is analysed, and the camera's own labels before that |
+| `level` | `concern`, `notable`, `none`, or `unknown` for events without a verdict |
+| `quiet` | `false` leaves out events in which nothing moved. Default `true` |
+| `before` | An event id. Only older events are returned |
+| `limit` | 1 to 100, default 30 |
+
+The reply has `events`, `cameras` (the `id` and `name` of every camera
+this phone has), `next` (the `before` value for the next page, or null
+at the end) and `truncated`. The worker lists its newest 500 events.
+`truncated` is true when a list ends there and older events exist only
+on the dashboard.
+
+| Event field | Meaning |
+|---|---|
+| `id`, `camera`, `started_at`, `duration_ms` | The event, its camera id, the start as an ISO 8601 time with offset, and the length. The time inside `id` is the server's local time |
+| `state` | `recording`, `recorded`, `analysed`, `empty`, `fluent_only` or `analysis_failed` |
+| `labels` | Count per kind, as used by `kind` |
+| `names` | People recognised by face |
+| `tags` | Zone tags such as `at_door` or `on_property` |
+| `verdict` | Null until judged. Else `level` (`concern`, `notable`, `none` or null), `reason`, `by` (`rule` or `model`), `at`, `pictures` (the chat model also checked pictures) and `seen` (what they showed) |
+| `has_video` | False when no clip was kept |
+| `available` | False while the event's recordings share is away. Its detail and media then get 503 |
+| `quiet` | Nothing moved, as counted by `quiet=false` |
+
+The detail drops `tags`, `available` and `quiet` and adds `camera_name`,
+`stored` (`local` or `share`), `video` (`width`, `height` and `bytes`, or
+null without a clip) and `subjects`. Moving subjects come first, then
+ignored ones, then still ones.
+
+| Subject field | Meaning |
+|---|---|
+| `id`, `label`, `type` | The subject, its kind and the detector's type |
+| `species` | For an animal: `name` (null while not settled) and `sure` (`low`, `medium` or `high`). Use it instead of `type` |
+| `name`, `confidence` | A person recognised by face in this event |
+| `face_result`, `face_frames`, `faces` | The face outcome, the frames examined and the picture names for the face route |
+| `carried` | `name` and `event`: probably this person, carried over from a neighbouring event. Not recognised in this one |
+| `continues_from`, `continues_in` | `event` and `gap_ms` of the event on the same camera this subject carries on from or into |
+| `static`, `ignored` | A still object, or one that stayed inside an ignore area |
+| `start_ms`, `end_ms` | First and last sighting on the playback video's clock |
+| `seen_ms`, `pieces` | Time in view and the number of joined tracks |
+| `summary`, `tags` | The zone sentence and tags |
+| `joins` | One sentence per join between tracks |
+
+The video route passes one `Range` header (`bytes=a-b`, `bytes=a-` or
+`bytes=-n`) to the worker and returns its 200 or 206 with
+`Content-Length`, `Content-Range` and `Accept-Ranges: bytes`. A
+malformed, reversed or multiple range gets 416 without a worker request.
+A range past the end gets 416 with the clip's size in `Content-Range`.
+The clips are H.264 without audio, 3840 pixels wide, with the index at
+the front.
+
+Replies and the errors below carry `Cache-Control: private, no-store`
+and `X-Content-Type-Options: nosniff`. The shared 401 and the HTTPS 403
+carry `Cache-Control: no-store`.
+
+| Status | `detail` | Meaning |
+|---|---|---|
+| 401 | `Invalid or missing credential` | Missing, unknown or revoked credential |
+| 403 | `HTTPS required` | The request did not arrive over the trusted HTTPS gateway |
+| 403 | `event_access_required` | A shared display, a phone without event cameras, or a camera this phone does not have |
+| 404 | `not_found` | Unknown event, malformed id or picture name, or no clip. An event in which nothing moved keeps its report and thumbnail only |
+| 416 | `range_not_satisfiable` | Bad or unsatisfiable byte range |
+| 422 | validation list | Unknown or malformed list parameter |
+| 502 | `camera_error` | The worker answered with something unexpected |
+| 503 | `storage_unavailable` | The event is on the recordings share and the share is away |
+| 503 | `camera_unavailable` | The worker cannot be reached |
+
+The agent asks the worker for six fixed paths only: `/events`,
+`/cameras`, `/events/<id>` and that event's `thumb.jpg`, `video.mp4` and
+`faces/<name>.jpg`. It follows no redirects and forwards none of the
+phone's headers except `Range`. Replies are built from a list of allowed
+fields. They never contain the worker's address, a camera login, the
+share's location, Home Assistant entity ids, raw tracks, detector output
+or the worker's error text. Request lines stay out of the agent and
+gateway access logs, like every other paired route. Nothing is written.
+Delete, enrol, analyse again, judge again, feedback, notes and zones
+remain [dashboard actions](#camera-events).
 
 ### Kiosk conversations
 

@@ -155,9 +155,25 @@ cameras. Frigate stays the independent recorder. Build in this order:
    `at_door`, `on_property`, `crossed_onto`, `on_street`) cover the
    moving subjects that were not ignored. Rules by area name or dwell
    time need the per-subject `stays`.
-7. **Phone playback.** A small paired events API and one app screen. It
-   can show each subject's `zones.summary` as text. Shapes are in 0..1
-   picture coordinates if the app draws them.
+7. **Phone playback.** Built on 2026-12-25, not yet deployed or tried on
+   a phone: five read-only [paired routes](api-reference.md#paired-camera-events),
+   the per-camera [Camera events](companion-pairing.md#camera-events-on-a-phone)
+   permission and the Android **Events** tab under Cameras and people.
+   Still open:
+   - Deploy, grant the owner's phone and check playback on it: that the
+     phone decodes the 3840-wide H.264 level 5.0 clips, seeking through
+     the HTTPS gateway, and a clip on the share.
+   - No writes from the phone: delete, "Who is this?", analyse again,
+     judge again, "Was this right?", notes and zones.
+   - No overlays. The phone shows each subject's sentence and jumps to
+     its time, but draws no boxes, paths or zone shapes over the video.
+     Boxes need the tracks' points, which the paired detail leaves out.
+   - Only the worker's newest 500 events can be reached. Older ones need
+     paging in the worker's own list.
+   - Every thumbnail is the worker's 1536-wide JPEG. A smaller one would
+     make the list lighter on mobile data.
+   - A phone that can only software-decode these clips needs a smaller
+     rendition made by the worker.
 8. **Wildlife gallery.** Best frame per animal track and a gallery page.
    Each animal subject already has a `species`.
 9. **Filters and select all.** On the dashboard Events tab, filter the
@@ -190,8 +206,8 @@ cameras. Frigate stays the independent recorder. Build in this order:
 The paired visit, rule, alert and setup routes and the matching Android
 screens [are removed](havencore-project.md#paired-camera-clean-up). The
 phone's camera alert code was visit-specific and went with them. Build
-steps 6 and 7 on the reminder pattern: a content-free push hint, then a
-paired HTTPS pickup. The Fluent detector is now only the fallback while Home
+step 6 on the reminder pattern: a content-free push hint, then a
+paired HTTPS pickup of the event through the step 7 routes. The Fluent detector is now only the fallback while Home
 Assistant is away, so a better live model is not needed. Continuous recording remains a longer-term idea.
 
 ## Stretch goals
