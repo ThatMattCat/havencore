@@ -230,6 +230,22 @@
 		service_unavailable: 'face service unavailable'
 	};
 
+	// One row per subject: a person whose track broke into pieces is one row.
+	// Events analysed before tracks were grouped get one subject per track.
+	function subjectsOf(analysis) {
+		const all = analysis?.tracks ?? [];
+		if (!analysis?.subjects) return all.map((t) => ({ ...t, rows: [t], faces: t.faces ?? (t.face ? [{ file: t.id }] : []) }));
+		const byId = new Map(all.map((t) => [t.id, t]));
+		const faces = new Map(all.flatMap((t) => (t.faces ?? []).map((f) => [f.file, f])));
+		return analysis.subjects.map((s) => ({
+			...s,
+			rows: s.tracks.map((id) => byId.get(id)).filter(Boolean),
+			faces: (s.faces ?? []).map((file) => faces.get(file) ?? { file })
+		}));
+	}
+
+	const seconds = (subject) => subject.rows.reduce((sum, t) => sum + t.points.at(-1).t - t.points[0].t, 0) / 1000;
+
 	function faceNote(track) {
 		if (track.label !== 'person' || track.face_frames === undefined) return '';
 		if (!track.face_frames) return ' · too small for a face';
@@ -277,26 +293,37 @@
 			}
 		};
 		if (showClear) {
-			for (const track of detail.analysis?.tracks ?? []) {
-				if (track.static && !showStatic) continue;
-				const color = COLORS[track.label] ?? '#fff';
-				if (showPaths) {
-					ctx.strokeStyle = color;
-					ctx.setLineDash([]);
-					ctx.globalAlpha = 0.7;
-					ctx.beginPath();
-					let started = false;
-					for (const p of track.points) {
-						if (p.t > t) break;
-						const x = ((p.box[0] + p.box[2]) / 2) * w, y = p.box[3] * h;
-						started ? ctx.lineTo(x, y) : ctx.moveTo(x, y);
-						started = true;
+			for (const subject of subjects) {
+				const color = COLORS[subject.label] ?? '#fff';
+				const foot = (p) => [((p.box[0] + p.box[2]) / 2) * w, p.box[3] * h];
+				let last = null;
+				for (const track of subject.rows) {
+					if (showPaths && track.points[0].t <= t) {
+						ctx.strokeStyle = color;
+						ctx.globalAlpha = 0.7;
+						if (last) {
+							// Not seen between two joined pieces: a dashed bridge.
+							ctx.setLineDash([3, 7]);
+							ctx.beginPath();
+							ctx.moveTo(...foot(last));
+							ctx.lineTo(...foot(track.points[0]));
+							ctx.stroke();
+						}
+						ctx.setLineDash([]);
+						ctx.beginPath();
+						let started = false;
+						for (const p of track.points) {
+							if (p.t > t) break;
+							started ? ctx.lineTo(...foot(p)) : ctx.moveTo(...foot(p));
+							started = true;
+						}
+						ctx.stroke();
+						ctx.globalAlpha = 1;
 					}
-					ctx.stroke();
-					ctx.globalAlpha = 1;
+					last = track.points.at(-1);
+					const box = boxAt(track.points, t);
+					if (box) rect(box, color, subject.name ?? subject.type ?? subject.label);
 				}
-				const box = boxAt(track.points, t);
-				if (box) rect(box, color, track.name ?? track.type ?? track.label);
 			}
 		}
 		if (showFluent) {
@@ -318,7 +345,7 @@
 		return () => { clearInterval(poll); clearInterval(live); cancelAnimationFrame(frame); };
 	});
 
-	const tracks = $derived((detail?.analysis?.tracks ?? []).filter((t) => showStatic || !t.static));
+	const subjects = $derived(subjectsOf(detail?.analysis).filter((s) => showStatic || !s.static));
 	const cams = $derived(health?.cameras ?? []);
 	const cam = $derived(cams.find((c) => c.id === camera) ?? cams[0] ?? null);
 	const ha = $derived(health?.home_assistant);
@@ -432,7 +459,7 @@
 			</div>
 			<div class="row toggles">
 				<label><input type="checkbox" bind:checked={showClear} /> Clear boxes</label>
-				<label><input type="checkbox" bind:checked={showPaths} /> Paths</label>
+				<label><input type="checkbox" bind:checked={showPaths} /> Paths (dotted where a person was not seen)</label>
 				{#if detail.fluent?.samples?.length}<label><input type="checkbox" bind:checked={showFluent} /> Fluent boxes</label>{/if}
 				<label><input type="checkbox" bind:checked={showStatic} /> Parked / still objects</label>
 				<a href={`${API}/events/${detail.id}/clear/0.mp4`} download>Original Clear file</a>
@@ -443,11 +470,11 @@
 				{detail.state === 'recorded' ? 'Clear video is saved and being analysed. This is the Fluent frame at the trigger.' : detail.state === 'empty' ? `Clear analysis found nothing moving, so the video was not kept${detail.freed_bytes ? ` (${(detail.freed_bytes / 2 ** 20).toFixed(0)} MiB freed)` : ''}. This is the Fluent frame at the trigger.` : detail.recording_error ?? detail.analysis_error ?? 'No Clear video for this event.'}
 			</p>
 		{/if}
-		{#if tracks.length}
+		{#if subjects.length}
 			<ul class="tracks">
-				{#each tracks as track (track.id)}
+				{#each subjects as track (track.id)}
 					<li>
-						{#each track.faces ?? (track.face ? [{ file: track.id }] : []) as face (face.file)}
+						{#each track.faces as face (face.file)}
 							<span class="face">
 								<img
 									src={`${API}/events/${detail.id}/faces/${face.file}.jpg`}
@@ -460,9 +487,19 @@
 						<span class="dot" style:background={COLORS[track.label]}></span>
 						<strong>{track.name ?? track.type ?? track.label}</strong>
 						<span class="meta">
-							{((track.points.at(-1).t - track.points[0].t) / 1000).toFixed(1)} s in view{track.static ? ' · still' : ''}{track.confidence ? ` · match ${track.confidence}` : ''}{faceNote(track)}
+							{seconds(track).toFixed(1)} s in view{track.rows.length > 1 ? ` in ${track.rows.length} joined pieces` : ''}{track.static ? ' · still' : ''}{track.confidence ? ` · match ${track.confidence}` : ''}{faceNote(track)}
 						</span>
-						<button class="btn sm" onclick={() => { if (video) video.currentTime = Math.max(0, (track.points[0].t - (detail.video?.offset_ms ?? 0)) / 1000); }}>Jump</button>
+						<button class="btn sm" onclick={() => { if (video) video.currentTime = Math.max(0, (track.rows[0].points[0].t - (detail.video?.offset_ms ?? 0)) / 1000); }}>Jump</button>
+						{#if track.joins?.length}
+							<ol class="joins">
+								{#each track.joins as join (join.from + join.to)}
+									<li>
+										<button class="btn sm" title="Play from just before this gap" onclick={() => { if (video) video.currentTime = Math.max(0, (track.rows.find((r) => r.id === join.from).points.at(-1).t - 2000 - (detail.video?.offset_ms ?? 0)) / 1000); }}>Gap</button>
+										Joined ({join.strength >= 0.75 ? 'strong' : join.strength >= 0.6 ? 'fair' : 'weak'}, {join.strength}): {join.why}
+									</li>
+								{/each}
+							</ol>
+						{/if}
 						{#if naming?.track === track.id}
 							<div class="who">
 								<img src={`${API}/events/${detail.id}/faces/${naming.file}.jpg`} alt="Face being named" />
@@ -573,6 +610,8 @@
 	.note { font-size: .8125rem; margin: 8px 0; color: #7be08a; }
 	.note.bad { color: #ff8f8f; }
 	.dot { width: 10px; height: 10px; border-radius: 50%; }
+	.joins { flex-basis: 100%; list-style: none; margin: 0; padding: 0 0 0 20px; display: grid; gap: 4px; color: var(--muted); font-size: .8125rem; }
+	.joins li { gap: 8px; flex-wrap: nowrap; align-items: baseline; }
 	.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 12px; margin-top: 10px; }
 	.event { display: grid; gap: 4px; text-align: left; background: transparent; border: 1px solid transparent; border-radius: 12px; padding: 8px; color: inherit; cursor: pointer; }
 	.event[aria-pressed='true'] { border-color: var(--accent); background: var(--selected); }
