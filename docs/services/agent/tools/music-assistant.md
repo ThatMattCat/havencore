@@ -37,11 +37,12 @@ playback start, queue inspection, shuffle/repeat, clearing).
 | Tool | Purpose |
 |------|---------|
 | `mass_search(query, media_type?, limit?)` | Cross-provider library search. Returns rows with `uri` (opaque — pass to `mass_play_media`), `name`, `artist`, `album`, `media_type`, and `providers`. `media_type` narrows to `track` / `album` / `artist` / `playlist` / `radio`. |
-| `mass_list_players(include_hidden?)` | Enumerate MA players. Returns `player_id`, `display_name`, `provider`, `available`, `powered`, `state`, `volume_level`, and `current_item`. `include_hidden=false` (default) filters MA's `hide_in_ui` players (e.g., the built-in web player). |
+| `mass_list_players(include_hidden?)` | Enumerate MA players. Returns `player_id`, `display_name`, `provider`, `available`, `powered`, `state`, `volume_level`, and `current_item`. `include_hidden=false` (default) filters MA's `hide_in_ui` players (e.g., the built-in web player). Paired displays that take assistant announcements are added with `announce_only: true` and `provider: havencore_display`; one replaces an unavailable MA player of the same name. |
 | `mass_play_media(uri, player_name, mode?)` | Start playback of a `uri` (from a prior search) on a named speaker. `mode` is `replace` (default — clear queue, play now), `next` (insert after current), or `add` (append). `player_name` resolves exact-first, then substring match. |
 | `mass_get_queue(player_name, item_limit?)` | Read the active queue. Returns `state`, `shuffle`, `repeat`, `current`, `upcoming[…]`, and `total_items`. Powers "what's playing?" / "what's next?". |
 | `mass_queue_clear(player_name)` | Empty the queue and stop playback. |
-| `mass_play_announcement(player_name, url, volume?, pre_announce?)` | Play a short audio clip (typically TTS) on a named speaker. MA ducks any currently playing track and resumes it when the clip finishes. Used by the autonomy engine's `speak` delivery channel. |
+| `mass_play_announcement(player_name, url, volume?, pre_announce?)` | Play a short audio clip (typically TTS) on a named speaker. MA ducks any currently playing track and resumes it when the clip finishes. Used by the autonomy engine's `speak` delivery channel. An unavailable player returns `played: false`. |
+| `speaker_announce(player_name, text, volume?)` | Speak up to 600 characters now. Calls the agent's `POST /api/tts/announce`: a Music Assistant player first, then an `announce_only` display over [room audio](../../../companion-pairing.md#assistant-announcements). Nothing is queued: an offline, busy or quiet target returns `played: false`. Works without a Music Assistant connection. |
 | `mass_playback_control(player_name, action)` | Queue-level actions: `shuffle_on`, `shuffle_off`, `repeat_off`, `repeat_one`, `repeat_all`. Pause/resume/skip stay on `ha_control_media_player`. |
 
 ### Tool-design notes

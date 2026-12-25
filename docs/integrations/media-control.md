@@ -61,7 +61,8 @@ full signatures:
 | Tool | Purpose |
 |------|---------|
 | `mass_search` | Cross-provider audio library search (tracks / albums / artists / playlists / radio). |
-| `mass_list_players` | Enumerate MA speakers with availability, power, and current item. |
+| `mass_list_players` | Enumerate MA speakers with availability, power, and current item. Also lists paired displays that only take announcements. |
+| `speaker_announce` | Speak a short message now on a speaker or an announcement-only display. |
 | `mass_play_media` | Start playback of a searched URI on a named speaker; `mode` controls replace / next / add. |
 | `mass_get_queue` | "What's playing?" / "What's next?" — current item plus upcoming queue. |
 | `mass_queue_clear` | Empty the queue and stop playback on a speaker. |

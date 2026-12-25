@@ -884,6 +884,27 @@ and household-safe material. An authorized sender decides what is safe to
 share. The agent cannot classify a recording’s contents. Private reminders,
 chat and voice replies never enter this transport.
 
+### Assistant announcements
+
+A display can also let the assistant speak there. Turn on **Assistant
+announcements** for that kiosk on the dashboard Permissions page, or pass
+`--assistant` with `--receive`:
+
+```sh
+docker compose exec agent python -m selene_agent.devices audio TABLET_UUID --receive --assistant
+```
+
+The grant is off by default, needs **Receive room audio**, is refused for
+phones and is not part of the starter Kiosk role. It covers spoken
+`speaker` reminders, the `speaker_announce` tool and the dashboard's speak
+box. The agent tries a Music Assistant player with the given name first.
+If none plays it, the display whose label or room matches takes the clip.
+Two matching displays are refused, never guessed. The tablet's own volume
+ceiling and quiet hours still apply. Nothing is stored for later: an
+offline, busy or quiet display fails the announcement. The tablet sees an
+ordinary play, so the Android client is unchanged. Phones cannot read or
+stop an assistant play.
+
 See the [Android contract](../../havencore-companion-app/docs/wire-protocol.md#android-receivers)
 for room requests, receiver status, pickup and stop. Playback is independent
 on each chosen device. No synchronization or offline delivery is promised.

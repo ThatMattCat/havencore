@@ -179,7 +179,7 @@ doc with the full tool list, arguments, config, and troubleshooting.
   `cancel_reminder`. See [MCP Reminders](services/agent/tools/reminder.md).
 
 This is a highlight, not the authoritative set — query `GET /api/tools`
-for the full registry (11 MCP modules, 69 tools).
+for the full registry (11 MCP modules, 70 tools).
 
 #### Example Request
 ```bash
@@ -413,7 +413,7 @@ Get status of MCP (Model Context Protocol) connections.
   "disconnected_servers": {},
   "reconnecting_servers": [],
   "failed_servers": {},
-  "total_mcp_tools": 69,
+  "total_mcp_tools": 70,
   "tools_by_server": {
     "homeassistant": 20,
     "general_tools": 8
@@ -506,6 +506,9 @@ The agent service at `http://localhost:6002` serves both the SvelteKit dashboard
 | `POST` | `/api/tts/voices/upload` | Multipart upload of a reference clip to clone. **Chatterbox-only — returns 501 under `TTS_PROVIDER=kokoro`** (Kokoro has fixed model voices). Form fields: `name` (1-40 chars, `[A-Za-z0-9_-]`) and `file` (WAV/FLAC/OGG, 3-120 s, 10-30 s recommended). Saved under the TTS service's `/app/voices/` (volume-mounted, persisted). Returns `{name, path, duration_sec, original_sample_rate, stored_sample_rate}`. |
 | `DELETE` | `/api/tts/voices/{name}` | Delete an uploaded clone. **Chatterbox-only — 501 under Kokoro.** Bundled voices 403. If the deleted voice was the runtime-override default, the override is cleared automatically. |
 | `POST` | `/api/tts/voices/default` | Set or clear the runtime-override default voice. Body `{"voice": "<name>"}` to set, `{"voice": null}` to clear. Override is persisted in `agent_state.tts_default_voice` and applied by both `/api/tts/speak` and the autonomy speaker channel. Single source of truth for the assistant's voice across chat, autonomy announcements, companion app, and satellites. |
+| `POST` | `/api/tts/announce` | Speak `text` on `device` now (`voice`, `volume` 0.0-1.0 optional). A Music Assistant player first, then a paired display with the [Assistant announcements](companion-pairing.md#assistant-announcements) grant. Returns `{ok, device, via}` where `via` is `speaker` or `display`; 502 with the refusal reason when nothing played. Used by the dashboard and the `speaker_announce` tool. |
+| `GET`  | `/api/tts/players` | Music Assistant players plus announcement-only displays, for the dashboard dropdown. |
+| `GET`  | `/api/tts/displays` | Paired displays that take assistant announcements: `[{name, area, state}]`, `state` one of `available`, `busy`, `quiet`, `offline`. No pairing IDs. |
 | `POST` | `/api/stt/transcribe` | Multipart transcription proxy |
 | `POST` | `/api/vision/ask` | Multipart `file` (image OR short video) + `prompt` to the vision-capable vLLM at `VISION_API_BASE` (the multimodal chat model by default). MIME branches the upload to an `image_url` vs `video_url` chat-completion content part; unknown MIME → 415. The legacy `image` field name is still accepted. Returns `{response, latency_ms, usage, model, media_type}`. Used by the dashboard playground. nginx cap on `/api/` is 100 MB. |
 | `POST` | `/api/vision/ask_url` | JSON `{text, image_url, max_tokens?, temperature?}` for image-URL inputs (the vision service fetches the URL itself). Used by the `query_multimodal_api` MCP tool — single chokepoint for logging/metrics. Returns `{response, latency_ms, usage, model}`. Image-only by design; for video, the multipart `/api/vision/ask` endpoint or the `mcp_vision_tools` server are the right entry points. |

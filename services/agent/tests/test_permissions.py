@@ -214,3 +214,23 @@ async def test_kiosk_policy_blocks_tablet_regrant(client, ha):
                    dashboard=dict(tiles=[tile(LAMP, actions=["power"])]))
     assert (await client.post(SAVE, headers=await owner(uid, auth), json=request)).status_code == 409
     assert not (await client.get(DISPLAY, headers=auth)).json()["entities"][0]["actions"]
+
+
+async def test_kiosk_assistant_announcements_are_opt_in(client, ha):
+    uid, _ = await display(client)
+    await registry.assign_display(uid, "d", [LAMP], [LAMP])
+    state = await load(client)
+    assert state["kiosk_optional"] == ["audio_receive", "audio_assistant"]
+    assert "audio_assistant" not in role(state, "Kiosk")["grants"]
+    grants = access(state, uid)["grants"]
+    assert "audio_assistant" not in grants and "audio_receive" not in grants
+    await write(client, state, f"/devices/{uid}", status=422,
+                access=access(state, uid, grants=grants + ["audio_assistant"]))
+    state = await write(client, state, f"/devices/{uid}",
+                        access=access(state, uid, grants=grants + ["audio_receive", "audio_assistant"]))
+    assert [d.pairing_id for d in await registry.assistant_displays()] == [uid]
+    assert "audio_assistant" in access(state, uid)["grants"]
+    # The saved Kiosk role does not include the grant, so choosing it withdraws it.
+    state = await write(client, state, f"/devices/{uid}", access=access(state, uid, "Kiosk"))
+    assert await registry.assistant_displays() == []
+

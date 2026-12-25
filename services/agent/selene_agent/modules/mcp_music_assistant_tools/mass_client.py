@@ -232,6 +232,9 @@ class MassAgent:
                     p.name for p in client.players if not getattr(p, "hide_in_ui", False)
                 ],
             }
+        if not getattr(player, "available", True):
+            # MA accepts the command for a disconnected player and plays nothing.
+            return {"played": False, "player": player.name, "error": "player unavailable"}
         volume_level: Optional[int] = None
         if volume is not None:
             try:

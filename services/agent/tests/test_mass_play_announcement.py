@@ -77,3 +77,14 @@ async def test_unknown_player_returns_error():
     result = await agent.play_announcement("Basement", "http://x.mp3")
     assert result["played"] is False
     assert "Basement" in result["error"]
+
+
+@pytest.mark.asyncio
+async def test_unavailable_player_is_not_played():
+    agent, client = _fake_agent()
+    agent._resolve_player = lambda name: SimpleNamespace(  # type: ignore[assignment]
+        name="Living Room Tablet", player_id="sq-1", hide_in_ui=False, available=False
+    )
+    result = await agent.play_announcement("Living Room Tablet", "http://x/a.mp3")
+    assert result == {"played": False, "player": "Living Room Tablet", "error": "player unavailable"}
+    client.players.play_announcement.assert_not_awaited()

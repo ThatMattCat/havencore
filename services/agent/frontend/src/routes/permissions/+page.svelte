@@ -100,8 +100,8 @@
 		draft.role_id = role?.id ?? null;
 		if (role) draft.grants = [...role.grants];
 		else if (draft.display) {
-			// Only the local receiver grant is a toggle on an individual kiosk.
-			draft.grants = data.kiosk_grants.filter(key => key !== 'audio_receive' || draft.grants.includes(key));
+			// Only the room audio grants are toggles on an individual kiosk.
+			draft.grants = data.kiosk_grants.filter(key => !data.kiosk_optional.includes(key) || draft.grants.includes(key));
 		} else if (!draft.grants.includes('display_manager')) draft.grants.push('display_manager');
 	}
 	async function refresh() {

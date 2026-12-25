@@ -152,3 +152,65 @@ async def test_mcp_call_tool_rejects_invalid_action_via_enum():
             "player_name": "Living Room",
             "action": "moonwalk",
         })
+
+
+def _player(name, available):
+    return {"player_id": name, "display_name": name, "provider": "x", "available": available,
+            "powered": True, "state": "idle", "volume_level": 10, "current_item": None}
+
+
+@pytest.mark.asyncio
+async def test_list_players_adds_announce_only_displays(monkeypatch):
+    from selene_agent.modules.mcp_music_assistant_tools import mcp_server
+
+    server = _make_server()
+    server.agent = MagicMock()
+    server.agent.list_players = MagicMock(return_value=[
+        _player("Soundbar", True), _player("Living Room Tablet", False), _player("Kitchen", True)])
+    seen = []
+
+    async def agent(method, url, **kwargs):
+        seen.append((method, url))
+        return [{"name": "living room tablet", "area": "living_room", "state": "available"},
+                {"name": "Kitchen", "area": "kitchen", "state": "offline"}]
+
+    monkeypatch.setattr(mcp_server, "_agent", agent)
+    rows = json.loads(await server._call("mass_list_players", {"include_hidden": None}))
+    assert seen == [("GET", mcp_server.DISPLAYS_URL)]
+    # The dead player of the same name is replaced. A working speaker is kept as it is.
+    assert [(r["display_name"], r["available"], r.get("announce_only")) for r in rows] == [
+        ("Soundbar", True, None), ("Kitchen", True, None), ("living room tablet", True, True)]
+    assert rows[2]["provider"] == "havencore_display" and rows[2]["area"] == "living_room"
+
+    async def down(method, url, **kwargs):
+        raise RuntimeError("agent away")
+
+    monkeypatch.setattr(mcp_server, "_agent", down)
+    assert len(json.loads(await server._call("mass_list_players", {}))) == 3
+
+
+@pytest.mark.asyncio
+async def test_speaker_announce_works_without_music_assistant(monkeypatch):
+    from selene_agent.modules.mcp_music_assistant_tools import mcp_server
+
+    server = _make_server()  # agent stays None
+    sent = []
+
+    async def agent(method, url, **kwargs):
+        sent.append((method, url, kwargs["json"]))
+        return {"ok": True, "device": "Den", "via": "display"}
+
+    monkeypatch.setattr(mcp_server, "_agent", agent)
+    result = await server.mcp.call_tool(
+        "speaker_announce", {"player_name": "Den", "text": "Dinner is ready.", "volume": None})
+    assert json.loads(result.content[0].text) == {"played": True, "target": "Den", "via": "display"}
+    assert sent == [("POST", mcp_server.ANNOUNCE_URL, {"device": "Den", "text": "Dinner is ready."})]
+
+    async def fail(method, url, **kwargs):
+        assert kwargs["json"]["volume"] == 1.0
+        raise RuntimeError("display is offline")
+
+    monkeypatch.setattr(mcp_server, "_agent", fail)
+    payload = json.loads(await server._call("speaker_announce", {"player_name": "Den", "text": "x", "volume": 300}))
+    assert payload == {"played": False, "target": "Den", "error": "display is offline"}
+    assert json.loads(await server._call("speaker_announce", {"player_name": "Den", "text": "x" * 601}))["played"] is False

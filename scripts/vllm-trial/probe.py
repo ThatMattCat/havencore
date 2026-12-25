@@ -375,7 +375,7 @@ async def capacity(client, context, provider):
 async def main():
     logging.disable(logging.INFO)
     require(config.LLM_API_BASE == config.VISION_API_BASE == BASE, "nonlocal settings")
-    require(len(TOOLS) == 69, "check tool inventory")
+    require(len(TOOLS) == 70, "check tool inventory")
     clip = sys.stdin.buffer.read()
     async with AsyncOpenAI(base_url=BASE, api_key="dummy", max_retries=0, timeout=90) as client:
         provider = VLLMProvider.from_client(client=client, model=MODEL)

@@ -57,12 +57,14 @@ async def run(args: argparse.Namespace) -> int:
         print(f"Memory access set to {args.access}.")
     elif args.command == "audio":
         try:
-            updated = await device_registry.set_audio(args.pairing_id, args.receive, args.send, args.area)
+            updated = await device_registry.set_audio(args.pairing_id, args.receive, args.send, args.area,
+                                                      assistant=getattr(args, "assistant", False))
         except ValueError as error:
             print(error)
             return 1
         if not updated:
-            print("Check active IDs. Shared displays can only receive in their assigned area.")
+            print("Check active IDs. Shared displays can only receive in their assigned area. "
+                  "Only a receiving display can take assistant announcements.")
             return 1
         print("Audio grants updated.")
     elif args.command == "speakers":
@@ -168,6 +170,8 @@ async def main():
     audio.add_argument("--area", help="Default HA area ID for a personal device")
     audio.add_argument("--receive", action="store_true", help="Allow local opt-in to household playback")
     audio.add_argument("--send", nargs="+", default=[], type=UUID, help="Exact receiver pairing IDs")
+    audio.add_argument("--assistant", action="store_true",
+                       help="Let the assistant speak announcements on this receiving display")
     speakers = commands.add_parser("speakers", help="Replace the allowed playback destinations")
     speakers.add_argument("pairing_id", type=UUID)
     speakers.add_argument("targets", nargs="*", help="media_player.ID=IP for each direct speaker. Omit to clear.")

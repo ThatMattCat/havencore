@@ -128,7 +128,9 @@ class SignalNotifier:
 
 class SpeakerNotifier:
     """Render body via TTS, stage the audio under ``/api/tts/audio/{token}.mp3``,
-    then call ``mass_play_announcement`` on a Music Assistant player.
+    then call ``mass_play_announcement`` on a Music Assistant player. When no
+    working player has that name, fall back to a paired display that holds the
+    ``audio_assistant`` grant (``api/room_audio.announce``).
 
     The notifier is "delivery" — same surface as SignalNotifier/HAPushNotifier —
     so any handler that selects ``channel="speaker"`` gets spoken playback
@@ -158,6 +160,10 @@ class SpeakerNotifier:
             or getattr(config, "AGENT_INTERNAL_BASE_URL", "")
             or "http://agent:6002"
         )
+        # Set by send(): "speaker" (Music Assistant) or "display" (room audio),
+        # and the last reason a route refused.
+        self.delivered_via: Optional[str] = None
+        self.error: Optional[str] = None
 
     def _get_tts(self):
         if self._tts is None:
@@ -199,6 +205,35 @@ class SpeakerNotifier:
         except Exception as e:
             logger.error(f"[SpeakerNotifier] TTS failed: {e}")
             return False
+        if await self._play_on_speaker(audio_bytes):
+            self.delivered_via = "speaker"
+            return True
+        # No working Music Assistant player by that name. A paired display the
+        # owner opened to the assistant can still speak it over room audio.
+        if await self._play_on_display(audio_bytes):
+            self.delivered_via = "display"
+            return True
+        return False
+
+    async def _play_on_display(self, audio_bytes: bytes) -> bool:
+        try:
+            from selene_agent.api import room_audio
+
+            volume = self.volume
+            if volume is not None:
+                volume = int(round(volume * 100 if 0.0 <= volume <= 1.0 else volume))
+            result = await room_audio.announce(self.device, "audio/mpeg", audio_bytes, volume)
+        except Exception as e:
+            logger.error(f"[SpeakerNotifier] display fallback failed: {e}")
+            return False
+        if result.get("played"):
+            logger.info(f"[SpeakerNotifier] announcement playing on display {result.get('display')}")
+            return True
+        self.error = result.get("error") or self.error
+        logger.error(f"[SpeakerNotifier] no display took the announcement: {result.get('error')}")
+        return False
+
+    async def _play_on_speaker(self, audio_bytes: bytes) -> bool:
         # 2. Stage behind a short-lived token.
         try:
             token = await self._get_store().put(audio_bytes, content_type="audio/mpeg")
@@ -218,6 +253,8 @@ class SpeakerNotifier:
             logger.error(f"[SpeakerNotifier] MA tool failed: {e}")
             return False
         ok, detail = _tool_result_ok(result)
+        if not ok:
+            self.error = detail
         # The MA tool returns ``{"played": true|false, ...}`` on the normal
         # path and a bare ``{"error": "..."}`` envelope (no ``played`` key)
         # when its dispatcher caught an exception (e.g. PlayerCommandFailed
@@ -234,11 +271,13 @@ class SpeakerNotifier:
                     payload_check = {}
             if isinstance(payload_check, dict):
                 if payload_check.get("played") is False:
+                    self.error = payload_check.get("error")
                     logger.error(
                         f"[SpeakerNotifier] MA reported not played: {payload_check.get('error')}"
                     )
                     return False
                 if payload_check.get("played") is not True and payload_check.get("error"):
+                    self.error = payload_check.get("error")
                     logger.error(
                         f"[SpeakerNotifier] MA tool error: {payload_check.get('error')}"
                     )

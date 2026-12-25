@@ -1,4 +1,8 @@
-"""Ephemeral, outbound Android playback. One event loop, no offline queue."""
+"""Ephemeral, outbound Android playback. One event loop, no offline queue.
+
+A play belongs to the phone that sent it, or to the assistant (no owner) when
+the receiving display holds the ``audio_assistant`` grant.
+"""
 import asyncio
 from dataclasses import dataclass, field
 from time import monotonic
@@ -57,16 +61,25 @@ class Track:
 
 @dataclass
 class Play:
-    owner: UUID
-    grant: UUID
+    owner: UUID | None
+    grant: UUID | None
     tracks: dict[UUID, Track]
     volume: int
     mime: str
     data: bytes | None = field(repr=False)
     start: float = field(default_factory=monotonic)
 
-    def allowed(self, sender, uid):
+    def allowed(self, devices, uid):
+        if self.owner is None:
+            # The receiver's own grant authorizes the assistant. Its revision is
+            # checked separately on every heartbeat and fetch.
+            target = devices.get(uid)
+            return bool(target and target.display and target.audio_assistant)
+        sender = devices.get(self.owner)
         return sender and sender.audio_revision == self.grant and uid in sender.audio_targets
+
+    def people(self, uid):
+        return [uid] + ([self.owner] if self.owner else [])
 
     def finish(self, track, state):
         track.state = state
@@ -121,7 +134,7 @@ async def heartbeat(device: Device, beat: Beat):
     # use a client-supplied label, area, or play ID to select the recipient.
     current = _receivers.get(uid)
     pending = _plays.get(current.active) if current else None
-    devices = await device_registry.audio_devices([uid] + ([pending.owner] if pending else []))
+    devices = await device_registry.audio_devices(pending.people(uid) if pending else [uid])
     if devices.get(uid) != device:
         _deny()
     _expire()
@@ -143,7 +156,7 @@ async def heartbeat(device: Device, beat: Beat):
     if not pending:
         return idle
     track = pending.tracks[uid]
-    if not pending.allowed(devices.get(pending.owner), uid):
+    if not pending.allowed(devices, uid):
         pending.finish(track, "lost")
         return idle
     action = {"play_id": receiver.active, "volume": pending.volume}
@@ -173,13 +186,13 @@ async def fetch(device, session, play_id):
     play = _plays.get(play_id)
     if not play or uid not in play.tracks:
         _deny(404)
-    devices = await device_registry.audio_devices([uid, play.owner])
+    devices = await device_registry.audio_devices(play.people(uid))
     _expire()
     receiver = _receivers.get(uid)
     track = play.tracks[uid]
     if (not receiver or receiver is not track.receiver or receiver.session != session
             or receiver.active != play_id or not receiver.matches(devices.get(uid))
-            or not play.allowed(devices.get(play.owner), uid) or receiver.quiet
+            or not play.allowed(devices, uid) or receiver.quiet
             or track.state != "queued" or not play.data):
         _deny(409)
     data = play.data
@@ -248,7 +261,7 @@ async def status(device, play_id, stop=False):
     for uid, track in play.tracks.items():
         if track.state in _TERMINAL:
             continue
-        if not play.allowed(device, uid) or not track.receiver.matches(devices.get(uid)):
+        if not play.allowed({device.pairing_id: device}, uid) or not track.receiver.matches(devices.get(uid)):
             play.finish(track, "lost")
         elif stop:
             if track.state == "queued":
@@ -256,3 +269,84 @@ async def status(device, play_id, stop=False):
             else:
                 track.state = "stopping"
     return play.report(play_id)
+
+
+# --- Assistant announcements -------------------------------------------------
+
+ANNOUNCE_VOLUME = 50
+# The display was told to play. A clip that ends first never reaches these.
+_SPOKEN = ("starting", "playing")
+
+
+def _state(receiver, device):
+    if not receiver or not receiver.matches(device):
+        return "offline"
+    return "quiet" if receiver.quiet else "busy" if receiver.active else "available"
+
+
+def _names(device):
+    area = (device.area_id or "").replace("_", " ")
+    return device.label.casefold(), area.casefold(), (device.area_id or "").casefold()
+
+
+def _match(devices, name):
+    """Exact label, then exact room, then a partial match. Never guess between two."""
+    wanted = " ".join((name or "").casefold().split())
+    if not wanted:
+        return []
+    for test in (lambda d: wanted == _names(d)[0], lambda d: wanted in _names(d)[1:],
+                 lambda d: any(wanted in value for value in _names(d) if value)):
+        found = [d for d in devices if test(d)]
+        if found:
+            return found
+    return []
+
+
+async def assistant_outputs():
+    """Displays the assistant may speak on, with their live state. No pairing IDs."""
+    devices = await device_registry.assistant_displays()
+    _expire()
+    return [dict(name=d.label, area=d.area_id, state=_state(_receivers.get(d.pairing_id), d))
+            for d in devices]
+
+
+async def announce(name: str, mime: str, data: bytes, volume: int | None = None, *, wait: float = PICKUP + 3):
+    """Speak one clip on the display named by its label or room.
+
+    Returns ``{"played": bool, ...}``. Nothing is queued for an offline, busy or
+    quiet display: the caller reports the failure instead.
+    """
+    found = _match(await device_registry.assistant_displays(), name)
+    if not found:
+        return {"played": False, "error": f"no announcement display matches {name!r}"}
+    if len(found) > 1:
+        return {"played": False, "error": f"{name!r} matches more than one display",
+                "displays": sorted(d.label for d in found)}
+    device = found[0]
+    uid = device.pairing_id
+    _expire()
+    receiver = _receivers.get(uid)
+    state = _state(receiver, device)
+    if state != "available":
+        return {"played": False, "display": device.label, "error": f"display is {state}"}
+    if (not data or len(data) > speakers._MAX_BYTES or mime not in speakers._EXTENSIONS
+            or len(_plays) >= 256 or sum(p.data is not None for p in _plays.values()) >= 4):
+        return {"played": False, "display": device.label, "error": "audio unavailable"}
+    level = max(1, min(receiver.limit, ANNOUNCE_VOLUME if volume is None else volume))
+    # No await between the checks above and reserving the output.
+    play_id = uuid4()
+    track = Track(receiver)
+    play = _plays[play_id] = Play(None, None, {uid: track}, level, mime, data)
+    receiver.active = play_id
+    loop = asyncio.get_running_loop()
+    loop.call_later(PICKUP + .1, play.expire)
+    loop.call_later(MAX_PLAY + 61, _expire)
+    deadline = monotonic() + wait
+    while track.state not in _SPOKEN and track.state not in _TERMINAL and monotonic() < deadline:
+        await asyncio.sleep(.25)
+        play.expire()
+    if track.state in _SPOKEN:
+        return {"played": True, "display": device.label, "volume": level}
+    if track.state not in _TERMINAL:
+        play.finish(track, "lost")
+    return {"played": False, "display": device.label, "error": "display did not start playback"}

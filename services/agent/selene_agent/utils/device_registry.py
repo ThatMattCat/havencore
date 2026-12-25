@@ -75,6 +75,7 @@ ALTER TABLE paired_devices ADD COLUMN IF NOT EXISTS display_controls TEXT[] NOT 
 ALTER TABLE paired_devices ADD COLUMN IF NOT EXISTS audio_receive BOOLEAN NOT NULL DEFAULT false;
 ALTER TABLE paired_devices ADD COLUMN IF NOT EXISTS audio_targets UUID[] NOT NULL DEFAULT '{}';
 ALTER TABLE paired_devices ADD COLUMN IF NOT EXISTS audio_revision UUID;
+ALTER TABLE paired_devices ADD COLUMN IF NOT EXISTS audio_assistant BOOLEAN NOT NULL DEFAULT false;
 ALTER TABLE paired_devices ADD COLUMN IF NOT EXISTS dashboard JSONB;
 ALTER TABLE paired_devices ADD COLUMN IF NOT EXISTS dashboard_streams JSONB;
 ALTER TABLE paired_devices ADD COLUMN IF NOT EXISTS dashboard_revision BIGINT NOT NULL DEFAULT 0;
@@ -155,6 +156,7 @@ class Device:
     audio_revision: UUID | None = None
     dashboard_revision: int = 0
     people_enroll: bool = False
+    audio_assistant: bool = False
 
     @property
     def outputs(self) -> dict[str, str]:
@@ -174,7 +176,8 @@ def _digest(secret: str) -> bytes:
 _DEVICE_FIELDS = """pairing_id, label, paired_at, revoked_at, reminders, home_entities, speakers,
                     memory_access, automation_scopes, cameras, people_access, operations_read,
                     display, assignment, area_id, display_reads, display_controls,
-                    audio_receive, audio_targets, audio_revision, dashboard_revision, people_enroll"""
+                    audio_receive, audio_targets, audio_revision, dashboard_revision, people_enroll,
+                    audio_assistant"""
 
 
 class DeviceRegistry:
@@ -505,23 +508,34 @@ class DeviceRegistry:
             device.pairing_id, device.assignment, source, triggered,
         )
 
-    async def set_audio(self, pairing_id: UUID, receive: bool, targets: list[UUID], area: str | None) -> bool:
+    async def set_audio(self, pairing_id: UUID, receive: bool, targets: list[UUID], area: str | None,
+                        *, assistant: bool = False) -> bool:
         if area is not None and not re.fullmatch(r"[a-z0-9_]{1,128}", area):
             raise ValueError("Specify the HA area ID")
         if len(set(targets)) != len(targets) or pairing_id in targets or len(targets) > 64:
             raise ValueError("Choose up to 64 distinct other pairing IDs")
         # A display inherits its room from the existing assignment. Only personal
         # devices can send. Replacing either grant invalidates pending playback.
+        # Only a receiving display can take announcements from the assistant.
         status = await self._pool.execute(
             """UPDATE paired_devices SET role_id=NULL, audio_receive=$2, audio_targets=$3,
-                      area_id=CASE WHEN display THEN area_id ELSE $4 END, audio_revision=$5
-               WHERE pairing_id=$1 AND revoked_at IS NULL
+                      area_id=CASE WHEN display THEN area_id ELSE $4 END, audio_revision=$5,
+                      audio_assistant=$6
+               WHERE pairing_id=$1 AND revoked_at IS NULL AND (NOT $6 OR (display AND $2))
                  AND (NOT display OR ($4::text IS NULL AND cardinality($3::uuid[])=0))
                  AND cardinality($3)=(SELECT count(*) FROM paired_devices
                      WHERE pairing_id=ANY($3) AND revoked_at IS NULL)""",
-            pairing_id, receive, targets, area, uuid4(),
+            pairing_id, receive, targets, area, uuid4(), assistant,
         )
         return status == "UPDATE 1"
+
+    async def assistant_displays(self) -> list[Device]:
+        """Displays whose owner lets the assistant speak there. Read just before use."""
+        rows = await self._pool.fetch(
+            f"""SELECT {_DEVICE_FIELDS} FROM paired_devices
+                WHERE display AND audio_receive AND audio_assistant AND revoked_at IS NULL
+                ORDER BY paired_at, pairing_id""")
+        return [Device(**row) for row in rows]
 
     async def audio_devices(self, ids: list[UUID]) -> dict[UUID, Device]:
         rows = await self._pool.fetch(
