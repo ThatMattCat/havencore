@@ -151,7 +151,10 @@ still unverified.
   two. Nobody has been enrolled this way yet, so a real enrolment and the
   name appearing afterwards are unverified. The deployed page was opened
   in headless Chromium with the real events. It has not been checked on
-  the owner's own browser. Phone playback is not wired to this worker.
+  the owner's own browser. Phone playback is built but not deployed:
+  [paired routes](api-reference.md#paired-camera-events) with a
+  per-camera permission and an Android **Events** tab. It has not run
+  on a phone.
 - **Alerts.** None from this worker. Existing routines remain in charge.
 
 Run and change it with the [live worker notes](../services/camera/README.md#live-worker).
