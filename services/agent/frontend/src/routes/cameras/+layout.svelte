@@ -1,10 +1,11 @@
 <script>
 	// The Cameras pages: one header with the worker's state and the four
 	// views, each a route of its own. The views share one poll of the worker.
-	import { onMount } from 'svelte';
+	import { onMount, untrack } from 'svelte';
 	import { page } from '$app/state';
 	import { Film, Shapes, SlidersHorizontal, Video } from '$lib/icons';
 	import Banner from '$lib/ui/Banner.svelte';
+	import { followJob } from '$lib/cameras/judging.svelte.js';
 	import { shell } from '$lib/cameras/shell.svelte.js';
 	import { refresh, watch, worker } from '$lib/cameras/worker.svelte.js';
 
@@ -31,6 +32,12 @@
 	const cams = $derived(worker.cameras);
 	const recording = $derived(cams.filter((c) => c.event));
 	const archive = $derived(worker.health?.archive);
+
+	// Judging stored events again is followed from every view.
+	$effect(() => {
+		const job = worker.health?.verdict?.job;
+		untrack(() => followJob(job));
+	});
 </script>
 
 <div class="ui cameras" class:wide={shell.wide} class:fill={shell.wide && onEvents} class:solo={shell.solo} bind:clientWidth={width}>
