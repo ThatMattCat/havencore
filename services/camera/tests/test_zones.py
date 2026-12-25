@@ -4,8 +4,10 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
-from haven_camera import subjects, zones
+from haven_camera import live, subjects, zones
+from haven_camera.archive import Archive
 
 STREET = {"id": "st", "name": "Street", "kind": "street", "points": [[0, 0.8], [1, 0.8], [1, 1], [0, 1]]}
 YARD = {"id": "yd", "name": "Yard", "kind": "property", "points": [[0, 0], [1, 0], [1, 0.7], [0, 0.7]]}
@@ -336,6 +338,21 @@ class Events(unittest.TestCase):
             (event / "event.json").write_text(json.dumps({"camera": "front", "state": "fluent_only"}))
             self.assertEqual(zones.retag(event, media), "skipped")
 
+
+class Worker(unittest.IsolatedAsyncioTestCase):
+    async def test_retag_copes_with_an_absent_share_and_busy_events(self):
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(live, "EVENTS", Path(tmp) / "events"):
+            state = live.State()
+            # A share that is not mounted, with one event listed on it.
+            state.share = Archive(Path(tmp) / "share", Path(tmp) / "index", 1e12)
+            state.share.sizes["20261224-000000-front"] = 1
+            self.assertEqual(await live.retag_event(state, "20261224-000000-front"), "unavailable")
+            self.assertEqual(await live.retag_event(state, "20261224-000001-front"), "missing")
+            state.job = "20261224-000000-front"  # under analysis
+            self.assertEqual(await live.retag_event(state, "20261224-000000-front"), "busy")
+            self.assertIsNone(state.tagging)
+            self.assertEqual(live.events_of(state, "front"), ["20261224-000000-front"])
+            self.assertEqual(live.events_of(state, "fro"), [])
 
 if __name__ == "__main__":
     unittest.main()
