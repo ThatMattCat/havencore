@@ -389,3 +389,93 @@ export function resultText(outcome, { not, skipped = [] }) {
 	parts.push(...outcome.notes);
 	return parts.join(' ');
 }
+
+/**
+ * What setting one access level on the selected profiles would do: which
+ * of them change, from what, and which have the level already.
+ * @param {readonly { id: string, access_level: string }[]} people  The selected profiles.
+ * @param {string} level  The level to set, or '' while none is chosen.
+ * @returns {{ change: string[], same: string[], from: [string, number][] }}
+ *   `from` counts the profiles that change by the level they have now, in first-seen order.
+ */
+export function accessPlan(people, level) {
+	/** @type {Map<string, number>} */
+	const from = new Map();
+	const moving = people.filter((person) => person.access_level !== level);
+	for (const person of moving) from.set(person.access_level, (from.get(person.access_level) ?? 0) + 1);
+	return {
+		change: moving.map((person) => person.id),
+		same: people.filter((person) => person.access_level === level).map((person) => person.id),
+		from: [...from],
+	};
+}
+
+/**
+ * The facts of the access level confirmation: how many profiles go from
+ * which level to which, and how many have it already. Before a level is
+ * chosen, what the selection holds now.
+ * @param {ReturnType<typeof accessPlan>} plan
+ * @param {string} level  '' while none is chosen.
+ * @param {(level: string) => string} words  A level as a person reads it.
+ * @returns {{ label: string, value: string, warn?: boolean }[]}
+ */
+export function accessFacts(plan, level, words) {
+	const n = (/** @type {number} */ value) => value.toLocaleString('en');
+	if (!level) return plan.from.map(([now, count]) => ({ label: `${words(now)} now`, value: n(count) }));
+	return [
+		...plan.from.map(([now, count]) => ({ label: `${words(now)} to ${words(level)}`, value: n(count) })),
+		...(plan.same.length ? [{ label: `Already ${words(level)}, left as they are`, value: n(plan.same.length) }] : []),
+	];
+}
+
+/**
+ * What deleting the selected reference photos leaves of a gallery.
+ * @param {readonly { id: string, source: string }[]} images  Every photo of the profile.
+ * @param {readonly string[]} ids  The photos to delete.
+ * @returns {{ ids: string[], total: number, left: number, automatic: number }}
+ */
+export function photoPlan(images, ids) {
+	const wanted = new Set(ids);
+	const go = images.filter((image) => wanted.has(image.id));
+	return {
+		ids: go.map((image) => image.id),
+		total: images.length,
+		left: images.length - go.length,
+		automatic: go.filter((image) => image.source === 'detection_auto').length,
+	};
+}
+
+/**
+ * The facts of a delete of reference photos: how many of how many, and
+ * what recognition of the person rests on afterwards.
+ * @param {ReturnType<typeof photoPlan>} plan
+ * @param {string} person
+ * @returns {{ label: string, value: string, warn?: boolean }[]}
+ */
+export function photoFacts(plan, person) {
+	const n = (/** @type {number} */ value) => value.toLocaleString('en');
+	return [
+		{ label: 'Reference photos deleted', value: `${n(plan.ids.length)} of ${n(plan.total)}` },
+		...(plan.automatic ? [{ label: 'Of them learned automatically', value: n(plan.automatic) }] : []),
+		plan.left
+			? { label: `Recognition of ${person} then rests on`, value: plural(plan.left, 'photo') }
+			: { label: `No reference photo remains: ${person} will not be recognised`, value: '0 photos', warn: true },
+	];
+}
+
+/**
+ * @param {string} person
+ * @returns {Confirmation}
+ */
+export function confirmDeleteProfile(person) {
+	return {
+		title: `Delete the profile of ${person}?`,
+		lines: [
+			'This permanently removes the profile, its reference photos and their entries in the face index. ' +
+				`The cameras will no longer recognise ${person}.`,
+			'Face events stay in Face events and lose this name. This cannot be undone.',
+		],
+		confirm: 'Delete profile',
+		destructive: true,
+	};
+}

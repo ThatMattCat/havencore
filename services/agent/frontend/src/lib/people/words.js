@@ -119,3 +119,44 @@ export function localCounts(rows, values, options, matches) {
 	}
 	return counts;
 }
+
+/** Access levels in the order a person reads them: the default, "not set", last. */
+export const LEVELS = ['resident', 'guest', 'blocked', 'unknown'];
+
+const LEVEL_WORDS = { resident: 'Resident', guest: 'Guest', blocked: 'Blocked', unknown: 'Not set' };
+const LEVEL_TONES = { resident: 'ok', guest: 'warn', blocked: 'bad' };
+
+/** An access level in words. `unknown` is the level of a profile nobody has given one. @param {string} level */
+export const accessLabel = (level) => LEVEL_WORDS[level] ?? level;
+
+/** The status pill's tone for an access level. @param {string} level */
+export const accessTone = (level) => LEVEL_TONES[level] ?? '';
+
+/** Where a reference photo came from. @param {string} source */
+export function sourceLabel(source) {
+	return (
+		{
+			upload: 'Approved upload',
+			guided: 'Approved capture',
+			detection_auto: 'Automatic',
+			detection_confirmed: 'Approved event',
+			agent_enroll: 'Camera enrollment',
+			camera_event: 'Named camera event',
+		}[source] ?? source
+	);
+}
+
+/**
+ * How long ago, in one short unit: "40s ago", "3h ago", "12d ago".
+ * @param {string | null | undefined} iso
+ * @param {number} [now]
+ */
+export function ago(iso, now = Date.now()) {
+	const time = Date.parse(iso ?? '');
+	if (!Number.isFinite(time)) return '';
+	const s = Math.max(0, Math.floor((now - time) / 1000));
+	if (s < 60) return `${s}s ago`;
+	if (s < 3600) return `${Math.floor(s / 60)}m ago`;
+	if (s < 86400) return `${Math.floor(s / 3600)}h ago`;
+	return `${Math.floor(s / 86400)}d ago`;
+}

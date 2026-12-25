@@ -54,6 +54,8 @@ export const GALLERY = [
 export const DIRECTORY = [
 	{ key: 'q', kind: 'text', max: 200 },
 	{ key: 'access', kind: 'choice', values: ['unknown', 'resident', 'guest', 'blocked'] },
+	// With or without reference photos. A profile without any is never recognised.
+	{ key: 'photos', kind: 'choice', values: ['some', 'none'] },
 ];
 
 /**
@@ -146,12 +148,13 @@ export function matchesGallery(image, values) {
 }
 
 /**
- * @param {{ name: string, access_level: string }} person
+ * @param {{ name: string, access_level: string, image_count?: number }} person
  * @param {Values} values  Values read with the DIRECTORY schema.
  */
 export function matchesPerson(person, values) {
 	return (
 		(!values.access || person.access_level === values.access) &&
+		(!values.photos || (person.image_count ?? 0) > 0 === (values.photos === 'some')) &&
 		(!values.q || person.name.toLocaleLowerCase().includes(values.q.toLocaleLowerCase()))
 	);
 }
