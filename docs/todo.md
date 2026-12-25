@@ -65,16 +65,31 @@ cameras. Frigate stays the independent recorder. Build in this order:
    - A subject is placed by the bottom centre of its box. A vehicle seen
      from the side, or a person cut off by the picture's bottom edge, is
      placed lower or higher than its wheels or feet.
-5. **Is this a concern.** A verdict from the chat model per event, using
-   who was recognised, the path, the zones and the time of day. It can
-   read, per subject in `GET /events/<id>`: `zones.summary` (ready-made
-   words with playback times), `zones.stays` (area name and kind, from,
-   to, ms), `zones.crossings` (onto or off, time, `inferred`), `zones.tags`
-   and `ignored`, next to `label`, `name`, `joins`, `start` and `end`.
-   `analysis.zones` lists the area names and kinds on that camera and the
-   shapes' revision. An event with no `analysis.zones` was not tagged.
+5. **Is this a concern.** Built on 2026-12-25: a verdict per event
+   (`none`, `notable`, `concern`) from rules and then the chat model,
+   household notes, judging again without video, a badge, a filter and
+   "Was this right?" on the dashboard. Stored and shown only. See the
+   [worker notes](../services/camera/README.md#live-worker). Still open:
+   - The owner draws the driveway and carport on the front camera and
+     shapes on the back yard cameras. Until then a person there has no
+     known position and an unidentified person at night is `notable`.
+   - "Driveway Entrance 1" is crossed in the picture by traffic on the
+     road behind it. Shorten it, or require a stay on the property after
+     a crossing before a vehicle counts as having come onto it.
+   - A vehicle leaving or arriving alone is `notable`. Linking it to the
+     person recognised in a neighbouring event needs the visit record of
+     step 3.
+   - The detector called a cat a "bear" once, and the type is passed to
+     the model as detected.
+   - A stranger, a person inside a drawn property or door area, and the
+     owner's own notes are untested on real events. Use the stored
+     "Was this right?" answers to tune the prompt.
+   - Events that got "no verdict" while the model was away are not
+     retried on their own. `POST /verdict` judges them.
 6. **Notifications.** Only after the owner asks for them. Replaces the
-   older snapshot-based alert routines. Rules can match on the `zones`
+   older snapshot-based alert routines. A rule can match on the
+   `verdict.level` of an `/events` row. The owner decides which levels
+   notify, where, and the quiet hours. Rules can also match on the `zones`
    of an `/events` row without opening the report: its `tags` (such as
    `at_door`, `on_property`, `crossed_onto`, `on_street`) cover the
    moving subjects that were not ignored. Rules by area name or dwell

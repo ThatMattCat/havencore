@@ -51,10 +51,21 @@ The earlier shadow, pilot and visit work was removed on 2026-12-24. It is in git
    `ignored` and left out of the counts. No video is hidden or deleted
    because of a shape. Changed shapes are re-applied to stored events
    from their saved paths, without reading video.
-8. **Empty events.** When the first analysis of a new recording finds no
+8. **Is this a concern.** Every finished event gets a verdict:
+   `none`, `notable` or `concern`, one plain sentence of reason and the
+   facts behind it. [`verdict.py`](../../../services/camera/haven_camera/verdict.py)
+   decides the clear cases by rule (nothing moved, or only vehicles that
+   touched no drawn area or line). Everything else is described to the
+   chat model in a few lines of text built from the report, together
+   with the owner's household notes. The answer is checked. A bad answer,
+   a time-out or a model that is away stores "no verdict" with the
+   reason. Verdicts are stored and shown. Nothing is notified. See the
+   [worker notes](../../../services/camera/README.md#live-worker) for the
+   prompt's inputs, the measurements and the known weak points.
+9. **Empty events.** When the first analysis of a new recording finds no
    moving track and no face, the video is deleted. The report and thumbnail
    stay and the event is marked `empty`. `CAMERA_KEEP_EMPTY=1` keeps the video.
-9. **Share storage.** With `CAMERA_ARCHIVE` set, a finished event is copied
+10. **Share storage.** With `CAMERA_ARCHIVE` set, a finished event is copied
    to the network share, checked and then deleted locally. See
    [share storage](../../../services/camera/README.md#share-storage).
 
@@ -97,6 +108,15 @@ ignore area are hidden until "In an ignore area" is ticked. When the
 shapes changed after an event was tagged, the event says so and offers
 "Re-tag this event". Events without tags look as before.
 
+Each event row and the playback card show the verdict as a badge
+("Concern", "Notable", "No concern" or "No verdict") with its sentence.
+The list can be filtered by verdict. "Judge again" asks for a new verdict
+from the stored report. "Was this right?" stores a yes or no and an
+optional note on the event for later tuning and changes nothing else.
+"Household notes" opens a small editor for what is normal here, for
+every camera and per camera, and "Judge stored events again" applies
+changed notes to stored events in the background. The notes start empty.
+
 **Who is this?** on a saved face adds it to an enrolled or new person's
 gallery. The face service must find the face again and pass its quality
 checks, or it returns the reason and stores nothing. The event is then
@@ -115,6 +135,7 @@ remain in charge. Phone playback is not wired to this worker.
 | `~/.havencore-camera/login` | The login all cameras share, written by `scripts/cam` and mounted read-only |
 | `volumes/camera/media/cameras.json` | The cameras, each with its Home Assistant device, address and sensors. Written by the worker |
 | `volumes/camera/media/zones.json` | The areas and lines drawn on each camera's picture, with a revision. Written by the worker |
+| `volumes/camera/media/notes.json` | The household notes for verdicts, with a revision. Absent until the first save. Written by the worker |
 | `services/camera/live/settings.yaml`, `inventory.yaml` | Capture settings every camera uses |
 | `volumes/camera/models/yolox_l.onnx` | Clear detector. The worker checks its SHA-256 |
 | `volumes/camera/media/events/<id>/` | `event.json`, `thumb.jpg`, `clear/*.mp4`, `play.mp4` and `faces/`. New events, and all events when no share is set |

@@ -3,7 +3,7 @@
 ## Camera goals and status
 
 25 December 2026. The front camera and both backyard cameras run on the
-always-on `camera` worker. Zones can be drawn on each camera's picture. Real clips are recorded and analysed on GPU 4. One real night visit was
+always-on `camera` worker. Zones can be drawn on each camera's picture. Every finished event gets an "is this a concern" verdict, shown on the dashboard only. Real clips are recorded and analysed on GPU 4. One real night visit was
 followed as a single person path with three face pictures. A person whose
 track breaks is now joined into one person per event. Keeping two
 different people apart and browser playback on the owner's own browser are
@@ -83,6 +83,29 @@ still unverified.
   owner draws the real ones.** Unverified: a share going away during a
   re-tag (unit test only), the editor on a touch screen and on the
   owner's own browser, and an ignore area on a newly recorded event.
+- **Is this a concern.** Built on 2026-12-25. Every finished event gets
+  a verdict (`none`, `notable` or `concern`), one plain sentence and the
+  facts behind it, in its report and its list row. Rules decide when
+  nothing moved or only vehicles passed without touching a drawn area or
+  line. Everything else is one short text question to the chat model,
+  built from the report and the owner's household notes, which start
+  empty. The answer is checked, and a failure stores "no verdict" with
+  the reason. Stored events are judged again from their reports without
+  video, and after every re-tag. The 84 stored events: 70 `none` by rule,
+  4 `none` and 10 `notable` by the model, no `concern`, in 46 s. Judged
+  twice, no level changed. Checked against frames: the 14 model verdicts
+  say what the reports say. Three are not what the owner would call
+  them. A truck on the road was read as crossing onto the property over
+  "Driveway Entrance 1" (`20261224-132428-front`), the owner's car
+  leaving alone is `notable`, and eight back yard events are `notable`
+  because a hood hid the face or the face matched nobody. With the
+  recognised name withheld, the real 03:21 walk is `notable`, not
+  `concern`: the person was by the carport, which no drawn area covers,
+  so the position is not known. **Unverified:** a real stranger, a
+  person inside a drawn property or door area, and a verdict for an
+  event opened by a sensor (one manual recording got its verdict by
+  itself). Nothing is notified. See the
+  [worker notes](../services/camera/README.md#live-worker).
 - **Review.** Dashboard → Cameras → Events shows live view, events and
   playback with overlays. A joined person is one row with one path, dotted
   where they were not seen, and each join says why in plain words. Events

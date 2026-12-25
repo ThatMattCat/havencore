@@ -186,6 +186,101 @@ earlier shadow, pilot and Coral work was removed in 0.35.25 and is in git histor
     same tags as re-tagging it (51 subjects, 58 tracks). The summaries of
     six real events matched the frames. A share going away during a
     re-tag is only covered by a unit test.
+- **Is this a concern.** [`verdict.py`](haven_camera/verdict.py) gives
+  every finished event a verdict after analysis and tagging. It is stored
+  and shown. Nothing is notified and Home Assistant is not touched.
+  - **Stored** as `verdict` in `event.json`: `level` (`none`, `notable`,
+    `concern`, or null for "no verdict"), `reason` (one plain sentence,
+    letters, digits and simple punctuation only), `by` (`rule:<name>` or
+    `model:<model id>`), `at`, `facts` (camera, local `time`, `dark`,
+    whether the camera has `zones` and their revision, how many subjects
+    moved, the deciding `subject` and per subject its kind, `who`, start,
+    seconds, areas and crossings), `basis` (a fingerprint of the facts,
+    notes and prompt), `notes_revision`, `ms` and, with no level, `error`.
+    Each `/events` row carries `level`, `reason`, `by`, `at` and `error`.
+  - **Scale.** `none`: ordinary and expected. `notable`: worth a look
+    later. `concern`: the owner would want to know soon.
+  - **Rules first,** with no model call: nothing moved
+    (`rule:nothing_moving`), movement only inside ignore areas
+    (`rule:ignored_only`) and, on a camera with shapes, only vehicles that
+    entered no area but a street and crossed no line
+    (`rule:vehicles_outside`) are `none`. An event that was never
+    analysed gets no level (`rule:not_analysed`).
+  - **Model second.** Everything else goes to the chat model as one short
+    text message built from the report: camera, local date and time,
+    light, the drawn areas, and per moving subject its kind, identity
+    ("recognised as", "unknown" when a usable face matched nobody, "no
+    usable face" otherwise), wall-clock time in view, stays and crossings
+    with inferred ones marked, and joins with the weakest strength. Then
+    the household notes. Vehicles that touched nothing are only counted.
+    Still objects are counted, not described. A subject in none of the
+    drawn areas is described as "position not known", never as off the
+    property, and a camera with no shapes gets no positions at all.
+  - **The answer** must be `{"level", "subject", "reason"}`. It is asked
+    for with a JSON schema and an example and checked here, because this
+    vLLM build does not enforce the schema. A bad answer is asked for
+    once more with the reason it was refused. A reason that names a
+    position on a camera with no shapes is refused. Temperature 0, seed 0.
+  - **No verdict.** A bad or missing answer, a time-out or a model that
+    is away stores `level: null` with the reason in `error` and changes
+    nothing else in the report. A good verdict from the same facts is
+    kept instead of being replaced by "no verdict".
+  - **Light.** `dark` is true when the person and animal tracks were
+    grey (infrared), else from the event's thumbnail, else unknown.
+  - **Text only.** No picture is sent. On the 14 real events that needed
+    the model, adding a wide frame and a close crop of the subject gave
+    the same level 14 times, cost 1.0 to 2.0 s to cut the frame from the
+    share plus 3.4 to 9.2 s of model time against 1.2 to 3.0 s, and
+    needs the playback video.
+  - **Household notes.** Plain text on what is normal here, for every
+    camera and optionally per camera, at most 1000 characters each, in
+    `volumes/camera/media/notes.json` with a `revision`. Edit them on the
+    Events tab ("Household notes") or with `PUT /notes`. They start empty
+    and the file does not exist until the first save. Notes outweigh the
+    built-in levels: with "Nobody is expected between 23:00 and 05:00"
+    the 03:21 walk became `concern` even for the recognised person, so
+    write "nobody except us" if that is what is meant.
+  - **Judging again** needs only the stored report.
+    `POST /events/<id>/verdict` judges one event, `POST /cameras/<id>/verdict`
+    all events of a camera and `POST /verdict` every event, in the
+    background. Without `?force=true` an event whose facts, notes and
+    prompt are unchanged keeps its verdict and the model is not asked. A
+    re-tag that changes an event's tags queues its verdict, as does every
+    analysis. `GET /verdict` and `verdict.job` in `/health` report
+    `running`, `total`, `done`, `seconds` and a count per result:
+    `ruled`, `judged`, `unchanged`, `no_verdict`, `skipped` (never
+    analysed), `busy`, `unavailable` (on a share that is away), `missing`,
+    `failed`. The model is asked one question at a time with half a
+    second between questions. After three unanswered questions in a row
+    a job stops and leaves the remaining events as they are.
+  - **Was this right?** `PUT /events/<id>/feedback` with
+    `{"right": true|false|null, "note": "..."}` stores `feedback` on the
+    event with the level it refers to. It changes nothing else and a new
+    verdict keeps it. `right: null` with an empty note removes it.
+  - **Settings.** `CAMERA_VERDICT` (default 1, 0 turns verdicts off),
+    `CAMERA_VERDICT_URL` (default `http://vllm:8000/v1`),
+    `CAMERA_VERDICT_TIMEOUT_S` (default 30) and `CAMERA_VERDICT_MODEL`
+    (empty asks the server).
+  - **Measured on 2026-12-25** on the 84 stored events (72 front, 12 back
+    yard): 34 `none` by `nothing_moving`, 36 `none` by `vehicles_outside`,
+    4 `none` and 10 `notable` by the model, no `concern`. All 84 took 46
+    to 47 s. The 14 model answers took 1.4 to 4.3 s each (median 2.4 s,
+    34 s together). Judged twice, no level changed and all 14 sentences
+    were the same. During a run the chat model answered a one-word
+    request in 0.34 to 0.60 s (0.35 to 0.40 s idle) and the assistant's
+    own chat endpoint in 2.1 to 6.3 s (1.8 to 3.5 s idle). All 276 video
+    and picture files kept their SHA-256.
+  - **Known weak points.** The front camera's two areas cover the lawn and
+    the porch, so a person on the gravel or by the carport has no known
+    position: the 03:21 walk with the name withheld is `notable`, not
+    `concern`. A truck on the road behind "Driveway Entrance 1" was read
+    as crossing onto the property (`20261224-132428-front`). The owner's
+    car leaving alone is `notable` because nothing links it to the person
+    recognised a minute earlier in another event. A person whose hood
+    hides the face is "no usable face" in every back yard event.
+  - **Unverified.** No stranger has been recorded, so "unknown person on
+    the property at night is a concern" has not been seen on real video.
+    No real event has a person inside a drawn property or door area.
 - **Empty events.** When the first analysis of a new recording finishes on
   the GPU with no retry note, no face service error and no moving track,
   `clear/` and `play.mp4` are deleted. `event.json` and `thumb.jpg` stay,
@@ -216,7 +311,9 @@ earlier shadow, pilot and Coral work was removed in 0.35.25 and is in git histor
   `DELETE /events/<id>`, `GET /cameras`, `GET /cameras/available`,
   `POST /cameras?device=<id>`, `DELETE /cameras/<id>`,
   `GET` and `PUT /cameras/<id>/zones`, `POST /cameras/<id>/retag`,
-  `POST /events/<id>/retag`, `GET /retag`. `/live.jpg` and
+  `POST /events/<id>/retag`, `GET /retag`, `POST /events/<id>/verdict`,
+  `POST /cameras/<id>/verdict`, `POST` and `GET /verdict`, `GET` and
+  `PUT /notes`, `PUT /events/<id>/feedback`. `/live.jpg` and
   `/record` take `camera=<id>` and default to the first camera. `/health`
   has one row per camera under `cameras` and the Home Assistant link under
   `home_assistant`. Each `/events` row counts moving subjects as `tracks` and saved
@@ -225,7 +322,9 @@ earlier shadow, pilot and Coral work was removed in 0.35.25 and is in git histor
 - **Code changes.** The package is bind-mounted. `docker compose restart camera`
   loads worker edits. Analysis edits apply to the next job. `zones.py` is
   used by both: restart the worker after changing it, or re-tagging and
-  new analyses disagree.
+  new analyses disagree. `verdict.py` runs only in the worker. A changed
+  prompt makes every stored model verdict count as out of date, so
+  `POST /verdict` judges them again.
 - **Image.** The `gpu` build target adds `onnxruntime-gpu` with CUDA and cuDNN
   wheels (about 3.9 GB). `docker compose build camera` after a dependency change.
 - **Modules.** `live.py` (capture, events, API) and `live_post.py` (analysis)
@@ -234,13 +333,16 @@ earlier shadow, pilot and Coral work was removed in 0.35.25 and is in git histor
   detector and tracker (`cpu`, `detection`, `motion`, `load`, `tracking`,
   `association`, `domain`, `scenario`) and the settings models (`settings`,
   `settings_io`, `masking`, `face_views`). `subjects.py` joins tracks,
-  `zones.py` holds the drawn shapes and tags subjects with them and
-  `archive.py` moves events to the share.
+  `zones.py` holds the drawn shapes and tags subjects with them,
+  `verdict.py` judges each event and `archive.py` moves events to the
+  share.
 - **Tests.** The image has no test runner dependency. The unit tests use
   `unittest` with generated video and no camera:
-  `docker run --rm --network none --entrypoint python -v "$PWD/services/camera:/src:ro" -e PYTHONPATH=/src -w /src/tests --tmpfs /tmp havencore-camera:0.35.26-gpu -B -m unittest test_ingest test_load test_ring test_rtsp test_recovery test_settings test_archive test_sensors test_subjects test_zones`.
+  `docker run --rm --network none --entrypoint python -v "$PWD/services/camera:/src:ro" -e PYTHONPATH=/src -w /src/tests --tmpfs /tmp havencore-camera:0.35.26-gpu -B -m unittest test_ingest test_load test_ring test_rtsp test_recovery test_settings test_archive test_sensors test_subjects test_zones test_verdict`.
   `test_subjects` joins hand-written track lists.
   `test_zones` checks the shapes, the geometry and the tags of hand-written paths.
+  `test_verdict` checks the rules, the message for the model and the checks on
+  its answer with hand-written reports and a stand-in model.
   `test_sensors` uses made-up registry rows and sensor states, with no Home Assistant.
   `test_archive` uses the container's `/dev/shm` as a stand-in mount point.
   `python3 -B -m unittest test_cam` in `scripts/` checks the login helper

@@ -150,6 +150,14 @@ share below `/archive`. The worker starts without the share and only
 writes to it while it is a mount point. See
 [share storage](../services/camera/README.md#share-storage).
 
+Every finished event gets an "is this a concern" verdict. Rules decide
+the clear cases. The rest is one short text question to the chat model
+at `CAMERA_VERDICT_URL`, one at a time. The verdict is stored and shown
+on the dashboard. It notifies nobody. `CAMERA_VERDICT=0` turns it off.
+When the model does not answer within `CAMERA_VERDICT_TIMEOUT_S`, the
+event stores "no verdict" with the reason and is otherwise unchanged.
+See the [worker notes](../services/camera/README.md#live-worker).
+
 ```bash
 # Camera worker (compose `camera` service). All optional.
 #CAMERA_GPU="4"               # Host GPU index for the Clear detector. Default FACE_RECOGNITION_GPU
@@ -161,6 +169,10 @@ writes to it while it is a mount point. See
 #CAMERA_QUIET_MS="15000"      # Quiet time before an open event closes
 #CAMERA_HA_FALLBACK_S="300"   # Seconds without Home Assistant before the Fluent detector becomes the trigger
 #CAMERA_KEEP_EMPTY="0"        # 1 keeps the video of events with nothing moving
+#CAMERA_VERDICT="1"           # Verdict per finished event, stored and shown only. 0 turns it off
+#CAMERA_VERDICT_URL="http://vllm:8000/v1"  # OpenAI-compatible chat endpoint asked when no rule decides
+#CAMERA_VERDICT_TIMEOUT_S="30"  # Longest wait for the model per event
+#CAMERA_VERDICT_MODEL=""      # Model id. Empty asks the endpoint's /models
 ```
 
 The worker reads the cameras' own sensors from Home Assistant with
