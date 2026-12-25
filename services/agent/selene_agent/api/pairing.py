@@ -15,6 +15,7 @@ from selene_agent.api import (
     display_conversation,
     display_streams,
     displays,
+    event_overlay,
     event_playback,
     face,
     face_gallery,
@@ -377,6 +378,11 @@ async def event_video(event: str, request: Request, device: Paired):
 @router.get("/camera-events/{event}/faces/{name}.jpg")
 async def event_face(event: str, name: str, device: Paired):
     return await event_playback.face(device, event, name)
+
+
+@router.get("/camera-events/{event}/overlay")
+async def event_overlay_data(event: str, request: Request, device: Paired):
+    return await event_overlay.overlay(device, event, request.headers.get("accept-encoding", ""))
 
 
 async def people_reader(device: Paired) -> Device:

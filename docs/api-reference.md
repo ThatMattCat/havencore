@@ -922,7 +922,7 @@ Keep credentials, playback paths and payloads out of logs.
 | `GET /automations`, `GET /automations/runs`, `POST /automations/forecast`, `POST /automations/change` | [Schedules, traces, management and household pause](companion-pairing.md#automation-access-hc-15) |
 | `POST /automations/runs/{run_id}/review`, `POST /automations/runs/{run_id}/decide` | [Time-limited review proof and one decision](companion-pairing.md#paired-requests) |
 | `GET /cameras`, `GET /cameras/{entity}/snapshot` | [Owner-selected cameras](companion-pairing.md#camera-and-people-access-hc-16) |
-| `GET /camera-events`, `GET /camera-events/{event}`, `GET /camera-events/{event}/thumb.jpg`, `GET /camera-events/{event}/video.mp4`, `GET /camera-events/{event}/faces/{name}.jpg` | [Recorded events, clips and face pictures](#paired-camera-events) from owner-selected cameras. Read-only. |
+| `GET /camera-events`, `GET /camera-events/{event}`, `GET /camera-events/{event}/thumb.jpg`, `GET /camera-events/{event}/video.mp4`, `GET /camera-events/{event}/faces/{name}.jpg`, `GET /camera-events/{event}/overlay` | [Recorded events, clips, face pictures and drawing data](#paired-camera-events) from owner-selected cameras. Read-only. |
 | `GET /people`, `GET /people/{person_id}`, `GET /people/{person_id}/images/{image_id}`, `GET /detections`, `GET /detections/{event}/snapshot`, `POST /detections/{event}/review` | [Household profiles and detections with separate review permission](companion-pairing.md#private-images-and-review) |
 | `GET /detections?unknowns=true&grouped=true&limit=100` | [Grouped history](companion-pairing.md#private-images-and-review) uses household people read. No camera or state filters in this mode. |
 | `GET /detections/{event}/related/v1`, `POST /detections/{event}/related/v1`, `POST /detections/cleanup/v1` | [Suggestions, selected reviews, undo and cleanup counts](services/face-recognition/README.md#grouped-reviews) require `people_review`. No paired deletion. |
@@ -943,7 +943,7 @@ Keep credentials, playback paths and payloads out of logs.
 ### Paired camera events
 
 A personal phone reads recorded events from the
-[camera worker](../services/camera/README.md#live-worker) through five
+[camera worker](../services/camera/README.md#live-worker) through six
 read-only routes. They need the **Camera events** permission with at
 least one camera chosen for that phone. See
 [camera events on a phone](companion-pairing.md#camera-events-on-a-phone).
@@ -958,6 +958,7 @@ stays dashboard-only.
 | `GET /camera-events/{event}/thumb.jpg` | One picture of the event. JPEG of at most 4 MiB. With `?kind=subject` or `?kind=wide` a [small picture](#small-pictures-on-a-phone), else the first picture as saved (1536 wide, 108 to 322 KB) |
 | `GET /camera-events/{event}/video.mp4` | The playback video, with `Range` for seeking |
 | `GET /camera-events/{event}/faces/{name}.jpg` | One saved face picture. JPEG of at most 1 MiB |
+| `GET /camera-events/{event}/overlay` | [What to draw over the clip](#paired-event-overlay): boxes, paths and zone shapes |
 
 `{event}` is the worker's event id, `YYYYMMDD-HHMMSS-<camera id>`. The
 agent reads the camera from the id and checks it against the phone's
@@ -1016,6 +1017,57 @@ ignored ones, then still ones.
 | `summary`, `tags` | The zone sentence and tags |
 | `joins` | One sentence per join between tracks |
 
+<a id="paired-event-overlay"></a>
+The detail has no boxes. `GET /camera-events/{event}/overlay` returns
+what a phone draws over the clip. It is a separate request so that the
+detail stays small and a failed overlay never blocks the clip. On the 88
+events stored on 2026-12-25 the reply was at most 16 kB (4.7 kB with
+gzip), with a median of 2.9 kB. It is sent with `Content-Encoding: gzip`
+when the request accepts gzip and the body is 1 kB or more.
+
+| Overlay field | Meaning |
+|---|---|
+| `id`, `camera` | The event and its camera id |
+| `state` | `ready`, `none` (nothing was analysed or no clip was kept) or `too_large` (more moved than the point limit allows; only still subjects are listed) |
+| `subjects` | One row per subject of the detail that has a box, in the detail's order |
+| `zones` | `state`, `areas` and `lines` |
+
+| Overlay subject field | Meaning |
+|---|---|
+| `id` | The subject's `id` in the detail. Its label and name are read there |
+| `order` | The subject's place in the detail's `subjects`, from 0. It picks the subject's colour |
+| `static` | A still subject. It has `box` and no `pieces` |
+| `start_ms`, `end_ms` | First and last box on the playback video's clock |
+| `box` | For a still subject, its one box `[x0, y0, x1, y1]`. Else null |
+| `pieces` | For a moving subject, its path in time order. Each piece has `gap` and `points` |
+
+Each point is `[t, x0, y0, x1, y1]`: milliseconds on the playback
+video's clock, then the box's left, top, right and bottom as shares of
+the picture from 0 to 1. Between two points of one piece the box moves
+in a straight line. The worker samples about five boxes a second. A
+point is left out while every box it stands for stays within 0.002 of
+the picture of that line, and no two neighbours are more than two
+seconds apart. A piece's `gap` says what came before it: null for the
+first piece, `joined` when another track of the same subject was joined
+on after time out of view, and `lapse` when the detector lost the same
+track for more than a second. No box exists between two pieces.
+
+An event may have at most 2,500 points. Above that the fit loosens in
+steps to 0.016, and past the last step the reply has `state`
+`too_large` with the still subjects only. At most 200 subjects and 48
+pieces a subject are listed.
+
+`zones.state` is `current` when the camera's shapes are the ones the
+event was tagged with. `areas` then have `name`, `kind` (`property`,
+`street`, `driveway`, `door`, `other` or `ignore`) and `points`, and
+`lines` have `name`, `inside` (`left` or `right` of the walk from the
+first point to the last) and `points`, each point `[x, y]` from 0 to 1.
+The worker keeps only a camera's current shapes. For an event tagged
+with earlier ones the state is `changed` and no shape is sent. It is
+`none` for an event that was never tagged and `unavailable` when the
+shapes could not be read. Detector scores, track ids, join evidence,
+area ids and the shapes' edit times are not sent.
+
 <a id="small-pictures-on-a-phone"></a>**Small pictures.**
 `GET /camera-events/{event}/thumb.jpg` takes three query parameters. Any
 other parameter, or a value outside these, gets 422 without a worker
@@ -1068,14 +1120,16 @@ carry `Cache-Control: no-store`.
 | 503 | `storage_unavailable` | The event is on the recordings share and the share is away |
 | 503 | `camera_unavailable` | The worker cannot be reached |
 
-The agent asks the worker for six fixed paths only: `/events`,
-`/cameras`, `/events/<id>` and that event's `thumb.jpg`, `video.mp4` and
-`faces/<name>.jpg`. The only query it adds is `kind` and `size` on
-`thumb.jpg`, each from the closed set above. It follows no redirects and
-forwards none of the phone's headers except `Range`. Replies are built from a list of allowed
+The agent asks the worker for seven fixed paths only: `/events`,
+`/cameras`, `/events/<id>`, that event's `thumb.jpg`, `video.mp4` and
+`faces/<name>.jpg`, and `/cameras/<id>/zones` for the overlay. The only
+query it adds is `kind` and `size` on `thumb.jpg`, each from the closed
+set above. It follows no redirects and forwards none of the
+phone's headers except `Range`. Replies are built from a list of allowed
 fields. They never contain the worker's address, a camera login, the
-share's location, Home Assistant entity ids, raw tracks, detector output
-or the worker's error text. Request lines stay out of the agent and
+share's location, Home Assistant entity ids, detector output or the
+worker's error text. Boxes leave only through the overlay, thinned and
+without scores. Request lines stay out of the agent and
 gateway access logs, like every other paired route. Nothing is written.
 Delete, enrol, analyse again, judge again, feedback, notes and zones
 remain [dashboard actions](#camera-events).
