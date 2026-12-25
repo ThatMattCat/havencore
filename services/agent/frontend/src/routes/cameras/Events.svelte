@@ -21,9 +21,12 @@
 
 	let health = $state(null);
 	let events = $state([]);
+	let loaded = $state(false); // the worker has answered at least once
 	let issue = $state('');
 	let selected = $state(null);
 	let detail = $state(null);
+	let missing = $state(null); // why the chosen event cannot be shown
+	let liveNote = $state(null); // { ok, text } under the live picture
 	let liveTick = $state(Date.now());
 	let showLive = $state(true);
 	let showClear = $state(true);
@@ -49,6 +52,9 @@
 	let watching = null; // { id, seen, at } while a re-analysis is awaited
 	let level = $state(''); // list only events with this verdict
 	let said = $state(''); // the optional note with "was this right?"
+	let saidStored = ''; // the saved note that field was last filled from
+	let opening = 0; // counts open() calls, so that a late answer is dropped
+	let refreshing = false;
 	let notes = $state(null); // household notes, while their editor is open
 	let notesBusy = $state(false);
 	let notesNote = $state(null); // { ok, text }
@@ -58,15 +64,19 @@
 
 	async function get(path) {
 		const res = await fetch(`${API}/${path}`);
-		if (!res.ok) throw new Error(String(res.status));
+		if (!res.ok) throw Object.assign(new Error(String(res.status)), { status: res.status });
 		return res.json();
 	}
 
+	// One refresh at a time: a slow worker must not stack requests.
 	async function refresh() {
+		if (refreshing) return;
+		refreshing = true;
 		try {
 			const [state, list] = await Promise.all([get('health'), get('events?limit=100')]);
 			health = state;
 			events = Array.isArray(list) ? list : [];
+			loaded = true;
 			issue = '';
 			const row = events.find((e) => e.id === selected);
 			if (row && detail && row.state !== detail.state) open(selected);
@@ -83,19 +93,49 @@
 			}
 		} catch {
 			issue = 'Camera worker unavailable.';
+		} finally {
+			refreshing = false;
 		}
 	}
 
-	async function open(id) {
-		if (id !== selected) naming = note = null;
-		selected = id;
+	// Why an event did not open, from the worker's answer.
+	const whyNot = (error) =>
+		error?.status === 404 ? 'no longer exists. It was deleted, or removed to make room'
+			: error?.status === 503 ? 'is stored on the share, which is unavailable. It can be opened when the share is back'
+			: 'could not be read from the camera worker';
+
+	// Show one event. `link` is set when following a link from the open event:
+	// if the other event cannot be read, the open one stays and says why.
+	async function open(id, link = false) {
+		const turn = ++opening;
+		const changed = id !== selected;
+		let next = null, shapes = null, problem = null;
 		try {
-			detail = await get(`events/${id}`);
-		} catch {
-			detail = null;
+			next = await get(`events/${id}`);
+			shapes = await get(`cameras/${next.camera}/zones`).catch(() => null);
+		} catch (error) {
+			problem = error;
 		}
-		zones = detail ? await get(`cameras/${detail.camera}/zones`).catch(() => null) : null;
-		said = detail?.feedback?.note ?? '';
+		// The owner chose another event while this one was being read.
+		if (turn !== opening) return;
+		if (problem && link && detail) {
+			note = { ok: false, text: `The event at ${clockOf(id)} ${whyNot(problem)}.` };
+			return;
+		}
+		if (changed) naming = note = null;
+		selected = id;
+		detail = next;
+		zones = shapes;
+		missing = problem ? { id, text: `This event ${whyNot(problem)}.` } : null;
+		// A note being typed survives a refresh of the same event.
+		const stored = next?.feedback?.note ?? '';
+		if (changed || said === saidStored) said = stored;
+		saidStored = stored;
+	}
+
+	function close() {
+		opening += 1;
+		selected = detail = missing = null;
 	}
 
 	// Ask for this event's verdict again from its stored report. No video is read.
@@ -166,14 +206,26 @@
 
 	async function record() {
 		busy = true;
-		await fetch(`${API}/record?seconds=15&camera=${encodeURIComponent(cam?.id ?? '')}`, { method: 'POST' }).catch(() => {});
+		liveNote = null;
+		try {
+			await send(`${API}/record?seconds=15&camera=${encodeURIComponent(cam?.id ?? '')}`);
+		} catch (error) {
+			liveNote = { ok: false, text: `Not recording: ${error.message}` };
+		}
 		setTimeout(() => { busy = false; refresh(); }, 1500);
 	}
 
+	// The worker refuses while an event is being moved or re-tagged (409) and
+	// while its share is away (503). The event then stays open and says why.
 	async function remove(id) {
 		if (!confirm('Delete this event and its video?')) return;
-		await fetch(`${API}/events/${id}`, { method: 'DELETE' }).catch(() => {});
-		if (selected === id) selected = detail = null;
+		try {
+			await send(`${API}/events/${id}`, null, 'DELETE');
+		} catch (error) {
+			note = { ok: false, text: `Not deleted: ${error.message}` };
+			return;
+		}
+		if (selected === id) close();
 		refresh();
 	}
 
@@ -181,6 +233,8 @@
 		const res = await fetch(url, {
 			method,
 			...(body ? { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : {})
+		}).catch(() => {
+			throw new Error('the dashboard could not reach the camera worker');
 		});
 		const data = await res.json().catch(() => null);
 		if (!res.ok) {
@@ -194,8 +248,9 @@
 		return data;
 	}
 
-	async function openPicker() {
-		pickNote = null;
+	// `keep` leaves the note of the action that asked for the list again.
+	async function openPicker(keep = false) {
+		if (!keep) pickNote = null;
 		try {
 			offered = await get('cameras/available');
 		} catch {
@@ -211,7 +266,7 @@
 			const added = await send(`${API}/cameras?device=${encodeURIComponent(device.device)}`);
 			pickNote = { ok: true, text: `Added ${added.name}. Its person, vehicle and animal sensors now open events.` };
 			camera = added.id;
-			await Promise.all([refresh(), openPicker()]);
+			await Promise.all([refresh(), openPicker(true)]);
 		} catch (error) {
 			pickNote = { ok: false, text: `${device.name} was not added: ${error.message}` };
 		} finally {
@@ -222,10 +277,17 @@
 	async function removeCamera(row) {
 		if (!confirm(`Stop watching ${row.name}? Its saved events stay.`)) return;
 		pickBusy = row.id;
-		await fetch(`${API}/cameras/${row.id}`, { method: 'DELETE' }).catch(() => {});
+		pickNote = null;
+		try {
+			await send(`${API}/cameras/${row.id}`, null, 'DELETE');
+		} catch (error) {
+			pickNote = { ok: false, text: `${row.name} was not removed: ${error.message}` };
+			pickBusy = '';
+			return;
+		}
 		pickBusy = '';
 		await refresh();
-		if (offered) await openPicker();
+		if (offered) await openPicker(true);
 	}
 
 	const KINDS = ['person', 'vehicle', 'animal', 'motion'];
@@ -303,7 +365,6 @@
 	const FACE_RESULTS = {
 		unknown_person: 'not an enrolled person',
 		ambiguous_subject: 'faces disagree, no name given',
-		conflicting_views: 'faces match different people, no name given',
 		single_weak_view: 'only one weak match, no name given',
 		ambiguous_identity: 'two people equally likely',
 		conflicting_views: 'faces match different people',
@@ -340,7 +401,13 @@
 	// "20261224-154259-backyard_left_cam" as a time of day.
 	const clockOf = (id) => `${id.slice(9, 11)}:${id.slice(11, 13)}:${id.slice(13, 15)}`;
 
-	const seconds = (subject) => subject.rows.reduce((sum, t) => sum + t.points.at(-1).t - t.points[0].t, 0) / 1000;
+	const seconds = (subject) => subject.rows.reduce((sum, t) => sum + (t.points.length ? t.points.at(-1).t - t.points[0].t : 0), 0) / 1000;
+
+	// Move the video to a moment of the analysis. A subject without usable
+	// track points has no moment to jump to.
+	function seek(t) {
+		if (video && Number.isFinite(t)) video.currentTime = Math.max(0, (t - (detail.video?.offset_ms ?? 0)) / 1000);
+	}
 
 	function faceNote(track) {
 		if (track.label !== 'person' || track.face_frames === undefined) return '';
@@ -395,6 +462,7 @@
 				const foot = (p) => [((p.box[0] + p.box[2]) / 2) * w, p.box[3] * h];
 				let last = null;
 				for (const track of subject.rows) {
+					if (!track.points.length) continue;
 					if (showPaths && track.points[0].t <= t) {
 						ctx.strokeStyle = color;
 						ctx.globalAlpha = 0.7;
@@ -436,10 +504,18 @@
 
 	onMount(() => {
 		refresh();
-		const poll = setInterval(refresh, 4000);
+		// Nothing is asked of the worker while the tab is hidden.
+		const poll = setInterval(() => { if (!document.hidden) refresh(); }, 4000);
+		const shown = () => { if (!document.hidden) refresh(); };
+		document.addEventListener('visibilitychange', shown);
 		const live = setInterval(() => { if (showLive && !document.hidden) liveTick = Date.now(); }, 1000);
 		frame = requestAnimationFrame(draw);
-		return () => { clearInterval(poll); clearInterval(live); cancelAnimationFrame(frame); };
+		return () => {
+			clearInterval(poll);
+			clearInterval(live);
+			cancelAnimationFrame(frame);
+			document.removeEventListener('visibilitychange', shown);
+		};
 	});
 
 	const everyone = $derived(subjectsOf(detail?.analysis));
@@ -504,18 +580,21 @@
 		</p>
 	{:else if health}
 		<p class="meta">No camera yet. Save the camera login with <code>scripts/cam</code> on the host, then add a camera below.</p>
+	{:else if !issue}
+		<p class="meta">Loading…</p>
 	{/if}
+	{#if liveNote}<p class="note" class:bad={!liveNote.ok} role="status">{liveNote.text}</p>{/if}
 </section>
 
 <section class="card">
 	<div class="row">
 		<h2>Cameras</h2>
-		<span class="meta">{cams.length} watched</span>
+		{#if health}<span class="meta">{cams.length} watched</span>{/if}
 		<span class="grow"></span>
 		{#if offered}
 			<button class="btn sm" onclick={() => { offered = pickNote = null; }}>Done</button>
 		{:else}
-			<button class="btn sm" onclick={openPicker}>Add or remove a camera</button>
+			<button class="btn sm" onclick={() => openPicker()}>Add or remove a camera</button>
 		{/if}
 	</div>
 	{#if offered}
@@ -543,8 +622,18 @@
 	{/if}
 </section>
 
+{#if missing && !detail}
+	<section class="card" data-open-event={missing.id}>
+		<div class="row">
+			<h2>{nameOf(missing.id.split('-').slice(2).join('-'))} · {clockOf(missing.id)}</h2>
+			<span class="grow"></span>
+			<button class="btn sm" onclick={close}>Close</button>
+		</div>
+		<p class="note bad" role="status">{missing.text}</p>
+	</section>
+{/if}
 {#if detail}
-	<section class="card">
+	<section class="card" data-open-event={detail.id}>
 		<div class="row">
 			<h2>{nameOf(detail.camera)} · {when(detail.started_at)}</h2>
 			<span class="pill">{STATES[detail.state] ?? detail.state}</span>
@@ -552,7 +641,7 @@
 			<span class="grow"></span>
 			{#if detail.clear && detail.state !== 'empty'}<button class="btn sm" onclick={() => reanalyse(detail.id)}>Re-analyse</button>{/if}
 			<button class="btn sm" onclick={() => remove(detail.id)}>Delete</button>
-			<button class="btn sm" onclick={() => (selected = detail = null)}>Close</button>
+			<button class="btn sm" onclick={close}>Close</button>
 		</div>
 		{#if detail.verdict}
 			<div class="verdict">
@@ -624,7 +713,7 @@
 						<span class="meta">
 							{seconds(track).toFixed(1)} s in view{track.rows.length > 1 ? ` in ${track.rows.length} joined pieces` : ''}{track.static ? ' · still' : ''}{track.confidence ? ` · match ${track.confidence}` : ''}{faceNote(track)}{speciesNote(track)}
 						</span>
-						<button class="btn sm" onclick={() => { if (video) video.currentTime = Math.max(0, (track.rows[0].points[0].t - (detail.video?.offset_ms ?? 0)) / 1000); }}>Jump</button>
+						<button class="btn sm" onclick={() => seek(track.rows[0]?.points[0]?.t)}>Jump</button>
 						{#if track.zones?.summary}
 							<span class="where">{track.zones.summary[0].toUpperCase() + track.zones.summary.slice(1)}.</span>
 						{/if}
@@ -634,7 +723,7 @@
 						{#each [['continues_from', 'Continues from'], ['continues_in', 'Continues in']] as [key, words] (key)}
 							{#if track[key]}
 								<span class="where">
-									{words} <button class="btn sm" title={track[key].why} onclick={() => open(track[key].event)}>the event at {clockOf(track[key].event)}</button>
+									{words} <button class="btn sm" title={track[key].why} onclick={() => open(track[key].event, true)}>the event at {clockOf(track[key].event)}</button>
 									{(track[key].gap_ms / 1000).toFixed(0)} s {key === 'continues_from' ? 'earlier' : 'later'} · link {track[key].strength}
 								</span>
 							{/if}
@@ -643,7 +732,7 @@
 							<ol class="joins">
 								{#each track.joins as join (join.from + join.to)}
 									<li>
-										<button class="btn sm" title="Play from just before this gap" onclick={() => { if (video) video.currentTime = Math.max(0, (track.rows.find((r) => r.id === join.from).points.at(-1).t - 2000 - (detail.video?.offset_ms ?? 0)) / 1000); }}>Gap</button>
+										<button class="btn sm" title="Play from just before this gap" onclick={() => seek(track.rows.find((r) => r.id === join.from)?.points.at(-1)?.t - 2000)}>Gap</button>
 										Joined ({join.strength >= 0.75 ? 'strong' : join.strength >= 0.6 ? 'fair' : 'weak'}, {join.strength}): {join.why}
 									</li>
 								{/each}
@@ -740,7 +829,9 @@
 	{:else if notesNote}
 		<p class="note" class:bad={!notesNote.ok} role="status">{notesNote.text}</p>
 	{/if}
-	{#if !events.length}
+	{#if !loaded}
+		{#if !issue}<p class="meta">Loading…</p>{/if}
+	{:else if !events.length}
 		<p class="meta">No events yet. Walk past the camera or use “Record 15 s now”.</p>
 	{:else if !listed.length}
 		<p class="meta">No event matches this filter.</p>
@@ -749,7 +840,7 @@
 	{/if}
 	<div class="grid">
 		{#each shown as event (event.id)}
-			<button class="event" aria-pressed={selected === event.id} onclick={() => open(event.id)}>
+			<button class="event" data-event={event.id} aria-pressed={selected === event.id} onclick={() => open(event.id)}>
 				<img src={`${API}/events/${event.id}/thumb.jpg`} alt="" loading="lazy" />
 				<span class="title">{when(event.started_at)}</span>
 				<span class="meta">{nameOf(event.camera)}</span>
@@ -788,7 +879,11 @@
 	.sensor { display: inline-block; margin: 0 2px; padding: 1px 8px; border-radius: 999px; background: var(--selected); color: var(--secondary); }
 	.sensor.on { background: #7be08a; color: #10121c; font-weight: 600; }
 	.card select { font: inherit; font-size: .8125rem; padding: 4px 8px; border-radius: 8px; border: 1px solid var(--muted); background: var(--surface); color: var(--heading); }
-	.btn[aria-pressed='true'] { color: var(--accent); background: var(--selected); }
+	/* The least a button needs to look like one. The shared button replaces this. */
+	.btn { display: inline-flex; align-items: center; justify-content: center; padding: 0 10px; border: 1px solid var(--strong-edge); border-radius: 9px; background: var(--hover); color: var(--text); font-size: .78125rem; font-weight: 550; }
+	.btn:hover:enabled { border-color: var(--muted); color: var(--heading); }
+	.btn:disabled { opacity: .45; }
+	.btn[aria-pressed='true'] { color: var(--accent); background: var(--selected); border-color: var(--accent); }
 	code { font-size: .8125rem; }
 	.live { width: 100%; border-radius: 10px; display: block; margin-bottom: 8px; }
 	.stage { position: relative; line-height: 0; }

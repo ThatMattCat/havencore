@@ -25,6 +25,8 @@
 	let offer = $state(false); // saved: offer to re-tag
 	let job = $state(null); // the worker's re-tag job
 	let issue = $state('');
+	let choosing = 0; // counts choose() calls, so that a late answer is dropped
+	let gone = false; // the tab was left: stop following the re-tag job
 
 	async function request(path, method = 'GET', body) {
 		const res = await fetch(`${API}/${path}`, {
@@ -46,16 +48,27 @@
 		drawing = null;
 	}
 
+	// The editor is closed until this camera's own shapes arrive, and an
+	// answer for a camera that is no longer chosen is dropped. Otherwise a
+	// slow answer could put one camera's shapes under another, and Save
+	// would store them there.
 	async function choose(id) {
+		const turn = ++choosing;
 		camera = id;
 		source = 'live';
 		note = null;
 		offer = false;
+		job = null;
+		stored = null;
+		areas = [];
+		lines = [];
+		issue = '';
 		try {
-			show(await request(`cameras/${id}/zones`));
-			issue = '';
+			const shapes = await request(`cameras/${id}/zones`);
+			if (turn !== choosing) return;
+			show(shapes);
 		} catch (error) {
-			stored = null;
+			if (turn !== choosing) return;
 			issue = `Could not read this camera's shapes: ${error.message}`;
 		}
 	}
@@ -148,7 +161,7 @@
 	}
 
 	function keys(event) {
-		if (!drawing || event.target.closest?.('input, select')) return;
+		if (!drawing || event.target.closest?.('input, select, button')) return;
 		if (event.key === 'Enter') finish();
 		else if (event.key === 'Escape') drawing = null;
 		else if (event.key === 'Backspace') drawing.points.pop();
@@ -175,19 +188,20 @@
 		offer = false;
 		try {
 			job = await request(`cameras/${camera}/retag`, 'POST');
-			while (job.running) {
+			while (job.running && !gone) {
 				await new Promise((done) => setTimeout(done, 500));
 				job = await request('retag');
 			}
 		} catch (error) {
-			note = { ok: false, text: `Re-tag did not start: ${error.message}` };
+			note = { ok: false, text: job ? `Lost sight of the re-tag: ${error.message}. It may still be running.` : `Re-tag did not start: ${error.message}` };
+			job = null;
 		}
 	}
 
 	onMount(() => {
 		load();
 		const live = setInterval(() => { if (source === 'live' && !drag && !document.hidden) tick = Date.now(); }, 2000);
-		return () => clearInterval(live);
+		return () => { gone = true; clearInterval(live); };
 	});
 
 	const px = (points) => points.map((p) => `${p[0] * width},${p[1] * height}`).join(' ');
@@ -225,6 +239,7 @@
 		Each person, vehicle or animal in an event is then described by where the bottom of its box went. Nothing is hidden: video and analysis stay complete.
 		A subject that stays inside an “ignore” area is only left out of the counts.
 	</p>
+	{#if camera && !stored && !issue}<p class="meta">Loading this camera's shapes…</p>{/if}
 	{#if stored}
 		<div class="row">
 			<button class="btn sm" disabled={!!drawing} onclick={() => start('area')}>Add area</button>
@@ -368,7 +383,11 @@
 	.issue { color: #ff8f8f; margin-bottom: 12px; }
 	label { display: inline-flex; gap: 6px; align-items: center; font-size: .8125rem; color: var(--secondary); }
 	select, input[type='text'] { font: inherit; font-size: .8125rem; padding: 4px 8px; border-radius: 8px; border: 1px solid var(--muted); background: var(--surface); color: var(--heading); }
-	.btn[aria-pressed='true'] { color: var(--accent); background: var(--selected); }
+	/* The least a button needs to look like one. The shared button replaces this. */
+	.btn { display: inline-flex; align-items: center; justify-content: center; padding: 0 10px; border: 1px solid var(--strong-edge); border-radius: 9px; background: var(--hover); color: var(--text); font-size: .78125rem; font-weight: 550; }
+	.btn:hover:enabled { border-color: var(--muted); color: var(--heading); }
+	.btn:disabled { opacity: .45; }
+	.btn[aria-pressed='true'] { color: var(--accent); background: var(--selected); border-color: var(--accent); }
 	.stage { position: relative; line-height: 0; margin-bottom: 8px; user-select: none; }
 	.stage img { width: 100%; display: block; border-radius: 10px; background: #000; min-height: 80px; }
 	.stage svg { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none; }
