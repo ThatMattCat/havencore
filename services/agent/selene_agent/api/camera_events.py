@@ -3,10 +3,12 @@
 The worker (`camera` in compose, `haven_camera.live`) owns the data. This
 only relays requests so the dashboard can reach it on the agent's port,
 including Range requests for video seeking and the small JSON bodies sent
-with PUT: a camera's shapes (`cameras/<id>/zones`), the household notes
-(`notes`) and the owner's answer to a verdict (`events/<id>/feedback`).
+with PUT and POST: a camera's shapes (`cameras/<id>/zones`), the household
+notes (`notes`), the owner's answer to a verdict (`events/<id>/feedback`),
+a selection of events (`events/selection`) and a job over one (`jobs`).
 The verdict routes (`events/<id>/verdict`, `cameras/<id>/verdict`,
-`verdict`) pass through like every other path.
+`verdict`) pass through like every other path, and so do the list's
+(`events/page`, `events/counts`, `events/changes`) with their filters.
 
 Pictures keep what the worker says about caching: `Cache-Control`, and for
 an image also `ETag` and `Last-Modified`. The browser's `If-None-Match` and
@@ -29,7 +31,7 @@ _PASS = ("content-type", "content-length", "content-range", "accept-ranges", "ca
 # video and JSON answer as before.
 _VALIDATORS = ("etag", "last-modified")
 _ASK = ("Range", "If-None-Match", "If-Modified-Since")
-_MAX_BODY = 256 * 1024
+_MAX_BODY = 1024 * 1024
 _TIMEOUT = aiohttp.ClientTimeout(total=None, connect=5, sock_read=60)
 
 router = APIRouter(prefix="/camera-events")
@@ -41,8 +43,13 @@ async def relay(path: str, request: Request):
         raise HTTPException(404)
     headers = {name: request.headers[name] for name in _ASK if name in request.headers}
     data = None
-    if request.method == "PUT":
-        if int(request.headers.get("content-length") or 0) > _MAX_BODY:
+    try:
+        declared = int(request.headers.get("content-length") or 0)
+    except ValueError:
+        raise HTTPException(400) from None
+    # A POST without a body stays one: most of the worker's are.
+    if request.method == "PUT" or (request.method == "POST" and declared > 0):
+        if declared > _MAX_BODY:
             raise HTTPException(413)
         data = await request.body()
         if len(data) > _MAX_BODY:
