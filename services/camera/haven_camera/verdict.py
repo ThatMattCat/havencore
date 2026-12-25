@@ -29,13 +29,14 @@ import urllib.request
 from datetime import datetime, timedelta
 from pathlib import Path
 
+from . import context as nearby
 from . import species as naming
 
 LEVELS = ("none", "notable", "concern")
 # Bump when the rules or the wording of the facts change, so stored verdicts
 # are judged again instead of counted as unchanged. A changed prompt does
 # that by itself.
-VERSION = 1
+VERSION = 2
 # Area kinds a vehicle may be in and still be plain traffic.
 PASSING = ("street", "ignore")
 # Subjects described one by one. More than this and the rest are counted.
@@ -63,7 +64,7 @@ Judge only from the facts in the message. Add nothing that is not stated: no pos
 
 Levels:
 - none: ordinary and expected. A recognised enrolled person coming or going, and a vehicle that arrives or leaves in the same event as that person. Traffic or passers-by that stay in a drawn street area. A pet or small animal.
-- notable: worth a look later, not urgent. In daylight, an unknown person or a person with no usable face whose position is not known, however long they are in view. In daylight, such a person on the property or at the door for under a minute. In darkness, such a person in view for under a minute whose position is not known. A vehicle that comes onto or leaves the property with nobody recognised in the event. Something the facts cannot explain.
+- notable: worth a look later, not urgent. In daylight, an unknown person or a person with no usable face whose position is not known, however long they are in view. In daylight, such a person on the property or at the door for under a minute. In darkness, such a person in view for under a minute whose position is not known. A vehicle that comes onto or leaves the property with nobody recognised in the event or shortly before it. Something the facts cannot explain.
 - concern: the owner would want to know soon. Only these cases:
   1. In darkness, or between 22:00 and 06:00, an unknown person or a person with no usable face who is on the property, at the door, or in view for more than a minute.
   2. In daylight, an unknown person or a person with no usable face who stays in a drawn property or door area for more than a minute.
@@ -79,6 +80,9 @@ Guidance:
 - A subject that stayed in one place the whole time may be a still object mistaken for a person or an animal. Keep the level the other facts give, and say in the reason that it did not move and may be an object.
 - A crossing marked inferred was not seen and is less certain.
 - A weak join means the pieces of one subject might be two different people.
+- "Recently" lists other events that ended shortly before this one, on any camera. It is by time only and never says that a subject here is the same as one there. Use it as background: a vehicle that leaves or arrives on a camera where an enrolled person was recognised in the minutes before is probably the household's own, so none, and say that the person was recognised shortly before. An unidentified person on a camera where an enrolled person was recognised in the minutes before, with nothing else unusual, may be one level lower than otherwise. Never write that the subject is that person.
+- "Carried over" means place, time and clothing link this subject to a person recognised by face in a neighbouring event on the same camera. Treat the subject as probably that person, normally none, and write "probably NAME, carried over from the event at HH:MM". Never write that the subject was recognised. With a weak link, lower the level by one at most.
+- "Earlier separate visits by an unidentified person" counts other visits on this camera in the last hour. With two or more, an unidentified person here keeps coming back: raise the level by one and say how many visits.
 - Household notes are the owner's own words about what is normal here. They outweigh the levels above. With no notes, use this guidance alone.
 
 Answer with one JSON object and nothing else, like this:
@@ -265,8 +269,13 @@ def _who(row) -> tuple:
     return "no_usable_face", None
 
 
-def facts(data: dict, dark=None) -> dict:
-    """What a verdict may rest on, from one event.json. No model, no video."""
+def facts(data: dict, dark=None, around=None) -> dict:
+    """What a verdict may rest on, from one event.json. No model, no video.
+
+    `around` is the event's context from ``context.build``: its links to the
+    neighbouring events of its camera and what happened shortly before.
+    """
+    near = nearby.facts(around) if around else {"subjects": {}, "recent": [], "visits": []}
     analysis = data.get("analysis") or {}
     began = datetime.fromisoformat(data["started_at"]).astimezone()
     lead = data.get("pre_roll_ms", 0)
@@ -325,6 +334,11 @@ def facts(data: dict, dark=None) -> dict:
             found = row["species"]
             subject["type"] = found.get("name")
             subject["species"] = naming.words(found)
+        linked = near["subjects"].get(row.get("id"))
+        if linked:
+            # Links to the events before and after. A name that comes over
+            # a link is "carried": it is never this subject's own identity.
+            subject.update(linked)
         subjects.append(subject)
     # People first, then animals, then vehicles. Within each, the ones that
     # touched a drawn area or line, then the longest.
@@ -349,6 +363,8 @@ def facts(data: dict, dark=None) -> dict:
         "subjects": subjects,
         "still": sum(1 for r in rows if r.get("static") and not r.get("ignored")),
         "ignored": sum(1 for r in rows if r.get("ignored")),
+        "recent": near["recent"],
+        "visits": near["visits"],
     }
 
 
@@ -419,6 +435,73 @@ def _position(subject) -> str:
     return "Position: " + "; ".join(words) + "."
 
 
+def _linked(subject) -> list:
+    """What the links to the neighbouring events say about one subject."""
+    label = subject["label"]
+    carried, earlier, later = subject.get("carried"), subject.get("earlier"), subject.get("later")
+    parts = []
+    if carried:
+        weak = " (weak)" if carried["strength"] < WEAK_JOIN else ""
+        parts.append(
+            f"Carried over: probably the same person as in the event at {carried['at']} on this camera, "
+            f"{carried['hops']} {'link' if carried['hops'] == 1 else 'links'} {carried['direction']}, "
+            f"weakest link {carried['strength']}{weak}, who was recognised there by face as "
+            f"{plain(carried['name'])}. This is not a recognition in this event."
+        )
+    for row, word in ((earlier, "earlier"), (later, "later")):
+        if not row:
+            continue
+        weak = " (weak)" if row["strength"] < WEAK_JOIN else ""
+        text = (
+            f"Probably the same {label} as in the event {row['seconds']} s {word} on this camera "
+            f"(same place and colours, link {row['strength']}{weak})"
+        )
+        if label == "person" and not carried and subject.get("who") != "recognised":
+            text += {
+                "recognised": f", who was recognised there by face as {plain(row.get('name') or '')}",
+                "unknown": ", whose face there matched nobody enrolled",
+                "no_usable_face": ", who had no usable face there either",
+            }.get(row.get("who"), "")
+        parts.append(text + ".")
+    return parts
+
+
+def _person(entry) -> str:
+    if entry.get("name"):
+        return f"a person recognised by face as {plain(entry['name'])}"
+    words = "a person with an unknown face" if entry.get("who") == "unknown" else "a person with no usable face"
+    if entry.get("carried"):
+        words += f" (probably {plain(entry['carried'])}, carried over from a neighbouring event)"
+    return words
+
+
+def _recent(found: dict) -> list:
+    """The "Recently" lines of the message."""
+    minutes = nearby.RECENT_S // 60
+    if not found.get("recent"):
+        lines = [f"Recently: no other event with a person, or a vehicle on or off the property, ended in the {minutes} minutes before this one."]
+    else:
+        lines = [f"Recently, by time only (other events that ended in the {minutes} minutes before this one):"]
+        for row in found["recent"]:
+            what = [_person(p) for p in row["people"]]
+            for vehicle in row["vehicles"]:
+                kind = f"a vehicle ({plain(vehicle['type'])})" if vehicle.get("type") else "a vehicle"
+                moves = [
+                    ("came onto the property" if d == "onto" else "left the property") for d in vehicle["crossed"]
+                ]
+                over = f" over {', '.join(plain(n) for n in vehicle['lines'])}" if vehicle["lines"] else ""
+                what.append(kind + " " + (" and ".join(moves) + over if moves else "on the property"))
+            lines.append(
+                f"- {row['at']} on {row['camera']}, ended {nearby.ago(row['ago_s'])} before: " + "; ".join(what) + "."
+            )
+    if found.get("visits"):
+        lines.append(
+            f"Earlier separate visits by an unidentified person on this camera in the last "
+            f"{nearby.VISITS_S // 60} minutes: {len(found['visits'])} ({', '.join(found['visits'])})."
+        )
+    return lines
+
+
 def describe(found: dict, notes: str = "") -> tuple:
     """The message for the model and the labels it may name: (text, {label: id})."""
     when = datetime.fromisoformat(found["time"])
@@ -454,6 +537,7 @@ def describe(found: dict, notes: str = "") -> tuple:
         parts = [f"{label}: {kind}."]
         if subject["label"] == "person":
             parts.append(_identity(subject))
+        parts += _linked(subject)
         parts.append(f"In view from {subject['from']} to {subject['to']} ({subject['seconds']} s).")
         if found["zones"]:
             parts.append(_position(subject))
@@ -479,6 +563,7 @@ def describe(found: dict, notes: str = "") -> tuple:
         lines.append(f"Not moving the whole time (parked vehicles or scenery, not judged): {found['still']}")
     if found["ignored"]:
         lines.append(f"Inside ignore areas the whole time (not judged): {found['ignored']}")
+    lines += _recent(found)
     lines.append("Household notes: " + (f"\n{notes}" if notes else "none given."))
     return "\n".join(lines), labels
 
@@ -616,6 +701,8 @@ def _kept(found: dict, subject=None) -> dict:
         "zones": found["zones"],
         "zones_revision": found["zones_revision"],
         "moving": len(rows),
+        "recent": found["recent"],
+        "visits": found["visits"],
         "subject": subject,
         "subjects": [
             {
@@ -625,6 +712,9 @@ def _kept(found: dict, subject=None) -> dict:
                 "from": s["from"],
                 "seconds": s["seconds"],
                 "stayed_put": s["stayed_put"],
+                **({"species": s["species"]} if s.get("species") else {}),
+                **({"carried": s["carried"]} if s.get("carried") else {}),
+                **({k: s[k] for k in ("earlier", "later") if s.get(k)}),
                 "areas": [x["name"] for x in s["stays"]],
                 "crossings": [
                     f"{c['direction']} {c['name']} {c['at']}" + (" inferred" if c["inferred"] else "")
@@ -636,9 +726,9 @@ def _kept(found: dict, subject=None) -> dict:
     }
 
 
-def judge(data: dict, notes: dict, model: Model | None, dark=None, pictures=()) -> dict:
+def judge(data: dict, notes: dict, model: Model | None, dark=None, pictures=(), around=None) -> dict:
     """The verdict for one event.json. Never raises for a model failure."""
-    found = facts(data, dark)
+    found = facts(data, dark, around)
     text = notes_for(notes, found["camera"] or "")
     started = time.monotonic()
     verdict = {
@@ -690,18 +780,18 @@ def brief(verdict) -> dict | None:
     return row
 
 
-def basis_of(data: dict, notes: dict, dark=None) -> str:
+def basis_of(data: dict, notes: dict, dark=None, around=None) -> str:
     """The fingerprint a verdict for this event.json would carry today."""
-    found = facts(data, dark)
+    found = facts(data, dark, around)
     return basis(found, notes_for(notes, found["camera"] or ""))
 
 
-def current(data: dict, notes: dict, dark=None) -> bool:
+def current(data: dict, notes: dict, dark=None, around=None) -> bool:
     """Does the stored verdict still rest on today's report, shapes and notes?"""
     stored = data.get("verdict")
     if not isinstance(stored, dict) or stored.get("level") not in LEVELS:
         return False
-    return stored.get("basis") == basis_of(data, notes, dark)
+    return stored.get("basis") == basis_of(data, notes, dark, around)
 
 
 def feedback(data: dict, right, note) -> dict:

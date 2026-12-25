@@ -42,7 +42,7 @@ from urllib.parse import quote
 
 from PIL import Image, ImageDraw
 
-from . import __version__, pictures, species, verdict, zones
+from . import __version__, context, pictures, species, verdict, zones
 from .archive import FINAL, Archive, Unavailable, detached, summary, tree
 from .cpu import CpuDetector
 from .detection import SCAN_MS, Scanner, StaleFrame
@@ -1167,8 +1167,84 @@ async def name_animals(state: State, event: str) -> int:
     return len(asked)
 
 
+def around(state: State, event: str, this: dict) -> list:
+    """The summaries of the events near this one in time, on every camera.
+
+    Local events are read from their reports. Archived ones come from their
+    list rows, so the share is not touched.
+    """
+    at = datetime.strptime(event[:15], "%Y%m%d-%H%M%S")
+    here = {p.name for p in EVENTS.iterdir()} if EVENTS.exists() else set()
+    share = state.share
+    rows = []
+    for name in sorted(here | set(share.names() if share else ())):
+        if name == event or not EVENT_ID.match(name):
+            continue
+        # The id is the local time of the trigger: a cheap first cut.
+        apart = (datetime.strptime(name[:15], "%Y%m%d-%H%M%S") - at).total_seconds()
+        if abs(apart) > context.VISITS_S + 2 * MAX_EVENT_MS / 1000:
+            continue
+        try:
+            if name in here:
+                data = json.loads((EVENTS / name / "event.json").read_text())
+                found = context.brief(data) if data.get("state") in FINAL else None
+            else:
+                found = share.row(name).get("context")
+        except (OSError, ValueError, KeyError):
+            continue
+        if found and found.get("v") == context.VERSION and context.window(this, found):
+            rows.append(found)
+    return rows
+
+
+async def place_event(state: State, event: str):
+    """Put one event among its neighbours. Returns its context, or None.
+
+    Subjects that carry on from the previous event of the same camera, or
+    into the next, are linked on both events. Only the link fields of the
+    subjects are written. An event whose links changed is judged again.
+    """
+
+    def read(directory):
+        data = json.loads((directory / "event.json").read_text())
+        return (context.brief(data) if data.get("state") in FINAL else None), False
+
+    this = await with_event(state, event, read)
+    if this is None or isinstance(this, str):
+        return None
+    found = context.build(this, await asyncio.to_thread(around, state, event, this))
+    ids = sorted(str(s["id"]) for s in this["subjects"])
+
+    def write(directory):
+        path = directory / "event.json"
+        data = json.loads(path.read_text())
+        now = context.brief(data)
+        if now is None or sorted(str(s["id"]) for s in now["subjects"]) != ids:
+            return "stale", False  # analysed again meanwhile
+        changed = context.apply(data["analysis"], found["links"])
+        if changed:
+            write_json(path, data)
+        return changed, changed
+
+    if await with_event(state, event, write) == "stale":
+        return None
+    for (name, subject), wanted in found["neighbours"].items():
+
+        def fix(directory, subject=subject, wanted=wanted):
+            path = directory / "event.json"
+            data = json.loads(path.read_text())
+            changed = context.patch(data.get("analysis") or {}, subject, wanted)
+            if changed:
+                write_json(path, data)
+            return changed, changed
+
+        if await with_event(state, name, fix) is True:
+            state.wants_verdict(name)  # what it carries on from or into changed
+    return found
+
+
 async def judge_event(state: State, event: str, force=False) -> str:
-    """Give one stored event its verdict from its report. No video is read.
+    """Give one stored event its verdict from its report.
 
     Returns "ruled" (a rule decided), "judged" (the model decided),
     "unchanged" (the stored verdict rests on the same facts and notes),
@@ -1177,8 +1253,10 @@ async def judge_event(state: State, event: str, force=False) -> str:
     never analysed), "busy", "unavailable", "missing" or "failed".
     """
     notes = verdict.load_notes(MEDIA)
-    # What kind of animal comes first: the verdict reads it.
+    # What kind of animal comes first: the verdict reads it. Then where the
+    # event stands among its neighbours.
     await name_animals(state, event)
+    near = await place_event(state, event)
 
     def read(directory):
         data = json.loads((directory / "event.json").read_text())
@@ -1198,10 +1276,10 @@ async def judge_event(state: State, event: str, force=False) -> str:
         data, dark = found
         if data.get("state") not in FINAL:
             return "busy"
-        if not force and verdict.current(data, notes, dark):
+        if not force and verdict.current(data, notes, dark, near):
             return "unchanged"
         async with state.model_lock:
-            made = await asyncio.to_thread(verdict.judge, data, notes, state.model, dark)
+            made = await asyncio.to_thread(verdict.judge, data, notes, state.model, dark, (), near)
             by_model = made["by"].startswith("model")
             if by_model:
                 # Reaching the model matters here, not whether its answer passed.
@@ -1218,7 +1296,7 @@ async def judge_event(state: State, event: str, force=False) -> str:
         def write(directory):
             path = directory / "event.json"
             fresh = json.loads(path.read_text())
-            if verdict.basis_of(fresh, notes, dark) != made["basis"]:
+            if verdict.basis_of(fresh, notes, dark, near) != made["basis"]:
                 return "stale", False  # analysed or tagged again meanwhile
             old = fresh.get("verdict") or {}
             if made["level"] is None and old.get("level") and old.get("basis") == made["basis"]:
@@ -1229,7 +1307,14 @@ async def judge_event(state: State, event: str, force=False) -> str:
 
         wrote = await with_event(state, event, write)
         if wrote != "stale":
+            if wrote in ("judged", "ruled") and near:
+                # A new verdict here can change what the linked events carry.
+                for row in near["links"].values():
+                    for key in ("continues_from", "continues_in"):
+                        if row.get(key):
+                            state.wants_verdict(row[key]["event"])
             return wrote
+        near = await place_event(state, event)
     return "busy"
 
 
@@ -1439,6 +1524,7 @@ def build_app(state: State):
                 data["stored"] = "share"
                 data["available"] = not share.down
             if data is not None:
+                data.pop("context", None)  # for other events, not for the list
                 rows.append(data)
         return rows
 

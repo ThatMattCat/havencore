@@ -23,7 +23,7 @@ import threading
 import time
 from pathlib import Path
 
-from . import subjects, verdict, zones
+from . import context, subjects, verdict, zones
 
 FINAL = ("analysed", "fluent_only", "analysis_failed", "empty")
 EVENT_ID = re.compile(r"^[0-9]{8}-[0-9]{6}-[a-z0-9_]{1,48}$")
@@ -38,6 +38,9 @@ class Unavailable(Exception):
 def summary(data: dict, has_video: bool) -> dict:
     """The /events row for one event.json."""
     data = dict(data)
+    # What other events need to know about this one: see ``context``. It
+    # lets a neighbour be linked and judged without opening this report.
+    data["context"] = context.brief(data)
     data.pop("fluent", None)
     data.pop("clear", None)
     analysis = data.pop("analysis", None) or {}
@@ -327,6 +330,15 @@ class Archive:
         known = set(self.names())
         for name in found - known:
             try:
+                self.refresh(name)
+            except (OSError, ValueError, KeyError):
+                continue
+        # Rows written before they carried the summary other events read.
+        for name in sorted(known & found):
+            try:
+                row = self.row(name)
+                if "context" in row and (row["context"] or {}).get("v", context.VERSION) == context.VERSION:
+                    continue
                 self.refresh(name)
             except (OSError, ValueError, KeyError):
                 continue
