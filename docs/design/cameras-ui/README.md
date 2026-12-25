@@ -24,7 +24,7 @@ Steps are those of [the implementation plan](proposal.md#7-implementation-plan).
 | 2 | Shared styles and parts | done 2026-12-25 |
 | 3 | Split `Events.svelte`, views as routes, state in the address | done 2026-12-25 |
 | 4 | The new list | done 2026-12-25 |
-| 5 | Selection and bulk actions | not started |
+| 5 | Selection and bulk actions | done 2026-12-25, with the one-event routes; delete is permanent until step 9 |
 | 6 | The event view | not started |
 | 7 | Live and Settings views | not started |
 | 8 | Server list | not started |
@@ -126,8 +126,6 @@ the browser (step 8 moves that to the server).
 
 Where the later steps plug in:
 
-- Step 5: `SelectionHead`, `Pick` and `BulkBar` around `EventList`, with
-  `lib/bulk/selection.js` and `runner.js`.
 - Step 6: re-lay `EventView`, `VerdictPanel`, `SubjectCard`; the player's
   crop and minimap go in `PanoramaPlayer` over `overlay.js`.
 - Step 7: `live/+page.svelte` and the three Settings panels.
@@ -188,11 +186,12 @@ analysis, a verdict, a job) or after 30 s, and keeps the object of a row
 that did not change, so a refresh redraws only what changed.
 
 Measured with 500 invented events in headless Chromium (the test prints
-it): the list on screen about 0.55 s after the page starts; a chip 0.13 to
-0.16 s; clearing the filters 0.22 s; "Fold quiet" off (all 500 rows) 0.3 s;
-a key in the search 0.05 s; a refresh without changes 0.12 to 0.16 s
-including the invented worker's answer; 84 small pictures asked for after
-scrolling all 500 rows.
+it): the list on screen 0.5 to 0.7 s after the page starts; a chip 0.13 to
+0.16 s; clearing the filters 0.2 to 0.26 s; "Fold quiet" off (all 500 rows,
+with their checkboxes since step 5) 0.3 to 0.45 s; a key in the search 0.05
+to 0.08 s; a refresh without changes 0.11 to 0.16 s including the invented
+worker's answer; 73 to 84 small pictures asked for after scrolling all 500
+rows.
 
 Changes of plan:
 
@@ -224,3 +223,65 @@ Changes of plan:
   5: delete is permanent until step 9.
 - **The Events link carries the count of listed events** ("88", "500+"),
   not of all stored events, which the page does not know before step 8.
+
+### Step 5, as built
+
+- **Selecting.** On a wide screen every row and every folded run has a
+  checkbox, the list heading has one for everything, and each day has
+  "Select day". Shift-click selects a range over the rows as listed. A
+  run's checkbox selects or clears its events and shows when only some are
+  selected. `x`, Shift `x`, Ctrl A and Esc do the same from the keyboard;
+  `?` lists them. On one pane (a phone) the checkboxes stay away until
+  "Select" or a long press on a row; while selecting, a tap selects, and
+  "Done" ends it.
+- **Everything** is every listed event the filters match, folded or not.
+  While the list holds the whole history the heading says "All 88 events
+  that match are selected". When the list is cut at 500 it says that
+  older events are not selected. An event that leaves the list (a filter,
+  a search, a delete) leaves the selection, so nothing is selected unseen.
+  An open event that does not match the filters stays in the list and is
+  not swept up by "everything".
+- **The bar** docks under the list (fixed above the bottom of a phone's
+  screen): the count, clear, **Judge again**, **Right**, **Delete**. One
+  action runs at a time.
+- **Delete** asks once, in one dialog with Cancel focused: "Delete 9
+  events?", the storage freed (from each row's `bytes`), how many are "No
+  concern", how many are notable or a concern and how many have a person
+  (in amber), and how many are skipped because they are being recorded or
+  on a share that is away. **It says the delete is permanent, and there is
+  no Undo**: the worker has no "Recently deleted" yet. A row's own delete
+  button (on hover) and the Delete key ask the same question for one
+  event.
+- **Judge again** asks for the verdict again on every selected event that
+  is finished and readable, two at a time. **Right** records "this verdict
+  was right" on every selected event that has a verdict and is not marked
+  right already, and keeps a note that was there.
+- **How a job runs.** `src/lib/cameras/bulk.js` sends the existing
+  one-event request for each event through `lib/bulk/runner.js`: four at a
+  time for delete and Right, two for judging. More than six events show a
+  progress toast with Stop, which sends nothing further. The result is one
+  toast: "7 events deleted. 1 not deleted: the event is being moved to the
+  share (12:12). 1 skipped: being recorded." Events that failed stay
+  selected and say why in their rows. A delete the worker answers with 404
+  counts as done. If the open event is deleted its pane closes.
+- Tests: `tests/cameras-bulk-logic.test.js` (the plan, the loop, the
+  words) and `tests/cameras-bulk.test.js` (the page, with a refused delete,
+  a stopped job, the keyboard and a phone).
+
+Selecting all 500 invented events takes about 0.1 s.
+
+Changes of plan:
+
+- **No "Select all 1,302 that match"** for events that are not listed.
+  That selection is the filter itself and needs the server (step 8). Until
+  then a selection is always a set of listed events.
+- **No Undo and no "Recently deleted".** The dialog's text in the mock-up
+  ("removed after 24 hours") is step 9's. So is the mock-up's "Not loaded
+  on this page" line.
+- **No swipe to delete** on a phone, for the same reason.
+- **The loop runs in the browser.** Closing the tab stops a job where it
+  is; what was done stays done. Step 9's server jobs replace the loop
+  behind `bulk.js`'s `each`.
+- **The shared checkbox** (`Pick`) lets the click through its drawn box to
+  the input, so a ticked box is as clickable as an empty one for a script
+  as well as a person.

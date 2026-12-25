@@ -203,14 +203,19 @@ cameras. Frigate stays the independent recorder. Build in this order:
      and embedding, so it stays a single, named decision.
    - A named sighting has no delete, single or bulk. It expires by
      retention.
-   - The Events filters by content and zone tag, and the Events select
-     all, are steps 4 and 5 of the
-     [approved Cameras design](design/cameras-ui/README.md). Steps 1 to 3
-     were built on 2026-12-25: the tests, the shared styles and parts in
-     `services/agent/frontend/src/lib/ui`, and Events, Live, Zones and
-     Settings as pages with the camera and verdict filters and the open
-     event in the address. That README keeps the progress of the fourteen
-     steps.
+   - The dashboard's Events list has both since 2026-12-25, as steps 4
+     and 5 of the [approved Cameras design](design/cameras-ui/README.md):
+     filters by verdict, content (person, vehicle, animal), who
+     (recognised, a named person, unknown face, no usable face), zone tag
+     and camera, each with a count, and a search, all in the address;
+     checkboxes, select day, select everything that matches, and Delete,
+     Judge again and Right over the selection. Delete asks once with the
+     number, the storage and what is in the selection. Two limits remain,
+     both the camera worker's: the list is its newest 500 events with the
+     filters worked out in the browser (step 8 moves them to the server),
+     and a delete is permanent and runs as one request per event from the
+     browser (step 9 adds server jobs and "Recently deleted" with undo).
+     That README keeps the progress of the fourteen steps.
    - Every list in the Android app is not started. Paired phones are
      refused by the bulk routes.
 
