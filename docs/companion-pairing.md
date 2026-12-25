@@ -613,7 +613,9 @@ Revocation cannot recall a dispatched action or a photo already received.
 **Camera events** lets one personal phone look through what the
 [live worker](services/camera/README.md) recorded on chosen cameras:
 the event list, each event's subjects with their zone sentences, the
-verdict, the thumbnail, the playback video, the saved face pictures and
+verdict, the thumbnail (also as a
+[small picture](api-reference.md#small-pictures-on-a-phone) cropped to the
+subject that matters), the playback video, the saved face pictures and
 the boxes, paths and zone shapes to draw over the video.
 It is off for every existing pairing and on no starter role. It is a
 different permission from **Camera snapshots**, which names Home

@@ -22,6 +22,25 @@
 	--gutter: clamp(23px, 2.55vw, 42px);
 	--gap: clamp(14px, 1.4vw, 22px);
 	--radius: 17px;
+	/* Shared by the parts in $lib/ui (see ui.css). */
+	--radius-card: 14px;
+	--radius-control: 10px;
+	--radius-tag: 8px;
+	--radius-pill: 999px;
+	--selected-edge: #665399;
+	--well: #2b2d43;
+	--well-on: #413764;
+	--tint-mint: #57dcb012;
+	--tint-amber: #ffbd7016;
+	--tint-danger: #ff939d1c;
+	--tint-blue: #78baff16;
+	--tint-violet: #997dff1f;
+	--kind-person: var(--violet);
+	--kind-vehicle: var(--blue);
+	--kind-animal: var(--mint);
+	--lift: 0 4px 16px #0004;
+	--float: 0 18px 50px #03050f99, 0 -10px 24px #0f111740;
+	--modal: 0 28px 85px #0305109e;
 }
 @media (max-width: 820px) {
 	:root { --gutter: clamp(14px, 4vw, 24px); --gap: 12px; --radius: 15px; }

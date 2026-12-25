@@ -1,4 +1,5 @@
 // Synthetic dashboard responses only. The browser never contacts a HavenCore instance.
+import { cameraFixtures } from './fixtures-cameras.js';
 const now = Date.now();
 const ago = (minutes) => new Date(now - minutes * 60000).toISOString();
 const servers = { homeassistant: 20, general: 9, plex: 8, music_assistant: 7, memory: 3, mqtt: 2, github: 5, face: 5, vision: 4, device: 3, reminder: 3 };
@@ -86,6 +87,7 @@ export const fixtures = {
 				event_cameras: [], audio_targets: []}}]
 	}, '/permissions/catalog': {entities: [],areas:{}},
 	'/camera-events/cameras': {cameras: [{id: 'porch', name: 'Front porch'}, {id: 'yard', name: 'Back yard'}]},
+	...cameraFixtures,
 	'/tts/voices': { voices: [{id: 'test', label: 'Sample',kind: 'bundled'}], formats: ['wav'], default: 'test' },
 	...Object.fromEntries(['stt','tts','comfy','vision'].map(key => ['/'+key+'/health', {status:'healthy'}]))
 };

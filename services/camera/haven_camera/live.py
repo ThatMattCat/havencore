@@ -9,11 +9,12 @@ for a camera with no such sensors. Events are plain directories:
 
     /media/events/<id>/event.json   trigger report, then the Clear analysis
     /media/events/<id>/thumb.jpg    Fluent picture at the trigger
+    /media/events/<id>/thumbs/*.jpg small pictures for lists (see ``thumbs``)
     /media/events/<id>/clear/*.mp4  original Clear packets
     /media/events/<id>/play.mp4     browser-friendly copy of Clear
 
 An event whose analysis finds nothing moving keeps only event.json and
-thumb.jpg (state "empty") unless CAMERA_KEEP_EMPTY=1.
+its pictures (state "empty") unless CAMERA_KEEP_EMPTY=1.
 
 The cameras are listed in /media/cameras.json, written through the API.
 They share the login saved by ``scripts/cam``.
@@ -42,7 +43,7 @@ from urllib.parse import quote
 
 from PIL import Image, ImageDraw
 
-from . import __version__, context, pictures, species, verdict, zones
+from . import __version__, context, pictures, species, thumbs, verdict, zones
 from .archive import FINAL, Archive, Unavailable, detached, summary, tree
 from .cpu import CpuDetector
 from .detection import SCAN_MS, Scanner, StaleFrame
@@ -89,6 +90,9 @@ VERDICT_PAUSE_S = 0.5
 # Animal subjects of one event put to the model for their species.
 SPECIES_MAX = 3
 VERDICT_GIVE_UP = 3
+# A breath after each event of a "make the small pictures" job, so capture,
+# the API and the share come first.
+THUMBS_PAUSE_S = 0.05
 # A Fluent stream read for its key frames is quiet for seconds at a time.
 PICTURE_STALL_MS = 15000
 EVENTS = MEDIA / "events"
@@ -285,14 +289,17 @@ class Event:
         self.rec_error = None
         self.saved = 0
         self.fluent_size = None
+        self.thumbs = None  # the small pictures made from the first one
         latest = cam.latest
         if latest and time.time() - latest[4] < 20:
             width, height, rgb = latest[:3]
             self.fluent_size = [width, height]
             try:
-                Image.frombytes("RGB", (width, height), rgb).save(
-                    self.dir / "thumb.jpg", quality=85
-                )
+                first = Image.frombytes("RGB", (width, height), rgb)
+                first.save(self.dir / "thumb.jpg", quality=85)
+                # Small enough for a list while the event is still open. The
+                # analysis replaces them with a view of what moved.
+                self.thumbs = thumbs.at_start(self.dir, first)
             except Exception:  # noqa: BLE001
                 pass
         self.record()
@@ -382,6 +389,7 @@ class Event:
                 ],
             },
             "fluent": {"size": self.fluent_size, "samples": self.samples},
+            **({"thumbs": self.thumbs} if self.thumbs else {}),
             **extra,
         }
 
@@ -624,6 +632,7 @@ class State:
         self.retag = {"running": False}  # the last "re-tag a camera" job
         self.verdicts: asyncio.Queue = asyncio.Queue()  # events waiting for a verdict
         self.judging = {"running": False}  # the last "judge again" job
+        self.picturing = {"running": False}  # the last "make the small pictures" job
         self.model = verdict.Model(VERDICT_URL, VERDICT_TIMEOUT_S, VERDICT_MODEL) if VERDICT else None
         self.model_lock = asyncio.Lock()
         self.unanswered = 0  # model questions without an answer, in a row
@@ -730,6 +739,7 @@ class State:
                 "unanswered": self.unanswered,
                 "job": self.judging,
             },
+            "thumbs": self.picturing,
             "archive": self.archive_state(),
         }
 
@@ -1248,6 +1258,55 @@ async def place_event(state: State, event: str):
     return found
 
 
+async def picture_event(state: State, event: str, force=False) -> str:
+    """Make or refresh one stored event's small pictures (see ``thumbs``).
+
+    They show the subject the verdict rests on, else the most significant
+    moving one, else the whole view. The stored video is only read. Nothing
+    is written while the pictures still show what the report asks for.
+    Returns "made", "unchanged", "no_picture" (no video and no first
+    picture to make them from), "busy", "unavailable" (on the share, which
+    is away), "missing" or "failed".
+    """
+
+    def work(directory):
+        path = directory / "event.json"
+        data = json.loads(path.read_text())
+        if data.get("state") not in FINAL:
+            return "busy", False
+        try:
+            record, changed = thumbs.make(directory, data, force)
+        except FileNotFoundError:
+            return "no_picture", False
+        if changed:
+            data["thumbs"] = record
+            write_json(path, data)
+        return ("made" if changed else "unchanged"), changed
+
+    result = await with_event(state, event, work, 60.0)
+    state.counts["thumbs_" + result] += 1
+    return result
+
+
+async def picture_many(state: State, names: list[str], force: bool):
+    """Make the small pictures of stored events in the background, one at a time."""
+    info = state.picturing
+    started = time.time()
+    try:
+        for name in names:
+            result = await picture_event(state, name, force)
+            info[result] = info.get(result, 0) + 1
+            info["done"] += 1
+            info["seconds"] = round(time.time() - started, 1)
+            await asyncio.sleep(THUMBS_PAUSE_S)  # capture and the API come first
+    finally:
+        info["running"] = False
+        info["finished_at"] = datetime.now().astimezone().isoformat(timespec="seconds")
+        log("small pictures", info.get("camera") or "all cameras",
+            {k: v for k, v in info.items() if isinstance(v, int) and not isinstance(v, bool)},
+            f"{time.time() - started:.1f}s")
+
+
 async def judge_event(state: State, event: str, force=False) -> str:
     """Give one stored event its verdict from its report.
 
@@ -1256,7 +1315,24 @@ async def judge_event(state: State, event: str, force=False) -> str:
     "no_verdict" (the model gave none: the reason is stored unless a good
     verdict from the same facts is already there), "skipped" (the event was
     never analysed), "busy", "unavailable", "missing" or "failed".
+
+    The event's small pictures are then checked against the verdict: they
+    are made again when it rests on another subject than they show.
     """
+    result = await _judge(state, event, force)
+    if result not in ("busy", "unavailable", "missing", "failed"):
+        try:
+            if await picture_event(state, event) == "made":
+                log("small pictures", event)
+        except asyncio.CancelledError:
+            raise
+        except Exception as error:  # noqa: BLE001 - a picture never costs a verdict
+            log("small pictures failed", event, type(error).__name__)
+    return result
+
+
+async def _judge(state: State, event: str, force=False) -> str:
+    """The verdict itself: see ``judge_event``."""
     notes = verdict.load_notes(MEDIA)
     # What kind of animal comes first: the verdict reads it. Then where the
     # event stands among its neighbours.
@@ -1465,7 +1541,7 @@ async def archive_forever(state: State):
 
 
 def build_app(state: State):
-    from fastapi import Body, FastAPI, HTTPException
+    from fastapi import Body, FastAPI, HTTPException, Request
     from fastapi.responses import FileResponse, Response
 
     app = FastAPI(title="HavenCore camera", version=__version__)
@@ -1513,6 +1589,46 @@ def build_app(state: State):
             raise HTTPException(404)
         return FileResponse(path, media_type=media_type)
 
+    small = {}  # local event -> (its report's time and size, its `thumbs`)
+
+    def pictured(event: str):
+        """(folder, `thumbs`) of one event, without asking the share.
+
+        A local event's report says which small pictures it has. For an
+        archived event its list row does, so a request that only checks a
+        version is answered while the share is away.
+        """
+        if not EVENT_ID.match(event):
+            raise HTTPException(404)
+        path = EVENTS / event
+        try:
+            stat = (path / "event.json").stat()
+        except OSError:
+            small.pop(event, None)
+            if not (share and share.has(event)):
+                raise HTTPException(404) from None
+            try:
+                return share.events / event, share.row(event).get("thumbs")
+            except (OSError, ValueError):
+                return share.events / event, None
+        key = (stat.st_mtime_ns, stat.st_size)
+        if small.get(event, (None,))[0] != key:
+            try:
+                found = json.loads((path / "event.json").read_text()).get("thumbs")
+            except (OSError, ValueError):
+                found = None
+            if len(small) >= 2000:
+                small.clear()
+            small[event] = (key, found)
+        return path, small[event][1]
+
+    def fetch(path: Path) -> bytes:
+        """One small file, or 404. Never a hang on the share."""
+        try:
+            return read(path)
+        except FileNotFoundError:
+            raise HTTPException(404) from None
+
     @app.get("/health")
     def health():
         return state.snapshot()
@@ -1555,8 +1671,45 @@ def build_app(state: State):
         return data
 
     @app.get("/events/{event}/thumb.jpg")
-    def thumb(event: str):
-        return send(folder(event) / "thumb.jpg", "image/jpeg")
+    def thumb(event: str, request: Request, kind: str = "", size: int = 1, v: str = ""):
+        """One picture of an event.
+
+        `kind=subject` is the 16:9 crop around the subject that matters and
+        `kind=wide` the whole view, each at `size` 1 or 2 (see ``thumbs``).
+        An event with no subject picture answers `subject` with its wide
+        one. Without `kind`, or before the small pictures exist, this is
+        the first picture as it was saved, large.
+
+        Every answer has an ETag and a matching If-None-Match gets 304.
+        With `v` set to the version in the event's row the picture may be
+        cached for good: a changed picture has another version.
+        """
+        if kind not in ("", *thumbs.KINDS) or size not in thumbs.WIDE_WIDTHS:
+            raise HTTPException(422, "kind is subject or wide and size is 1 or 2")
+        asked = request.headers.get("if-none-match")
+        path, stored = pictured(event)
+        found = thumbs.served(stored, kind, size) if kind else None
+        if found:
+            name, etag = found
+            headers = {"ETag": etag, "Cache-Control": thumbs.cache_control(stored, v)}
+            if thumbs.not_modified(asked, etag):
+                return Response(status_code=304, headers=headers)
+            try:
+                return Response(fetch(path / thumbs.FOLDER / name), media_type="image/jpeg", headers=headers)
+            except HTTPException as error:
+                if error.status_code != 404:
+                    raise
+        # The first picture, as saved when the event opened.
+        path = path / "thumb.jpg"
+        try:
+            stat = path.stat() if local(path) else shared(path.stat)
+        except FileNotFoundError:
+            raise HTTPException(404) from None
+        etag = f'"{stat.st_mtime_ns:x}-{stat.st_size:x}"'
+        headers = {"ETag": etag, "Cache-Control": thumbs.CACHE_CHECK}
+        if thumbs.not_modified(asked, etag):
+            return Response(status_code=304, headers=headers)
+        return Response(fetch(path), media_type="image/jpeg", headers=headers)
 
     @app.get("/events/{event}/video.mp4")
     def video(event: str):
@@ -1662,11 +1815,17 @@ def build_app(state: State):
         return {"camera": cam.id, "recording_s": max(1, min(seconds, 120))}
 
     @app.get("/live.jpg")
-    def live(camera: str = "", boxes: bool = True):
+    def live(request: Request, camera: str = "", boxes: bool = True):
         latest = chosen(camera).latest
         if latest is None:
             raise HTTPException(503, "no picture yet")
         width, height, rgb, found, when = latest
+        # The same picture as last time answers 304 with no body. A page
+        # that sends If-None-Match then pays only for new pictures.
+        etag = f'"{int(when * 1000):x}-{int(boxes)}"'
+        age = {"Cache-Control": "no-store", "X-Frame-Age-Ms": str(int((time.time() - when) * 1000))}
+        if thumbs.not_modified(request.headers.get("if-none-match"), etag):
+            return Response(status_code=304, headers={**age, "ETag": etag})
         image = Image.frombytes("RGB", (width, height), rgb)
         if boxes and found:
             draw = ImageDraw.Draw(image)
@@ -1678,11 +1837,7 @@ def build_app(state: State):
                 )
         out = io.BytesIO()
         image.save(out, "JPEG", quality=80)
-        return Response(
-            out.getvalue(),
-            media_type="image/jpeg",
-            headers={"Cache-Control": "no-store", "X-Frame-Age-Ms": str(int((time.time() - when) * 1000))},
-        )
+        return Response(out.getvalue(), media_type="image/jpeg", headers={**age, "ETag": etag})
 
     async def offered():
         """Camera devices in Home Assistant, each with the camera it already is here."""
@@ -1821,6 +1976,59 @@ def build_app(state: State):
     @app.get("/retag")
     def retag_state():
         return state.retag
+
+    @app.post("/events/{event}/thumbs")
+    async def picture_one(event: str, force: bool = False):
+        """Make one event's small pictures again if they are out of date.
+
+        The stored video is only read. `force` draws them again even when
+        the report asks for the same pictures.
+        """
+        await asyncio.to_thread(folder, event)
+        result = await picture_event(state, event, force)
+        if result == "unavailable":
+            raise HTTPException(503, "The recordings share is unavailable")
+        if result == "busy":
+            raise HTTPException(409, "This event is busy. Try again shortly.")
+        if result in ("missing", "failed"):
+            raise HTTPException(404 if result == "missing" else 500, f"Small pictures {result}")
+        return {"event": event, "result": result}
+
+    @app.post("/thumbs")
+    async def picture_all(camera: str = "", force: bool = False):
+        """Start making the small pictures of every stored event, or of one camera's.
+
+        Events that already have the pictures their report asks for are
+        left alone, so this can be run again at any time. `GET /thumbs`
+        follows it.
+        """
+        if camera:
+            known(camera)
+        if state.picturing.get("running"):
+            raise HTTPException(409, "Small pictures are already being made")
+        if camera:
+            names = events_of(state, camera)
+        else:
+            here = {p.name for p in EVENTS.iterdir()} if EVENTS.exists() else set()
+            names = sorted(n for n in here | set(share.names() if share else ()) if EVENT_ID.match(n))
+        state.picturing = {
+            "running": True,
+            "camera": camera or None,
+            "force": force,
+            "version": thumbs.VERSION,
+            "started_at": datetime.now().astimezone().isoformat(timespec="seconds"),
+            "total": len(names),
+            "done": 0,
+            "seconds": 0.0,
+        }
+        task = asyncio.create_task(picture_many(state, names, force))
+        state.tasks.add(task)
+        task.add_done_callback(state.tasks.discard)
+        return state.picturing
+
+    @app.get("/thumbs")
+    def picturing_state():
+        return state.picturing
 
     def judging_on():
         if not VERDICT:

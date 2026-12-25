@@ -92,9 +92,23 @@ The earlier shadow, pilot and visit work was removed on 2026-12-24. It is in git
    prompt's inputs, the measurements and the known weak points.
 9. **Empty events.** When the first analysis of a new recording finds no
    moving track and no person standing still with face proof, the video
-   is deleted. The report and thumbnail
+   is deleted. The report and the pictures
    stay and the event is marked `empty`. `CAMERA_KEEP_EMPTY=1` keeps the video.
-10. **Share storage.** With `CAMERA_ARCHIVE` set, a finished event is copied
+10. **Small pictures.** Every event has small JPEGs for lists in
+   `thumbs/`: a 16:9 crop around the subject that matters (320×180 and
+   640×360) and the whole view (480 and 960 wide). The subject is the
+   one the verdict rests on, else the most significant moving one: a
+   person before an animal before a vehicle. The frame is cut from the
+   stored video at the subject's best face view, else where it is large,
+   whole and slow. An event with nothing moving has only the whole view.
+   They are made at the end of the analysis and again when a verdict
+   rests on another subject. `GET /events/<id>/thumb.jpg?kind=subject`
+   serves them with an `ETag`, a 304 for an unchanged picture, and for
+   good under the version in the event's row (`thumbs.v`).
+   `POST /thumbs` makes them for stored events and can be run again. See
+   [small pictures](../../../services/camera/README.md#small-pictures)
+   and the [routes and fields](../../api-reference.md#event-pictures).
+11. **Share storage.** With `CAMERA_ARCHIVE` set, a finished event is copied
    to the network share, checked and then deleted locally. See
    [share storage](../../../services/camera/README.md#share-storage).
 
@@ -165,8 +179,8 @@ chosen stills on the dashboard and sets [locations for routines](../agent/autono
 This worker sends no alerts. The existing [camera routines](../agent/autonomy/cameras.md)
 remain in charge. A paired phone with the
 [Camera events](../../companion-pairing.md#camera-events-on-a-phone)
-permission reads the events, clips and face pictures through the agent.
-It cannot change anything.
+permission reads the events, clips, small pictures and face pictures
+through the agent. It cannot change anything.
 
 ## Files
 
@@ -178,7 +192,7 @@ It cannot change anything.
 | `volumes/camera/media/notes.json` | The household notes for verdicts, with a revision. Absent until the first save. Written by the worker |
 | `services/camera/live/settings.yaml`, `inventory.yaml` | Capture settings every camera uses |
 | `volumes/camera/models/yolox_l.onnx` | Clear detector. The worker checks its SHA-256 |
-| `volumes/camera/media/events/<id>/` | `event.json`, `thumb.jpg`, `clear/*.mp4`, `play.mp4` and `faces/`. New events, and all events when no share is set |
+| `volumes/camera/media/events/<id>/` | `event.json`, `thumb.jpg` (the first picture), `thumbs/` (the small pictures), `clear/*.mp4`, `play.mp4` and `faces/`. New events, and all events when no share is set |
 | `<share>/events/<id>/` | The same files after the move to the share (`/mnt/cameras` on this host) |
 | `volumes/camera/media/archived/<id>.json` | List row for each event on the share |
 
@@ -226,3 +240,5 @@ docker compose build camera      # after a dependency change
 ```
 
 The package is bind-mounted. Analysis edits apply to the next job without a restart.
+`thumbs.py`, `pictures.py`, `zones.py` and `species.py` are used by the
+worker and the analysis: restart the worker after changing one.

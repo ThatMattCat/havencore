@@ -366,8 +366,8 @@ async def event_detail(event: str, device: Paired):
 
 
 @router.get("/camera-events/{event}/thumb.jpg")
-async def event_thumbnail(event: str, device: Paired):
-    return await event_playback.thumbnail(device, event)
+async def event_thumbnail(event: str, device: Paired, picture: Annotated[event_playback.Picture, Query()]):
+    return await event_playback.thumbnail(device, event, picture)
 
 
 @router.get("/camera-events/{event}/video.mp4")

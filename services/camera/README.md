@@ -37,6 +37,7 @@ earlier shadow, pilot and Coral work was removed in 0.35.25 and is in git histor
   up to five minutes. A sensor still on at five minutes starts the next
   event at once. Files land in
   `volumes/camera/media/events/<id>/`: `event.json`, `thumb.jpg`,
+  `thumbs/*.jpg` (the [small pictures](#small-pictures)),
   `clear/*.mp4` (original packets) and `play.mp4` (3840-wide H.264).
   `trigger` in `event.json` gives the source (`sensors`, `manual` or
   `fluent`) and each sensor's on and off time in ms from the clip start.
@@ -528,9 +529,126 @@ earlier shadow, pilot and Coral work was removed in 0.35.25 and is in git histor
     No real event has a linked person whose own usable face matched
     nobody, and no answer was refused on a real event: unit tests and
     dry runs cover both.
+- <a id="small-pictures"></a>**Small pictures.**
+  [`thumbs.py`](haven_camera/thumbs.py) keeps four small JPEGs per event
+  in `thumbs/` in the event's folder, so they move to the share with it:
+  `subject-1.jpg` (320×180) and `subject-2.jpg` (640×360), a 16:9 crop
+  around the subject that matters, and `wide-1.jpg` (480 wide) and
+  `wide-2.jpg` (960 wide), the whole view in the camera's own shape.
+  `thumb.jpg`, the first Fluent picture, is never changed: the infrared
+  check reads it. Video is only read.
+  - **Which subject** (`thumbs.choose`). The one the verdict rests on
+    (`verdict.facts.subject`, or the subject of a second look that
+    stands). Else the most significant moving subject: one outside
+    ignore areas before one inside, a person before an animal before a
+    vehicle, one whose centre went at least half its own length (`WENT`)
+    before one that only shifted on its spot, then the largest sum of
+    box sizes over its path, which is long in view and large. Still
+    objects are never shown. `why` records `verdict` or `largest`.
+  - **Which moment** (`thumbs.moment`). For a person with saved face
+    views: the time of the best one (face score, less when the border
+    cuts the body), with the body's box between the two tracked boxes
+    around it. A subject lists the views of its pooled vote. Else the
+    tracked box with the highest detector score × size × whole × slow:
+    a box at the left, right or top border counts half (`CUT_SIDE`),
+    one at the bottom 0.85 (`CUT_BOTTOM`), and speed in body lengths a
+    second divides by `1 + 0.25 × speed`. `moment` records `face` or
+    `largest`. No extra frame is decoded to choose.
+  - **The crop** (`thumbs.window`). 16:9, as high as 2.0 times the
+    subject (`ROOM_HIGH`) or wide enough for 1.6 times its width
+    (`ROOM_WIDE`), at least a quarter of the picture's height (`LEAST`)
+    so a far subject keeps its surroundings, at most the whole height.
+    It is centred on the subject and slides inwards at a border, so
+    there is never a bar and the subject sits off centre there. A
+    subject too large for any 16:9 crop is centred and cut. `box` is the
+    subject inside the crop and `wide_box` inside the wide picture, both
+    0 to 1, for a page that draws the box. Nothing is drawn into the
+    pictures.
+  - **The frame** comes from the stored Clear file at that moment, else
+    from `play.mp4` (`pictures.frame`). The wide pictures are the same
+    frame, smaller. An event with nothing moving, or with no video left
+    (`empty`, `fluent_only`, `analysis_failed`), has only the wide
+    pictures, made from `thumb.jpg`. When a subject is wanted and no
+    frame can be cut, the wide pictures are made from `thumb.jpg`,
+    `error` says so and the next refresh tries again.
+  - **When.** The wide pictures are made when an event opens, from its
+    first picture. The analysis makes the subject pictures as its last
+    step. After every verdict the worker checks them against the
+    verdict's subject (`picture_event`) and makes them again only when
+    the report asks for other pictures: another subject after a new
+    verdict, a re-tag or a re-analysis, or a changed `VERSION` of the
+    drawing. Pictures that come out the same are not rewritten.
+  - **Stored** as `thumbs` in `event.json`: `v` (16 hex characters from
+    the pictures' bytes, so it changes exactly when a picture does),
+    `made`, `basis` (the fingerprint of the choice), `shows` (`subject`
+    or `wide`), `subject`, `label`, `why`, `moment`, `t`, `from`
+    (`clear`, `play` or `thumb`), `crop`, `box`, `wide_box`, `sizes`
+    (`{kind: {size: [width, height, bytes]}}`), `ms` and `at`. Each
+    `/events` row carries `thumbs` with `v`, `shows`, `wide` (the wide
+    picture's pixels at size 1) and, for a subject, `subject`, `label`,
+    `why`, `box` and `wide_box`.
+  - **Serving.** `GET /events/<id>/thumb.jpg?kind=subject|wide&size=1|2`
+    with an `ETag` of `"<v>-<kind's first letter><size>"`. A matching
+    `If-None-Match` gets 304, for an archived event without touching the
+    share. With `&v=<thumbs.v>` the answer is
+    `Cache-Control: private, max-age=31536000, immutable`, else
+    `private, no-cache`. An event with no subject picture answers
+    `kind=subject` with its wide one. Without `kind`, or before the
+    small pictures exist, the first picture is sent, also with an ETag.
+  - **Backfill.** `POST /thumbs` (optionally `?camera=<id>`,
+    `?force=true`) goes through the stored events in the background, one
+    at a time, because every change to an event takes the worker's one
+    event lock and one 8K frame already uses several cores. `GET /thumbs`
+    and `thumbs` in `/health` report `running`, `total`, `done`,
+    `seconds` and a count per result: `made`, `unchanged`, `no_picture`
+    (no video and no first picture), `busy`, `unavailable` (on a share
+    that is away: left for the next run), `missing`, `failed`. An event
+    that already has the pictures its report asks for is `unchanged`, so
+    the job can be run again at any time. `POST /events/<id>/thumbs`
+    does one event.
+  - **Measured on 2026-12-25** on the 88 stored events (76 front at
+    7680×2160, 12 back yard at 4608×1728), all on the share. 52 have a
+    subject picture: 38 a vehicle, 12 a person (6 at a face view), 2 an
+    animal. 12 show the verdict's subject, 40 the most significant one.
+    36 have the wide pictures only. Bytes, least / median / most:
+    `subject-1` 6,087 / 13,709 / 19,715, `subject-2` 14,913 / 42,330 /
+    62,836, `wide-1` 12,788 / 13,974 / 22,794, `wide-2` 34,177 / 38,841 /
+    75,397. `thumb.jpg` is 107,624 / 116,908 / 321,881. A list of all 88
+    rows loads 1.21 MB at size 1 and 3.41 MB at size 2 instead of
+    13.05 MB. The four pictures of all events take 7.94 MB on the share.
+    Making them took 0.87 to 1.90 s for an event with a subject (median
+    1.55 s, nearly all of it decoding one frame from the last key frame
+    of the Clear file) and 0.07 to 0.11 s for one without. The whole
+    backfill took 89.6 s, a second run 5.9 s with every event
+    `unchanged` and no file written. All 167 video files had the same
+    SHA-256 before and after. The analysis of `20261224-082442-front`
+    (56 s of 8K) took 111.6 and 107.8 s without the pictures and 107.1
+    and 107.3 s with them, of which the pictures were 1.4 s: the cost is
+    below the difference between two runs.
+  - **Known weak points.**
+    - A damaged recording gives a damaged picture, because the frame
+      comes from the stored video: `20261224-120814-front`,
+      `20261224-121928-front` and `20261224-144707-front`. In
+      `121928` the "vehicle" is the damaged patch itself.
+    - A vehicle on the street at night is its headlights and a dark
+      shape at the top border. The crop is right and the picture says
+      little.
+    - A far, dark subject stays dark: nothing is brightened.
+      `20261224-223118-backyard_right_camera` is hard to read at row
+      size.
+    - The moment is chosen from the tracked boxes and the saved face
+      views, not from the pixels. Sharpness is only guessed from speed.
+    - A subject at the top right of the picture has the camera's clock
+      in its crop.
+    - A subject larger than any 16:9 crop of the picture (a car parked
+      right under the camera) is cut at the sides.
+    - The wide pictures of an 8:3 or 32:9 camera do not fill a 16:9
+      list slot. A page has to cut the middle out (`object-fit: cover`)
+      or show bars.
 - **Empty events.** When the first analysis of a new recording finishes on
   the GPU with no retry note, no face service error and no moving track,
-  `clear/` and `play.mp4` are deleted. `event.json` and `thumb.jpg` stay,
+  `clear/` and `play.mp4` are deleted. `event.json`, `thumb.jpg` and the
+  wide small pictures stay,
   the state becomes `empty` and `freed_bytes` records the space. A still
   person track with face proof (`standing`) counts as moving. Re-analysis never deletes, and an
   `empty` event cannot be re-analysed. `CAMERA_KEEP_EMPTY=1` keeps the
@@ -554,6 +672,8 @@ earlier shadow, pilot and Coral work was removed in 0.35.25 and is in git histor
   face proof is kept as a person (`standing`).
 - **API on port 6020** (localhost on the host, `/api/camera-events/*`
   through the agent): `/health`, `/live.jpg`, `/events`, `/events/<id>`,
+  `/events/<id>/thumb.jpg` (with `kind`, `size` and `v`),
+  `POST /events/<id>/thumbs`, `POST` and `GET /thumbs`,
   `/events/<id>/video.mp4`, `POST /record?seconds=15`,
   `POST /events/<id>/analyse`, `POST /events/<id>/faces/<file>/enrol`,
   `DELETE /events/<id>`, `GET /cameras`, `GET /cameras/available`,
@@ -570,8 +690,8 @@ earlier shadow, pilot and Coral work was removed in 0.35.25 and is in git histor
 - **Code changes.** The package is bind-mounted. `docker compose restart camera`
   loads worker edits. Analysis edits apply to the next job. `zones.py` is
   used by both: restart the worker after changing it, or re-tagging and
-  new analyses disagree. `verdict.py`, `context.py` and `pictures.py` run
-  only in the worker. `species.py` is used by both. A changed
+  new analyses disagree. `verdict.py` and `context.py` run only in the
+  worker. `species.py`, `thumbs.py` and `pictures.py` are used by both. A changed
   prompt makes every stored model verdict count as out of date, so
   `POST /verdict` judges them again.
 - **Image.** The `gpu` build target adds `onnxruntime-gpu` with CUDA and cuDNN
@@ -584,12 +704,13 @@ earlier shadow, pilot and Coral work was removed in 0.35.25 and is in git histor
   `settings_io`, `masking`, `face_views`). `subjects.py` joins tracks,
   `zones.py` holds the drawn shapes and tags subjects with them,
   `species.py` names animals, `context.py` links neighbouring events,
-  `pictures.py` cuts stills from stored video,
+  `pictures.py` cuts stills from stored video, `thumbs.py` makes the
+  small pictures for lists,
   `verdict.py` judges each event and `archive.py` moves events to the
   share.
 - **Tests.** The image has no test runner dependency. The unit tests use
   `unittest` with generated video and no camera:
-  `docker run --rm --network none --entrypoint python -v "$PWD/services/camera:/src:ro" -e PYTHONPATH=/src -w /src/tests --tmpfs /tmp havencore-camera:0.35.26-gpu -B -m unittest test_ingest test_load test_ring test_rtsp test_recovery test_settings test_archive test_sensors test_subjects test_zones test_verdict test_species test_context`.
+  `docker run --rm --network none --entrypoint python -v "$PWD/services/camera:/src:ro" -e PYTHONPATH=/src -w /src/tests --tmpfs /tmp havencore-camera:0.35.26-gpu -B -m unittest test_ingest test_load test_ring test_rtsp test_recovery test_settings test_archive test_sensors test_subjects test_zones test_verdict test_species test_context test_thumbs`.
   `test_subjects` joins hand-written track lists.
   `test_zones` checks the shapes, the geometry and the tags of hand-written paths.
   `test_verdict` checks the rules, the message for the model, who is
@@ -597,6 +718,10 @@ earlier shadow, pilot and Coral work was removed in 0.35.25 and is in git histor
   and the second look with hand-written reports and a stand-in model.
   `test_species` and `test_context` check the votes, the model's answers,
   the links and the carried names with hand-written reports.
+  `test_thumbs` checks which subject and moment are chosen, the crop at
+  every border, the versions, the worker's refresh and backfill and the
+  picture routes with their 304, on a generated video of two coloured
+  boxes.
   `test_sensors` uses made-up registry rows and sensor states, with no Home Assistant.
   `test_archive` uses the container's `/dev/shm` as a stand-in mount point.
   `python3 -B -m unittest test_cam` in `scripts/` checks the login helper

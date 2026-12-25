@@ -705,8 +705,11 @@ result. Never retry a write automatically.
 
 `/api/camera-events/*` relays the dashboard to the always-on
 [camera worker](services/camera/README.md) on `camera:6020`. The agent
-passes the path, the query and any `Range` header through unchanged and
-returns the worker's status and body. Only `PUT` carries a body, of at
+passes the path, the query and any `Range`, `If-None-Match` and
+`If-Modified-Since` header through unchanged and returns the worker's
+status and body. `Cache-Control` passes for every reply, and `ETag` and
+`Last-Modified` for pictures, so the worker's 304 reaches the browser
+(see [event pictures](#event-pictures)). Only `PUT` carries a body, of at
 most 256 KiB. It answers 503
 (`Camera worker unavailable`) when the worker cannot be reached. The
 worker itself answers 503 for an event on a recordings share that is away. These
@@ -733,11 +736,14 @@ displays have no access.
 | `GET /notes` | The household notes used for verdicts: `revision`, `updated_at`, `global`, `cameras` (camera id to text), `max` characters, `enabled` and `camera_ids`. Revision 0 means none were written |
 | `PUT /notes` | Replace the notes with `{"global": "...", "cameras": {"<id>": "..."}}`. An optional `revision` must be the stored one, or 409. 422 for text over 1000 characters or a bad camera id. Stored verdicts change only when events are judged again |
 | `PUT /events/<id>/feedback` | Store the owner's answer to "was this right?": `{"right": true, false or null, "note": "up to 300 characters"}`. Returns the stored `feedback` (`right`, `note`, `at`, `level`, `verdict_at`). `right: null` with an empty note removes it. Nothing else changes |
-| `GET /live.jpg?camera=<id>` | Latest Fluent key frame of one camera (the first when omitted). `X-Frame-Age-Ms` gives its age |
-| `GET /events` | Event list. Each row counts moving subjects as `tracks` (one person in several joined tracks counts once), saved `faces` and the subjects' `names`, and has `stored` (`local` or `share`). Rows on the share also have `available`. Events analysed before 2026-12-25 count tracks. The `context` summary kept in stored list rows is not returned |
+| `GET /live.jpg?camera=<id>` | Latest Fluent key frame of one camera (the first when omitted). `X-Frame-Age-Ms` gives its age. It is `no-store` and has an `ETag` that changes with each new picture: a request with that value in `If-None-Match` gets 304 with no body until there is a new one |
+| `GET /events` | Event list. Each row counts moving subjects as `tracks` (one person in several joined tracks counts once), saved `faces` and the subjects' `names`, and has `stored` (`local` or `share`). Rows on the share also have `available`. Events analysed before 2026-12-25 count tracks. The `context` summary kept in stored list rows is not returned. A row with small pictures has `thumbs`, see [event pictures](#event-pictures) |
 | `GET /events/<id>` | One event report (`event.json`). `analysis.tracks` are the tracks as tracked. `analysis.subjects` groups them: `id`, `label`, `type`, `tracks` (ids in time order), `static`, `start`, `end`, `joins` (`from`, `to`, `kind` of `hole`, `hidden`, `still` or `returned`, `gap_ms`, `strength`, `evidence`, `why`) and, for a person, the pooled `name`, `confidence`, `face_result` and `faces` (file names). `analysis.apart` lists refused joins. See the [join rule](../services/camera/README.md#live-worker). An animal subject has `species`: `name` (or null), `sure` (`high`, `medium`, `low`), `source` (`detector`, `model`, `detector+model`), `votes`, `samples`, `detector`, `share` and, when the chat model was asked, `model` (`t`, `by`, `answer` or `error`, `from`, `ms`, `at`). A person or animal subject linked to the neighbouring event on the same camera has `continues_from` and/or `continues_in`: `event`, `subject`, `strength`, `gap_ms`, `distance`, `evidence`, `why` and the other subject's `who` and `name`. A person subject with no name of its own that reaches a recognised person over links has `carried`: `event`, `subject`, `name`, `hops`, `direction` (`earlier` or `later`), `strength`, `at`, and `unknown_between: true` when the name was only reached past a subject whose usable face matched nobody. It is never a recognition in this event. Each track has `types` (the detector's votes, `{kind: [detections, summed score]}`). A person track has `face_sure` and `face_span_ms`, and `standing: true` when it never moved and was kept as a person on face proof |
 | (zones in a report) | With shapes on the camera, each subject and track in `GET /events/<id>` has `zones`: `stays` (`area`, `name`, `kind`, `from`, `to`, `ms`, optional `unseen_ms`), `crossings` (`line`, `name`, `t`, `direction` of `onto` or `off`, and `inferred` with `unseen` when it fell between two joined tracks), `tags` and `summary`. `ignored: true` marks one that stayed inside ignore areas. `analysis.zones` has the shapes' `revision`. Each `GET /events` row has `zones` with `revision`, `tags` and `ignored`, and leaves ignored subjects out of `tracks` |
-| `GET /events/<id>/thumb.jpg`, `GET /events/<id>/faces/<file>.jpg` | Event thumbnail and saved face pictures |
+| `GET /events/<id>/thumb.jpg` | One picture of the event, see [event pictures](#event-pictures). `?kind=subject` is the small crop around the subject that matters, `?kind=wide` the small whole view, each with `&size=1` or `2` and `&v=<version>`. Without `kind` it is the first picture as saved (1536 wide, 108 to 322 KB) |
+| `POST /events/<id>/thumbs` | Make this event's small pictures again if its report asks for others. `?force=true` draws them again regardless. Returns `result`: `made`, `unchanged` or `no_picture`. 409 while the event is busy, 503 when it is on a share that is away |
+| `POST /thumbs`, `GET /thumbs` | Start making the small pictures of every stored event (`?camera=<id>` for one camera, `?force=true` to draw all again), in the background and one at a time, and follow it: `running`, `camera`, `force`, `version`, `total`, `done`, `seconds` and counts of `made`, `unchanged`, `no_picture`, `busy`, `unavailable` (on a share that is away), `missing` and `failed`. Events that already have the right pictures are left alone, so it can be run again at any time. 409 while one runs. `/health` has the same job under `thumbs` |
+| `GET /events/<id>/faces/<file>.jpg` | A saved face picture |
 | `GET /events/<id>/video.mp4` | Playback video. `Range` requests are supported for seeking |
 | `GET /events/<id>/clear/<n>.mp4` | One original Clear recording file |
 | `POST /record?seconds=15&camera=<id>` | Record a manual event on one camera (the first when omitted) |
@@ -747,6 +753,56 @@ displays have no access.
 
 The [live worker notes](../services/camera/README.md#live-worker) describe
 the event files and the fields in each report.
+
+#### Event pictures
+
+`GET /events/<id>/thumb.jpg` serves three pictures of one event.
+
+| Query | Picture | Pixels | Size on the stored events |
+|---|---|---|---|
+| `kind=subject` | A 16:9 crop around the subject that matters, cut from the stored video at a good moment for it | 320×180 (`size=1`, the default) and 640×360 (`size=2`) | 6 to 20 KB and 15 to 63 KB |
+| `kind=wide` | The whole view in the camera's own shape: the frame the crop was cut from, or the first picture when nothing moved | 480 wide (`size=1`) and 960 wide (`size=2`): 480×135 for a 32:9 camera, 480×180 for 8:3 | 13 to 23 KB and 34 to 75 KB |
+| none | The first picture as it was saved when the event opened. Kept for the infrared check and for old pages | 1536 wide | 108 to 322 KB |
+
+- **An event without a subject picture** (nothing moved, or no video is
+  left) answers `kind=subject` with its wide picture. `thumbs.shows` in
+  the row says which it is. Before an event has small pictures at all,
+  every `kind` answers with the first picture, so a request always gets a
+  JPEG or 404.
+- **Caching.** Every answer has an `ETag`, and a request whose
+  `If-None-Match` names it gets 304 with no body. With `v` equal to the
+  event's `thumbs.v` the answer carries
+  `Cache-Control: private, max-age=31536000, immutable`: the address
+  names one version of the picture for good. With no `v`, an older `v`
+  or the first picture it carries `private, no-cache` and the browser
+  asks each time (304 when unchanged). A 304 for an archived event does
+  not touch the recordings share.
+- **`thumbs` in a `GET /events` row:**
+
+  | Field | Meaning |
+  |---|---|
+  | `v` | The version: 16 hex characters that change whenever any of the event's small pictures changes (another subject after a new verdict, a re-analysis). Put it in the address as `&v=` |
+  | `shows` | `subject`: `kind=subject` is a crop around one subject. `wide`: there is no subject picture and `kind=subject` answers with the whole view |
+  | `wide` | `[width, height]` of the wide picture at `size=1`, which gives the camera's shape |
+  | `subject`, `label` | With `shows: subject`: the id of the subject shown (as in the report's `analysis.subjects`, or a track id in reports from before subjects) and its kind |
+  | `why` | `verdict`: the subject the verdict rests on. `largest`: the most significant moving one, because the verdict names none |
+  | `box` | `[left, top, right, bottom]` of the subject inside the subject picture, from 0 to 1, for drawing its box |
+  | `wide_box` | The same inside the wide picture |
+
+  A row has no `thumbs` until the pictures exist. That is only so for an
+  event that opened with no live picture, and for stored events until
+  the backfill reached them.
+- **`thumbs` in `GET /events/<id>`** has the same fields except `wide`,
+  and adds `made` (the drawing's version), `basis`, `moment` (`face`: the
+  subject's best saved face view, `largest`: where it was large, whole
+  and slow), `t` (the frame's clip time in ms), `from` (`clear`, `play`
+  or `thumb`), `crop` (the crop inside the frame, 0 to 1), `sizes`
+  (`{kind: {size: [width, height, bytes]}}`), `ms`, `at` and, when a
+  subject was wanted but no frame could be cut, `error`.
+- **Addresses for the dashboard:**
+  `/api/camera-events/events/<id>/thumb.jpg?kind=subject&size=1&v=<thumbs.v>`
+  for a list row, `size=2` on a screen of two or more device pixels per
+  CSS pixel.
 
 ### Dashboard camera overview
 
@@ -899,7 +955,7 @@ stays dashboard-only.
 |---|---|
 | `GET /camera-events` | One page of events, newest first, from this phone's cameras only |
 | `GET /camera-events/{event}` | One event, trimmed to what the phone shows |
-| `GET /camera-events/{event}/thumb.jpg` | The event's thumbnail. JPEG of at most 4 MiB |
+| `GET /camera-events/{event}/thumb.jpg` | One picture of the event. JPEG of at most 4 MiB. With `?kind=subject` or `?kind=wide` a [small picture](#small-pictures-on-a-phone), else the first picture as saved (1536 wide, 108 to 322 KB) |
 | `GET /camera-events/{event}/video.mp4` | The playback video, with `Range` for seeking |
 | `GET /camera-events/{event}/faces/{name}.jpg` | One saved face picture. JPEG of at most 1 MiB |
 | `GET /camera-events/{event}/overlay` | [What to draw over the clip](#paired-event-overlay): boxes, paths and zone shapes |
@@ -937,6 +993,7 @@ on the dashboard.
 | `names` | People recognised by face |
 | `tags` | Zone tags such as `at_door` or `on_property` |
 | `verdict` | Null until judged. Else `level` (`concern`, `notable`, `none` or null), `reason`, `by` (`rule` or `model`), `at`, `pictures` (the chat model also checked pictures) and `seen` (what they showed) |
+| `thumbs` | Null until the event has small pictures. Else `v`, `shows`, `subject`, `label`, `why`, `box`, `wide_box` and `wide`, see [small pictures](#small-pictures-on-a-phone) |
 | `has_video` | False when no clip was kept |
 | `available` | False while the event's recordings share is away. Its detail and media then get 503 |
 | `quiet` | Nothing moved, as counted by `quiet=false` |
@@ -1011,6 +1068,34 @@ with earlier ones the state is `changed` and no shape is sent. It is
 shapes could not be read. Detector scores, track ids, join evidence,
 area ids and the shapes' edit times are not sent.
 
+<a id="small-pictures-on-a-phone"></a>**Small pictures.**
+`GET /camera-events/{event}/thumb.jpg` takes three query parameters. Any
+other parameter, or a value outside these, gets 422 without a worker
+request.
+
+| Parameter | Meaning |
+|---|---|
+| `kind` | `subject`: a 16:9 crop around the subject that matters. `wide`: the whole view in the camera's own shape. Omitted: the first picture as saved, as before |
+| `size` | `1` (default): 320×180 for `subject`, 480 wide for `wide`. `2`: 640×360 and 960 wide. Ignored without `kind` |
+| `v` | Optional, 8 to 32 hex characters: the event's `thumbs.v`, so the address changes when the picture does. It is not sent to the worker and does not change the answer |
+
+An event with no subject picture answers `kind=subject` with its wide
+picture. The same grant and the same checks apply as for the first
+picture: the camera is checked before and after the worker answers, the
+body must be a JPEG, and the reply is `private, no-store`. The worker's
+`ETag` and its long cache lifetime are for the dashboard only. They are
+not passed on, and `If-None-Match` from the phone is not sent to the
+worker, so every request gets 200 with the picture.
+
+| `thumbs` field | Meaning |
+|---|---|
+| `v` | The version, 16 hex characters. It changes whenever any small picture of the event changes. Use it as the key of the app's picture cache |
+| `shows` | `subject`: `kind=subject` is a crop around one subject. `wide`: nothing moved or no video is left, and `kind=subject` answers with the whole view |
+| `subject`, `label` | With `shows: subject`: the subject's `id` as in the detail's `subjects`, and its kind. Else null |
+| `why` | `verdict` (the subject the verdict rests on) or `largest` (the most significant moving one). Else null |
+| `box`, `wide_box` | `[left, top, right, bottom]` of the subject in the subject picture and in the wide one, from 0 to 1. Else null |
+| `wide` | `[width, height]` of the wide picture at `size=1`, or null. The subject picture is always 16:9 |
+
 The video route passes one `Range` header (`bytes=a-b`, `bytes=a-` or
 `bytes=-n`) to the worker and returns its 200 or 206 with
 `Content-Length`, `Content-Range` and `Accept-Ranges: bytes`. A
@@ -1030,14 +1115,16 @@ carry `Cache-Control: no-store`.
 | 403 | `event_access_required` | A shared display, a phone without event cameras, or a camera this phone does not have |
 | 404 | `not_found` | Unknown event, malformed id or picture name, or no clip. An event in which nothing moved keeps its report and thumbnail only |
 | 416 | `range_not_satisfiable` | Bad or unsatisfiable byte range |
-| 422 | validation list | Unknown or malformed list parameter |
+| 422 | validation list | Unknown or malformed list or picture parameter |
 | 502 | `camera_error` | The worker answered with something unexpected |
 | 503 | `storage_unavailable` | The event is on the recordings share and the share is away |
 | 503 | `camera_unavailable` | The worker cannot be reached |
 
 The agent asks the worker for seven fixed paths only: `/events`,
 `/cameras`, `/events/<id>`, that event's `thumb.jpg`, `video.mp4` and
-`faces/<name>.jpg`, and `/cameras/<id>/zones` for the overlay. It follows no redirects and forwards none of the
+`faces/<name>.jpg`, and `/cameras/<id>/zones` for the overlay. The only
+query it adds is `kind` and `size` on `thumb.jpg`, each from the closed
+set above. It follows no redirects and forwards none of the
 phone's headers except `Range`. Replies are built from a list of allowed
 fields. They never contain the worker's address, a camera login, the
 share's location, Home Assistant entity ids, detector output or the

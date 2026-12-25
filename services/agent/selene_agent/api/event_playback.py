@@ -4,7 +4,9 @@ The camera worker (`camera` in compose) owns the events. The dashboard reaches
 it through the open relay in `camera_events.py`. Phones never use that relay.
 Each function here checks the per-camera `event_cameras` grant, asks the worker
 for one of six fixed paths and answers with an allowlisted projection, so a
-field the worker adds later stays private until it is listed here. The worker's
+field the worker adds later stays private until it is listed here. The only
+query a phone can pass on is which of an event's pictures it wants: `kind`
+and `size`, each from a closed set. The worker's
 address, camera logins, the recordings share, Home Assistant entity ids and the
 worker's free-text error strings never reach a response. Nothing here writes.
 """
@@ -37,6 +39,8 @@ _STREAM = aiohttp.ClientTimeout(total=None, connect=5, sock_read=60)
 _RECHECK_S = 2.0
 _WORD = re.compile(r"[a-z][a-z0-9_]{0,31}")
 _FACE = re.compile(r"[a-z0-9]{1,16}")
+_SUBJECT = re.compile(r"[A-Za-z0-9_-]{1,32}")
+_VERSION = r"^[0-9a-f]{8,32}$"
 _RANGE = re.compile(r"bytes=(?:(\d{1,15})-(\d{0,15})|-\d{1,15})")
 _PART = re.compile(r"bytes \d{1,15}-\d{1,15}/\d{1,15}")
 _PAST_END = re.compile(r"bytes \*/\d{1,15}")
@@ -55,6 +59,18 @@ class Filters(BaseModel):
     quiet: bool = True
     before: str | None = Field(None, pattern=EVENT_ID)
     limit: int = Field(30, ge=1, le=100)
+
+
+class Picture(BaseModel):
+    """Which picture of an event. Without `kind`, the first one as it was saved."""
+    model_config = ConfigDict(extra="forbid")
+    # The 16:9 crop around the subject that matters, or the whole view.
+    kind: Literal["subject", "wide"] | None = None
+    # 1 is 320 pixels wide for `subject` and 480 for `wide`. 2 is twice that.
+    size: int = Field(1, ge=1, le=2)
+    # The row's `thumbs.v`, for the app's own cache key. It is not passed on:
+    # the answer is always the current picture and is never stored by HTTP.
+    v: str | None = Field(None, pattern=_VERSION)
 
 
 def fail(status: int, detail: str):
@@ -167,6 +183,46 @@ def _verdict(found) -> dict | None:
     }
 
 
+def _box(value) -> list[float] | None:
+    """Left, top, right and bottom as shares of a picture."""
+    if not isinstance(value, list) or len(value) != 4:
+        return None
+    found = [_number(v) for v in value]
+    return found if all(v is not None and 0.0 <= v <= 1.0 for v in found) else None
+
+
+def _thumbs(found) -> dict | None:
+    """Which small pictures an event has, their version and what they show.
+
+    Reads a list row's `thumbs` and a report's alike. `v` changes whenever
+    a picture changes, so it keys the app's own cache.
+    """
+    if not isinstance(found, dict) or not isinstance(found.get("v"), str) or not re.fullmatch(_VERSION, found["v"]):
+        return None
+    shown = found.get("shows") == "subject"
+    wide = found.get("wide")
+    if wide is None and isinstance(found.get("sizes"), dict):
+        first = (found["sizes"].get("wide") or {}).get("1") if isinstance(found["sizes"].get("wide"), dict) else None
+        wide = first[:2] if isinstance(first, list) else None
+    wide = [_int(v) for v in wide] if isinstance(wide, list) and len(wide) == 2 else [None, None]
+    subject = found.get("subject")
+    return {
+        "v": found["v"],
+        # "subject": `kind=subject` is a crop around one subject. "wide": nothing
+        # moved, or no video is left, and `kind=subject` answers with the whole view.
+        "shows": "subject" if shown else "wide",
+        "subject": subject if shown and isinstance(subject, str) and _SUBJECT.fullmatch(subject) else None,
+        "label": _word(found.get("label")) if shown else None,
+        # "verdict": the subject the verdict rests on. "largest": the most significant moving one.
+        "why": found.get("why") if shown and found.get("why") in ("verdict", "largest") else None,
+        # Where the subject is in the subject picture and in the wide one.
+        "box": _box(found.get("box")) if shown else None,
+        "wide_box": _box(found.get("wide_box")) if shown else None,
+        # Pixels of the wide picture at size 1. The subject picture is always 16:9.
+        "wide": wide if all(v and v > 0 for v in wide) else None,
+    }
+
+
 def _names(values) -> list[str]:
     if not isinstance(values, list):
         return []
@@ -191,6 +247,8 @@ def _row(row: dict) -> dict:
         "names": _names(row.get("names")),
         "tags": _words(zones.get("tags")),
         "verdict": _verdict(row.get("verdict")),
+        # Null until the event has small pictures. `thumb.jpg` without `kind` always answers.
+        "thumbs": _thumbs(row.get("thumbs")),
         "has_video": row.get("has_video") is True,
         # False while an archived event's share is away. Its report and media then answer 503.
         "available": row.get("available") is not False,
@@ -338,6 +396,7 @@ def _detail(data: dict, name: str | None) -> dict:
         "labels": _labels(data),
         "names": sorted({s["name"] for s in subjects if s["name"]}),
         "verdict": _verdict(data.get("verdict")),
+        "thumbs": _thumbs(data.get("thumbs")),
         "has_video": has_video,
         "stored": "share" if data.get("stored") == "share" else "local",
         "video": {"width": width, "height": height, "bytes": _int(video.get("bytes"))}
@@ -356,17 +415,25 @@ async def detail(device: Device, event: str) -> Response:
     return JSONResponse(_detail(data, names.get(camera)), headers=HEADERS)
 
 
-async def _jpeg(device: Device, event: str, path: str, limit: int) -> Response:
+async def _jpeg(device: Device, event: str, path: str, limit: int, params: dict | None = None) -> Response:
     camera = _camera(device, event)
-    data = await _read(f"events/{event}/{path}", limit, "image/jpeg")
+    data = await _read(f"events/{event}/{path}", limit, "image/jpeg", params)
     if not data.startswith(b"\xff\xd8") or not data.endswith(b"\xff\xd9"):
         fail(502, "camera_error")
     await _recheck(device, [camera])
     return Response(data, media_type="image/jpeg", headers=HEADERS)
 
 
-async def thumbnail(device: Device, event: str) -> Response:
-    return await _jpeg(device, event, "thumb.jpg", _MAX_THUMB)
+async def thumbnail(device: Device, event: str, picture: Picture | None = None) -> Response:
+    """One picture of an event: the first one as saved, or a small one.
+
+    The same grant, the same checks on the answer and the same headers as
+    every picture here: private and never stored. The worker's ETag and its
+    long cache lifetime stay behind, and no conditional request is passed on.
+    """
+    chosen = picture.kind if picture else None
+    params = {"kind": chosen, "size": str(picture.size)} if chosen else None
+    return await _jpeg(device, event, "thumb.jpg", _MAX_THUMB, params)
 
 
 async def face(device: Device, event: str, name: str) -> Response:

@@ -1,12 +1,18 @@
 <script>
-	import { onMount } from 'svelte';
-	import { KINDS, KIND_COLORS, LINE_COLOR, centre, insideMark } from './zones.js';
+	// Zones: the areas and lines drawn on one camera's picture.
+	// /cameras/zones?cam=<camera>
+	import { onMount, untrack } from 'svelte';
+	import { goto } from '$app/navigation';
+	import { page } from '$app/state';
+	import { Shapes } from '$lib/icons';
+	import { get, media, send } from '$lib/cameras/api.js';
+	import { when } from '$lib/cameras/format.js';
+	import { worker } from '$lib/cameras/worker.svelte.js';
+	import { KINDS, KIND_COLORS, LINE_COLOR, centre, insideMark } from '$lib/cameras/zones.js';
 
-	const API = '/api/camera-events';
 	const LEAST = { area: 3, line: 2 };
 	const MOST = { area: 40, line: 20 };
 
-	let cams = $state([]);
 	let camera = $state('');
 	let stored = $state(null); // the shapes as the worker holds them
 	let areas = $state([]);
@@ -25,16 +31,12 @@
 	let offer = $state(false); // saved: offer to re-tag
 	let job = $state(null); // the worker's re-tag job
 	let issue = $state('');
+	let choosing = 0; // counts choose() calls, so that a late answer is dropped
+	let gone = false; // the tab was left: stop following the re-tag job
 
-	async function request(path, method = 'GET', body) {
-		const res = await fetch(`${API}/${path}`, {
-			method,
-			...(body ? { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : {})
-		});
-		const data = await res.json().catch(() => null);
-		if (!res.ok) throw new Error(typeof data?.detail === 'string' ? data.detail : `Request failed (${res.status})`);
-		return data;
-	}
+	const cams = $derived(worker.cameras);
+	// The camera the address names, or the first one.
+	const wanted = $derived((cams.find((c) => c.id === page.url.searchParams.get('cam')) ?? cams[0])?.id ?? '');
 
 	const copy = (value) => JSON.parse(JSON.stringify(value));
 
@@ -46,28 +48,45 @@
 		drawing = null;
 	}
 
+	// The editor is closed until this camera's own shapes arrive, and an
+	// answer for a camera that is no longer chosen is dropped. Otherwise a
+	// slow answer could put one camera's shapes under another, and Save
+	// would store them there.
 	async function choose(id) {
+		const turn = ++choosing;
 		camera = id;
 		source = 'live';
 		note = null;
 		offer = false;
+		job = null;
+		stored = null;
+		areas = [];
+		lines = [];
+		issue = '';
 		try {
-			show(await request(`cameras/${id}/zones`));
-			issue = '';
+			const shapes = await get(`cameras/${id}/zones`);
+			if (turn !== choosing) return;
+			show(shapes);
 		} catch (error) {
-			stored = null;
+			if (turn !== choosing) return;
 			issue = `Could not read this camera's shapes: ${error.message}`;
 		}
 	}
 
+	// The address decides which camera is edited.
+	$effect(() => {
+		const id = wanted;
+		untrack(() => { if (id && id !== camera) choose(id); });
+	});
+
+	const pick = (id) => goto(`/cameras/zones?cam=${encodeURIComponent(id)}`, { replaceState: true, noScroll: true, keepFocus: true });
+
+	// Stored events to draw on: more of them than the Events view lists.
 	async function load() {
 		try {
-			const [health, list] = await Promise.all([request('health'), request('events?limit=500')]);
-			cams = health.cameras;
-			events = list;
-			if (!camera && cams.length) await choose(cams[0].id);
+			events = await get('events?limit=500');
 		} catch {
-			issue = 'Camera worker unavailable.';
+			events = worker.events;
 		}
 	}
 
@@ -148,7 +167,7 @@
 	}
 
 	function keys(event) {
-		if (!drawing || event.target.closest?.('input, select')) return;
+		if (!drawing || event.target.closest?.('input, select, button')) return;
 		if (event.key === 'Enter') finish();
 		else if (event.key === 'Escape') drawing = null;
 		else if (event.key === 'Backspace') drawing.points.pop();
@@ -160,7 +179,7 @@
 		busy = true;
 		note = null;
 		try {
-			show(await request(`cameras/${camera}/zones`, 'PUT', { areas, lines, revision: stored.revision }));
+			show(await send(`cameras/${camera}/zones`, { areas, lines, revision: stored.revision }, 'PUT'));
 			note = { ok: true, text: `Saved (revision ${stored.revision}). New events are tagged with these shapes.` };
 			offer = stored.events > 0;
 			job = null;
@@ -174,48 +193,48 @@
 	async function retag() {
 		offer = false;
 		try {
-			job = await request(`cameras/${camera}/retag`, 'POST');
-			while (job.running) {
+			job = await send(`cameras/${camera}/retag`);
+			while (job.running && !gone) {
 				await new Promise((done) => setTimeout(done, 500));
-				job = await request('retag');
+				job = await get('retag');
 			}
 		} catch (error) {
-			note = { ok: false, text: `Re-tag did not start: ${error.message}` };
+			note = { ok: false, text: job ? `Lost sight of the re-tag: ${error.message}. It may still be running.` : `Re-tag did not start: ${error.message}` };
+			job = null;
 		}
 	}
 
 	onMount(() => {
 		load();
 		const live = setInterval(() => { if (source === 'live' && !drag && !document.hidden) tick = Date.now(); }, 2000);
-		return () => clearInterval(live);
+		return () => { gone = true; clearInterval(live); };
 	});
 
 	const px = (points) => points.map((p) => `${p[0] * width},${p[1] * height}`).join(' ');
 	const dirty = $derived(!!stored && JSON.stringify([areas, lines]) !== JSON.stringify([stored.areas, stored.lines]));
 	const stills = $derived(events.filter((e) => e.camera === camera).slice(0, 60));
 	const picture = $derived(
-		source === 'live' ? `${API}/live.jpg?camera=${camera}&boxes=false&t=${tick}` : `${API}/events/${source}/thumb.jpg`
+		source === 'live' ? media.live(camera, tick, false) : media.thumb(source)
 	);
-	const when = (iso) => new Date(iso).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', second: '2-digit' });
 </script>
 
 <svelte:window onkeydown={keys} />
 
-{#if issue}<p class="issue">{issue}</p>{/if}
+{#if issue}<p class="issue" role="alert">{issue}</p>{/if}
 
-<section class="card">
-	<div class="row">
-		<h2>Zones</h2>
+<section class="panel" aria-labelledby="zones-heading">
+	<div class="panel-head">
+		<h2 id="zones-heading"><Shapes aria-hidden="true" />Zones</h2>
 		{#each cams as row (row.id)}
-			<button class="btn sm" aria-pressed={camera === row.id} disabled={dirty || !!drawing} onclick={() => choose(row.id)}>{row.name}</button>
+			<button class="btn sm" aria-pressed={camera === row.id} disabled={dirty || !!drawing} onclick={() => pick(row.id)}>{row.name}</button>
 		{/each}
 		<span class="grow"></span>
 		<label>
 			Picture
-			<select bind:value={source} aria-label="Picture to draw on">
+			<select class="field" bind:value={source} aria-label="Picture to draw on">
 				<option value="live">Live picture</option>
 				{#each stills as event (event.id)}
-					<option value={event.id}>{when(event.started_at)}{event.tracks ? ` · ${Object.keys(event.clear_labels ?? {}).join(', ')}` : ''}</option>
+					<option value={event.id}>{when(event.started_at, event)}{event.tracks ? ` · ${Object.keys(event.clear_labels ?? {}).join(', ')}` : ''}</option>
 				{/each}
 			</select>
 		</label>
@@ -225,6 +244,8 @@
 		Each person, vehicle or animal in an event is then described by where the bottom of its box went. Nothing is hidden: video and analysis stay complete.
 		A subject that stays inside an “ignore” area is only left out of the counts.
 	</p>
+	{#if camera && !stored && !issue}<p class="meta" role="status">Loading this camera's shapes…</p>
+	{:else if !camera && worker.loaded}<p class="meta">No camera is watched yet. Add one under <a href="/cameras/settings">Settings</a>.</p>{/if}
 	{#if stored}
 		<div class="row">
 			<button class="btn sm" disabled={!!drawing} onclick={() => start('area')}>Add area</button>
@@ -240,7 +261,7 @@
 			{/if}
 			<span class="grow"></span>
 			<span class="meta">{dirty ? 'Unsaved changes' : `Revision ${stored.revision}`}</span>
-			<button class="btn sm" disabled={!dirty || busy || !!drawing} onclick={save}>{busy ? 'Saving…' : 'Save'}</button>
+			<button class="btn sm primary" disabled={!dirty || busy || !!drawing} onclick={save}>{busy ? 'Saving…' : 'Save'}</button>
 			<button class="btn sm" disabled={!dirty || busy} onclick={() => show(stored)}>Cancel</button>
 		</div>
 		<div class="stage" class:drawing={!!drawing} bind:clientWidth={width} bind:clientHeight={height}>
@@ -311,26 +332,26 @@
 					<li class:selected={selected === area.id}>
 						<span class="dot" style:background={KIND_COLORS[area.kind]}></span>
 						<span class="meta">Area</span>
-						<input type="text" maxlength="40" bind:value={area.name} aria-label="Area name" onfocus={() => (selected = area.id)} />
-						<select bind:value={area.kind} aria-label="Kind of area" onfocus={() => (selected = area.id)}>
+						<input class="field" type="text" maxlength="40" bind:value={area.name} aria-label="Area name" onfocus={() => (selected = area.id)} />
+						<select class="field" bind:value={area.kind} aria-label="Kind of area" onfocus={() => (selected = area.id)}>
 							{#each KINDS as kind (kind)}<option value={kind}>{kind}</option>{/each}
 						</select>
 						<span class="meta">{area.points.length} points</span>
 						<span class="grow"></span>
 						<button class="btn sm" aria-pressed={selected === area.id} onclick={() => (selected = area.id)}>Edit points</button>
-						<button class="btn sm" onclick={() => remove(area)}>Delete</button>
+						<button class="btn sm danger" onclick={() => remove(area)}>Delete</button>
 					</li>
 				{/each}
 				{#each lines as line (line.id)}
 					<li class:selected={selected === line.id}>
 						<span class="dot" style:background={LINE_COLOR}></span>
 						<span class="meta">Line</span>
-						<input type="text" maxlength="40" bind:value={line.name} aria-label="Line name" onfocus={() => (selected = line.id)} />
+						<input class="field" type="text" maxlength="40" bind:value={line.name} aria-label="Line name" onfocus={() => (selected = line.id)} />
 						<button class="btn sm" title="The short tick on the line points to its inside (the property side)" onclick={() => { line.inside = line.inside === 'left' ? 'right' : 'left'; selected = line.id; }}>Flip inside</button>
 						<span class="meta">{line.points.length} points · the tick points to the inside</span>
 						<span class="grow"></span>
 						<button class="btn sm" aria-pressed={selected === line.id} onclick={() => (selected = line.id)}>Edit points</button>
-						<button class="btn sm" onclick={() => remove(line)}>Delete</button>
+						<button class="btn sm danger" onclick={() => remove(line)}>Delete</button>
 					</li>
 				{/each}
 			</ul>
@@ -359,16 +380,13 @@
 </section>
 
 <style>
-	.card { background: var(--surface); border-radius: 14px; padding: 16px; margin-bottom: 16px; }
-	h2 { font-size: 1rem; font-weight: 600; color: var(--heading); }
 	.row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-bottom: 10px; }
 	.grow { flex: 1; }
-	.meta { color: var(--muted); font-size: .8125rem; line-height: 1.5; margin-bottom: 8px; }
+	.meta { margin-bottom: 8px; }
 	.row .meta { margin-bottom: 0; }
-	.issue { color: #ff8f8f; margin-bottom: 12px; }
-	label { display: inline-flex; gap: 6px; align-items: center; font-size: .8125rem; color: var(--secondary); }
-	select, input[type='text'] { font: inherit; font-size: .8125rem; padding: 4px 8px; border-radius: 8px; border: 1px solid var(--muted); background: var(--surface); color: var(--heading); }
-	.btn[aria-pressed='true'] { color: var(--accent); background: var(--selected); }
+	.meta a { color: var(--accent); }
+	.issue { color: var(--danger); margin-bottom: 12px; }
+	label { display: inline-flex; gap: 6px; align-items: center; font-size: 13px; color: var(--secondary); }
 	.stage { position: relative; line-height: 0; margin-bottom: 8px; user-select: none; }
 	.stage img { width: 100%; display: block; border-radius: 10px; background: #000; min-height: 80px; }
 	.stage svg { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none; }
