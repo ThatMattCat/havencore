@@ -26,7 +26,7 @@ Steps are those of [the implementation plan](proposal.md#7-implementation-plan).
 | 4 | The new list | done 2026-12-25 |
 | 5 | Selection and bulk actions | done 2026-12-25, with the one-event routes; delete is permanent until step 9 |
 | 6 | The event view | done 2026-12-25; the three corrections wait for step 11 |
-| 7 | Live and Settings views | not started |
+| 7 | Live and Settings views | done 2026-12-25; "Recently deleted" waits for step 9 |
 | 8 | Server list | not started |
 | 9 | Server bulk and trash | not started |
 | 10 | Small pictures and caching | not started |
@@ -426,3 +426,122 @@ screen and its fallback, the wide player, the Esc order, a phone),
 `tests/player-logic.test.js` (the player's arithmetic and the wording)
 and `tests/fixtures-event-view.js`.
 
+### Step 7, as built
+
+**Live** (`live/+page.svelte`, one `LiveCamera` per camera):
+
+- **Every watched camera at once.** The widest picture (32:9 and wider)
+  takes a row; the others sit two by two, and the last of an odd run takes
+  a row as well. A page under 1000 px has one column.
+- **Each camera's panel** has its name, its state in one pill
+  ("Watching", "Recording · 0:37" from the open event's start, "Not
+  answering"), its sensors as pills (the one that is on says "on" and is
+  red; one that Home Assistant does not report says "unavailable"), how
+  many line and area rules are on, and "Record 15 s now". That button
+  says "Starting…", then counts the 15 s down, and its toast offers "Open
+  Events"; a refusal is a toast with the worker's reason and the button
+  can be pressed again.
+- **A polite picture** (`lib/cameras/picture.js`). One address per camera
+  (`live.jpg?camera=`), one request at a time, each with the last
+  picture's ETag: an unchanged picture answers 304 without a body. Nothing
+  is asked for while the camera is off screen, the tab is hidden or
+  "Pause pictures" is on, and requests slow down to one in 5 s while a
+  camera gives none. The picture says "No picture yet", "No new picture
+  for 12 s" (from the worker's `X-Frame-Age-Ms`) or "No new picture: the
+  camera is not answering", and the last one stays, dimmed.
+- **One camera enlarged.** A press on a picture or the link in its corner
+  shows that camera alone at `/cameras/live?cam=<camera>`, which is also
+  where the header's "is recording" link leads. "All cameras", Esc and
+  Back return; the focus goes to the way back and returns to the
+  camera's link. Up to 820 px the enlarged picture is at least 320 px
+  high (or half the screen) and pans sideways from its middle.
+- **Conditions that last are banners or lines, not pills:** Home Assistant
+  unreachable (with whether the live detector has taken over), and a
+  camera whose events the live detector opens. Before a camera is added
+  the page says how to add one.
+
+**Settings** (`settings/`), four panels on the shared rows:
+
+- **Watched cameras.** A row per camera: what it is ("Panoramic 32:9 ·
+  person, vehicle, animal and motion sensors · 5 line and area rules"),
+  its state with the same words as Live, "Details" (live picture and
+  recording sizes, seconds held in memory, events since the worker
+  started, reconnects, the last problem) and "Remove", which asks with the
+  shared confirmation. "Add a camera" reads the Home Assistant list when
+  it is pressed, marks the cameras already watched, says why one cannot be
+  watched, and says why when Home Assistant does not answer.
+- **Household notes** (`lib/cameras/notes.svelte.js`). What is typed is
+  kept apart from what is stored. "Save notes" is enabled when they
+  differ, with "Not saved yet", "Saving…" and "Saved" beside it. The
+  stored notes are read again when the tab comes back, and never replace
+  typed text; the text also survives a visit to another view. A save the
+  worker refuses with 409 says that the notes were changed elsewhere and
+  offers "Load the stored notes". Within 200 characters of the limit the
+  field counts.
+- **Judge stored events again** (`lib/cameras/judging.svelte.js`). The
+  answer to the request and every later look at the worker feed one
+  toast with a progress bar, on all four views, which ends in "Judged 85
+  of 85 stored events in 48 s." or, in red, the reason it stopped. The
+  panel shows the same progress and the last run.
+- **Storage.** "Recordings share" (events, GB of GB, a bar, when an event
+  was last moved there, free space) and "Local buffer" (what waits, a
+  bar), or "This computer" where no share is set up. A bar turns amber at
+  nine tenths. A share that is away says whether it is mounted, what that
+  means, and the last problem. `/cameras/settings#storage` lands on this
+  panel after the panels above it have loaded.
+- **Stills and locations.** The Home Assistant list, unchanged inside,
+  opens on "Manage cameras" and is then in the address (`#stills`), so a
+  reload keeps it open. Home Assistant is no longer asked for every
+  camera on each visit to Settings.
+
+**The share banner** on Events was built in step 4. It now uses the
+shared `Banner` (which took an `icon`), with the mock-up's words.
+
+Shared parts added in `lib/ui`, shown on `/system/ui`: `.rowlist` and
+`.rowline` (a symbol, a title with a small line, the state and actions at
+the end), `Meter`, and `Banner`'s `icon`. A `textarea.field` is 14 px as
+it was meant to be (the rule for inputs outweighed it at 13 px), and
+16 px on a phone.
+
+Differences from the mock-up that remain:
+
+- **"Recently deleted"** in Storage is not there: nothing is kept after a
+  delete until step 9.
+- **"Watching"**, not "Connected", for a camera that is up, on Live and in
+  Settings; "Not answering", not "No answer".
+- **The motion sensor has a pill too**, after person, vehicle and animal.
+- **One sentence under the grid** says how often pictures come and what
+  opens an event, where the mock-up repeats it in every panel. The
+  mock-up's "every 3 to 4 seconds" for the back yards is not said: the
+  page asks every second and the camera decides.
+- **"Pause pictures"** and **enlarging one camera** are not in the
+  mock-up.
+- **"Manage cameras"** does not say how many there are: that is known
+  only once Home Assistant was asked.
+- **The judging progress** is a toast and a line in the panel, not only a
+  toast.
+
+Checked in a browser on the owner's three cameras on 2026-12-25, reading
+only, at 1920, 1440 and 390: the front camera across the page and the two
+back yards side by side (one column on the phone), every camera
+"Watching" with four sensor pills, pictures in their own shape (1536×432
+and 1536×576). In 6.5 s the page made 21 picture requests, 18 of them
+with an ETag, and 9 were answered 304. On the phone the third camera,
+below the fold, was not asked at all, and the enlarged front picture was
+1138×320 and panned from its middle. Settings showed the three cameras
+with their shapes and rules, four note fields with "Save notes" off,
+"89 events · 5.3 GB of 1,800 GB" with its bar, 13 Home Assistant cameras
+behind "Manage cameras", and no overflow. That check found one thing: at
+1440 the enlarged front picture was 54 px wider than the page, so the
+320 px floor now applies to narrow pages only. Recording, adding and
+removing a camera, saving notes and judging were exercised only against
+the invented worker.
+
+Tests: `tests/cameras-live-settings.test.js` (the grid, the polite
+picture with its 304s, off screen and hidden, old and missing pictures,
+Home Assistant away, record, enlarge, a phone; cameras, notes, judging,
+storage and a phone in Settings), `tests/live-logic.test.js` (state,
+sensors, the grid's rows, storage in words), and the Live and Settings
+parts of `tests/cameras.test.js`. `tests/cameras-harness.js` answers
+`live.jpg` like the worker (ETag, 304, the picture's age) and starts a
+judging job.

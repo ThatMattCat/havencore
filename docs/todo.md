@@ -146,6 +146,12 @@ cameras. Frigate stays the independent recorder. Build in this order:
    - The open event was rebuilt on 2026-12-25 (step 6 of the
      [approved Cameras design](design/cameras-ui/README.md#step-6-as-built))
      and checked in a browser on real events of all three cameras.
+   - Live and Settings were rebuilt on 2026-12-25 (step 7,
+     [as built](design/cameras-ui/README.md#step-7-as-built)): Live shows
+     all watched cameras and asks for a picture only when the camera has a
+     new one, Settings keeps typed notes apart from the stored ones and
+     follows "Judge stored events again" on every view. "Recently
+     deleted" waits for the worker's trash (step 9).
    - `20261224-120814-front` has damaged Clear video in the stored file
      itself.
    - A second look that failed because no picture could be cut, or
