@@ -100,6 +100,41 @@ SCHEMA = {
     "additionalProperties": False,
 }
 
+# Levels that get a second look with pictures.
+SECOND_LOOK = ("notable", "concern")
+PICTURE_SYSTEM = """You check one verdict on an event from a home security camera against two pictures of it. The verdict was made from the event's facts alone.
+
+Picture 1 is the whole camera view at one moment, with the subject in a red box. Picture 2 is a close crop of that subject at the same moment.
+
+Confirm the level or change it, using only what the pictures show that the facts cannot say: what the subject is doing or carrying, that an animal is plainly a pet, that a person or animal is really an object, a shadow or a reflection, that a vehicle is on the road and not on the property.
+
+Rules:
+- Never identify a person from the pictures. Do not say who somebody is, might be or looks like, and do not use the pictures to confirm or doubt a name. Who somebody is comes only from the facts. Do not describe a face, age, skin or build.
+- The facts stand unless the pictures plainly contradict them. When the pictures are unclear or too dark, or the subject cannot be made out, keep the level and say so.
+- Describe only what is visible. Do not guess what somebody intends.
+- A subject that is plainly not a person, animal or vehicle at all makes the level none.
+- Blocks of garbled colours mean the camera's video broke up for a moment. A parked vehicle or still object inside such damage did not move: make the level none and say that the video was damaged there.
+- Use the same levels and guidance as the first verdict:
+
+{guidance}
+
+Answer with one JSON object and nothing else, like this:
+{{"level": "notable", "subject": "S1", "seen": "One plain sentence.", "reason": "One plain sentence."}}
+"level" is none, notable or concern. "subject" is the subject's label from the facts. "seen" is one plain sentence of at most 30 words on what the pictures show of the subject. "reason" is one plain sentence of at most 30 words for the level, written like the first verdict's reason and changed where the pictures change it. Use only letters, digits, commas and a full stop: no quotation marks, emojis or special characters. Do not write labels such as S1 in either sentence.""".format(
+    guidance=SYSTEM[SYSTEM.index("Levels:") : SYSTEM.index("\n\nAnswer with one JSON object")]
+)
+PICTURE_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "level": {"type": "string", "enum": list(LEVELS)},
+        "subject": {"type": "string"},
+        "seen": {"type": "string"},
+        "reason": {"type": "string"},
+    },
+    "required": ["level", "subject", "seen", "reason"],
+    "additionalProperties": False,
+}
+
 # Words that claim a position. A camera with no drawn areas has none to give.
 POSITIONS = re.compile(
     r"\b(?:on|onto|off|left|entered|crossed onto|inside|outside) the property\b"
@@ -610,6 +645,19 @@ def parse(text, labels: dict, zones: bool) -> dict:
     return {"level": level, "reason": reason, "subject": labels.get(subject)}
 
 
+def parse_seen(text, labels: dict, zones: bool) -> dict:
+    """Check the answer to the second look. Raises NoVerdict with the reason."""
+    found = parse(text, labels, zones)
+    start, end = text.find("{"), text.rfind("}")
+    seen = json.loads(text[start : end + 1]).get("seen")
+    seen = plain(seen, MAX_REASON) if isinstance(seen, str) else ""
+    if len(seen) < 8:
+        raise BadAnswer("the model's answer did not say what the pictures show")
+    if seen[-1] not in ".!?":
+        seen += "."
+    return {**found, "seen": seen}
+
+
 class Model:
     """The chat model, reached over its OpenAI-compatible API."""
 
@@ -726,8 +774,68 @@ def _kept(found: dict, subject=None) -> dict:
     }
 
 
-def judge(data: dict, notes: dict, model: Model | None, dark=None, pictures=(), around=None) -> dict:
-    """The verdict for one event.json. Never raises for a model failure."""
+def second_look(verdict: dict, found: dict, message: str, labels: dict, model: Model, look, timeout=None):
+    """Check a notable or concern verdict against two pictures, in place.
+
+    `look(subject id)` returns ([wide, crop] as data URLs, details). The text
+    verdict is kept under "text" and the answer under "picture". "stands"
+    says which one the event's level and reason are: the picture's, unless
+    the pictures could not be cut or the model gave no usable answer.
+    """
+    started = time.monotonic()
+    first = {"level": verdict["level"], "reason": verdict["reason"], "ms": verdict.get("ms")}
+    subject = verdict["facts"].get("subject") or next(iter(labels.values()), None)
+    label = next((k for k, v in labels.items() if v == subject), "")
+    picture = {"subject": subject}
+    verdict.update(text=first, picture=picture, stands="text")
+    if subject is None:
+        picture["error"] = "there is no described subject to show"
+        return
+    try:
+        urls, details = look(subject)
+        picture.update(details)
+    except Exception as error:  # noqa: BLE001 - no video, a share that is away, a broken file
+        picture["error"] = f"no picture could be cut ({type(error).__name__})"
+        return
+    picture["cut_ms"] = round((time.monotonic() - started) * 1000)
+    asked = time.monotonic()
+    question = (
+        f"{message}\n\nThe verdict from these facts alone: {first['level']}. {first['reason']}\n"
+        f"The pictures show {label}."
+    )
+    try:
+        try:
+            seen = parse_seen(
+                model.ask(PICTURE_SYSTEM, question, urls, PICTURE_SCHEMA, "second_look", timeout),
+                labels, found["zones"],
+            )
+        except BadAnswer as error:
+            again = f"{question}\n\nYour last answer was rejected: {error}. Answer again with the JSON object only."
+            seen = parse_seen(
+                model.ask(PICTURE_SYSTEM, again, urls, PICTURE_SCHEMA, "second_look", timeout),
+                labels, found["zones"],
+            )
+            picture["retried"] = str(error)
+    except NoVerdict as error:
+        picture["error"] = str(error)
+        # The model may only have been busy: worth another try later.
+        picture["retry"] = not isinstance(error, BadAnswer)
+        picture["ms"] = round((time.monotonic() - asked) * 1000)
+        return
+    picture.update(level=seen["level"], reason=seen["reason"], seen=seen["seen"])
+    picture["ms"] = round((time.monotonic() - asked) * 1000)
+    verdict.update(level=seen["level"], reason=seen["reason"], stands="picture")
+
+
+def judge(
+    data: dict, notes: dict, model: Model | None, dark=None, pictures=(), around=None, look=None,
+    look_timeout=None,
+) -> dict:
+    """The verdict for one event.json. Never raises for a model failure.
+
+    With `look`, a notable or concern verdict gets a second look with
+    pictures (see ``second_look``).
+    """
     found = facts(data, dark, around)
     text = notes_for(notes, found["camera"] or "")
     started = time.monotonic()
@@ -768,6 +876,9 @@ def judge(data: dict, notes: dict, model: Model | None, dark=None, pictures=(), 
     if answer:
         verdict.update(level=answer["level"], reason=answer["reason"])
         verdict["facts"] = _kept(found, answer["subject"])
+        if look is not None and answer["level"] in SECOND_LOOK:
+            second_look(verdict, found, message, labels, model, look, look_timeout)
+            verdict["ms"] = round((time.monotonic() - started) * 1000)
     return verdict
 
 
@@ -777,6 +888,10 @@ def brief(verdict) -> dict | None:
         return None
     row = {"level": verdict.get("level")}
     row.update((k, verdict[k]) for k in ("reason", "by", "at", "error") if verdict.get(k) is not None)
+    if verdict.get("stands") == "picture":
+        # Pictures were looked at, and what they showed.
+        row["pictures"] = True
+        row["seen"] = verdict["picture"].get("seen")
     return row
 
 
@@ -786,12 +901,23 @@ def basis_of(data: dict, notes: dict, dark=None, around=None) -> str:
     return basis(found, notes_for(notes, found["camera"] or ""))
 
 
-def current(data: dict, notes: dict, dark=None, around=None) -> bool:
-    """Does the stored verdict still rest on today's report, shapes and notes?"""
+def current(data: dict, notes: dict, dark=None, around=None, pictures=False) -> bool:
+    """Does the stored verdict still rest on today's report, shapes and notes?
+
+    With `pictures`, a notable or concern text verdict that never had its
+    second look, or whose second look the model did not answer, is not.
+    """
     stored = data.get("verdict")
     if not isinstance(stored, dict) or stored.get("level") not in LEVELS:
         return False
-    return stored.get("basis") == basis_of(data, notes, dark, around)
+    if stored.get("basis") != basis_of(data, notes, dark, around):
+        return False
+    if pictures and (stored.get("by") or "").startswith("model"):
+        first = (stored.get("text") or stored).get("level")
+        looked = stored.get("picture")
+        if first in SECOND_LOOK and (looked is None or looked.get("retry")):
+            return False
+    return True
 
 
 def feedback(data: dict, right, note) -> dict:

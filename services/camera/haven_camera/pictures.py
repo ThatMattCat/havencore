@@ -104,3 +104,28 @@ def data_url(image, quality=88) -> str:
     out = io.BytesIO()
     image.convert("RGB").save(out, "JPEG", quality=quality)
     return "data:image/jpeg;base64," + base64.b64encode(out.getvalue()).decode()
+
+
+def points_of(data: dict, subject) -> list:
+    """Every box of one subject (or track) of an event, in time order."""
+    analysis = data.get("analysis") or {}
+    tracks = {t.get("id"): t for t in analysis.get("tracks") or ()}
+    for row in analysis.get("subjects") or ():
+        if row.get("id") == subject:
+            found = [p for i in row.get("tracks") or () for p in (tracks.get(i) or {}).get("points", ())]
+            return sorted(found, key=lambda p: p["t"])
+    return list((tracks.get(subject) or {}).get("points", ()))
+
+
+def pair(directory: Path, data: dict, subject) -> tuple:
+    """A wide picture and a close crop of one subject at its best moment.
+
+    Returns ([wide, crop] as data URLs, {"t", "from"}).
+    """
+    points = points_of(data, subject)
+    if not points:
+        raise ValueError("the subject has no path")
+    point = best_point(points)
+    image, source = frame(directory, data, point["t"])
+    urls = [data_url(wide(image, point["box"])), data_url(crop(image, point["box"]))]
+    return urls, {"t": point["t"], "from": source}

@@ -79,6 +79,10 @@ VERDICT_URL = os.environ.get("CAMERA_VERDICT_URL", "http://vllm:8000/v1").strip(
 VERDICT_TIMEOUT_S = float(os.environ.get("CAMERA_VERDICT_TIMEOUT_S", "30"))
 # Empty asks the server which model it serves.
 VERDICT_MODEL = os.environ.get("CAMERA_VERDICT_MODEL", "").strip()
+# A notable or concern verdict gets a second look with two pictures cut from
+# the stored video. 0 keeps verdicts to the text facts.
+VERDICT_PICTURES = os.environ.get("CAMERA_VERDICT_PICTURES", "1").strip().lower() in ("1", "true", "yes")
+VERDICT_PICTURE_TIMEOUT_S = float(os.environ.get("CAMERA_VERDICT_PICTURE_TIMEOUT_S", "45"))
 # The chat model also serves the household. One question at a time, with a
 # breath after each, and a job stops after this many unanswered in a row.
 VERDICT_PAUSE_S = 0.5
@@ -720,6 +724,7 @@ class State:
             "retag": self.retag,
             "verdict": {
                 "enabled": VERDICT,
+                "pictures": VERDICT and VERDICT_PICTURES,
                 "model": self.model.name if self.model else None,
                 "queued": self.verdicts.qsize(),
                 "unanswered": self.unanswered,
@@ -1258,6 +1263,16 @@ async def judge_event(state: State, event: str, force=False) -> str:
     await name_animals(state, event)
     near = await place_event(state, event)
 
+    def look(data, subject):
+        """Two pictures of one subject, cut from the stored video. Read only."""
+        directory = EVENTS / event
+        if (directory / "event.json").is_file():
+            return pictures.pair(directory, data, subject)
+        share = state.share
+        if share is None or not share.has(event):
+            raise FileNotFoundError(event)
+        return share.call(lambda: pictures.pair(share.events / event, data, subject), 30)
+
     def read(directory):
         data = json.loads((directory / "event.json").read_text())
         analysis = data.get("analysis") or {}
@@ -1276,10 +1291,13 @@ async def judge_event(state: State, event: str, force=False) -> str:
         data, dark = found
         if data.get("state") not in FINAL:
             return "busy"
-        if not force and verdict.current(data, notes, dark, near):
+        if not force and verdict.current(data, notes, dark, near, VERDICT_PICTURES):
             return "unchanged"
+        seen = (lambda subject, data=data: look(data, subject)) if VERDICT_PICTURES else None
         async with state.model_lock:
-            made = await asyncio.to_thread(verdict.judge, data, notes, state.model, dark, (), near)
+            made = await asyncio.to_thread(
+                verdict.judge, data, notes, state.model, dark, (), near, seen, VERDICT_PICTURE_TIMEOUT_S
+            )
             by_model = made["by"].startswith("model")
             if by_model:
                 # Reaching the model matters here, not whether its answer passed.

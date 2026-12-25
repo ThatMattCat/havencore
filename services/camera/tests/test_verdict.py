@@ -73,9 +73,11 @@ class Fake:
     def __init__(self, *answers):
         self.answers = list(answers)
         self.asked = []
+        self.sent = []
 
-    def ask(self, system, user, pictures=()):
+    def ask(self, system, user, pictures=(), schema=None, name="verdict", timeout=None):
         self.asked.append(user)
+        self.sent.append((system, tuple(pictures), name, timeout))
         answer = self.answers.pop(0)
         if isinstance(answer, Exception):
             raise answer
@@ -383,6 +385,131 @@ class Judging(unittest.TestCase):
             verdict.feedback({}, True, "x" * (verdict.MAX_FEEDBACK + 1))
 
 
+def seen(level="notable", subject="S1", saw="A person in a hooded jacket stands on the porch holding a parcel.",
+         reason="An unknown person stood at the door at 03:21 in darkness holding a parcel."):
+    return json.dumps({"level": level, "subject": subject, "seen": saw, "reason": reason})
+
+
+PICTURES = (["data:image/jpeg;base64,WIDE", "data:image/jpeg;base64,CROP"], {"t": 41000, "from": "clear"})
+
+
+class SecondLook(unittest.TestCase):
+    """Pictures for verdicts that matter: asked once more, both answers kept."""
+
+    def judge(self, *answers, look=lambda subject: PICTURES, subjects=None, **more):
+        model = Fake(*answers)
+        made = verdict.judge(event(subjects or [stranger()]), NOTES, model, look=look, **more)
+        return made, model
+
+    def test_the_pictures_confirm_and_add_what_they_show(self):
+        made, model = self.judge(good("concern"), seen("concern"))
+        self.assertEqual((made["level"], made["stands"]), ("concern", "picture"))
+        self.assertEqual(made["text"]["level"], "concern")
+        self.assertEqual(made["text"]["reason"], "An unknown person stood at the door at 03:21 in darkness.")
+        self.assertEqual(made["picture"]["seen"], "A person in a hooded jacket stands on the porch holding a parcel.")
+        self.assertEqual(made["reason"], made["picture"]["reason"])
+        self.assertEqual((made["picture"]["subject"], made["picture"]["t"], made["picture"]["from"]), ("sp1", 41000, "clear"))
+        # Two pictures at most, the same facts and the first verdict.
+        system, sent, name, _ = model.sent[1]
+        self.assertEqual((sent, name), (tuple(PICTURES[0]), "second_look"))
+        self.assertEqual(system, verdict.PICTURE_SYSTEM)
+        self.assertEqual(model.sent[0][1], ())
+        self.assertTrue(model.asked[1].startswith(model.asked[0]))
+        self.assertIn("The verdict from these facts alone: concern. An unknown person stood at the door", model.asked[1])
+        self.assertIn("The pictures show S1.", model.asked[1])
+        self.assertEqual(verdict.brief(made)["pictures"], True)
+        self.assertEqual(verdict.brief(made)["seen"], made["picture"]["seen"])
+
+    def test_the_pictures_change_the_level(self):
+        made, _ = self.judge(good("notable"), seen("none", saw="The red box holds a garden statue, not a person.",
+                                                   reason="The subject at the door is a garden statue, not a person."))
+        self.assertEqual((made["level"], made["stands"], made["text"]["level"]), ("none", "picture", "notable"))
+        self.assertEqual(made["reason"], "The subject at the door is a garden statue, not a person.")
+        made, _ = self.judge(good("notable"), seen("concern"))
+        self.assertEqual((made["level"], made["text"]["level"]), ("concern", "notable"))
+
+    def test_a_verdict_of_none_gets_no_pictures(self):
+        looked = []
+        made, model = self.judge(good("none"), look=lambda subject: looked.append(subject) or PICTURES)
+        self.assertEqual((made["level"], looked, len(model.asked)), ("none", [], 1))
+        for key in ("text", "picture", "stands"):
+            self.assertNotIn(key, made)
+        self.assertNotIn("pictures", verdict.brief(made))
+
+    def test_a_rule_gets_no_pictures(self):
+        made, model = self.judge(subjects=[car()])
+        self.assertEqual((made["by"], model.asked), ("rule:vehicles_outside", []))
+        self.assertNotIn("picture", made)
+
+    def test_pictures_turned_off(self):
+        made, model = self.judge(good("concern"), look=None)
+        self.assertEqual((made["level"], len(model.asked)), ("concern", 1))
+        self.assertNotIn("picture", made)
+
+    def test_no_picture_can_be_cut(self):
+        def broken(subject):
+            raise FileNotFoundError("play.mp4")
+
+        made, model = self.judge(good("concern"), look=broken)
+        self.assertEqual((made["level"], made["stands"], len(model.asked)), ("concern", "text", 1))
+        self.assertEqual(made["picture"]["error"], "no picture could be cut (FileNotFoundError)")
+        self.assertNotIn("retry", made["picture"])
+        self.assertEqual(made["reason"], made["text"]["reason"])
+        self.assertNotIn("pictures", verdict.brief(made))
+
+    def test_the_model_times_out_on_the_pictures(self):
+        made, model = self.judge(good("notable"), verdict.NoVerdict("the model did not answer within 45 s"), look_timeout=45)
+        self.assertEqual((made["level"], made["stands"]), ("notable", "text"))
+        self.assertEqual(made["picture"]["error"], "the model did not answer within 45 s")
+        self.assertTrue(made["picture"]["retry"])
+        self.assertEqual(model.sent[1][3], 45)
+        self.assertNotIn("error", made)
+
+    def test_a_bad_answer_is_asked_for_once_more_and_then_dropped(self):
+        made, model = self.judge(good("notable"), "I see a person.", seen("notable"))
+        self.assertEqual((made["stands"], len(model.asked)), ("picture", 3))
+        self.assertIn("rejected", model.asked[2])
+        self.assertIn("retried", made["picture"])
+        made, _ = self.judge(good("notable"), seen(level="maybe"), seen(saw=""))
+        self.assertEqual((made["level"], made["stands"]), ("notable", "text"))
+        self.assertIn("did not say what the pictures show", made["picture"]["error"])
+        self.assertFalse(made["picture"]["retry"])
+
+    def test_the_sentences_are_made_plain_and_keep_to_the_rules(self):
+        made, _ = self.judge(good("notable"), seen(saw='He carries a "parcel" — and a torch 🔦'))
+        self.assertEqual(made["picture"]["seen"], "He carries a parcel and a torch.")
+        # A camera without drawn areas still gets no position in the reason.
+        model = Fake(good("notable", reason="A person with no usable face was in view at 03:21."),
+                     seen(reason="A person stood on the property at 03:21."),
+                     seen(reason="A person stood on the property at 03:21."))
+        made = verdict.judge(event([person(zones=None)], zones=None), NOTES, model, look=lambda s: PICTURES)
+        self.assertEqual(made["stands"], "text")
+        self.assertIn("no drawn areas", made["picture"]["error"])
+
+    def test_the_prompt_forbids_identifying_people(self):
+        text = verdict.PICTURE_SYSTEM
+        self.assertIn("Never identify a person from the pictures", text)
+        self.assertIn("Who somebody is comes only from the facts", text)
+        self.assertIn("red box", text)
+        self.assertIn("- concern: the owner would want to know soon", text)
+        self.assertTrue(text.isascii())
+        self.assertEqual(verdict.PICTURE_SCHEMA["required"], ["level", "subject", "seen", "reason"])
+
+    def test_a_missing_second_look_makes_a_stored_verdict_out_of_date(self):
+        data = event([stranger()])
+        data["verdict"], _ = self.judge(good("notable"), look=None)
+        self.assertTrue(verdict.current(data, NOTES))
+        self.assertFalse(verdict.current(data, NOTES, pictures=True))
+        data["verdict"], _ = self.judge(good("notable"), seen("none"))
+        self.assertTrue(verdict.current(data, NOTES, pictures=True))  # lowered by the pictures
+        data["verdict"], _ = self.judge(good("notable"), verdict.NoVerdict("the model could not be reached"))
+        self.assertFalse(verdict.current(data, NOTES, pictures=True))  # worth another try
+        data["verdict"], _ = self.judge(good("notable"), look=lambda s: (_ for _ in ()).throw(OSError()))
+        self.assertTrue(verdict.current(data, NOTES, pictures=True))  # no video: asking again changes nothing
+        data["verdict"], _ = self.judge(good("none"))
+        self.assertTrue(verdict.current(data, NOTES, pictures=True))
+
+
 class Light(unittest.TestCase):
     def test_tracks_say_whether_the_picture_was_infrared(self):
         tracks = [{"look": {"grey": True}}, {"look": None}, {}]
@@ -461,6 +588,50 @@ class Worker(unittest.IsolatedAsyncioTestCase):
             self.assertEqual((folder / "play.mp4").read_bytes(), b"video")
             self.assertEqual(sorted(p.name for p in folder.iterdir()), ["event.json", "play.mp4"])
             self.assertIsNone(state.tagging)
+
+    async def test_a_verdict_that_matters_gets_its_pictures_from_the_stored_video(self):
+        cut = []
+
+        def pair(directory, data, subject):
+            cut.append((directory.name, subject))
+            return PICTURES
+
+        with tempfile.TemporaryDirectory() as tmp, \
+                mock.patch.object(live, "EVENTS", Path(tmp) / "events"), \
+                mock.patch.object(live, "MEDIA", Path(tmp)), \
+                mock.patch.object(live, "VERDICT_PAUSE_S", 0), \
+                mock.patch.object(live.pictures, "pair", pair):
+            name = "20261224-032130-front"
+            folder = Path(tmp) / "events" / name
+            folder.mkdir(parents=True)
+            (folder / "play.mp4").write_bytes(b"video")
+            (folder / "event.json").write_text(json.dumps(event([stranger()])))
+            state = live.State()
+            state.model = Fake(good("concern"), seen("notable"), good("concern"),
+                               verdict.NoVerdict("the model did not answer within 45 s"), good("concern"))
+            self.assertEqual(await live.judge_event(state, name), "judged")
+            stored = json.loads((folder / "event.json").read_text())["verdict"]
+            self.assertEqual((stored["level"], stored["stands"], stored["text"]["level"]), ("notable", "picture", "concern"))
+            self.assertEqual(cut, [(name, "sp1")])
+            self.assertEqual(state.model.sent[1][1], tuple(PICTURES[0]))
+            self.assertEqual(archive.summary(json.loads((folder / "event.json").read_text()), True)["verdict"]["pictures"], True)
+            self.assertEqual(await live.judge_event(state, name), "unchanged")
+            # The model answers the facts but not the pictures: the text verdict stands
+            # and the event is worth another look later.
+            self.assertEqual(await live.judge_event(state, name, force=True), "judged")
+            stored = json.loads((folder / "event.json").read_text())["verdict"]
+            self.assertEqual((stored["level"], stored["stands"]), ("concern", "text"))
+            self.assertEqual(stored["picture"]["error"], "the model did not answer within 45 s")
+            self.assertEqual(state.unanswered, 0)
+            # Turned off: text only, as before.
+            with mock.patch.object(live, "VERDICT_PICTURES", False):
+                self.assertEqual(await live.judge_event(state, name), "unchanged")
+                self.assertEqual(await live.judge_event(state, name, force=True), "judged")
+            stored = json.loads((folder / "event.json").read_text())["verdict"]
+            self.assertEqual(stored["level"], "concern")
+            self.assertNotIn("picture", stored)
+            self.assertEqual((folder / "play.mp4").read_bytes(), b"video")
+            self.assertEqual(sorted(p.name for p in folder.iterdir()), ["event.json", "play.mp4"])
 
     async def test_no_verdict_is_stored_with_its_reason(self):
         with tempfile.TemporaryDirectory() as tmp, \
