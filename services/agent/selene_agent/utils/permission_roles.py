@@ -7,7 +7,8 @@ _STARTER_PHONE = (
     "automation_read", "automation_manage", "automation_decide", "automation_admin",
     "operations_read", "audio_receive", "audio_send", "display_manager",
 )
-PHONE = _STARTER_PHONE + ("people_enroll",)
+# Opt-in grants. No starter role includes them.
+PHONE = _STARTER_PHONE + ("people_enroll", "event_read")
 KIOSK = (
     "tiles", "light.power", "light.brightness", "fan.power", "fan.speed", "switch.power",
     "climate.target", "camera.stream", "alerts", "alert_camera", "audio_receive", "remote_management",

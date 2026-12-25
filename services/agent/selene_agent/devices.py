@@ -25,12 +25,14 @@ async def run(args: argparse.Namespace) -> int:
                 row["alerts"] = [dict(rule) for rule in await device_registry.alert_rules(device)]
             rows.append(row)
         print(json.dumps(rows, default=str, indent=2))
-    elif args.command in ("cameras", "people", "operations"):
+    elif args.command in ("cameras", "events", "people", "operations"):
         try:
             if args.command == "operations":
                 updated = await device_registry.set_operations(args.pairing_id, args.access == "read")
             elif args.command == "cameras":
                 updated = await device_registry.set_cameras(args.pairing_id, args.entities)
+            elif args.command == "events":
+                updated = await device_registry.set_event_cameras(args.pairing_id, args.cameras)
             else:
                 updated = await device_registry.set_people(args.pairing_id, args.access)
         except ValueError as error:
@@ -154,6 +156,9 @@ async def main():
     cameras = commands.add_parser("cameras", help="Replace current snapshot access")
     cameras.add_argument("pairing_id", type=UUID)
     cameras.add_argument("entities", nargs="*", help="Exact camera.ID values. Omit to clear.")
+    events = commands.add_parser("events", help="Replace the cameras whose recorded events and clips a phone may view")
+    events.add_argument("pairing_id", type=UUID)
+    events.add_argument("cameras", nargs="*", help="Exact camera worker IDs such as front. Omit to clear.")
     people = commands.add_parser("people", help="All household profiles, photos and detection history")
     people.add_argument("pairing_id", type=UUID)
     people.add_argument("access", choices=("off", "read", "review"), help="Review can also enroll unknown faces")

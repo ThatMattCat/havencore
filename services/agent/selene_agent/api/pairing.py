@@ -15,6 +15,7 @@ from selene_agent.api import (
     display_conversation,
     display_streams,
     displays,
+    event_playback,
     face,
     face_gallery,
     face_review,
@@ -350,6 +351,32 @@ async def camera_inventory(device: Paired):
 @router.get("/cameras/{entity}/snapshot")
 async def camera_snapshot(entity: str, device: Paired):
     return await visitors.snapshot(device, entity)
+
+
+# Recorded events from the camera worker. Read-only, one grant per worker camera.
+@router.get("/camera-events")
+async def event_list(device: Paired, filters: Annotated[event_playback.Filters, Query()]):
+    return await event_playback.listing(device, filters)
+
+
+@router.get("/camera-events/{event}")
+async def event_detail(event: str, device: Paired):
+    return await event_playback.detail(device, event)
+
+
+@router.get("/camera-events/{event}/thumb.jpg")
+async def event_thumbnail(event: str, device: Paired):
+    return await event_playback.thumbnail(device, event)
+
+
+@router.get("/camera-events/{event}/video.mp4")
+async def event_video(event: str, request: Request, device: Paired):
+    return await event_playback.video(device, event, request.headers.getlist("range"))
+
+
+@router.get("/camera-events/{event}/faces/{name}.jpg")
+async def event_face(event: str, name: str, device: Paired):
+    return await event_playback.face(device, event, name)
 
 
 async def people_reader(device: Paired) -> Device:

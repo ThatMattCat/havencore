@@ -13,6 +13,9 @@ def test_pairing_access_log_omits_private_paths():
 
     assert not logged("/api/companion/pairing/audio/synthetic-clip.wav")
     assert not logged("/api/companion/pairing/speakers/play-id?volume=5")
+    assert not logged("/api/companion/pairing/camera-events?camera=porch&limit=30")
+    assert not logged("/api/companion/pairing/camera-events/20261220-101500-porch/video.mp4")
+    assert not logged("/api/companion/pairing/camera-events/20261220-101500-porch/faces/aa11bb22.jpg")
     assert not logged("/api/cameras/camera.entry/snapshot")
     assert not logged("/api/cameras/camera.entry/preview")
     assert not logged("/health")
