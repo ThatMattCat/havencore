@@ -82,6 +82,9 @@
 		if (await remove(id)) goto(href(page.url, { event: '' }), { replaceState: true, noScroll: true });
 	}
 
+	// The open event was deleted with others from the list: its pane closes.
+	const gone = (ids) => ids.includes(eventId) && goto(href(page.url, { event: '' }), { replaceState: true, noScroll: true, keepFocus: true });
+
 	// The keyboard walks from one open event to the next without filling the history.
 	const walkTo = (id) => goto(href(page.url, { event: id }), { replaceState: true, noScroll: true, keepFocus: true });
 </script>
@@ -98,7 +101,7 @@
 	<div class="workspace">
 		<EventList
 			{rows} {filters} open={eventId} hrefFor={(id) => href(page.url, { event: id })}
-			onfilter={setFilters} onopen={walkTo} onsearch={() => search?.focus()}
+			onfilter={setFilters} onopen={walkTo} onsearch={() => search?.focus()} ongone={gone}
 		/>
 		<div class="view" class:idle={!eventId}>
 			{#if eventId}

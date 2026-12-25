@@ -9,8 +9,18 @@ export const SHORTCUTS = [
 			{ what: 'Next and previous event', keys: ['j', 'k'] },
 			{ what: 'Open the event', keys: ['Enter', 'o'] },
 			{ what: 'Search', keys: ['/'] },
-			{ what: 'Clear the search', keys: ['Esc'] },
+			{ what: 'Clear the search, in its field', keys: ['Esc'] },
 			{ what: 'This list', keys: ['?'] }
+		]
+	},
+	{
+		title: 'Selecting',
+		keys: [
+			{ what: 'Select the event, or a folded run', keys: ['x'] },
+			{ what: 'Select from the last one to here', keys: ['Shift x', 'Shift click'] },
+			{ what: 'Select every listed event that matches', keys: ['Ctrl A'] },
+			{ what: 'Delete the selection, or the event the keys are on. It asks first', keys: ['Delete'] },
+			{ what: 'Clear the selection', keys: ['Esc'] }
 		]
 	}
 ];

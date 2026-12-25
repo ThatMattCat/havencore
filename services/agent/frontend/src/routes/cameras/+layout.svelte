@@ -5,7 +5,6 @@
 	import { page } from '$app/state';
 	import { Film, Shapes, SlidersHorizontal, Video } from '$lib/icons';
 	import Banner from '$lib/ui/Banner.svelte';
-	import { LIST_LIMIT } from '$lib/cameras/list.js';
 	import { shell } from '$lib/cameras/shell.svelte.js';
 	import { refresh, watch, worker } from '$lib/cameras/worker.svelte.js';
 

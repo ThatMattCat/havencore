@@ -1,14 +1,23 @@
 <script>
 	// The list of events: days with their strips, rows, and runs of quiet
 	// events folded into one line. Or the reason there is nothing to show.
+	// Rows can be selected, and the bar under the list acts on the selection.
 	import { tick, untrack } from 'svelte';
-	import { ChevronDown, CircleCheck, Film, Layers, Search } from '$lib/icons';
+	import { ChevronDown, CircleCheck, Film, Layers, Scale, Search, ThumbsUp, Trash2 } from '$lib/icons';
+	import BulkBar from '$lib/ui/BulkBar.svelte';
+	import ConfirmDialog from '$lib/ui/ConfirmDialog.svelte';
 	import EmptyState from '$lib/ui/EmptyState.svelte';
+	import Pick from '$lib/ui/Pick.svelte';
+	import SelectionHead from '$lib/ui/SelectionHead.svelte';
 	import Skeleton from '$lib/ui/Skeleton.svelte';
+	import { busy as progress, fail, show } from '$lib/ui/toasts.svelte.js';
+	import * as picks from '$lib/bulk/selection.js';
+	import { send } from '$lib/cameras/api.js';
+	import { AT_ONCE, SMALL_JOB, applies, deleteFacts, deletePlan, each, flaws, resultWords } from '$lib/cameras/bulk.js';
 	import { LIST_LIMIT, dayWords, days, filtered, homeDay, many, runHiding, runWords, stops } from '$lib/cameras/list.js';
 	import { linkOf, shell } from '$lib/cameras/shell.svelte.js';
 	import { typing } from '$lib/cameras/shortcuts.js';
-	import { worker } from '$lib/cameras/worker.svelte.js';
+	import { refresh, worker } from '$lib/cameras/worker.svelte.js';
 	import DayStrip from './DayStrip.svelte';
 	import EventRow from './EventRow.svelte';
 	import Shortcuts from './Shortcuts.svelte';
@@ -20,7 +29,8 @@
 		hrefFor, // (id) => the address that opens it
 		onfilter, // (change) => change the filters
 		onopen, // (id) => open another event in place of the open one
-		onsearch // () => put the focus in the search field
+		onsearch, // () => put the focus in the search field
+		ongone // (ids) => these events were deleted
 	} = $props();
 
 	let unfolded = $state.raw(new Set()); // the runs opened with "Show"
@@ -35,6 +45,135 @@
 	const total = $derived(rows.matching.length);
 
 	const n = (value) => value.toLocaleString('en');
+
+	// The selection. "Everything" is every listed event the filters match,
+	// folded or not; a range runs over the rows as they are listed. An event
+	// that leaves the list leaves the selection, so nothing is selected unseen.
+	let selection = $state.raw(picks.none());
+	let selecting = $state(false); // one pane: checkboxes show once selecting starts
+	let job = $state(''); // the action that is running
+	let flawed = $state.raw({}); // id -> why the last action left it as it was
+	let asking = $state.raw(null); // the delete that waits for an answer
+
+	const matchIds = $derived(rows.matching.map((event) => event.id));
+	const shownIds = $derived(rows.shown.map((event) => event.id));
+	const sum = $derived(picks.summary(selection, matchIds));
+	const chosen = $derived(rows.shown.filter((event) => selection.ids.has(event.id)));
+	const bare = $derived(!shell.wide && !selecting);
+
+	$effect(() => {
+		const ids = shownIds;
+		untrack(() => (selection = picks.only(selection, ids)));
+	});
+
+	const pick = (id, shift) => (selection = shift ? picks.range(selection, id, shownIds) : picks.toggle(selection, id));
+	// With the whole history listed, everything listed is everything that matches.
+	const pickAll = () => (selection = worker.full ? picks.all(selection, matchIds) : picks.matching(matchIds, matchIds.length, false));
+	const toggleAll = () => (sum.header === 'all' ? (selection = picks.without(selection, matchIds)) : pickAll());
+	const has = (ids) => ids.filter((id) => selection.ids.has(id)).length;
+	/** A day or a run: select it all, or clear it when it is all selected. */
+	function pickSet(events) {
+		const ids = events.map((event) => event.id);
+		selection = has(ids) === ids.length ? picks.without(selection, ids) : picks.all(selection, ids);
+	}
+	function clear() {
+		selection = picks.none();
+		selecting = false;
+		flawed = {};
+	}
+	function hold(id) {
+		selecting = true;
+		if (!selection.ids.has(id)) selection = picks.toggle(selection, id);
+	}
+
+	/**
+	 * One request per event, a few at a time. A job of more than six shows
+	 * its progress and can be stopped; every job ends with what happened to
+	 * each event, and the ones it left as they were say why in their rows.
+	 */
+	async function work(name, title, items, one, done, skipped) {
+		job = name;
+		flawed = {};
+		let stopping = false;
+		const toast = items.length > SMALL_JOB ? progress(title, { done: 0, total: items.length, stop: () => (stopping = true) }) : null;
+		try {
+			const outcome = await each(items, one, { size: AT_ONCE[name], stopped: () => stopping, progress: (count) => toast?.update({ done: count }) });
+			const result = resultWords(outcome, { done, skipped });
+			if (toast) toast.finish(result.text, result.clean ? {} : { kind: 'bad' });
+			else if (result.clean) show(result.text);
+			else fail(result.text);
+			flawed = flaws(outcome, done);
+			return outcome;
+		} finally {
+			job = '';
+		}
+	}
+
+	function askDelete(events) {
+		if (job || !events.length) return;
+		const plan = deletePlan(events);
+		if (plan.go.length) asking = plan;
+		else if (events.length === 1) fail(`This event cannot be deleted: ${plan.recording.length ? 'it is being recorded' : 'it is on the share, which is unavailable'}.`);
+		else fail(`None of the ${n(events.length)} selected events can be deleted: they are being recorded, or on the share, which is unavailable.`);
+	}
+
+	async function remove() {
+		const plan = asking;
+		asking = null;
+		const at = order.findIndex((stop) => stop.id === cursor);
+		const after = at < 0 ? [] : [...order.slice(at), ...order.slice(0, at).reverse()];
+		const outcome = await work('delete', `Deleting ${many(plan.go.length, 'event')}`, plan.go, async (event) => {
+			try {
+				await send(`events/${event.id}`, null, 'DELETE');
+			} catch (error) {
+				if (error.status !== 404) throw error; // already gone is gone
+			}
+		}, 'deleted', [
+			{ count: plan.recording.length, why: 'being recorded' },
+			{ count: plan.away.length, why: 'on the share, which is unavailable' }
+		]);
+		const gone = new Set(outcome.results.filter((result) => result.ok).map((result) => result.id));
+		selection = picks.without(selection, gone);
+		if (!selection.ids.size) selecting = false;
+		// The keyboard goes on from the nearest row that is left.
+		if (gone.has(cursor)) cursor = after.find((stop) => stop.type === 'event' && !gone.has(stop.id))?.id ?? '';
+		ongone?.([...gone]);
+		await refresh();
+		if (cursor && !hidden()) stopAt(cursor)?.focus();
+	}
+
+	async function judgeAgain() {
+		if (job) return;
+		const items = chosen.filter(applies.judge);
+		if (!items.length) return fail('None of the selected events can be judged: they are being recorded or analysed, or on the share, which is unavailable.');
+		await work('judge', `Judging ${many(items.length, 'event')} again`, items, async (event) => {
+			const { result } = await send(`events/${event.id}/verdict?force=true`);
+			if (result === 'no_verdict') return { ok: false, status: 'the model gave no verdict' };
+		}, 'judged again', [{ count: chosen.length - items.length, why: 'being recorded or analysed, or on the share, which is unavailable' }]);
+		refresh();
+	}
+
+	// "This verdict was right", on each: the quick way to confirm a quiet day.
+	async function markRight() {
+		if (job) return;
+		const judged = chosen.filter(applies.right);
+		const items = judged.filter((event) => event.feedback?.right !== true);
+		if (!judged.length) return fail('None of the selected events has a verdict to confirm.');
+		if (!items.length) return show(judged.length === 1 ? 'This verdict is already marked right.' : `All ${n(judged.length)} verdicts are already marked right.`);
+		await work('right', `Marking ${many(items.length, 'verdict')} right`, items, async (event) => {
+			await send(`events/${event.id}/feedback`, { right: true, note: event.feedback?.note ?? '' }, 'PUT');
+		}, 'marked right', [
+			{ count: judged.length - items.length, why: 'already marked right' },
+			{ count: chosen.length - judged.length, why: 'no verdict to confirm' }
+		]);
+		refresh();
+	}
+
+	const actions = $derived([
+		{ label: 'Judge again', icon: Scale, run: judgeAgain },
+		{ label: 'Right', icon: ThumbsUp, run: markRight },
+		{ label: 'Delete', icon: Trash2, danger: true, run: () => askDelete(chosen) }
+	]);
 
 	function toggleRun(key) {
 		const next = new Set(unfolded);
@@ -57,7 +196,12 @@
 		untrack(() => {
 			if (run) unfolded = new Set([...unfolded, run.key]);
 			cursor = id;
-			tick().then(() => scroller?.querySelector(`[data-event="${id}"]`)?.scrollIntoView({ block: 'nearest' }));
+			tick().then(() => {
+				const row = scroller?.querySelector(`[data-event="${id}"]`);
+				row?.scrollIntoView({ block: 'nearest' });
+				// The rows around it take their real height as they come into sight, which can move it.
+				requestAnimationFrame(() => requestAnimationFrame(() => row?.isConnected && row.scrollIntoView({ block: 'nearest' })));
+			});
 		});
 	});
 
@@ -79,17 +223,37 @@
 		if (open && next.type === 'event' && next.id !== open) onopen(next.id);
 	}
 
+	// x selects where the cursor is: an event, or every event of a folded run.
+	function pickHere(shift) {
+		const stop = order.find((item) => item.id === (cursor || open));
+		if (!stop || hidden()) return;
+		selecting = true;
+		if (stop.type === 'event') return pick(stop.id, shift);
+		const run = groups.flatMap((group) => group.items).find((item) => item.type === 'run' && item.key === stop.id);
+		if (run) pickSet(run.events);
+	}
+
 	function keys(event) {
-		if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey || typing(event)) return;
+		if (event.defaultPrevented || event.altKey || typing(event)) return;
+		if (event.ctrlKey || event.metaKey) {
+			if (event.key.toLowerCase() !== 'a' || hidden() || !matchIds.length) return;
+			event.preventDefault();
+			selecting = true;
+			return pickAll();
+		}
 		const act = {
 			j: () => move(1),
 			k: () => move(-1),
 			o: () => !hidden() && stopAt(cursor || open)?.click(),
+			x: () => pickHere(false),
+			X: () => pickHere(true),
+			Delete: () => !hidden() && askDelete(selection.ids.size ? chosen : rows.shown.filter((item) => item.id === (cursor || open))),
+			Escape: () => (selecting || selection.ids.size) && clear(),
 			'/': () => onsearch(),
 			'?': () => (help = true)
 		}[event.key];
 		if (!act) return;
-		event.preventDefault();
+		if (event.key !== 'Escape') event.preventDefault();
 		act();
 	}
 
@@ -102,15 +266,37 @@
 
 <svelte:window onkeydown={keys} />
 
-<section class="pane list" aria-label="Events">
-	{#if worker.loaded}
-		<div class="list-head plain">
-			<span class="what" role="status">
-				<strong>{many(total, 'event')}</strong>{narrowed ? (total === 1 ? ' matches' : ' match') : ''} ·
-				{rows.worth ? `${n(rows.worth)} worth a look` : 'nothing needs a look'}
-			</span>
-			<button class="btn sm" aria-pressed={filters.fold} onclick={() => onfilter({ fold: !filters.fold })}><Layers aria-hidden="true" />Fold quiet</button>
-		</div>
+{#snippet what()}
+	<span role="status">
+		<strong>{many(total, 'event')}</strong>{narrowed ? (total === 1 ? ' matches' : ' match') : ''} ·
+		{rows.worth ? `${n(rows.worth)} worth a look` : 'nothing needs a look'}
+	</span>
+{/snippet}
+{#snippet tools()}
+	<button class="btn sm fold" class:only={!bare && !shell.wide} aria-pressed={filters.fold} onclick={() => onfilter({ fold: !filters.fold })}><Layers aria-hidden="true" /><span>Fold quiet</span></button>
+	{#if !shell.wide && rows.shown.length}
+		<button class="btn sm" onclick={() => (selecting ? clear() : (selecting = true))}>{selecting ? 'Done' : 'Select'}</button>
+	{/if}
+{/snippet}
+
+{#snippet row(event, quiet)}
+	<EventRow
+		{event} {quiet} {bare} href={hrefFor(event.id)} open={open === event.id} link={linkOf(event)}
+		picked={selection.ids.has(event.id)} flaw={flawed[event.id] ?? ''} taps={selecting && !shell.wide}
+		onpick={pick} onhold={shell.wide ? null : hold} ondelete={shell.wide ? (item) => askDelete([item]) : null}
+	/>
+{/snippet}
+
+<section class="pane list" class:picking={selection.ids.size > 0} aria-label="Events">
+	{#if worker.loaded && bare}
+		<div class="list-head plain"><span class="what">{@render what()}</span>{@render tools()}</div>
+	{:else if worker.loaded}
+		<SelectionHead summary={sum} rows={matchIds.length} noun="events" matching={sum.header === 'all' ? selection.matching : null} busy={!!job} onall={toggleAll} {tools}>
+			{@render what()}
+		</SelectionHead>
+		{#if sum.header === 'all' && worker.full}
+			<div class="notice" role="status">Every listed event that matches is selected. Events older than the newest {n(LIST_LIMIT)} are not listed yet, so they are not selected.</div>
+		{/if}
 	{:else}
 		<div class="list-head plain"><Skeleton width="170px" height="14px" /></div>
 	{/if}
@@ -156,12 +342,23 @@
 						<div class="dayhead">
 							<h3>{words.title}</h3>
 							<span class="sum">{words.date} · {many(group.events.length, 'event')}{group.worth ? ` · ${n(group.worth)} worth a look` : ''}</span>
+							{#if !bare}
+								{@const all = has(group.events.map((event) => event.id)) === group.events.length}
+								<button class="btn sm quiet" aria-label={`${all ? 'Clear' : 'Select'} ${words.title}, ${words.date}`} disabled={!!job} onclick={() => pickSet(group.events)}>{all ? 'Clear day' : 'Select day'}</button>
+							{/if}
 						</div>
 						<DayStrip events={group.events} cameras={worker.cameras} {open} {hrefFor} legend={index === 0} />
 						<ol>
 							{#each group.items as item (item.type === 'run' ? `run ${item.key}` : item.event.id)}
 								{#if item.type === 'run'}
-									<li class="run">
+									{@const held = has(item.events.map((event) => event.id))}
+									<li class="run" class:bare data-picked={held === item.events.length ? '' : null}>
+										{#if !bare}
+											<Pick
+												checked={held === item.events.length} indeterminate={held > 0 && held < item.events.length}
+												label={`Select the ${n(item.events.length)} quiet events from ${item.from} to ${item.to}`} onchange={() => pickSet(item.events)}
+											/>
+										{/if}
 										<button class="run-main" data-stop={item.key} aria-expanded={item.unfolded} onclick={() => toggleRun(item.key)}>
 											<span class="stack" aria-hidden="true"><i></i><i></i><b>{n(item.events.length)}</b></span>
 											<span class="run-text">
@@ -173,11 +370,11 @@
 									</li>
 									{#if item.unfolded}
 										{#each item.events as event (event.id)}
-											<EventRow {event} quiet bare href={hrefFor(event.id)} open={open === event.id} link={linkOf(event)} />
+											{@render row(event, true)}
 										{/each}
 									{/if}
 								{:else}
-									<EventRow event={item.event} quiet={item.quiet} bare href={hrefFor(item.event.id)} open={open === item.event.id} link={linkOf(item.event)} />
+									{@render row(item.event, item.quiet)}
 								{/if}
 							{/each}
 						</ol>
@@ -189,9 +386,22 @@
 			{/if}
 		{/if}
 	</div>
+	<BulkBar count={selection.ids.size} label="Actions for the selected events" {actions} busy={!!job} onclear={clear} />
 </section>
 
 {#if help}<Shortcuts onclose={() => (help = false)} />{/if}
+{#if asking}
+	{@const count = asking.go.length}
+	<ConfirmDialog
+		icon={Trash2} title={`Delete ${many(count, 'event')}?`}
+		text={[
+			`${count === 1 ? 'Its video, pictures and report are' : 'Their video, pictures and reports are'} removed from storage.`,
+			'This is permanent. A deleted event cannot be restored.'
+		]}
+		facts={deleteFacts(asking)} confirm={`Delete ${many(count, 'event')}`}
+		onconfirm={remove} oncancel={() => (asking = null)}
+	/>
+{/if}
 
 <style>
 	.rows, .rows ol { list-style: none; }
@@ -200,7 +410,10 @@
 	.dayhead h3 { font-size: 14px; font-weight: 630; color: var(--heading); letter-spacing: -.015em; }
 	.dayhead .sum { overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
 	.dayhead :global(.btn) { margin-left: auto; min-height: 26px; font-size: 12px; flex: none; }
-	.run { display: grid; grid-template-columns: minmax(0, 1fr); align-items: center; margin-top: 2px; border-radius: 12px; }
+	.run { display: grid; grid-template-columns: 30px minmax(0, 1fr); align-items: center; margin-top: 2px; border-radius: 12px; }
+	.run.bare { grid-template-columns: minmax(0, 1fr); }
+	.run[data-picked] { background: #6955d91f; }
+	.run:not(.bare) .run-main { padding-left: 4px; }
 	.run-main { display: grid; grid-template-columns: 64px minmax(0, 1fr) auto; gap: 10px; align-items: center; width: 100%; padding: 5px 8px 5px 8px; border-radius: 11px; text-align: left; font-size: 13px; color: var(--muted); min-width: 0; }
 	.run-main:hover { background: #b4b6ff0a; color: var(--secondary); }
 	.run-main:focus-visible { outline-offset: -2px; }
@@ -221,8 +434,15 @@
 	.sk-row { display: grid; grid-template-columns: 104px minmax(0, 1fr); gap: 12px; align-items: center; }
 	.sk-row span { display: grid; gap: 8px; }
 	.list-head.plain { padding-left: 16px; }
+	.list :global(.list-head .what) { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 	@media (max-width: 640px) {
-		.list-head { min-height: 52px; }
+		.list :global(.list-head) { min-height: 52px; }
 		.run-main { min-height: 48px; }
+		.run:not(.bare) { grid-template-columns: 44px minmax(0, 1fr); }
+		/* While selecting, the heading has a checkbox and Done: Fold quiet keeps its icon. */
+		.fold.only { min-width: 44px; padding-inline: 0; justify-content: center; }
+		.fold.only span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+		/* The bar floats over the foot of the list: leave it room. */
+		.picking .pane-scroll { padding-bottom: 76px; }
 	}
 </style>

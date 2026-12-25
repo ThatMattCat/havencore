@@ -21,6 +21,7 @@
 		link = '', // its place in a visit: s, m, e
 		flaw = '', // why the last action left it as it was
 		bare = false, // no checkbox: nothing is being selected on a narrow screen
+		taps = false, // a tap selects instead of opening, while selecting on a touch screen
 		onpick, // (id, shift) => select it
 		ondelete, // (event) => ask to delete it
 		onhold // (id) => a long press on a touch screen
@@ -55,10 +56,11 @@
 	}
 	const up = () => clearTimeout(timer);
 	function click(e) {
-		if (!held) return;
-		held = false;
+		if (!held && !taps) return;
 		e.preventDefault();
-		e.stopPropagation();
+		if (held) e.stopPropagation();
+		else onpick(event.id, e.shiftKey);
+		held = false;
 	}
 </script>
 

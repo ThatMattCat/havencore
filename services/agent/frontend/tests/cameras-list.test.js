@@ -48,7 +48,7 @@ async function poll(page) {
 test('events are rows grouped by day, each day with its count and its strip', async t => {
 	const {page, state} = await open(t);
 	assert.equal(await head(page).innerText(), '11 events · 4 worth a look');
-	const daysShown = await page.locator('.dayhead').evaluateAll(list => list.map(el => el.innerText.replace(/\s+/g, ' ').trim()));
+	const daysShown = await page.locator('.dayhead').evaluateAll(list => list.map(el => `${el.querySelector('h3').textContent} ${el.querySelector('.sum').textContent}`));
 	assert.deepEqual(daysShown, [
 		'Today Tue 12 Jan · 3 events · 1 worth a look',
 		'Yesterday Mon 11 Jan · 5 events',
@@ -168,10 +168,11 @@ test('three or more quiet events in a row fold into one line, which opens and fo
 	await page.locator(`[data-open-event="${hidden.id}"]`).waitFor();
 	await row(page, hidden.id).waitFor();
 	assert.equal(await line(page, hidden.id).getAttribute('data-open'), '');
-	assert.ok(await row(page, hidden.id).evaluate(el => {
-		const box = el.getBoundingClientRect(), pane = el.closest('.pane-scroll').getBoundingClientRect();
+	await page.waitForFunction(id => {
+		const box = document.querySelector(`[data-event="${id}"]`).getBoundingClientRect();
+		const pane = document.querySelector('.list .pane-scroll').getBoundingClientRect();
 		return box.top >= pane.top && box.bottom <= pane.bottom;
-	}), 'and its row is in sight');
+	}, hidden.id); // and its row is in sight
 });
 
 test('every chip narrows the list and counts what it would show; the address keeps the filters', async t => {
