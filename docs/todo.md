@@ -56,6 +56,12 @@ cameras. Frigate stays the independent recorder. Build in this order:
 7. **Phone playback.** A small paired events API and one app screen.
 8. **Wildlife gallery.** Best frame per animal track, species named by the
    chat model, a gallery page.
+9. **Filters and select all.** On the dashboard Events tab, filter the
+   event list by what it contains (person, vehicle, animal, recognised or
+   unknown face) and by camera. Add "select all" with bulk actions to every
+   list view on the dashboard and in the Android app: delete events, delete
+   or label unknown faces, and the like. Bulk delete asks once and says how
+   many items it will remove.
 
 The paired visit, rule, alert and setup routes and the matching Android
 screens [are removed](havencore-project.md#paired-camera-clean-up). The
