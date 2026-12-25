@@ -1,7 +1,8 @@
 <script>
 	import Icon from './Icon.svelte';
 	import { short, permissions } from './access';
-	let { draft = $bindable(), device, devices, catalog } = $props();
+	// eventCameras: the camera service's own cameras, or null while it cannot be reached.
+	let { draft = $bindable(), device, devices, catalog, eventCameras = null } = $props();
 	let fields = $state({});
 	let ip = $state('');
 	let issue = $state('');
@@ -18,6 +19,10 @@
 		issue = '';
 		if (!id || (field === 'speakers' && !ip.trim())) {
 			issue = 'Enter the entity ID' + (field === 'speakers' ? ' and its reserved IP address.' : '.');
+			return;
+		}
+		if (field === 'event_cameras' && !/^[a-z0-9_]{1,48}$/.test(id)) {
+			issue = 'Enter the camera ID used by the camera service, such as front.';
 			return;
 		}
 		if (field === 'tiles') {
@@ -51,6 +56,11 @@
 
 	function options(id, selected, action, checked) {
 		draft.tiles[id] = checked ? [...selected, action] : selected.filter(v => v !== action);
+	}
+
+	// Kept sorted like the saved list, so ticking a box and clearing it again is not a change.
+	function eventCamera(id, checked) {
+		draft.event_cameras = [...draft.event_cameras.filter(v => v !== id), ...(checked ? [id] : [])].sort();
 	}
 </script>
 
@@ -107,6 +117,31 @@
 			</section>
 		{/if}
 	{/each}
+	{#if permitted('event_read')}
+		<section class="section" id="event_read">
+			<h3>Event cameras · {draft.event_cameras.length}</h3>
+			<small>Recorded events from the camera service. Snapshot cameras are chosen separately.</small>
+			{#each eventCameras ?? [] as camera (camera.id)}
+				<label class="check">
+					<input type="checkbox" checked={draft.event_cameras.includes(camera.id)}
+						onchange={e => eventCamera(camera.id, e.target.checked)} />
+					<span>{camera.name} <small>{camera.id}</small></span>
+				</label>
+			{/each}
+			{#each draft.event_cameras.filter(id => !eventCameras?.some(c => c.id === id)) as id (id)}
+				<div class="line target">
+					<span>{id}<small>{eventCameras ? 'Not listed by the camera service' : 'Selected'}</small></span>
+					<button type="button" aria-label={'Remove ' + id} onclick={() => eventCamera(id, false)}><Icon name="close" size={15} /></button>
+				</div>
+			{/each}
+			{#if !eventCameras}
+				<small class="warn">Camera service unavailable. Enter a camera ID, or refresh to choose from its list.</small>
+				{@render picker('event_cameras', 'Event cameras', 'front')}
+			{:else if !eventCameras.length}
+				<small>The camera service reports no cameras.</small>
+			{/if}
+		</section>
+	{/if}
 	{#if permitted('audio_send')}
 		<section class="section" id="audio_send">
 			<h3>Android receivers</h3>

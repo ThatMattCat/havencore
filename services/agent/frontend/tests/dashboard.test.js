@@ -924,6 +924,68 @@ test('guided enrollment needs both people grants and keeps camera selection sepa
 	assert.ok(!await grant('Guided enrollment').isChecked());
 });
 
+test('camera events are granted per camera and stay off until one is chosen', async t => {
+	const {page, offline} = await dashboard(t);
+	const sent = [];
+	await page.route(origin + '/api/permissions/devices/sample-phone', route => {
+		const body = route.request().postDataJSON();
+		sent.push(body.access);
+		const data = structuredClone(fixtures['/permissions']);
+		data.devices[0].access = body.access;
+		return route.fulfill({json: data});
+	});
+	await page.goto(origin + '/permissions');
+	const grant = page.getByRole('switch', {name:'Camera events', exact:true});
+	const porch = page.getByRole('checkbox', {name:/Front porch/});
+	const dialog = page.getByRole('dialog');
+	await grant.check();
+	await page.getByRole('heading', {name:'Event cameras · 0'}).waitFor();
+	assert.ok(!await page.getByRole('switch', {name:'Camera snapshots', exact:true}).isChecked());
+	await button(page, 'Review changes').click();
+	await dialog.getByText('Camera events will stay off until a target is selected.').waitFor();
+	await dialog.getByRole('button', {name:'Cancel'}).click();
+	await page.getByRole('checkbox', {name:/Back yard/}).check();
+	await porch.check();
+	await page.getByRole('checkbox', {name:/Back yard/}).uncheck();
+	await page.getByRole('heading', {name:'Event cameras · 1'}).waitFor();
+	await button(page, 'Review changes').click();
+	await dialog.getByText('Enable · Camera events').waitFor();
+	await dialog.getByText('Add events from porch').waitFor();
+	await button(page, 'Save changes').click();
+	await page.getByText('Device permissions saved.').waitFor();
+	assert.deepEqual(sent[0].event_cameras, ['porch']);
+	assert.deepEqual(sent[0].cameras, []);
+	assert.ok(sent[0].grants.includes('event_read'));
+	assert.ok(await porch.isChecked());
+	// Ticking and clearing a box leaves nothing to save.
+	await page.getByRole('checkbox', {name:/Back yard/}).check();
+	await page.getByRole('checkbox', {name:/Back yard/}).uncheck();
+	assert.equal(await button(page, 'Review changes').count(), 0);
+	// Turning the permission off removes its cameras.
+	await grant.uncheck();
+	await button(page, 'Review changes').click();
+	await dialog.getByText('Remove events from porch').waitFor();
+	await button(page, 'Save changes').click();
+	await page.getByText('Device permissions saved.').waitFor();
+	assert.deepEqual(sent[1].event_cameras, []);
+	assert.ok(!sent[1].grants.includes('event_read'));
+
+	// Without the camera service the owner can still type an exact ID or remove a saved one.
+	offline.add('/camera-events/cameras');
+	await button(page, 'Refresh permissions').click();
+	await grant.check();
+	await page.getByText(/Camera service unavailable/).waitFor();
+	const entry = page.getByLabel('Event cameras', {exact:true});
+	await entry.fill('camera.porch');
+	await button(page, 'Add to Event cameras').click();
+	await page.getByText(/Enter the camera ID used by the camera service/).waitFor();
+	await entry.fill('yard');
+	await entry.press('Enter');
+	await page.getByRole('heading', {name:'Event cameras · 1'}).waitFor();
+	await button(page, 'Remove yard').click();
+	await page.getByRole('heading', {name:'Event cameras · 0'}).waitFor();
+});
+
 test('saved views identify approved and automatic sources and a stale reference cannot confirm a save', async t => {
 	const {page, state, consent, save} = await profileGallery(t, 1024, true);
 	await page.getByText('Approved capture').waitFor();
