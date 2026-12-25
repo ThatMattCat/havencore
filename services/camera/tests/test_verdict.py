@@ -222,6 +222,24 @@ class Message(unittest.TestCase):
         text, _ = self.text(event([known()]), notes=verdict.notes_for(notes, "front"))
         self.assertTrue(text.endswith("Household notes: \nDeliveries by day are normal.\nFor this camera: The post comes at ten."))
 
+    def test_a_subject_that_never_moved_is_pointed_out(self):
+        data = event([person(zones=OUTSIDE, tracks=["p1"])])
+        box = lambda n: [0.86 + 0.001 * (n % 3), 0.67, 0.99, 0.995]  # noqa: E731
+        data["analysis"]["tracks"] = [{"id": "p1", "label": "person",
+                                       "points": [{"t": n * 200, "box": box(n)} for n in range(40)]}]
+        found = verdict.facts(data)
+        self.assertTrue(found["subjects"][0]["stayed_put"])
+        text, _ = verdict.describe(found)
+        self.assertIn("Movement: it stayed in one place the whole time, so it may be a still object.", text)
+        # A walk across the picture is not.
+        data["analysis"]["tracks"][0]["points"] = [
+            {"t": n * 200, "box": [0.1 + n * 0.01, 0.4, 0.15 + n * 0.01, 0.8]} for n in range(40)
+        ]
+        found = verdict.facts(data)
+        self.assertFalse(found["subjects"][0]["stayed_put"])
+        self.assertNotIn("Movement:", verdict.describe(found)[0])
+        self.assertTrue(verdict.judge(data, NOTES, Fake(good()))["facts"]["subjects"][0]["stayed_put"] is False)
+
     def test_joined_pieces_and_a_weak_join(self):
         joined = person(joins=[{"strength": 0.92}, {"strength": 0.52}])
         joined["tracks"] = ["a", "b", "c"]

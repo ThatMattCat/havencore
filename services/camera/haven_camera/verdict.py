@@ -42,6 +42,10 @@ MAX_SUBJECTS = 8
 MAX_MOVES = 8
 # A join weaker than this is pointed out to the model.
 WEAK_JOIN = 0.6
+# A subject whose foot point stayed within this share of the picture's
+# width and height, ignoring the odd partial box, did not go anywhere. The
+# analysis uses the same limits for "static".
+STILL = (0.015, 0.03)
 MAX_NOTES = 1000
 MAX_REASON = 240
 MAX_FEEDBACK = 300
@@ -69,6 +73,7 @@ Guidance:
 - "Unknown" means a usable face matched nobody enrolled.
 - "In none of the drawn areas" means the owner has drawn no area where the subject was. It does not mean off the property. The position is then not known: say so, and do not call it on or off the property.
 - When the camera has no drawn areas at all, no position is known. Then do not say where a subject was, such as on the property, at the door or on the street. Judge from who, when and how long.
+- A subject that stayed in one place the whole time may be a still object mistaken for a person or an animal. Keep the level the other facts give, and say in the reason that it did not move and may be an object.
 - A crossing marked inferred was not seen and is less certain.
 - A weak join means the pieces of one subject might be two different people.
 - Household notes are the owner's own words about what is normal here. They outweigh the levels above. With no notes, use this guidance alone.
@@ -228,6 +233,21 @@ def _span(row) -> tuple:
     return points[0]["t"], points[-1]["t"]
 
 
+def _stayed_put(row, tracks: dict) -> bool:
+    """Did this subject stay in one place? A still object that the analysis
+    took for a person, because a face was once seen on it, looks like this."""
+    if "points" in row:
+        points = row["points"]
+    else:
+        points = [p for i in row.get("tracks") or () for p in (tracks.get(i) or {}).get("points", ())]
+    if len(points) < 3:
+        return False
+    xs = sorted((p["box"][0] + p["box"][2]) / 2 for p in points)
+    ys = sorted(p["box"][3] for p in points)
+    trim = len(points) // 10
+    return xs[-1 - trim] - xs[trim] < STILL[0] and ys[-1 - trim] - ys[trim] < STILL[1]
+
+
 def _who(row) -> tuple:
     """(who, name): recognised, unknown, no_usable_face or not_checked."""
     if row.get("label") != "person":
@@ -253,6 +273,7 @@ def facts(data: dict, dark=None) -> dict:
 
     info = analysis.get("zones")
     rows = _rows(analysis)
+    tracks = {t.get("id"): t for t in analysis.get("tracks") or ()}
     subjects = []
     for row in rows:
         if row.get("static") or row.get("ignored"):
@@ -291,6 +312,7 @@ def facts(data: dict, dark=None) -> dict:
                 for c in tagged.get("crossings", ())
             ],
             "tags": list(tagged.get("tags", ())),
+            "stayed_put": _stayed_put(row, tracks),
             "pieces": len(row.get("tracks") or [1]),
             "weakest_join": min((j["strength"] for j in joins), default=None),
         }
@@ -425,6 +447,8 @@ def describe(found: dict, notes: str = "") -> tuple:
         parts.append(f"In view from {subject['from']} to {subject['to']} ({subject['seconds']} s).")
         if found["zones"]:
             parts.append(_position(subject))
+        if subject["stayed_put"] and subject["label"] != "vehicle":
+            parts.append("Movement: it stayed in one place the whole time, so it may be a still object.")
         if subject["pieces"] > 1:
             weakest = subject["weakest_join"]
             weak = weakest is not None and weakest < WEAK_JOIN
@@ -589,6 +613,7 @@ def _kept(found: dict, subject=None) -> dict:
                 "who": s["name"] if s["who"] == "recognised" else s["who"],
                 "from": s["from"],
                 "seconds": s["seconds"],
+                "stayed_put": s["stayed_put"],
                 "areas": [x["name"] for x in s["stays"]],
                 "crossings": [
                     f"{c['direction']} {c['name']} {c['at']}" + (" inferred" if c["inferred"] else "")
