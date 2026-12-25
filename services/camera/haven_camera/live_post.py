@@ -21,6 +21,8 @@ import numpy as np
 import onnxruntime as ort
 from PIL import Image
 
+from . import subjects as grouping
+
 # YOLOX-L, Apache-2.0, from the Megvii-BaseDetection/YOLOX 0.1.1rc0 release.
 MODEL = Path(os.environ.get("CAMERA_CLEAR_MODEL", "/models/yolox_l.onnx"))
 MODEL_SHA256 = "7860ae79de6c89a3c1eb72ae9a2756c0ccfbe04b7791bb5880afabd97855a411"
@@ -457,6 +459,35 @@ def crop_rgb(frame, x0, y0, x1, y1):
     return small.to_ndarray(format="rgb24")
 
 
+def colourless(frame):
+    """Is this picture grey, as infrared night video is?"""
+    if frame.format.name not in ("yuv420p", "yuvj420p"):
+        return False
+    for plane in frame.planes[1:3]:
+        chroma = np.frombuffer(plane, np.uint8).reshape(-1, plane.line_size)[::16, ::16]
+        if float(np.abs(chroma.astype(np.int16) - 128).mean()) > 2.0:
+            return False
+    return True
+
+
+def join_subjects(rows, size, parts, finder):
+    """Group the tracks into subjects and give each person subject one face vote."""
+    by_id = {t["id"]: t for t in rows}
+    forbid = set()
+    while True:
+        found, apart = grouping.group(rows, size, parts, finder.people, forbid)
+        split = False
+        for subject in found:
+            if subject["label"] == "person" and not finder.pool(subject, by_id):
+                # Two names in one subject: the join was wrong. Keep every
+                # pair of its tracks apart and group again.
+                ids = subject["tracks"]
+                forbid.update(frozenset((a, b)) for a in ids for b in ids if a != b)
+                split = True
+        if not split:
+            return found, apart
+
+
 def post(path, files, fields=()):
     boundary = uuid.uuid4().hex
     body = b""
@@ -490,6 +521,8 @@ class FaceFinder:
     def __init__(self):
         self.queue = []
         self.tracks = {}
+        self.views = {}  # track id -> its saved views, best first
+        self.people = {}  # track id -> the enrolled person its own views matched
         self.summary = {"regions": 0, "requests": 0, "errors": 0, "seconds": 0.0}
 
     def add(self, track, t, rgb):
@@ -593,22 +626,77 @@ class FaceFinder:
                     if row.get(key) is not None:
                         entry[key] = row[key]
                 track["faces"].append(entry)
-            if reply is None:
-                track["face_result"] = "service_unavailable"
-            elif reply.get("found"):
-                track["name"] = reply["name"]
-                track["confidence"] = round(reply["confidence"], 3)
-                track["face_result"] = "recognised"
-            else:
-                track["face_result"] = reply.get("reason") or "unknown_person"
-                if reply.get("confidence") is not None:
-                    track["nearest_confidence"] = round(reply["confidence"], 3)
-            if reply and reply.get("agreement") is not None:
-                track["face_agreement"] = reply["agreement"]
+                view["file"] = entry["file"]
+            self.views[track["id"]] = views
+            if reply and reply.get("found"):
+                self.people[track["id"]] = reply.get("person_id") or reply["name"]
+            self.verdict(track, reply)
             for entry, score in zip(track["faces"], (reply or {}).get("view_scores", [])):
                 if score is not None:
                     entry["match"] = score
         return self.summary
+
+    @staticmethod
+    def verdict(row, reply):
+        """Write one face vote onto a track or a subject."""
+        if reply is None:
+            row["face_result"] = "service_unavailable"
+        elif reply.get("found"):
+            row["name"] = reply["name"]
+            row["confidence"] = round(reply["confidence"], 3)
+            row["face_result"] = "recognised"
+        else:
+            row["face_result"] = reply.get("reason") or "unknown_person"
+            if reply.get("confidence") is not None:
+                row["nearest_confidence"] = round(reply["confidence"], 3)
+        if reply and reply.get("agreement") is not None:
+            row["face_agreement"] = reply["agreement"]
+
+    def pool(self, subject, tracks):
+        """One face vote for a subject over the best views of all its tracks.
+
+        Returns False when the pooled views matched different people, which
+        means the join was wrong.
+        """
+        members = [tracks[i] for i in subject["tracks"]]
+        for key in ("face_frames", "face_detected", "face_usable"):
+            if any(key in t for t in members):
+                subject[key] = sum(t.get(key, 0) for t in members)
+        with_faces = [t for t in members if t.get("faces")]
+        if not with_faces:
+            return True
+        if len(with_faces) == 1:
+            # One track's views were already voted on. Do not ask twice.
+            track = with_faces[0]
+            subject["faces"] = [f["file"] for f in track["faces"]]
+            for key in ("name", "confidence", "face_result", "nearest_confidence", "face_agreement"):
+                if key in track:
+                    subject[key] = track[key]
+            return True
+        views = sorted(
+            (v for t in with_faces for v in self.views[t["id"]]),
+            key=lambda c: c["rank"],
+            reverse=True,
+        )
+        if views[0]["rank"][0]:
+            views = [c for c in views if c["rank"][0]]
+        chosen = []
+        for view in views:
+            if len(chosen) < FACE_VIEWS and all(abs(view["t"] - c["t"]) >= FACE_SPACING_MS for c in chosen):
+                chosen.append(view)
+        reply = self.call(
+            "/api/track-faces/identify",
+            [c["jpeg"] for c in chosen],
+            [("boxes", json.dumps([c["row"]["box"] for c in chosen]))],
+        )
+        if reply and reply.get("reason") == "conflicting_views":
+            return False
+        subject["faces"] = [c["file"] for c in chosen]
+        self.verdict(subject, reply)
+        scores = (reply or {}).get("view_scores", [])
+        if any(score is not None for score in scores):
+            subject["face_matches"] = scores
+        return True
 
 
 def process(directory: Path):
@@ -621,6 +709,7 @@ def process(directory: Path):
     fresh = data.get("state") == "recorded"
     segments = data["clear"]["segments"]
     detector, tracks, finder = Detector(), Tracks(), FaceFinder()
+    looks = grouping.Looks()
     pending = []
     width, height = segments[0]["size"]
     play_w = min(PLAY_WIDTH, width) // 2 * 2
@@ -702,6 +791,18 @@ def process(directory: Path):
                         for w in holds or windows[-wide:]:
                             if w[2] * w[3] == area or not holds:
                                 hot[w] = max(hot[w], t + HOT_MS)
+                    # Clothing colours of each person and animal, for joining
+                    # the pieces of a broken track afterwards.
+                    grey = None
+                    for track in tracks.live:
+                        point = track["points"][-1]
+                        if track["label"] not in grouping.JOIN_LABELS or point["t"] != int(t):
+                            continue
+                        region = grouping.body_region(point["box"], width, height)
+                        if region:
+                            if grey is None:
+                                grey = colourless(frame)
+                            looks.add(track["id"], crop_rgb(frame, *region), grey)
                     pending.append((t, frame))
                     for track in tracks.live if FACE_URL else ():
                         points = track["points"]
@@ -734,6 +835,10 @@ def process(directory: Path):
         # A face proves a person who stood still is not part of the scenery.
         if track.get("face_detected"):
             track["static"] = False
+    looks.finish(rows)
+    found, apart = join_subjects(
+        rows, (width, height), [(s["start"], s["end"]) for s in segments], finder
+    )
     data = json.loads(path.read_text())
     data["analysis"] = {
         "source": "clear",
@@ -745,6 +850,8 @@ def process(directory: Path):
         "detector": detector.report(),
         "tiles_skipped": skipped,
         "tracks": rows,
+        "subjects": found,
+        "apart": apart,
         "faces": face_summary,
         "seconds": round(time.time() - started, 1),
     }
@@ -754,10 +861,8 @@ def process(directory: Path):
         "size": [play_w, play_h],
         "bytes": (directory / "play.mp4").stat().st_size,
     }
-    data["clear_labels"] = {}
-    for track in rows:
-        if not track["static"]:
-            data["clear_labels"][track["label"]] = data["clear_labels"].get(track["label"], 0) + 1
+    # One person in three pieces counts once.
+    data["clear_labels"] = grouping.counts(data["analysis"])
     data["state"] = "analysed"
     report = data["analysis"]["detector"]
     if (

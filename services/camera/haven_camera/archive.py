@@ -23,6 +23,8 @@ import threading
 import time
 from pathlib import Path
 
+from . import subjects
+
 FINAL = ("analysed", "fluent_only", "analysis_failed", "empty")
 EVENT_ID = re.compile(r"^[0-9]{8}-[0-9]{6}-[a-z0-9_]{1,48}$")
 TEMP = ".tmp-"
@@ -38,9 +40,12 @@ def summary(data: dict, has_video: bool) -> dict:
     data = dict(data)
     data.pop("fluent", None)
     data.pop("clear", None)
-    tracks = (data.pop("analysis", None) or {}).get("tracks", [])
-    data["names"] = sorted({t["name"] for t in tracks if t.get("name")})
-    data["tracks"] = len([t for t in tracks if not t.get("static")])
+    analysis = data.pop("analysis", None) or {}
+    tracks = analysis.get("tracks", [])
+    # Count subjects (one person in several pieces is one). Events analysed
+    # before tracks were grouped have none and count their tracks.
+    data["names"] = subjects.names(analysis)
+    data["tracks"] = sum(subjects.counts(analysis).values())
     data["faces"] = sum(len(t.get("faces") or ()) for t in tracks)
     data["has_video"] = has_video
     return data
