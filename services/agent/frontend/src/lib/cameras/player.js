@@ -88,6 +88,13 @@ export function zoomAbout(before, pan, after, cx = before.vw / 2, cy = before.vh
 	return clampPan(after, cx - fx * after.sw, cy - fy * after.sh);
 }
 
+/** The pan after the viewport changed size (a resize, a turned phone, full screen): what was in the middle stays in the middle. */
+export function recentre(before, pan, after) {
+	if (!before.sw || !before.sh) return clampPan(after, 0, 0);
+	const fx = (before.vw / 2 - pan.px) / before.sw, fy = (before.vh / 2 - pan.py) / before.sh;
+	return clampPan(after, after.vw / 2 - fx * after.sw, after.vh / 2 - fy * after.sh);
+}
+
 /** A zoom within its limits, in quarter steps. */
 export const snapZoom = (zoom) => clamp(Math.round(zoom * 4) / 4, ZOOM_MIN, ZOOM_MAX);
 

@@ -21,7 +21,7 @@
 	import { COLORS, drawOverlay } from '$lib/cameras/overlay.js';
 	import {
 		ZOOM_MAX, ZOOM_MIN, aim, boxNear, boxOf, clamp, clampPan, clock, ease, frame, lanesOf, momentOf, nextSpeed,
-		panTo, pans, ratioOf, secondsOf, shapeWords, snapZoom, tallness, windowOf, zoomAbout, zoomWords
+		panTo, pans, ratioOf, recentre, secondsOf, shapeWords, snapZoom, tallness, windowOf, zoomAbout, zoomWords
 	} from '$lib/cameras/player.js';
 	import { prefs, remember } from '$lib/cameras/prefs.svelte.js';
 	import { homeClock } from '$lib/cameras/words.js';
@@ -36,6 +36,7 @@
 		wide = false, // the list is hidden to give the player the width
 		onwide = undefined, // () => switch that. Left out: the button is not shown.
 		cards = false, // subject cards follow below: leave room for the first one's head
+		onmissing = undefined, // () => the worker says the video is not there (404)
 		notice = null, // { icon, title, text, tone } over the still, when there is no clip to play
 		children // one action for the notice
 	} = $props();
@@ -153,8 +154,11 @@
 			const above = stage.getBoundingClientRect().top - host.getBoundingClientRect().top;
 			left = (pane ? pane.clientHeight : window.innerHeight) - above - (controls?.offsetHeight ?? 0) - (cards ? 112 : 18);
 		}
-		if (Math.abs(stage.clientWidth - width) >= 0.5) width = stage.clientWidth;
-		if (Math.abs(left - room) >= 1) room = left;
+		const before = view, wider = Math.abs(stage.clientWidth - width) >= 0.5, taller = Math.abs(left - room) >= 1;
+		if (wider) width = stage.clientWidth;
+		if (taller) room = left;
+		// A picture that was put somewhere by hand keeps its middle in the middle.
+		if ((wider || taller) && before.vw) pan = recentre(before, pan, view);
 	}
 
 	onMount(() => {
@@ -282,6 +286,7 @@
 		}
 		playing = false;
 		broken = why;
+		if (why === 'gone') onmissing?.();
 	}
 
 	function again() {
@@ -320,6 +325,15 @@
 		draw();
 	}
 
+	// Keep a drag when the pointer leaves the element. A pointer that is already gone cannot be kept.
+	function capture(element, e) {
+		try {
+			element.setPointerCapture(e.pointerId);
+		} catch {
+			// The drag still works while the pointer is over the element.
+		}
+	}
+
 	const pointers = new Map();
 	let drag = null, pinch = 0, tapped = 0;
 	const apart = () => {
@@ -329,7 +343,7 @@
 
 	function down(e) {
 		if (e.button > 0 || e.target.closest('.navi, .zoom, .notice')) return;
-		stage.setPointerCapture(e.pointerId);
+		capture(stage, e);
 		pointers.set(e.pointerId, [e.clientX, e.clientY]);
 		if (pointers.size === 1) drag = { x: e.clientX, y: e.clientY, px: pan.px, py: pan.py, moved: false };
 		else if (pointers.size === 2) pinch = apart().far / zoom;
@@ -396,7 +410,7 @@
 		draw();
 	}
 	function naviDown(e) {
-		e.currentTarget.setPointerCapture(e.pointerId);
+		capture(e.currentTarget, e);
 		navigate(e);
 	}
 	const naviMove = (e) => { if (e.currentTarget.hasPointerCapture(e.pointerId)) navigate(e); };
@@ -407,7 +421,7 @@
 		seekTo(clamp((e.clientX - box.left) / box.width, 0, 1) * length);
 	}
 	function scrubDown(e) {
-		scrub.setPointerCapture(e.pointerId);
+		capture(scrub, e);
 		scrubTo(e);
 	}
 	const scrubMove = (e) => { if (scrub.hasPointerCapture(e.pointerId)) scrubTo(e); };
@@ -744,7 +758,7 @@
 		.viewbar { order: 6; margin-top: 0; gap: 6px; }
 		.viewbar .sp { display: none; }
 		.player .controls .seg { order: -2; flex-wrap: nowrap; }
-		.player .controls .seg button { padding: 11px 16px; }
+		.player .controls .seg button { padding: 11px 16px; min-height: 44px; }
 		.player .controls .follow { order: -1; }
 		.layers { flex: 1 0 100%; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; gap: 6px; }
 		.layers::-webkit-scrollbar { display: none; }

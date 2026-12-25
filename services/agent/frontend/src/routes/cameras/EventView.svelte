@@ -14,7 +14,7 @@
 	import { LEVEL_WORDS } from '$lib/ui/words.js';
 	import { media } from '$lib/cameras/api.js';
 	import { cameraOf, levelOf } from '$lib/cameras/format.js';
-	import { answer, judge, opened, reanalyse, retag, retry } from '$lib/cameras/event.svelte.js';
+	import { answer, judge, opened, reanalyse, recheck, retag, retry } from '$lib/cameras/event.svelte.js';
 	import { clock, ratioOf, secondsOf, shapeWords } from '$lib/cameras/player.js';
 	import { prefs, remember } from '$lib/cameras/prefs.svelte.js';
 	import { arrange, decidingId, headingOf, seconds, startOf, subjectsOf } from '$lib/cameras/subjects.js';
@@ -256,7 +256,7 @@
 		{/if}
 
 		{#key detail.id}
-			<PanoramaPlayer bind:this={player} event={detail} subjects={ordered} {wide} {onwide} zones={hasZones ? zones : null} {camera} bind:chosen {lit} cards={groups.main.length > 0} {notice}>
+			<PanoramaPlayer bind:this={player} event={detail} subjects={ordered} {wide} {onwide} onmissing={() => recheck(detail.id)} zones={hasZones ? zones : null} {camera} bind:chosen {lit} cards={groups.main.length > 0} {notice}>
 				{#if notice?.live}<a class="btn sm" href="/cameras/live?cam={encodeURIComponent(detail.camera)}">Watch live</a>
 				{:else if notice?.again && canAnalyse}<button class="btn sm" disabled={opened.busy === 'analyse'} onclick={() => reanalyse(detail.id)}>Analyse the video again</button>{/if}
 			</PanoramaPlayer>

@@ -160,6 +160,21 @@ async function act(name, run) {
 	}
 }
 
+/**
+ * An action failed. When the worker says the event is not there (404), it
+ * was deleted meanwhile: read it again, so that the view says so instead of
+ * offering more actions on it.
+ */
+function failed(id, error, text) {
+	fail(text);
+	if (error?.status === 404 && opened.id === id) open(id);
+}
+
+/** The event's video is missing: read the report again, in case the whole event is gone. */
+export function recheck(id) {
+	if (opened.id === id) return open(id);
+}
+
 /** Ask for this event's verdict again from its stored report. No video is read. */
 export const judge = (id) => act('judge', async () => {
 	try {
@@ -168,7 +183,7 @@ export const judge = (id) => act('judge', async () => {
 		if (result === 'no_verdict') fail('The model gave no verdict this time.');
 		else show('Judged again.');
 	} catch (error) {
-		fail(`Could not judge: ${error.message}`);
+		failed(id, error, `Could not judge: ${error.message}`);
 	}
 });
 
@@ -188,7 +203,7 @@ export const answer = (id, right, should) => act('answer', async () => {
 		refresh();
 		if (right === undefined && should === undefined) show('Note saved.');
 	} catch (error) {
-		fail(`Could not save: ${error.message}`);
+		failed(id, error, `Could not save: ${error.message}`);
 	}
 });
 
@@ -201,7 +216,7 @@ export const unanswer = (id) => act('answer', async () => {
 		refresh();
 		show('Your answer was removed.');
 	} catch (error) {
-		fail(`Could not remove: ${error.message}`);
+		failed(id, error, `Could not remove: ${error.message}`);
 	}
 });
 
@@ -236,7 +251,7 @@ export const retag = (id) => act('retag', async () => {
 		await open(id);
 		show('The current zones were applied.');
 	} catch (error) {
-		fail(`The zones were not applied: ${error.message}`);
+		failed(id, error, `The zones were not applied: ${error.message}`);
 	}
 });
 
@@ -251,7 +266,7 @@ export const reanalyse = (id) => act('analyse', async () => {
 		awaitAnalysis(id);
 		show('The video will be analysed again. This takes a minute or two.');
 	} catch (error) {
-		fail(`Not queued for analysis: ${error.message}`);
+		failed(id, error, `Not queued for analysis: ${error.message}`);
 	}
 });
 

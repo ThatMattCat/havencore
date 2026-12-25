@@ -20,7 +20,8 @@
 	let why = $state(false);
 
 	const verdict = $derived(event.verdict);
-	const feedback = $derived(event.feedback);
+	// An answer that was taken back leaves nothing to show.
+	const feedback = $derived(event.feedback && (event.feedback.right != null || event.feedback.note) ? event.feedback : null);
 	const busy = $derived(opened.busy === 'answer');
 	const offset = $derived(event.video?.offset_ms ?? 0);
 	const said = $derived(!feedback ? 'Was this right?' : feedback.right === true ? 'You said right' : feedback.right === false ? 'You said wrong' : 'You left a note');
