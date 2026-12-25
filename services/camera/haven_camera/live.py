@@ -42,7 +42,7 @@ from urllib.parse import quote
 
 from PIL import Image, ImageDraw
 
-from . import __version__
+from . import __version__, zones
 from .archive import FINAL, Archive, Unavailable, detached, summary, tree
 from .cpu import CpuDetector
 from .detection import SCAN_MS, Scanner, StaleFrame
@@ -602,6 +602,10 @@ class State:
         self.share: Archive | None = None
         self.archiving = None  # event being moved to the share
         self.deleting = set()
+        self.tagging = None  # event whose tags are being rewritten
+        self.tag_lock = asyncio.Lock()
+        self.retag = {"running": False}  # the last "re-tag a camera" job
+        self.tasks = set()
         self.archive = {"last_archived_at": None, "last_event": None, "waiting": 0,
                         "local_bytes": None, "last_error": None}
 
@@ -616,6 +620,7 @@ class State:
             or self.job == event
             or event in self.jobs._queue
             or event in self.deleting
+            or event == self.tagging
         )
 
     def save(self):
@@ -689,6 +694,7 @@ class State:
             "queued": self.jobs.qsize(),
             "counts": dict(self.counts),
             "quiet_ms": QUIET_MS,
+            "retag": self.retag,
             "archive": self.archive_state(),
         }
 
@@ -923,7 +929,7 @@ async def analyse_forever(state: State):
         state.job = event  # set before any wait, so the archiver leaves it alone
         started = time.time()
         try:
-            while state.archiving == event:
+            while event in (state.archiving, state.tagging):
                 await asyncio.sleep(0.5)
             share = state.share
             directory = EVENTS / event
@@ -952,6 +958,70 @@ async def analyse_forever(state: State):
         except Exception as error:  # noqa: BLE001
             log("analysis failed", event, type(error).__name__)
         state.job = None
+
+
+async def retag_event(state: State, event: str) -> str:
+    """Re-apply the camera's shapes to one stored event, wherever it is.
+
+    Only event.json is rewritten. Returns "tagged", "unchanged", "skipped"
+    (no analysis), "busy" (recording, queued, being analysed, moved or
+    deleted: an analysis tags it anyway), "unavailable" (on the share, which
+    is away), "missing" or "failed".
+    """
+    async with state.tag_lock:
+        if state.busy(event) or state.archiving == event:
+            return "busy"
+        state.tagging = event  # keeps the archiver and the analysis away
+        try:
+            directory = EVENTS / event
+            if (directory / "event.json").is_file():
+                return await asyncio.to_thread(zones.retag, directory, MEDIA)
+            share = state.share
+            if share is None or not share.has(event):
+                return "missing"
+
+            def work():
+                result = zones.retag(share.events / event, MEDIA)
+                if result == "tagged":
+                    share.refresh(event)  # the list row carries the tags
+                return result
+
+            try:
+                return await asyncio.to_thread(share.call, work, 30)
+            except Unavailable:
+                return "unavailable"
+        except FileNotFoundError:
+            return "missing"
+        except (OSError, ValueError, KeyError) as error:
+            log("re-tag failed", event, type(error).__name__)
+            return "failed"
+        finally:
+            state.tagging = None
+
+
+def events_of(state: State, camera: str) -> list[str]:
+    """Every event of one camera, local or on the share, oldest first."""
+    here = {p.name for p in EVENTS.iterdir()} if EVENTS.exists() else set()
+    names = here | set(state.share.names() if state.share else ())
+    return sorted(n for n in names if EVENT_ID.match(n) and n[16:] == camera)
+
+
+async def retag_camera(state: State, camera: str, names: list[str]):
+    """Re-tag every event of one camera in the background, one at a time."""
+    info = state.retag
+    started = time.time()
+    try:
+        for name in names:
+            result = await retag_event(state, name)
+            info[result] = info.get(result, 0) + 1
+            info["done"] += 1
+            info["seconds"] = round(time.time() - started, 1)
+            await asyncio.sleep(0)  # capture and the API come first
+    finally:
+        info["running"] = False
+        info["finished_at"] = datetime.now().astimezone().isoformat(timespec="seconds")
+        log("re-tagged", camera, {k: v for k, v in info.items() if isinstance(v, int)},
+            f"{time.time() - started:.1f}s")
 
 
 def local_events():
@@ -1015,7 +1085,7 @@ async def archive_forever(state: State):
 
 
 def build_app(state: State):
-    from fastapi import FastAPI, HTTPException
+    from fastapi import Body, FastAPI, HTTPException
     from fastapi.responses import FileResponse, Response
 
     app = FastAPI(title="HavenCore camera", version=__version__)
@@ -1178,6 +1248,8 @@ def build_app(state: State):
             raise HTTPException(409, "event is still recording")
         if state.archiving == event:
             raise HTTPException(409, "This event is being moved to the share. Try again shortly.")
+        if state.tagging == event:
+            raise HTTPException(409, "This event is being re-tagged. Try again shortly.")
         state.deleting.add(event)  # keeps the archiver away until both copies are gone
         try:
             if share and share.has(event):
@@ -1299,6 +1371,75 @@ def build_app(state: State):
         state.save()
         log("camera removed", camera)
         return {"removed": camera}
+
+    def known(camera: str) -> str:
+        """A camera that is watched, has shapes or has events."""
+        if not zones.CAMERA_ID.match(camera) or not (
+            camera in state.cams or camera in zones.read_all(MEDIA) or events_of(state, camera)
+        ):
+            raise HTTPException(404, "No such camera")
+        return camera
+
+    @app.get("/cameras/{camera}/zones")
+    def shapes(camera: str):
+        """The areas and lines drawn on this camera's picture, in 0..1 coordinates."""
+        found = zones.load(MEDIA, known(camera))
+        return {**found, "kinds": zones.KINDS, "events": len(events_of(state, camera))}
+
+    @app.put("/cameras/{camera}/zones")
+    def draw(camera: str, body: dict = Body(...)):
+        """Replace this camera's shapes. `revision`, when sent, must be the stored one."""
+        known(camera)
+        expected = body.get("revision")
+        if expected is not None and (isinstance(expected, bool) or not isinstance(expected, int)):
+            raise HTTPException(422, "revision must be a whole number")
+        try:
+            found = zones.save(MEDIA, camera, body, expected)
+        except ValueError as error:
+            raise HTTPException(422, str(error)) from None
+        except LookupError:
+            raise HTTPException(
+                409, "These shapes were changed elsewhere. Reload them before saving."
+            ) from None
+        log("zones saved", camera, "revision", found["revision"],
+            f"{len(found['areas'])} areas, {len(found['lines'])} lines")
+        return {**found, "kinds": zones.KINDS, "events": len(events_of(state, camera))}
+
+    @app.post("/events/{event}/retag")
+    async def retag(event: str):
+        """Re-apply the camera's current shapes to one event. No video is read."""
+        await asyncio.to_thread(folder, event)
+        result = await retag_event(state, event)
+        if result == "unavailable":
+            raise HTTPException(503, "The recordings share is unavailable")
+        if result in ("missing", "failed"):
+            raise HTTPException(404 if result == "missing" else 500, f"Re-tag {result}")
+        return {"event": event, "result": result}
+
+    @app.post("/cameras/{camera}/retag")
+    async def retag_all(camera: str):
+        """Start re-tagging every event of this camera. `GET /retag` follows it."""
+        known(camera)
+        if state.retag.get("running"):
+            raise HTTPException(409, "A re-tag is already running")
+        names = events_of(state, camera)
+        state.retag = {
+            "running": True,
+            "camera": camera,
+            "revision": zones.load(MEDIA, camera)["revision"],
+            "started_at": datetime.now().astimezone().isoformat(timespec="seconds"),
+            "total": len(names),
+            "done": 0,
+            "seconds": 0.0,
+        }
+        task = asyncio.create_task(retag_camera(state, camera, names))
+        state.tasks.add(task)
+        task.add_done_callback(state.tasks.discard)
+        return state.retag
+
+    @app.get("/retag")
+    def retag_state():
+        return state.retag
 
     return app
 

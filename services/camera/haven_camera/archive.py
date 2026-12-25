@@ -23,7 +23,7 @@ import threading
 import time
 from pathlib import Path
 
-from . import subjects
+from . import subjects, zones
 
 FINAL = ("analysed", "fluent_only", "analysis_failed", "empty")
 EVENT_ID = re.compile(r"^[0-9]{8}-[0-9]{6}-[a-z0-9_]{1,48}$")
@@ -48,6 +48,9 @@ def summary(data: dict, has_video: bool) -> dict:
     data["tracks"] = sum(subjects.counts(analysis).values())
     data["faces"] = sum(len(t.get("faces") or ()) for t in tracks)
     data["has_video"] = has_video
+    tags = zones.row(analysis)
+    if tags:
+        data["zones"] = tags
     return data
 
 

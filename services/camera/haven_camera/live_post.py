@@ -22,6 +22,7 @@ import onnxruntime as ort
 from PIL import Image
 
 from . import subjects as grouping
+from . import zones
 
 # YOLOX-L, Apache-2.0, from the Megvii-BaseDetection/YOLOX 0.1.1rc0 release.
 MODEL = Path(os.environ.get("CAMERA_CLEAR_MODEL", "/models/yolox_l.onnx"))
@@ -54,6 +55,7 @@ LOST_MS = 1500
 # roughly 260 px tall in the Clear picture.
 FACE_MIN_PERSON_PX = 260
 # Video of an event with nothing moving is deleted after its first analysis.
+MEDIA = Path(os.environ.get("CAMERA_MEDIA", "/media"))
 KEEP_EMPTY = os.environ.get("CAMERA_KEEP_EMPTY", "0").lower() in ("1", "true", "yes")
 FACE_VIEWS = 3
 FACE_SPACING_MS = 400
@@ -855,6 +857,9 @@ def process(directory: Path):
         "faces": face_summary,
         "seconds": round(time.time() - started, 1),
     }
+    # Where each subject was, from the shapes drawn on this camera's picture.
+    # This marks and counts. It never decides whether the video is kept.
+    zones.apply(data["analysis"], zones.load(MEDIA, data["camera"]), int(offset or 0))
     data["video"] = {
         "file": "play.mp4",
         "offset_ms": int(offset or 0),

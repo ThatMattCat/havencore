@@ -445,13 +445,16 @@ def group(tracks, size, parts=(), people=None, forbid=()):
 
 
 def counts(analysis):
-    """Moving things by label: subjects when grouped, tracks for older events."""
+    """Moving things by label: subjects when grouped, tracks for older events.
+
+    A subject that stayed inside an ignore area (see ``zones``) is left out.
+    """
     rows = analysis.get("subjects")
     if rows is None:
         rows = analysis.get("tracks", [])
     found = {}
     for row in rows:
-        if not row.get("static"):
+        if not row.get("static") and not row.get("ignored"):
             label = row.get("label", "object")
             found[label] = found.get(label, 0) + 1
     return found
