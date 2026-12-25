@@ -671,8 +671,8 @@ routes are for the dashboard only. There is no paired or display access.
 | `POST /cameras?device=<id>` | Watch a Home Assistant camera. 422 when it lacks sensors or the saved login cannot open its streams, 409 when already added |
 | `DELETE /cameras/<id>` | Stop watching a camera. Its events stay |
 | `GET /live.jpg?camera=<id>` | Latest Fluent key frame of one camera (the first when omitted). `X-Frame-Age-Ms` gives its age |
-| `GET /events` | Event list. Each row counts moving `tracks` and saved `faces` and has `stored` (`local` or `share`). Rows on the share also have `available` |
-| `GET /events/<id>` | One event report (`event.json`) |
+| `GET /events` | Event list. Each row counts moving subjects as `tracks` (one person in several joined tracks counts once), saved `faces` and the subjects' `names`, and has `stored` (`local` or `share`). Rows on the share also have `available`. Events analysed before 2026-12-25 count tracks |
+| `GET /events/<id>` | One event report (`event.json`). `analysis.tracks` are the tracks as tracked. `analysis.subjects` groups them: `id`, `label`, `type`, `tracks` (ids in time order), `static`, `start`, `end`, `joins` (`from`, `to`, `kind` of `hole`, `hidden`, `still` or `returned`, `gap_ms`, `strength`, `evidence`, `why`) and, for a person, the pooled `name`, `confidence`, `face_result` and `faces` (file names). `analysis.apart` lists refused joins. See the [join rule](../services/camera/README.md#live-worker) |
 | `GET /events/<id>/thumb.jpg`, `GET /events/<id>/faces/<file>.jpg` | Event thumbnail and saved face pictures |
 | `GET /events/<id>/video.mp4` | Playback video. `Range` requests are supported for seeking |
 | `GET /events/<id>/clear/<n>.mp4` | One original Clear recording file |

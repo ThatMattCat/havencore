@@ -32,10 +32,19 @@ The earlier shadow, pilot and visit work was removed on 2026-12-24. It is in git
    `face-recognition` to be [measured](../face-recognition/README.md#on-demand-identify).
    The best three views, at least 0.4 s apart, are identified and saved.
    Views that disagree name nobody.
-6. **Empty events.** When the first analysis of a new recording finds no
+6. **One person stays one person.** A person hidden for a moment, back
+   after leaving the picture, or cut by a hole in the camera stream ends up
+   as several tracks. [`subjects.py`](../../../services/camera/haven_camera/subjects.py)
+   joins them into one subject by time, position, clothing colour and the
+   face vote, and the faces of all its pieces go into one vote. Tracks in
+   view together or recognised as different people are never joined, and
+   any doubt leaves them apart. The tracks themselves are kept. The limits
+   and the reasons are in the [worker notes](../../../services/camera/README.md#live-worker).
+   Nothing is joined across events or cameras.
+7. **Empty events.** When the first analysis of a new recording finds no
    moving track and no face, the video is deleted. The report and thumbnail
    stay and the event is marked `empty`. `CAMERA_KEEP_EMPTY=1` keeps the video.
-7. **Share storage.** With `CAMERA_ARCHIVE` set, a finished event is copied
+8. **Share storage.** With `CAMERA_ARCHIVE` set, a finished event is copied
    to the network share, checked and then deleted locally. See
    [share storage](../../../services/camera/README.md#share-storage).
 
@@ -46,6 +55,12 @@ sensors, the event list (all cameras or one) and playback with overlays.
 "Add or remove a camera" lists Home Assistant's cameras. An added camera
 brings its sensors with it. Empty events and events with nothing moving are
 hidden by default, with a count. "Re-analyse" and "Delete" act on one event.
+
+An event lists one row per person, animal or vehicle. A person joined from
+several pieces has one path. The stretch where they were not seen is
+dotted, and each join is listed with its strength and the reason in plain
+words. "Gap" plays from just before it. Events analysed before 2026-12-25
+show one row per track until they are re-analysed.
 
 **Who is this?** on a saved face adds it to an enrolled or new person's
 gallery. The face service must find the face again and pass its quality

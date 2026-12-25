@@ -84,6 +84,49 @@ earlier shadow, pilot and Coral work was removed in 0.35.25 and is in git histor
   `<track>b.jpg` and `<track>c.jpg`. A track with no usable face saves no
   picture. Each track records `face_frames`, `face_detected`, `face_usable`,
   `faces`, `face_result` and `face_agreement`. Views that disagree name nobody.
+- **One person stays one person.** [`subjects.py`](haven_camera/subjects.py)
+  groups the person and animal tracks of one event into subjects after
+  tracking. `analysis.tracks` stays as tracked. `analysis.subjects` lists
+  each subject's `tracks` in time order and one `joins` row per pair of
+  neighbouring pieces: `kind`, `gap_ms`, `strength`, `evidence` and `why`
+  in plain words. `analysis.apart` lists up to 20 refused joins with the
+  reason. Every limit is at the top of `subjects.py` with a comment.
+  - **Never joined:** tracks in view at the same moment, tracks whose faces
+    matched different enrolled people, a person with an animal, and
+    vehicles (one subject per track).
+  - **Kinds.** `hole`: the camera sent nothing between two recorded parts
+    and the tracks stop and start within 1.5 s of it. `hidden`: not seen
+    for up to 8 s. `still`: a track that never moved continues one in the
+    same spot (box overlap of 0.5), so scenery read as a person cannot
+    swallow a passer-by. `returned`: both ends touch the same picture
+    border and the wait was 2 to 20 s.
+  - **Position.** The empty space between the box where one piece ends
+    and the box where the next begins must be under 0.5 body lengths plus
+    1.5 for each second of the wait. A body length is the longer side of
+    the larger box. Boxes that touch are 0 apart.
+  - **Appearance.** Each track keeps colour histograms of its torso and
+    legs at its start, at its end and overall (`look`). In daylight a
+    similarity under 0.45 refuses the join, and `returned` needs 0.65.
+    Infrared video has no colour (`look.grey`). There brightness counts
+    half, refuses only under 0.30 and never confirms a `returned` join.
+    Colour only compares neighbouring pieces. Between unrelated tracks of
+    one person in the same clothes it measured 0.11 to 0.95.
+  - **Faces.** Both tracks recognised as the same person make a join
+    strong (0.9) and allow `returned` at night.
+  - **Order.** Strongest joins first, none under 0.45. Two tracks that
+    cannot be one subject (in view together, different faces, too far to
+    walk, different clothes) are never brought together through a third
+    piece. When two such tracks fit a third about equally well (within
+    0.15), neither joins.
+  - **Pooled faces.** A person subject gets one face vote over the best
+    three views of all its tracks, at least 0.4 s apart. `name`,
+    `confidence`, `face_result` and `faces` (file names) are on the
+    subject. Each track keeps its own pictures and vote, so "Who is this?"
+    is unchanged. A pooled vote with two names undoes the join.
+  - **Counts.** `clear_labels`, and `tracks` and `names` in `/events`
+    rows, count subjects. Events analysed before 2026-12-25 have no
+    `subjects` and count tracks until they are re-analysed.
+  - **Not done.** Nothing is joined across events or cameras.
 - **Empty events.** When the first analysis of a new recording finishes on
   the GPU with no retry note, no face service error and no moving track,
   `clear/` and `play.mp4` are deleted. `event.json` and `thumb.jpg` stay,
@@ -115,7 +158,7 @@ earlier shadow, pilot and Coral work was removed in 0.35.25 and is in git histor
   `POST /cameras?device=<id>`, `DELETE /cameras/<id>`. `/live.jpg` and
   `/record` take `camera=<id>` and default to the first camera. `/health`
   has one row per camera under `cameras` and the Home Assistant link under
-  `home_assistant`. Each `/events` row counts moving `tracks` and saved
+  `home_assistant`. Each `/events` row counts moving subjects as `tracks` and saved
   `faces` and says where the event is (`stored`: `local` or `share`). The Events tab hides `empty` events and analysed events with
   neither by default and shows how many it hid. The filter deletes nothing.
 - **Code changes.** The package is bind-mounted. `docker compose restart camera`
@@ -127,10 +170,12 @@ earlier shadow, pilot and Coral work was removed in 0.35.25 and is in git histor
   `decoder`, `unpack`, `remux`, `worker`, `video`, `encoding`), the Fluent
   detector and tracker (`cpu`, `detection`, `motion`, `load`, `tracking`,
   `association`, `domain`, `scenario`) and the settings models (`settings`,
-  `settings_io`, `masking`, `face_views`).
+  `settings_io`, `masking`, `face_views`). `subjects.py` joins tracks and
+  `archive.py` moves events to the share.
 - **Tests.** The image has no test runner dependency. The unit tests use
   `unittest` with generated video and no camera:
-  `docker run --rm --network none --entrypoint python -v "$PWD/services/camera:/src:ro" -e PYTHONPATH=/src -w /src/tests --tmpfs /tmp havencore-camera:0.35.26-gpu -B -m unittest test_ingest test_load test_ring test_rtsp test_recovery test_settings test_archive test_sensors`.
+  `docker run --rm --network none --entrypoint python -v "$PWD/services/camera:/src:ro" -e PYTHONPATH=/src -w /src/tests --tmpfs /tmp havencore-camera:0.35.26-gpu -B -m unittest test_ingest test_load test_ring test_rtsp test_recovery test_settings test_archive test_sensors test_subjects`.
+  `test_subjects` joins hand-written track lists.
   `test_sensors` uses made-up registry rows and sensor states, with no Home Assistant.
   `test_archive` uses the container's `/dev/shm` as a stand-in mount point.
   `python3 -B -m unittest test_cam` in `scripts/` checks the login helper

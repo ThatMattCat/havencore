@@ -41,10 +41,20 @@ cameras. Frigate stays the independent recorder. Build in this order:
    close events, Fluent only supplies the live picture, the two backyard
    cameras are added, and more are added from the dashboard's Home
    Assistant list. See the [worker notes](../services/camera/README.md#live-worker).
-3. **One person stays one person.** Join tracks in a clip when a person
-   leaves view briefly, using time, position, appearance and face. Pool
-   their face views into one vote. Later, join across events and cameras
-   into a visit.
+3. **One person stays one person.** Built on 2026-12-25 for one event:
+   tracks are joined into subjects by time, position, clothing colour and
+   the face vote, and their faces are pooled into one vote. See the
+   [worker notes](../services/camera/README.md#live-worker). Still open:
+   - Check on real video that two different people stay two. No recorded
+     event has two people yet.
+   - Join across events and cameras into a visit. A person standing in
+     the back yard ran through six events in a row on 24 December. This
+     needs a visit record above events, each camera's clock offset, which
+     picture borders lead to which camera, and a person re-identification
+     embedding per track (a new GPU model), because clothing colour only
+     matches between neighbouring pieces of one clip. Face identity can
+     link enrolled people across cameras, but Duo 2 faces are often too
+     small.
 4. **Property lines and zones.** Draw lines and areas on the camera picture
    (the removed Geometry tab's editor is in git history, before `05d21ff`).
    Tag each track: on the street, crossed onto the property, at the door.

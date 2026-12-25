@@ -2,10 +2,12 @@
 
 ## Camera goals and status
 
-24 December 2026. The front camera and both backyard cameras run on the
+25 December 2026. The front camera and both backyard cameras run on the
 always-on `camera` worker. Real clips are recorded and analysed on GPU 4. One real night visit was
-followed as a single person path with three face pictures. A recognised
-face, a real animal and browser playback are still unverified.
+followed as a single person path with three face pictures. A person whose
+track breaks is now joined into one person per event. Keeping two
+different people apart and browser playback on the owner's own browser are
+still unverified.
 
 - **Trigger on the cameras' own sensors.** Since the evening of 24
   December each camera's person, vehicle and animal sensors, read from
@@ -44,9 +46,32 @@ face, a real animal and browser playback are still unverified.
   faces were 70 to 86 px wide. They matched nobody (0.10 to 0.29 against
   a 0.50 threshold) and disagreed with each other, so no name was given.
   A daylight or closer pass is needed to check a real match.
+- **One person stays one person.** Built on 2026-12-25. After tracking,
+  the pieces of one person (or animal) in an event are joined into a
+  subject by time, position, clothing colour and the face vote, and the
+  faces of all pieces go into one vote. The tracks are kept as tracked.
+  The 12 real person events of 24 December were re-analysed on the share:
+  25 moving person tracks and 4 still pieces became 12 people, one per
+  event. The 15:40 back
+  yard event went from three people to one, and the 15:56 one from five
+  to one in six pieces. Frames at both ends of all 17 joins show the same
+  clothing. Two joins are weaker and worth a look on the dashboard: the
+  second in `20261224-082941-front` (0.52) and the third in
+  `20261224-155638-backyard_left_cam` (0.64). Names did not change, except
+  that the unrecognised first piece of the 08:29 visit now belongs to the
+  recognised person. Furniture read as a still person stayed apart.
+  Analysis time is unchanged (55 s before and after on one 50 s clip), no
+  model was added and the original video files are byte for byte the same.
+  **Unverified:** every recorded person event shows one and the same
+  person, so no real video has tested that two different people stay
+  two. Only the unit tests cover it. Infrared joins are also untested on
+  real video, because the one night walk never broke. Nothing is joined
+  across events or cameras. Colour histograms cannot carry that: unrelated
+  tracks of one person in the same clothes scored 0.11 to 0.95.
 - **Review.** Dashboard → Cameras → Events shows live view, events and
-  playback with overlays. Events with nothing moving are hidden by default
-  with a count. "Who is this?" on a saved face adds it to an enrolled or
+  playback with overlays. A joined person is one row with one path, dotted
+  where they were not seen, and each join says why in plain words. Events
+  with nothing moving are hidden by default with a count. "Who is this?" on a saved face adds it to an enrolled or
   new person's gallery after the face service's checks, then re-analyses.
   The checks accept the best view of the 03:21 visit and refuse the other
   two. Nobody has been enrolled this way yet, so a real enrolment and the
