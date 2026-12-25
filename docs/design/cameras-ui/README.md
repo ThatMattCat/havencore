@@ -20,7 +20,7 @@ Steps are those of [the implementation plan](proposal.md#7-implementation-plan).
 
 | # | Step | State |
 |---|---|---|
-| 1 | Safety net: fixtures, tests, the no-cost bug fixes | not started |
+| 1 | Safety net: fixtures, tests, the no-cost bug fixes | done 2026-12-25 |
 | 2 | Shared styles and parts | not started |
 | 3 | Split `Events.svelte`, views as routes, state in the address | not started |
 | 4 | The new list | not started |
@@ -34,3 +34,23 @@ Steps are those of [the implementation plan](proposal.md#7-implementation-plan).
 | 12 | Zones editor | not started |
 | 13 | People pages on the shared parts | not started |
 | 14 | Polish and checks | not started |
+
+### Step 1, as built
+
+- `services/agent/frontend/tests/fixtures-cameras.js` holds invented camera
+  worker data (two cameras, eleven events of every kind). `tests/cameras-harness.js`
+  answers the worker's routes from memory, with switches for a refused
+  request, a share that is away, a worker that is down and a slow answer.
+  `tests/cameras.test.js` uses both. `tests/media/clip.webm` is a recorded
+  test pattern, not camera footage.
+- Fixed, each with a test: a refused delete (409, 503) closing the event as
+  if it had worked; a failed recording or camera removal saying nothing; an
+  event on a share that is away, or a deleted one, opening to nothing; a
+  refresh wiping the note typed under "Was this right?"; a slow answer in
+  Zones putting one camera's shapes under another; `btn sm` without a look;
+  requests from a hidden tab; overlapping refreshes; "No events yet" and
+  "0 watched" before the first answer; the lost "Added …" line after adding
+  a camera; "Jump" and "Gap" on a subject without track points; the duplicate
+  `conflicting_views` key.
+- Left for step 3, where the player is rebuilt: the overlay still redraws on
+  every frame.

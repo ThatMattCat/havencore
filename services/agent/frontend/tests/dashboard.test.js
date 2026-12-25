@@ -70,6 +70,9 @@ async function dashboard(t, width = 1366) {
 			return route.abort();
 		}
 		if (pathname.endsWith('/snapshot')) return route.fulfill({path: 'build/mark.svg'});
+		// The camera worker's pictures and clips: a drawing and a recorded test pattern.
+		if (/^\/api\/camera-events\/.+\.jpg$/.test(pathname)) return route.fulfill({path: 'build/mark.svg'});
+		if (/^\/api\/camera-events\/.+\.mp4$/.test(pathname)) return route.fulfill({path: 'tests/media/clip.webm', contentType: 'video/webm'});
 		if (pathname.startsWith('/api/')) {
 			if (pathname.startsWith('/api/permissions')) {
 				const headers = request.headers();
@@ -1002,6 +1005,12 @@ test('saved views identify approved and automatic sources and a stale reference 
 // A page can fit while one control clips text or folds a word in half.
 // Check the focused control and the actual text runs, including the
 // wrapping value over a native select and the space for a number spinner.
+// The Home Assistant stills list is the "All cameras" tab of the Cameras page.
+async function allCameras(page) {
+	await page.goto(origin+'/cameras');
+	await button(page,'All cameras').click();
+}
+
 async function readableFocus(control, minFont) {
 	const violations = await control.evaluate(async (el, minFont) => {
 		await document.fonts.ready;
@@ -1112,7 +1121,7 @@ test('Home Assistant first run lists every source without starting processing or
 		assert.equal(path,'camera.garden/snapshot');
 		return route.fulfill({body:jpeg,contentType:'image/jpeg'});
 	});
-	await page.goto(origin+'/cameras');
+	await allCameras(page);
 	const garden = page.getByRole('article',{name:'camera.garden',exact:true});
 	await page.getByText('2 of 5 available').waitFor();
 	assert.equal(await page.getByRole('article').count(),5);
@@ -1126,6 +1135,7 @@ test('Home Assistant first run lists every source without starting processing or
 	await button(garden,'Enable stills').press('Enter');
 	await button(garden,'Show still').waitFor();
 	await page.reload();
+	await button(page,'All cameras').click();
 	await button(garden,'Show still').waitFor();
 	assert.deepEqual(calls,['GET overview','PUT camera.garden/preview','GET overview']);
 	await button(garden,'Set location').click();
@@ -1155,7 +1165,7 @@ test('Home Assistant first run distinguishes outages, empty results and uncertai
 	let writes = 0;
 	await page.route(origin+'/api/cameras/overview',route => route.fulfill({json:data}));
 	await page.route(origin+'/api/cameras/camera.porch/preview', route => { writes++; return route.abort(); });
-	await page.goto(origin+'/cameras');
+	await allCameras(page);
 	await page.getByText(/registry unavailable/).waitFor();
 	await button(page,'Enable stills').click();
 	await page.getByText(/Could not verify/).waitFor();
@@ -1182,7 +1192,7 @@ test('Home Assistant stills close on hide and a changed identity can only be dis
 		requests++;
 		return route.fulfill({body:jpeg,contentType:'image/jpeg'});
 	});
-	await page.goto(origin+'/cameras');
+	await allCameras(page);
 	await button(page,'Show still').click();
 	const picture = page.getByRole('img',{name:'Requested still from Porch'});
 	await picture.waitFor();
