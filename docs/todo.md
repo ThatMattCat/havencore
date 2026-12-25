@@ -48,7 +48,9 @@ cameras. Frigate stays the independent recorder. Build in this order:
    - Check on real video that two different people stay two. No recorded
      event has two people yet.
    - Join across events and cameras into a visit. A person standing in
-     the back yard ran through six events in a row on 24 December. This
+     the back yard ran through six events in a row on 24 December. Since
+     2026-12-25 such events are linked on one camera (step 5), not
+     merged. Across cameras this still
      needs a visit record above events, each camera's clock offset, which
      picture borders lead to which camera, and a person re-identification
      embedding per track (a new GPU model), because clothing colour only
@@ -76,20 +78,51 @@ cameras. Frigate stays the independent recorder. Build in this order:
    - "Driveway Entrance 1" is crossed in the picture by traffic on the
      road behind it. Shorten it, or require a stay on the property after
      a crossing before a vehicle counts as having come onto it.
-   - A vehicle leaving or arriving alone is `notable`. Linking it to the
-     person recognised in a neighbouring event needs the visit record of
-     step 3.
-   - The detector called a cat a "bear" once, and the type is passed to
-     the model as detected.
-   - One face detection in 226 frames made the analysis count a still
-     object as a moving person (`20261224-191621-front`). Ask for a
-     usable face, or more than one detection, before "a face proves a
-     person" in `live_post.py`.
+     These are the owner's zones and are unchanged.
    - A stranger, a person inside a drawn property or door area, and the
      owner's own notes are untested on real events. Use the stored
      "Was this right?" answers to tune the prompt.
    - Events that got "no verdict" while the model was away are not
      retried on their own. `POST /verdict` judges them.
+
+   Done on 2026-12-25, see the
+   [worker notes](../services/camera/README.md#live-worker):
+   - **Standing people.** A still person track needs at least 3 sure
+     face detections over at least a second to count as a person. One
+     stray face no longer does (`20261224-191621-front`).
+   - **Species.** One species per animal subject from the detector's
+     votes, unlikely kinds at half weight, and one question to the chat
+     model with a close crop when the votes cannot settle it. This
+     replaces passing the detected type, such as the cat called a
+     "bear", to the verdict as it was.
+   - **What came just before.** A "Recently" section in each verdict
+     message (events on any camera that ended in the 10 minutes before,
+     at most 4), links between consecutive events of one camera stored
+     on both events, a name carried over links as "probably", and a
+     count of earlier visits by an unidentified person in the last hour.
+     A vehicle leaving or arriving alone is now judged with the person
+     recognised shortly before.
+   - **Picture second look.** `notable` and `concern` verdicts are
+     checked against two pictures from the stored video.
+     `CAMERA_VERDICT_PICTURES` and `CAMERA_VERDICT_PICTURE_TIMEOUT_S`.
+   - The Events tab shows species, links, carried names and "Pictures
+     checked".
+
+   Open or unverified after that work:
+   - A real stranger has not been recorded.
+   - Two different people in consecutive events on one camera: only the
+     unit tests cover that they are not linked.
+   - A real unlikely animal has not been seen.
+   - A person who stands still a whole event with no visible face
+     becomes `static`.
+   - An unknown face within ten minutes after an enrolled person was
+     recognised on the same camera can be lowered to `none`. This is
+     worth a second opinion from the owner.
+   - The Events tab changes were not checked in a browser.
+   - `20261224-120814-front` has damaged Clear video in the stored file
+     itself.
+   - A second look that failed because no picture could be cut, or
+     whose answer was refused twice, is not tried again on its own.
 6. **Notifications.** Only after the owner asks for them. Replaces the
    older snapshot-based alert routines. A rule can match on the
    `verdict.level` of an `/events` row. The owner decides which levels
@@ -101,8 +134,8 @@ cameras. Frigate stays the independent recorder. Build in this order:
 7. **Phone playback.** A small paired events API and one app screen. It
    can show each subject's `zones.summary` as text. Shapes are in 0..1
    picture coordinates if the app draws them.
-8. **Wildlife gallery.** Best frame per animal track, species named by the
-   chat model, a gallery page.
+8. **Wildlife gallery.** Best frame per animal track and a gallery page.
+   Each animal subject already has a `species`.
 9. **Filters and select all.** On the dashboard Events tab, filter the
    event list by what it contains (person, vehicle, animal, recognised or
    unknown face), by camera and by zone tag (each row's `zones.tags`). Add "select all" with bulk actions to every

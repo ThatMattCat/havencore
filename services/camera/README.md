@@ -123,10 +123,21 @@ earlier shadow, pilot and Coral work was removed in 0.35.25 and is in git histor
     `confidence`, `face_result` and `faces` (file names) are on the
     subject. Each track keeps its own pictures and vote, so "Who is this?"
     is unchanged. A pooled vote with two names undoes the join.
+  - **Standing still.** A person track that never moved is scenery
+    unless its faces prove a person: at least 3 face detections the face
+    service was sure of (not `low_detector_confidence`), first to last
+    at least 1000 ms apart (`FACE_PROOF_MIN`, `FACE_PROOF_SPAN_MS`). Each
+    person track records `face_sure` and `face_span_ms`. A track kept
+    this way is no longer `static` and gets `standing: true`. One stray
+    face no longer makes a still object a person: the object in
+    `20261224-191621-front` had one weak face in 226 frames, the real
+    people who stood still had 20 in 193 frames and 51 in 69.
   - **Counts.** `clear_labels`, and `tracks` and `names` in `/events`
     rows, count subjects. Events analysed before 2026-12-25 have no
     `subjects` and count tracks until they are re-analysed.
-  - **Not done.** Nothing is joined across events or cameras.
+  - **Not done.** Nothing is joined across cameras. Events are never
+    merged. A subject that carries on into the next event of the same
+    camera is linked, see "What came just before".
 - **Property lines and zones.** [`zones.py`](haven_camera/zones.py) holds
   the shapes the owner draws on a camera's picture and tags each event
   with them. It marks and counts. It never hides, masks or deletes video.
@@ -186,6 +197,83 @@ earlier shadow, pilot and Coral work was removed in 0.35.25 and is in git histor
     same tags as re-tagging it (51 subjects, 58 tracks). The summaries of
     six real events matched the frames. A share going away during a
     re-tag is only covered by a unit test.
+- **One species per animal.** [`species.py`](haven_camera/species.py)
+  gives every animal subject one `species` over all its tracks. The
+  tracks keep their own labels.
+  - **Votes.** Each track keeps the detector's votes as `types`:
+    `{kind: [detections, summed score]}`. A subject's votes are the sums
+    over its tracks. Kinds that are unlikely at a house (`UNLIKELY`:
+    bear, horse, sheep, cow, elephant, zebra, giraffe) count half
+    (`UNLIKELY_WEIGHT`).
+  - **Detector alone.** Cat, dog and bird are settled by the detector
+    with at least 0.75 of the weighted votes over at least 5 detections:
+    `sure` is `high` from 0.9 over 15 detections, else `medium`. An
+    unlikely kind is never settled by the detector alone. Nothing is
+    ruled impossible: an unlikely kind is named when the detector's
+    majority and the model both say it.
+  - **Model.** When the votes cannot settle a moving, not ignored animal,
+    the worker asks the chat model once per subject, at most 3 subjects
+    per event (`SPECIES_MAX`), with one close crop cut from the stored
+    video at the subject's best moment. The answer must be one word from
+    a fixed list (`ANSWERS`: the house, yard and unlikely kinds, `other`,
+    `none`, `unclear`) or it is discarded. `other` and `unclear` leave
+    the detector's guess at `low`. `none` names nothing. An answer that
+    disagrees with a detector leaning to a house animal is stored with
+    `sure: low`. A stored answer is kept while the votes are unchanged.
+  - **Stored** on the subject as `species`: `name` (or null), `sure`
+    (`high`, `medium`, `low`), `source` (`detector`, `model`,
+    `detector+model`), `votes`, `samples`, `detector` (the leading
+    kind), `share` and, when the model was asked, `model` with `t`,
+    `by`, `answer` or `error`, `from` (`clear` or `play`), `ms` and `at`.
+  - **When.** The detector's part runs at analysis. The model is asked
+    at the start of each verdict (`name_animals` in `judge_event`), under
+    the same lock as the verdict questions, so the chat model gets one
+    camera question at a time. Measured: 1.2 to 3.5 s per question. A
+    failed question is asked again with the next verdict.
+- **What came just before.** [`context.py`](haven_camera/context.py)
+  places each event among its neighbours before it is judged. It works
+  on a compact summary of each event (`context.brief`), so no video is
+  read. Archived events keep that summary as `context` in their list
+  row (`media/archived/<id>.json`) and the share is not touched. Local
+  events are summarised from their own reports. `/events` does not
+  return `context`.
+  - **Recently.** Each verdict message has a "Recently" section: the
+    events on any camera that ended in the 10 minutes before this one
+    began (`RECENT_S`), at most 4 (`MAX_RECENT`), with who was
+    recognised or that an unidentified person was seen, and vehicles
+    that came onto or left the property. It is by time only and never
+    says that a subject here is the same as one there.
+  - **Before only, on purpose.** A verdict is made when the event ends
+    and must not change later because of unrelated later events. The one
+    exception is links.
+  - **Links.** A person or animal subject that starts where a subject of
+    the previous event on the same camera ended is linked: at most 120 s
+    between them (`LINK_GAP_S`), at most one body length of empty space
+    (`LINK_REACH`), colours alike by at least 0.65 (`LINK_LOOK`) and a
+    strength of at least 0.5 (`LINK_MIN`). In infrared there is no
+    colour, so only a gap of up to 8 s is linked. Both subjects
+    recognised as the same person need no colour. The link is stored on
+    both events, as `continues_from` on the later subject and
+    `continues_in` on the earlier one: `event`, `subject`, `strength`,
+    `gap_ms`, `distance`, `evidence`, `why` and the other subject's
+    `who` and `name`. The events stay two events. When a later event
+    creates a link, the earlier event is patched and its verdict is
+    queued again.
+  - **Never linked:** subjects recognised as different people, animals
+    of different settled species, and two rivals that fit about equally
+    well (within 0.15). No link is preferred over a wrong one.
+  - **Carried identity.** A person subject with no name of its own that
+    reaches a recognised person over links (up to 8, `MAX_HOPS`, earlier
+    or later) gets `carried`: `event`, `subject`, `name`, `hops`,
+    `direction` (`earlier` or `later`), `strength` (the weakest link)
+    and `at`. The model is told "probably the same person as ..., not a
+    recognition in this event". The subject's own `name` and face fields
+    are never written. Two different names reached carry neither.
+  - **Earlier visits.** Separate earlier visits by an unidentified
+    person on the same camera in the last hour (`VISITS_S`) are counted,
+    one per chain of linked subjects. With two or more the prompt raises
+    the level by one.
+  - **Not done.** Appearance is never compared across cameras.
 - **Is this a concern.** [`verdict.py`](haven_camera/verdict.py) gives
   every finished event a verdict after analysis and tagging. It is stored
   and shown. Nothing is notified and Home Assistant is not touched.
@@ -195,9 +283,13 @@ earlier shadow, pilot and Coral work was removed in 0.35.25 and is in git histor
     `model:<model id>`), `at`, `facts` (camera, local `time`, `dark`,
     whether the camera has `zones` and their revision, how many subjects
     moved, the deciding `subject` and per subject its kind, `who`, start,
-    seconds, areas and crossings), `basis` (a fingerprint of the facts,
-    notes and prompt), `notes_revision`, `ms` and, with no level, `error`.
-    Each `/events` row carries `level`, `reason`, `by`, `at` and `error`.
+    seconds, `stayed_put`, `species`, `carried`, links `earlier` and
+    `later`, areas and crossings, plus `recent` and `visits`), `basis` (a
+    fingerprint of the facts, notes and prompt), `notes_revision`, `ms`
+    and, with no level, `error`. After a second look also `text`,
+    `picture` and `stands`, see "Pictures second".
+    Each `/events` row carries `level`, `reason`, `by`, `at` and `error`,
+    and `pictures: true` with `seen` when the picture verdict stands.
   - **Scale.** `none`: ordinary and expected. `notable`: worth a look
     later. `concern`: the owner would want to know soon.
   - **Rules first,** with no model call: nothing moved
@@ -211,7 +303,11 @@ earlier shadow, pilot and Coral work was removed in 0.35.25 and is in git histor
     light, the drawn areas, and per moving subject its kind, identity
     ("recognised as", "unknown" when a usable face matched nobody, "no
     usable face" otherwise), wall-clock time in view, stays and crossings
-    with inferred ones marked, and joins with the weakest strength. Then
+    with inferred ones marked, and joins with the weakest strength. An
+    animal is given with its species and how sure that is, or "species
+    not settled". Links to the neighbouring events and a carried name
+    follow per subject, then the "Recently" section and the earlier
+    visits. Then
     the household notes. Vehicles that touched nothing are only counted.
     Still objects are counted, not described. A subject in none of the
     drawn areas is described as "position not known", never as off the
@@ -227,11 +323,29 @@ earlier shadow, pilot and Coral work was removed in 0.35.25 and is in git histor
     kept instead of being replaced by "no verdict".
   - **Light.** `dark` is true when the person and animal tracks were
     grey (infrared), else from the event's thumbnail, else unknown.
-  - **Text only.** No picture is sent. On the 14 real events that needed
-    the model, adding a wide frame and a close crop of the subject gave
-    the same level 14 times, cost 1.0 to 2.0 s to cut the frame from the
-    share plus 3.4 to 9.2 s of model time against 1.2 to 3.0 s, and
-    needs the playback video.
+  - **Pictures second.** The first verdict is text only. Only when it
+    is `notable` or `concern` (`SECOND_LOOK`) does the model get a second
+    look: one wide frame with the subject in a red box and one close
+    crop, cut at the subject's best moment from the stored Clear video,
+    else from `play.mp4` ([`pictures.py`](haven_camera/pictures.py)). The
+    video is only read. The model gets the same facts and the text
+    verdict. It confirms or changes the level and adds one sentence on
+    what it sees (`seen`). The prompt (`PICTURE_SYSTEM`) forbids
+    identifying people from the pictures.
+    - **Stored:** `verdict.text` (the text verdict's `level`, `reason`,
+      `ms`), `verdict.picture` (`subject`, `t`, `from`, `cut_ms`,
+      `level`, `reason`, `seen`, `ms`, or `error` and `retry`) and
+      `verdict.stands` (`picture` or `text`). `level` and `reason` of
+      the verdict are those of the one that stands.
+    - **Which stands.** The picture verdict, unless no picture could be
+      cut or the model gave no usable answer. Then the text verdict
+      stands. After a time-out or a model that was away (`retry: true`)
+      the second look is tried again the next time the event is judged.
+    - **Cost** on real events: 1.0 to 2.0 s to cut the pictures and 6 to
+      12 s of model time, about 10 to 18 s per looked-at event against
+      2 to 5 s for a text verdict. A forced run over 86 events took 75 s
+      (15 by the model, 1 with pictures). The assistant's chat stayed at
+      2.3 to 5.7 s per request meanwhile.
   - **Household notes.** Plain text on what is normal here, for every
     camera and optionally per camera, at most 1000 characters each, in
     `volumes/camera/media/notes.json` with a `revision`. Edit them on the
@@ -259,8 +373,13 @@ earlier shadow, pilot and Coral work was removed in 0.35.25 and is in git histor
     verdict keeps it. `right: null` with an empty note removes it.
   - **Settings.** `CAMERA_VERDICT` (default 1, 0 turns verdicts off),
     `CAMERA_VERDICT_URL` (default `http://vllm:8000/v1`),
-    `CAMERA_VERDICT_TIMEOUT_S` (default 30) and `CAMERA_VERDICT_MODEL`
-    (empty asks the server).
+    `CAMERA_VERDICT_TIMEOUT_S` (default 30), `CAMERA_VERDICT_MODEL`
+    (empty asks the server), `CAMERA_VERDICT_PICTURES` (default 1, 0
+    keeps verdicts to text) and `CAMERA_VERDICT_PICTURE_TIMEOUT_S`
+    (default 45, the longest wait for the second look). `compose.yaml`
+    passes them to the camera service. After changing one, run
+    `docker compose up -d --no-deps camera`. `/health` reports
+    `verdict.pictures`.
   - **Measured on 2026-12-25** on the 85 stored events (73 front, 12 back
     yard): 34 `none` by `nothing_moving`, 36 `none` by `vehicles_outside`,
     4 `none` and 11 `notable` by the model, no `concern`. All 85 took 47
@@ -276,14 +395,17 @@ earlier shadow, pilot and Coral work was removed in 0.35.25 and is in git histor
     object at the picture's edge: one face detection in 226 frames made
     the analysis count it as moving. The message to the model says when
     a subject stayed in one place, so the sentence reads "did not move so
-    may be an object". The level stays `notable`.
+    may be an object". The level stays `notable`. Since the face proof
+    rule ("Standing still" above) a new analysis leaves such an object
+    `static`.
   - **Known weak points.** The front camera's two areas cover the lawn and
     the porch, so a person on the gravel or by the carport has no known
     position: the 03:21 walk with the name withheld is `notable`, not
     `concern`. A truck on the road behind "Driveway Entrance 1" was read
     as crossing onto the property (`20261224-132428-front`). The owner's
-    car leaving alone is `notable` because nothing links it to the person
-    recognised a minute earlier in another event. A person whose hood
+    car leaving alone was `notable` because nothing linked it to the
+    person recognised a minute earlier in another event. "Recently" now
+    tells the model about that person. A person whose hood
     hides the face is "no usable face" in every back yard event. A
     verdict is only as good as its report: a still object that the
     analysis reads as a moving person is judged as a person.
@@ -293,8 +415,8 @@ earlier shadow, pilot and Coral work was removed in 0.35.25 and is in git histor
 - **Empty events.** When the first analysis of a new recording finishes on
   the GPU with no retry note, no face service error and no moving track,
   `clear/` and `play.mp4` are deleted. `event.json` and `thumb.jpg` stay,
-  the state becomes `empty` and `freed_bytes` records the space. A track
-  with a detected face counts as moving. Re-analysis never deletes, and an
+  the state becomes `empty` and `freed_bytes` records the space. A still
+  person track with face proof (`standing`) counts as moving. Re-analysis never deletes, and an
   `empty` event cannot be re-analysed. `CAMERA_KEEP_EMPTY=1` keeps the
   video. Events recorded before this change keep theirs.
 - **Naming a face.** Each saved view also keeps the measured head region as
@@ -312,7 +434,8 @@ earlier shadow, pilot and Coral work was removed in 0.35.25 and is in git histor
   detector confidence). No picture has been enrolled this way yet.
 - **Tracks.** A box cut by a tile edge loses to the whole object, and when one
   object earns two labels the longer track wins. Objects that never move
-  are marked `static` and hidden by default, unless a face was found.
+  are marked `static` and hidden by default. A still person track with
+  face proof is kept as a person (`standing`).
 - **API on port 6020** (localhost on the host, `/api/camera-events/*`
   through the agent): `/health`, `/live.jpg`, `/events`, `/events/<id>`,
   `/events/<id>/video.mp4`, `POST /record?seconds=15`,
@@ -331,7 +454,8 @@ earlier shadow, pilot and Coral work was removed in 0.35.25 and is in git histor
 - **Code changes.** The package is bind-mounted. `docker compose restart camera`
   loads worker edits. Analysis edits apply to the next job. `zones.py` is
   used by both: restart the worker after changing it, or re-tagging and
-  new analyses disagree. `verdict.py` runs only in the worker. A changed
+  new analyses disagree. `verdict.py`, `context.py` and `pictures.py` run
+  only in the worker. `species.py` is used by both. A changed
   prompt makes every stored model verdict count as out of date, so
   `POST /verdict` judges them again.
 - **Image.** The `gpu` build target adds `onnxruntime-gpu` with CUDA and cuDNN
@@ -343,15 +467,19 @@ earlier shadow, pilot and Coral work was removed in 0.35.25 and is in git histor
   `association`, `domain`, `scenario`) and the settings models (`settings`,
   `settings_io`, `masking`, `face_views`). `subjects.py` joins tracks,
   `zones.py` holds the drawn shapes and tags subjects with them,
+  `species.py` names animals, `context.py` links neighbouring events,
+  `pictures.py` cuts stills from stored video,
   `verdict.py` judges each event and `archive.py` moves events to the
   share.
 - **Tests.** The image has no test runner dependency. The unit tests use
   `unittest` with generated video and no camera:
-  `docker run --rm --network none --entrypoint python -v "$PWD/services/camera:/src:ro" -e PYTHONPATH=/src -w /src/tests --tmpfs /tmp havencore-camera:0.35.26-gpu -B -m unittest test_ingest test_load test_ring test_rtsp test_recovery test_settings test_archive test_sensors test_subjects test_zones test_verdict`.
+  `docker run --rm --network none --entrypoint python -v "$PWD/services/camera:/src:ro" -e PYTHONPATH=/src -w /src/tests --tmpfs /tmp havencore-camera:0.35.26-gpu -B -m unittest test_ingest test_load test_ring test_rtsp test_recovery test_settings test_archive test_sensors test_subjects test_zones test_verdict test_species test_context`.
   `test_subjects` joins hand-written track lists.
   `test_zones` checks the shapes, the geometry and the tags of hand-written paths.
-  `test_verdict` checks the rules, the message for the model and the checks on
-  its answer with hand-written reports and a stand-in model.
+  `test_verdict` checks the rules, the message for the model, the checks on
+  its answer and the second look with hand-written reports and a stand-in model.
+  `test_species` and `test_context` check the votes, the model's answers,
+  the links and the carried names with hand-written reports.
   `test_sensors` uses made-up registry rows and sensor states, with no Home Assistant.
   `test_archive` uses the container's `/dev/shm` as a stand-in mount point.
   `python3 -B -m unittest test_cam` in `scripts/` checks the login helper

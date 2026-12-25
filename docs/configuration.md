@@ -152,10 +152,18 @@ writes to it while it is a mount point. See
 
 Every finished event gets an "is this a concern" verdict. Rules decide
 the clear cases. The rest is one short text question to the chat model
-at `CAMERA_VERDICT_URL`, one at a time. The verdict is stored and shown
+at `CAMERA_VERDICT_URL`, one at a time. It must accept images for the
+second look and the species question. The verdict is stored and shown
 on the dashboard. It notifies nobody. `CAMERA_VERDICT=0` turns it off.
 When the model does not answer within `CAMERA_VERDICT_TIMEOUT_S`, the
 event stores "no verdict" with the reason and is otherwise unchanged.
+A `notable` or `concern` verdict gets a second look with two pictures
+cut from the stored video. `CAMERA_VERDICT_PICTURES=0` keeps verdicts to
+text. When the second look takes longer than
+`CAMERA_VERDICT_PICTURE_TIMEOUT_S`, the text verdict stands. The same
+endpoint is asked for an animal's species when the detector cannot
+settle it. After changing these variables run
+`docker compose up -d --no-deps camera`.
 See the [worker notes](../services/camera/README.md#live-worker).
 
 ```bash
@@ -173,6 +181,8 @@ See the [worker notes](../services/camera/README.md#live-worker).
 #CAMERA_VERDICT_URL="http://vllm:8000/v1"  # OpenAI-compatible chat endpoint asked when no rule decides
 #CAMERA_VERDICT_TIMEOUT_S="30"  # Longest wait for the model per event
 #CAMERA_VERDICT_MODEL=""      # Model id. Empty asks the endpoint's /models
+#CAMERA_VERDICT_PICTURES="1"  # Second look with two pictures for notable and concern verdicts. 0 keeps verdicts to text
+#CAMERA_VERDICT_PICTURE_TIMEOUT_S="45"  # Longest wait for the model on the second look
 ```
 
 The worker reads the cameras' own sensors from Home Assistant with

@@ -66,7 +66,7 @@ still unverified.
   person, so no real video has tested that two different people stay
   two. Only the unit tests cover it. Infrared joins are also untested on
   real video, because the one night walk never broke. Nothing is joined
-  across events or cameras. Colour histograms cannot carry that: unrelated
+  across cameras. Colour histograms cannot carry that: unrelated
   tracks of one person in the same clothes scored 0.11 to 0.95.
 - **Property lines and zones.** Built on 2026-12-25. The Zones tab draws
   areas (property, street, driveway, door, other, ignore) and lines with
@@ -106,6 +106,41 @@ still unverified.
   person inside a drawn property or door area, and a verdict for an
   event opened by a sensor (one manual recording got its verdict by
   itself). Nothing is notified. See the
+  [worker notes](../services/camera/README.md#live-worker).
+- **Better verdict inputs.** Done on 2026-12-25, four changes.
+  **Standing people:** a person track that never moved is kept as a
+  person only with at least 3 sure face detections spread over at least
+  a second, so one stray face no longer makes a still object a person.
+  **Species:** each animal subject gets one species from the detector's
+  votes over all its tracks. Unlikely kinds count half. When the votes
+  cannot settle a moving animal, the chat model names it once from one
+  close crop, at most 3 per event, in 1.2 to 3.5 s each.
+  **What came just before:** each verdict message lists the events on
+  any camera that ended in the 10 minutes before, by time only. A person
+  or animal that starts where one of the previous event on the same
+  camera ended is linked on both events, and the events stay separate. A
+  name reached over links is stored as `carried` and told to the model
+  as "probably the same person", never as a recognition. Two or more
+  earlier visits by an unidentified person in the last hour raise the
+  level. **Picture second look:** a `notable` or `concern` text verdict
+  is checked against a wide frame and a close crop cut from the stored
+  video. The model confirms or changes the level and says what it sees,
+  and is told never to identify people from pictures. Cutting took 1.0
+  to 2.0 s and the model 6 to 12 s, about 10 to 18 s per looked-at event
+  against 2 to 5 s for text. A forced run over 86 events took 75 s (15
+  by the model, 1 with pictures) and chat stayed at 2.3 to 5.7 s per
+  request. `CAMERA_VERDICT_PICTURES=0` turns the second look off. The
+  Events tab shows species, links, carried names and "Pictures checked".
+  **Unverified:** a real stranger. Two different people in consecutive
+  events on one camera. A real unlikely animal. A person who stands
+  still a whole event with no visible face becomes `static`. An unknown
+  face within ten minutes after an enrolled person was recognised on the
+  same camera can be lowered to `none`: the owner should say whether
+  that is wanted. The Events tab changes were not checked in a browser.
+  `20261224-120814-front` has damaged Clear video in the stored file
+  itself. The 13:24 truck on the road is `none` by rule under the
+  owner's current zones. A dry run with the old line crossing put back
+  gave `notable` by text and `none` after the pictures. See the
   [worker notes](../services/camera/README.md#live-worker).
 - **Review.** Dashboard → Cameras → Events shows live view, events and
   playback with overlays. A joined person is one row with one path, dotted

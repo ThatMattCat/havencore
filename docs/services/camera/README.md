@@ -40,7 +40,14 @@ The earlier shadow, pilot and visit work was removed on 2026-12-24. It is in git
    view together or recognised as different people are never joined, and
    any doubt leaves them apart. The tracks themselves are kept. The limits
    and the reasons are in the [worker notes](../../../services/camera/README.md#live-worker).
-   Nothing is joined across events or cameras.
+   A person track that never moved is kept as a person only with face
+   proof: at least 3 sure face detections spread over at least a second.
+   One stray face does not make a still object a person. Each animal
+   subject gets one species from the detector's votes over all its
+   tracks ([`species.py`](../../../services/camera/haven_camera/species.py)).
+   When the votes cannot settle it, the chat model names it once from
+   one close crop, with a confidence. Events are never merged and nothing
+   is joined across cameras.
 7. **Property lines and zones.** The owner draws areas (property, street,
    driveway, door, other, ignore) and lines with an inside on each
    camera's picture. [`zones.py`](../../../services/camera/haven_camera/zones.py)
@@ -59,11 +66,23 @@ The earlier shadow, pilot and visit work was removed on 2026-12-24. It is in git
    chat model in a few lines of text built from the report, together
    with the owner's household notes. The answer is checked. A bad answer,
    a time-out or a model that is away stores "no verdict" with the
-   reason. Verdicts are stored and shown. Nothing is notified. See the
+   reason. The text includes what happened just before
+   ([`context.py`](../../../services/camera/haven_camera/context.py)): the
+   events on any camera that ended in the 10 minutes before, by time
+   only. A person or animal that starts where one of the previous event
+   on the same camera ended is linked on both events. A name reached
+   over such links is "carried": the model reads "probably the same
+   person", and the subject's own identity is never written. A `notable`
+   or `concern` verdict then gets a second look with two pictures cut
+   from the stored video, a wide frame and a close crop. The model
+   confirms or changes the level and says what it sees. It is told never
+   to identify people from pictures. `CAMERA_VERDICT_PICTURES=0` keeps
+   verdicts to text. Verdicts are stored and shown. Nothing is notified. See the
    [worker notes](../../../services/camera/README.md#live-worker) for the
    prompt's inputs, the measurements and the known weak points.
 9. **Empty events.** When the first analysis of a new recording finds no
-   moving track and no face, the video is deleted. The report and thumbnail
+   moving track and no person standing still with face proof, the video
+   is deleted. The report and thumbnail
    stay and the event is marked `empty`. `CAMERA_KEEP_EMPTY=1` keeps the video.
 10. **Share storage.** With `CAMERA_ARCHIVE` set, a finished event is copied
    to the network share, checked and then deleted locally. See
@@ -116,6 +135,14 @@ optional note on the event for later tuning and changes nothing else.
 "Household notes" opens a small editor for what is normal here, for
 every camera and per camera, and "Judge stored events again" applies
 changed notes to stored events in the background. The notes start empty.
+
+An animal subject shows its species with the confidence and who named
+it. A linked subject shows "Continues from <time>" or "Continues in
+<time>", which opens that event. A carried identity reads "Probably
+NAME, carried over from the event at HH:MM. Not recognised in this
+event." After a second look the playback card shows "Pictures checked"
+and "In the pictures: ..." with the model's sentence, and the event row
+says "pictures checked".
 
 **Who is this?** on a saved face adds it to an enrolled or new person's
 gallery. The face service must find the face again and pass its quality
