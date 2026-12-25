@@ -150,8 +150,15 @@ cameras. Frigate stays the independent recorder. Build in this order:
      [as built](design/cameras-ui/README.md#step-7-as-built)): Live shows
      all watched cameras and asks for a picture only when the camera has a
      new one, Settings keeps typed notes apart from the stored ones and
-     follows "Judge stored events again" on every view. "Recently
-     deleted" waits for the worker's trash (step 9).
+     follows "Judge stored events again" on every view.
+   - The list and delete were moved into the worker on 2026-12-25
+     ([step 8](design/cameras-ui/README.md#step-8-as-built) and
+     [step 9](design/cameras-ui/README.md#step-9-as-built)): the Events
+     tab pages through every stored event with the worker's counts, bulk
+     actions are worker jobs, and delete moves events to "Recently
+     deleted" for `CAMERA_TRASH_HOURS`. Still open there: swipe to delete
+     on a phone, paging of a very long Recently deleted list, and a
+     job's skipped events by id.
    - `20261224-120814-front` has damaged Clear video in the stored file
      itself.
    - A second look that failed because no picture could be cut, or
@@ -181,8 +188,9 @@ cameras. Frigate stays the independent recorder. Build in this order:
      after a seek, zoomed and in full screen. The worker keeps only a
      camera's current shapes, so an event tagged with earlier shapes
      shows no zones on the phone. Fluent boxes are not sent.
-   - Only the worker's newest 500 events can be reached. Older ones need
-     paging in the worker's own list.
+   - Only the worker's newest 500 events can be reached from the phone.
+     The worker pages its whole list since 2026-12-25 (`GET
+     /events/page`); the paired route still reads `GET /events?limit=500`.
    - Every thumbnail is the worker's 1536-wide JPEG. A smaller one would
      make the list lighter on mobile data.
    - A phone that can only software-decode these clips needs a smaller

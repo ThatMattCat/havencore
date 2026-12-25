@@ -24,12 +24,12 @@ Steps are those of [the implementation plan](proposal.md#7-implementation-plan).
 | 2 | Shared styles and parts | done 2026-12-25 |
 | 3 | Split `Events.svelte`, views as routes, state in the address | done 2026-12-25 |
 | 4 | The new list | done 2026-12-25 |
-| 5 | Selection and bulk actions | done 2026-12-25, with the one-event routes; delete is permanent until step 9 |
+| 5 | Selection and bulk actions | done 2026-12-25; worker jobs and Undo since step 9 |
 | 6 | The event view | done 2026-12-25; the three corrections wait for step 11 |
-| 7 | Live and Settings views | done 2026-12-25; "Recently deleted" waits for step 9 |
+| 7 | Live and Settings views | done 2026-12-25; "Recently deleted" came with step 9 |
 | 8 | Server list | done 2026-12-25 |
-| 9 | Server bulk and trash | not started |
-| 10 | Small pictures and caching | not started |
+| 9 | Server bulk and trash | done 2026-12-25; no swipe to delete |
+| 10 | Small pictures and caching | the relay part is done (step 8); the rest not started |
 | 11 | Corrections | not started |
 | 12 | Zones editor | not started |
 | 13 | People pages on the shared parts | not started |
@@ -623,3 +623,109 @@ Tests: `services/camera/tests/test_index.py` (25),
 `tests/cameras-paging.test.js` (12: paging at 1,300 events, windowing at
 3,000, counts, "all that match", the changes poll, links, the keyboard, a
 phone) and the list's logic tests.
+
+### Step 9, as built
+
+The worker ([`trash.py`](../../../services/camera/haven_camera/trash.py),
+[`jobs.py`](../../../services/camera/haven_camera/jobs.py)):
+
+- **Delete is a move.** One rename of the event's folder on the disk it is
+  on: to `media/trash/events/<id>/` for a local event, to
+  `<share>/trash/<id>/` for an archived one, with a note in
+  `media/trash/<id>.json` (when, where, size, the list row). The event is
+  where it was or in the trash, never half of each. A share that is away
+  refuses and nothing moves. A note that cannot be written puts the event
+  back. A folder found without a note is kept for the full time from then.
+- **A deleted event is nowhere but in Recently deleted**: no list, count,
+  verdict context ("Recently"), link, picture or video route, and not on
+  the paired phone routes. The events it was linked to are placed again.
+- **Restore** renames it back and queues its verdict. **Delete now**
+  removes one for good. **The sweep** looks once a minute (not in the first
+  five minutes after a start) and removes only what has been deleted for
+  `CAMERA_TRASH_HOURS` (24; `0` makes delete remove at once, as before).
+  Archived ones wait while the share is away.
+- **Deleted events count toward both storage limits** and are released
+  before any stored event, the longest deleted first. `/health` reports
+  them under `trash`.
+- **The safer delete**: refused with the reason (409) while the event is
+  being recorded or saved, waits for or is under analysis, is being
+  archived, edited or moved by another request.
+- **Jobs**: `POST /jobs` with `delete`, `judge` or `right` over ids or a
+  filter less exceptions, and `restore` or `purge` over Recently deleted
+  (ids, everything, or what one delete job moved). One runs at a time,
+  four may wait. A job has its total, a count per result, the failures by
+  id with their reason, and stops between two events. Jobs are kept in
+  memory: a worker restart ends them and what they did stays done. A
+  filter with a key or value that is not understood is refused.
+- **An independent review** of this code found seven things, all fixed
+  with tests before the page used it: one move of an event at a time
+  (restore could have met a removal of the same folder), the seconds
+  between the end of a recording and its queueing, double counting while a
+  storage limit is checked, the failed note, the share's trash check
+  during a move, one stuck folder stalling the sweep, and filters that
+  widened by mistake.
+
+The page:
+
+- **Bulk actions are worker jobs** (`jobs.js`, `work.svelte.js`). An
+  explicit selection sends its ids; "all that match" sends the filter and
+  the unticked ids and reads nothing more. More than six events show
+  progress with Stop. The result says what was done, skipped and failed,
+  and failed rows say why. A job that is running when the page loads is
+  picked up, on every Cameras view.
+- **Delete, in the mock-up's words.** Several events: "They leave the list
+  now. Their video and pictures are removed from storage after 24 hours;
+  until then you can bring them back from Recently deleted in Settings."
+  with the facts as before (from `POST /events/selection` for "all that
+  match"). One event, from its row, the Delete key or the event view:
+  no question. Both end with **Undo** in the toast (also Ctrl Z).
+- **With `CAMERA_TRASH_HOURS=0`** every delete asks, says it is permanent
+  and offers no Undo.
+- **Recently deleted** in Settings, under Storage: how many events and how
+  much they hold, when the next goes, and behind "Show N events" each one
+  with **Restore** and **Delete now** (which asks), 50 at a time, plus
+  "Restore all" and "Delete all now" as jobs. Events on a share that is
+  away say so and their buttons are off.
+- **A deleted event opened by a link** says "This event was deleted", when,
+  and until when it can be brought back, with **Restore**.
+
+Checked on the real system on 2026-12-25 with two events made by "Record
+15 s now" on one back yard camera (nothing moved, so no video was kept
+for them), and only those. In the worker: delete, restore (every file
+back, by SHA-256), a delete job and its Undo, delete and "delete now". On
+the dashboard at 1920, 1440 and 390 with every other write blocked: the
+event view's delete and Undo; a selection of one with the question, the
+job (1 of 1) and Restore from Settings; "Select all 107 that match"
+(107, then 106 after one untick, the question's facts from the worker,
+cancelled); on the phone width the deleted event's page, the paired phone
+route's reads without it (107 rows, 404 for its detail) and "Delete now".
+Six writes were sent, all for that event. The owner's 107 events had the
+same files and sizes before and after, and the 17 sample files of the
+first snapshot the same SHA-256.
+
+Differences from the plan, and what remains:
+
+- **No swipe to delete** on a phone. A row is a link with a long-press
+  under vertical scrolling; a swipe needs its own reveal, click
+  suppression and a question for `CAMERA_TRASH_HOURS=0`. A phone deletes
+  from the event view, or through Select.
+- **The routes are `/trash` and `/jobs`**, not the plan's
+  `/events/deleted` and `/events/restore`.
+- **One selected event through the bar still asks**; only a row's own
+  delete, the Delete key and the event view do not.
+- **A job's skipped events are counted, not named**, so a row that was
+  skipped cannot say why. Events in use are tried three times, two
+  seconds apart.
+- **Undo after a worker restart** works for an explicit selection (by
+  ids). For "all that match" it needs the job, which the restart forgot:
+  the page says so and points to Recently deleted.
+- **`GET /trash` is not paged**, and a job that waits behind another is
+  picked up by a reloaded page only once it runs.
+- **A clock set forward by more than the kept time** makes the sweep
+  remove early. The five minutes after a start cover a clock that is not
+  set yet.
+
+Tests: `services/camera/tests/test_trash.py` (38) and `test_jobs.py`
+(11), on temporary folders with `/dev/shm` as the share;
+`tests/cameras-trash.test.js` (7), `tests/cameras-jobs-logic.test.js` (8)
+and the changed bulk, paging and event-view tests.
