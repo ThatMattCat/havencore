@@ -27,7 +27,7 @@ Steps are those of [the implementation plan](proposal.md#7-implementation-plan).
 | 5 | Selection and bulk actions | done 2026-12-25, with the one-event routes; delete is permanent until step 9 |
 | 6 | The event view | done 2026-12-25; the three corrections wait for step 11 |
 | 7 | Live and Settings views | done 2026-12-25; "Recently deleted" waits for step 9 |
-| 8 | Server list | not started |
+| 8 | Server list | done 2026-12-25 |
 | 9 | Server bulk and trash | not started |
 | 10 | Small pictures and caching | not started |
 | 11 | Corrections | not started |
@@ -545,3 +545,81 @@ sensors, the grid's rows, storage in words), and the Live and Settings
 parts of `tests/cameras.test.js`. `tests/cameras-harness.js` answers
 `live.jpg` like the worker (ETag, 304, the picture's age) and starts a
 judging job.
+
+### Step 8, as built
+
+The worker ([`index.py`](../../../services/camera/haven_camera/index.py)):
+
+- **One row per stored event in memory**, local and archived. Local
+  events are read from `event.json` when its time or size changes;
+  archived ones come from the row files the archive already keeps on the
+  local disk. The index never reads the share, so a share that hangs or is
+  away cannot hold a list up: its rows stay, marked unavailable. A restart
+  builds the same index from the same files (89 events in 9 ms; 5,300
+  invented ones in 0.4 s). Row files written before this step are made
+  again from the reports at the first hourly check of the share.
+- **`GET /events/page`** pages by event id, newest first, 50 rows or more
+  to the end of the day (500 at most), with the page's filters as query
+  parameters. **`GET /events/counts`** gives the count beside every chip
+  with the other groups as they are, the count per day, the people and the
+  cameras found in stored events. **`GET /events/changes?since=<token>`**
+  answers a poll with only the rows that changed. **`POST
+  /events/selection`** says what a selection of ids, or of a filter less
+  some ids, holds. `GET /events?limit=` is unchanged, for the paired phone
+  routes. See the [API reference](../../api-reference.md#the-event-list-recently-deleted-and-jobs).
+- **Row fields added**: `kinds`, `who`, `whos`, `carried`, `linked`
+  (`previous`, `next`), `night` and `bytes`. `night` is what the verdict
+  or the analysis found in the picture. An event that cannot say (never
+  analysed) gets the home clock, 21:00 to 06:00.
+- **The filters are the page's**, and `tests/test_index.py` checks every
+  count against a plain recount. A person's chip counts the events where
+  the name was recognised or carried over a link.
+
+The page:
+
+- **`worker.svelte.js` reads a page at a time.** The first read is one
+  request for a day or so with the counts. The 4 s poll reads `/health`,
+  and asks `/events/changes` only when the index's token moved. The list
+  is read again only after a worker restart.
+- **Only the rows near the screen are in the document.** A day is cut into
+  blocks of about 8 rows; a block away from the screen is an empty box of
+  its measured (or guessed) height. With 3,000 invented events at most 77
+  rows were in the document. The end of the list brings the next page;
+  "Load older events" does the same by hand.
+- **Chips, day headings and the heading use the worker's counts**, so they
+  are true for the whole history, not for the rows in hand.
+- **"Select all N that match"** selects the filter itself, less the rows
+  unticked afterwards. Other filters or Esc end that selection.
+- **The Events badge** is the number of stored events.
+- **An event opened by a link** that is older than the rows read, or
+  hidden by the filters, is fetched on its own and shown at the end of the
+  list until its place is read.
+
+The relay part of step 10: thumbnails and `live.jpg` already kept
+`Cache-Control`, `ETag` and their 304 through `/api/camera-events`
+(`tests/test_camera_events_relay.py` now pins it). The relay now also
+forwards small `POST` bodies, which the selection and job routes need.
+
+Checked on the real dashboard on 2026-12-25 at 1920, 1440 and 390 with
+every write blocked: 106 events; the badge, the heading, every chip and
+menu count and the day headings equal numbers worked out separately from
+the reports on the share (verdicts 4, 1 and 101; person 28, vehicle 47,
+animal 19; 7 worth a look); the first page held 88 of 106 and the end of
+the list read the rest in one more request; 18 rows were in the document
+at the end; "Select all 106 that match" gave 106, and 105 after one
+untick; no write was attempted.
+
+Differences from the plan, and what remains:
+
+- **The page reads at most 500 rows again after a worker restart.** A
+  selection of rows beyond that is forgotten then.
+- **The Zones page** still asks the old `GET /events?limit=500` for its
+  examples.
+- **A far event opened by a link** sits at the end of the list, not at its
+  place in time, until the list is read that far.
+
+Tests: `services/camera/tests/test_index.py` (25),
+`services/agent/tests/test_camera_events_relay.py` (5),
+`tests/cameras-paging.test.js` (12: paging at 1,300 events, windowing at
+3,000, counts, "all that match", the changes poll, links, the keyboard, a
+phone) and the list's logic tests.
