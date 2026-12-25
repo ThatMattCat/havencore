@@ -779,3 +779,167 @@ test('profile on a phone: Select first, 44 px controls, a question that fits, an
 	assert.equal(await overflow(page), 0);
 	for (const control of [button(page, 'Enroll image'), ...await card(page, pic(701)).locator('.acts').getByRole('button').all()]) await big(control);
 });
+
+// --- The single-face dialogs ---
+
+const fits = async (page, width) => {
+	const box = await dialog(page).locator('.ui').first().boundingBox();
+	assert.ok(box.x >= 0 && box.x + box.width <= width + 0.5, `the dialog spans ${box.x} to ${box.x + box.width} of ${width}`);
+};
+const order = page => dialog(page).locator('.buttons button').evaluateAll(list => list.map(el => [el.textContent.trim(), el.classList.contains('primary')]));
+
+/** The single-face routes the dialogs read: one preview, one visit's appearances, the home cameras and one guided still.
+ *  `sent` collects whatever would label, ignore or save; a still that is asked for or thrown away is counted in `stills`. */
+async function single(page, state, sent, stills = []) {
+	await page.route('**/face/detections/*/review/v2', route => {
+		if (route.request().method() !== 'GET') { sent.push(route.request().url()); return route.abort(); }
+		const key = new URL(route.request().url()).pathname.split('/').at(-3);
+		return route.fulfill({json: {id: key, revision: 0, review_state: 'auto', person_id: null, person_name: null, actions: ['label', 'dismiss'],
+			undo: null, crop_jpeg: state.crop, evidence_id: 'a1'.repeat(32), embedding_contributed: false}});
+	});
+	await page.route('**/face/detections/*/related/v1*', route => {
+		if (route.request().method() !== 'GET') { sent.push(route.request().url()); return route.abort(); }
+		return route.fulfill({json: {token: uuid(2), items: [2, 31, 32].map((n, i) => ({id: uuid(n), camera: 'camera.porch',
+			captured_at: '2026-01-05T10:0' + i + ':00.000Z', review_state: 'auto', revision: 0, evidence_id: 'a1'.repeat(32), crop_jpeg: state.crop}))}});
+	});
+	await page.route('**/face/cameras', route => route.fulfill({json: [{camera_entity: 'camera.porch', camera_exists: true}, {camera_entity: 'camera.drive', camera_exists: true}]}));
+	await page.route('**/face/people/*/gallery/v1', route => {
+		if (route.request().method() === 'GET') return route.fallback();
+		const body = route.request().postDataJSON();
+		if (!['capture', 'discard'].includes(body.action)) { sent.push(body.action); return route.abort(); }
+		stills.push(body.action);
+		return route.fulfill({json: {person_id: id(0), action: body.action, camera: body.camera, sample_id: body.sample_id,
+			conditions: {angle: 'front', lighting: 'day', outdoor: true, hat: false}, crop_jpeg: state.crop, proof: 'a1'.repeat(32), ttl_seconds: 60}});
+	});
+}
+
+test('dialogs: one face and its related appearances are reviewed on the shared sheet, the safe button first, and nothing is sent before the last step', async t => {
+	const people = [profile(0, 'Resident A', 'resident', 1)];
+	const events = [event(1), event(2, {appearances: 3, group_revision: 'a1'.repeat(32)})];
+	const {page, state} = await open(t, '/people/unknowns', {people, events});
+	const sent = [];
+	await single(page, state, sent);
+
+	// One face: the sheet, a field and buttons of the shared kind, and Back before the button that saves.
+	await button(page, 'Review face').first().click();
+	const label = page.getByRole('combobox', {name: 'Label this face'});
+	await label.selectOption('new');
+	assert.equal(await dialog(page).locator('section.ui.sheet').count(), 1);
+	const name = dialog(page).getByLabel('New person name');
+	assert.ok(await name.evaluate(el => el.classList.contains('field') && el.offsetHeight >= 44 && parseFloat(getComputedStyle(el).fontSize) >= 16));
+	assert.ok(await dialog(page).getByRole('button').evaluateAll(list => list.every(el => el.classList.contains('btn'))));
+	assert.ok(await button(page, 'Review label').isDisabled());
+	// A key that acts on the list behind does nothing under the dialog.
+	await dialog(page).getByRole('heading').focus();
+	await page.keyboard.press('x');
+	await page.keyboard.press('Control+a');
+	assert.equal(await selected(page), 0);
+	await label.selectOption(id(0));
+	await button(page, 'Review label').click();
+	await dialog(page).getByText('Label this face as').waitFor();
+	assert.deepEqual(await order(page), [['Back', false], ['Save label', true]]);
+	await button(page, 'Back').click();
+	await button(page, 'Close').click();
+	assert.equal(await dialog(page).count(), 0);
+
+	// The appearances of one visit: each is a named checkbox, only the face itself is in at first, and a chosen row is marked.
+	await button(page, 'Related appearances').click();
+	assert.equal(await dialog(page).locator('section.ui.sheet').count(), 1);
+	const boxes = dialog(page).getByRole('checkbox');
+	await dialog(page).getByText('1 selected · 2 excluded').waitFor();
+	assert.equal(await boxes.count(), 3);
+	assert.match(await boxes.first().getAttribute('aria-label'), /^camera\.porch, .+, 00000000$/);
+	assert.equal(await dialog(page).locator('.pick input').count(), 3);
+	await boxes.nth(2).focus();
+	await page.keyboard.press('Space');
+	await dialog(page).getByText('2 selected · 1 excluded').waitFor();
+	assert.equal(await dialog(page).locator('.item[data-picked]').count(), 2);
+	assert.equal(await selected(page), 0);
+	assert.deepEqual(await order(page), [['Ignore selected', false], ['Label selected', true]]);
+	assert.ok(await button(page, 'Label selected').isDisabled());
+	await button(page, 'Ignore selected').click();
+	assert.deepEqual(await order(page), [['Back', false], ['Confirm changes', true]]);
+	await button(page, 'Back').click();
+	await page.keyboard.press('Escape');
+	assert.equal(await dialog(page).count(), 0);
+	assert.deepEqual(sent, []);
+	assert.deepEqual(state.writes, []);
+});
+
+test('dialogs: the guide to a new photo and the enlarged photo use the shared sheet and buttons, and a still is only saved with consent', async t => {
+	const {page, state} = await open(t, home, {people: [gallery()]});
+	const sent = [], stills = [];
+	await single(page, state, sent, stills);
+
+	// Coverage is one panel of the page, with the guide as its main button.
+	const coverage = page.getByRole('region', {name: 'Reference coverage'});
+	assert.ok(await coverage.evaluate(el => el.classList.contains('panel')));
+	await coverage.getByRole('button', {name: 'Guide a new photo'}).click();
+	assert.equal(await dialog(page).locator('section.ui.sheet').count(), 1);
+	assert.deepEqual(await order(page), [['Cancel', false], ['Capture one photo', true]]);
+	assert.ok(await button(page, 'Capture one photo').isDisabled());
+	assert.deepEqual(stills, []);
+	await dialog(page).getByRole('combobox', {name: 'Home camera'}).selectOption('camera.porch');
+	await button(page, 'Capture one photo').click();
+	const consent = dialog(page).getByLabel(/I have permission to save/);
+	await consent.waitFor();
+	assert.deepEqual(await order(page), [['Discard photo', false], ['Add reference photo', true]]);
+	assert.ok(await button(page, 'Add reference photo').isDisabled());
+	await consent.check();
+	assert.ok(await button(page, 'Add reference photo').isEnabled());
+	await button(page, 'Discard photo').click();
+	assert.equal(await dialog(page).count(), 0);
+	// The still that was not saved is thrown away, and nothing else was asked of the service.
+	for (let waited = 0; stills.length < 2 && waited < 40; waited++) await page.waitForTimeout(50);
+	assert.deepEqual(stills, ['capture', 'discard']);
+	assert.deepEqual(sent, []);
+
+	// A photo at full size: one Close button, and Esc.
+	await card(page, pic(701)).getByRole('button', {name: /^Enlarge photo/}).click();
+	const close = dialog(page).getByRole('button', {name: 'Close'});
+	assert.ok(await close.evaluate(el => el.classList.contains('btn')));
+	await big(close);
+	await page.keyboard.press('Delete');
+	assert.equal(await page.getByRole('dialog').count(), 1);
+	await page.keyboard.press('Escape');
+	assert.equal(await dialog(page).count(), 0);
+	assert.deepEqual(state.writes, []);
+});
+
+test('dialogs on a phone: each fits 390 and 320 px with 44 px controls', async t => {
+	const people = [gallery()];
+	const events = [event(1), event(2, {appearances: 3, group_revision: 'a1'.repeat(32)})];
+	const {page, state} = await open(t, '/people/unknowns', {people, events}, {width: 390, touch: true});
+	await single(page, state, []);
+	for (const width of [390, 320]) {
+		await page.setViewportSize({width, height: 760});
+		await page.goto(origin + '/people/unknowns');
+		await button(page, 'Review face').first().tap();
+		await page.getByRole('combobox', {name: 'Label this face'}).selectOption('new');
+		await fits(page, width);
+		for (const control of [...await dialog(page).getByRole('button').all(), dialog(page).getByLabel('New person name')]) await big(control, 'review ' + width);
+		await button(page, 'Close').tap();
+
+		await button(page, 'Related appearances').tap();
+		await dialog(page).getByText('1 selected · 2 excluded').waitFor();
+		await fits(page, width);
+		for (const control of [...await dialog(page).getByRole('button').all(), ...await dialog(page).locator('.pick').all()]) await big(control, 'related ' + width);
+		await dialog(page).locator('.pick').nth(1).tap();
+		await dialog(page).getByText('2 selected · 1 excluded').waitFor();
+		await button(page, 'Close').tap();
+
+		await page.goto(origin + home);
+		await button(page, 'Guide a new photo').tap();
+		await dialog(page).getByRole('combobox', {name: 'Home camera'}).selectOption('camera.porch');
+		await fits(page, width);
+		for (const control of await dialog(page).getByRole('button').all()) await big(control, 'guide ' + width);
+		await button(page, 'Capture one photo').tap();
+		await dialog(page).getByLabel(/I have permission to save/).waitFor();
+		await fits(page, width);
+		for (const control of await dialog(page).getByRole('button').all()) await big(control, 'still ' + width);
+		assert.ok((await dialog(page).locator('label.check').boundingBox()).height >= 44);
+		await button(page, 'Discard photo').tap();
+		assert.equal(await overflow(page), 0);
+	}
+	assert.deepEqual(state.writes, []);
+});
