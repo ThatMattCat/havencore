@@ -324,7 +324,8 @@ The open event, top to bottom (`EventView` and its parts):
   - **Follow** keeps the chosen subject in the window. Dragging the
     picture turns it off. In Fill **the whole picture is in the corner**,
     with the window as a frame and a dot per subject; a press or a drag
-    there moves the window.
+    there moves the window. It steps up to the top corner while the
+    followed subject is under it.
   - **Zoom** 1× to 4× with the buttons on the picture, `+` and `-`,
     Ctrl-wheel and a pinch; a zoomed picture is dragged, or moved with the
     arrow keys while Follow is off.
@@ -395,7 +396,8 @@ linked back yard event shows its visit of six events and moves along it;
 an event whose video was not kept shows its picture and report. Real data
 changed three things: a person too small for a face view is "No usable
 face", not "Not checked"; two steps in one minute show their seconds; a
-lost space. No real event was on an unavailable share that day, so that
+lost space; and the corner picture, which lay over a followed person at
+the left edge of a back yard picture, now steps aside. No real event was on an unavailable share that day, so that
 state was checked only against the invented worker.
 
 Changes of plan:

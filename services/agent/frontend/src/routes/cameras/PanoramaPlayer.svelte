@@ -18,7 +18,7 @@
 	import { media } from '$lib/cameras/api.js';
 	import { COLORS, drawOverlay } from '$lib/cameras/overlay.js';
 	import {
-		ZOOM_MAX, ZOOM_MIN, aim, boxNear, boxOf, clamp, clampPan, clock, ease, frame, lanesOf, momentOf, nextSpeed,
+		ZOOM_MAX, ZOOM_MIN, aim, boxNear, boxOf, clamp, clampPan, clock, cornerFor, ease, frame, lanesOf, momentOf, nextSpeed,
 		panTo, pans, ratioOf, recentre, secondsOf, shapeWords, snapZoom, tallness, windowOf, zoomAbout, zoomWords
 	} from '$lib/cameras/player.js';
 	import { prefs, remember } from '$lib/cameras/prefs.svelte.js';
@@ -55,6 +55,7 @@
 	let broken = $state(''); // why the clip does not play: share, gone, decode or worker
 	let grabbing = $state(false);
 	let held = $state(0); // the player's height, kept free in the page while it is expanded
+	let corner = $state('bottom'); // where the whole picture sits: it steps up when the followed subject is under it
 	let frameId = 0;
 
 	const calm = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -100,6 +101,8 @@
 			next = easing && !calm ? ease(view, next, target) : target;
 		}
 		if (next.px !== pan.px || next.py !== pan.py) pan = next;
+		const where = cornerFor(view, next, box, ratio, corner);
+		if (where !== corner) corner = where;
 		const density = window.devicePixelRatio || 1;
 		const w = Math.round(view.vw * density), h = Math.round(view.vh * density);
 		if (canvas.width !== w || canvas.height !== h) {
@@ -570,7 +573,7 @@
 			{/if}
 			<canvas bind:this={canvas} aria-hidden="true"></canvas>
 			{#if playable && movable}
-				<div class="navi" style:aspect-ratio={ratio} title="The whole picture. Press or drag to look there."
+				<div class="navi" class:up={corner === 'top'} style:aspect-ratio={ratio} title="The whole picture. Press or drag to look there."
 					onpointerdown={naviDown} onpointermove={naviMove}>
 					<img src="{media.thumb(event.id)}?kind=wide&size=2{event.thumbs?.v ? `&v=${event.thumbs.v}` : ''}" alt="" draggable="false" />
 					{#each pips as pip (pip.s.id)}
@@ -687,6 +690,7 @@
 	canvas { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; z-index: 1; }
 
 	.navi { position: absolute; left: 10px; bottom: 10px; z-index: 2; width: min(40%, 230px); border-radius: 7px; overflow: hidden; background: #000; box-shadow: 0 0 0 1px #ffffff40, 0 6px 18px #000a; cursor: pointer; touch-action: none; }
+	.navi.up { bottom: auto; top: 10px; }
 	.navi img { display: block; width: 100%; height: 100%; object-fit: fill; opacity: .9; }
 	.navi .win { position: absolute; border: 1.5px solid #fff; background: #ffffff24; border-radius: 4px; pointer-events: none; }
 	.navi .pip { position: absolute; width: 6px; height: 6px; margin: -3px 0 0 -3px; border-radius: 50%; box-shadow: 0 0 0 1.5px #000a; pointer-events: none; }

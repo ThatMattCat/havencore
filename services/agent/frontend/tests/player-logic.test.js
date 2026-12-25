@@ -4,7 +4,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-	aim, boxNear, boxOf, clampPan, clock, ease, frame, lanesOf, momentOf, nextSpeed, pans, panTo, ratioOf, recentre, secondsOf,
+	aim, boxNear, boxOf, clampPan, clock, cornerFor, ease, frame, lanesOf, momentOf, nextSpeed, pans, panTo, ratioOf, recentre, secondsOf,
 	shapeWords, snapZoom, tallness, toPicture, toScreen, windowOf, zoomAbout, zoomWords
 } from '../src/lib/cameras/player.js';
 import {
@@ -392,4 +392,24 @@ test('Why? lists what the verdict rests on, and never an internal name', () => {
 		const text = [headlineOf(event), decidedWords(event), ...whyRows(event).flat()].join(' ');
 		assert.doesNotMatch(text, /\b(Clear|Fluent)\b/, event.id);
 	}
+});
+
+test('the corner picture steps up when the followed subject is under it, and comes back once it is clear', () => {
+	// A 32:9 picture filling a 648 by 290 viewport: 1031 px wide, the window at its left edge.
+	const view = frame({ vw: 648, tall: 290, ratio: 32 / 9 }), pan = { px: 0, py: 0 }, ratio = 32 / 9;
+	// The corner picture is 230 by 65 px, 10 px from the left and the bottom: x 10 to 240, y 215 to 280.
+	const at = (x, y, w = 30, h = 80) => [x / view.sw, y / view.sh, (x + w) / view.sw, (y + h) / view.sh];
+	assert.equal(cornerFor(view, pan, null, ratio), 'bottom', 'nobody is followed');
+	assert.equal(cornerFor(view, pan, at(400, 180), ratio), 'bottom', 'the subject is beside it');
+	assert.equal(cornerFor(view, pan, at(100, 60), ratio), 'bottom', 'the subject is above it');
+	assert.equal(cornerFor(view, pan, at(100, 190), ratio), 'top', 'the subject is under it');
+	// Just clear of it: a picture that is up stays up, one that is down stays down.
+	assert.equal(cornerFor(view, pan, at(256, 190), ratio, 'bottom'), 'bottom');
+	assert.equal(cornerFor(view, pan, at(256, 190), ratio, 'top'), 'top');
+	assert.equal(cornerFor(view, pan, at(300, 190), ratio, 'top'), 'bottom', 'well clear: back down');
+	// The picture was moved: the same subject is elsewhere on screen.
+	assert.equal(cornerFor(view, { px: -300, py: 0 }, at(400, 190), ratio), 'top');
+	// A subject as tall as the picture is under both corners: it stays where it is.
+	assert.equal(cornerFor(view, pan, at(100, 0, 40, 290), ratio, 'bottom'), 'bottom');
+	assert.equal(cornerFor(view, pan, at(100, 0, 40, 290), ratio, 'top'), 'top');
 });

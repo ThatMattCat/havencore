@@ -108,6 +108,30 @@ export function windowOf(view, pan) {
 	return { left: clamp(-pan.px / view.sw, 0, 1 - width), top: clamp(-pan.py / view.sh, 0, 1 - height), width, height };
 }
 
+/**
+ * Where the corner picture sits: at the bottom left, or at the top left
+ * while the followed subject is under it at the bottom. It comes back down
+ * only once the subject is well clear, so that it does not flicker at the
+ * edge. The numbers are the corner picture's own (PanoramaPlayer's .navi:
+ * 40% of the viewport and at most 230 px wide, 10 px from the edges).
+ * @param {{ vw: number, vh: number, sw: number, sh: number }} view
+ * @param {{ px: number, py: number }} pan
+ * @param {number[] | null} box  The followed subject's box in the picture (0..1), or null.
+ * @param {number} ratio  The picture's width over its height.
+ * @param {'bottom' | 'top'} [now]  Where it is.
+ * @returns {'bottom' | 'top'}
+ */
+export function cornerFor(view, pan, box, ratio, now = 'bottom') {
+	if (!box || !view.vw) return 'bottom';
+	const width = Math.min(view.vw * 0.4, 230), height = width / ratio, edge = 10;
+	const reach = now === 'top' ? 36 : 6;
+	const left = pan.px + box[0] * view.sw, right = pan.px + box[2] * view.sw, top = pan.py + box[1] * view.sh, bottom = pan.py + box[3] * view.sh;
+	const under = (y) => left < edge + width + reach && right > edge - reach && top < y + height + reach && bottom > y - reach;
+	if (!under(view.vh - edge - height)) return 'bottom';
+	// Under both corners (a subject as tall as the picture): stay where it is usual.
+	return under(edge) && now !== 'top' ? 'bottom' : 'top';
+}
+
 /** The pan that centres the viewport on a point of the corner picture (fractions of it). */
 export const panTo = (view, fx, fy) => clampPan(view, view.vw / 2 - fx * view.sw, view.vh / 2 - fy * view.sh);
 
