@@ -1,0 +1,503 @@
+"""Verdicts: the rules, the message for the model and the checks on its answer.
+
+Hand-written reports and a stand-in model. No video, no network.
+"""
+
+import io
+import json
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+from haven_camera import archive, live, verdict
+from haven_camera.archive import Archive
+
+ZONES = {
+    "revision": 3,
+    "updated_at": "2026-12-25T10:00:00+00:00",
+    "areas": [
+        {"id": "yd", "name": "Front Yard", "kind": "property"},
+        {"id": "dr", "name": "Front Porch", "kind": "door"},
+    ],
+    "lines": [{"id": "ln", "name": "Driveway Entrance 1", "inside": "right"}],
+}
+OUTSIDE = {"stays": [], "crossings": [], "tags": ["outside"], "summary": "outside every drawn area"}
+AT_DOOR = {
+    "stays": [
+        {"area": "yd", "name": "Front Yard", "kind": "property", "from": 31000, "to": 52000, "ms": 21000},
+        {"area": "dr", "name": "Front Porch", "kind": "door", "from": 36000, "to": 50000, "ms": 14000},
+    ],
+    "crossings": [
+        {"line": "ln", "name": "Driveway Entrance 1", "t": 30500, "direction": "onto"},
+        {"line": "ln", "name": "Driveway Entrance 1", "t": 53000, "direction": "off",
+         "inferred": True, "unseen": [52000, 54000]},
+    ],
+    "tags": ["at_door", "on_property", "crossed_onto", "crossed_off"],
+    "summary": "crossed onto the property at 0:31, at the door 0:36 to 0:50",
+}
+
+
+def car(key="c1", static=False, zones=OUTSIDE, **more):
+    return {"id": "s" + key, "label": "vehicle", "type": "car", "tracks": [key], "static": static,
+            "start": 1000, "end": 9000, **({"zones": zones} if zones else {}), **more}
+
+
+def person(key="p1", zones=AT_DOOR, **more):
+    return {"id": "s" + key, "label": "person", "type": None, "tracks": [key], "static": False,
+            "start": 30000, "end": 55000, **({"zones": zones} if zones else {}), **more}
+
+
+def known(**more):
+    return person(faces=["p1"], name="Alex", confidence=0.97, face_result="recognised", **more)
+
+
+def stranger(**more):
+    return person(faces=["p1"], face_result="unknown_person", **more)
+
+
+def event(subjects, zones=ZONES, started="2026-12-24T11:21:30+00:00", camera="front", **more):
+    analysis = {"tracks": [], "subjects": list(subjects)}
+    if zones:
+        analysis["zones"] = zones
+    return {"id": f"20261224-032130-{camera}", "camera": camera, "state": "analysed",
+            "started_at": started, "pre_roll_ms": 30000, "duration_ms": 60000,
+            "analysis": analysis, **more}
+
+
+class Fake:
+    """A model that gives the prepared answers in turn."""
+
+    name = "test-model"
+
+    def __init__(self, *answers):
+        self.answers = list(answers)
+        self.asked = []
+
+    def ask(self, system, user, pictures=()):
+        self.asked.append(user)
+        answer = self.answers.pop(0)
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+
+def good(level="concern", subject="S1", reason="An unknown person stood at the door at 03:21 in darkness."):
+    return json.dumps({"level": level, "subject": subject, "reason": reason})
+
+
+NOTES = verdict.empty_notes()
+
+
+class Rules(unittest.TestCase):
+    def ruled(self, data):
+        return verdict.rule(verdict.facts(data))
+
+    def test_nothing_moving_is_none(self):
+        self.assertEqual(self.ruled(event([]))[::2], ("none", "nothing_moving"))
+        self.assertEqual(self.ruled(event([car(static=True)]))[::2], ("none", "nothing_moving"))
+        empty = event([car(static=True)], state="empty")
+        self.assertEqual(self.ruled(empty)[::2], ("none", "nothing_moving"))
+
+    def test_only_ignored_movement_is_none(self):
+        self.assertEqual(self.ruled(event([person(ignored=True)]))[::2], ("none", "ignored_only"))
+
+    def test_vehicles_outside_every_area_are_none(self):
+        street = {"stays": [{"area": "st", "name": "Road", "kind": "street", "from": 0, "to": 9, "ms": 9}],
+                  "crossings": [], "tags": ["on_street"]}
+        level, reason, name = self.ruled(event([car("a"), car("b", zones=street), car("c", static=True)]))
+        self.assertEqual((level, name), ("none", "vehicles_outside"))
+        self.assertIn("2 vehicles", reason)
+
+    def test_a_vehicle_that_crosses_or_enters_goes_to_the_model(self):
+        crossed = {**OUTSIDE, "crossings": [AT_DOOR["crossings"][0]]}
+        self.assertIsNone(self.ruled(event([car("a"), car("b", zones=crossed)])))
+        parked = {**OUTSIDE, "stays": [AT_DOOR["stays"][0]]}
+        self.assertIsNone(self.ruled(event([car(zones=parked)])))
+
+    def test_people_and_animals_go_to_the_model(self):
+        self.assertIsNone(self.ruled(event([known()])))
+        self.assertIsNone(self.ruled(event([person(zones=OUTSIDE)])))
+        cat = {**person(zones=OUTSIDE), "label": "animal", "type": "cat"}
+        self.assertIsNone(self.ruled(event([cat])))
+
+    def test_a_camera_without_areas_cannot_call_vehicles_outside(self):
+        self.assertIsNone(self.ruled(event([car(zones=None)], zones=None)))
+        self.assertEqual(self.ruled(event([car(static=True, zones=None)], zones=None))[2], "nothing_moving")
+
+    def test_an_event_without_analysis_gets_no_level(self):
+        data = {"camera": "front", "state": "fluent_only", "started_at": "2026-12-24T11:21:30+00:00"}
+        self.assertEqual(self.ruled(data)[::2], (None, "not_analysed"))
+        made = verdict.judge(data, NOTES, Fake())
+        self.assertIsNone(made["level"])
+        self.assertEqual(made["by"], "rule:not_analysed")
+        self.assertIn("not analysed", made["error"])
+
+    def test_older_events_without_subjects_use_their_tracks(self):
+        data = event([])
+        del data["analysis"]["subjects"]
+        data["analysis"]["tracks"] = [
+            {"id": "aa", "label": "vehicle", "type": "car", "static": False, "zones": OUTSIDE,
+             "points": [{"t": 1000, "box": [0, 0, 1, 1]}, {"t": 5000, "box": [0, 0, 1, 1]}]}
+        ]
+        found = verdict.facts(data)
+        self.assertEqual(found["subjects"][0]["seconds"], 4)
+        self.assertEqual(verdict.rule(found)[2], "vehicles_outside")
+
+    def test_a_rule_needs_no_model(self):
+        model = Fake()
+        made = verdict.judge(event([car()]), NOTES, model)
+        self.assertEqual((made["level"], made["by"]), ("none", "rule:vehicles_outside"))
+        self.assertEqual(model.asked, [])
+        self.assertEqual(verdict.judge(event([car()]), NOTES, None)["level"], "none")
+
+
+class Message(unittest.TestCase):
+    def text(self, data, dark=None, notes=""):
+        return verdict.describe(verdict.facts(data, dark), notes)
+
+    def test_a_recognised_person_at_the_door_at_night(self):
+        with mock.patch.dict("os.environ", {"TZ": "UTC"}):
+            text, labels = self.text(event([known(), car("x"), car("y", static=True)]), dark=True)
+        self.assertEqual(labels, {"S1": "sp1"})
+        self.assertIn("Camera: front", text)
+        self.assertIn("Thursday 24 December 2026", text)
+        self.assertIn("Light: dark, the camera was in infrared night mode", text)
+        self.assertIn("Drawn areas on this camera: Front Yard (property), Front Porch (door).", text)
+        self.assertIn("Lines onto the property: Driveway Entrance 1.", text)
+        self.assertIn("S1: person. Identity: recognised by face as Alex, an enrolled person (match 0.97).", text)
+        self.assertIn("(25 s)", text)
+        self.assertIn("in Front Porch (door) from", text)
+        self.assertIn("for 14 s", text)
+        self.assertIn("crossed onto the property over Driveway Entrance 1 at", text)
+        self.assertIn("(inferred, not seen)", text)
+        self.assertIn("Also moving: one vehicle that entered no drawn area and crossed no line.", text)
+        self.assertIn("Not moving the whole time (parked vehicles or scenery, not judged): 1", text)
+        self.assertTrue(text.endswith("Household notes: none given."))
+        # Playback times and curly quotes from the tag summary never reach the model.
+        self.assertNotIn("0:31", text)
+        self.assertTrue(text.isascii())
+
+    def test_times_are_wall_clock_from_the_trigger(self):
+        found = verdict.facts(event([person()], started="2026-12-24T11:21:30+00:00"))
+        subject = found["subjects"][0]
+        # The clip starts 30 s before the trigger. 30000 ms on its clock is the trigger.
+        began = __import__("datetime").datetime.fromisoformat("2026-12-24T11:21:30+00:00").astimezone()
+        self.assertEqual(subject["from"], began.strftime("%H:%M:%S"))
+        self.assertEqual(subject["seconds"], 25)
+        self.assertEqual(found["time"], began.isoformat(timespec="seconds"))
+
+    def test_identity_is_stated_never_guessed(self):
+        text, _ = self.text(event([stranger()]))
+        self.assertIn("Identity: unknown, a usable face matched nobody enrolled.", text)
+        text, _ = self.text(event([person(face_frames=40, face_usable=0)]))
+        self.assertIn("Identity: no usable face, so it is not known who this is.", text)
+        text, _ = self.text(event([person(faces=["p1"], face_result="conflicting_views")]))
+        self.assertIn("Identity: no usable face", text)
+        text, _ = self.text(event([person(face_result="service_unavailable")]))
+        self.assertIn("Identity: not checked, the face service was unavailable.", text)
+        self.assertIn("Light: not known", text)
+
+    def test_a_camera_without_areas_gives_no_positions(self):
+        text, _ = self.text(event([stranger(zones=None)], zones=None, camera="backyard"), dark=False)
+        self.assertIn("Drawn areas on this camera: none. Positions are not known.", text)
+        self.assertNotIn("Position:", text)
+        self.assertNotIn("drawn areas the whole time", text)
+        self.assertIn("colour picture", text)
+
+    def test_an_undrawn_part_of_the_picture_is_not_off_the_property(self):
+        text, _ = self.text(event([stranger(zones=OUTSIDE)]), dark=True)
+        self.assertIn("Position: in none of the drawn areas the whole time, so the position is not known.", text)
+        self.assertNotIn("outside", text)
+        self.assertIn("does not mean off the property", verdict.SYSTEM)
+
+    def test_notes_general_and_for_one_camera(self):
+        notes = {"global": "Deliveries by day are normal.", "cameras": {"front": "The post comes at ten."}}
+        self.assertEqual(
+            verdict.notes_for(notes, "front"),
+            "Deliveries by day are normal.\nFor this camera: The post comes at ten.",
+        )
+        self.assertEqual(verdict.notes_for(notes, "back"), "Deliveries by day are normal.")
+        self.assertEqual(verdict.notes_for(NOTES, "front"), "")
+        text, _ = self.text(event([known()]), notes=verdict.notes_for(notes, "front"))
+        self.assertTrue(text.endswith("Household notes: \nDeliveries by day are normal.\nFor this camera: The post comes at ten."))
+
+    def test_joined_pieces_and_a_weak_join(self):
+        joined = person(joins=[{"strength": 0.92}, {"strength": 0.52}])
+        joined["tracks"] = ["a", "b", "c"]
+        text, _ = self.text(event([joined]))
+        self.assertIn("Followed in 3 pieces joined into one subject, weakest join 0.52 (weak).", text)
+
+    def test_people_first_and_many_subjects_are_counted(self):
+        crossed = {**OUTSIDE, "crossings": [AT_DOOR["crossings"][0]]}
+        cars = [car(f"c{n}", zones=crossed) for n in range(10)]
+        text, labels = self.text(event([*cars, stranger()]))
+        self.assertEqual(labels["S1"], "sp1")
+        self.assertEqual(len(labels), verdict.MAX_SUBJECTS)
+        self.assertIn("Also moving, not described: 3 more.", text)
+
+    def test_the_fingerprint_follows_facts_and_notes(self):
+        data = event([known()])
+        first = verdict.basis_of(data, NOTES, True)
+        self.assertEqual(first, verdict.basis_of(json.loads(json.dumps(data)), NOTES, True))
+        self.assertNotEqual(first, verdict.basis_of(data, NOTES, False))
+        self.assertNotEqual(first, verdict.basis_of(data, {**NOTES, "global": "Nobody is expected at night."}, True))
+        other = {**NOTES, "cameras": {"back": "x"}}
+        self.assertEqual(first, verdict.basis_of(data, other, True))
+        self.assertNotEqual(first, verdict.basis_of(event([stranger()]), NOTES, True))
+
+    def test_the_prompt_is_plain_and_names_the_scale(self):
+        self.assertTrue(verdict.SYSTEM.isascii())
+        for level in verdict.LEVELS:
+            self.assertIn(f"- {level}:", verdict.SYSTEM)
+        self.assertEqual(verdict.SCHEMA["properties"]["level"]["enum"], list(verdict.LEVELS))
+
+
+class Answers(unittest.TestCase):
+    LABELS = {"S1": "sp1", "S2": "sc1"}
+
+    def test_a_good_answer(self):
+        found = verdict.parse(good(), self.LABELS, True)
+        self.assertEqual(found, {"level": "concern", "subject": "sp1",
+                                 "reason": "An unknown person stood at the door at 03:21 in darkness."})
+
+    def test_words_around_the_object_are_ignored(self):
+        found = verdict.parse("```json\n" + good("none", "") + "\n```", self.LABELS, True)
+        self.assertEqual((found["level"], found["subject"]), ("none", None))
+
+    def test_bad_answers_are_refused(self):
+        for text in (
+            "", None, "A person was at the door.", "[1, 2]", '{"level": "concern"',
+            json.dumps({"level": "alarm", "subject": "S1", "reason": "A person was at the door."}),
+            json.dumps({"level": "concern", "subject": "S1"}),
+            json.dumps({"level": "concern", "subject": "S1", "reason": 7}),
+            json.dumps({"level": "concern", "subject": "S1", "reason": "?!"}),
+            json.dumps({"level": "concern", "subject": "S9", "reason": "A person was at the door."}),
+        ):
+            with self.assertRaises(verdict.BadAnswer, msg=text):
+                verdict.parse(text, self.LABELS, True)
+
+    def test_the_reason_is_made_plain(self):
+        text = json.dumps({"level": "notable", "subject": "S1",
+                           "reason": "An “unknown” person \U0001f6a8 was *seen* at 03:21 — no usable face"})
+        reason = verdict.parse(text, self.LABELS, True)["reason"]
+        self.assertEqual(reason, "An unknown person was seen at 03:21 no usable face.")
+        long = json.dumps({"level": "notable", "subject": "S1", "reason": "word " * 200})
+        self.assertLessEqual(len(verdict.parse(long, self.LABELS, True)["reason"]), verdict.MAX_REASON + 1)
+
+    def test_no_positions_without_drawn_areas(self):
+        for reason in ("An unknown person was on the property at 15:40.",
+                       "An unknown person stood at the front door at 15:40.",
+                       "A car was on the driveway at 15:40."):
+            text = good("notable", "S1", reason)
+            with self.assertRaises(verdict.BadAnswer):
+                verdict.parse(text, self.LABELS, False)
+            self.assertEqual(verdict.parse(text, self.LABELS, True)["level"], "notable")
+        fine = good("notable", "S1", "An unknown person was in view for 80 seconds at 15:40, position not known.")
+        self.assertEqual(verdict.parse(fine, self.LABELS, False)["level"], "notable")
+
+    def test_the_only_subject_is_the_one_meant(self):
+        found = verdict.parse(good(subject=""), {"S1": "sp1"}, True)
+        self.assertEqual(found["subject"], "sp1")
+
+
+class Judging(unittest.TestCase):
+    def test_the_model_decides_and_the_facts_are_kept(self):
+        model = Fake(good())
+        made = verdict.judge(event([stranger(), car("x")]), NOTES, model, dark=True)
+        self.assertEqual(made["level"], "concern")
+        self.assertEqual(made["by"], "model:test-model")
+        self.assertEqual(made["reason"], "An unknown person stood at the door at 03:21 in darkness.")
+        facts = made["facts"]
+        self.assertEqual((facts["camera"], facts["dark"], facts["zones"], facts["moving"]), ("front", True, True, 2))
+        self.assertEqual(facts["subject"], "sp1")
+        self.assertEqual(facts["subjects"][0]["who"], "unknown")
+        self.assertEqual(facts["subjects"][0]["areas"], ["Front Yard", "Front Porch"])
+        self.assertIn("onto Driveway Entrance 1", facts["subjects"][0]["crossings"][0])
+        self.assertTrue(facts["subjects"][0]["crossings"][1].endswith("inferred"))
+        self.assertNotIn("error", made)
+        self.assertEqual(len(model.asked), 1)
+        self.assertEqual(verdict.judge(event([known()]), NOTES, Fake(good("none")))["facts"]["subjects"][0]["who"], "Alex")
+
+    def test_one_more_try_after_a_bad_answer(self):
+        model = Fake("It looks like a concern.", good())
+        made = verdict.judge(event([stranger()]), NOTES, model)
+        self.assertEqual(made["level"], "concern")
+        self.assertIn("not a JSON object", made["retried"])
+        self.assertIn("Your last answer was rejected", model.asked[1])
+
+    def test_two_bad_answers_give_no_verdict(self):
+        made = verdict.judge(event([stranger()]), NOTES, Fake("no", "still no"))
+        self.assertIsNone(made["level"])
+        self.assertIsNone(made["reason"])
+        self.assertTrue(made["answered"])
+        self.assertIn("JSON", made["error"])
+
+    def test_a_model_that_is_away_gives_no_verdict(self):
+        made = verdict.judge(event([stranger()]), NOTES, Fake(verdict.NoVerdict("the model could not be reached")))
+        self.assertIsNone(made["level"])
+        self.assertEqual(made["error"], "the model could not be reached")
+        self.assertFalse(made["answered"])
+        self.assertEqual(verdict.judge(event([stranger()]), NOTES, None)["error"], "the model verdict is turned off")
+
+    def test_an_address_nobody_answers_at(self):
+        model = verdict.Model("http://127.0.0.1:9/v1", 2)
+        with self.assertRaises(verdict.NoVerdict):
+            model.ask("s", "u")
+        with self.assertRaises(verdict.NoVerdict):
+            verdict.Model("", 2).ask("s", "u")
+
+    def test_row_and_feedback(self):
+        made = verdict.judge(event([stranger()]), NOTES, Fake(good()))
+        row = archive.summary({**event([stranger()]), "verdict": made, "feedback": {"right": False}}, True)
+        self.assertEqual(set(row["verdict"]), {"level", "reason", "by", "at"})
+        self.assertEqual(row["feedback"], {"right": False})
+        self.assertNotIn("analysis", row)
+        none = verdict.brief({"level": None, "error": "the model could not be reached", "by": "model", "at": "x"})
+        self.assertEqual(none["level"], None)
+        self.assertNotIn("reason", none)
+        said = verdict.feedback({"verdict": made}, False, "  It was the\npost.  ")
+        self.assertEqual((said["right"], said["note"], said["level"]), (False, "It was the post.", "concern"))
+        self.assertEqual(said["verdict_at"], made["at"])
+        with self.assertRaises(ValueError):
+            verdict.feedback({}, "yes", "")
+        with self.assertRaises(ValueError):
+            verdict.feedback({}, True, "x" * (verdict.MAX_FEEDBACK + 1))
+
+
+class Light(unittest.TestCase):
+    def test_tracks_say_whether_the_picture_was_infrared(self):
+        tracks = [{"look": {"grey": True}}, {"look": None}, {}]
+        self.assertTrue(verdict.darkness({"tracks": tracks}))
+        self.assertFalse(verdict.darkness({"tracks": [{"look": {"grey": False}}]}))
+        self.assertIsNone(verdict.darkness({"tracks": [{}]}))
+        self.assertIsNone(verdict.darkness({}))
+
+    def test_the_thumbnail_is_the_fallback(self):
+        from PIL import Image
+
+        def jpeg(colour):
+            out = io.BytesIO()
+            Image.new("RGB", (64, 36), colour).save(out, "JPEG")
+            return out.getvalue()
+
+        self.assertTrue(verdict.darkness({}, jpeg((90, 90, 90))))
+        self.assertFalse(verdict.darkness({}, jpeg((40, 120, 60))))
+        self.assertIsNone(verdict.darkness({}, b"not a picture"))
+
+
+class Notes(unittest.TestCase):
+    def test_notes_start_empty_and_count_saves(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            media = Path(tmp)
+            self.assertEqual(verdict.load_notes(media), verdict.empty_notes())
+            first = verdict.save_notes(media, {"global": "  Deliveries by day\r\n\r\nare normal. ",
+                                               "cameras": {"front": "The post comes at ten.", "back": " "}})
+            self.assertEqual(first["revision"], 1)
+            self.assertEqual(first["global"], "Deliveries by day\nare normal.")
+            self.assertEqual(first["cameras"], {"front": "The post comes at ten."})
+            self.assertEqual(verdict.load_notes(media)["cameras"], first["cameras"])
+            with self.assertRaises(LookupError):
+                verdict.save_notes(media, {"global": "x"}, expected=0)
+            self.assertEqual(verdict.save_notes(media, {"global": ""}, expected=1)["revision"], 2)
+            self.assertEqual(verdict.load_notes(media)["global"], "")
+            for bad in ([], {"global": 5}, {"global": "x" * (verdict.MAX_NOTES + 1)},
+                        {"cameras": []}, {"cameras": {"../x": "y"}}, {"cameras": {"front": 1}}):
+                with self.assertRaises(ValueError, msg=bad):
+                    verdict.save_notes(media, bad)
+            self.assertEqual(verdict.load_notes(media)["revision"], 2)
+            self.assertEqual(sorted(p.name for p in media.iterdir()), ["notes.json"])
+
+
+class Worker(unittest.IsolatedAsyncioTestCase):
+    async def test_judging_rewrites_only_event_json(self):
+        with tempfile.TemporaryDirectory() as tmp, \
+                mock.patch.object(live, "EVENTS", Path(tmp) / "events"), \
+                mock.patch.object(live, "MEDIA", Path(tmp)), \
+                mock.patch.object(live, "VERDICT_PAUSE_S", 0):
+            name = "20261224-032130-front"
+            folder = Path(tmp) / "events" / name
+            folder.mkdir(parents=True)
+            (folder / "play.mp4").write_bytes(b"video")
+            (folder / "event.json").write_text(json.dumps(event([stranger()])))
+            state = live.State()
+            state.model = Fake(good(), verdict.NoVerdict("the model could not be reached"), good("notable"))
+            self.assertEqual(await live.judge_event(state, name), "judged")
+            stored = json.loads((folder / "event.json").read_text())
+            self.assertEqual(stored["verdict"]["level"], "concern")
+            self.assertEqual(stored["analysis"], event([stranger()])["analysis"])
+            # The same facts and notes: the model is not asked again.
+            self.assertEqual(await live.judge_event(state, name), "unchanged")
+            self.assertEqual(len(state.model.asked), 1)
+            # Asked again while the model is away: the good verdict stays.
+            self.assertEqual(await live.judge_event(state, name, force=True), "no_verdict")
+            self.assertEqual(json.loads((folder / "event.json").read_text())["verdict"], stored["verdict"])
+            self.assertEqual(state.unanswered, 1)
+            # New notes are new grounds.
+            verdict.save_notes(Path(tmp), {"global": "The neighbour waters the plants."})
+            self.assertEqual(await live.judge_event(state, name), "judged")
+            again = json.loads((folder / "event.json").read_text())["verdict"]
+            self.assertEqual((again["level"], again["notes_revision"]), ("notable", 1))
+            self.assertIn("The neighbour waters the plants.", state.model.asked[-1])
+            self.assertEqual(state.unanswered, 0)
+            self.assertEqual((folder / "play.mp4").read_bytes(), b"video")
+            self.assertEqual(sorted(p.name for p in folder.iterdir()), ["event.json", "play.mp4"])
+            self.assertIsNone(state.tagging)
+
+    async def test_no_verdict_is_stored_with_its_reason(self):
+        with tempfile.TemporaryDirectory() as tmp, \
+                mock.patch.object(live, "EVENTS", Path(tmp) / "events"), \
+                mock.patch.object(live, "MEDIA", Path(tmp)), \
+                mock.patch.object(live, "VERDICT_PAUSE_S", 0):
+            name = "20261224-032130-front"
+            folder = Path(tmp) / "events" / name
+            folder.mkdir(parents=True)
+            data = event([stranger()])
+            (folder / "event.json").write_text(json.dumps(data))
+            state = live.State()
+            state.model = Fake(verdict.NoVerdict("the model did not answer within 30 s"))
+            self.assertEqual(await live.judge_event(state, name), "no_verdict")
+            stored = json.loads((folder / "event.json").read_text())
+            self.assertIsNone(stored["verdict"]["level"])
+            self.assertEqual(stored["verdict"]["error"], "the model did not answer within 30 s")
+            self.assertEqual({k: v for k, v in stored.items() if k != "verdict"}, data)
+
+    async def test_judging_copes_with_an_absent_share_and_busy_events(self):
+        with tempfile.TemporaryDirectory() as tmp, \
+                mock.patch.object(live, "EVENTS", Path(tmp) / "events"), \
+                mock.patch.object(live, "MEDIA", Path(tmp)):
+            state = live.State()
+            state.model = Fake()
+            state.share = Archive(Path(tmp) / "share", Path(tmp) / "index", 1e12)
+            state.share.sizes["20261224-000000-front"] = 1
+            self.assertEqual(await live.judge_event(state, "20261224-000000-front"), "unavailable")
+            self.assertEqual(await live.judge_event(state, "20261224-000001-front"), "missing")
+            state.job = "20261224-000000-front"  # under analysis
+            self.assertEqual(await live.judge_event(state, "20261224-000000-front"), "busy")
+            self.assertEqual(state.model.asked, [])
+
+    async def test_a_job_stops_when_the_model_stays_away(self):
+        with tempfile.TemporaryDirectory() as tmp, \
+                mock.patch.object(live, "EVENTS", Path(tmp) / "events"), \
+                mock.patch.object(live, "MEDIA", Path(tmp)), \
+                mock.patch.object(live, "VERDICT_PAUSE_S", 0):
+            names = [f"20261224-0000{n:02d}-front" for n in range(6)]
+            for name in names:
+                folder = Path(tmp) / "events" / name
+                folder.mkdir(parents=True)
+                (folder / "event.json").write_text(json.dumps(event([stranger()])))
+            state = live.State()
+            away = verdict.NoVerdict("the model could not be reached")
+            state.model = Fake(*[away] * 6)
+            state.judging = {"running": True, "total": 6, "done": 0}
+            await live.judge_many(state, names, True)
+            self.assertEqual(state.judging["no_verdict"], live.VERDICT_GIVE_UP)
+            self.assertEqual(state.judging["done"], live.VERDICT_GIVE_UP)
+            self.assertIn("not answering", state.judging["stopped"])
+            self.assertFalse(state.judging["running"])
+            untouched = json.loads((Path(tmp) / "events" / names[-1] / "event.json").read_text())
+            self.assertNotIn("verdict", untouched)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,689 @@
+"""Is this a concern: one verdict per finished event.
+
+After an event is analysed and tagged, it gets a level from a short fixed
+scale, one plain sentence of reason and the facts the sentence rests on:
+
+    none      ordinary and expected
+    notable   worth a look later
+    concern   the owner would want to know soon
+
+Rules decide the clear cases without any model call: nothing moved, or only
+vehicles that stayed outside every drawn area. Everything else is described
+to the chat model in a few factual lines built from the stored report (who,
+where, when, how long) together with the owner's household notes. The answer
+must be a small JSON object and is checked here. A bad or missing answer, a
+time-out or a model that is away gives "no verdict" with the reason.
+
+Only event.json is read and written. No video is decoded, no picture is sent
+and nothing is notified: this module only produces the verdict.
+"""
+
+import hashlib
+import io
+import json
+import re
+import threading
+import time
+import urllib.error
+import urllib.request
+from datetime import datetime, timedelta
+from pathlib import Path
+
+LEVELS = ("none", "notable", "concern")
+# Bump when the rules or the wording of the facts change, so stored verdicts
+# are judged again instead of counted as unchanged. A changed prompt does
+# that by itself.
+VERSION = 1
+# Area kinds a vehicle may be in and still be plain traffic.
+PASSING = ("street", "ignore")
+# Subjects described one by one. More than this and the rest are counted.
+MAX_SUBJECTS = 8
+# Stays and crossings listed per subject.
+MAX_MOVES = 8
+# A join weaker than this is pointed out to the model.
+WEAK_JOIN = 0.6
+MAX_NOTES = 1000
+MAX_REASON = 240
+MAX_FEEDBACK = 300
+# A picture whose colour channels differ by less than this on average is
+# grey, as infrared night video is.
+GREY_SPREAD = 4.0
+ORDER = {"person": 0, "animal": 1, "vehicle": 2}
+_lock = threading.Lock()
+
+SYSTEM = """You review one event from a home security camera for the owner. Decide whether the owner would want to be told about it.
+
+Judge only from the facts in the message. Add nothing that is not stated: no positions, intentions, objects or identities beyond the facts. When a fact is unknown, say that it is unknown instead of assuming.
+
+Levels:
+- none: ordinary and expected. A recognised enrolled person coming or going, and a vehicle that arrives or leaves in the same event as that person. Traffic or passers-by that stay in a drawn street area. A pet or small animal.
+- notable: worth a look later, not urgent. In daylight, an unknown person or a person with no usable face whose position is not known, however long they are in view. In daylight, such a person on the property or at the door for under a minute. In darkness, such a person in view for under a minute whose position is not known. A vehicle that comes onto or leaves the property with nobody recognised in the event. Something the facts cannot explain.
+- concern: the owner would want to know soon. Only these cases:
+  1. In darkness, or between 22:00 and 06:00, an unknown person or a person with no usable face who is on the property, at the door, or in view for more than a minute.
+  2. In daylight, an unknown person or a person with no usable face who stays in a drawn property or door area for more than a minute.
+  3. Anything the household notes say is not expected.
+
+Guidance:
+- A person recognised by face as an enrolled person is known to the household and is normally none at any hour, unless the household notes say otherwise.
+- "No usable face" means it is not known who this is. It is neither a stranger nor a household member. Say "no usable face" in the reason.
+- "Unknown" means a usable face matched nobody enrolled.
+- "In none of the drawn areas" means the owner has drawn no area where the subject was. It does not mean off the property. The position is then not known: say so, and do not call it on or off the property.
+- When the camera has no drawn areas at all, no position is known. Then do not say where a subject was, such as on the property, at the door or on the street. Judge from who, when and how long.
+- A crossing marked inferred was not seen and is less certain.
+- A weak join means the pieces of one subject might be two different people.
+- Household notes are the owner's own words about what is normal here. They outweigh the levels above. With no notes, use this guidance alone.
+
+Answer with one JSON object and nothing else, like this:
+{"level": "none", "subject": "S1", "reason": "One plain sentence."}
+"level" is none, notable or concern. "subject" is the label of the subject that decided the level, or "" when nothing stands out. "reason" is one plain sentence of at most 30 words using only letters, digits, commas and a full stop: no quotation marks, emojis or special characters. Say what kind of subject, who it is or that the face is unknown or not usable, where it was or that the position is not known, and the time. Do not write labels such as S1 in the reason."""
+
+SCHEMA = {
+    "type": "object",
+    "properties": {
+        "level": {"type": "string", "enum": list(LEVELS)},
+        "subject": {"type": "string"},
+        "reason": {"type": "string"},
+    },
+    "required": ["level", "subject", "reason"],
+    "additionalProperties": False,
+}
+
+# Words that claim a position. A camera with no drawn areas has none to give.
+POSITIONS = re.compile(
+    r"\b(?:on|onto|off|left|entered|crossed onto|inside|outside) the property\b"
+    r"|\bat the (?:front |back )?door\b"
+    r"|\bon the (?:street|driveway|porch)\b",
+    re.I,
+)
+
+
+class NoVerdict(Exception):
+    """The model gave no usable answer. The message says why, in plain words."""
+
+
+class BadAnswer(NoVerdict):
+    """The model answered, but not with a verdict that passes the checks."""
+
+
+# ---- household notes -------------------------------------------------------
+def empty_notes() -> dict:
+    return {"revision": 0, "updated_at": None, "global": "", "cameras": {}}
+
+
+def load_notes(media: Path) -> dict:
+    """The owner's notes on what is normal here. None written is revision 0."""
+    try:
+        found = json.loads((Path(media) / "notes.json").read_text())
+        return {
+            "revision": int(found["revision"]),
+            "updated_at": found.get("updated_at"),
+            "global": str(found.get("global") or ""),
+            "cameras": {str(k): str(v) for k, v in (found.get("cameras") or {}).items() if v},
+        }
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return empty_notes()
+
+
+def _note(text) -> str:
+    if not isinstance(text, str):
+        raise ValueError("Notes must be text")
+    lines = [
+        " ".join("".join(c if c.isprintable() else " " for c in line).split())
+        for line in text.replace("\r", "\n").split("\n")
+    ]
+    text = "\n".join(line for line in lines if line)
+    if len(text) > MAX_NOTES:
+        raise ValueError(f"Notes may have at most {MAX_NOTES} characters")
+    return text
+
+
+def save_notes(media: Path, body, expected=None) -> dict:
+    """Replace the notes. Raises ValueError on bad notes and LookupError when
+    `expected` is not the stored revision."""
+    if not isinstance(body, dict):
+        raise ValueError("Expected an object with global and cameras")
+    cameras = body.get("cameras", {})
+    if not isinstance(cameras, dict) or len(cameras) > 64:
+        raise ValueError("cameras must be an object of camera id to text")
+    for camera in cameras:
+        if not isinstance(camera, str) or not re.fullmatch(r"[a-z0-9_]{1,48}", camera):
+            raise ValueError("Unknown camera id in notes")
+    notes = {
+        "global": _note(body.get("global", "")),
+        "cameras": {k: v for k, v in ((k, _note(v)) for k, v in cameras.items()) if v},
+    }
+    with _lock:
+        old = load_notes(media)
+        if expected is not None and expected != old["revision"]:
+            raise LookupError(old["revision"])
+        found = {
+            "version": 1,
+            "revision": old["revision"] + 1,
+            "updated_at": datetime.now().astimezone().isoformat(timespec="seconds"),
+            **notes,
+        }
+        path = Path(media) / "notes.json"
+        tmp = path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(found, separators=(",", ":")))
+        tmp.replace(path)
+    found.pop("version")
+    return found
+
+
+def notes_for(notes: dict, camera: str) -> str:
+    """The notes that apply to one camera: the general ones, then its own."""
+    parts = [notes.get("global") or ""]
+    own = (notes.get("cameras") or {}).get(camera)
+    if own:
+        parts.append(f"For this camera: {own}")
+    return "\n".join(p for p in parts if p)
+
+
+# ---- facts -----------------------------------------------------------------
+def plain(text, limit=None) -> str:
+    """Letters, digits and simple punctuation only, so it can be spoken."""
+    text = str(text).replace("\u2019", "'").replace("\u2018", "'")
+    text = "".join(c if c.isalnum() or c in " .,:;()'-/%" else " " for c in text)
+    text = " ".join(text.split())
+    if limit and len(text) > limit:
+        text = text[:limit].rsplit(" ", 1)[0].rstrip(" ,;:-") + "."
+    return text
+
+
+def grey_picture(jpeg: bytes):
+    """Is this picture grey, as the camera's infrared night picture is?"""
+    try:
+        from PIL import Image
+
+        image = Image.open(io.BytesIO(jpeg)).convert("RGB").resize((64, 36))
+    except Exception:  # noqa: BLE001 - a missing or broken thumbnail
+        return None
+    raw = image.tobytes()
+    spread = sum(max(raw[i : i + 3]) - min(raw[i : i + 3]) for i in range(0, len(raw), 3)) / (64 * 36)
+    return spread < GREY_SPREAD
+
+
+def darkness(analysis: dict, thumb: bytes | None = None):
+    """Was the camera in infrared night mode? None when the report cannot say.
+
+    The analysis notes it per person and animal track. An event without one
+    falls back to the event's thumbnail.
+    """
+    seen = [t["look"]["grey"] for t in analysis.get("tracks") or () if (t.get("look") or {}).get("grey") is not None]
+    if seen:
+        return sum(seen) * 2 > len(seen)
+    return grey_picture(thumb) if thumb else None
+
+
+def _rows(analysis: dict) -> list:
+    """Subjects, or the tracks of an event analysed before they were joined."""
+    rows = analysis.get("subjects")
+    return rows if rows is not None else analysis.get("tracks", [])
+
+
+def _span(row) -> tuple:
+    if "start" in row and "end" in row:
+        return row["start"], row["end"]
+    points = row.get("points") or [{"t": 0}]
+    return points[0]["t"], points[-1]["t"]
+
+
+def _who(row) -> tuple:
+    """(who, name): recognised, unknown, no_usable_face or not_checked."""
+    if row.get("label") != "person":
+        return None, None
+    result = row.get("face_result")
+    if result == "recognised" and row.get("name"):
+        return "recognised", row["name"]
+    if result == "service_unavailable":
+        return "not_checked", None
+    if row.get("faces") and result in ("unknown_person", "no_match", "unknown"):
+        return "unknown", None
+    return "no_usable_face", None
+
+
+def facts(data: dict, dark=None) -> dict:
+    """What a verdict may rest on, from one event.json. No model, no video."""
+    analysis = data.get("analysis") or {}
+    began = datetime.fromisoformat(data["started_at"]).astimezone()
+    lead = data.get("pre_roll_ms", 0)
+
+    def wall(ms):
+        return began + timedelta(milliseconds=ms - lead)
+
+    info = analysis.get("zones")
+    rows = _rows(analysis)
+    subjects = []
+    for row in rows:
+        if row.get("static") or row.get("ignored"):
+            continue
+        start, end = _span(row)
+        who, name = _who(row)
+        tagged = row.get("zones") or {}
+        joins = row.get("joins") or []
+        subject = {
+            "id": row.get("id"),
+            "label": row.get("label", "object"),
+            "type": row.get("type"),
+            "who": who,
+            "name": name,
+            "confidence": row.get("confidence") if who == "recognised" else None,
+            "from": wall(start).strftime("%H:%M:%S"),
+            "to": wall(end).strftime("%H:%M:%S"),
+            "seconds": round((end - start) / 1000),
+            "stays": [
+                {
+                    "name": s["name"],
+                    "kind": s["kind"],
+                    "from": wall(s["from"]).strftime("%H:%M:%S"),
+                    "seconds": round(s["ms"] / 1000),
+                }
+                for s in tagged.get("stays", ())
+                if s["kind"] != "ignore"
+            ],
+            "crossings": [
+                {
+                    "name": c["name"],
+                    "direction": c["direction"],
+                    "at": wall(c["t"]).strftime("%H:%M:%S"),
+                    "inferred": bool(c.get("inferred")),
+                }
+                for c in tagged.get("crossings", ())
+            ],
+            "tags": list(tagged.get("tags", ())),
+            "pieces": len(row.get("tracks") or [1]),
+            "weakest_join": min((j["strength"] for j in joins), default=None),
+        }
+        subjects.append(subject)
+    # People first, then animals, then vehicles. Within each, the ones that
+    # touched a drawn area or line, then the longest.
+    subjects.sort(
+        key=lambda s: (
+            ORDER.get(s["label"], 3),
+            not (s["stays"] or s["crossings"]),
+            -s["seconds"],
+            str(s["id"]),
+        )
+    )
+    return {
+        "camera": data.get("camera"),
+        "time": began.isoformat(timespec="seconds"),
+        "dark": dark,
+        "seconds": round(data.get("duration_ms", 0) / 1000),
+        "analysed": "tracks" in analysis,
+        "zones": bool(info),
+        "areas": [{"name": a["name"], "kind": a["kind"]} for a in (info or {}).get("areas", ())],
+        "lines": [line["name"] for line in (info or {}).get("lines", ())],
+        "zones_revision": (info or {}).get("revision"),
+        "subjects": subjects,
+        "still": sum(1 for r in rows if r.get("static") and not r.get("ignored")),
+        "ignored": sum(1 for r in rows if r.get("ignored")),
+    }
+
+
+def passing(subject: dict) -> bool:
+    """A vehicle that touched no line and no area but the street."""
+    return (
+        subject["label"] == "vehicle"
+        and not subject["crossings"]
+        and all(s["kind"] in PASSING for s in subject["stays"])
+    )
+
+
+# ---- rules -----------------------------------------------------------------
+def rule(found: dict):
+    """The clear cases: (level, reason, rule name), or None for the model."""
+    if not found["analysed"]:
+        return None, "This event was not analysed, so there is nothing to judge.", "not_analysed"
+    moving = found["subjects"]
+    if not moving:
+        if found["ignored"]:
+            return "none", "The only movement was inside an ignore area.", "ignored_only"
+        return "none", "Nothing moved in this event.", "nothing_moving"
+    if found["zones"] and all(passing(s) for s in moving):
+        count = len(moving)
+        what = "One vehicle" if count == 1 else f"{count} vehicles"
+        return (
+            "none",
+            f"{what} moved without entering a drawn area or crossing a line.",
+            "vehicles_outside",
+        )
+    return None
+
+
+# ---- the question for the model -------------------------------------------
+def _identity(subject) -> str:
+    who = subject["who"]
+    if who == "recognised":
+        return (
+            f"Identity: recognised by face as {plain(subject['name'])}, an enrolled person "
+            f"(match {subject['confidence']})."
+        )
+    if who == "unknown":
+        return "Identity: unknown, a usable face matched nobody enrolled."
+    if who == "not_checked":
+        return "Identity: not checked, the face service was unavailable. It is not known who this is."
+    return "Identity: no usable face, so it is not known who this is."
+
+
+def _position(subject) -> str:
+    moves = [
+        (s["from"], f"in {plain(s['name'])} ({s['kind']}) from {s['from']} for {s['seconds']} s")
+        for s in subject["stays"]
+    ] + [
+        (
+            c["at"],
+            ("crossed onto the property over " if c["direction"] == "onto" else "left the property over ")
+            + f"{plain(c['name'])} at {c['at']}"
+            + (" (inferred, not seen)" if c["inferred"] else ""),
+        )
+        for c in subject["crossings"]
+    ]
+    if not moves:
+        return "Position: in none of the drawn areas the whole time, so the position is not known."
+    moves.sort()
+    words = [m[1] for m in moves[:MAX_MOVES]]
+    if len(moves) > MAX_MOVES:
+        words.append(f"and {len(moves) - MAX_MOVES} more changes")
+    return "Position: " + "; ".join(words) + "."
+
+
+def describe(found: dict, notes: str = "") -> tuple:
+    """The message for the model and the labels it may name: (text, {label: id})."""
+    when = datetime.fromisoformat(found["time"])
+    lines = [
+        f"Camera: {found['camera']}",
+        f"Local date and time: {when.strftime('%A %d %B %Y, %H:%M')}",
+        "Light: "
+        + {
+            True: "dark, the camera was in infrared night mode",
+            False: "the camera had a colour picture (daylight or a lit scene)",
+            None: "not known",
+        }[found["dark"]],
+    ]
+    if found["zones"]:
+        areas = ", ".join(f"{plain(a['name'])} ({a['kind']})" for a in found["areas"]) or "none"
+        text = f"Drawn areas on this camera: {areas}."
+        if found["lines"]:
+            text += " Lines onto the property: " + ", ".join(plain(n) for n in found["lines"]) + "."
+        lines.append(text)
+    else:
+        lines.append("Drawn areas on this camera: none. Positions are not known.")
+    lines.append(f"Event length: {found['seconds']} s")
+    plainly = [s for s in found["subjects"] if found["zones"] and passing(s)]
+    told = [s for s in found["subjects"] if s not in plainly][:MAX_SUBJECTS]
+    rest = len(found["subjects"]) - len(told) - len(plainly)
+    lines.append(f"Moving subjects: {len(found['subjects'])}")
+    labels = {}
+    for number, subject in enumerate(told, 1):
+        label = f"S{number}"
+        labels[label] = subject["id"]
+        kind = subject["label"] + (f" ({plain(subject['type'])})" if subject["type"] else "")
+        parts = [f"{label}: {kind}."]
+        if subject["label"] == "person":
+            parts.append(_identity(subject))
+        parts.append(f"In view from {subject['from']} to {subject['to']} ({subject['seconds']} s).")
+        if found["zones"]:
+            parts.append(_position(subject))
+        if subject["pieces"] > 1:
+            weakest = subject["weakest_join"]
+            weak = weakest is not None and weakest < WEAK_JOIN
+            parts.append(
+                f"Followed in {subject['pieces']} pieces joined into one subject, weakest join "
+                f"{weakest}{' (weak)' if weak else ''}."
+            )
+        lines.append(" ".join(parts))
+    if plainly:
+        count = len(plainly)
+        lines.append(
+            ("Also moving: one vehicle that" if count == 1 else f"Also moving: {count} vehicles that")
+            + " entered no drawn area and crossed no line."
+        )
+    if rest > 0:
+        lines.append(f"Also moving, not described: {rest} more.")
+    if found["still"]:
+        lines.append(f"Not moving the whole time (parked vehicles or scenery, not judged): {found['still']}")
+    if found["ignored"]:
+        lines.append(f"Inside ignore areas the whole time (not judged): {found['ignored']}")
+    lines.append("Household notes: " + (f"\n{notes}" if notes else "none given."))
+    return "\n".join(lines), labels
+
+
+def basis(found: dict, notes: str) -> str:
+    """A fingerprint of everything a verdict rests on."""
+    text = json.dumps([VERSION, SYSTEM, found, notes], sort_keys=True)
+    return hashlib.sha256(text.encode()).hexdigest()[:16]
+
+
+# ---- the answer ------------------------------------------------------------
+def parse(text, labels: dict, zones: bool) -> dict:
+    """Check the model's answer. Raises NoVerdict with the reason."""
+    if not isinstance(text, str) or not text.strip():
+        raise BadAnswer("the model gave an empty answer")
+    start, end = text.find("{"), text.rfind("}")
+    if start < 0 or end <= start:
+        raise BadAnswer("the model's answer was not a JSON object")
+    try:
+        found = json.loads(text[start : end + 1])
+    except ValueError:
+        raise BadAnswer("the model's answer was not valid JSON") from None
+    if not isinstance(found, dict):
+        raise BadAnswer("the model's answer was not a JSON object")
+    level = found.get("level")
+    if level not in LEVELS:
+        raise BadAnswer("the model's answer had no level of none, notable or concern")
+    reason = found.get("reason")
+    if not isinstance(reason, str):
+        raise BadAnswer("the model's answer had no reason")
+    reason = plain(reason, MAX_REASON)
+    if len(reason) < 8:
+        raise BadAnswer("the model's answer had no reason")
+    if not zones and POSITIONS.search(reason):
+        raise BadAnswer("the reason named a position, but this camera has no drawn areas")
+    subject = found.get("subject")
+    subject = subject.strip() if isinstance(subject, str) else ""
+    if subject and subject not in labels:
+        raise BadAnswer("the model's answer named a subject that was not described")
+    if level != "none" and not subject and len(labels) == 1:
+        subject = next(iter(labels))
+    if reason[-1] not in ".!?":
+        reason += "."
+    return {"level": level, "reason": reason, "subject": labels.get(subject)}
+
+
+class Model:
+    """The chat model, reached over its OpenAI-compatible API."""
+
+    def __init__(self, url: str, timeout: float = 30.0, name: str = ""):
+        self.url = url.rstrip("/")
+        self.timeout = timeout
+        self.fixed = name
+        self.name = name
+
+    def _post(self, path, body, timeout):
+        request = urllib.request.Request(
+            self.url + path,
+            data=None if body is None else json.dumps(body).encode(),
+            headers={"Content-Type": "application/json"},
+        )
+        with urllib.request.urlopen(request, timeout=timeout) as reply:
+            return json.load(reply)
+
+    def detect(self) -> str:
+        if not self.name:
+            self.name = self._post("/models", None, min(self.timeout, 10))["data"][0]["id"]
+        return self.name
+
+    def ask(self, system: str, user: str, pictures=()) -> str:
+        """One short answer. Raises NoVerdict when the model cannot be asked."""
+        if not self.url:
+            raise NoVerdict("no model address is configured")
+        deadline = time.monotonic() + self.timeout
+        content = user
+        if pictures:
+            content = [{"type": "text", "text": user}] + [
+                {"type": "image_url", "image_url": {"url": url}} for url in pictures[:2]
+            ]
+        for attempt in (0, 1):
+            try:
+                body = {
+                    "model": self.detect(),
+                    "messages": [
+                        {"role": "system", "content": system},
+                        {"role": "user", "content": content},
+                    ],
+                    # The same facts must give the same verdict.
+                    "temperature": 0,
+                    "seed": 0,
+                    "max_tokens": 700,
+                    "response_format": {
+                        "type": "json_schema",
+                        "json_schema": {"name": "verdict", "schema": SCHEMA, "strict": True},
+                    },
+                }
+                left = deadline - time.monotonic()
+                if left <= 0:
+                    raise TimeoutError
+                found = self._post("/chat/completions", body, left)
+                return found["choices"][0]["message"].get("content") or ""
+            except urllib.error.HTTPError as error:
+                if error.code == 404 and attempt == 0 and not self.fixed:
+                    self.name = ""  # the server now serves another model
+                    continue
+                raise NoVerdict(f"the model refused the request (HTTP {error.code})") from None
+            except (TimeoutError, urllib.error.URLError, OSError) as error:
+                timed_out = isinstance(error, TimeoutError) or isinstance(
+                    getattr(error, "reason", None), TimeoutError
+                )
+                raise NoVerdict(
+                    f"the model did not answer within {self.timeout:g} s"
+                    if timed_out
+                    else "the model could not be reached"
+                ) from None
+            except (ValueError, KeyError, IndexError, TypeError):
+                raise NoVerdict("the model's reply could not be read") from None
+        raise NoVerdict("the model could not be reached")
+
+
+# ---- one verdict -----------------------------------------------------------
+def _stamp() -> str:
+    return datetime.now().astimezone().isoformat(timespec="seconds")
+
+
+def _kept(found: dict, subject=None) -> dict:
+    """The facts stored with a verdict: enough to see what it rests on."""
+    rows = found["subjects"]
+    chosen = [s for s in rows if s["id"] == subject] or rows[:MAX_SUBJECTS]
+    return {
+        "camera": found["camera"],
+        "time": found["time"],
+        "dark": found["dark"],
+        "zones": found["zones"],
+        "zones_revision": found["zones_revision"],
+        "moving": len(rows),
+        "subject": subject,
+        "subjects": [
+            {
+                "id": s["id"],
+                "kind": s["label"],
+                "who": s["name"] if s["who"] == "recognised" else s["who"],
+                "from": s["from"],
+                "seconds": s["seconds"],
+                "areas": [x["name"] for x in s["stays"]],
+                "crossings": [
+                    f"{c['direction']} {c['name']} {c['at']}" + (" inferred" if c["inferred"] else "")
+                    for c in s["crossings"]
+                ],
+            }
+            for s in chosen
+        ],
+    }
+
+
+def judge(data: dict, notes: dict, model: Model | None, dark=None, pictures=()) -> dict:
+    """The verdict for one event.json. Never raises for a model failure."""
+    found = facts(data, dark)
+    text = notes_for(notes, found["camera"] or "")
+    started = time.monotonic()
+    verdict = {
+        "level": None,
+        "reason": None,
+        "by": None,
+        "at": _stamp(),
+        "basis": basis(found, text),
+        "notes_revision": notes.get("revision", 0),
+        "facts": _kept(found),
+    }
+    ruled = rule(found)
+    if ruled:
+        level, reason, name = ruled
+        verdict.update(level=level, by=f"rule:{name}")
+        verdict["reason" if level else "error"] = reason
+        return verdict
+    if model is None:
+        verdict.update(by="model", error="the model verdict is turned off")
+        return verdict
+    message, labels = describe(found, text)
+    answer = None
+    try:
+        try:
+            answer = parse(model.ask(SYSTEM, message, pictures), labels, found["zones"])
+        except BadAnswer as error:
+            # One more try, telling the model what was wrong with its answer.
+            again = f"{message}\n\nYour last answer was rejected: {error}. Answer again with the JSON object only."
+            answer = parse(model.ask(SYSTEM, again, pictures), labels, found["zones"])
+            verdict["retried"] = str(error)
+    except NoVerdict as error:
+        verdict["error"] = str(error)
+        # An answer that failed the checks still shows the model is there.
+        verdict["answered"] = isinstance(error, BadAnswer)
+    verdict["by"] = f"model:{model.name}" if model.name else "model"
+    verdict["ms"] = round((time.monotonic() - started) * 1000)
+    if answer:
+        verdict.update(level=answer["level"], reason=answer["reason"])
+        verdict["facts"] = _kept(found, answer["subject"])
+    return verdict
+
+
+def brief(verdict) -> dict | None:
+    """The part of a verdict that goes into an /events row."""
+    if not isinstance(verdict, dict):
+        return None
+    row = {"level": verdict.get("level")}
+    row.update((k, verdict[k]) for k in ("reason", "by", "at", "error") if verdict.get(k) is not None)
+    return row
+
+
+def basis_of(data: dict, notes: dict, dark=None) -> str:
+    """The fingerprint a verdict for this event.json would carry today."""
+    found = facts(data, dark)
+    return basis(found, notes_for(notes, found["camera"] or ""))
+
+
+def current(data: dict, notes: dict, dark=None) -> bool:
+    """Does the stored verdict still rest on today's report, shapes and notes?"""
+    stored = data.get("verdict")
+    if not isinstance(stored, dict) or stored.get("level") not in LEVELS:
+        return False
+    return stored.get("basis") == basis_of(data, notes, dark)
+
+
+def feedback(data: dict, right, note) -> dict:
+    """The owner's "was this right?" for an event. It changes nothing else."""
+    if right is not None and not isinstance(right, bool):
+        raise ValueError("right must be true, false or null")
+    if note is None:
+        note = ""
+    if not isinstance(note, str):
+        raise ValueError("note must be text")
+    note = " ".join("".join(c if c.isprintable() else " " for c in note).split())
+    if len(note) > MAX_FEEDBACK:
+        raise ValueError(f"A note may have at most {MAX_FEEDBACK} characters")
+    stored = data.get("verdict") or {}
+    return {
+        "right": right,
+        "note": note,
+        "at": _stamp(),
+        "level": stored.get("level"),
+        "verdict_at": stored.get("at"),
+    }
