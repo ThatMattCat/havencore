@@ -19,7 +19,8 @@ export const SHORTCUTS = [
 			{ what: 'Select the event, or a folded run', keys: ['x'] },
 			{ what: 'Select from the last one to here', keys: ['Shift x', 'Shift click'] },
 			{ what: 'Select every listed event that matches', keys: ['Ctrl A'] },
-			{ what: 'Delete the selection, or the event the keys are on. It asks first', keys: ['Delete'] },
+			{ what: 'Delete the selection, or the event the keys are on', keys: ['Delete'] },
+			{ what: 'Undo the last delete, while its message offers it', keys: ['Ctrl Z'] },
 			{ what: 'Clear the selection', keys: ['Esc'] }
 		]
 	},

@@ -7,6 +7,7 @@
 	import Banner from '$lib/ui/Banner.svelte';
 	import { followJob } from '$lib/cameras/judging.svelte.js';
 	import { shell } from '$lib/cameras/shell.svelte.js';
+	import { adopt, work } from '$lib/cameras/work.svelte.js';
 	import { refresh, watch, worker } from '$lib/cameras/worker.svelte.js';
 
 	let { children } = $props();
@@ -37,6 +38,15 @@
 	$effect(() => {
 		const job = worker.health?.verdict?.job;
 		untrack(() => followJob(job));
+	});
+
+	// So is a job over many events (delete, restore, judge again, right). One
+	// that this page did not start, or started before a reload, is taken up
+	// here: its progress with Stop, then its result.
+	$effect(() => {
+		const job = worker.health?.jobs?.running;
+		if (work.starting) return; // the answer to a start names the job first
+		untrack(() => adopt(job));
 	});
 </script>
 

@@ -10,14 +10,16 @@
 	import Pick from '$lib/ui/Pick.svelte';
 	import SelectionHead from '$lib/ui/SelectionHead.svelte';
 	import Skeleton from '$lib/ui/Skeleton.svelte';
-	import { busy as progress, fail, show } from '$lib/ui/toasts.svelte.js';
+	import { fail, show } from '$lib/ui/toasts.svelte.js';
 	import * as picks from '$lib/bulk/selection.js';
 	import { send } from '$lib/cameras/api.js';
-	import { AT_ONCE, SMALL_JOB, applies, deleteFacts, deletePlan, each, flaws, resultWords } from '$lib/cameras/bulk.js';
-	import { dayWords, days, filtered, homeDay, many, runHiding, runWords, stops } from '$lib/cameras/list.js';
+	import { applies, cannotDelete, deleteFacts, deletePlan, deleteWords, planOf } from '$lib/cameras/bulk.js';
+	import { SKIPPED, filterOf, keptFor } from '$lib/cameras/jobs.js';
+	import { dayWords, days, filtered, homeDay, many, queryOf, runHiding, runWords, stops } from '$lib/cameras/list.js';
 	import { linkOf, shell } from '$lib/cameras/shell.svelte.js';
 	import { typing } from '$lib/cameras/shortcuts.js';
-	import { everyMatch, older, refresh, worker } from '$lib/cameras/worker.svelte.js';
+	import { BUSY, begin, removeOne, see, undoOf, work } from '$lib/cameras/work.svelte.js';
+	import { older, refresh, worker } from '$lib/cameras/worker.svelte.js';
 	import DayStrip from './DayStrip.svelte';
 	import EventRow from './EventRow.svelte';
 	import Shortcuts from './Shortcuts.svelte';
@@ -192,9 +194,12 @@
 	// arrive later are selected as they come.
 	let everything = $state(false);
 	let selecting = $state(false); // one pane: checkboxes show once selecting starts
-	let job = $state(''); // the action that is running
-	let flawed = $state.raw({}); // id -> why the last action left it as it was
+	let job = $state(''); // what this list is doing: an action's name, or 'asking'
 	let asking = $state.raw(null); // the delete that waits for an answer
+	// One action at a time: also while a job is followed that was started elsewhere, or before a reload.
+	const busy = $derived(!!job || work.active > 0 || work.starting > 0);
+	// How long the worker keeps a deleted event: '' when it keeps none, and a delete is for good.
+	const kept = $derived(keptFor(worker.health?.trash?.hours));
 
 	const matchIds = $derived(rows.matching.map((event) => event.id));
 	const shownIds = $derived(rows.shown.map((event) => event.id));
@@ -237,12 +242,11 @@
 		everything = true;
 		selection = picks.all(selection, matchIds);
 	}
-	/** The selected rows. "All that match" reads the rest of the list first. */
-	async function targets() {
-		if (!everything) return chosen;
-		const skip = new Set(excepted);
-		return (await everyMatch()).filter((event) => !skip.has(event.id));
-	}
+	/**
+	 * "All that match" as the worker reads it: the filters, less what was
+	 * unticked. The events that were never read are not read for it.
+	 */
+	const matchOf = () => ({ filter: filterOf(queryOf(filters)), except: excepted });
 	const has = (ids) => ids.filter((id) => selection.ids.has(id)).length;
 	/** A day or a run: select it all, or clear it when it is all selected. */
 	function pickSet(events) {
@@ -253,7 +257,7 @@
 		selection = picks.none();
 		everything = false;
 		selecting = false;
-		flawed = {};
+		work.flaws = {};
 	}
 	function hold(id) {
 		selecting = true;
@@ -261,115 +265,136 @@
 	}
 
 	/**
-	 * One request per event, a few at a time. A job of more than six shows
-	 * its progress and can be stopped; every job ends with what happened to
-	 * each event, and the ones it left as they were say why in their rows.
+	 * One action over the selection, as a job in the worker. A job of more
+	 * than six events shows its progress and can be stopped; every job ends
+	 * with what happened, and the events it could not do say why in their
+	 * rows. Null when the worker did not take it.
 	 */
-	async function work(name, title, items, one, done, skipped) {
-		job = name;
-		flawed = {};
-		let stopping = false;
-		const toast = items.length > SMALL_JOB ? progress(title, { done: 0, total: items.length, stop: () => (stopping = true) }) : null;
+	async function run(action, what, how) {
+		job = action;
 		try {
-			const outcome = await each(items, one, { size: AT_ONCE[name], stopped: () => stopping, progress: (count) => toast?.update({ done: count }) });
-			const result = resultWords(outcome, { done, skipped });
-			if (toast) toast.finish(result.text, result.clean ? {} : { kind: 'bad' });
-			else if (result.clean) show(result.text);
-			else fail(result.text);
-			flawed = flaws(outcome, done);
-			return outcome;
+			const started = await begin(action, what);
+			return started ? await see(started, how) : null;
 		} finally {
 			job = '';
 		}
 	}
 
-	function askDelete(events) {
-		if (job || !events.length) return;
+	// Where the keyboard goes when its row is deleted: the nearest row that is left.
+	function nearest() {
+		const at = order.findIndex((stop) => stop.id === cursor);
+		return at < 0 ? [] : [...order.slice(at), ...order.slice(0, at).reverse()];
+	}
+	async function settle(before, after) {
+		await tick();
+		const left = new Set(worker.events.map((event) => event.id));
+		if (worker.kept) left.add(worker.kept.id);
+		const gone = new Set(before.filter((id) => !left.has(id)));
+		if (!selection.ids.size) selecting = false;
+		if (gone.has(cursor)) cursor = after.find((stop) => stop.type === 'event' && !gone.has(stop.id))?.id ?? '';
+		ongone?.([...gone]);
+		await tick();
+		if (cursor && !hidden()) stopAt(cursor)?.focus();
+	}
+
+	/**
+	 * Delete these rows. One event from its own button or the Delete key
+	 * goes at once, with Undo in the toast; several are asked about first.
+	 * Where the worker keeps nothing, every delete is for good and asks.
+	 */
+	function askDelete(events, direct = false) {
+		if (busy || !events.length) return;
 		const plan = deletePlan(events);
-		if (plan.go.length) asking = plan;
-		else if (events.length === 1) fail(`This event cannot be deleted: ${plan.recording.length ? 'it is being recorded' : 'it is on the share, which is unavailable'}.`);
-		else fail(`None of the ${n(events.length)} selected events can be deleted: they are being recorded, or on the share, which is unavailable.`);
+		if (!plan.count) return fail(cannotDelete(events.length, plan.skipped));
+		if (direct && kept && events.length === 1) return removeNow(events[0]);
+		asking = { ...plan, what: { ids: plan.go.map((event) => event.id) } };
+	}
+
+	// All that match: the worker counts what is in it, for the question.
+	async function askEverything() {
+		if (busy) return;
+		const what = matchOf();
+		let found;
+		job = 'asking';
+		try {
+			found = await send('events/selection', what);
+		} catch (error) {
+			// Esc or other filters meanwhile: that selection is no more, and nothing is done.
+			if (everything) fail(`The selected events could not be counted: ${error.message}`);
+			return;
+		} finally {
+			job = '';
+		}
+		if (!everything) return;
+		const plan = planOf(found);
+		if (!plan.count) return fail(cannotDelete(found.events ?? 0, plan.skipped));
+		asking = { ...plan, what, everything: true };
+	}
+
+	const deleteSelection = () => (everything ? askEverything() : askDelete(chosen));
+
+	async function removeNow(event) {
+		const after = nearest();
+		job = 'delete';
+		try {
+			if (!(await removeOne(event.id))) return;
+			await refresh();
+		} finally {
+			job = '';
+		}
+		await settle([event.id], after);
 	}
 
 	async function remove() {
 		const plan = asking;
 		asking = null;
-		const at = order.findIndex((stop) => stop.id === cursor);
-		const after = at < 0 ? [] : [...order.slice(at), ...order.slice(0, at).reverse()];
-		const outcome = await work('delete', `Deleting ${many(plan.go.length, 'event')}`, plan.go, async (event) => {
-			try {
-				await send(`events/${event.id}`, null, 'DELETE');
-			} catch (error) {
-				if (error.status !== 404) throw error; // already gone is gone
-			}
-		}, 'deleted', [
-			{ count: plan.recording.length, why: 'being recorded' },
-			{ count: plan.away.length, why: 'on the share, which is unavailable' }
-		]);
-		const gone = new Set(outcome.results.filter((result) => result.ok).map((result) => result.id));
-		selection = picks.without(selection, gone);
-		if (!selection.ids.size) {
-			selecting = false;
-			everything = false;
-		}
-		// The keyboard goes on from the nearest row that is left.
-		if (gone.has(cursor)) cursor = after.find((stop) => stop.type === 'event' && !gone.has(stop.id))?.id ?? '';
-		ongone?.([...gone]);
-		await refresh();
-		await tick();
-		if (cursor && !hidden()) stopAt(cursor)?.focus();
+		if (busy) return fail(BUSY);
+		const after = nearest();
+		const before = shownIds;
+		const ended = await run('delete', plan.what, {
+			// What the page left out of an explicit selection; the worker counts its own for all that match.
+			skipped: plan.everything ? [] : [
+				{ count: plan.skipped.recording, why: SKIPPED.recording },
+				{ count: plan.skipped.unavailable, why: SKIPPED.unavailable }
+			],
+			undo: (job) => undoOf(job, plan.everything ? { job: job.id } : plan.what)
+		});
+		if (!ended) return;
+		// What is left of "all that match" is the events that could not go: they stay selected, as rows.
+		everything = false;
+		await settle(before, after);
 	}
 
-	/** Run one action on the selection, with the list read to its end first when it must be. */
-	async function onSelection(run) {
-		if (job) return;
-		const all = everything;
-		let picked;
-		job = 'reading';
-		try {
-			picked = await targets();
-		} catch (error) {
-			// Esc or other filters while the list was read: that selection is no more, and nothing is done.
-			if (all && !everything) return;
-			return fail(`The selected events could not be read: ${error.message}`);
-		} finally {
-			job = '';
-		}
-		if (all && !everything) return;
-		return run(picked);
-	}
-
-	async function judgeAgain(chosen) {
-		if (job) return;
+	async function judgeAgain() {
+		if (busy) return;
+		if (everything) return run('judge', { ...matchOf(), force: true });
 		const items = chosen.filter(applies.judge);
 		if (!items.length) return fail('None of the selected events can be judged: they are being recorded or analysed, or on the share, which is unavailable.');
-		await work('judge', `Judging ${many(items.length, 'event')} again`, items, async (event) => {
-			const { result } = await send(`events/${event.id}/verdict?force=true`);
-			if (result === 'no_verdict') return { ok: false, status: 'the model gave no verdict' };
-		}, 'judged again', [{ count: chosen.length - items.length, why: 'being recorded or analysed, or on the share, which is unavailable' }]);
-		refresh();
+		await run('judge', { ids: items.map((event) => event.id), force: true }, {
+			skipped: [{ count: chosen.length - items.length, why: 'being recorded or analysed, or on the share, which is unavailable' }]
+		});
 	}
 
 	// "This verdict was right", on each: the quick way to confirm a quiet day.
-	async function markRight(chosen) {
-		if (job) return;
+	async function markRight() {
+		if (busy) return;
+		if (everything) return run('right', matchOf());
 		const judged = chosen.filter(applies.right);
 		const items = judged.filter((event) => event.feedback?.right !== true);
 		if (!judged.length) return fail('None of the selected events has a verdict to confirm.');
 		if (!items.length) return show(judged.length === 1 ? 'This verdict is already marked right.' : `All ${n(judged.length)} verdicts are already marked right.`);
-		await work('right', `Marking ${many(items.length, 'verdict')} right`, items, async (event) => {
-			await send(`events/${event.id}/feedback`, { right: true, note: event.feedback?.note ?? '' }, 'PUT');
-		}, 'marked right', [
-			{ count: judged.length - items.length, why: 'already marked right' },
-			{ count: chosen.length - judged.length, why: 'no verdict to confirm' }
-		]);
-		refresh();
+		await run('right', { ids: items.map((event) => event.id) }, {
+			skipped: [
+				{ count: judged.length - items.length, why: SKIPPED.already_right },
+				{ count: chosen.length - judged.length, why: SKIPPED.no_verdict }
+			]
+		});
 	}
 
 	const actions = $derived([
-		{ label: 'Judge again', icon: Scale, run: () => onSelection(judgeAgain) },
-		{ label: 'Right', icon: ThumbsUp, run: () => onSelection(markRight) },
-		{ label: 'Delete', icon: Trash2, danger: true, run: () => onSelection(askDelete) }
+		{ label: 'Judge again', icon: Scale, run: judgeAgain },
+		{ label: 'Right', icon: ThumbsUp, run: markRight },
+		{ label: 'Delete', icon: Trash2, danger: true, run: deleteSelection }
 	]);
 
 	function toggleRun(key) {
@@ -491,7 +516,7 @@
 			o: () => !hidden() && stopAt(cursor || open)?.click(),
 			x: () => pickHere(false),
 			X: () => pickHere(true),
-			Delete: () => !hidden() && (count ? onSelection(askDelete) : askDelete(rows.shown.filter((item) => item.id === (cursor || open)))),
+			Delete: () => !hidden() && (count ? deleteSelection() : askDelete(rows.shown.filter((item) => item.id === (cursor || open)), true)),
 			'/': () => onsearch(),
 			'?': () => (help = true)
 		}[event.key];
@@ -525,8 +550,8 @@
 {#snippet row(event, quiet)}
 	<EventRow
 		{event} {quiet} {bare} href={hrefFor(event.id)} open={open === event.id} link={linkOf(event)}
-		picked={selection.ids.has(event.id)} flaw={flawed[event.id] ?? ''} taps={selecting && !shell.wide}
-		onpick={pick} onhold={shell.wide ? null : hold} ondelete={shell.wide ? (item) => askDelete([item]) : null}
+		picked={selection.ids.has(event.id)} flaw={work.flaws[event.id] ?? ''} taps={selecting && !shell.wide}
+		onpick={pick} onhold={shell.wide ? null : hold} ondelete={shell.wide ? (item) => askDelete([item], true) : null}
 	/>
 {/snippet}
 
@@ -535,7 +560,7 @@
 		<div class="list-head plain"><span class="what">{@render what()}</span>{@render tools()}</div>
 	{:else if worker.loaded}
 		<SelectionHead
-			summary={sum} rows={matchIds.length} noun="events" busy={!!job} onall={toggleAll} {tools}
+			summary={sum} rows={matchIds.length} noun="events" {busy} onall={toggleAll} {tools}
 			matching={!everything && sum.header === 'all' ? selection.matching : null}
 			more={everything || !worker.more ? null : total} onmore={pickEverything}
 		>
@@ -599,7 +624,7 @@
 							<span class="sum">{words.date} · {many(size, 'event')}{worth ? ` · ${n(worth)} worth a look` : ''}</span>
 							{#if !bare}
 								{@const all = has(group.events.map((event) => event.id)) === group.events.length}
-								<button class="btn sm quiet" aria-label={`${all ? 'Clear' : 'Select'} ${words.title}, ${words.date}`} disabled={!!job} onclick={() => pickSet(group.events)}>{all ? 'Clear day' : 'Select day'}</button>
+								<button class="btn sm quiet" aria-label={`${all ? 'Clear' : 'Select'} ${words.title}, ${words.date}`} disabled={busy} onclick={() => pickSet(group.events)}>{all ? 'Clear day' : 'Select day'}</button>
 							{/if}
 						</div>
 						<div class="block" use:block={group.strip} style:height={hereDay(group) ? null : `${heights.get(group.strip) ?? GUESS.strip}px`}>
@@ -657,19 +682,14 @@
 			{/if}
 		{/if}
 	</div>
-	<BulkBar count={count} label="Actions for the selected events" {actions} busy={!!job} onclear={clear} />
+	<BulkBar count={count} label="Actions for the selected events" {actions} {busy} onclear={clear} />
 </section>
 
 {#if help}<Shortcuts onclose={() => (help = false)} />{/if}
 {#if asking}
-	{@const count = asking.go.length}
+	{@const words = deleteWords(asking.count, kept)}
 	<ConfirmDialog
-		icon={Trash2} title={`Delete ${many(count, 'event')}?`}
-		text={[
-			`${count === 1 ? 'Its video, pictures and report are' : 'Their video, pictures and reports are'} removed from storage.`,
-			'This is permanent. A deleted event cannot be restored.'
-		]}
-		facts={deleteFacts(asking)} confirm={`Delete ${many(count, 'event')}`}
+		icon={Trash2} title={words.title} text={words.text} facts={deleteFacts(asking)} confirm={words.confirm}
 		onconfirm={remove} oncancel={() => (asking = null)}
 	/>
 {/if}

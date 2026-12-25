@@ -4,7 +4,7 @@
 	// its subjects, what matters first. It reads the open event's store; the
 	// page above owns the address and passes the ways out of it.
 	import { tick } from 'svelte';
-	import { ArrowLeft, Car, ChevronDown, ChevronRight, ChevronUp, CloudOff, Download, Ellipsis, LoaderCircle, LocateFixed, PawPrint, Trash2, TriangleAlert, UserRound, Video, VideoOff, X } from '$lib/icons';
+	import { ArrowLeft, Car, ChevronDown, ChevronRight, ChevronUp, CloudOff, Download, Ellipsis, LoaderCircle, LocateFixed, PawPrint, RotateCcw, Trash2, TriangleAlert, UserRound, Video, VideoOff, X } from '$lib/icons';
 	import ConfirmDialog from '$lib/ui/ConfirmDialog.svelte';
 	import EmptyState from '$lib/ui/EmptyState.svelte';
 	import Skeleton from '$lib/ui/Skeleton.svelte';
@@ -13,7 +13,9 @@
 	import { LEVEL_WORDS } from '$lib/ui/words.js';
 	import { media } from '$lib/cameras/api.js';
 	import { cameraOf, levelOf } from '$lib/cameras/format.js';
-	import { answer, judge, opened, reanalyse, recheck, retag, retry } from '$lib/cameras/event.svelte.js';
+	import { answer, judge, opened, reanalyse, recheck, restore, retag, retry } from '$lib/cameras/event.svelte.js';
+	import { keptFor } from '$lib/cameras/jobs.js';
+	import { clockOfIso } from '$lib/cameras/live.js';
 	import { clock, ratioOf, secondsOf, shapeWords } from '$lib/cameras/player.js';
 	import { prefs, remember } from '$lib/cameras/prefs.svelte.js';
 	import { shell } from '$lib/cameras/shell.svelte.js';
@@ -75,6 +77,12 @@
 	const canJudge = $derived(!!worker.health?.verdict?.enabled && !!detail?.analysis);
 	const canTag = $derived(!!detail?.analysis && !!zones && (hasZones || stale));
 	const cannotDelete = $derived(detail?.state === 'recording' ? 'It cannot be deleted while it is recording' : away ? 'It cannot be deleted while the share is unavailable' : '');
+	// How long the worker keeps a deleted event. '' when it keeps none: a delete is then for good, and asks first.
+	const kept = $derived(keptFor(worker.health?.trash?.hours));
+	// The event is gone from the list and waits in Recently deleted.
+	const deleted = $derived(opened.problem === 'gone' ? opened.deleted : null);
+	const shareAway = $derived(!!worker.health?.archive?.enabled && !worker.health.archive.available);
+	const cannotRestore = $derived(deleted?.stored === 'share' && shareAway ? 'It is on the share, which is unavailable. It can be brought back when the share returns.' : '');
 
 	// What stands in for the recording when there is none to play.
 	const notice = $derived.by(() => {
@@ -170,6 +178,9 @@
 		action();
 	}
 
+	// With Recently deleted the event goes at once and the toast offers Undo. Without it the delete is for good, and asks.
+	const askDelete = () => (kept ? onremove(detail.id) : (asking = true));
+
 	function pressed(e) {
 		if (menu && !e.target.closest?.('.more')) closeMenu(false);
 	}
@@ -211,11 +222,11 @@
 						{#if canAnalyse}<button role="menuitem" disabled={opened.busy === 'analyse'} onclick={() => run(() => reanalyse(detail.id))}>Analyse the video again</button>{/if}
 						{#if canTag}<button role="menuitem" disabled={opened.busy === 'retag'} onclick={() => run(() => retag(detail.id))}>Apply the current zones</button>{/if}
 						{#if detail.clear && detail.has_video}<a role="menuitem" href={media.original(detail.id)} download onclick={() => closeMenu()}>Download the original file</a>{/if}
-						<button role="menuitem" class="danger" disabled={!!cannotDelete} title={cannotDelete} onclick={() => run(() => (asking = true))}>Delete this event…</button>
+						<button role="menuitem" class="danger" disabled={!!cannotDelete} title={cannotDelete} onclick={() => run(askDelete)}>{kept ? 'Delete this event' : 'Delete this event…'}</button>
 					</div>
 				{/if}
 			</span>
-			<button class="btn sm icon danger" title={cannotDelete || 'Delete this event'} disabled={!!cannotDelete || opened.busy === 'delete'} onclick={() => (asking = true)}><Trash2 aria-hidden="true" /><span class="sr">Delete</span></button>
+			<button class="btn sm icon danger" title={cannotDelete || 'Delete this event'} disabled={!!cannotDelete || opened.busy === 'delete'} onclick={askDelete}><Trash2 aria-hidden="true" /><span class="sr">Delete</span></button>
 		{/if}
 	</div>
 
@@ -227,7 +238,16 @@
 			</div>
 			{#if row}<p class="subline"><b>{camera}</b><i></i><span class="num">{dayTime(row)}</span><i></i><span class="num">{lasts(row.duration_ms)}</span>{#if away}<StatusPill tone="warn">On the share</StatusPill>{/if}</p>{/if}
 		</header>
-		{#if opened.problem === 'gone'}
+		{#if deleted}
+			<EmptyState icon={Trash2} title="This event was deleted"
+				text={`It was deleted ${clockOfIso(deleted.deleted_at)} and can be brought back until ${clockOfIso(deleted.purge_at)}. After that its video and pictures are removed from storage.`}>
+				{#if cannotRestore}<p class="cannot">{cannotRestore}</p>{/if}
+				<div class="ways">
+					<button class="btn primary" disabled={!!cannotRestore || opened.busy === 'restore'} onclick={() => restore(opened.id)}><RotateCcw aria-hidden="true" />Restore</button>
+					<button class="btn" onclick={() => (after ? onfollow(after) : onclose())}>{after ? 'Open the next event' : 'Back to the events'}</button>
+				</div>
+			</EmptyState>
+		{:else if opened.problem === 'gone'}
 			<EmptyState icon={Trash2} title="This event no longer exists" text="It was deleted, or removed to make room for newer ones."
 				action={after ? 'Open the next event' : 'Back to the events'} onaction={() => (after ? onfollow(after) : onclose())} />
 		{:else if opened.problem === 'share'}
@@ -393,6 +413,8 @@
 	.subline b { color: var(--secondary); font-weight: 560; }
 	.subline i { width: 3px; height: 3px; border-radius: 50%; background: #565d7c; }
 	.loading { display: grid; gap: 14px; padding: 4px 18px 18px; }
+	.ways { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
+	.cannot { color: var(--amber); }
 
 	.stale { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin: 14px 18px 0; padding: 9px 10px 9px 12px; border-radius: 12px; background: var(--tint-blue); font-size: 13px; line-height: 1.45; color: var(--secondary); }
 	.stale span { flex: 1 1 240px; min-width: 0; }

@@ -1,14 +1,10 @@
-// Actions on several events at once: what a delete would remove, and one
-// request per event through the shared runner, a few at a time. The worker
-// has no route for several events yet, so every action here is the
-// one-event route in a loop. No framework, so tests can use it.
-import { failures, run, tally } from '../bulk/runner.js';
-import { isPending, kindsOf, levelFor, many, timeOf } from './list.js';
+// Actions on several events at once: what a delete would remove and how it
+// asks, and which rows an action applies to. The actions themselves run as
+// jobs in the worker (jobs.js). No framework, so tests can use it.
+import { isPending, kindsOf, levelFor, many } from './list.js';
 
 /** A job this small shows no progress, only its result. */
 export const SMALL_JOB = 6;
-/** Requests in flight at once. Judging asks the chat model, so it goes slower. */
-export const AT_ONCE = { delete: 4, right: 4, judge: 2 };
 
 /** "about 1.1 GB", "about 340 MB", "under 1 MB". */
 export function sizeWords(bytes) {
@@ -30,6 +26,8 @@ export function deletePlan(rows) {
 	const level = (e) => levelFor(e);
 	return {
 		go, recording, away,
+		count: go.length,
+		skipped: { recording: recording.length, unavailable: away.length },
 		bytes: go.reduce((sum, e) => sum + (e.bytes ?? 0), 0),
 		none: go.filter((e) => level(e) === 'none').length,
 		flagged: go.filter((e) => level(e) === 'notable' || level(e) === 'concern').length,
@@ -37,18 +35,59 @@ export function deletePlan(rows) {
 	};
 }
 
+/**
+ * The same for a selection the page does not hold row by row ("all that
+ * match"), from the worker's answer to `events/selection`.
+ * @param {{ events: number, bytes: number, none: number, flagged: number, people: number, recording: number, unavailable: number }} found
+ */
+export function planOf(found) {
+	const skipped = { recording: found.recording ?? 0, unavailable: found.unavailable ?? 0 };
+	return {
+		count: Math.max(0, (found.events ?? 0) - skipped.recording - skipped.unavailable),
+		skipped,
+		bytes: found.bytes ?? 0, none: found.none ?? 0, flagged: found.flagged ?? 0, people: found.people ?? 0
+	};
+}
+
 /** The confirmation's list of facts: what is in the selection that the owner might not expect. */
 export function deleteFacts(plan) {
 	const n = (value) => value.toLocaleString('en');
+	const skipped = plan.skipped ?? { recording: plan.recording?.length ?? 0, unavailable: plan.away?.length ?? 0 };
 	return [
 		{ label: 'Video and pictures', value: sizeWords(plan.bytes) },
 		{ label: 'No concern', value: n(plan.none) },
 		{ label: 'Notable or concern', value: n(plan.flagged), warn: plan.flagged > 0 },
 		{ label: 'With a person in them', value: n(plan.people), warn: plan.people > 0 },
-		...(plan.recording.length ? [{ label: 'Skipped: being recorded', value: n(plan.recording.length), warn: true }] : []),
-		...(plan.away.length ? [{ label: 'Skipped: on the share, which is unavailable', value: n(plan.away.length), warn: true }] : [])
+		...(skipped.recording ? [{ label: 'Skipped: being recorded', value: n(skipped.recording), warn: true }] : []),
+		...(skipped.unavailable ? [{ label: 'Skipped: on the share, which is unavailable', value: n(skipped.unavailable), warn: true }] : [])
 	];
 }
+
+/**
+ * The question before a delete. `kept` is how long a deleted event can be
+ * brought back ("24 hours", jobs.js keptFor); '' when the worker keeps
+ * nothing and the delete is for good.
+ * @param {number} count @param {string} kept
+ */
+export function deleteWords(count, kept) {
+	const one = count === 1;
+	return {
+		title: `Delete ${many(count, 'event')}?`,
+		confirm: `Delete ${many(count, 'event')}`,
+		text: kept
+			? [`${one ? 'It leaves' : 'They leave'} the list now. ${one ? 'Its' : 'Their'} video and pictures are removed from storage after ${kept}; until then you can bring ${one ? 'it' : 'them'} back from Recently deleted in Settings.`]
+			: [
+				`${one ? 'Its video, pictures and report are' : 'Their video, pictures and reports are'} removed from storage.`,
+				'This is permanent. A deleted event cannot be restored.'
+			]
+	};
+}
+
+/** Why nothing of a selection can be deleted. */
+export const cannotDelete = (count, skipped) =>
+	count === 1
+		? `This event cannot be deleted: ${skipped.recording ? 'it is being recorded' : 'it is on the share, which is unavailable'}.`
+		: `None of the ${count.toLocaleString('en')} selected events can be deleted: they are being recorded, or on the share, which is unavailable.`;
 
 /** The rows an action applies to, and those it must leave out. */
 export const applies = {
@@ -57,50 +96,3 @@ export const applies = {
 	/** A finished event whose report can be read. */
 	judge: (e) => !isPending(e) && e.available !== false
 };
-
-/**
- * One request per item, `size` at a time. An item whose request fails gets
- * the reason as its status; the run goes on with the rest. After `stopped()`
- * turns true no further request is sent.
- * @template {{ id: string }} T
- * @param {readonly T[]} items
- * @param {(item: T) => Promise<{ ok: boolean, status: string } | void>} one  Throws with the reason when refused.
- * @param {{ size: number, progress?: (done: number, total: number) => void, stopped?: () => boolean }} options
- */
-export function each(items, one, { size, progress, stopped = () => false }) {
-	return run(items, {
-		size, progress,
-		send: (chunk) => Promise.all(chunk.map(async (item) => {
-			if (stopped()) return { id: item.id, ok: false, status: 'stopped before it was reached' };
-			try {
-				return { id: item.id, ok: true, status: 'done', ...(await one(item)) };
-			} catch (error) {
-				return { id: item.id, ok: false, status: error?.message || 'the request failed' };
-			}
-		}))
-	});
-}
-
-const lower = (text) => text.charAt(0).toLowerCase() + text.slice(1);
-
-/**
- * What happened to everything, in sentences: "9 events deleted. 2 not
- * deleted: the share is unavailable (23:12, 23:14). 1 skipped: being
- * recorded."
- * @param {import('../bulk/runner.js').Outcome} outcome
- * @param {{ done: string, skipped?: { count: number, why: string }[] }} words  `done` as in "deleted", "judged again".
- */
-export function resultWords(outcome, { done, skipped = [] }) {
-	const counts = tally(outcome);
-	const parts = [`${many(counts.ok, 'event')} ${done}.`];
-	for (const { reason, ids } of failures(outcome, (status) => status)) {
-		const times = ids.slice(0, 4).map(timeOf).join(', ') + (ids.length > 4 ? ` and ${ids.length - 4} more` : '');
-		parts.push(`${ids.length.toLocaleString('en')} not ${done}: ${lower(reason)} (${times}).`);
-	}
-	for (const { count, why } of skipped) if (count) parts.push(`${count.toLocaleString('en')} skipped: ${why}.`);
-	return { text: parts.join(' '), ok: counts.ok, failed: counts.failed, clean: counts.failed === 0 };
-}
-
-/** The reason beside each row that an action left as it was: id -> words. */
-export const flaws = (outcome, done) =>
-	Object.fromEntries(outcome.results.filter((result) => !result.ok).map((result) => [result.id, `Not ${done}: ${lower(result.status)}`]));

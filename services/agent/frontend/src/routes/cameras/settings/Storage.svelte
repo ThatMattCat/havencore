@@ -1,12 +1,13 @@
 <script>
-	// Where recordings are kept: the network share and its fill, and what
-	// waits on this computer.
+	// Where recordings are kept: the network share and its fill, what waits
+	// on this computer, and what was deleted and can still be brought back.
 	import { HardDrive, Server } from '$lib/icons';
 	import Meter from '$lib/ui/Meter.svelte';
 	import Skeleton from '$lib/ui/Skeleton.svelte';
 	import StatusPill from '$lib/ui/StatusPill.svelte';
 	import { clockOfIso, fill, storageOf } from '$lib/cameras/live.js';
 	import { worker } from '$lib/cameras/worker.svelte.js';
+	import RecentlyDeleted from './RecentlyDeleted.svelte';
 
 	const archive = $derived(worker.health?.archive);
 	const store = $derived(storageOf(archive));
@@ -45,6 +46,7 @@
 					{#if !store.share}<small>Events are kept on this computer. No network share is set up.</small>{/if}
 				</span>
 			</li>
+			<RecentlyDeleted />
 		</ul>
 		{#if archive?.last_error}<p class="meta problem">Last problem: {archive.last_error}</p>{/if}
 	{:else if !worker.issue}

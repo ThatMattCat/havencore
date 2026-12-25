@@ -3,7 +3,9 @@
 // open() and close(); the parts of the event view read `opened`.
 import { get, send, whyNot } from './api.js';
 import { clockOf } from './format.js';
+import { trash } from './jobs.js';
 import { linksOf, subjectsOf } from './subjects.js';
+import { removeOne } from './work.svelte.js';
 import { onRefresh, refresh, worker } from './worker.svelte.js';
 import { fail, show } from '$lib/ui/toasts.svelte.js';
 
@@ -14,6 +16,7 @@ class Opened {
 	loading = $state(false);
 	missing = $state(''); // why it cannot be shown
 	problem = $state(''); // gone, share or worker: which kind of reason that is
+	deleted = $state.raw(null); // a gone event's row in Recently deleted, while it can be brought back
 	chain = $state.raw(null); // the visit it belongs to: { steps: [{ id, gap }], complete }
 	said = $state(''); // the note being typed under "Was this right?"
 	busy = $state(''); // the action in flight
@@ -38,16 +41,19 @@ export async function open(id) {
 		opened.id = id;
 		opened.detail = opened.zones = null;
 		opened.missing = opened.problem = '';
+		opened.deleted = null;
 		// Moving along a visit keeps its chain on screen.
 		if (!opened.chain?.steps.some((step) => step.id === id)) opened.chain = null;
 		opened.loading = true;
 	}
-	let next = null, shapes = null, problem = null;
+	let next = null, shapes = null, problem = null, deleted = null;
 	try {
 		next = preloaded?.id === id ? preloaded.detail : await get(`events/${id}`);
 		shapes = await get(`cameras/${next.camera}/zones`).catch(() => null);
 	} catch (error) {
 		problem = error;
+		// Gone from the list: is it in Recently deleted? A worker that keeps nothing is not asked.
+		if (error?.status === 404 && (!worker.health || worker.health.trash?.hours > 0)) deleted = await trash.one(id).catch(() => null);
 	}
 	preloaded = null;
 	if (mine !== turn) return;
@@ -57,6 +63,7 @@ export async function open(id) {
 	if (problem && !changed && opened.detail && problem.status !== 404) return;
 	opened.detail = next;
 	opened.zones = shapes;
+	opened.deleted = deleted;
 	opened.missing = problem ? `This event ${whyNot(problem)}.` : '';
 	opened.problem = !problem ? '' : problem.status === 404 ? 'gone' : problem.status === 503 && !/worker unavailable/i.test(problem.message) ? 'share' : 'worker';
 	if (next) visit(next);
@@ -69,7 +76,7 @@ export async function open(id) {
 export function close() {
 	turn += 1;
 	opened.id = opened.missing = opened.problem = opened.said = '';
-	opened.detail = opened.zones = opened.chain = null;
+	opened.detail = opened.zones = opened.chain = opened.deleted = null;
 	opened.loading = false;
 	saidStored = '';
 }
@@ -271,24 +278,34 @@ export const reanalyse = (id) => act('analyse', async () => {
 });
 
 /**
- * Delete one event. The worker refuses while the event is being moved or
+ * Delete one event. Where the worker keeps deleted events for a while, the
+ * toast offers Undo. The worker refuses while the event is being moved or
  * re-tagged (409) and while its share is away (503): the event then stays
  * and a toast says why. True when it is gone.
  */
 export async function remove(id) {
 	let done = false;
 	await act('delete', async () => {
-		try {
-			await send(`events/${id}`, null, 'DELETE');
-			done = true;
-			show('Event deleted.');
-			refresh();
-		} catch (error) {
-			fail(`Not deleted: ${error.message}`);
-		}
+		done = await removeOne(id);
 	});
 	return done;
 }
+
+/**
+ * Bring the open event back from Recently deleted and show it again. When
+ * it is no longer there the view says how things stand now.
+ */
+export const restore = (id) => act('restore', async () => {
+	try {
+		await trash.restore(id);
+		show('Event restored.');
+	} catch (error) {
+		fail(error.status === 404 ? 'Not restored: the event is no longer in Recently deleted.' : `Not restored: ${error.message}`);
+		if (error.status !== 404) return;
+	}
+	await refresh();
+	if (opened.id === id) await retry();
+});
 
 // After each refresh: read the open event again when its state moved, and
 // notice the end of an awaited analysis.

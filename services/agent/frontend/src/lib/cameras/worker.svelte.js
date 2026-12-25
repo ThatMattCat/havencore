@@ -226,22 +226,6 @@ export function older(size = PAGE) {
 	return paging;
 }
 
-/**
- * Every row the filters match, read to the end. For an action on
- * "everything that matches" while only some of it is listed.
- */
-export async function everyMatch() {
-	const mine = turn;
-	while (next) {
-		const before = next;
-		await older(PAGE_MAX);
-		// Another list took this one's place: its rows are not the ones asked for.
-		if (mine !== turn) throw new Error('the list changed while it was read');
-		if (next === before) throw new Error('the list could not be read to its end');
-	}
-	return worker.events;
-}
-
 let watchers = 0;
 let timer;
 const tick = () => { if (!document.hidden) refresh(false); };
