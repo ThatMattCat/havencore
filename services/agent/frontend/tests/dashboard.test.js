@@ -99,6 +99,7 @@ test('all pages fit narrow, tablet and desktop layouts with synthetic data', asy
 	const {page} = await dashboard(t);
 	const paths = ['/', '/chat', '/history', '/devices', '/metrics', '/autonomy', '/memory', '/system',
 		'/permissions', '/people', '/people/sample', '/people/unknowns', '/people/detections', '/cameras',
+		'/cameras?event=20270111-162900-porch', '/cameras/live', '/cameras/zones', '/cameras/settings',
 		'/playgrounds', ...['tts','stt','vision','comfy'].map(key => '/playgrounds/' + key), '/system/ui'];
 	const overflow = [];
 	for (const path of paths) {
@@ -1005,10 +1006,9 @@ test('saved views identify approved and automatic sources and a stale reference 
 // A page can fit while one control clips text or folds a word in half.
 // Check the focused control and the actual text runs, including the
 // wrapping value over a native select and the space for a number spinner.
-// The Home Assistant stills list is the "All cameras" tab of the Cameras page.
+// The Home Assistant stills list is under Settings of the Cameras pages.
 async function allCameras(page) {
-	await page.goto(origin+'/cameras');
-	await button(page,'All cameras').click();
+	await page.goto(origin+'/cameras/settings');
 }
 
 async function readableFocus(control, minFont) {
@@ -1135,7 +1135,6 @@ test('Home Assistant first run lists every source without starting processing or
 	await button(garden,'Enable stills').press('Enter');
 	await button(garden,'Show still').waitFor();
 	await page.reload();
-	await button(page,'All cameras').click();
 	await button(garden,'Show still').waitFor();
 	assert.deepEqual(calls,['GET overview','PUT camera.garden/preview','GET overview']);
 	await button(garden,'Set location').click();

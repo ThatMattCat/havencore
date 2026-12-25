@@ -14,7 +14,7 @@ export const groups = [
 	{ title: 'Home', items: [
 		{ href: '/devices', label: 'Devices', icon: Cpu, keywords: 'home assistant lights sensors scenes entities' },
 		{ href: '/people', label: 'People', icon: UsersRound, keywords: 'faces profiles' },
-		{ href: '/cameras', label: 'Cameras', icon: Cctv, keywords: 'events live recordings clips faces home assistant discovery stills snapshots locations zones' },
+		{ href: '/cameras', label: 'Cameras', icon: Cctv, keywords: 'events live recordings clips faces home assistant discovery stills snapshots locations zones household notes storage share watched verdict' },
 		{ href: '/autonomy', label: 'Autonomy', icon: Zap, keywords: 'automations reminders routines agenda speak speakers' },
 		{ href: '/memory', label: 'Memory', icon: Brain, keywords: 'memories proposals' }
 	] },

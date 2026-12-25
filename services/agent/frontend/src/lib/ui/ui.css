@@ -13,6 +13,22 @@
 .ui .num { font-variant-numeric: tabular-nums; }
 .ui .sr, .ui.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 
+/* Panel: the home page's. A heading row with an icon, then the content. */
+.ui .panel { background: var(--panel); border: 1px solid var(--edge); border-radius: var(--radius); padding: clamp(16px, 1.55vw, 24px); min-width: 0; }
+.ui .panel-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; margin-bottom: 12px; }
+.ui .panel-head h2 { display: flex; align-items: center; gap: 10px; font-size: 17px; font-weight: 630; color: var(--heading); min-width: 0; }
+.ui .panel-head h2 svg { width: 20px; height: 20px; color: var(--accent); }
+.ui .panel-head .grow { flex: 1; }
+.ui .meta { color: var(--muted); font-size: 12.5px; line-height: 1.5; }
+.ui .warn { color: var(--amber); }
+
+/* Field: a well with an edge, the accent on focus */
+.ui :is(input[type=text], input[type=search], select, textarea).field { background: var(--canvas); border: 1px solid var(--edge); border-radius: var(--radius-control); padding: 7px 11px; min-height: 36px; font-size: 13px; color: var(--heading); max-width: 100%; }
+.ui textarea.field { font-size: 14px; line-height: 1.45; width: 100%; resize: vertical; }
+.ui .field:hover { border-color: var(--strong-edge); }
+.ui label.check { display: inline-flex; align-items: center; gap: 7px; font-size: 13px; color: var(--secondary); min-height: 30px; cursor: pointer; }
+.ui label.check input { width: 16px; height: 16px; flex: none; }
+
 /* Button */
 .ui .btn { display: inline-flex; align-items: center; justify-content: center; gap: 7px; min-height: 36px; padding: 0 13px; border-radius: var(--radius-control); border: 1px solid var(--strong-edge); background: var(--hover); color: var(--text); font-size: 13px; font-weight: 550; white-space: nowrap; filter: none; }
 .ui .btn:hover:enabled, .ui a.btn:hover { background: #2b3149; border-color: #595f7c; color: var(--heading); }
@@ -183,6 +199,9 @@
 /* Phones: 44 px targets, the menu as a sheet from the bottom */
 @media (max-width: 640px) {
 	.ui .btn, .ui .btn.sm { min-height: 44px; }
+	.ui :is(input[type=text], input[type=search], select).field { min-height: 44px; }
+	.ui label.check { min-height: 44px; }
+	.ui label.check input { width: 20px; height: 20px; }
 	.ui .btn.icon, .ui .btn.icon.sm { width: 44px; }
 	.ui .btn.sm { padding-inline: 13px; font-size: 13px; }
 	.ui .notice .btn { min-height: 44px; }

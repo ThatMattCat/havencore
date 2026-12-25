@@ -1,0 +1,64 @@
+// The dashboard's client for the camera worker, through the agent's relay
+// at /api/camera-events. Every call throws on an HTTP error, with the
+// worker's reason as the message and the status beside it.
+
+export const API = '/api/camera-events';
+const PEOPLE = '/api/face/people';
+
+export class ApiError extends Error {
+	/** @param {string} message @param {number} status 0 when the request never arrived */
+	constructor(message, status) {
+		super(message);
+		this.status = status;
+	}
+}
+
+async function request(url, method = 'GET', body) {
+	let res;
+	try {
+		res = await fetch(url, {
+			method,
+			...(body ? { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : {})
+		});
+	} catch {
+		throw new ApiError('the dashboard could not reach the camera worker', 0);
+	}
+	const data = await res.json().catch(() => null);
+	if (!res.ok) {
+		const detail = data?.detail;
+		throw new ApiError(
+			typeof detail === 'string' ? detail
+				: Array.isArray(detail) ? detail.map((d) => d.msg).join('; ')
+				: `Request failed (${res.status})`,
+			res.status
+		);
+	}
+	return data;
+}
+
+/** Read from the worker: `get('events?limit=100')`. */
+export const get = (path) => request(`${API}/${path}`);
+
+/** Change something in the worker: `send('events/<id>/retag')`, `send('notes', body, 'PUT')`. */
+export const send = (path, body, method = 'POST') => request(`${API}/${path}`, method, body);
+
+/** The enrolled people of the face service, for "Who is this?". */
+export const people = {
+	list: () => request(PEOPLE),
+	create: (name) => request(PEOPLE, 'POST', { name })
+};
+
+/** Addresses of pictures and clips. */
+export const media = {
+	thumb: (id) => `${API}/events/${id}/thumb.jpg`,
+	video: (id) => `${API}/events/${id}/video.mp4`,
+	original: (id) => `${API}/events/${id}/clear/0.mp4`,
+	face: (id, file) => `${API}/events/${id}/faces/${file}.jpg`,
+	live: (camera, tick, boxes = true) => `${API}/live.jpg?camera=${camera}${boxes ? '' : '&boxes=false'}&t=${tick}`
+};
+
+/** Why an event did not open, from the worker's answer. Completes "This event …". */
+export const whyNot = (error) =>
+	error?.status === 404 ? 'no longer exists. It was deleted, or removed to make room'
+		: error?.status === 503 ? 'is stored on the share, which is unavailable. It can be opened when the share is back'
+		: 'could not be read from the camera worker';
