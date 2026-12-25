@@ -7,6 +7,7 @@
 	import { afterNavigate, beforeNavigate, goto } from '$app/navigation';
 	import { page } from '$app/state';
 	import { CloudOff, Film } from '$lib/icons';
+	import Banner from '$lib/ui/Banner.svelte';
 	import EmptyState from '$lib/ui/EmptyState.svelte';
 	import { href, readEvent, readFilters } from '$lib/cameras/address.js';
 	import { close, open, opened, probe, remove } from '$lib/cameras/event.svelte.js';
@@ -126,11 +127,11 @@
 
 <div class="events" class:has-open={!!eventId} bind:this={root}>
 	{#if archive?.enabled && !archive.available}
-		<div class="ui banner" role="status">
-			<CloudOff aria-hidden="true" />
-			<span><strong>The recordings share is unavailable.</strong> New events are kept on the local disk and move over when it returns. Older events are listed, but cannot be played or deleted until then.</span>
-			<a class="btn sm" href="/cameras/settings#storage">Storage</a>
-		</div>
+		<Banner
+			icon={CloudOff} title="The recordings share is unavailable."
+			text="New events are kept on the local disk and move over when it returns. Older events are listed, but cannot be played or deleted until then."
+			action="Storage" href="/cameras/settings#storage"
+		/>
 	{/if}
 	<EventFilters bind:this={search} {filters} {groups} {rows} onchange={setFilters} />
 	<div class="workspace" class:theatre={shell.theatre}>

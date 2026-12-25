@@ -18,6 +18,7 @@ export { default as ChevronDown } from '@lucide/svelte/icons/chevron-down';
 export { default as ChevronRight } from '@lucide/svelte/icons/chevron-right';
 export { default as ChevronUp } from '@lucide/svelte/icons/chevron-up';
 export { default as CircleAlert } from '@lucide/svelte/icons/circle-alert';
+export { default as Circle } from '@lucide/svelte/icons/circle';
 export { default as CircleCheck } from '@lucide/svelte/icons/circle-check';
 export { default as Clapperboard } from '@lucide/svelte/icons/clapperboard';
 export { default as CloudOff } from '@lucide/svelte/icons/cloud-off';
