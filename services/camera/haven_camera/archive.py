@@ -23,7 +23,7 @@ import threading
 import time
 from pathlib import Path
 
-from . import context, subjects, verdict, zones
+from . import context, subjects, thumbs, verdict, zones
 
 FINAL = ("analysed", "fluent_only", "analysis_failed", "empty")
 EVENT_ID = re.compile(r"^[0-9]{8}-[0-9]{6}-[a-z0-9_]{1,48}$")
@@ -57,6 +57,10 @@ def summary(data: dict, has_video: bool) -> dict:
     # The level and the sentence. The facts stay in the event's report.
     if "verdict" in data:
         data["verdict"] = verdict.brief(data["verdict"])
+    # Which small pictures there are, their version and what they show.
+    small = thumbs.brief(data.pop("thumbs", None))
+    if small:
+        data["thumbs"] = small
     return data
 
 

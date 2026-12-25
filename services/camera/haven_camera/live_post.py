@@ -21,7 +21,7 @@ import numpy as np
 import onnxruntime as ort
 from PIL import Image
 
-from . import species, zones
+from . import species, thumbs, zones
 from . import subjects as grouping
 
 # YOLOX-L, Apache-2.0, from the Megvii-BaseDetection/YOLOX 0.1.1rc0 release.
@@ -902,6 +902,15 @@ def process(directory: Path):
         data.pop("video", None)
         data["state"] = "empty"
         data["freed_bytes"] = freed
+    # Small pictures for lists: a crop around the subject that matters, cut
+    # from the video just stored, or the whole view when nothing moved. The
+    # worker makes them again if the verdict rests on another subject. A
+    # failure here never fails the analysis.
+    try:
+        data["thumbs"] = thumbs.make(directory, data)[0]
+    except Exception as error:  # noqa: BLE001
+        data.pop("thumbs", None)
+        print("no small pictures:", type(error).__name__, error, flush=True)
     write_json(path, data)
 
 
