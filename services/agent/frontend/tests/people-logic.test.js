@@ -326,3 +326,111 @@ test('ignore and undo never carry a profile', async () => {
 		assert.equal(outcome.person, null);
 	}
 });
+
+// --- The dashboard's shared parts on the People pages ---
+
+import {
+	STOPPED, confirmUndo, deleteFacts, deletePlan, resultText, settle, undoFailure,
+} from '../src/lib/people/actions.js';
+import { cameraName, facetQueries, historyCounts, moreSummary, statusTone, whoOf, zeroed } from '../src/lib/people/words.js';
+
+test('a delete says what it removes, what the owner might not expect and what it skips', () => {
+	const entry = (id, key, row = {}) => ({ key: { id, revision: 0, linked: false, open: false, ...key }, row });
+	const plan = deletePlan([
+		entry('a', { open: true }, { outcome: 'unknown', review_state: 'auto', appearances: 3 }),
+		entry('b', { open: true }, { outcome: 'unknown', review_state: 'auto' }),
+		entry('c', {}, { outcome: 'unknown', review_state: 'rejected' }),
+		entry('d', {}, { outcome: 'no_face', review_state: 'auto' }),
+		entry('e', { linked: true }, { outcome: 'identified', review_state: 'auto' }),
+		entry('f', { revision: null }, { outcome: 'unknown', review_state: 'auto' }),
+	]);
+	assert.deepEqual(plan.items, ['a', 'b', 'c', 'd'].map((id) => ({ id, revision: 0 })));
+	assert.deepEqual(deleteFacts(plan), [
+		{ label: 'Events and their snapshots', value: '4' },
+		{ label: 'Without a usable face', value: '1' },
+		{ label: 'Ignored faces', value: '1' },
+		{ label: 'Faces that still wait for a review', value: '2', warn: true },
+		{ label: 'Best photo of a visit with more photos', value: '1', warn: true },
+		{ label: 'Skipped: named faces, which are never deleted here', value: '1', warn: true },
+	]);
+	// Nothing unexpected: the list is one line.
+	assert.deepEqual(deleteFacts(deletePlan([entry('c', {}, { review_state: 'rejected', outcome: 'no_face' })])).map((fact) => fact.warn), [undefined, undefined, undefined]);
+	assert.equal(deletePlan([entry('e', { linked: true })]).items.length, 0);
+});
+
+test('a stopped job reports what it never sent as not sent, and a result is one sentence', async () => {
+	let stopped = false;
+	const items = ['a', 'b', 'c', 'd', 'e'].map((id) => ({ id }));
+	const outcome = settle(await run(items, {
+		size: 2,
+		send: async (chunk) => {
+			if (stopped) return chunk.map(({ id }) => ({ id, ok: false, status: STOPPED }));
+			stopped = true;
+			return chunk.map(({ id }) => ({ id, ok: id !== 'b', status: id === 'b' ? 'changed' : 'deleted' }));
+		},
+	}));
+	assert.deepEqual(tally(outcome), { total: 5, ok: 1, failed: 1, unknown: 0, skipped: 3 });
+	assert.deepEqual(outcome.skipped, ['c', 'd', 'e']);
+	assert.equal(outcome.stopped, true);
+	const words = result(outcome, { done: 'Deleted', one: 'face event', describe: eventFailure });
+	assert.equal(resultText(words, { not: 'not deleted', skipped: [{ count: 2, why: 'named faces are never deleted here' }, { count: 0, why: 'never said' }] }),
+		'Deleted 1 of 5 face events. 1 not deleted: changed after it was listed. 2 skipped: named faces are never deleted here. ' +
+		'3 face events were not sent. Everything that is not done stays selected.');
+	// Nothing stopped: the outcome is returned as it is.
+	const whole = { results: [{ id: 'a', ok: true, status: 'deleted' }], unknown: [], skipped: [], stopped: false };
+	assert.equal(settle(whole), whole);
+	assert.equal(resultText(result(whole, { done: 'Deleted', one: 'face event', describe: eventFailure }), { not: 'not deleted' }), 'Deleted 1 face event.');
+	// A review marks what it did not send with its own status.
+	assert.deepEqual(settle({ results: [{ id: 'a', ok: false, status: '0' }], unknown: [], skipped: ['b'], stopped: false }, '0').skipped, ['a', 'b']);
+});
+
+test('an undo is asked in plain words and says why a face kept its review', () => {
+	assert.equal(confirmUndo(1).title, 'Undo the review of 1 face?');
+	assert.equal(confirmUndo(3).confirm, 'Undo 3 reviews');
+	assert.match(confirmUndo(3).lines[0], /^These 3 faces go back to what they were before the last review/);
+	assert.equal(confirmUndo(3).destructive, false);
+	assert.equal(undoFailure('unverified'), 'Has no review to undo');
+	assert.equal(undoFailure('409'), 'Changed since it was listed');
+	assert.equal(undoFailure('502'), 'Could not be confirmed');
+});
+
+test('a detection gets one identity chip and one status tone', () => {
+	assert.equal(cameraName('camera.front_duo_3_clear'), 'front_duo_3');
+	assert.equal(cameraName('camera.porch'), 'porch');
+	assert.equal(whoOf({ person_id: 'p', person_name: 'Resident A' }, false), 'recognised');
+	assert.equal(whoOf({ person_id: null, person_name: null, outcome: 'identified' }, false), 'recognised');
+	assert.equal(whoOf({ person_id: null, person_name: null, outcome: 'unknown', review_state: 'auto' }, false), 'unknown');
+	assert.equal(whoOf({ person_id: null, person_name: null, outcome: 'uncertain', review_state: 'auto' }, false), 'unknown');
+	assert.equal(whoOf({ person_id: null, person_name: null, outcome: 'no_face', review_state: 'auto' }, true), 'noface');
+	assert.equal(statusTone({ review_state: 'confirmed' }, false), 'ok');
+	assert.equal(statusTone({ review_state: 'auto' }, true), 'warn');
+	assert.equal(statusTone({ review_state: 'rejected' }, false), '');
+	assert.equal(statusTone({ review_state: 'auto' }, false), '');
+});
+
+test('each group of face event chips is counted without its own filter', () => {
+	const read = (query) => filters.read(HISTORY, new URLSearchParams(query));
+	// Nothing set: one query serves all four groups.
+	assert.equal(new Set(Object.values(facetQueries(read('')))).size, 1);
+	const queries = facetQueries(read('state=rejected&person=11111111-1111-4111-8111-111111111111&quality=good'));
+	assert.deepEqual(JSON.parse(queries.state), { person_id: '11111111-1111-4111-8111-111111111111', min_quality: 0.65 });
+	assert.deepEqual(JSON.parse(queries.person), { review_state: 'rejected', min_quality: 0.65 });
+	assert.equal(queries.outcome, queries.camera);
+	assert.deepEqual(JSON.parse(queries.camera), { person_id: '11111111-1111-4111-8111-111111111111', review_state: 'rejected', min_quality: 0.65 });
+	assert.deepEqual(JSON.parse(facetQueries(read('who=named')).person), {});
+
+	const reply = { total: 9, open: 2, linked: 3, unlinked: 6, cameras: { 'camera.porch': 9 }, outcomes: { unknown: 6, identified: 3 }, review_states: { auto: 8, rejected: 1 }, people: { p1: 3 } };
+	assert.deepEqual(historyCounts({ state: reply, outcome: reply, camera: reply, person: reply }), {
+		state: { auto: 8, confirmed: 0, rejected: 1, pending: 0 },
+		outcome: { identified: 3, unknown: 6, uncertain: 0, no_face: 0 },
+		camera: { 'camera.porch': 9 },
+		person: { p1: 3, named: 3, unnamed: 6 },
+	});
+	// A reply that did not arrive leaves its group without counts.
+	assert.deepEqual(Object.keys(historyCounts({ state: reply, outcome: null })), ['state']);
+	assert.deepEqual(zeroed({ p1: 3 }, [{ value: 'p1' }, { value: 'p2' }]), { p1: 3, p2: 0 });
+	assert.equal(zeroed(undefined, [{ value: 'p1' }]), undefined);
+	assert.equal(moreSummary(read('')), '');
+	assert.equal(moreSummary(read('from=2026-12-01&to=2026-12-24')), '1');
+	assert.equal(moreSummary(read('to=2026-12-24&quality=low&limit=100')), '2');
+});

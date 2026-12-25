@@ -334,8 +334,8 @@ test('activity retains mixed outcomes and only counts reviews on this page', asy
 	});
 	await page.route('**/face/detections?*', route => route.fulfill({json: mixed}));
 	await page.goto(origin + '/people/detections');
-	await page.getByText(/Events shown · 9\s+Needs review · 1/).waitFor();
-	await cameraRender(page, 'detections', page.getByText(/Events shown · 9/));
+	await page.getByText('9 events · 1 needs review').waitFor();
+	await cameraRender(page, 'detections', page.getByText('9 events · 1 needs review'));
 	const rows = page.locator('article');
 	assert.deepEqual(await rows.locator('.name').allTextContents(), [
 		'No face detected', 'Unmatched face', 'Robin', 'Face quality too low', 'Profile unavailable',
@@ -546,7 +546,7 @@ test('old responses still show activity and do not turn missing labels into revi
 		{...old, id:'known', person_name:'Robin', person_id:'sample', review_state:'confirmed'}
 	]}));
 	await page.goto(origin + '/people/detections');
-	await page.getByText(/Events shown · 3\s+Needs review · 0/).waitFor();
+	await page.getByText('3 events · 0 need review').waitFor();
 	assert.deepEqual(await page.locator('article .name').allTextContents(),
 		['No usable face', 'Uncertain identity', 'Robin']);
 	await page.locator('article button.thumb').first().click();
@@ -567,7 +567,7 @@ test('lost photos and stale reviews close the form and never replay the write', 
 		? route.fulfill({status:410}) : route.fulfill({path:'build/mark.svg'}));
 	await page.goto(origin + '/people/detections');
 	await page.getByText('Photo unavailable').waitFor();
-	await page.getByText(/Needs review · 0/).waitFor();
+	await page.getByText('1 event · 0 need review').waitFor();
 	await page.locator('main nav').getByText('Needs review').click();
 	await page.getByText(/Photo unavailable/).waitFor();
 	await page.getByText('Faces shown · 0').waitFor();
