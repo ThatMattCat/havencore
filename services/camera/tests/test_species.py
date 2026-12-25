@@ -117,6 +117,26 @@ class Model(unittest.TestCase):
         self.assertEqual(species.SCHEMA["properties"]["animal"]["enum"], list(species.ANSWERS))
 
 
+class Tracking(unittest.TestCase):
+    def test_a_track_keeps_every_type_the_detector_gave_it(self):
+        from haven_camera import live_post
+
+        tracks = live_post.Tracks()
+        for index, kind in enumerate(["cat"] * 6 + ["bear"] * 2 + ["cat"] * 4):
+            box = (0.30 + index * 0.01, 0.5, 0.36 + index * 0.01, 0.6)
+            tracks.update(index * 200, [{"label": "animal", "type": kind, "score": 0.8, "box": box}])
+        (row,) = tracks.finish()
+        self.assertEqual(row["type"], "cat")
+        self.assertEqual(row["types"], {"cat": [10, 8.0], "bear": [2, 1.6]})
+        found = species.decide([row])
+        self.assertEqual((found["name"], found["samples"], found["votes"]), ("cat", 12, {"cat": 8.0, "bear": 1.6}))
+        # A person has no types to keep.
+        people = live_post.Tracks()
+        for index in range(4):
+            people.update(index * 200, [{"label": "person", "type": None, "score": 0.9, "box": (0.1, 0.2, 0.2, 0.6)}])
+        self.assertNotIn("types", people.finish()[0])
+
+
 class Report(unittest.TestCase):
     def analysis(self):
         tracks = [

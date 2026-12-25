@@ -21,8 +21,8 @@ import numpy as np
 import onnxruntime as ort
 from PIL import Image
 
+from . import species, zones
 from . import subjects as grouping
-from . import zones
 
 # YOLOX-L, Apache-2.0, from the Megvii-BaseDetection/YOLOX 0.1.1rc0 release.
 MODEL = Path(os.environ.get("CAMERA_CLEAR_MODEL", "/models/yolox_l.onnx"))
@@ -377,7 +377,10 @@ class Tracks:
             {"t": int(t), "box": [round(v, 4) for v in d["box"]], "score": round(d["score"], 3)}
         )
         if d.get("type"):
-            track["types"][d["type"]] = track["types"].get(d["type"], 0) + d["score"]
+            # How often and how surely the detector named each type.
+            votes = track["types"].setdefault(d["type"], [0, 0.0])
+            votes[0] += 1
+            votes[1] += d["score"]
 
     def finish(self):
         rows = []
@@ -393,7 +396,10 @@ class Tracks:
                 xs[-1 - trim] - xs[trim] < 0.015 and ys[-1 - trim] - ys[trim] < 0.03
             )
             types = track.pop("types")
-            track["type"] = max(types, key=types.get) if types else None
+            track["type"] = max(types, key=lambda k: types[k][1]) if types else None
+            if types:
+                # Kept as the detector gave them: [detections, summed score] per type.
+                track["types"] = {k: [n, round(score, 2)] for k, (n, score) in types.items()}
             rows.append(track)
         # One object can earn two labels, such as a person seen from behind
         # also read as a cat. The label it held for longer wins.
@@ -871,6 +877,9 @@ def process(directory: Path):
         "size": [play_w, play_h],
         "bytes": (directory / "play.mp4").stat().st_size,
     }
+    # One species per animal subject from the detector's votes. The worker
+    # asks the chat model about the ones the votes cannot settle.
+    species.apply(data["analysis"])
     # One person in three pieces counts once.
     data["clear_labels"] = grouping.counts(data["analysis"])
     data["state"] = "analysed"
