@@ -1,7 +1,12 @@
 <script>
+	// A person's reference coverage on their profile: which views the gallery
+	// has, the photos the service suggests, and the guide to one new photo
+	// (one still on demand, shown before it is saved, gone after a minute).
+	// It belongs on a page that has the class `ui`.
 	import { onMount } from 'svelte';
 	import { listFaceCameras, previewReview } from '$lib/api';
 	import { matchesEvent, requestId, reviewCommand, uuid, verifiedReceipt } from '$lib/faceReview';
+	import { ScanFace } from '$lib/icons';
 	import Modal from './Modal.svelte';
 
 	let { person, onresult, oncoverage } = $props();
@@ -149,32 +154,37 @@
 	}
 </script>
 
-<section class="coverage">
+<section class="panel coverage" aria-label="Reference coverage">
 	{#if issue}
-		<p role="alert">{issue}</p><button onclick={() => onresult('')}>Refresh profile</button>
+		<p role="alert">{issue}</p><button class="btn" onclick={() => onresult('')}>Refresh profile</button>
 	{:else if report}
-		<header>
-			<h2>Reference coverage</h2>
-			<button class="primary" onclick={guide}>Guide a new photo</button>
-		</header>
+		<div class="panel-head">
+			<h2><ScanFace aria-hidden="true" />Reference coverage</h2>
+			<span class="grow"></span>
+			<button class="btn primary" onclick={guide}>Guide a new photo</button>
+		</div>
 		<div class="counts">
 			{#each Object.entries(labels) as [tag, name]}
-				<span class:present={report.coverage[tag] > 0}>{name} <strong>{report.coverage[tag]}</strong></span>
+				<span class="view" class:present={report.coverage[tag] > 0}>{name} <strong>{report.coverage[tag]}</strong></span>
 			{/each}
 		</div>
 		<p>{report.missing.length ? 'Missing views · ' + report.missing.map(k => labels[k]).join(', ') : 'All seven views represented.'}</p>
 		<h3>Suggested photos</h3>
-		{#each report.suggestions as row (row.detection_id)}
-			<div class="suggestion">
-				<div>
-					<strong>{row.camera}</strong> · {views(row.conditions)}
-					<p>{reasons[row.reason]} · {new Date(row.captured_at).toLocaleString()}</p>
-				</div>
-				<button onclick={() => inspect(row)} aria-label={'Check face from ' + row.camera + ' · ' + new Date(row.captured_at).toLocaleString()}>Check face</button>
-			</div>
-		{:else}
-			<p>No suggestions waiting.</p>
-		{/each}
+		<ul class="rowlist">
+			{#each report.suggestions as row (row.detection_id)}
+				<li class="rowline">
+					<span class="what">
+						<span><strong>{row.camera}</strong> · {views(row.conditions)}</span>
+						<small>{reasons[row.reason]} · {new Date(row.captured_at).toLocaleString()}</small>
+					</span>
+					<span class="end">
+						<button class="btn" onclick={() => inspect(row)} aria-label={'Check face from ' + row.camera + ' · ' + new Date(row.captured_at).toLocaleString()}>Check face</button>
+					</span>
+				</li>
+			{:else}
+				<li class="none">No suggestions waiting.</li>
+			{/each}
+		</ul>
 	{:else}
 		<p role="status">Checking reference coverage…</p>
 	{/if}
@@ -182,19 +192,18 @@
 
 {#if phase}
 	<Modal label="Reference photo" onclose={close}>
-		<section class="guide">
+		<section class="ui sheet guide">
 			<h2>{person.name}</h2>
 			{#if phase === 'guide'}
 				<p>Ask {person.name} first. Stand alone in view. {prompt}</p>
-				<label>Home camera
-					<select bind:value={camera}>
+				<label class="camera">Home camera
+					<select class="field" bind:value={camera}>
 						<option value="">Choose a camera</option>
 						{#each cameras as key}<option value={key}>{key}</option>{/each}
 					</select>
 				</label>
 				<label class="check"><input type="checkbox" bind:checked={hat} /> Wearing a hat</label>
 				<p>Capture requests one still. It expires after one minute unless you save it.</p>
-				<button class="primary" disabled={!camera} onclick={() => inspect()}>Capture one photo</button>
 			{:else if phase === 'review'}
 				<div class="subject">
 					<img alt="Selected face for {person.name}" src={'data:image/jpeg;base64,' + preview.crop_jpeg}
@@ -209,12 +218,10 @@
 						<p>{proposal ? reasons[proposal.reason] : 'Guided photo · expires in one minute'}</p>
 					</div>
 				</div>
-				<label class="check"><input type="checkbox" bind:checked={consent} disabled={!ready} />
+				<label class="check consent"><input type="checkbox" bind:checked={consent} disabled={!ready} />
 					I have permission to save this full photo to recognize {person.name}.</label>
-				<button class="primary" disabled={!ready || !consent} onclick={() => decide(true)}>Add reference photo</button>
 				{#if proposal}
 					<p>Skipping keeps the original event and name.</p>
-					<button disabled={!ready} onclick={() => decide(false)}>Skip suggestion</button>
 				{/if}
 			{:else if phase === 'saving'}
 				<p role="status">Checking the saved result…</p>
@@ -225,39 +232,46 @@
 					? 'Show one clear face. No photo was saved.' : phase === 'expired'
 					? 'The photo expired without being saved.' : 'Photo unavailable or changed. Refresh the profile before trying again.'}</p>
 			{/if}
-			{#if phase === 'unavailable'}
-				<button onclick={() => { close(); onresult(''); }}>Refresh profile</button>
-			{/if}
 			{#if phase !== 'saving'}
-				<button onclick={close}>{sample && preview ? 'Discard photo' : 'Cancel'}</button>
+				<div class="buttons">
+					<button class="btn" onclick={close}>{sample && preview ? 'Discard photo' : 'Cancel'}</button>
+					{#if phase === 'unavailable'}
+						<button class="btn" onclick={() => { close(); onresult(''); }}>Refresh profile</button>
+					{:else if phase === 'guide'}
+						<button class="btn primary" disabled={!camera} onclick={() => inspect()}>Capture one photo</button>
+					{:else if phase === 'review'}
+						{#if proposal}
+							<button class="btn" disabled={!ready} onclick={() => decide(false)}>Skip suggestion</button>
+						{/if}
+						<button class="btn primary" disabled={!ready || !consent} onclick={() => decide(true)}>Add reference photo</button>
+					{/if}
+				</div>
 			{/if}
 		</section>
 	</Modal>
 {/if}
 
 <style>
-	section { background:var(--panel); border:1px solid var(--edge); border-radius:var(--radius); padding:16px;
-		display:grid; gap:12px; font-size:15px; line-height:1.45; overflow-wrap:anywhere; }
-	.coverage { margin-bottom:20px; }
-	.guide { width:min(440px,93vw); grid-template-columns:minmax(0,1fr); }
-	header, .counts, .suggestion, .subject, .check { display:flex; flex-wrap:wrap; gap:10px; align-items:center; }
-	header, .suggestion { justify-content:space-between; }
-	.subject, .check { flex-wrap:nowrap; }
-	.subject { padding:12px; border-radius:12px; background:var(--surface); }
-	.subject img { width:min(120px,30vw); aspect-ratio:1; object-fit:contain; border-radius:8px; background:var(--canvas); }
-	h2 { font-size:20px; letter-spacing:-.025em; }
-	h3 { font-size:16px; padding-top:14px; border-top:1px solid var(--edge); }
-	p { color:var(--secondary); }
-	span { padding:6px 10px; border:1px dashed var(--strong-edge); border-radius:10px; font-size:14px; }
-	.present { color:var(--accent); border-style:solid; background:var(--surface); }
-	span strong { margin-left:6px; }
-	select, button { min-height:44px; border:1px solid var(--strong-edge); border-radius:9px;
-		color:var(--text); background:var(--surface); font-weight:600; padding:8px 12px; }
-	select { width:100%; margin-top:6px; background:var(--canvas); }
-	input { width:20px; height:20px; flex:none; }
-	.check { min-height:44px; cursor:pointer; }
-	button.primary { background:var(--primary); color:white; border:none; }
-	button:enabled:hover { filter:brightness(1.15); }
-	button:disabled { opacity:.5; }
-	[role="alert"] { color:var(--amber); }
+	.coverage { font-size: 14px; line-height: 1.45; overflow-wrap: anywhere; }
+	.coverage p { margin-top: 10px; font-size: 13.5px; color: var(--secondary); }
+	.coverage > p[role="alert"] { margin: 0 0 12px; }
+	.counts { display: flex; flex-wrap: wrap; gap: 6px; }
+	.view { padding: 4px 10px; border: 1px dashed var(--strong-edge); border-radius: var(--radius-tag); font-size: 13px; color: var(--muted); }
+	.view strong { margin-left: 5px; font-variant-numeric: tabular-nums; }
+	.view.present { border-style: solid; border-color: transparent; background: var(--well); color: var(--heading); }
+	h3 { margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--edge); font-size: 14.5px; font-weight: 620; color: var(--heading); }
+	.rowline .what strong { font-weight: 600; color: var(--heading); }
+	.none { padding-top: 8px; font-size: 13.5px; color: var(--muted); }
+	.coverage p[role="alert"], .sheet.guide p[role="alert"] { color: var(--amber); }
+	.guide { overflow-wrap: anywhere; }
+	.guide .camera { display: grid; gap: 6px; margin-top: 14px; font-size: 13px; font-weight: 550; color: var(--secondary); }
+	.guide .camera .field { width: 100%; min-height: 44px; font-size: max(16px, 0.875rem); }
+	.guide .check { display: flex; align-items: flex-start; gap: 10px; margin-top: 12px; min-height: 44px; padding-block: 11px; font-size: 14px; line-height: 1.45; color: var(--text); }
+	.guide .check input { width: 20px; height: 20px; margin-top: 1px; }
+	.subject { display: flex; align-items: center; gap: 12px; margin-top: 14px; padding: 12px; border-radius: 12px; border: 1px solid var(--edge); background: var(--canvas); }
+	.subject img { width: min(120px, 30vw); aspect-ratio: 1; object-fit: contain; border-radius: 8px; background: var(--panel); }
+	.subject div { min-width: 0; }
+	.subject strong { color: var(--heading); }
+	.guide .subject p { margin-top: 3px; font-size: 13px; }
+	.guide .btn { min-height: 44px; white-space: normal; }
 </style>

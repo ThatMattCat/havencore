@@ -1,9 +1,13 @@
 <script>
+	// The other appearances of one visit: every crop is shown, any can be left
+	// out, and the chosen ones get one label or are ignored together. The saved
+	// reviews can be undone here until the dialog closes.
 	import { onMount, tick } from 'svelte';
 	import { applyRelated, listPeople, relatedFaces } from '$lib/api';
 	import { clock, matchesEvent, profileOption, reviewCommand, uuid, verifiedReceipt } from '$lib/faceReview';
 	import Modal from './Modal.svelte';
 	import WrappingSelect from './WrappingSelect.svelte';
+	import Pick from '$lib/ui/Pick.svelte';
 
 	let { event, onclose, onresult } = $props();
 	let preview = $state(null);
@@ -51,6 +55,11 @@
 		return () => { active = false; clearTimeout(timer); controller.abort(); };
 	});
 
+	const words = (item) => `${item.camera}, ${new Date(item.captured_at).toLocaleDateString()} ${clock(item.captured_at)}, ${item.id.slice(0, 8)}`;
+	function include(id) {
+		included = included.includes(id) ? included.filter((item) => item !== id) : [...included, id];
+	}
+
 	async function choose(next) {
 		action = next;
 		await tick();
@@ -90,10 +99,10 @@
 </script>
 
 <Modal label="Related appearances" onclose={close}>
-	<section>
+	<section class="ui sheet wide related">
 		<header>
 			<h2 tabindex="-1" bind:this={title}>{saved ? 'Review saved' : 'Related appearances'}</h2>
-			<button onclick={close} disabled={saving}>{saved ? 'Done' : 'Close'}</button>
+			<button class="btn" onclick={close} disabled={saving}>{saved ? 'Done' : 'Close'}</button>
 		</header>
 		{#if error}
 			<p role="alert">{error}</p>
@@ -105,59 +114,70 @@
 			{#if !saved && !action}
 				<p>These may be different people. Check each crop and include only the events you want to change. Suggestions expire after two minutes.</p>
 			{/if}
-			{#each action || saved ? selected : preview.items as item (item.id)}
-				<label class="item">
-					{#if !saved && !action}
-						<input type="checkbox" value={item.id} bind:group={included} disabled={!ready[item.id]} />
-					{/if}
-					<img src={'data:image/jpeg;base64,' + item.crop_jpeg} alt="Face crop"
-						onload={({currentTarget: img}) => { if (img.naturalWidth && img.naturalHeight && Math.max(img.naturalWidth,img.naturalHeight) <= 512) ready[item.id] = true; }}
-						onerror={() => (error = 'Photo unavailable. Refresh the queue.')} />
-					<span>{item.camera}<br/>{new Date(item.captured_at).toLocaleDateString()} · {clock(item.captured_at)} · {item.id.slice(0, 8)}</span>
-				</label>
-			{/each}
+			<div class="items">
+				{#each action || saved ? selected : preview.items as item (item.id)}
+					{@const choosing = !saved && !action}
+					<div class="item" data-picked={choosing && included.includes(item.id) ? '' : null}>
+						{#if choosing}
+							<Pick checked={included.includes(item.id)} disabled={!ready[item.id]} label={words(item)} onchange={() => include(item.id)} />
+						{/if}
+						<img src={'data:image/jpeg;base64,' + item.crop_jpeg} alt="Face crop"
+							onload={({currentTarget: img}) => { if (img.naturalWidth && img.naturalHeight && Math.max(img.naturalWidth,img.naturalHeight) <= 512) ready[item.id] = true; }}
+							onerror={() => (error = 'Photo unavailable. Refresh the queue.')} />
+						<span>{item.camera}<br/>{new Date(item.captured_at).toLocaleDateString()} · {clock(item.captured_at)} · {item.id.slice(0, 8)}</span>
+					</div>
+				{/each}
+			</div>
 			{#if saved}
 				<p role="status">{selected.length} saved · {saved[0].person_name ?? 'Ignored'}. No reference photos added.</p>
 				{#if action}
 					<p>Restore these events to Needs review?</p>
-					<button onclick={submit}>Confirm undo</button>
+					<div class="buttons">
+						<button class="btn" onclick={() => choose('')}>Back</button>
+						<button class="btn primary" onclick={submit}>Confirm undo</button>
+					</div>
 				{:else}
-					<button onclick={() => choose('undo')}>Undo selected reviews</button>
+					<div class="buttons"><button class="btn" onclick={() => choose('undo')}>Undo selected reviews</button></div>
 				{/if}
 			{:else if action}
 				<p>{action === 'label' ? 'Label as ' + person.name : 'Ignore in Needs review'} · {selected.length} selected. No reference photos will be added.</p>
-				<button onclick={submit}>Confirm changes</button>
-				<button onclick={() => choose('')}>Back</button>
+				<div class="buttons">
+					<button class="btn" onclick={() => choose('')}>Back</button>
+					<button class="btn primary" onclick={submit}>Confirm changes</button>
+				</div>
 			{:else}
 				<p role="status">{selected.length} selected · {preview.items.length - selected.length} excluded</p>
-				<WrappingSelect label="Existing profile" value={target}
-					options={[{value:'', text:'Choose an existing profile…'},
-						...people.map(profileOption)]}
-					onchange={id => target = id} />
-				<button disabled={!person || !selected.length || Object.keys(ready).length !== preview.items.length}
-					onclick={() => choose('label')}>Label selected</button>
-				<button disabled={!selected.length || Object.keys(ready).length !== preview.items.length}
-					onclick={() => choose('dismiss')}>Ignore selected</button>
+				<div class="target">
+					<WrappingSelect label="Existing profile" value={target}
+						options={[{value:'', text:'Choose an existing profile…'},
+							...people.map(profileOption)]}
+						onchange={id => target = id} />
+				</div>
+				<div class="buttons">
+					<button class="btn" disabled={!selected.length || Object.keys(ready).length !== preview.items.length}
+						onclick={() => choose('dismiss')}>Ignore selected</button>
+					<button class="btn primary" disabled={!person || !selected.length || Object.keys(ready).length !== preview.items.length}
+						onclick={() => choose('label')}>Label selected</button>
+				</div>
 			{/if}
 		{/if}
 	</section>
 </Modal>
 
 <style>
-	section { display:grid; gap:12px; width:min(31.25rem,93vw); max-width:100%; grid-template-columns:minmax(0,1fr); padding:16px; background:var(--panel);
-		border:1px solid var(--strong-edge); border-radius:var(--radius); font-size:0.9375rem; overflow-wrap:anywhere; }
-	header,.item { display:flex; flex-wrap:wrap; gap:12px; align-items:center; }
-	header { justify-content:space-between; }
-	h2 { font-size:1.25rem; }
-	p,span { color:var(--secondary); line-height:1.5; }
-	.item { padding:10px; border-radius:10px; background:var(--surface); font-size:0.8125rem; min-width:0; }
-	.item span { flex:1 1 10rem; }
-	.item:has(input) { cursor:pointer; }
-	img { width:min(22vw,94px); aspect-ratio:1; object-fit:contain; background:var(--canvas); }
-	input { width:20px; height:20px; flex:none; }
-	button { min-width:0; min-height:44px; padding:8px; border:1px solid var(--strong-edge);
-		border-radius:8px; background:var(--surface); color:var(--text); }
-	button:enabled:hover { background:var(--hover); }
-	button:disabled { opacity:.5; }
-	[role="alert"] { color:var(--amber); }
+	/* The shared sheet, with text and controls that follow the reader's text size. */
+	.sheet.wide.related { width: min(31.25rem, 93vw); padding: clamp(14px, 4vw, 24px); font-size: 0.9375rem; overflow-wrap: anywhere; }
+	header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 12px; }
+	.sheet.related h2 { font-size: 1.25rem; }
+	h2:focus { outline: none; }
+	.sheet.related p { font-size: 0.875rem; line-height: 1.5; margin-top: 12px; }
+	.items { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; margin-top: 14px; }
+	.item { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 12px; padding: 10px; border-radius: 12px; border: 1px solid var(--edge); background: var(--canvas); font-size: 0.8125rem; min-width: 0; }
+	.item[data-picked] { border-color: var(--selected-edge); background: var(--tint-violet); }
+	.item span { flex: 1 1 10rem; color: var(--secondary); line-height: 1.5; }
+	img { width: min(22vw, 94px); aspect-ratio: 1; object-fit: contain; border-radius: 8px; background: var(--panel); }
+	.target { margin-top: 14px; font-size: 0.9375rem; }
+	.related .btn { min-height: 2.75rem; padding-block: 0.3rem; font-size: 0.9375rem; white-space: normal; }
+	.sheet.related .buttons .btn { flex: 1 1 max-content; }
+	.sheet.related p[role="alert"] { color: var(--amber); }
 </style>

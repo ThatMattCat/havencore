@@ -362,7 +362,7 @@
 		.search input { font-size: 16px; }
 		kbd { display: none; }
 		.add { flex: 1 1 100%; margin-left: 0; }
-		.add .field { flex: 1; width: auto; font-size: 16px; }
+		.add input.field { flex: 1; width: auto; font-size: 16px; }
 		.levels { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
 		.levels button { min-height: 44px; }
 		/* The heading keeps one line: Refresh is its icon. */

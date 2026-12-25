@@ -1,4 +1,7 @@
 <script>
+	// One face, reviewed on its own: the crop the review is bound to, then a
+	// label, a correction, a dismissal, a new reference or the undo of the last
+	// review. Every choice is confirmed on a second step, Back first.
 	import { onMount, tick } from 'svelte';
 	import { X } from '$lib/icons';
 	import { listPeople, previewReview, submitReview } from '$lib/api';
@@ -96,12 +99,12 @@
 </script>
 
 <Modal label="Review face" onclose={close}>
-	<div class="review">
+	<section class="ui sheet review">
 		<header>
 			<h2 bind:this={title} tabindex="-1">{action ? labels[action] : 'Review face'}</h2>
-			<button class="close" aria-label="Close" onclick={close} disabled={saving}><X size={20}/></button>
+			<button class="btn quiet icon close" aria-label="Close" onclick={close} disabled={saving}><X aria-hidden="true" /></button>
 		</header>
-		<p>{event.camera} · {new Date(event.captured_at).toLocaleDateString()} · {clock(event.captured_at)}</p>
+		<p class="where">{event.camera} · {new Date(event.captured_at).toLocaleDateString()} · {clock(event.captured_at)}</p>
 		{#if error}
 			<p role="alert">{error}</p>
 		{:else if !preview}
@@ -140,75 +143,69 @@
 					<p class="warning">This removes the reference and may affect related matches.</p>
 				{/if}
 				<div class="buttons">
-					<button onclick={() => choose('')}>Back</button>
-					<button class="primary" onclick={save}>{labels[action]}</button>
+					<button class="btn" onclick={() => choose('')}>Back</button>
+					<button class="btn primary" onclick={save}>{labels[action]}</button>
 				</div>
 			{:else if ready}
 				{@const actions = preview.actions}
-				{#if actions.includes('label') || actions.includes('correct')}
-					{#if directoryFailed}
-						<p role="alert">Cannot load profiles. Close and reopen to try again.</p>
-					{:else if !people}
-						<p role="status">Loading profiles…</p>
-					{:else}
-						<WrappingSelect label={preview.person_id ? 'Correct name' : 'Label this face'} value={selected}
-							options={[{value:'', text:'Choose a profile…'}, {value:'new', text:'New profile'},
-								...people.filter(p => p.id !== preview.person_id).map(profileOption)]}
-							onchange={id => selected = id} />
-						{#if selected === 'new'}
-							<input aria-label="New person name" placeholder="New person name" maxlength="200" autocomplete="off" bind:value={name} />
-							{#if duplicate}<p role="alert">This name already has a profile. Choose it from the list.</p>{/if}
+				<div class="choices">
+					{#if actions.includes('label') || actions.includes('correct')}
+						{#if directoryFailed}
+							<p role="alert">Cannot load profiles. Close and reopen to try again.</p>
+						{:else if !people}
+							<p role="status">Loading profiles…</p>
+						{:else}
+							<WrappingSelect label={preview.person_id ? 'Correct name' : 'Label this face'} value={selected}
+								options={[{value:'', text:'Choose a profile…'}, {value:'new', text:'New profile'},
+									...people.filter(p => p.id !== preview.person_id).map(profileOption)]}
+								onchange={id => selected = id} />
+							{#if selected === 'new'}
+								<input class="field" type="text" aria-label="New person name" placeholder="New person name" maxlength="200" autocomplete="off" bind:value={name} />
+								{#if duplicate}<p role="alert">This name already has a profile. Choose it from the list.</p>{/if}
+							{/if}
+							<p>Saving a label adds no reference photo.</p>
+							<button class="btn primary" disabled={!canLabel}
+								onclick={() => choose(actions.includes('label') ? 'label' : 'correct')}>Review label</button>
 						{/if}
-						<p>Saving a label adds no reference photo.</p>
-						<button class="primary" disabled={!canLabel}
-							onclick={() => choose(actions.includes('label') ? 'label' : 'correct')}>Review label</button>
 					{/if}
-				{/if}
-				{#if actions.includes('dismiss')}
-					<button onclick={() => choose('dismiss')}>{preview.person_id ? 'Remove name and ignore' : 'Ignore event'}</button>
-				{/if}
-				{#if actions.includes('add_reference')}
-					<p class="learning">For future recognition, check the current name and face first.</p>
-					<button onclick={() => choose('add_reference')}>Add reference photo</button>
-				{/if}
-				{#if actions.includes('undo')}
-					<button onclick={() => choose('undo')}>Undo last review</button>
-				{/if}
+					{#if actions.includes('dismiss')}
+						<button class="btn" onclick={() => choose('dismiss')}>{preview.person_id ? 'Remove name and ignore' : 'Ignore event'}</button>
+					{/if}
+					{#if actions.includes('add_reference')}
+						<p class="learning">For future recognition, check the current name and face first.</p>
+						<button class="btn" onclick={() => choose('add_reference')}>Add reference photo</button>
+					{/if}
+					{#if actions.includes('undo')}
+						<button class="btn" onclick={() => choose('undo')}>Undo last review</button>
+					{/if}
+				</div>
 			{/if}
 		{/if}
-	</div>
+	</section>
 </Modal>
 
 <style>
-	.review {
-		display: flex; flex-direction: column; gap: 12px; width: min(27.5rem, 93vw); max-width:100%;
-		background: var(--panel); border: 1px solid var(--strong-edge); border-radius: var(--radius);
-		padding: clamp(14px, 4vw, 22px); font-size: 0.9375rem; overflow-wrap: anywhere;
-	}
-	header, .buttons, .subject { display: flex; align-items: center; gap: 12px; }
-	header { justify-content: space-between; margin: -6px -6px -10px 0; }
-	h2 { font-size: 1.3125rem; letter-spacing: -.025em; }
+	/* The shared sheet, with text and controls that follow the reader's text size. */
+	.sheet.review { width: min(27.5rem, 93vw); padding: clamp(14px, 4vw, 24px); font-size: 0.9375rem; overflow-wrap: anywhere; }
+	header { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: -6px -8px 0 0; }
+	.sheet.review h2 { font-size: 1.25rem; }
 	h2:focus { outline: none; }
-	p, small { color: var(--secondary); line-height: 1.45; }
-	header + p, .subject p { font-size: 0.8125rem; }
-	.subject { padding: 12px; background: var(--surface); border-radius: 12px; }
-	.buttons, .subject { flex-wrap: wrap; }
+	.sheet.review p { font-size: 0.875rem; line-height: 1.45; margin-top: 12px; }
+	.sheet.review p.where { font-size: 0.8125rem; margin-top: 2px; color: var(--muted); }
+	.subject { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin-top: 14px; padding: 12px; background: var(--canvas); border: 1px solid var(--edge); border-radius: 12px; }
 	.subject div { flex: 1 1 8rem; min-width: 0; }
-	.subject span { color: var(--accent); font-size: 0.8125rem; }
-	strong { display: block; font-size: 1.125rem; }
-	img { width: min(118px, 30vw); aspect-ratio: 1; object-fit: contain; border-radius: 8px; background: var(--canvas); }
-	input, button {
-		width: 100%; min-height: 44px; background: var(--canvas); border: 1px solid var(--strong-edge);
-		padding: 8px 12px; border-radius: 9px; font-weight: 500;
-	}
-	button { background: var(--surface); font-weight: 600; }
-	button.close { flex:none; background: transparent; border: 0; width: 44px; display: grid; place-items: center; }
-	button:enabled:hover { background: var(--hover); }
-	button:disabled { opacity: .5; }
-	button.primary { background: var(--primary); border: none; color: white; }
-	button.primary:enabled:hover { background: #755fea; }
-	.buttons button { flex: 1 1 max-content; }
-	.buttons button:first-child { flex-grow: 0; white-space: nowrap; }
-	.learning { border-top: 1px solid var(--strong-edge); padding-top: 12px; }
-	.warning, [role="alert"] { color: var(--amber); }
+	.subject span { color: var(--accent); font-size: 0.8125rem; font-weight: 550; }
+	.subject strong { display: block; font-size: 1.125rem; color: var(--heading); }
+	.subject small { color: var(--muted); font-size: 0.75rem; }
+	.sheet.review .subject p { font-size: 0.8125rem; margin-top: 4px; }
+	img { width: min(118px, 30vw); aspect-ratio: 1; object-fit: contain; border-radius: 8px; background: var(--panel); }
+	.choices { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; margin-top: 14px; font-size: 0.9375rem; }
+	.sheet.review .choices p { margin-top: 0; }
+	.review .btn { min-height: 2.75rem; padding-block: 0.3rem; font-size: 0.9375rem; white-space: normal; }
+	.sheet.review .close { flex: none; width: 2.75rem; }
+	.sheet.review input.field { width: 100%; min-height: 2.75rem; font-size: max(16px, 0.9375rem); }
+	.sheet.review .buttons .btn { flex: 1 1 max-content; }
+	.sheet.review .buttons .btn:first-child { flex-grow: 0; white-space: nowrap; }
+	.sheet.review .choices p.learning { border-top: 1px solid var(--edge); padding-top: 12px; margin-top: 2px; }
+	.sheet.review :is(p.warning, p[role="alert"]) { color: var(--amber); }
 </style>
