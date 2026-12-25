@@ -272,7 +272,7 @@ Handlers select where a run delivers via the `_notify_channel` field on their re
 |---|---|---|---|
 | `signal` (alias `email`) | `SignalNotifier` | `send_signal_message` MCP tool → `signal-api` container | briefing handler |
 | `ha_push` | `HAPushNotifier` | `ha_send_notification` MCP tool → HA mobile-app integration | anomaly / watch (default) |
-| `speaker` | `SpeakerNotifier` | TTS render → `mass_play_announcement` (Music Assistant `Players.play_announcement`) | speak-tier items |
+| `speaker` | `SpeakerNotifier` | TTS render → `mass_play_announcement` (Music Assistant `Players.play_announcement`), then a paired display over room audio if no player plays it | speak-tier items |
 | `ntfy` | `NtfyFanoutNotifier` | direct HTTP(S) POST to every endpoint registered via `/api/push/register` | (opt-in via handler config) |
 | _other / unset_ | `NullNotifier` | no-op (logged) | observe-tier and tests |
 

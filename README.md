@@ -131,7 +131,7 @@ Concurrent users don't share state. A [`SessionOrchestratorPool`](services/agent
 ### MCP all the way down
 The [MCP client manager](services/agent/selene_agent/utils/mcp_client_manager.py) discovers tools over Streamable HTTP from the [mcp-tools service](docs/services/mcp-tools/README.md). Each module has its own bearer token. The agent translates tool schemas into OpenAI function calls. Android talks to the agent and never needs MCP credentials.
 
-**11 MCP servers, 69 tools** with all integrations configured. The inventory includes Home Assistant (20), General — web/Wolfram/Wikipedia/Brave/weather/webpage-fetch/image-gen/Signal/multimodal (8), Music Assistant (7), GitHub self-inspection — code search/read + Issues (7), Plex (5), Vision — describe/identify/OCR/compare camera snapshots (5), Face — who's at the door, recent visitors, enrollment, access levels (5), Companion-app device actions — phone camera, alarms (5), Qdrant memory (3), Reminders (3), MQTT camera snapshots (1).
+**11 MCP servers, 70 tools** with all integrations configured. The inventory includes Home Assistant (20), General — web/Wolfram/Wikipedia/Brave/weather/webpage-fetch/image-gen/Signal/multimodal (8), Music Assistant (8), GitHub self-inspection — code search/read + Issues (7), Plex (5), Vision — describe/identify/OCR/compare camera snapshots (5), Face — who's at the door, recent visitors, enrollment, access levels (5), Companion-app device actions — phone camera, alarms (5), Qdrant memory (3), Reminders (3), MQTT camera snapshots (1).
 
 ### Autonomy engine with actual guardrails
 Selene runs an asyncio dispatcher in the same process that fires `briefing`, `anomaly_sweep`, user-defined `reminder` / `watch` / `routine` / `memory_review` kinds. Each run:

@@ -121,3 +121,44 @@ def _mcp_last_url(notifier):
     if not mcp.execute_tool.await_args:
         return None
     return mcp.execute_tool.await_args.args[1]["url"]
+
+
+@pytest.mark.asyncio
+async def test_falls_back_to_display_when_no_speaker_plays(monkeypatch):
+    from selene_agent.api import room_audio
+
+    notifier, mcp, tts, _ = _make_notifier(
+        mcp_tool_return={"played": False, "error": "player unavailable"}
+    )
+    notifier.device = "Living Room Tablet"
+    calls = []
+
+    async def announce(name, mime, data, volume):
+        calls.append((name, mime, data, volume))
+        return {"played": True, "display": name, "volume": volume}
+
+    monkeypatch.setattr(room_audio, "announce", announce)
+    assert await notifier.send(title="", body="Dinner is ready.") is True
+    assert notifier.delivered_via == "display"
+    assert calls == [("Living Room Tablet", "audio/mpeg", b"fake-mp3-bytes", 40)]
+
+
+@pytest.mark.asyncio
+async def test_speaker_wins_and_display_refusal_is_reported(monkeypatch):
+    from selene_agent.api import room_audio
+
+    async def announce(*args):
+        raise AssertionError("a working speaker must not fall back")
+
+    monkeypatch.setattr(room_audio, "announce", announce)
+    notifier, *_ = _make_notifier()
+    assert await notifier.send(title="", body="Hello.") is True
+    assert notifier.delivered_via == "speaker"
+
+    async def refuse(*args):
+        return {"played": False, "error": "display is offline"}
+
+    monkeypatch.setattr(room_audio, "announce", refuse)
+    notifier, *_ = _make_notifier(mcp_tool_return={"played": False, "error": "no player matches"})
+    assert await notifier.send(title="", body="Hello.") is False
+    assert notifier.delivered_via is None and notifier.error == "display is offline"

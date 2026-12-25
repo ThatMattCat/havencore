@@ -16,6 +16,7 @@ export const permissions = {
 	automation_admin: ['Pause automations', 'Pause or resume scheduling for the household.'],
 	operations_read: ['System activity', 'See the active model, provider and household metrics.'],
 	audio_receive: ['Receive room audio', 'Allow playback after local opt-in on this device.'],
+	audio_assistant: ['Assistant announcements', 'Let the assistant speak reminders and announcements here. Requires room audio.'],
 	audio_send: ['Send room audio', 'Send clips to selected Android receivers.'],
 	display_manager: ['Manage kiosks', 'Eligible to manage specific displays. Choose the phone on each kiosk.'],
 	tiles: ['Dashboard tiles', 'Show selected devices and readings on the locked display.'],
@@ -42,7 +43,7 @@ export const phoneGroups = [
 
 export const kioskGroups = [
 	['Dashboard', ['tiles', 'light.power', 'light.brightness', 'fan.power', 'fan.speed', 'switch.power', 'climate.target', 'camera.stream']],
-	['Room', ['alerts', 'alert_camera', 'audio_receive', 'remote_management']]
+	['Room', ['alerts', 'alert_camera', 'audio_receive', 'audio_assistant', 'remote_management']]
 ];
 
 export const copy = value => JSON.parse(JSON.stringify(value));

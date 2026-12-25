@@ -14,7 +14,7 @@ from selene_agent.api import display_streams, displays, pairing
 from selene_agent.utils.dashboard import Dashboard, DashboardConflict
 from selene_agent.utils.device_registry import CAMERA_ENTITY, DeviceRegistry, device_registry
 from selene_agent.utils.origins import is_same_host_origin
-from selene_agent.utils.permission_roles import KIOSK, PHONE, REQUIRES
+from selene_agent.utils.permission_roles import KIOSK, KIOSK_OPTIONAL, PHONE, REQUIRES
 
 
 def _dashboard(request: Request, response: Response):
@@ -182,7 +182,7 @@ async def _snapshot(conn):
                      {k: displays._legacy_actions(d, k) for k in d.display_reads})
             manager = await repo.manager(uid)
             alerts = [Alert(**{k: r[k] for k in Alert.model_fields}) for r in await repo.alert_rules(d)]
-            grants = role["grants"] if role else [g for g in KIOSK if g != "audio_receive" or d.audio_receive]
+            grants = role["grants"] if role else [g for g in KIOSK if g not in KIOSK_OPTIONAL or getattr(d, g)]
             access[uid] = Kiosk(**common, grants=grants, tiles={k: sorted(v) for k, v in tiles.items()},
                                 manager=manager["owner_id"] if manager else None, alerts=alerts)
             row.update(assignment=d.assignment, dashboard_revision=d.dashboard_revision,
@@ -202,7 +202,7 @@ async def _snapshot(conn):
                                 cameras=d.cameras, audio_targets=d.audio_targets)
         row.update(scopes=scopes, access=access[uid])
     data = jsonable_encoder(dict(roles=list(roles.values()), devices=rows, requires=REQUIRES,
-                                 kiosk_grants=KIOSK))
+                                 kiosk_grants=KIOSK, kiosk_optional=KIOSK_OPTIONAL))
     data["revision"] = sha256(json.dumps(data, sort_keys=True).encode()).hexdigest()
     return Snapshot(roles, devices, access, dashboards, data)
 
@@ -380,8 +380,11 @@ async def _apply(conn, snapshot, uid, access):
         raise ValueError("Remove targets outside the selected permissions.")
     receive = "audio_receive" in access.grants
     targets = [] if d.display else access.audio_targets
-    if (receive, targets, access.area_id) != (d.audio_receive, d.audio_targets, d.area_id):
-        if not await DeviceRegistry(conn).set_audio(uid, receive, targets, None if d.display else access.area_id):
+    assistant = "audio_assistant" in access.grants
+    if (receive, targets, access.area_id, assistant) != (
+            d.audio_receive, d.audio_targets, d.area_id, d.audio_assistant):
+        if not await DeviceRegistry(conn).set_audio(uid, receive, targets, None if d.display else access.area_id,
+                                                    assistant=assistant):
             raise ValueError("Choose active audio receivers.")
     if not d.display:
         await _phone(conn, d, access)

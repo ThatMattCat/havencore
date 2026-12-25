@@ -384,9 +384,10 @@ class AnnounceRequest(BaseModel):
 
 @router.post("/tts/announce")
 async def announce(payload: AnnounceRequest, req: Request):
-    """Render ``text`` with TTS and play it as an MA announcement on
-    ``device``. One-off convenience endpoint used by the dashboard; reuses
-    ``SpeakerNotifier`` so behavior matches autonomy speak-tier delivery.
+    """Render ``text`` with TTS and play it as an announcement on ``device``:
+    a Music Assistant player, or a paired display that takes assistant
+    announcements. Used by the dashboard and the ``speaker_announce`` tool;
+    reuses ``SpeakerNotifier`` so behavior matches autonomy speak-tier delivery.
     """
     if not payload.text.strip():
         raise HTTPException(status_code=400, detail="text is required")
@@ -407,8 +408,19 @@ async def announce(payload: AnnounceRequest, req: Request):
     )
     ok = await notifier.send(title="", body=payload.text)
     if not ok:
-        raise HTTPException(status_code=502, detail="announcement failed; see logs")
-    return {"ok": True, "device": payload.device}
+        raise HTTPException(status_code=502, detail=notifier.error or "announcement failed; see logs")
+    return {"ok": True, "device": payload.device, "via": notifier.delivered_via}
+
+
+@router.get("/tts/displays")
+async def displays():
+    """Paired displays that take assistant announcements, with their live state.
+
+    Labels and rooms only. ``mass_list_players`` merges these into its list.
+    """
+    from selene_agent.api import room_audio
+
+    return await room_audio.assistant_outputs()
 
 
 @router.get("/tts/players")

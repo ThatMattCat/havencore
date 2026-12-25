@@ -21,7 +21,7 @@
     "name": "mass_get_queue"
   },
   {
-    "description": "Enumerate Music Assistant players (speakers). Returns `player_id`, `display_name`, `available`, `powered`, `state`, `volume_level`, and `current_item`. Hidden players are excluded unless `include_hidden=true`. Use the `display_name` values as `player_name` inputs to other tools.",
+    "description": "Enumerate Music Assistant players (speakers). Returns `player_id`, `display_name`, `available`, `powered`, `state`, `volume_level`, and `current_item`. Hidden players are excluded unless `include_hidden=true`. Use the `display_name` values as `player_name` inputs to other tools. Entries with `announce_only: true` are room displays: they take speaker_announce and speaker reminders only, never media or queue tools.",
     "inputSchema": {
       "properties": {
         "include_hidden": {
@@ -168,5 +168,30 @@
       "type": "object"
     },
     "name": "mass_search"
+  },
+  {
+    "description": "Say a short message out loud right now on one speaker or room display. Use for 'tell the living room ...' or 'announce ...' requests. `player_name` is a display_name from mass_list_players, including `announce_only` displays. Nothing is queued: an offline, busy or quiet target returns `played: false`. For a later time use schedule_reminder with channel speaker.",
+    "inputSchema": {
+      "properties": {
+        "player_name": {
+          "description": "Speaker or display display_name from mass_list_players.",
+          "type": "string"
+        },
+        "text": {
+          "description": "Plain spoken sentence(s), 600 characters at most. No emojis or markup.",
+          "type": "string"
+        },
+        "volume": {
+          "description": "Optional volume percent, 1-100. A display never exceeds its own limit.",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "player_name",
+        "text"
+      ],
+      "type": "object"
+    },
+    "name": "speaker_announce"
   }
 ]

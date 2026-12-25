@@ -11,12 +11,16 @@ PHONE = _STARTER_PHONE + ("people_enroll",)
 KIOSK = (
     "tiles", "light.power", "light.brightness", "fan.power", "fan.speed", "switch.power",
     "climate.target", "camera.stream", "alerts", "alert_camera", "audio_receive", "remote_management",
+    "audio_assistant",
 )
+# Per-device switches. A kiosk without a saved role holds every other grant.
+KIOSK_OPTIONAL = ("audio_receive", "audio_assistant")
 REQUIRES = {
     "people_enroll": "people_review",
     "home_control": "home_read", "memory_manage": "memory_read", "people_review": "people_read",
     "automation_manage": "automation_read", "automation_decide": "automation_read",
     "automation_admin": "automation_read", "alert_camera": "alerts",
+    "audio_assistant": "audio_receive",
     **{key: "tiles" for key in KIOSK if "." in key},
 }
 STARTERS = {
@@ -26,7 +30,7 @@ STARTERS = {
     "Child": ("reminders", "audio_receive"),
     "Guest": ("speakers",),
     "Read Only": ("home_read",),
-    "Kiosk": KIOSK,
+    "Kiosk": tuple(key for key in KIOSK if key != "audio_assistant"),
     "Custom": (),
 }
 

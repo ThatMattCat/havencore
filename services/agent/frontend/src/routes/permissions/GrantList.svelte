@@ -2,7 +2,7 @@
 	import { permissions, phoneGroups, kioskGroups, targets } from './access';
 	let { draft = $bindable(), requires, roleEditor = false } = $props();
 	let locked = $derived(!roleEditor && !!draft.role_id);
-	let groups = $derived(draft.display && !roleEditor ? [['Room audio', ['audio_receive']]] :
+	let groups = $derived(draft.display && !roleEditor ? [['Room audio', ['audio_receive', 'audio_assistant']]] :
 		draft.display ? kioskGroups : phoneGroups);
 
 

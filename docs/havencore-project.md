@@ -328,6 +328,14 @@ loopback HTTPS comparison of synthetic HEVC video and AAC audio. See
   display ownership. Enabled phone send and receive permissions and
   assigned the display as a receiver. Verified both grants after the
   change. The tablet's local opt-in and live playback need confirmation.
+- **Assistant announcements on displays, 2026-12-25.** Decision: the
+  assistant is a separate room audio sender, allowed per display by the
+  new `audio_assistant` grant, off by default. Speaker reminders and the
+  new `speaker_announce` tool try Music Assistant first, then the display.
+  Displays stay out of media and queue tools. Android is unchanged.
+  Covered by agent tests with synthetic receivers. Not deployed. No live
+  announcement has been played on the tablet yet. See
+  [assistant announcements](companion-pairing.md#assistant-announcements).
 - **Pairing and speaker setup, 2026-12-20.** Verified the personal phone's
   [server grants](companion-pairing.md) and read the room, camera and
   direct speaker lists without operating devices. Configured the audio

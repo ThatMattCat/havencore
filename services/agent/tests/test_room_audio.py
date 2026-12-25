@@ -1,4 +1,5 @@
 """Synthetic room routing, isolated pairing tables, no real media or devices."""
+import asyncio
 from argparse import Namespace
 from uuid import UUID, uuid4
 
@@ -184,3 +185,69 @@ async def test_expiry_and_local_interruption_do_not_replay(client, group):
     assert (await client.get(f"{BASE}/{pid}", headers=sender.auth)).json()["outputs"][0]["state"] == "failed"
     for target in (a, b, phone):
         assert (await target.beat()).json()["action"] == "idle"
+
+
+async def _speak(name, level=None):
+    return asyncio.create_task(room_audio.announce(name, "audio/wav", WAVE, level, wait=2))
+
+
+async def _fetched(target):
+    for _ in range(40):
+        action = (await target.beat()).json()
+        if action["action"] == "fetch":
+            return action
+        await asyncio.sleep(.02)
+    raise AssertionError("no announcement reached the display")
+
+
+async def test_assistant_announces_only_on_granted_displays(client, group):
+    sender, a, b, phone = group
+    assert await room_audio.assistant_outputs() == []
+    assert (await room_audio.announce("den", "audio/wav", WAVE))["error"].startswith("no announcement display")
+    # Phones and displays that cannot receive never take the assistant grant.
+    assert not await registry.set_audio(phone.id, True, [], "den", assistant=True)
+    assert not await registry.set_audio(a.id, False, [], None, assistant=True)
+    for target in (a, b):
+        assert await registry.set_audio(target.id, True, [], None, assistant=True)
+    assert {r["state"] for r in await room_audio.assistant_outputs()} == {"offline"}
+    assert (await room_audio.announce("den", "audio/wav", WAVE))["error"] == "display is offline"
+    for target in (a, b):
+        assert (await target.beat()).json() == {"action": "idle"}
+    assert await room_audio.assistant_outputs() == [
+        dict(name="Tablet", area="den", state="available"), dict(name="Tablet", area="bedroom", state="available")]
+    assert (await room_audio.announce("Tablet", "audio/wav", WAVE))["displays"] == ["Tablet", "Tablet"]
+
+    speaking = await _speak("Den", 90)
+    action = await _fetched(a)
+    pid = action["play_id"]
+    assert action["volume"] == 40  # The display's own limit caps the assistant.
+    assert (await b.beat()).json() == {"action": "idle"}
+    assert (await client.get(f"{BASE}/{pid}", headers=sender.auth)).status_code == 404
+    assert (await a.fetch(pid)).content == WAVE
+    assert (await a.beat(play_id=pid, state="ready")).json()["action"] == "play"
+    assert await speaking == dict(played=True, display="Tablet", volume=40)
+    assert (await a.beat(play_id=pid, state="playing", volume=40)).json()["action"] == "play"
+    await a.beat(play_id=pid, state="stopped")
+    assert (await room_audio.assistant_outputs())[0]["state"] == "available"
+
+
+async def test_assistant_announcement_is_never_queued(client, group):
+    sender, a, b, phone = group
+    assert await registry.set_audio(a.id, True, [], None, assistant=True)
+    await a.beat(quiet=True)
+    assert (await room_audio.announce("den", "audio/wav", WAVE))["error"] == "display is quiet"
+    await a.beat()
+    # Withdrawing the grant during pickup cancels the clip.
+    speaking = await _speak("den")
+    pid = (await _fetched(a))["play_id"]
+    assert await registry.set_audio(a.id, True, [], None)
+    assert (await a.fetch(pid)).status_code == 409
+    assert (await speaking)["played"] is False
+    assert (await a.beat()).json() == {"action": "idle"}
+    assert await room_audio.assistant_outputs() == []
+    # A display that never collects the clip is released, not left reserved.
+    assert await registry.set_audio(a.id, True, [], None, assistant=True)
+    await a.beat()
+    result = await room_audio.announce("den", "audio/wav", WAVE, wait=.3)
+    assert result == dict(played=False, display="Tablet", error="display did not start playback")
+    assert room_audio._receivers[a.id].active is None

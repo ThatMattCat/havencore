@@ -15,8 +15,10 @@ around serving.
 """
 
 import json
-from typing import Annotated, Any, Dict, Literal, Optional
+import os
+from typing import Annotated, Any, Dict, List, Literal, Optional
 
+import aiohttp
 import anyio
 from pydantic import Field
 
@@ -34,6 +36,49 @@ MASS_URL = getattr(agent_config, "MASS_URL", None)
 MASS_TOKEN = getattr(agent_config, "MASS_TOKEN", None)
 
 TEST_MODE = not MASS_URL or not MASS_TOKEN
+
+# Speech and paired displays live in the agent process, not in Music Assistant.
+AGENT_API_BASE = os.environ.get("AGENT_API_BASE", "http://localhost:6002").rstrip("/")
+ANNOUNCE_URL = f"{AGENT_API_BASE}/api/tts/announce"
+DISPLAYS_URL = f"{AGENT_API_BASE}/api/tts/displays"
+
+
+async def _agent(method: str, url: str, *, timeout: float, **kwargs) -> Any:
+    async with aiohttp.ClientSession() as session:
+        async with session.request(
+            method, url, timeout=aiohttp.ClientTimeout(total=timeout), **kwargs
+        ) as resp:
+            text = await resp.text()
+            if resp.status != 200:
+                try:
+                    detail = json.loads(text)["detail"]
+                except (ValueError, KeyError, TypeError):
+                    detail = text[:200]
+                raise RuntimeError(str(detail))
+            return json.loads(text)
+
+
+def _merge_displays(players: List[Dict[str, Any]], displays: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """Add announcement-only displays. One replaces a dead player of the same name."""
+    for display in displays:
+        name = str(display.get("name") or "")
+        same = [p for p in players if (p.get("display_name") or "").casefold() == name.casefold()]
+        if any(p.get("available") for p in same):
+            continue  # A working speaker by that name takes the announcement.
+        players = [p for p in players if p not in same]
+        players.append({
+            "player_id": None,
+            "display_name": name,
+            "provider": "havencore_display",
+            "available": display.get("state") == "available",
+            "powered": None,
+            "state": display.get("state"),
+            "volume_level": None,
+            "current_item": None,
+            "announce_only": True,
+            "area": display.get("area"),
+        })
+    return players
 
 
 class MusicAssistantMCPServer:
@@ -102,7 +147,9 @@ class MusicAssistantMCPServer:
                 "Enumerate Music Assistant players (speakers). Returns `player_id`, "
                 "`display_name`, `available`, `powered`, `state`, `volume_level`, and "
                 "`current_item`. Hidden players are excluded unless `include_hidden=true`. "
-                "Use the `display_name` values as `player_name` inputs to other tools."
+                "Use the `display_name` values as `player_name` inputs to other tools. "
+                "Entries with `announce_only: true` are room displays: they take "
+                "speaker_announce and speaker reminders only, never media or queue tools."
             ),
             structured_output=False,
         )
@@ -209,6 +256,35 @@ class MusicAssistantMCPServer:
             })
 
         @mcp.tool(
+            name="speaker_announce",
+            description=(
+                "Say a short message out loud right now on one speaker or room display. "
+                "Use for 'tell the living room ...' or 'announce ...' requests. "
+                "`player_name` is a display_name from mass_list_players, including "
+                "`announce_only` displays. Nothing is queued: an offline, busy or quiet "
+                "target returns `played: false`. For a later time use schedule_reminder "
+                "with channel speaker."
+            ),
+            structured_output=False,
+        )
+        async def speaker_announce(
+            player_name: Annotated[str, Field(
+                description="Speaker or display display_name from mass_list_players.",
+            )],
+            text: Annotated[str, Field(
+                description="Plain spoken sentence(s), 600 characters at most. No emojis or markup.",
+            )],
+            volume: Annotated[int, NULL_OK, Field(
+                description="Optional volume percent, 1-100. A display never exceeds its own limit.",
+            )] = None,
+        ) -> str:
+            return await self._call("speaker_announce", {
+                "player_name": player_name,
+                "text": text,
+                "volume": volume,
+            })
+
+        @mcp.tool(
             name="mass_playback_control",
             description=(
                 "Queue-level actions beyond basic pause/resume (which stay on ha_control_media_player). "
@@ -239,7 +315,35 @@ class MusicAssistantMCPServer:
         result = await self._dispatch(name, args)
         return json.dumps(result, default=str)
 
+    async def _displays(self) -> List[Dict[str, Any]]:
+        try:
+            return await _agent("GET", DISPLAYS_URL, timeout=5)
+        except Exception as e:
+            logger.warning(f"announcement displays unavailable: {e}")
+            return []
+
+    async def _announce(self, args: Dict[str, Any]) -> Any:
+        name, text = str(args["player_name"]).strip(), str(args["text"]).strip()
+        if not name or not text or len(text) > 600:
+            return {"played": False, "error": "give a target and 1-600 characters of text"}
+        body: Dict[str, Any] = {"device": name, "text": text}
+        if args.get("volume") is not None:
+            body["volume"] = max(1, min(100, int(args["volume"]))) / 100
+        try:
+            result = await _agent("POST", ANNOUNCE_URL, json=body, timeout=60)
+        except Exception as e:
+            logger.error(f"speaker_announce failed: {e}")
+            return {"played": False, "target": name, "error": str(e)}
+        return {"played": True, "target": name, "via": result.get("via")}
+
     async def _dispatch(self, name: str, args: Dict[str, Any]) -> Any:
+        # Announcements and displays work without a Music Assistant connection.
+        if name == "speaker_announce":
+            return await self._announce(args)
+        if name == "mass_list_players" and self.agent is None:
+            displays = _merge_displays([], await self._displays())
+            if displays:
+                return displays
         if self.agent is None:
             return {
                 "error": self.init_error or "Music Assistant agent not initialized",
@@ -254,7 +358,8 @@ class MusicAssistantMCPServer:
                     limit=int(args.get("limit", 5)),
                 )
             if name == "mass_list_players":
-                return self.agent.list_players(include_hidden=bool(args.get("include_hidden", False)))
+                players = self.agent.list_players(include_hidden=bool(args.get("include_hidden", False)))
+                return _merge_displays(players, await self._displays())
             if name == "mass_play_media":
                 return await self.agent.play_media(
                     uri=str(args["uri"]),

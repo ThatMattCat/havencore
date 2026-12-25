@@ -410,7 +410,7 @@ def seeds(key):
 
 async def main():
     logging.disable(logging.CRITICAL)
-    assert probe.config.LLM_API_BASE == probe.BASE and len(probe.TOOLS) == 69
+    assert probe.config.LLM_API_BASE == probe.BASE and len(probe.TOOLS) == 70
     async with probe.AsyncOpenAI(base_url=probe.BASE, api_key="dummy", max_retries=0, timeout=150) as client:
         models = (await client.models.list()).data
         assert len(models) == 1 and models[0].id == probe.MODEL and models[0].max_model_len == 262144

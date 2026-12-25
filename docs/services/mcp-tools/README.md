@@ -28,14 +28,14 @@ it so external clients can go through `http(s)://<host>/mcp/<name>`.
 | `mcp_homeassistant_tools` | `/mcp/homeassistant` | `MCP_TOKEN_HOMEASSISTANT` | 20 |
 | `mcp_mqtt_tools` | `/mcp/mqtt` | `MCP_TOKEN_MQTT` | 1 |
 | `mcp_plex_tools` | `/mcp/plex` | `MCP_TOKEN_PLEX` | 5 |
-| `mcp_music_assistant_tools` | `/mcp/music_assistant` | `MCP_TOKEN_MUSIC_ASSISTANT` | 7 |
+| `mcp_music_assistant_tools` | `/mcp/music_assistant` | `MCP_TOKEN_MUSIC_ASSISTANT` | 8 |
 | `mcp_github_tools` | `/mcp/github` | `MCP_TOKEN_GITHUB` | 7 |
 | `mcp_face_tools` | `/mcp/face` | `MCP_TOKEN_FACE` | 5 |
 | `mcp_vision_tools` | `/mcp/vision` | `MCP_TOKEN_VISION` | 5 |
 | `mcp_reminder_tools` | `/mcp/reminder` | `MCP_TOKEN_REMINDER` | 3 |
 | `mcp_device_action_tools` | `/mcp/device_action` | `MCP_TOKEN_DEVICE_ACTION` | 5 |
 
-69 tools total with all credentials configured. Per-module reference
+70 tools total with all credentials configured. Per-module reference
 docs live under [`services/agent/tools/`](../agent/tools/README.md).
 
 ## Configuration
