@@ -116,7 +116,8 @@ still unverified.
   cannot settle a moving animal, the chat model names it once from one
   close crop, at most 3 per event, in 1.2 to 3.5 s each.
   **What came just before:** each verdict message lists the events on
-  any camera that ended in the 10 minutes before, by time only. A person
+  any camera that ended in the 10 minutes before, by time only. Who was
+  recognised in them is told only for a vehicle (see the next item). A person
   or animal that starts where one of the previous event on the same
   camera ended is linked on both events, and the events stay separate. A
   name reached over links is stored as `carried` and told to the model
@@ -133,15 +134,38 @@ still unverified.
   Events tab shows species, links, carried names and "Pictures checked".
   **Unverified:** a real stranger. Two different people in consecutive
   events on one camera. A real unlikely animal. A person who stands
-  still a whole event with no visible face becomes `static`. An unknown
-  face within ten minutes after an enrolled person was recognised on the
-  same camera can be lowered to `none`: the owner should say whether
-  that is wanted. The Events tab changes were not checked in a browser.
+  still a whole event with no visible face becomes `static`. The Events
+  tab changes were not checked in a browser.
   `20261224-120814-front` has damaged Clear video in the stored file
   itself. The 13:24 truck on the road is `none` by rule under the
   owner's current zones. A dry run with the old line crossing put back
   gave `notable` by text and `none` after the pictures. See the
   [worker notes](../services/camera/README.md#live-worker).
+- **Recent context and people.** Decided by the owner and built on
+  2026-12-25. Recent context may lower the level for a person only
+  through a link to a recognised person, never because somebody was
+  recognised shortly before. The model is told who was recognised in
+  another event only for a vehicle of the same camera, and never while
+  the event has a person who is not recognised, not linked to a
+  recognised person and not just passing in a drawn street area. While
+  it has such a person, an answer of `none` is refused and asked for
+  once more, unless the household notes say that this is normal or the
+  pictures show no person. A link never lowers a usable face that
+  matched nobody to `none`. A vehicle is still explained by time alone,
+  and repeat visits still raise the level.
+  `20261224-155546-backyard_left_cam` (unknown face, 271 s after the
+  owner was recognised, no link) went from `none` back to `notable`. The
+  08:25 car and the five linked back yard events stayed `none`. The 88
+  stored events were judged four times: no other level changed, no
+  level differed between runs and no answer was refused. With the name
+  withheld, the 03:21 walk and the 08:29 visit were `notable` in all 16
+  dry runs, also with a recognised person put into "Recently". Before,
+  5 of those 8 were `none`. **Unverified:** a linked person whose own
+  face matched nobody, because no stored event has one, and a refused
+  answer on a real event. Unit tests and dry runs cover both. **For the
+  owner:** an unidentified person in the same event as a recognised one
+  also stays `notable`. Say if company of a recognised person should
+  count. See the [worker notes](../services/camera/README.md#live-worker).
 - **Review.** Dashboard → Cameras → Events shows live view, events and
   playback with overlays. A joined person is one row with one path, dotted
   where they were not seen, and each join says why in plain words. Events

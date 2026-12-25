@@ -69,10 +69,20 @@ The earlier shadow, pilot and visit work was removed on 2026-12-24. It is in git
    reason. The text includes what happened just before
    ([`context.py`](../../../services/camera/haven_camera/context.py)): the
    events on any camera that ended in the 10 minutes before, by time
-   only. A person or animal that starts where one of the previous event
-   on the same camera ended is linked on both events. A name reached
-   over such links is "carried": the model reads "probably the same
-   person", and the subject's own identity is never written. A `notable`
+   only. Who was recognised in them is told only for a vehicle, which
+   has no identity of its own: a car that leaves right after a
+   recognised person is `none`. A person or animal that starts where one
+   of the previous event on the same camera ended is linked on both
+   events. A name reached over such links is "carried": the model reads
+   "probably the same person", and the subject's own identity is never
+   written. For a person, another event counts only through such a
+   link. While an event has a person who is not recognised, not linked
+   to a recognised person and not just passing in a drawn street area,
+   an answer of `none` is refused, unless the household notes say that
+   this is normal or the pictures of the second look show no person. A
+   link never lowers a usable face that matched nobody to `none`. Repeat
+   visits by an unidentified person still raise the level by time
+   alone. A `notable`
    or `concern` verdict then gets a second look with two pictures cut
    from the stored video, a wide frame and a close crop. The model
    confirms or changes the level and says what it sees. It is told never

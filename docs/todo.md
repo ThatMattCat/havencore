@@ -107,6 +107,15 @@ cameras. Frigate stays the independent recorder. Build in this order:
      `CAMERA_VERDICT_PICTURES` and `CAMERA_VERDICT_PICTURE_TIMEOUT_S`.
    - The Events tab shows species, links, carried names and "Pictures
      checked".
+   - **Recent context and people.** The owner decided that recent
+     context may lower the level for a person only through a link. Who
+     was recognised in another event is told to the model only for a
+     vehicle of the same camera. A `none` is refused while a person in
+     the event is neither recognised, nor linked to a recognised person,
+     nor just passing in a drawn street area, unless the household notes
+     say that this is normal or the pictures show no person. A link
+     never lowers a usable face that matched nobody to `none`.
+     `20261224-155546-backyard_left_cam` is `notable` again.
 
    Open or unverified after that work:
    - A real stranger has not been recorded.
@@ -115,9 +124,24 @@ cameras. Frigate stays the independent recorder. Build in this order:
    - A real unlikely animal has not been seen.
    - A person who stands still a whole event with no visible face
      becomes `static`.
-   - An unknown face within ten minutes after an enrolled person was
-     recognised on the same camera can be lowered to `none`. This is
-     worth a second opinion from the owner.
+   - A linked person whose own usable face matched nobody is lowered to
+     `notable` at most. No stored event has one: all 5 linked back yard
+     subjects had no usable face. If the owner's own face starts to come
+     back unknown while linked, those events will be `notable`. A
+     household note covers it, as the cat walk note does, or the owner
+     can ask for the rule to be loosened.
+   - An unidentified person in the same event as a recognised person
+     keeps the event at `notable`. The owner should say whether company
+     of a recognised person should count.
+   - A vehicle that arrives before its driver is recognised in a later
+     event is not explained by that recognition: "Recently" only looks
+     back.
+   - The Events tab shows "Probably NAME, carried over" without saying
+     that a face disagrees with it. The verdict's sentence says it. The
+     report has what the page needs: the subject's `face_result` and
+     `carried.unknown_between`.
+   - A `none` that is refused twice stores "no verdict" for a new event.
+     That has not happened on a real event.
    - The Events tab changes were not checked in a browser.
    - `20261224-120814-front` has damaged Clear video in the stored file
      itself.

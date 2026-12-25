@@ -239,10 +239,20 @@ earlier shadow, pilot and Coral work was removed in 0.35.25 and is in git histor
   return `context`.
   - **Recently.** Each verdict message has a "Recently" section: the
     events on any camera that ended in the 10 minutes before this one
-    began (`RECENT_S`), at most 4 (`MAX_RECENT`), with who was
-    recognised or that an unidentified person was seen, and vehicles
-    that came onto or left the property. It is by time only and never
-    says that a subject here is the same as one there.
+    began (`RECENT_S`), at most 4 (`MAX_RECENT`), with unidentified
+    people and vehicles that came onto or left the property. It is by
+    time only and never says that a subject here is the same as one
+    there.
+  - **Who was recognised there** is told for a vehicle only
+    (`context.told`). A person recognised in another event, or probably
+    somebody by links there, says nothing about who a person here is.
+    Such people are listed only when the event has a described vehicle,
+    which has no identity of its own, and only from the same camera. An
+    event with a person nothing explains (see "A none for a person"
+    below) is never told about them, also when it has a vehicle. Its
+    message and its fingerprint are then the same with or without that
+    recognition. The 4 rows are counted after the untold ones are
+    dropped.
   - **Before only, on purpose.** A verdict is made when the event ends
     and must not change later because of unrelated later events. The one
     exception is links.
@@ -268,11 +278,16 @@ earlier shadow, pilot and Coral work was removed in 0.35.25 and is in git histor
     `direction` (`earlier` or `later`), `strength` (the weakest link)
     and `at`. The model is told "probably the same person as ..., not a
     recognition in this event". The subject's own `name` and face fields
-    are never written. Two different names reached carry neither.
+    are never written. Two different names reached carry neither. A
+    name that was only reached past a subject whose usable face matched
+    nobody gets `unknown_between: true`. When another way without such
+    a face reaches the same name, that way is carried.
   - **Earlier visits.** Separate earlier visits by an unidentified
     person on the same camera in the last hour (`VISITS_S`) are counted,
     one per chain of linked subjects. With two or more the prompt raises
-    the level by one.
+    the level by one. Raising is by time alone and needs no link. A
+    chain that reaches a recognised person counts as that person's, also
+    when another subject in it has a face that matched nobody.
   - **Not done.** Appearance is never compared across cameras.
 - **Is this a concern.** [`verdict.py`](haven_camera/verdict.py) gives
   every finished event a verdict after analysis and tagging. It is stored
@@ -284,10 +299,13 @@ earlier shadow, pilot and Coral work was removed in 0.35.25 and is in git histor
     whether the camera has `zones` and their revision, how many subjects
     moved, the deciding `subject` and per subject its kind, `who`, start,
     seconds, `stayed_put`, `species`, `carried`, links `earlier` and
-    `later`, areas and crossings, plus `recent` and `visits`), `basis` (a
-    fingerprint of the facts, notes and prompt), `notes_revision`, `ms`
-    and, with no level, `error`. After a second look also `text`,
-    `picture` and `stands`, see "Pictures second".
+    `later`, areas and crossings, plus `unexplained` (the ids of the
+    people nothing explains), `recent` (the recent events the model was
+    told about), `recent_names` (whether people recognised in them were
+    told) and `visits`), `basis` (a fingerprint of the facts, notes and
+    prompt), `notes_revision`, `ms`, `retried` (why a first answer was
+    refused) and, with no level, `error`. After a second look also
+    `text`, `picture` and `stands`, see "Pictures second".
     Each `/events` row carries `level`, `reason`, `by`, `at` and `error`,
     and `pictures: true` with `seen` when the picture verdict stands.
   - **Scale.** `none`: ordinary and expected. `notable`: worth a look
@@ -306,8 +324,11 @@ earlier shadow, pilot and Coral work was removed in 0.35.25 and is in git histor
     with inferred ones marked, and joins with the weakest strength. An
     animal is given with its species and how sure that is, or "species
     not settled". Links to the neighbouring events and a carried name
-    follow per subject, then the "Recently" section and the earlier
-    visits. Then
+    follow per subject. A person who is not recognised and carries no
+    name gets "No link to a recognised person." A carried person whose
+    own usable face matched nobody, or whose name came past such a face,
+    gets a sentence saying that the face and the link disagree. Then the
+    "Recently" section and the earlier visits. Then
     the household notes. Vehicles that touched nothing are only counted.
     Still objects are counted, not described. A subject in none of the
     drawn areas is described as "position not known", never as off the
@@ -317,6 +338,44 @@ earlier shadow, pilot and Coral work was removed in 0.35.25 and is in git histor
     vLLM build does not enforce the schema. A bad answer is asked for
     once more with the reason it was refused. A reason that names a
     position on a camera with no shapes is refused. Temperature 0, seed 0.
+  - **A none for a person** must rest on who that person is, never on
+    somebody recognised in another event. This was the owner's decision
+    on 2026-12-25, after `20261224-155546-backyard_left_cam`: a usable
+    face that matched nobody had been judged `none` only because the
+    owner was recognised on that camera 271 s earlier, with no link
+    between the two.
+    - **Unexplained** (`verdict.unexplained`, stored as
+      `facts.unexplained`): a person who is not recognised by face in
+      this event, has no carried name or one that a face contradicts,
+      and did not stay in drawn street areas only. A person the face
+      service could not check counts as not recognised.
+    - **The check** (`verdict.hold`): while the event has such a person,
+      an answer of `none` is refused and asked for once more, as any
+      bad answer is. A second refusal stores "no verdict". Raising and
+      keeping a level are never refused.
+    - **Two things get a none through:** household notes for that
+      camera, when the reason says that the household notes say so (a
+      reason that says they do not apply does not count), and, in the
+      second look, pictures in which the red box holds no person
+      (`picture.shows` is `animal`, `vehicle` or `object`).
+    - **A link against a face.** A carried name lowers a person with no
+      usable face, normally to `none`, as before. When the person's own
+      usable face matched nobody, or the name was only reached past such
+      a face (`unknown_between`), the link lowers the level by one at
+      most and never to `none`. The owner's own face read as unknown
+      while linked would therefore be `notable`, unless a household note
+      covers it. The other choice would let a stranger who steps into
+      the spot a household member just left be `none` against a usable
+      face that matched nobody. No stored event has this case: all 5
+      linked back yard subjects of 2026-12-24 had no usable face, and
+      the 2 unknown faces there were not linked.
+    - **Vehicles** have no identity of their own, so time alone can
+      still explain one: a vehicle that leaves or arrives on a camera
+      where an enrolled person was recognised in the 10 minutes before
+      is `none` (`20261224-082526-front`). This is not told when the
+      event also has an unexplained person.
+    - **Same event.** An unexplained person in the same event as a
+      recognised one also keeps the event at `notable` or above.
   - **No verdict.** A bad or missing answer, a time-out or a model that
     is away stores `level: null` with the reason in `error` and changes
     nothing else in the report. A good verdict from the same facts is
@@ -331,15 +390,21 @@ earlier shadow, pilot and Coral work was removed in 0.35.25 and is in git histor
     video is only read. The model gets the same facts and the text
     verdict. It confirms or changes the level and adds one sentence on
     what it sees (`seen`). The prompt (`PICTURE_SYSTEM`) forbids
-    identifying people from the pictures.
+    identifying people from the pictures. It also answers what the red
+    box holds (`shows`: `person`, `animal`, `vehicle`, `object` or
+    `unclear`). Pictures do not say who a person is: they make an
+    unexplained person `none` only by showing no person (the animal read
+    as a person in `20261224-223118-backyard_right_camera`), or when the
+    household notes say that what they show is normal.
     - **Stored:** `verdict.text` (the text verdict's `level`, `reason`,
       `ms`), `verdict.picture` (`subject`, `t`, `from`, `cut_ms`,
-      `level`, `reason`, `seen`, `ms`, or `error` and `retry`) and
-      `verdict.stands` (`picture` or `text`). `level` and `reason` of
-      the verdict are those of the one that stands.
+      `level`, `reason`, `seen`, `shows`, `ms`, `retried`, or `error`
+      and `retry`) and `verdict.stands` (`picture` or `text`). `level`
+      and `reason` of the verdict are those of the one that stands.
     - **Which stands.** The picture verdict, unless no picture could be
       cut or the model gave no usable answer. Then the text verdict
-      stands. After a time-out or a model that was away (`retry: true`)
+      stands. A `none` that the check above refuses twice is such an
+      answer. After a time-out or a model that was away (`retry: true`)
       the second look is tried again the next time the event is judged.
     - **Cost** on real events: 1.0 to 2.0 s to cut the pictures and 6 to
       12 s of model time, about 10 to 18 s per looked-at event against
@@ -353,7 +418,12 @@ earlier shadow, pilot and Coral work was removed in 0.35.25 and is in git histor
     and the file does not exist until the first save. Notes outweigh the
     built-in levels: with "Nobody is expected between 23:00 and 05:00"
     the 03:21 walk became `concern` even for the recognised person, so
-    write "nobody except us" if that is what is meant.
+    write "nobody except us" if that is what is meant. Besides pictures
+    that show no person, notes are the only way to make an unexplained
+    person `none`: the back yard note about walking the cat keeps
+    `20261224-155759-backyard_left_cam` (unknown face, cats in view) at
+    `none`. The prompt asks the model to say in the reason when the
+    notes decide the level.
   - **Judging again** needs only the stored report.
     `POST /events/<id>/verdict` judges one event, `POST /cameras/<id>/verdict`
     all events of a camera and `POST /verdict` every event, in the
@@ -390,6 +460,38 @@ earlier shadow, pilot and Coral work was removed in 0.35.25 and is in git histor
     and the assistant's own chat endpoint in 1.9 to 5.3 s (1.8 to 3.5 s
     idle). All 276 video and picture files stored before the work kept
     their SHA-256.
+  - **Measured after the rule for people** (2026-12-25, 88 stored
+    events: 71 by rule, 17 by the model). One level changed:
+    `20261224-155546-backyard_left_cam` went from `none` back to
+    `notable`, and its pictures show a person and no cat. The car that
+    left at 08:25 and the five linked back yard events stayed `none`.
+    14 other sentences were reworded at the same level. Judged four
+    times through the worker, no level differed between runs, no answer
+    was refused and 14 or 15 of the 17 sentences were word for word the
+    same from one run to the next. A forced run took 77 s. The first
+    run after the change took 112 to 116 s: every stored verdict was out
+    of date, and five linked events were judged a second time from the
+    worker's own queue. Four events get a second look, two more than
+    before: the 15:55 event, and the parked car in damaged video at
+    14:47, whose text verdict became `notable` like the one at 12:08
+    before the pictures make both `none`. Only `verdict` changed in the
+    88 reports. The 283 video, thumbnail and face files kept their size
+    and time, and the notes and zones files their content.
+  - **Dry runs for that rule,** nothing stored. The 03:21 walk and the
+    08:29 visit with the recognised name withheld, as an unknown face
+    and as no usable face, each alone, with its real context, and with
+    a recognised person put into "Recently" 4 minutes before with no
+    link: all 16 were `notable`, and the model read word for word the
+    same message with and without that person. Before the rule, 5 of
+    the 8 runs with that person were `none`. With two earlier visits
+    added, the 15:55 event and the 03:21 walk rose to `concern`. Real
+    linked back yard events with the face result changed to unknown
+    were `notable` without a cat and `none` with one, by the household
+    notes. With an unknown face between a subject and the recognised
+    person the level was `notable`, and `none` with clean links. Asked
+    the second question that follows a refused `none`, the model
+    answered `notable` in 6 of 6 cases and did not use the notes or
+    `shows` to get past the check.
   - **A new recording** (`20261224-191621-front`, manual) was judged 3 s
     after its analysis without being asked. Its "person" is a still
     object at the picture's edge: one face detection in 226 frames made
@@ -405,13 +507,27 @@ earlier shadow, pilot and Coral work was removed in 0.35.25 and is in git histor
     as crossing onto the property (`20261224-132428-front`). The owner's
     car leaving alone was `notable` because nothing linked it to the
     person recognised a minute earlier in another event. "Recently" now
-    tells the model about that person. A person whose hood
+    tells the model about that person, for a vehicle only and only
+    looking back: a vehicle that arrives before its driver is recognised
+    in a later event is not explained by that recognition. A person whose hood
     hides the face is "no usable face" in every back yard event. A
     verdict is only as good as its report: a still object that the
     analysis reads as a moving person is judged as a person.
+    An unexplained person keeps an event at `notable` whatever else is
+    in it: a guest beside a recognised person, or one person whom the
+    analysis split into a recognised and an unrecognised subject. While
+    the face service is away nobody is recognised, so every person
+    without a link is unexplained. The
+    notes exception rests on the model's word: the check reads only that
+    the reason says the household notes say so. `shows` is the model's
+    reading of two pictures. The Events tab shows a carried name without
+    saying that a face disagrees with it.
   - **Unverified.** No stranger has been recorded, so "unknown person on
     the property at night is a concern" has not been seen on real video.
     No real event has a person inside a drawn property or door area.
+    No real event has a linked person whose own usable face matched
+    nobody, and no answer was refused on a real event: unit tests and
+    dry runs cover both.
 - **Empty events.** When the first analysis of a new recording finishes on
   the GPU with no retry note, no face service error and no moving track,
   `clear/` and `play.mp4` are deleted. `event.json` and `thumb.jpg` stay,
@@ -476,8 +592,9 @@ earlier shadow, pilot and Coral work was removed in 0.35.25 and is in git histor
   `docker run --rm --network none --entrypoint python -v "$PWD/services/camera:/src:ro" -e PYTHONPATH=/src -w /src/tests --tmpfs /tmp havencore-camera:0.35.26-gpu -B -m unittest test_ingest test_load test_ring test_rtsp test_recovery test_settings test_archive test_sensors test_subjects test_zones test_verdict test_species test_context`.
   `test_subjects` joins hand-written track lists.
   `test_zones` checks the shapes, the geometry and the tags of hand-written paths.
-  `test_verdict` checks the rules, the message for the model, the checks on
-  its answer and the second look with hand-written reports and a stand-in model.
+  `test_verdict` checks the rules, the message for the model, who is
+  unexplained and what is told of other events, the checks on its answer
+  and the second look with hand-written reports and a stand-in model.
   `test_species` and `test_context` check the votes, the model's answers,
   the links and the carried names with hand-written reports.
   `test_sensors` uses made-up registry rows and sensor states, with no Home Assistant.
