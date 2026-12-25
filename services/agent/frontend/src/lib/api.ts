@@ -712,9 +712,17 @@ export interface DetectionsQuery {
 	unknowns_only?: boolean;
 	visitors_only?: boolean;
 	limit?: number;
+	// History filters of newer face services. An older one ignores them.
+	linked?: boolean;
+	outcome?: 'identified' | 'unknown' | 'no_face' | 'uncertain';
+	captured_after?: string;
+	captured_before?: string;
+	min_quality?: number;
+	below_quality?: number;
+	cursor?: string;
 }
 
-export function listDetections(q: DetectionsQuery = {}): Promise<FaceDetection[]> {
+function detectionQuery(q: DetectionsQuery): string {
 	const params = new URLSearchParams();
 	if (q.camera) params.set('camera', q.camera);
 	if (q.person_id) params.set('person_id', q.person_id);
@@ -724,8 +732,39 @@ export function listDetections(q: DetectionsQuery = {}): Promise<FaceDetection[]
 	if (q.unknowns_only) params.set('unknowns_only', 'true');
 	if (q.visitors_only) params.set('visitors_only', 'true');
 	if (q.limit != null) params.set('limit', String(q.limit));
+	if (q.linked != null) params.set('linked', String(q.linked));
+	if (q.outcome) params.set('outcome', q.outcome);
+	if (q.captured_after) params.set('captured_after', q.captured_after);
+	if (q.captured_before) params.set('captured_before', q.captured_before);
+	if (q.min_quality != null) params.set('min_quality', String(q.min_quality));
+	if (q.below_quality != null) params.set('below_quality', String(q.below_quality));
+	if (q.cursor) params.set('cursor', q.cursor);
 	const qs = params.toString();
-	return fetchJSON(`/api/face/detections${qs ? `?${qs}` : ''}`);
+	return qs ? `?${qs}` : '';
+}
+
+export function listDetections(q: DetectionsQuery = {}): Promise<FaceDetection[]> {
+	return fetchJSON(`/api/face/detections${detectionQuery(q)}`);
+}
+
+export interface DetectionPage {
+	rows: FaceDetection[];
+	// Rows matching the filters. null from a face service without paging:
+	// it also ignores the newer filters and sends no row versions.
+	total: number | null;
+	// Pass as `cursor` for the rows after this page. null on the last page.
+	next: string | null;
+}
+
+export async function pageDetections(q: DetectionsQuery = {}, signal?: AbortSignal): Promise<DetectionPage> {
+	const res = await fetch(`/api/face/detections${detectionQuery(q)}`, { signal });
+	if (!res.ok) {
+		const detail = await res.text().catch(() => res.statusText);
+		throw new Error(`${res.status}: ${detail}`);
+	}
+	const count = res.headers.get('X-Total-Count');
+	const total = count !== null && /^\d+$/.test(count) ? Number(count) : null;
+	return { rows: await res.json(), total, next: total === null ? null : res.headers.get('X-Next-Cursor') };
 }
 
 export type ReviewAction = 'label' | 'correct' | 'dismiss' | 'add_reference' | 'undo';
@@ -843,6 +882,87 @@ export function previewCleanup(scope: Scope): Promise<Scope & {
 
 export function deletePreview(scope: Scope, token: string): Promise<Scope & {rows_deleted:number; files_unlinked:number}> {
 	return reviewPost('cleanup/v1/apply', {...scope, token});
+}
+
+// --- Face recognition: explicit selections ---
+
+// Items per request. The agent and the face service enforce the same limits.
+export const BULK_LIMITS = { events: 200, reviews: 25, images: 100, people: 100, matching: 5000 } as const;
+
+export interface DetectionKey {
+	id: string;
+	revision: number;
+	linked: boolean;
+	open: boolean;
+	outcome: NonNullable<FaceDetection['outcome']>;
+	review_state: FaceDetection['review_state'];
+}
+
+export interface DetectionFacets {
+	total: number;
+	open: number;
+	linked: number;
+	unlinked: number;
+	cameras: Record<string, number>;
+	outcomes: Record<string, number>;
+	review_states: Record<string, number>;
+	people: Record<string, number>;
+}
+
+// Every detection the history filters match, as keys for a selection.
+export function matchingDetections(q: DetectionsQuery = {}): Promise<{
+	total: number; truncated: boolean; items: DetectionKey[]
+}> {
+	return fetchJSON(`/api/face/detections/matching/v1${detectionQuery(q)}`, { cache: 'no-store', redirect: 'error' });
+}
+
+export function detectionFacets(q: DetectionsQuery = {}, signal?: AbortSignal): Promise<DetectionFacets> {
+	return fetchJSON(`/api/face/detections/facets/v1${detectionQuery(q)}`, { cache: 'no-store', redirect: 'error', signal });
+}
+
+// The relay waits up to 30 s for a delete or an access change and up to
+// 120 s where every item reads a photo. Give up just after it does.
+function bulkPost<T>(path: string, body: unknown, slow = false): Promise<T> {
+	return fetchJSON('/api/face/' + path, {
+		method: 'POST', redirect: 'error', signal: AbortSignal.timeout(slow ? 125000 : 35000),
+		headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+	});
+}
+
+export type RemovalStatus = 'deleted' | 'missing' | 'changed' | 'linked' | 'unconfirmed';
+
+// Only detections without a profile, unchanged since `revision`, are deleted.
+export function deleteDetections(items: { id: string; revision: number }[]): Promise<{
+	results: { id: string; status: RemovalStatus }[]; deleted: number; files_unlinked: number
+}> {
+	return bulkPost('detections/bulk/v1/delete', { items });
+}
+
+export function previewReviews(ids: string[]): Promise<{
+	results: { id: string; status: number; preview?: ReviewPreview }[]
+}> {
+	return bulkPost('detections/bulk/v1/preview', { ids }, true);
+}
+
+// Label, dismiss or undo. Each command is one independent single review.
+export function submitReviews(items: { id: string; command: ReviewCommand }[]): Promise<{
+	results: { id: string; status: number; receipt?: ReviewReceipt }[]
+}> {
+	return bulkPost('detections/bulk/v1/review', { items }, true);
+}
+
+export type WithdrawalStatus = 'deleted' | 'missing' | 'protected' | 'failed' | 'unconfirmed';
+
+export function deleteFaceImages(personId: string, ids: string[]): Promise<{
+	results: { id: string; status: WithdrawalStatus }[]; deleted: number; removed: number
+}> {
+	return bulkPost(`people/${encodeURIComponent(personId)}/images/bulk/v1/delete`, { ids }, true);
+}
+
+export function setAccessLevels(ids: string[], access_level: AccessLevel): Promise<{
+	results: { id: string; status: 'updated' | 'missing' | 'unconfirmed' }[]; updated: number
+}> {
+	return bulkPost('people/bulk/v1/access', { ids, access_level });
 }
 
 // --- Dashboard cameras and locations ---

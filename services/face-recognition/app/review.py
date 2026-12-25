@@ -111,7 +111,7 @@ async def _last(conn, row):
     """, row["id"], row["revision"])
 
 
-async def preview(event):
+async def preview(event, size=512):
     row = await db.get_detection(event)
     if not row:
         raise HTTPException(404, "Detection not found")
@@ -128,7 +128,7 @@ async def preview(event):
         _, evidence, token, actions = await verified(row)
         if "add_reference" in actions and await gallery.duplicate(db.pool, row["person_id"], evidence):
             actions.remove("add_reference")
-        crop = await asyncio.to_thread(_crop, evidence)
+        crop = await asyncio.to_thread(_crop, evidence, size)
         if await asyncio.to_thread(snapshots.read, row) != evidence.photo:
             conflict()
         result.update(actions=actions, evidence_id=token, crop_jpeg=crop)
@@ -245,9 +245,10 @@ async def _change(conn, row, command, phone_id, verified_subject):
         row["review_state"], row["person_id"], state, person, reference, removed, command.undo_request_id)
 
 
-async def apply(event: UUID, command: Action, phone_id: UUID | None, *, suggestion=False):
+async def apply(event: UUID, command: Action, phone_id: UUID | None, *, suggestion=False, open_only=False):
     # A retry after a lost reply must not require live inference or even
     # an unexpired snapshot. Verify the committed state before returning it.
+    # `open_only` refuses a new decision on a row that already has a name.
     await check_phone(db.pool, phone_id)
     prior = await _receipt(db.pool, event, command, phone_id)
     if prior:
@@ -268,6 +269,9 @@ async def apply(event: UUID, command: Action, phone_id: UUID | None, *, suggesti
                 return prior
             if (not row or row["revision"] != command.expected_revision
                     or (command.action != "undo" and evidence is None)):
+                conflict()
+            # The evidence belongs to this revision. Only an open review offers a label.
+            if open_only and evidence is not None and "label" not in evidence[3]:
                 conflict()
             if suggestion and not any(
                 s["detection_id"] == event and s["revision"] == row["revision"]

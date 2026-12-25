@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 from typing import Any, Dict, Optional
 from uuid import UUID
 
@@ -22,7 +23,7 @@ import aiohttp
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import JSONResponse, Response, StreamingResponse
 
-from selene_agent.api import face_gallery, face_review, review_groups
+from selene_agent.api import face_bulk, face_gallery, face_review, review_groups
 from selene_agent.utils import logger as custom_logger
 from selene_agent.utils.origins import is_same_host_origin
 
@@ -42,6 +43,11 @@ UPLOAD_TIMEOUT = aiohttp.ClientTimeout(total=60)
 # Streaming: detection snapshots and face_images are small (<2MB) but the
 # total covers connect + first byte + drain.
 STREAM_TIMEOUT = aiohttp.ClientTimeout(total=30)
+# History paging facts the dashboard may read. No other upstream header is relayed.
+PAGING = {
+    "X-Total-Count": re.compile(r"\d{1,9}"),
+    "X-Next-Cursor": re.compile(r"[A-Za-z0-9_=-]{1,200}"),
+}
 
 
 async def _forward_json(
@@ -51,12 +57,14 @@ async def _forward_json(
     json_body: Optional[Dict[str, Any]] = None,
     params: Optional[Dict[str, Any]] = None,
     timeout: aiohttp.ClientTimeout = JSON_TIMEOUT,
+    expose: Optional[Dict[str, re.Pattern]] = None,
 ) -> Any:
     """Forward a JSON-in / JSON-out request and bubble up the upstream status.
 
     Upstream JSON errors (FastAPI validation / our HTTPException detail)
     pass through unchanged so the dashboard sees the real message instead
-    of a generic 502.
+    of a generic 502. `expose` names the upstream headers of a successful
+    reply to copy, each with the only form it may take.
     """
     url = f"{FACE_REC_API_BASE}{path}"
     try:
@@ -70,7 +78,12 @@ async def _forward_json(
                 payload = await resp.json(content_type=None)
                 if resp.status >= 400:
                     return JSONResponse(status_code=resp.status, content=payload)
-                return JSONResponse(status_code=resp.status, content=payload)
+                response = JSONResponse(status_code=resp.status, content=payload)
+                for name, form in (expose or {}).items():
+                    value = resp.headers.get(name)
+                    if value is not None and form.fullmatch(value):
+                        response.headers[name] = value
+                return response
     except aiohttp.ClientError as e:
         logger.error("face-rec proxy %s %s failed: %s", method, path, e)
         raise HTTPException(status_code=502, detail=f"face-recognition unreachable: {e}")
@@ -218,7 +231,7 @@ async def list_detections(request: Request, grouped: bool = False, limit: int = 
     # since_seconds_ago filters in sync without enumerating them here.
     return await _forward_json(
         "GET", "/api/detections",
-        params=dict(request.query_params),
+        params=dict(request.query_params), expose=PAGING,
     )
 
 
@@ -300,6 +313,43 @@ async def preview_cleanup(body: review_groups.Scope):
 @router.post("/detections/cleanup/v1/apply", dependencies=_ADMIN)
 async def delete_previewed(body: review_groups.Delete):
     return await review_groups.cleanup(FACE_REC_API_BASE, body)
+
+
+# ---------- Explicit selections ----------
+
+@router.get("/detections/matching/v1", dependencies=_ADMIN)
+async def matching_detections(request: Request):
+    return await face_bulk.matching(FACE_REC_API_BASE, dict(request.query_params))
+
+
+@router.get("/detections/facets/v1", dependencies=_ADMIN)
+async def detection_facets(request: Request):
+    return await face_bulk.facets(FACE_REC_API_BASE, dict(request.query_params))
+
+
+@router.post("/detections/bulk/v1/delete", dependencies=_ADMIN)
+async def delete_selected(body: face_bulk.Events):
+    return await face_bulk.delete_events(FACE_REC_API_BASE, body)
+
+
+@router.post("/detections/bulk/v1/preview", dependencies=_ADMIN)
+async def preview_selected(body: face_bulk.Ids):
+    return await face_bulk.previews(FACE_REC_API_BASE, body)
+
+
+@router.post("/detections/bulk/v1/review", dependencies=_ADMIN)
+async def review_selected(body: face_bulk.Reviews):
+    return await face_bulk.reviews(FACE_REC_API_BASE, body)
+
+
+@router.post("/people/{person_id}/images/bulk/v1/delete", dependencies=_ADMIN)
+async def delete_selected_images(person_id: UUID, body: face_bulk.Images):
+    return await face_bulk.delete_images(FACE_REC_API_BASE, person_id, body)
+
+
+@router.post("/people/bulk/v1/access", dependencies=_ADMIN)
+async def set_access_levels(body: face_bulk.Access):
+    return await face_bulk.set_access(FACE_REC_API_BASE, body)
 
 
 # ---------- Admin (rescan / job polling) ----------

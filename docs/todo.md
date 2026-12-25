@@ -142,6 +142,26 @@ cameras. Frigate stays the independent recorder. Build in this order:
    list view on the dashboard and in the Android app: delete events, delete
    or label unknown faces, and the like. Bulk delete asks once and says how
    many items it will remove.
+   Built on 2026-12-25 for the People lists, server and logic only: the
+   face service filters and pages the face event history and takes
+   [explicit selections](services/face-recognition/README.md#explicit-selections)
+   (delete unlinked events, label or ignore open reviews, delete
+   reference photos, set access levels), each item with the single
+   action's checks and its own result. The agent
+   [relays them](api-reference.md#explicit-selections) for the dashboard
+   only. The dashboard has the selection, URL filter and chunked-run
+   modules under `services/agent/frontend/src/lib/bulk` and
+   `src/lib/people`. Still open:
+   - The People pages that use them (checkboxes, select all shown and
+     all matching, one confirmation, progress and a per-item result) are
+     built and tested but wait for a design review before they ship.
+   - Profiles have no bulk delete. Deleting a person removes every photo
+     and embedding, so it stays a single, named decision.
+   - A named sighting has no delete, single or bulk. It expires by
+     retention.
+   - The Events tab filters and its select all, and every list in the
+     Android app, are not started. Paired phones are refused by the bulk
+     routes.
 
 The paired visit, rule, alert and setup routes and the matching Android
 screens [are removed](havencore-project.md#paired-camera-clean-up). The
