@@ -592,6 +592,15 @@ class Hold(unittest.TestCase):
         self.assertEqual(made["level"], "none")
         self.assertTrue(made["retried"].endswith(
             "unless the household notes say this is normal and the reason says that the household notes say so"))
+        # Saying that the notes do not cover it is not saying that they say so.
+        for said in ("An unknown person was in view with no cat, so the household notes do not apply.",
+                     "An unknown person was in view and the household notes dont cover this.",
+                     "An unknown person was in view and no household notes apply here."):
+            made, model = self.judge([stranger()], good("none", reason=said), good("notable", reason=IN_VIEW), notes=HOME)
+            self.assertEqual((made["level"], len(model.asked)), ("notable", 2), said)
+        made, _ = self.judge([stranger()], good("none", reason="An unknown person with a cat, which the household "
+                                                               "notes say is not unusual."), notes=HOME)
+        self.assertEqual(made["level"], "none")
         # Words about notes that do not exist prove nothing.
         made, _ = self.judge([stranger()], good("none", reason=BY_NOTES), good("none", reason=BY_NOTES))
         self.assertIsNone(made["level"])

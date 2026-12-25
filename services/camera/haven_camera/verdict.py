@@ -46,8 +46,12 @@ VERSION = 3
 # Area kinds a vehicle may be in and still be plain traffic.
 PASSING = ("street", "ignore")
 # A none for a person nothing explains must rest on the household notes, and
-# its reason must say so in these words.
+# its reason must say so in these words. Saying that the notes do not cover
+# it is not saying so.
 NOTED = re.compile(r"\bhousehold notes?\b", re.I)
+NOT_NOTED = re.compile(
+    r"\b(?:no|without) household notes?\b|\bhousehold notes? (?:do|does|did|are|is|were|was)(?: not|n'?t)\b", re.I
+)
 # What the second look may say the red box holds. The last three say that a
 # subject taken for a person is not one.
 SHOWS = ("person", "unclear", "animal", "vehicle", "object")
@@ -748,7 +752,7 @@ def hold(answer: dict, found: dict, notes: str, labels: dict, pictured=None) -> 
     left = [s for s in found["unexplained"] if not (s == pictured and answer.get("shows") in NOT_A_PERSON)]
     if not left:
         return
-    if notes and NOTED.search(answer["reason"]):
+    if notes and NOTED.search(answer["reason"]) and not NOT_NOTED.search(answer["reason"]):
         return
     names = [label for label, subject in labels.items() if subject in left] or ["a person in this event"]
     text = (
