@@ -44,6 +44,7 @@ from urllib.parse import quote
 from PIL import Image, ImageDraw
 
 from . import __version__, context, pictures, species, thumbs, verdict, zones
+from . import index as listing
 from .archive import FINAL, Archive, Unavailable, detached, summary, tree
 from .cpu import CpuDetector
 from .detection import SCAN_MS, Scanner, StaleFrame
@@ -585,6 +586,7 @@ class Cam:
             "picture": bool(self.fluent and self.fluent.healthy()),
             "trigger": "fluent" if self.mode == "detect" else "sensors",
             "event": self.event.id if self.event else None,
+            "event_started_at": self.event.started_at.isoformat() if self.event else None,
             "sensors": {
                 kind: {"entity": entity, "state": feed.states.get(entity) if feed else None}
                 for kind, entity in self.row.get("sensors", {}).items()
@@ -625,6 +627,7 @@ class State:
         self.started = time.time()
         self.job = None
         self.share: Archive | None = None
+        self.index: listing.Index | None = None  # every stored event as a list row
         self.archiving = None  # event being moved to the share
         self.deleting = set()
         self.tagging = None  # event whose tags are being rewritten
@@ -717,6 +720,17 @@ class State:
             "share_free_gb": gib(share.free),
         }
 
+    def camera_names(self) -> dict:
+        return {cam.id: cam.row.get("name") or cam.id for cam in self.cams.values()}
+
+    def index_state(self):
+        """How many events are stored, and the token that moves when the list does."""
+        index = self.index
+        if index is None:
+            return None
+        index.refresh()
+        return {**index.state(), "token": index.token()}
+
     def snapshot(self):
         cams = [cam.snapshot() for cam in self.cams.values()]
         return {
@@ -741,6 +755,7 @@ class State:
             },
             "thumbs": self.picturing,
             "archive": self.archive_state(),
+            "index": self.index_state(),
         }
 
 
@@ -1633,34 +1648,79 @@ def build_app(state: State):
     def health():
         return state.snapshot()
 
+    if state.index is None:
+        state.index = listing.Index(EVENTS, share, state.camera_names, log)
+    index = state.index
+
     @app.get("/events")
     def events(limit: int = 100):
-        rows = []
-        here = {p.name for p in EVENTS.iterdir()} if EVENTS.exists() else set()
-        names = sorted(here | set(share.names() if share else ()), reverse=True)
-        for name in names[: max(1, min(limit, 500))]:
-            data = None
-            if name in here:
-                try:
-                    data = summary(
-                        json.loads((EVENTS / name / "event.json").read_text()),
-                        (EVENTS / name / "play.mp4").is_file(),
-                    )
-                    data["stored"] = "local"
-                except (OSError, ValueError):
-                    pass
-            if data is None and share and share.has(name):
-                # Archived rows come from the local index, never from the share.
-                try:
-                    data = share.row(name)
-                except (OSError, ValueError):
-                    continue
-                data["stored"] = "share"
-                data["available"] = not share.down
-            if data is not None:
-                data.pop("context", None)  # for other events, not for the list
-                rows.append(data)
-        return rows
+        """The newest events, newest first, at most 500: the list before paging."""
+        return index.newest(limit)
+
+    def asked(request: Request) -> listing.Filter:
+        return listing.Filter(dict(request.query_params))
+
+    @app.get("/events/page")
+    def page(request: Request, before: str = "", limit: int = listing.PAGE, days: bool = False,
+             ids: str = "", counts: bool = False):
+        """One page of the list, newest first, with the page's own filters.
+
+        `before` is the `next` of the page before. `days=1` lets a page run
+        on to the end of its last day. `ids` asks for those events
+        whatever the filters say. `counts=1` adds what `/events/counts` says.
+        """
+        filters = asked(request)
+        if before and not EVENT_ID.match(before):
+            raise HTTPException(422, "before is an event id")
+        wanted = [name for name in ids.split(",") if EVENT_ID.match(name)] if ids else None
+        found = index.page(filters, before, limit, days, wanted)
+        if counts:
+            found["counts"] = index.counts(filters)
+        return found
+
+    @app.get("/events/counts")
+    def counted(request: Request):
+        """The count beside every filter choice, per day, and the totals."""
+        return index.counts(asked(request))
+
+    @app.get("/events/changes")
+    def changed(request: Request, since: str = "", oldest: str = ""):
+        """The rows that changed since a token, for a page that already has the list.
+
+        Nothing changed answers with the token and the total alone. `reset`
+        says the token is too old: read the list again.
+        """
+        filters = asked(request)
+        found = index.changes(since, filters, oldest if EVENT_ID.match(oldest) else "")
+        if "changed" in found:
+            found["counts"] = index.counts(filters)
+        return found
+
+    def chosen_events(body: dict) -> list:
+        """The events a request body names: `ids`, or `filter` less `except`."""
+        ids, without = body.get("ids"), body.get("except") or []
+        if ids is not None and (not isinstance(ids, list) or len(ids) > 20000):
+            raise HTTPException(422, "ids is a list of event ids")
+        if not isinstance(without, list) or len(without) > 20000:
+            raise HTTPException(422, "except is a list of event ids")
+        if ids is None and not isinstance(body.get("filter"), dict):
+            raise HTTPException(422, "Send ids, or filter with what to leave out in except")
+        wanted = None if ids is None else [name for name in ids if isinstance(name, str)]
+        return index.ids(listing.Filter(body.get("filter")), wanted, [n for n in without if isinstance(n, str)])
+
+    @app.post("/events/selection")
+    def selection(body: dict = Body(...)):
+        """What a selection holds: `ids`, or `filter` less `except`. Changes nothing.
+
+        The answer counts what an action would meet: the bytes, the
+        verdicts, people, and what is being recorded or on a share that is
+        away. `list=true` adds the ids, newest first.
+        """
+        names = chosen_events(body)
+        found = index.selection(names)
+        if body.get("list"):
+            found["ids"] = names
+        return found
 
     @app.get("/events/{event}")
     def detail(event: str):
@@ -2160,6 +2220,10 @@ async def main():
     state = State()
     if ARCHIVE:
         state.share = Archive(ARCHIVE, MEDIA / "archived", ARCHIVE_MAX_GB * 2**30, log)
+    # Built from the local disk alone, so a share that is away cannot delay the start.
+    state.index = listing.Index(EVENTS, state.share, state.camera_names, log)
+    state.index.refresh(True)
+    log("event index", state.index.state())
     if HA_URL and HA_TOKEN:
         state.feed = Feed(HA_URL, HA_TOKEN, log)
     else:

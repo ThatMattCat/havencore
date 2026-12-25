@@ -26,6 +26,9 @@ from pathlib import Path
 from . import context, subjects, thumbs, verdict, zones
 
 FINAL = ("analysed", "fluent_only", "analysis_failed", "empty")
+# What a row says, as a number: rows written with an older one are rebuilt
+# from the event on the share the next time the share is looked through.
+ROW = 2
 EVENT_ID = re.compile(r"^[0-9]{8}-[0-9]{6}-[a-z0-9_]{1,48}$")
 TEMP = ".tmp-"
 MAX_CALLS = 32
@@ -45,6 +48,15 @@ def summary(data: dict, has_video: bool) -> dict:
     data.pop("clear", None)
     analysis = data.pop("analysis", None) or {}
     tracks = analysis.get("tracks", [])
+    data["row"] = ROW
+    # Was it dark? The verdict noted it (from the analysis, else from the
+    # first picture); without one the analysis may still say. Left out when
+    # neither knows: a list then goes by the clock.
+    dark = ((data.get("verdict") or {}).get("facts") or {}).get("dark")
+    if not isinstance(dark, bool):
+        dark = verdict.darkness(analysis)
+    if isinstance(dark, bool):
+        data["night"] = dark
     # Count subjects (one person in several pieces is one). Events analysed
     # before tracks were grouped have none and count their tracks.
     data["names"] = subjects.names(analysis)
@@ -133,10 +145,15 @@ class Archive:
         self.mounted_now = False
         self.free = self.total = None
         self.sizes = {}
+        # A number per row that moves when the row is written: what the
+        # event index compares to see which rows to read again.
+        self.clock = 0
+        self.marks = {}
         self.index.mkdir(parents=True, exist_ok=True)
         for path in self.index.glob("*.json"):
             try:
                 self.sizes[path.stem] = int(json.loads(path.read_text()).get("bytes", 0))
+                self.marks[path.stem] = 0
             except (OSError, ValueError):
                 continue
 
@@ -242,17 +259,29 @@ class Archive:
     def row(self, name: str) -> dict:
         return json.loads((self.index / f"{name}.json").read_text())
 
+    def marked(self) -> dict:
+        """Every archived event and the mark of its row."""
+        with self.lock:
+            return dict(self.marks)
+
+    def keep(self, name: str, row: dict):
+        """Write one row as it is and list the event."""
+        write_json(self.index / f"{name}.json", row)
+        with self.lock:
+            self.sizes[name] = int(row.get("bytes", 0))
+            self.clock += 1
+            self.marks[name] = self.clock
+
     def remember(self, name: str, data: dict, sizes: dict):
         row = summary(data, "play.mp4" in sizes)
         row["bytes"] = sum(sizes.values())
-        write_json(self.index / f"{name}.json", row)
-        with self.lock:
-            self.sizes[name] = row["bytes"]
+        self.keep(name, row)
 
     def forget(self, name: str):
         (self.index / f"{name}.json").unlink(missing_ok=True)
         with self.lock:
             self.sizes.pop(name, None)
+            self.marks.pop(name, None)
 
     # Share I/O. Call these through call() or detached().
 
@@ -341,7 +370,10 @@ class Archive:
         for name in sorted(known & found):
             try:
                 row = self.row(name)
-                if "context" in row and (row["context"] or {}).get("v", context.VERSION) == context.VERSION:
+                if (
+                    row.get("row") == ROW and "context" in row
+                    and (row["context"] or {}).get("v", context.VERSION) == context.VERSION
+                ):
                     continue
                 self.refresh(name)
             except (OSError, ValueError, KeyError):
