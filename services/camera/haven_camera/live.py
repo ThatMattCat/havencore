@@ -42,7 +42,7 @@ from urllib.parse import quote
 
 from PIL import Image, ImageDraw
 
-from . import __version__, zones
+from . import __version__, verdict, zones
 from .archive import FINAL, Archive, Unavailable, detached, summary, tree
 from .cpu import CpuDetector
 from .detection import SCAN_MS, Scanner, StaleFrame
@@ -72,6 +72,17 @@ HA_TOKEN = os.environ.get("HAOS_TOKEN", "")
 # The Fluent detector takes over as the trigger after this long without it.
 HA_FALLBACK_S = int(os.environ.get("CAMERA_HA_FALLBACK_S", "300"))
 SYNC_EVERY_S = 900
+# "Is this a concern": a verdict per finished event, from rules and then the
+# chat model. Off stores no verdict. Nothing here notifies anyone.
+VERDICT = os.environ.get("CAMERA_VERDICT", "1").strip().lower() in ("1", "true", "yes")
+VERDICT_URL = os.environ.get("CAMERA_VERDICT_URL", "http://vllm:8000/v1").strip()
+VERDICT_TIMEOUT_S = float(os.environ.get("CAMERA_VERDICT_TIMEOUT_S", "30"))
+# Empty asks the server which model it serves.
+VERDICT_MODEL = os.environ.get("CAMERA_VERDICT_MODEL", "").strip()
+# The chat model also serves the household. One question at a time, with a
+# breath after each, and a job stops after this many unanswered in a row.
+VERDICT_PAUSE_S = 0.5
+VERDICT_GIVE_UP = 3
 # A Fluent stream read for its key frames is quiet for seconds at a time.
 PICTURE_STALL_MS = 15000
 EVENTS = MEDIA / "events"
@@ -605,6 +616,11 @@ class State:
         self.tagging = None  # event whose tags are being rewritten
         self.tag_lock = asyncio.Lock()
         self.retag = {"running": False}  # the last "re-tag a camera" job
+        self.verdicts: asyncio.Queue = asyncio.Queue()  # events waiting for a verdict
+        self.judging = {"running": False}  # the last "judge again" job
+        self.model = verdict.Model(VERDICT_URL, VERDICT_TIMEOUT_S, VERDICT_MODEL) if VERDICT else None
+        self.model_lock = asyncio.Lock()
+        self.unanswered = 0  # model questions without an answer, in a row
         self.tasks = set()
         self.archive = {"last_archived_at": None, "last_event": None, "waiting": 0,
                         "local_bytes": None, "last_error": None}
@@ -622,6 +638,11 @@ class State:
             or event in self.deleting
             or event == self.tagging
         )
+
+    def wants_verdict(self, event: str):
+        """Queue one event for its verdict. It never holds up the caller."""
+        if VERDICT:
+            self.verdicts.put_nowait((event, 0))
 
     def save(self):
         write_json(CAMERAS, {"version": 1, "cameras": [cam.row for cam in self.cams.values()]})
@@ -695,6 +716,13 @@ class State:
             "counts": dict(self.counts),
             "quiet_ms": QUIET_MS,
             "retag": self.retag,
+            "verdict": {
+                "enabled": VERDICT,
+                "model": self.model.name if self.model else None,
+                "queued": self.verdicts.qsize(),
+                "unanswered": self.unanswered,
+                "job": self.judging,
+            },
             "archive": self.archive_state(),
         }
 
@@ -958,9 +986,18 @@ async def analyse_forever(state: State):
         except Exception as error:  # noqa: BLE001
             log("analysis failed", event, type(error).__name__)
         state.job = None
+        state.wants_verdict(event)
 
 
 async def retag_event(state: State, event: str) -> str:
+    """Re-tag one stored event. New tags are followed by a new verdict."""
+    result = await _retag(state, event)
+    if result == "tagged":
+        state.wants_verdict(event)
+    return result
+
+
+async def _retag(state: State, event: str) -> str:
     """Re-apply the camera's shapes to one stored event, wherever it is.
 
     Only event.json is rewritten. Returns "tagged", "unchanged", "skipped"
@@ -997,6 +1034,152 @@ async def retag_event(state: State, event: str) -> str:
             return "failed"
         finally:
             state.tagging = None
+
+
+async def with_event(state: State, event: str, work, timeout=30.0):
+    """Run `work(folder)` on one stored event while nothing else writes it.
+
+    `work` returns (result, changed). A change to an archived event also
+    rebuilds its list row. Instead of the result this returns "busy"
+    (recording, queued, being analysed, moved or deleted), "unavailable"
+    (on the share, which is away), "missing" or "failed".
+    """
+    async with state.tag_lock:
+        if state.busy(event) or state.archiving == event:
+            return "busy"
+        state.tagging = event  # keeps the archiver and the analysis away
+        try:
+            directory = EVENTS / event
+            if (directory / "event.json").is_file():
+                return (await asyncio.to_thread(work, directory))[0]
+            share = state.share
+            if share is None or not share.has(event):
+                return "missing"
+
+            def shared():
+                result, changed = work(share.events / event)
+                if changed:
+                    share.refresh(event)
+                return result
+
+            try:
+                return await asyncio.to_thread(share.call, shared, timeout)
+            except Unavailable:
+                return "unavailable"
+        except FileNotFoundError:
+            return "missing"
+        except (OSError, ValueError, KeyError) as error:
+            log("event edit failed", event, type(error).__name__)
+            return "failed"
+        finally:
+            state.tagging = None
+
+
+async def judge_event(state: State, event: str, force=False) -> str:
+    """Give one stored event its verdict from its report. No video is read.
+
+    Returns "ruled" (a rule decided), "judged" (the model decided),
+    "unchanged" (the stored verdict rests on the same facts and notes),
+    "no_verdict" (the model gave none: the reason is stored unless a good
+    verdict from the same facts is already there), "skipped" (the event was
+    never analysed), "busy", "unavailable", "missing" or "failed".
+    """
+    notes = verdict.load_notes(MEDIA)
+
+    def read(directory):
+        data = json.loads((directory / "event.json").read_text())
+        analysis = data.get("analysis") or {}
+        dark = verdict.darkness(analysis)
+        if dark is None:
+            try:
+                dark = verdict.darkness(analysis, (directory / "thumb.jpg").read_bytes())
+            except OSError:
+                pass
+        return (data, dark), False
+
+    for _ in range(2):
+        found = await with_event(state, event, read)
+        if isinstance(found, str):
+            return found
+        data, dark = found
+        if data.get("state") not in FINAL:
+            return "busy"
+        if not force and verdict.current(data, notes, dark):
+            return "unchanged"
+        async with state.model_lock:
+            made = await asyncio.to_thread(verdict.judge, data, notes, state.model, dark)
+            by_model = made["by"].startswith("model")
+            if by_model:
+                # Reaching the model matters here, not whether its answer passed.
+                reached = made["level"] is not None or made.get("answered")
+                state.unanswered = 0 if reached else state.unanswered + 1
+                await asyncio.sleep(VERDICT_PAUSE_S)
+        if made["by"] == "rule:not_analysed":
+            result = "skipped"
+        elif made["level"] is None:
+            result = "no_verdict"
+        else:
+            result = "judged" if by_model else "ruled"
+
+        def write(directory):
+            path = directory / "event.json"
+            fresh = json.loads(path.read_text())
+            if verdict.basis_of(fresh, notes, dark) != made["basis"]:
+                return "stale", False  # analysed or tagged again meanwhile
+            old = fresh.get("verdict") or {}
+            if made["level"] is None and old.get("level") and old.get("basis") == made["basis"]:
+                return result, False  # the stored verdict still holds
+            fresh["verdict"] = made
+            write_json(path, fresh)
+            return result, True
+
+        wrote = await with_event(state, event, write)
+        if wrote != "stale":
+            return wrote
+    return "busy"
+
+
+async def verdict_forever(state: State):
+    """Verdicts for newly analysed and re-tagged events, one at a time."""
+    while True:
+        event, tries = await state.verdicts.get()
+        try:
+            result = await judge_event(state, event)
+            if result == "busy" and tries < 6:
+                # Being moved to the share, or analysed again. Look again soon.
+                await asyncio.sleep(5)
+                state.verdicts.put_nowait((event, tries + 1))
+                continue
+            state.counts["verdict_" + result] += 1
+            if result not in ("unchanged", "ruled"):
+                log("verdict", event, result)
+        except asyncio.CancelledError:
+            raise
+        except Exception as error:  # noqa: BLE001
+            log("verdict failed", event, type(error).__name__)
+
+
+async def judge_many(state: State, names: list[str], force: bool):
+    """Judge stored events again in the background, one at a time."""
+    info = state.judging
+    started = time.time()
+    state.unanswered = 0
+    try:
+        for name in names:
+            if state.unanswered >= VERDICT_GIVE_UP:
+                info["stopped"] = "The model is not answering. The remaining events were left as they are."
+                break
+            result = await judge_event(state, name, force)
+            info[result] = info.get(result, 0) + 1
+            info["done"] += 1
+            info["seconds"] = round(time.time() - started, 1)
+            await asyncio.sleep(0)  # capture and the API come first
+    finally:
+        info["running"] = False
+        info["finished_at"] = datetime.now().astimezone().isoformat(timespec="seconds")
+        log("judged", info.get("camera") or "all cameras",
+            {k: v for k, v in info.items() if isinstance(v, int) and not isinstance(v, bool)},
+            f"{time.time() - started:.1f}s")
 
 
 def events_of(state: State, camera: str) -> list[str]:
@@ -1441,6 +1624,125 @@ def build_app(state: State):
     def retag_state():
         return state.retag
 
+    def judging_on():
+        if not VERDICT:
+            raise HTTPException(409, "Verdicts are turned off (CAMERA_VERDICT)")
+
+    @app.post("/events/{event}/verdict")
+    async def judge_one(event: str, force: bool = False):
+        """Judge one event again from its stored report. No video is read.
+
+        Without `force` an event whose facts and notes are unchanged keeps
+        its verdict and the model is not asked.
+        """
+        judging_on()
+        await asyncio.to_thread(folder, event)
+        result = await judge_event(state, event, force)
+        if result == "unavailable":
+            raise HTTPException(503, "The recordings share is unavailable")
+        if result in ("missing", "failed"):
+            raise HTTPException(404 if result == "missing" else 500, f"Verdict {result}")
+        return {"event": event, "result": result}
+
+    def judge_all(camera: str | None, force: bool):
+        judging_on()
+        if state.judging.get("running"):
+            raise HTTPException(409, "Events are already being judged")
+        if camera is None:
+            here = {p.name for p in EVENTS.iterdir()} if EVENTS.exists() else set()
+            names = sorted(n for n in here | set(share.names() if share else ()) if EVENT_ID.match(n))
+        else:
+            names = events_of(state, camera)
+        state.judging = {
+            "running": True,
+            "camera": camera,
+            "force": force,
+            "notes_revision": verdict.load_notes(MEDIA)["revision"],
+            "started_at": datetime.now().astimezone().isoformat(timespec="seconds"),
+            "total": len(names),
+            "done": 0,
+            "seconds": 0.0,
+        }
+        task = asyncio.create_task(judge_many(state, names, force))
+        state.tasks.add(task)
+        task.add_done_callback(state.tasks.discard)
+        return state.judging
+
+    @app.post("/cameras/{camera}/verdict")
+    async def judge_camera(camera: str, force: bool = False):
+        """Start judging every event of this camera again. `GET /verdict` follows it."""
+        return judge_all(known(camera), force)
+
+    @app.post("/verdict")
+    async def judge_everything(force: bool = False):
+        """Start judging every stored event again. `GET /verdict` follows it."""
+        return judge_all(None, force)
+
+    @app.get("/verdict")
+    def judging_state():
+        return state.judging
+
+    def shown_notes(found: dict) -> dict:
+        return {
+            **found,
+            "max": verdict.MAX_NOTES,
+            "enabled": VERDICT,
+            "camera_ids": sorted(set(state.cams) | set(found["cameras"])),
+        }
+
+    @app.get("/notes")
+    def notes():
+        """The owner's household notes: what is normal here, in plain text."""
+        return shown_notes(verdict.load_notes(MEDIA))
+
+    @app.put("/notes")
+    def write_notes(body: dict = Body(...)):
+        """Replace the notes. `revision`, when sent, must be the stored one."""
+        expected = body.get("revision")
+        if expected is not None and (isinstance(expected, bool) or not isinstance(expected, int)):
+            raise HTTPException(422, "revision must be a whole number")
+        try:
+            found = verdict.save_notes(MEDIA, body, expected)
+        except ValueError as error:
+            raise HTTPException(422, str(error)) from None
+        except LookupError:
+            raise HTTPException(
+                409, "The notes were changed elsewhere. Reload them before saving."
+            ) from None
+        log("household notes saved, revision", found["revision"])
+        return shown_notes(found)
+
+    @app.put("/events/{event}/feedback")
+    async def feedback(event: str, body: dict = Body(...)):
+        """Store the owner's "was this right?" on the event. Nothing else changes."""
+        await asyncio.to_thread(folder, event)
+        right, note = body.get("right"), body.get("note")
+
+        def work(directory):
+            path = directory / "event.json"
+            data = json.loads(path.read_text())
+            if right is None and not note:
+                if "feedback" not in data:
+                    return None, False
+                data.pop("feedback")
+            else:
+                data["feedback"] = verdict.feedback(data, right, note)
+            write_json(path, data)
+            return data.get("feedback"), True
+
+        try:
+            verdict.feedback({}, right, note)  # check before touching the event
+        except ValueError as error:
+            raise HTTPException(422, str(error)) from None
+        result = await with_event(state, event, work)
+        if result == "unavailable":
+            raise HTTPException(503, "The recordings share is unavailable")
+        if result == "busy":
+            raise HTTPException(409, "This event is busy. Try again shortly.")
+        if result in ("missing", "failed"):
+            raise HTTPException(404 if result == "missing" else 500, f"Feedback {result}")
+        return {"event": event, "feedback": result}
+
     return app
 
 
@@ -1471,6 +1773,8 @@ async def main():
         tasks += [asyncio.create_task(state.feed.run()), asyncio.create_task(sync_forever(state))]
     if state.share:
         tasks.append(asyncio.create_task(archive_forever(state)))
+    if VERDICT:
+        tasks.append(asyncio.create_task(verdict_forever(state)))
     log(f"camera worker {__version__} on port {PORT}, {len(state.cams)} cameras")
     await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
     for task in [*tasks, *(cam.task for cam in state.cams.values())]:

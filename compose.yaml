@@ -548,6 +548,13 @@ services:
       # Quiet time before an event closes. 1 keeps video of events with nothing moving.
       - CAMERA_QUIET_MS=${CAMERA_QUIET_MS:-15000}
       - CAMERA_KEEP_EMPTY=${CAMERA_KEEP_EMPTY:-0}
+      # "Is this a concern": a verdict per finished event, stored and shown
+      # only. Rules first, then one short text question to the chat model.
+      # 0 turns it off. The model id is asked from the server when unset.
+      - CAMERA_VERDICT=${CAMERA_VERDICT:-1}
+      - CAMERA_VERDICT_URL=${CAMERA_VERDICT_URL:-http://vllm:8000/v1}
+      - CAMERA_VERDICT_TIMEOUT_S=${CAMERA_VERDICT_TIMEOUT_S:-30}
+      - CAMERA_VERDICT_MODEL=${CAMERA_VERDICT_MODEL:-}
       - TZ=${TZ:-UTC}
       - OPENBLAS_NUM_THREADS=1
     ports:

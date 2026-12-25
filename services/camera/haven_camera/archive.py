@@ -23,7 +23,7 @@ import threading
 import time
 from pathlib import Path
 
-from . import subjects, zones
+from . import subjects, verdict, zones
 
 FINAL = ("analysed", "fluent_only", "analysis_failed", "empty")
 EVENT_ID = re.compile(r"^[0-9]{8}-[0-9]{6}-[a-z0-9_]{1,48}$")
@@ -51,6 +51,9 @@ def summary(data: dict, has_video: bool) -> dict:
     tags = zones.row(analysis)
     if tags:
         data["zones"] = tags
+    # The level and the sentence. The facts stay in the event's report.
+    if "verdict" in data:
+        data["verdict"] = verdict.brief(data["verdict"])
     return data
 
 
