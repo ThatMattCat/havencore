@@ -174,6 +174,7 @@ See the [worker notes](../services/camera/README.md#live-worker).
 #CAMERA_ARCHIVE_PARENT="/mnt" # Host folder that contains the recordings share's mount point
 #CAMERA_ARCHIVE="/archive/cameras"  # The share inside the container. Empty keeps every event local
 #CAMERA_ARCHIVE_MAX_GB="1800" # Limit on the share. The oldest archived events are deleted past it
+#CAMERA_TRASH_HOURS="24"      # Hours a deleted event stays in Recently deleted and can be restored. 0 removes it at once
 #CAMERA_QUIET_MS="15000"      # Quiet time before an open event closes
 #CAMERA_HA_FALLBACK_S="300"   # Seconds without Home Assistant before the Fluent detector becomes the trigger
 #CAMERA_KEEP_EMPTY="0"        # 1 keeps the video of events with nothing moving

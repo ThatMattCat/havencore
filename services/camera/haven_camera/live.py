@@ -45,7 +45,8 @@ from PIL import Image, ImageDraw
 
 from . import __version__, context, pictures, species, thumbs, verdict, zones
 from . import index as listing
-from .archive import FINAL, Archive, Unavailable, detached, summary, tree
+from . import jobs as bulk
+from .archive import FINAL, Archive, Unavailable, detached, tree
 from .cpu import CpuDetector
 from .detection import SCAN_MS, Scanner, StaleFrame
 from .ingest import Supervisor, probe
@@ -54,6 +55,7 @@ from .sensors import KINDS, Feed, slug, websocket_url
 from .settings import FRAME_MAX_AGE_MS, Inventory, Settings, resolve
 from .settings_io import load
 from .tracking import Tracker
+from .trash import LOCAL, SHARE, Refused, Trash
 from .video import bind_stream
 
 CONFIG = Path(os.environ.get("CAMERA_CONFIG", "/config"))
@@ -66,6 +68,16 @@ MAX_GB = float(os.environ.get("CAMERA_MAX_GB", "50"))
 ARCHIVE = os.environ.get("CAMERA_ARCHIVE", "").strip()
 ARCHIVE_MAX_GB = float(os.environ.get("CAMERA_ARCHIVE_MAX_GB", "1800"))
 ARCHIVE_EVERY_S = 15
+# A deleted event is kept this long in "Recently deleted" and can be brought
+# back. 0 removes it at once, as before.
+try:
+    TRASH_HOURS = max(0.0, float(os.environ.get("CAMERA_TRASH_HOURS", "24") or 24))
+except ValueError:
+    TRASH_HOURS = 24.0
+TRASH_EVERY_S = 60
+# Nothing is removed for good in the first minutes after a start: the
+# machine's clock may not be set yet.
+TRASH_SETTLE_S = 300
 QUIET_MS = int(os.environ.get("CAMERA_QUIET_MS", "15000"))
 MAX_EVENT_MS = int(os.environ.get("CAMERA_MAX_EVENT_MS", "300000"))
 # Home Assistant supplies the camera sensors. The token is only used to read.
@@ -452,7 +464,7 @@ class Event:
                 extra.setdefault("recording_error", "empty recording")
             self.save("fluent_only", **extra)
         log("event closed", self.id, reason, extra.get("recording_error", "saved"))
-        await asyncio.to_thread(prune)
+        await asyncio.to_thread(prune, cam.state.trash)
 
 
 def face_enrol(jpeg: bytes, box, person: str | None):
@@ -488,14 +500,22 @@ def face_enrol(jpeg: bytes, box, person: str | None):
         return 503, {"detail": "Face service unavailable"}
 
 
-def prune():
-    """Delete the oldest events once the media folder passes its budget."""
+def prune(trash=None):
+    """Delete the oldest events once the media folder passes its budget.
+
+    Deleted events that are still kept count too, and go first.
+    """
     rows = []
     for path in EVENTS.iterdir() if EVENTS.exists() else ():
         size = sum(f.stat().st_size for f in path.rglob("*") if f.is_file())
         rows.append((path.name, size, path))
     rows.sort()
     total = sum(r[1] for r in rows)
+    if trash is not None:
+        over = total + trash.used(LOCAL) - MAX_GB * 2**30
+        if over > 0 and trash.used(LOCAL):
+            log("emptied Recently deleted for room", f"{trash.release(LOCAL, over) / 2**20:.1f} MiB")
+        total += trash.used(LOCAL)
     while rows and total > MAX_GB * 2**30:
         name, size, path = rows.pop(0)
         shutil.rmtree(path, ignore_errors=True)
@@ -628,6 +648,8 @@ class State:
         self.job = None
         self.share: Archive | None = None
         self.index: listing.Index | None = None  # every stored event as a list row
+        self.trash: Trash | None = None  # Recently deleted
+        self.bulk = bulk.Jobs(job_handlers(self), log)  # jobs over many events
         self.archiving = None  # event being moved to the share
         self.deleting = set()
         self.tagging = None  # event whose tags are being rewritten
@@ -756,6 +778,8 @@ class State:
             "thumbs": self.picturing,
             "archive": self.archive_state(),
             "index": self.index_state(),
+            "trash": self.trash.state() if self.trash else None,
+            "jobs": self.bulk.state(),
         }
 
 
@@ -1531,6 +1555,8 @@ async def archive_forever(state: State):
             info["waiting"] = len(waiting)
             if up and time.time() - reconciled > 3600:
                 await detached(share.reconcile)
+                if state.trash is not None:
+                    await detached(state.trash.reconcile_share)
                 reconciled = time.time()
             for name in waiting if up else ():
                 if state.busy(name):
@@ -1546,13 +1572,222 @@ async def archive_forever(state: State):
                 info["last_event"] = name
                 log("archived", name, f"{size / 2**20:.1f} MiB")
             if up:
+                trash = state.trash
+                held = trash.used(SHARE) if trash else 0
+                over = share.used() + held - share.max_bytes
+                if over > 0 and held:
+                    # Deleted events go before stored ones.
+                    freed = await detached(lambda: trash.release(SHARE, over))
+                    log("emptied Recently deleted on the share for room", f"{freed / 2**20:.1f} MiB")
+                    held = trash.used(SHARE)
                 keep = {state.job, *state.jobs._queue}
-                await detached(lambda: share.prune(keep))
+                await detached(lambda: share.prune(keep, held))
         except asyncio.CancelledError:
             raise
         except Exception as error:  # noqa: BLE001
             failed(error)
         await asyncio.sleep(ARCHIVE_EVERY_S)
+
+
+async def delete_event(state: State, event: str) -> tuple:
+    """Move one event to Recently deleted. Returns (result, reason).
+
+    "deleted", or the event stays exactly where it is: "recording", "busy"
+    (queued, being analysed, moved to the share, re-tagged or judged),
+    "unavailable" (on the share, which is away), "missing" or "failed".
+    With CAMERA_TRASH_HOURS=0 the event is removed at once instead.
+    """
+    if any(cam.event is not None and cam.event.id == event for cam in state.cams.values()):
+        return "recording", "This event is still being recorded."
+    if state.archiving == event:
+        return "busy", "This event is being moved to the share. Try again shortly."
+    if state.tagging == event:
+        return "busy", "This event is being re-tagged or judged. Try again shortly."
+    if state.job == event or event in state.jobs._queue:
+        return "busy", "This event is waiting for its analysis. Try again when it has finished."
+    if event in state.deleting:
+        return "busy", "This event is already being deleted."
+    share, trash = state.share, state.trash
+    here = (EVENTS / event / "event.json").is_file()
+    archived = share is not None and share.has(event)
+    if not here and not archived:
+        return "missing", None
+    state.deleting.add(event)  # keeps the archiver, the analysis and every edit away
+    try:
+        row = state.index.row(event) if state.index is not None else None
+        linked = (row or {}).get("linked") or {}
+        if trash is None or TRASH_HOURS <= 0:
+            if archived:
+                await asyncio.to_thread(share.call, lambda: share.remove(event), 60)
+            await asyncio.to_thread(shutil.rmtree, EVENTS / event, True)
+        elif archived:
+            # The share's copy is the event. A local one beside it is the
+            # copy the archiver had not removed yet.
+            await asyncio.to_thread(share.call, lambda: trash.put_share(event), 60)
+            await asyncio.to_thread(shutil.rmtree, EVENTS / event, True)
+        else:
+            await asyncio.to_thread(trash.put_local, event, row)
+    except Unavailable:
+        return "unavailable", "The recordings share is unavailable."
+    except Refused as error:
+        return "failed", f"{error}."
+    except FileNotFoundError:
+        return "missing", None
+    except OSError as error:
+        log("delete failed", event, type(error).__name__)
+        return "failed", "The event could not be moved. It is where it was."
+    finally:
+        state.deleting.discard(event)
+    log("deleted", event, "at once" if trash is None or TRASH_HOURS <= 0 else "to Recently deleted")
+    if state.index is not None:
+        state.index.refresh(True)
+    for other in linked.values():
+        state.wants_verdict(other)  # what it carried on from or into is gone
+    return "deleted", None
+
+
+async def restore_event(state: State, event: str) -> tuple:
+    """Bring one event back from Recently deleted. Returns (result, reason)."""
+    trash = state.trash
+    where = trash.where(event) if trash else None
+    if where is None:
+        return "missing", None
+    try:
+        if where == LOCAL:
+            await asyncio.to_thread(trash.restore, event)
+        elif state.share is None:
+            return "unavailable", "The recordings share is not set up."
+        else:
+            await asyncio.to_thread(state.share.call, lambda: trash.restore(event), 60)
+    except Unavailable:
+        return "unavailable", "The recordings share is unavailable."
+    except Refused as error:
+        return "failed", f"{error}."
+    except FileNotFoundError:
+        return "missing", None
+    except OSError as error:
+        log("restore failed", event, type(error).__name__)
+        return "failed", "The event could not be moved back. It is still in Recently deleted."
+    log("restored", event)
+    if state.index is not None:
+        state.index.refresh(True)
+    state.wants_verdict(event)  # its place among its neighbours
+    return "restored", None
+
+
+async def purge_event(state: State, event: str) -> tuple:
+    """Remove one trashed event for good, now. Returns (result, reason)."""
+    trash = state.trash
+    where = trash.where(event) if trash else None
+    if where is None:
+        return "missing", None
+    try:
+        if where == LOCAL:
+            await asyncio.to_thread(trash.purge, event)
+        elif state.share is None:
+            return "unavailable", "The recordings share is not set up."
+        else:
+            await asyncio.to_thread(state.share.call, lambda: trash.purge(event), 300)
+    except Unavailable:
+        return "unavailable", "The recordings share is unavailable."
+    except OSError as error:
+        log("removing for good failed", event, type(error).__name__)
+        return "failed", "The event could not be removed."
+    return "removed", None
+
+
+async def mark_right(state: State, event: str) -> str:
+    """Store "this verdict was right" on one event and keep its note.
+
+    Returns "marked", "already_right", "no_verdict" (nothing to confirm) or
+    what ``with_event`` says.
+    """
+
+    def work(directory):
+        path = directory / "event.json"
+        data = json.loads(path.read_text())
+        if not (data.get("verdict") or {}).get("level"):
+            return "no_verdict", False
+        said = data.get("feedback") or {}
+        if said.get("right") is True:
+            return "already_right", False
+        data["feedback"] = verdict.feedback(data, True, said.get("note") or "")
+        write_json(path, data)
+        return "marked", True
+
+    return await with_event(state, event, work)
+
+
+async def trash_forever(state: State):
+    """Remove deleted events for good once their time is over."""
+    await asyncio.sleep(TRASH_SETTLE_S)
+    while True:
+        try:
+            trash, share = state.trash, state.share
+            for name in trash.due():
+                if trash.where(name) == LOCAL:
+                    await asyncio.to_thread(trash.purge, name)
+                elif share is not None and not share.down:
+                    try:
+                        await asyncio.to_thread(share.call, lambda name=name: trash.purge(name), 300)
+                    except Unavailable:
+                        break  # the share went away: the rest waits
+        except asyncio.CancelledError:
+            raise
+        except Exception as error:  # noqa: BLE001
+            log("emptying Recently deleted failed:", type(error).__name__)
+        await asyncio.sleep(TRASH_EVERY_S)
+
+
+SKIPPED = {
+    "recording": "being recorded",
+    "unavailable": "on the share, which is unavailable",
+    "busy": "in use by the worker",
+    "missing": "no longer there",
+    "skipped": "never analysed",
+    "no_verdict": "no verdict to confirm",
+    "already_right": "already marked right",
+}
+
+
+def job_handlers(state: State) -> dict:
+    """What each job does to one event: (kind, word, reason). See ``jobs``."""
+
+    def told(result, reason, done):
+        if result == done:
+            return "ok", result, None
+        if result == "busy":
+            return "busy", result, reason or SKIPPED["busy"]
+        if result in SKIPPED:
+            return "skipped", result, SKIPPED[result]
+        return "failed", result, reason or "The worker could not do it."
+
+    async def delete(name, job):
+        return told(*await delete_event(state, name), "deleted")
+
+    async def restore(name, job):
+        return told(*await restore_event(state, name), "restored")
+
+    async def purge(name, job):
+        return told(*await purge_event(state, name), "removed")
+
+    async def judge(name, job):
+        if job.done == 0:
+            state.unanswered = 0
+        if state.unanswered >= VERDICT_GIVE_UP:
+            job.stopped = "The model is not answering. The remaining events were left as they are."
+            return "skipped", "not_asked", "the model is not answering"
+        result = await judge_event(state, name, bool(job.options.get("force", True)))
+        if result in ("ruled", "judged", "unchanged"):
+            return "ok", result, None
+        if result == "no_verdict":
+            return "failed", result, "The model gave no verdict."
+        return told(result, None, "")
+
+    async def right(name, job):
+        return told(await mark_right(state, name), None, "marked")
+
+    return {"delete": delete, "restore": restore, "purge": purge, "judge": judge, "right": right}
 
 
 def build_app(state: State):
@@ -1651,6 +1886,9 @@ def build_app(state: State):
     if state.index is None:
         state.index = listing.Index(EVENTS, share, state.camera_names, log)
     index = state.index
+    if state.trash is None:
+        state.trash = Trash(MEDIA, EVENTS, share, TRASH_HOURS, log)
+    trash = state.trash
 
     @app.get("/events")
     def events(limit: int = 100):
@@ -1835,23 +2073,109 @@ def build_app(state: State):
             reply["reanalysing"] = True
         return reply
 
+    STATUS = {"missing": 404, "recording": 409, "busy": 409, "unavailable": 503, "failed": 500}
+
+    def refused(result, reason):
+        return HTTPException(STATUS.get(result, 500), reason or "No such event")
+
     @app.delete("/events/{event}")
     async def delete(event: str):
-        await asyncio.to_thread(folder, event)
-        if any(cam.event and cam.event.id == event for cam in state.cams.values()):
-            raise HTTPException(409, "event is still recording")
-        if state.archiving == event:
-            raise HTTPException(409, "This event is being moved to the share. Try again shortly.")
-        if state.tagging == event:
-            raise HTTPException(409, "This event is being re-tagged. Try again shortly.")
-        state.deleting.add(event)  # keeps the archiver away until both copies are gone
+        """Move one event to Recently deleted. It can be brought back for CAMERA_TRASH_HOURS."""
+        if not EVENT_ID.match(event):
+            raise HTTPException(404)
+        result, reason = await delete_event(state, event)
+        if result != "deleted":
+            raise refused(result, reason)
+        kept = trash.shown(event)
+        return {"deleted": event, "trashed": kept is not None, "purge_at": kept["purge_at"] if kept else None}
+
+    @app.get("/trash")
+    def trashed():
+        """Recently deleted: the events that can still be brought back, the last deleted first."""
+        return {**trash.state(), "rows": trash.rows()}
+
+    @app.get("/trash/{event}")
+    def trashed_one(event: str):
+        found = trash.shown(event) if EVENT_ID.match(event) else None
+        if found is None:
+            raise HTTPException(404, "Not in Recently deleted")
+        return found
+
+    @app.post("/trash/{event}/restore")
+    async def restore(event: str):
+        """Bring one event back to where it was."""
+        if not EVENT_ID.match(event):
+            raise HTTPException(404)
+        result, reason = await restore_event(state, event)
+        if result != "restored":
+            raise refused(result, reason or "Not in Recently deleted")
+        return {"restored": event}
+
+    @app.delete("/trash/{event}")
+    async def purge(event: str):
+        """Remove one deleted event for good, now."""
+        if not EVENT_ID.match(event):
+            raise HTTPException(404)
+        result, reason = await purge_event(state, event)
+        if result != "removed":
+            raise refused(result, reason or "Not in Recently deleted")
+        return {"removed": event}
+
+    @app.post("/jobs")
+    async def start_job(body: dict = Body(...)):  # async: it wakes the job runner, on its loop
+        """Start a job over many events. It goes on when the page is closed.
+
+        `action` is delete, judge or right over stored events (`ids`, or
+        `filter` less `except`), or restore or purge over Recently deleted
+        (`ids`, `job` for what a delete job moved there, or `all`).
+        `GET /jobs/<id>` follows it and `POST /jobs/<id>/stop` ends it.
+        """
+        action = body.get("action")
+        if action in ("delete", "judge", "right"):
+            if action == "judge":
+                judging_on()
+            names = await asyncio.to_thread(chosen_events, body)
+            about = {"selection": "ids" if body.get("ids") is not None else "filter"}
+        elif action in ("restore", "purge"):
+            kept = trash.names()
+            if body.get("all") is True:
+                names, about = kept, {"selection": "all"}
+            elif isinstance(body.get("job"), str):
+                source = state.bulk.get(body["job"])
+                if source is None or source.action != "delete":
+                    raise HTTPException(404, "No such delete job")
+                wanted = set(source.touched)
+                names, about = [n for n in kept if n in wanted], {"selection": "job", "of": source.id}
+            elif isinstance(body.get("ids"), list) and len(body["ids"]) <= 20000:
+                wanted = {n for n in body["ids"] if isinstance(n, str)}
+                names, about = [n for n in kept if n in wanted], {"selection": "ids"}
+            else:
+                raise HTTPException(422, "Send ids, job or all")
+        else:
+            raise HTTPException(422, "action is delete, restore, purge, judge or right")
         try:
-            if share and share.has(event):
-                await asyncio.to_thread(shared, lambda: share.remove(event), 60)
-            await asyncio.to_thread(shutil.rmtree, EVENTS / event, True)
-        finally:
-            state.deleting.discard(event)
-        return {"deleted": event}
+            job = state.bulk.submit(action, names, {"force": body.get("force", True) is not False}, about)
+        except bulk.Full as error:
+            raise HTTPException(409, str(error)) from None
+        return job.shown()
+
+    @app.get("/jobs")
+    async def jobs_state():
+        return {**state.bulk.state(), "jobs": state.bulk.listed()}
+
+    @app.get("/jobs/{job}")
+    async def job_state(job: str):
+        found = state.bulk.get(job)
+        if found is None:
+            raise HTTPException(404, "No such job. Jobs are forgotten when the worker restarts.")
+        return found.shown()
+
+    @app.post("/jobs/{job}/stop")
+    async def stop_job(job: str):
+        found = state.bulk.stop(job)
+        if found is None:
+            raise HTTPException(404, "No such job")
+        return found.shown()
 
     @app.post("/events/{event}/analyse")
     async def analyse(event: str):
@@ -2221,9 +2545,10 @@ async def main():
     if ARCHIVE:
         state.share = Archive(ARCHIVE, MEDIA / "archived", ARCHIVE_MAX_GB * 2**30, log)
     # Built from the local disk alone, so a share that is away cannot delay the start.
+    state.trash = Trash(MEDIA, EVENTS, state.share, TRASH_HOURS, log)
     state.index = listing.Index(EVENTS, state.share, state.camera_names, log)
     state.index.refresh(True)
-    log("event index", state.index.state())
+    log("event index", state.index.state(), "recently deleted", state.trash.state())
     if HA_URL and HA_TOKEN:
         state.feed = Feed(HA_URL, HA_TOKEN, log)
     else:
@@ -2238,6 +2563,8 @@ async def main():
     tasks = [
         asyncio.create_task(server.serve()),
         asyncio.create_task(analyse_forever(state)),
+        asyncio.create_task(state.bulk.forever()),
+        asyncio.create_task(trash_forever(state)),
     ]
     if state.feed:
         tasks += [asyncio.create_task(state.feed.run()), asyncio.create_task(sync_forever(state))]

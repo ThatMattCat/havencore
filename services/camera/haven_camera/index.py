@@ -438,15 +438,21 @@ class Index:
         with self.lock:
             return name in self.rows
 
+    def row(self, name: str):
+        """One event's list row as it is now, or None."""
+        self.refresh(True)
+        with self.lock:
+            return self._serve(name) if name in self.rows else None
+
     def newest(self, limit: int) -> list:
         """The newest rows, newest first: the list as it was before paging."""
-        self.refresh()
+        self.refresh(True)
         with self.lock:
             return [self._serve(name) for name in self._order()[: max(1, min(limit, MAX_PAGE))]]
 
     def ids(self, filters: Filter | None = None, ids=None, without=()) -> list:
         """The events a selection stands for, newest first: ids, or a filter less some."""
-        self.refresh()
+        self.refresh(True)
         names = self.names()
         skip = set(without)
         with self.lock:
@@ -461,7 +467,7 @@ class Index:
 
     def page(self, filters: Filter, before: str = "", limit: int = PAGE, whole_days=False, ids=None) -> dict:
         """One page, newest first, older than `before`. `next` is the cursor of the following one."""
-        self.refresh()
+        self.refresh(True)
         names = self.names()
         limit = max(1, min(limit, MAX_PAGE))
         with self.lock:
@@ -485,7 +491,7 @@ class Index:
 
     def counts(self, filters: Filter) -> dict:
         """The number beside every choice, the days, and what the choices can be."""
-        self.refresh()
+        self.refresh(True)
         names = self.names()
         with self.lock:
             groups = {
@@ -579,7 +585,7 @@ class Index:
         are left for the page that will bring them. A token from before a
         restart, or one too old to answer from, gets `reset`.
         """
-        self.refresh()
+        self.refresh(True)
         names = self.names()
         with self.lock:
             now = self.token()

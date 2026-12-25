@@ -339,10 +339,14 @@ class Archive:
             shutil.rmtree(path)
         self.forget(name)
 
-    def prune(self, keep=()):
-        """Delete the oldest archived events once they pass the share's budget."""
+    def prune(self, keep=(), held=0):
+        """Delete the oldest archived events once they pass the share's budget.
+
+        `held` is what else counts toward it: the deleted events that are
+        still on the share (see ``trash``), which the caller empties first.
+        """
         for name in self.names():
-            if self.used() <= self.max_bytes:
+            if self.used() + held <= self.max_bytes:
                 break
             if name in keep:
                 continue
