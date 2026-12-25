@@ -41,10 +41,20 @@ The earlier shadow, pilot and visit work was removed on 2026-12-24. It is in git
    any doubt leaves them apart. The tracks themselves are kept. The limits
    and the reasons are in the [worker notes](../../../services/camera/README.md#live-worker).
    Nothing is joined across events or cameras.
-7. **Empty events.** When the first analysis of a new recording finds no
+7. **Property lines and zones.** The owner draws areas (property, street,
+   driveway, door, other, ignore) and lines with an inside on each
+   camera's picture. [`zones.py`](../../../services/camera/haven_camera/zones.py)
+   then says where each subject went, from the bottom centre of its box:
+   its stays per area in order, each line crossing with its direction and
+   one line of plain words. A crossing in a gap between joined tracks is
+   marked inferred. A subject that stays inside an ignore area is marked
+   `ignored` and left out of the counts. No video is hidden or deleted
+   because of a shape. Changed shapes are re-applied to stored events
+   from their saved paths, without reading video.
+8. **Empty events.** When the first analysis of a new recording finds no
    moving track and no face, the video is deleted. The report and thumbnail
    stay and the event is marked `empty`. `CAMERA_KEEP_EMPTY=1` keeps the video.
-8. **Share storage.** With `CAMERA_ARCHIVE` set, a finished event is copied
+9. **Share storage.** With `CAMERA_ARCHIVE` set, a finished event is copied
    to the network share, checked and then deleted locally. See
    [share storage](../../../services/camera/README.md#share-storage).
 
@@ -61,6 +71,31 @@ several pieces has one path. The stretch where they were not seen is
 dotted, and each join is listed with its strength and the reason in plain
 words. "Gap" plays from just before it. Events analysed before 2026-12-25
 show one row per track until they are re-analysed.
+
+The **Zones** tab draws the shapes, one camera at a time, on the live
+picture or on the still of a chosen event:
+
+1. Choose the camera. Choose "Live picture" or an event under "Picture".
+2. "Add area": click each corner in order, then "Finish area" (or Enter,
+   or click the first corner again). "Add line": click along the line,
+   then "Finish line". Backspace removes the last point, Escape cancels.
+3. In the list, type the name and choose the kind of an area. On a line,
+   the short tick points to its inside (the property side). "Flip inside"
+   turns it round.
+4. "Edit points" selects a shape: drag a corner to move it, drag a small
+   dot between two corners to add one, double-click a corner to remove it.
+   "Delete" removes the shape.
+5. "Save" stores the shapes as a new revision. "Cancel" goes back to the
+   saved ones. After a save the page offers to re-tag that camera's
+   stored events and reports how many changed and how many on the share
+   could not be reached.
+
+On the Events tab, playback draws the camera's areas and lines faintly
+("Zones" toggle), each subject row carries its summary, and an event row
+ends with its most telling tag, such as "at the door". Subjects in an
+ignore area are hidden until "In an ignore area" is ticked. When the
+shapes changed after an event was tagged, the event says so and offers
+"Re-tag this event". Events without tags look as before.
 
 **Who is this?** on a saved face adds it to an enrolled or new person's
 gallery. The face service must find the face again and pass its quality
@@ -79,6 +114,7 @@ remain in charge. Phone playback is not wired to this worker.
 |---|---|
 | `~/.havencore-camera/login` | The login all cameras share, written by `scripts/cam` and mounted read-only |
 | `volumes/camera/media/cameras.json` | The cameras, each with its Home Assistant device, address and sensors. Written by the worker |
+| `volumes/camera/media/zones.json` | The areas and lines drawn on each camera's picture, with a revision. Written by the worker |
 | `services/camera/live/settings.yaml`, `inventory.yaml` | Capture settings every camera uses |
 | `volumes/camera/models/yolox_l.onnx` | Clear detector. The worker checks its SHA-256 |
 | `volumes/camera/media/events/<id>/` | `event.json`, `thumb.jpg`, `clear/*.mp4`, `play.mp4` and `faces/`. New events, and all events when no share is set |

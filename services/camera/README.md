@@ -127,6 +127,65 @@ earlier shadow, pilot and Coral work was removed in 0.35.25 and is in git histor
     rows, count subjects. Events analysed before 2026-12-25 have no
     `subjects` and count tracks until they are re-analysed.
   - **Not done.** Nothing is joined across events or cameras.
+- **Property lines and zones.** [`zones.py`](haven_camera/zones.py) holds
+  the shapes the owner draws on a camera's picture and tags each event
+  with them. It marks and counts. It never hides, masks or deletes video.
+  - **Shapes.** Areas are polygons (3 to 40 points) with a name and a
+    kind: `property`, `street`, `driveway`, `door`, `other` or `ignore`.
+    Lines have 2 to 20 points, a name and an `inside` (`left` or `right`
+    of the walk from the first point to the last, as seen in the picture).
+    Points are relative to the picture (0..1), so one shape fits Clear,
+    the playback copy and the live picture. At most 24 areas and 12 lines
+    a camera, names up to 40 characters.
+  - **Stored** in `volumes/camera/media/zones.json`, written by the
+    worker like `cameras.json`: one entry per camera with `revision`
+    (counts every save) and `updated_at`. Removing a camera keeps its
+    shapes. Draw them on the dashboard (Cameras → Zones) or send
+    `PUT /cameras/<id>/zones` with `{"areas": [...], "lines": [...]}`
+    and optionally the `revision` being replaced (409 when it is stale).
+    Bad shapes answer 422 with the reason.
+  - **Tagging.** After the tracks are joined, each subject and each track
+    gets `zones`, from the bottom centre of its box along its path:
+    `stays` (area id, name and kind, `from`, `to` and `ms` on the clip's
+    clock, in order, `unseen_ms` when a joined gap fell inside the stay),
+    `crossings` (line, `t`, `direction` `onto` or `off`), `tags` and a
+    `summary` in plain words, such as "on the street until 0:25, crossed
+    onto the property at 0:25". Summary times are playback times. Where
+    areas overlap, the smallest names the moment, so a door inside the
+    property reads "at the door". A crossing in the gap between two
+    joined tracks has `inferred: true` and `unseen` (the gap).
+    `analysis.zones` records the shapes' `revision`, `updated_at` and the
+    names and kinds used.
+  - **Jitter.** Out of an area for under 0.6 s is not leaving it, a stay
+    under 0.6 s is dropped, and an onto and an off crossing of one line
+    within 1.5 s cancel. The limits are at the top of `zones.py`.
+  - **Ignore areas.** A subject (or track) whose every point lies inside
+    ignore areas gets `ignored: true`. It is left out of `clear_labels`
+    and the `tracks` count of `/events` rows and hidden by default on the
+    dashboard. Its tracks, boxes and video stay. The empty-event rule
+    below does not look at `ignored`.
+  - **Re-tagging.** Tags need only the stored paths.
+    `POST /events/<id>/retag` re-applies the camera's current shapes to
+    one event and `POST /cameras/<id>/retag` to all of its events in the
+    background, one at a time. `GET /retag` and `retag` in `/health`
+    report `running`, `total`, `done`, `seconds` and a count per result:
+    `tagged`, `unchanged`, `skipped` (no analysis), `busy` (recording,
+    queued or being analysed, moved or deleted; an analysis tags it
+    anyway), `unavailable` (on the share, which is away), `missing`,
+    `failed`. Only `event.json` is rewritten, and the share's list row
+    with it. Events on a share that is away are counted and left for the
+    next run. A camera with no shapes has its events' tags removed.
+  - **Rows.** Each `/events` row of a tagged event has `zones`:
+    `revision`, `tags` of its moving, not ignored subjects (most telling
+    first: `at_door`, `on_property`, `on_driveway`, `crossed_onto`,
+    `crossed_off`, `on_street`, `in_other`, `outside`) and `ignored`.
+  - **Measured on 2026-12-25** with test shapes on the real cameras, all
+    since deleted: 72 front events on the share re-tagged in 5.8 s and 10
+    back yard events in 0.9 s. All 276 video and picture files kept their
+    SHA-256. Re-analysing `20261224-154018-backyard_left_cam` gave the
+    same tags as re-tagging it (51 subjects, 58 tracks). The summaries of
+    six real events matched the frames. A share going away during a
+    re-tag is only covered by a unit test.
 - **Empty events.** When the first analysis of a new recording finishes on
   the GPU with no retry note, no face service error and no moving track,
   `clear/` and `play.mp4` are deleted. `event.json` and `thumb.jpg` stay,
@@ -155,14 +214,18 @@ earlier shadow, pilot and Coral work was removed in 0.35.25 and is in git histor
   `/events/<id>/video.mp4`, `POST /record?seconds=15`,
   `POST /events/<id>/analyse`, `POST /events/<id>/faces/<file>/enrol`,
   `DELETE /events/<id>`, `GET /cameras`, `GET /cameras/available`,
-  `POST /cameras?device=<id>`, `DELETE /cameras/<id>`. `/live.jpg` and
+  `POST /cameras?device=<id>`, `DELETE /cameras/<id>`,
+  `GET` and `PUT /cameras/<id>/zones`, `POST /cameras/<id>/retag`,
+  `POST /events/<id>/retag`, `GET /retag`. `/live.jpg` and
   `/record` take `camera=<id>` and default to the first camera. `/health`
   has one row per camera under `cameras` and the Home Assistant link under
   `home_assistant`. Each `/events` row counts moving subjects as `tracks` and saved
   `faces` and says where the event is (`stored`: `local` or `share`). The Events tab hides `empty` events and analysed events with
   neither by default and shows how many it hid. The filter deletes nothing.
 - **Code changes.** The package is bind-mounted. `docker compose restart camera`
-  loads worker edits. Analysis edits apply to the next job.
+  loads worker edits. Analysis edits apply to the next job. `zones.py` is
+  used by both: restart the worker after changing it, or re-tagging and
+  new analyses disagree.
 - **Image.** The `gpu` build target adds `onnxruntime-gpu` with CUDA and cuDNN
   wheels (about 3.9 GB). `docker compose build camera` after a dependency change.
 - **Modules.** `live.py` (capture, events, API) and `live_post.py` (analysis)
@@ -170,12 +233,14 @@ earlier shadow, pilot and Coral work was removed in 0.35.25 and is in git histor
   `decoder`, `unpack`, `remux`, `worker`, `video`, `encoding`), the Fluent
   detector and tracker (`cpu`, `detection`, `motion`, `load`, `tracking`,
   `association`, `domain`, `scenario`) and the settings models (`settings`,
-  `settings_io`, `masking`, `face_views`). `subjects.py` joins tracks and
+  `settings_io`, `masking`, `face_views`). `subjects.py` joins tracks,
+  `zones.py` holds the drawn shapes and tags subjects with them and
   `archive.py` moves events to the share.
 - **Tests.** The image has no test runner dependency. The unit tests use
   `unittest` with generated video and no camera:
-  `docker run --rm --network none --entrypoint python -v "$PWD/services/camera:/src:ro" -e PYTHONPATH=/src -w /src/tests --tmpfs /tmp havencore-camera:0.35.26-gpu -B -m unittest test_ingest test_load test_ring test_rtsp test_recovery test_settings test_archive test_sensors test_subjects`.
+  `docker run --rm --network none --entrypoint python -v "$PWD/services/camera:/src:ro" -e PYTHONPATH=/src -w /src/tests --tmpfs /tmp havencore-camera:0.35.26-gpu -B -m unittest test_ingest test_load test_ring test_rtsp test_recovery test_settings test_archive test_sensors test_subjects test_zones`.
   `test_subjects` joins hand-written track lists.
+  `test_zones` checks the shapes, the geometry and the tags of hand-written paths.
   `test_sensors` uses made-up registry rows and sensor states, with no Home Assistant.
   `test_archive` uses the container's `/dev/shm` as a stand-in mount point.
   `python3 -B -m unittest test_cam` in `scripts/` checks the login helper

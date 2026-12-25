@@ -55,20 +55,38 @@ cameras. Frigate stays the independent recorder. Build in this order:
      matches between neighbouring pieces of one clip. Face identity can
      link enrolled people across cameras, but Duo 2 faces are often too
      small.
-4. **Property lines and zones.** Draw lines and areas on the camera picture
-   (the removed Geometry tab's editor is in git history, before `05d21ff`).
-   Tag each track: on the street, crossed onto the property, at the door.
-   An ignore area for the tree. No hiding or masking of video.
+4. **Property lines and zones.** Built on 2026-12-25: shapes per camera
+   drawn on the dashboard's Zones tab, tags per subject after analysis,
+   re-tagging of stored events without video. See the
+   [worker notes](../services/camera/README.md#live-worker). Still open:
+   - The owner draws the real shapes. No camera has any.
+   - An ignored subject still keeps its event's video. Deleting video
+     for events with only ignored subjects is a later decision.
+   - A subject is placed by the bottom centre of its box. A vehicle seen
+     from the side, or a person cut off by the picture's bottom edge, is
+     placed lower or higher than its wheels or feet.
 5. **Is this a concern.** A verdict from the chat model per event, using
-   who was recognised, the path, the zones and the time of day.
+   who was recognised, the path, the zones and the time of day. It can
+   read, per subject in `GET /events/<id>`: `zones.summary` (ready-made
+   words with playback times), `zones.stays` (area name and kind, from,
+   to, ms), `zones.crossings` (onto or off, time, `inferred`), `zones.tags`
+   and `ignored`, next to `label`, `name`, `joins`, `start` and `end`.
+   `analysis.zones` lists the area names and kinds on that camera and the
+   shapes' revision. An event with no `analysis.zones` was not tagged.
 6. **Notifications.** Only after the owner asks for them. Replaces the
-   older snapshot-based alert routines.
-7. **Phone playback.** A small paired events API and one app screen.
+   older snapshot-based alert routines. Rules can match on the `zones`
+   of an `/events` row without opening the report: its `tags` (such as
+   `at_door`, `on_property`, `crossed_onto`, `on_street`) cover the
+   moving subjects that were not ignored. Rules by area name or dwell
+   time need the per-subject `stays`.
+7. **Phone playback.** A small paired events API and one app screen. It
+   can show each subject's `zones.summary` as text. Shapes are in 0..1
+   picture coordinates if the app draws them.
 8. **Wildlife gallery.** Best frame per animal track, species named by the
    chat model, a gallery page.
 9. **Filters and select all.** On the dashboard Events tab, filter the
    event list by what it contains (person, vehicle, animal, recognised or
-   unknown face) and by camera. Add "select all" with bulk actions to every
+   unknown face), by camera and by zone tag (each row's `zones.tags`). Add "select all" with bulk actions to every
    list view on the dashboard and in the Android app: delete events, delete
    or label unknown faces, and the like. Bulk delete asks once and says how
    many items it will remove.

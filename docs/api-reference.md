@@ -658,7 +658,8 @@ result. Never retry a write automatically.
 `/api/camera-events/*` relays the dashboard to the always-on
 [camera worker](services/camera/README.md) on `camera:6020`. The agent
 passes the path, the query and any `Range` header through unchanged and
-returns the worker's status and body. It answers 503
+returns the worker's status and body. Only `PUT` carries a body, of at
+most 256 KiB. It answers 503
 (`Camera worker unavailable`) when the worker cannot be reached. The
 worker itself answers 503 for an event on a recordings share that is away. These
 routes are for the dashboard only. There is no paired or display access.
@@ -670,9 +671,15 @@ routes are for the dashboard only. There is no paired or display access.
 | `GET /cameras/available` | Home Assistant's camera devices with their sensors, `usable`, a `reason` when not, and `added` (the camera id here, or null) |
 | `POST /cameras?device=<id>` | Watch a Home Assistant camera. 422 when it lacks sensors or the saved login cannot open its streams, 409 when already added |
 | `DELETE /cameras/<id>` | Stop watching a camera. Its events stay |
+| `GET /cameras/<id>/zones` | The shapes drawn on this camera's picture: `revision`, `updated_at`, `areas` (`id`, `name`, `kind`, `points`), `lines` (`id`, `name`, `inside` of `left` or `right`, `points`), the allowed `kinds` and the camera's `events` count. Points are `[x, y]` from 0 to 1. A camera with none has revision 0 |
+| `PUT /cameras/<id>/zones` | Replace the shapes with `{"areas": [...], "lines": [...]}`. An optional `revision` must be the stored one, or 409. 422 with the reason for a bad shape: 3 to 40 points an area, 2 to 20 a line, names of 1 to 40 characters, a kind of `property`, `street`, `driveway`, `door`, `other` or `ignore`, at most 24 areas and 12 lines. Returns the stored shapes with the new revision. Stored events keep their old tags until re-tagged |
+| `POST /cameras/<id>/retag` | Start re-applying the shapes to every stored event of this camera, in the background and without reading video. Returns the job. 409 while one runs |
+| `GET /retag` | The last re-tag job: `running`, `camera`, `revision`, `total`, `done`, `seconds` and counts of `tagged`, `unchanged`, `skipped`, `busy`, `unavailable` (on a share that is away), `missing` and `failed` |
+| `POST /events/<id>/retag` | Re-tag one event now. Returns `result`: `tagged`, `unchanged`, `skipped` or `busy`. 503 when it is on a share that is away |
 | `GET /live.jpg?camera=<id>` | Latest Fluent key frame of one camera (the first when omitted). `X-Frame-Age-Ms` gives its age |
 | `GET /events` | Event list. Each row counts moving subjects as `tracks` (one person in several joined tracks counts once), saved `faces` and the subjects' `names`, and has `stored` (`local` or `share`). Rows on the share also have `available`. Events analysed before 2026-12-25 count tracks |
 | `GET /events/<id>` | One event report (`event.json`). `analysis.tracks` are the tracks as tracked. `analysis.subjects` groups them: `id`, `label`, `type`, `tracks` (ids in time order), `static`, `start`, `end`, `joins` (`from`, `to`, `kind` of `hole`, `hidden`, `still` or `returned`, `gap_ms`, `strength`, `evidence`, `why`) and, for a person, the pooled `name`, `confidence`, `face_result` and `faces` (file names). `analysis.apart` lists refused joins. See the [join rule](../services/camera/README.md#live-worker) |
+| (zones in a report) | With shapes on the camera, each subject and track in `GET /events/<id>` has `zones`: `stays` (`area`, `name`, `kind`, `from`, `to`, `ms`, optional `unseen_ms`), `crossings` (`line`, `name`, `t`, `direction` of `onto` or `off`, and `inferred` with `unseen` when it fell between two joined tracks), `tags` and `summary`. `ignored: true` marks one that stayed inside ignore areas. `analysis.zones` has the shapes' `revision`. Each `GET /events` row has `zones` with `revision`, `tags` and `ignored`, and leaves ignored subjects out of `tracks` |
 | `GET /events/<id>/thumb.jpg`, `GET /events/<id>/faces/<file>.jpg` | Event thumbnail and saved face pictures |
 | `GET /events/<id>/video.mp4` | Playback video. `Range` requests are supported for seeking |
 | `GET /events/<id>/clear/<n>.mp4` | One original Clear recording file |

@@ -3,7 +3,7 @@
 ## Camera goals and status
 
 25 December 2026. The front camera and both backyard cameras run on the
-always-on `camera` worker. Real clips are recorded and analysed on GPU 4. One real night visit was
+always-on `camera` worker. Zones can be drawn on each camera's picture. Real clips are recorded and analysed on GPU 4. One real night visit was
 followed as a single person path with three face pictures. A person whose
 track breaks is now joined into one person per event. Keeping two
 different people apart and browser playback on the owner's own browser are
@@ -68,6 +68,21 @@ still unverified.
   real video, because the one night walk never broke. Nothing is joined
   across events or cameras. Colour histograms cannot carry that: unrelated
   tracks of one person in the same clothes scored 0.11 to 0.95.
+- **Property lines and zones.** Built on 2026-12-25. The Zones tab draws
+  areas (property, street, driveway, door, other, ignore) and lines with
+  an inside on each camera's picture. Every subject of an event then
+  carries where it went: stays per area, line crossings with direction
+  and one line of words, shown on the Events tab over the video. A
+  crossing in a gap between joined tracks is marked inferred. Changed
+  shapes are re-applied to stored events without reading video. Checked
+  with test shapes on the real cameras: the summaries of six real events
+  (the 03:21 and 08:29 front visits, street traffic, three back yard
+  events) matched the frames, 72 events on the share re-tagged in 5.8 s
+  with every video file unchanged, and a re-analysis gave the same tags
+  as a re-tag. The test shapes are deleted. **No camera has shapes: the
+  owner draws the real ones.** Unverified: a share going away during a
+  re-tag (unit test only), the editor on a touch screen and on the
+  owner's own browser, and an ignore area on a newly recorded event.
 - **Review.** Dashboard → Cameras → Events shows live view, events and
   playback with overlays. A joined person is one row with one path, dotted
   where they were not seen, and each join says why in plain words. Events
