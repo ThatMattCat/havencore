@@ -99,7 +99,7 @@ test('all pages fit narrow, tablet and desktop layouts with synthetic data', asy
 	const {page} = await dashboard(t);
 	const paths = ['/', '/chat', '/history', '/devices', '/metrics', '/autonomy', '/memory', '/system',
 		'/permissions', '/people', '/people/sample', '/people/unknowns', '/people/detections', '/cameras',
-		'/playgrounds', ...['tts','stt','vision','comfy'].map(key => '/playgrounds/' + key)];
+		'/playgrounds', ...['tts','stt','vision','comfy'].map(key => '/playgrounds/' + key), '/system/ui'];
 	const overflow = [];
 	for (const path of paths) {
 		await page.goto(origin + path);

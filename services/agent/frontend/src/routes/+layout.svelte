@@ -1,12 +1,14 @@
 <script>
 	import '@fontsource-variable/dm-sans';
 	import '$lib/theme.css';
+	import '$lib/ui/ui.css';
 	import { page } from '$app/state';
 	import { afterNavigate } from '$app/navigation';
 	import { onMount } from 'svelte';
 	import { Menu, X, Search, PanelLeftClose, PanelLeftOpen, ArrowUpRight } from '$lib/icons';
 	import { groups, destinations } from '$lib/navigation';
 	import PageSearch from '$lib/components/PageSearch.svelte';
+	import Toasts from '$lib/ui/Toasts.svelte';
 
 	let { children } = $props();
 	let content;
@@ -14,7 +16,9 @@
 	let search;
 	let compact = $state(false);
 	let shortcut = $state('Ctrl K');
-	let title = $derived(destinations.find(item => item.href === page.url.pathname)?.label ?? 'People');
+	// A page below a listed one takes the nearest listed page's name.
+	let title = $derived(destinations.filter(item => page.url.pathname === item.href || page.url.pathname.startsWith(item.href + '/'))
+		.sort((a, b) => b.href.length - a.href.length)[0]?.label ?? 'HavenCore');
 
 	onMount(() => {
 		if (/Mac|iPhone|iPad/.test(navigator.platform)) shortcut = '⌘ K';
@@ -112,6 +116,7 @@
 	<div class="sidebar">{@render navigation(true)}</div>
 </dialog>
 <PageSearch bind:this={search}/>
+<Toasts />
 
 <style>
 	.app { height: 100vh; height: 100dvh; display: flex; }
