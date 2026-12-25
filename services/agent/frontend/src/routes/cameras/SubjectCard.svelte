@@ -3,8 +3,7 @@
 	// where it was, the parts it was seen in, and its saved faces with "Who is
 	// this?". Scores and other internals are behind "Details". Each correction
 	// sits next to what it corrects.
-	import { Car, ChevronRight, PawPrint, Shapes, UserRound, UserRoundCheck, X, Check } from '$lib/icons';
-	import { LocateFixed, Play } from '$lib/cameras/icons.js';
+	import { Car, Check, ChevronRight, LocateFixed, PawPrint, Play, Shapes, UserRound, UserRoundCheck, X } from '$lib/icons';
 	import IdentityChip from '$lib/ui/IdentityChip.svelte';
 	import { media } from '$lib/cameras/api.js';
 	import { accepts, correct, opened } from '$lib/cameras/event.svelte.js';

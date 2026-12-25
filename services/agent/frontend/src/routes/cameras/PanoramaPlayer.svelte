@@ -14,9 +14,7 @@
 	// drawn when the time, the view, a switch or the event changes, and on
 	// every frame only while the video plays.
 	import { onDestroy, onMount } from 'svelte';
-	import { CloudOff, Plus, TriangleAlert } from '$lib/icons';
-	import { PanelLeftClose, PanelLeftOpen } from '$lib/cameras/icons.js';
-	import { EyeOff, Layers, LocateFixed, MapIcon, Maximize, Minimize, Minus, Pause, Play, Route, SquareDashed, VideoOff, Volume2, VolumeX } from '$lib/cameras/icons.js';
+	import { CloudOff, EyeOff, Layers, LocateFixed, MapIcon, Maximize, Minimize, Minus, PanelLeftClose, PanelLeftOpen, Pause, Play, Plus, Route, SquareDashed, TriangleAlert, VideoOff, Volume2, VolumeX } from '$lib/icons';
 	import { media } from '$lib/cameras/api.js';
 	import { COLORS, drawOverlay } from '$lib/cameras/overlay.js';
 	import {

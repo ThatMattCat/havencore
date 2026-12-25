@@ -4,8 +4,7 @@
 	// its subjects, what matters first. It reads the open event's store; the
 	// page above owns the address and passes the ways out of it.
 	import { tick } from 'svelte';
-	import { ArrowLeft, Car, ChevronDown, ChevronRight, CloudOff, LoaderCircle, PawPrint, Trash2, TriangleAlert, UserRound, Video, X } from '$lib/icons';
-	import { ChevronUp, Download, Ellipsis, LocateFixed, VideoOff } from '$lib/cameras/icons.js';
+	import { ArrowLeft, Car, ChevronDown, ChevronRight, ChevronUp, CloudOff, Download, Ellipsis, LoaderCircle, LocateFixed, PawPrint, Trash2, TriangleAlert, UserRound, Video, VideoOff, X } from '$lib/icons';
 	import ConfirmDialog from '$lib/ui/ConfirmDialog.svelte';
 	import EmptyState from '$lib/ui/EmptyState.svelte';
 	import Skeleton from '$lib/ui/Skeleton.svelte';

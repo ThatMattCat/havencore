@@ -1,8 +1,7 @@
 <script>
 	// Under the event's headline: who decided the verdict, "Why?" with the
 	// facts it rests on, and the owner's answer to "Was this right?".
-	import { ChevronDown, CircleAlert, Scale, SlidersHorizontal, ThumbsDown, ThumbsUp } from '$lib/icons';
-	import { ChevronUp, RotateCcw } from '$lib/cameras/icons.js';
+	import { ChevronDown, ChevronUp, CircleAlert, RotateCcw, Scale, SlidersHorizontal, ThumbsDown, ThumbsUp } from '$lib/icons';
 	import { LEVELS } from '$lib/cameras/format.js';
 	import { accepts, answer, judge, opened, unanswer } from '$lib/cameras/event.svelte.js';
 	import { clock, secondsOf } from '$lib/cameras/player.js';
