@@ -73,6 +73,15 @@ MIN_STRENGTH = 0.45
 AMBIGUOUS_MARGIN = 0.15
 # Refused joins kept in the report for review.
 MAX_APART = 20
+# A person track that never moved is scenery unless faces show a person
+# standing still. One stray detection does not: a still object at the
+# picture's edge got one weak face in 226 frames (20261224-191621-front).
+# The real people who stood still had 20 faces in 193 frames over 15.6 s and
+# 51 in 69 over 5.1 s. So: at least this many detections the face service
+# was sure of (not "low_detector_confidence"), first to last at least this
+# far apart.
+FACE_PROOF_MIN = 3
+FACE_PROOF_SPAN_MS = 1000
 
 # ---- appearance ----------------------------------------------------------
 HUES, GREYS = 8, 6
@@ -177,6 +186,28 @@ def look_score(earlier, later):
     # and pose. The whole-track average steadies a short or half-hidden end.
     score = max(alike(one["end"], two["start"]), alike(one["all"], two["all"]))
     return round(score, 3), bool(one.get("grey") or two.get("grey"))
+
+
+# ---- a person standing still ---------------------------------------------
+def face_proof(track) -> bool:
+    """Do this track's faces show a person, not a still object?
+
+    Several sure face detections spread in time. A single detection, a
+    burst within a second or only weak ones prove nothing.
+    """
+    return (
+        track.get("face_sure", 0) >= FACE_PROOF_MIN
+        and track.get("face_span_ms", 0) >= FACE_PROOF_SPAN_MS
+    )
+
+
+def keep_standing(tracks):
+    """A person who stood still is not scenery: unmark the still person
+    tracks whose faces prove a person, and say so on the track."""
+    for track in tracks:
+        if track.get("static") and track.get("label") == "person" and face_proof(track):
+            track["static"] = False
+            track["standing"] = True
 
 
 # ---- geometry ------------------------------------------------------------

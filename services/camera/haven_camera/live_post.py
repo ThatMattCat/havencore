@@ -558,12 +558,16 @@ class FaceFinder:
         reply = self.call("/api/track-faces/measure", [jpeg for _, _, jpeg in queue])
         for (track, t, jpeg), row in zip(queue, (reply or {}).get("results", [])):
             state = self.tracks.setdefault(
-                track, {"frames": 0, "detected": 0, "usable": 0, "rejected": {}, "best": {}}
+                track, {"frames": 0, "detected": 0, "usable": 0, "rejected": {}, "best": {}, "sure": []}
             )
             state["frames"] += 1
             if not row.get("faces"):
                 continue
             state["detected"] += 1
+            # Detections the face service was sure of, and when: a still
+            # track needs several, spread in time, to count as a person.
+            if row.get("usable") or row.get("reason") != "low_detector_confidence":
+                state["sure"].append(t)
             if not row.get("usable"):
                 reason = row.get("reason") or "unknown"
                 state["rejected"][reason] = state["rejected"].get(reason, 0) + 1
@@ -589,6 +593,8 @@ class FaceFinder:
             track["face_frames"] = state["frames"]
             track["face_detected"] = state["detected"]
             track["face_usable"] = state["usable"]
+            track["face_sure"] = len(state["sure"])
+            track["face_span_ms"] = max(state["sure"]) - min(state["sure"]) if state["sure"] else 0
             if state["rejected"]:
                 track["face_rejected"] = state["rejected"]
             views = sorted(state["best"].values(), key=lambda c: c["rank"], reverse=True)
@@ -833,10 +839,9 @@ def process(directory: Path):
     out_path.replace(directory / "play.mp4")
     rows = tracks.finish()
     face_summary = finder.finish(directory, rows)
-    for track in rows:
-        # A face proves a person who stood still is not part of the scenery.
-        if track.get("face_detected"):
-            track["static"] = False
+    # Faces seen again and again prove a person who stood still is not part
+    # of the scenery. One stray detection on a still object does not.
+    grouping.keep_standing(rows)
     looks.finish(rows)
     found, apart = join_subjects(
         rows, (width, height), [(s["start"], s["end"]) for s in segments], finder

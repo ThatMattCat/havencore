@@ -268,6 +268,64 @@ class Join(unittest.TestCase):
         self.assertEqual(repr(tracks), before)
 
 
+class StandingStill(unittest.TestCase):
+    """A still person track counts as a person only on real face evidence."""
+
+    def still(self, **faces):
+        return {**track("a", 0, 15000, box(0.95), static=True), **faces}
+
+    def test_one_stray_face_proves_nothing(self):
+        # 20261224-191621-front: one weak detection in 226 frames.
+        row = self.still(face_frames=226, face_detected=1, face_sure=0, face_span_ms=0)
+        self.assertFalse(subjects.face_proof(row))
+        subjects.keep_standing([row])
+        self.assertTrue(row["static"])
+        self.assertNotIn("standing", row)
+        found, _ = subjects.group([row], SIZE)
+        self.assertTrue(found[0]["static"])
+        self.assertEqual(subjects.counts({"tracks": [row], "subjects": found}), {})
+
+    def test_one_sure_face_or_a_burst_proves_nothing(self):
+        self.assertFalse(subjects.face_proof(self.still(face_sure=1, face_span_ms=0)))
+        self.assertFalse(subjects.face_proof(self.still(face_sure=4, face_span_ms=400)))
+        self.assertFalse(subjects.face_proof(self.still(face_sure=2, face_span_ms=9000)))
+        # Reports written before the faces were counted this way.
+        self.assertFalse(subjects.face_proof(self.still(face_detected=1)))
+
+    def test_faces_spread_in_time_show_a_person_standing_still(self):
+        # A person at a door for a minute, looking round now and then.
+        row = self.still(face_frames=290, face_detected=20, face_sure=20, face_span_ms=52000)
+        subjects.keep_standing([row])
+        self.assertFalse(row["static"])
+        self.assertTrue(row["standing"])
+        found, _ = subjects.group([row], SIZE)
+        self.assertFalse(found[0]["static"])
+        self.assertEqual(subjects.counts({"tracks": [row], "subjects": found}), {"person": 1})
+
+    def test_the_least_evidence_that_counts(self):
+        self.assertTrue(subjects.face_proof(self.still(face_sure=3, face_span_ms=1000)))
+
+    def test_only_still_person_tracks_are_touched(self):
+        moving = {**track("m", 0, 9000, box(0.1), box(0.6)), "face_sure": 0}
+        cat = {**track("c", 0, 9000, box(0.3), label="animal", static=True), "face_sure": 9, "face_span_ms": 5000}
+        subjects.keep_standing([moving, cat])
+        self.assertFalse(moving["static"])
+        self.assertTrue(cat["static"])
+        self.assertNotIn("standing", moving)
+
+    def test_a_person_standing_still_without_a_face_still_joins_the_walk_in(self):
+        # Standing with the back to the camera after walking in: the join
+        # keeps the person, with no face at all.
+        tracks = [
+            track("a", 0, 5000, box(0.1), box(0.4), look=RED),
+            track("b", 5600, 60000, box(0.4), look=RED, static=True),
+        ]
+        subjects.keep_standing(tracks)
+        found, _ = subjects.group(tracks, SIZE)
+        self.assertEqual(members(found), [["a", "b"]])
+        self.assertFalse(found[0]["static"])
+
+
 class Appearance(unittest.TestCase):
     @staticmethod
     def crop(top, bottom):
