@@ -23,7 +23,7 @@ Steps are those of [the implementation plan](proposal.md#7-implementation-plan).
 | 1 | Safety net: fixtures, tests, the no-cost bug fixes | done 2026-12-25 |
 | 2 | Shared styles and parts | done 2026-12-25 |
 | 3 | Split `Events.svelte`, views as routes, state in the address | done 2026-12-25 |
-| 4 | The new list | not started |
+| 4 | The new list | done 2026-12-25 |
 | 5 | Selection and bulk actions | not started |
 | 6 | The event view | not started |
 | 7 | Live and Settings views | not started |
@@ -126,9 +126,6 @@ the browser (step 8 moves that to the server).
 
 Where the later steps plug in:
 
-- Step 4: replace `EventList` and `EventRow`; put `FilterChips` in
-  `EventFilters`; add filter keys to `address.js` (`readFilters`, `href`,
-  `listed`).
 - Step 5: `SelectionHead`, `Pick` and `BulkBar` around `EventList`, with
   `lib/bulk/selection.js` and `runner.js`.
 - Step 6: re-lay `EventView`, `VerdictPanel`, `SubjectCard`; the player's
@@ -136,3 +133,94 @@ Where the later steps plug in:
 - Step 7: `live/+page.svelte` and the three Settings panels.
 - Steps 8 to 11: `worker.svelte.js` is the only reader of the list, and
   `event.svelte.js` holds every action on an event.
+
+### Step 4, as built
+
+`/cameras?event=&level=&has=&who=&tag=&cam=&look=1&q=&fold=0`
+
+- **Rows, not cards.** `EventList` groups the rows by day under a sticky
+  heading ("Yesterday · Mon 11 Jan · 76 events · 6 worth a look") with the
+  three-lane strip (`DayStrip`: a lane per camera, a tick per event, the
+  open one ringed, a legend under the first day). `EventRow` is a full row
+  (small picture with the subject's box, time, camera, a moon at night, the
+  verdict badge unless it is "No concern", the verdict's sentence, the
+  identity chip, animal and vehicle counts, the most telling place, the
+  length, "you said right") or one line for a quiet event. Three or more
+  quiet events in a row fold into a run ("12 quiet events · 12:12 to 14:26",
+  "8 with vehicles passing, 4 with nothing moving") with Show and Fold.
+  "Fold quiet" in the list heading turns folding off (`fold=0`).
+- **Small pictures.** A row asks for
+  `thumb.jpg?kind=subject&size=1&v=<thumbs.v>` with `size=2` in `srcset`,
+  in a 16:9 slot with `object-fit: cover`, loaded as the row comes near. A
+  row without `thumbs` gets the first picture.
+- **Filters.** `EventFilters` holds the search (`/` focuses it, Esc clears
+  it) and two rows of `FilterChips`: "Worth a look" and the four verdicts;
+  Person, Vehicle, Animal and the Who, Where and Camera menus. Every chip
+  has its count. All of it is in the address and survives a reload.
+- **Two panes.** From 1,000 px of page width the list (360 to 460 px) and
+  the event are side by side, each scrolling, and the page itself does not
+  scroll. Below that one pane shows at a time: an open event hides the
+  list, the filters and the page header, and "Events" or Back returns to
+  the list where it was. The event view sits in a plain container
+  (`.view` in `+page.svelte`); its inside is step 6.
+- **States.** Skeleton rows while loading, "No events yet", "Nothing needs
+  a look", "No event matches", "Choose an event" in the empty pane, and a
+  banner with the way to Storage while the share is away (its rows are
+  dimmed and say so).
+- **Keyboard.** `j` and `k` walk the rows and the folded runs, Enter and
+  `o` open, `/` searches, `?` lists the shortcuts
+  (`src/lib/cameras/shortcuts.js`: a part of the page that takes keys adds
+  its section there). With an event open, `j` and `k` open the next one in
+  its place, so one Back still leaves.
+- **Logic** is in `src/lib/cameras/list.js` (what a row says, quiet events,
+  days, runs, the strip, the chips' test, the search) with `address.js` for
+  the address, tested without a browser in
+  `tests/cameras-list-logic.test.js`. `tests/cameras-list.test.js` tests
+  the page. `shell.svelte.js` holds the layout's state and the links
+  between events.
+
+The list is the newest 500 events with every filter and count worked out in
+the browser. **500 is the worker's own limit** (`GET /events?limit=` is
+capped at 500 in `haven_camera/live.py`); the page says so under the list
+when it is reached. `worker.svelte.js` reads the worker's state every 4 s
+and the list only when that state has moved (an event opened or closed, an
+analysis, a verdict, a job) or after 30 s, and keeps the object of a row
+that did not change, so a refresh redraws only what changed.
+
+Measured with 500 invented events in headless Chromium (the test prints
+it): the list on screen about 0.55 s after the page starts; a chip 0.13 to
+0.16 s; clearing the filters 0.22 s; "Fold quiet" off (all 500 rows) 0.3 s;
+a key in the search 0.05 s; a refresh without changes 0.12 to 0.16 s
+including the invented worker's answer; 84 small pictures asked for after
+scrolling all 500 rows.
+
+Changes of plan:
+
+- **The list is not windowed.** Every row is in the document, with
+  `content-visibility: auto`, so the browser lays out and paints only the
+  rows near the viewport, the scrollbar stays honest, and the keyboard and
+  find-in-page reach every row. With the worker's limit of 500 that is
+  fast enough (above). Step 8, which lifts the limit, needs real windowing.
+- **The two-pane switch is measured, not a container query.** The layout
+  sets `wide` on `.cameras` from its own width. A container query would
+  make the page a containing block for `position: fixed`, which the phone
+  bulk bar and the filter sheet use.
+- **What a row cannot know yet** (the worker's list rows have no `kinds`,
+  `who`, `linked` or `night`, see the proposal's section 6):
+  - *Who* is derived: a name in `names` is recognised; a person with a
+    saved face and no name is "Unknown"; a person without one is "No usable
+    face". "Name carried over" appears in the Who menu only when a row
+    carries `who`. An event with two people shows the recognised one.
+  - *Visit* and the blue bracket show on a row that has `linked`
+    (`{previous, next}`), and until the worker sends that, on the rows
+    whose links the page has seen in a report it opened.
+  - *Night* is the home's clock (21:00 to 06:00) unless a row has `night`.
+    The strip shades the same hours. The mock-up shaded 18:00 to 06:00.
+  - The Who menu lists the people named in the listed events, not
+    everyone enrolled.
+- **"No verdict" leaves out events still being recorded or analysed.**
+  They are in progress, not unjudged, and are not counted as worth a look.
+- **No swipe to delete on a phone**, and the hover delete waits for step
+  5: delete is permanent until step 9.
+- **The Events link carries the count of listed events** ("88", "500+"),
+  not of all stored events, which the page does not know before step 8.
