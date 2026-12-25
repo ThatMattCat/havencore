@@ -14,6 +14,17 @@ const noon = Date.UTC(2026, 11, 24, 12);
 export const residentA = {id: uuid(500), name: 'Resident A', access_level: 'resident', notes: null};
 export const residentB = {id: uuid(501), name: 'Resident B', access_level: 'guest', notes: null};
 
+/** A reference photo. The first of a gallery is usually the primary. */
+export const photo = (n, extra = {}) => ({
+	id: uuid(n), path: '', source: 'upload', is_primary: false, quality_score: 0.8, created_at: '2026-12-21T14:00:00Z', ...extra
+});
+
+/** A profile with `photos` reference photos, the first one primary. Its id is uuid(500 + n). */
+export const profile = (n, name, access_level = 'unknown', photos = 0, extra = {}) => ({
+	id: uuid(500 + n), name, access_level, notes: null, created_at: '2026-12-01T09:00:00Z',
+	images: Array.from({length: photos}, (_, i) => photo(1000 + n * 20 + i, {is_primary: !i, source: i ? 'detection_auto' : 'guided'})), ...extra
+});
+
 // One unmatched face that waits in Needs review, an hour older per number.
 export function event(n, extra = {}) {
 	return {
@@ -74,7 +85,9 @@ const sent = ({undo, ...row}) => row;
  *   fate[id]   the status to report for one item of a delete or access change
  *   preview[id], review[id]  the status to report for one face
  *   lose(path, body)  return true to drop that write without a reply
- *   hold(path) keep the answers to a write back; returns release()
+ *   hold(path) keep the answers to a write, or to a read of that path, back; returns release()
+ *   away       paths (as a Set) that answer 503
+ * A write that is not a POST is recorded with its `method`.
  */
 export async function faceService(page, {events = [], people = []} = {}) {
 	const crop = await page.evaluate(() => {
@@ -91,7 +104,7 @@ export async function faceService(page, {events = [], people = []} = {}) {
 	});
 	const state = {
 		events: events.map(e => ({...e})), people: people.map(p => ({images: [], ...p})), crop,
-		lists: [], facets: [], writes: [], older: false, down: false, fate: {}, preview: {}, review: {}, lose: null, gates: {},
+		lists: [], facets: [], writes: [], older: false, down: false, fate: {}, preview: {}, review: {}, lose: null, gates: {}, away: new Set(),
 		hold(path) {
 			let release;
 			state.gates[path] = new Promise(resolve => (release = resolve));
@@ -177,12 +190,45 @@ export async function faceService(page, {events = [], people = []} = {}) {
 		const url = new URL(request.url());
 		const path = url.pathname.slice('/api/face'.length);
 		const q = url.searchParams;
+		const one = /^\/people\/([^/]+)$/.exec(path);
+		if (one && ['DELETE', 'PATCH'].includes(request.method())) {
+			const method = request.method();
+			const body = method === 'PATCH' ? request.postDataJSON() : null;
+			assert.equal(request.headers().authorization, undefined);
+			state.writes.push({path, body, method});
+			if (state.gates[path]) await state.gates[path];
+			if (state.lose?.(path, body)) return route.abort();
+			const row = state.people.find(p => p.id === one[1]);
+			if (!row) return route.fulfill({status: 404, json: {detail: 'Person not found'}});
+			if (method === 'PATCH') {
+				Object.assign(row, body);
+				return route.fulfill({json: person(row)});
+			}
+			state.people = state.people.filter(p => p !== row);
+			// The events stay and lose their name.
+			for (const e of state.events) if (e.person_id === row.id) Object.assign(e, {person_id: null, person_name: null});
+			return route.fulfill({json: {id: row.id, images_removed: row.images.length, qdrant_points_removed: row.images.length}});
+		}
 		if (request.method() === 'POST') {
-			const body = request.postDataJSON();
+			let body = null;
+			try { body = request.postDataJSON(); } catch { /* an upload is not JSON */ }
 			assert.equal(request.headers().authorization, undefined);
 			state.writes.push({path, body});
 			if (state.gates[path]) await state.gates[path];
 			if (state.lose?.(path, body)) return route.abort();
+			if (path === '/people') {
+				if (state.people.some(p => p.name.toLowerCase() === body.name.toLowerCase())) return route.fulfill({status: 409, json: {detail: 'Name is taken'}});
+				const row = {id: uuid(9000 + state.people.length), name: body.name, access_level: 'unknown', notes: null,
+					created_at: new Date(noon).toISOString(), images: []};
+				state.people.push(row);
+				return route.fulfill({status: 201, json: person(row)});
+			}
+			const first = /^\/people\/([^/]+)\/images\/([^/]+)\/set-primary$/.exec(path);
+			if (first) {
+				const owner = state.people.find(p => p.id === first[1]);
+				owner.images = owner.images.map(i => ({...i, is_primary: i.id === first[2]}));
+				return route.fulfill({json: {id: first[2], is_primary: true}});
+			}
 			const photos = /^\/people\/([^/]+)\/images\/bulk\/v1\/delete$/.exec(path);
 			if (photos) {
 				const owner = state.people.find(p => p.id === photos[1]);
@@ -201,7 +247,11 @@ export async function faceService(page, {events = [], people = []} = {}) {
 			state.lists.push(url.search);
 			if (state.down) return route.fulfill({status: 503, json: {detail: 'Face service unavailable'}});
 			if (q.get('grouped') === 'true') return route.fulfill({json: state.events.filter(e => e.review_eligible).slice(0, 100).map(sent)});
-			if (q.get('visitors_only') === 'true') return route.fulfill({json: []});
+			// Named sightings of one person, newest first: what a profile card's "last seen" reads.
+			if (q.get('visitors_only') === 'true') {
+				const rows = state.events.filter(e => e.person_id !== null && (q.get('person_id') === null || e.person_id === q.get('person_id')));
+				return route.fulfill({json: rows.slice(0, Number(q.get('limit') ?? 20)).map(sent)});
+			}
 			const limit = Number(q.get('limit') ?? 20);
 			if (state.older) {
 				return route.fulfill({json: state.events.slice(0, limit).map(sent).map(({revision, ...row}) => row)});
@@ -227,11 +277,17 @@ export async function faceService(page, {events = [], people = []} = {}) {
 				people: tally(rows, 'person_id')
 			}});
 		}
+		if (state.gates[path]) await state.gates[path];
+		if (state.away.has(path)) return route.fulfill({status: 503, json: {detail: 'Face service unavailable'}});
 		if (path === '/people') return route.fulfill({json: state.people.map(person)});
 		const owner = state.people.find(p => path === '/people/' + p.id || path === `/people/${p.id}/gallery/v1`);
 		if (owner && path.endsWith('/gallery/v1')) {
-			return route.fulfill({json: {...fixtures['/face/people/sample/gallery/v1'], person_id: owner.id}});
+			// The coverage report names every photo of the gallery, each with its view.
+			const images = owner.images.map(i => ({id: i.id, source: i.source, is_primary: i.is_primary, quality_score: i.quality_score,
+				camera: 'camera.porch', available: true, conditions: {angle: 'front', lighting: 'day', outdoor: false, hat: false}}));
+			return route.fulfill({json: {...fixtures['/face/people/sample/gallery/v1'], person_id: owner.id, images}});
 		}
+		if (one && !owner) return route.fulfill({status: 404, json: {detail: 'Person not found'}});
 		if (owner) return route.fulfill({json: {...person(owner), images: owner.images}});
 		if (path.endsWith('/bytes')) return route.fulfill({contentType: 'image/jpeg', body: Buffer.from(crop, 'base64')});
 		return route.fallback();

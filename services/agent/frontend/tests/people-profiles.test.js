@@ -1,0 +1,381 @@
+// The People list and a profile's gallery: search, filters, selection and
+// bulk actions, against an in-memory face service that records every write.
+// Invented data only. Rebuild before running: the pages are loaded from build/.
+import { after, before, test } from 'node:test';
+import assert from 'node:assert/strict';
+import { chromium } from 'playwright';
+import { dashboard, event, faceService, named, origin, photo, profile, uuid } from './people-harness.js';
+
+let browser;
+before(async () => { browser = await chromium.launch(); });
+after(async () => { await browser?.close(); });
+
+async function open(t, path, data = {}, {width = 1366, touch = false, prepare = null} = {}) {
+	const {page} = await dashboard(browser, t, width, {timezoneId: 'UTC', hasTouch: touch});
+	const state = await faceService(page, data);
+	prepare?.(state);
+	await page.goto(origin + path);
+	return {page, state};
+}
+
+const id = n => uuid(500 + n);
+const button = (page, name) => page.getByRole('button', {name, exact: true});
+const card = (page, key) => page.locator(`article[data-pick="${key}"]`);
+const tick = (page, key) => card(page, key).locator('.pick input');
+const head = page => page.locator('.selectlist .list-head');
+const what = page => head(page).locator('.what');
+const all = page => head(page).locator('.pick input');
+const bar = page => page.getByRole('region', {name: /^Actions for the selected/});
+const act = (page, name) => bar(page).getByRole('button', {name, exact: true});
+const acts = page => bar(page).getByRole('button').evaluateAll(list => list.map(el => el.textContent.trim() || el.getAttribute('aria-label')));
+const selected = async page => (await bar(page).count() ? Number.parseInt((await bar(page).locator('.count').innerText()).replaceAll(',', ''), 10) : 0);
+const picked = page => page.locator('article[data-picked]').evaluateAll(list => list.map(el => el.dataset.pick));
+const toast = (page, text) => page.locator('.toast', {hasText: text});
+const dialog = page => page.getByRole('dialog');
+const facts = page => dialog(page).locator('.facts li').evaluateAll(list => list.map(el => [el.children[0].textContent, el.children[1].textContent, el.classList.contains('warn')]));
+const chip = (page, name) => page.locator('.chip:not(.menu)').filter({hasText: new RegExp(`^\\s*${name}\\s*[\\d,]*\\s*$`)});
+const count = (page, name) => chip(page, name).locator('.n').innerText();
+const menu = (page, name) => page.locator('.chip.menu').filter({hasText: name});
+const item = (page, name) => page.getByRole('menuitemcheckbox', {name});
+const posts = (state, path) => state.writes.filter(write => write.path.endsWith(path));
+const search = page => new URL(page.url()).searchParams;
+const focused = page => page.evaluate(() => document.activeElement?.textContent.trim());
+const overflow = page => page.locator('main').evaluate(el => el.scrollWidth - el.clientWidth);
+const field = page => page.getByRole('searchbox', {name: 'Search people'});
+const big = async (control, why = '') => {
+	const size = await control.boundingBox();
+	assert.ok(size && size.width >= 44 && size.height >= 44, `${why || (await control.getAttribute('aria-label')) || (await control.innerText())} is ${size?.width} by ${size?.height}`);
+};
+
+// --- The People list ---
+
+// Five profiles: two residents (one without photos), a guest, one nobody
+// has given a level and one that is blocked.
+const directory = () => [
+	profile(0, 'Resident A', 'resident', 3), profile(1, 'Resident B', 'resident', 0), profile(2, 'Guest C', 'guest', 1),
+	profile(3, 'Visitor D', 'unknown', 0), profile(4, 'Visitor E', 'blocked', 2)
+];
+
+test('people: cards link to profiles, the search and the chips count what they would show, and the address survives a reload', async t => {
+	const people = directory();
+	const {page, state} = await open(t, '/people', {people, events: [event(1, named(people[0])), event(2)]});
+	await what(page).getByText('5 people', {exact: true}).waitFor();
+	const expected = {Resident: '2', Guest: '1', Blocked: '1', 'Not set': '1', 'With photos': '3', 'No photos': '2'};
+	for (const [name, n] of Object.entries(expected)) assert.equal(await count(page, name), n, name);
+
+	// One card: a link to the profile, the access level as a pill, the photos and the newest named sighting.
+	assert.equal(await card(page, id(0)).getByRole('link', {name: /Resident A/}).getAttribute('href'), '/people/' + id(0));
+	assert.equal(await card(page, id(0)).locator('.state').innerText(), 'Resident');
+	assert.deepEqual(await page.locator('article .state').evaluateAll(list => list.map(el => [el.textContent, el.className.replace(/\s*(ui|state)\s*/g, '')])),
+		[['Resident', 'ok'], ['Resident', 'ok'], ['Guest', 'warn'], ['Not set', ''], ['Blocked', 'bad']]);
+	await card(page, id(0)).getByText(/^last seen \d+[smhd] ago$/).waitFor();
+	await card(page, id(0)).getByText('3 reference photos').waitFor();
+	await card(page, id(1)).getByText('never seen').waitFor();
+	assert.ok(await card(page, id(1)).getByText('No reference photos').evaluate(el => el.classList.contains('warn')));
+	await card(page, id(2)).getByText('1 reference photo', {exact: true}).waitFor();
+	await card(page, id(0)).locator('img').waitFor();
+	assert.equal(await card(page, id(1)).locator('.initial').innerText(), 'R');
+	const seen = state.lists.map(query => new URLSearchParams(query)).filter(query => query.get('person_id') === id(0));
+	assert.deepEqual(seen.map(query => [query.get('visitors_only'), query.get('limit')]), [['true', '1']]);
+
+	// The search narrows the list as it is typed, replaces the address and counts the chips again.
+	await tick(page, id(0)).check();
+	assert.equal(await selected(page), 1);
+	const entries = await page.evaluate(() => history.length);
+	await field(page).fill('res');
+	await what(page).getByText('2 of 5 people match').waitFor();
+	assert.equal(search(page).get('q'), 'res');
+	assert.equal(await page.evaluate(() => history.length), entries, 'no history entry for a filter');
+	assert.equal(await selected(page), 0, 'a changed filter clears the selection');
+	assert.deepEqual([await count(page, 'Resident'), await count(page, 'Guest'), await count(page, 'With photos'), await count(page, 'No photos')], ['2', '0', '1', '1']);
+	assert.equal(await chip(page, 'Guest').getAttribute('data-zero'), '', 'a chip that would show nothing is dimmed');
+	await chip(page, 'No photos').click();
+	await what(page).getByText('1 of 5 people matches').waitFor();
+	assert.equal(search(page).get('photos'), 'none');
+	assert.deepEqual(await page.locator('article .name').allInnerTexts(), ['Resident B']);
+	assert.deepEqual([await count(page, 'With photos'), await count(page, 'No photos'), await count(page, 'Resident'), await count(page, 'Not set')], ['1', '1', '1', '0'],
+		'a group is counted without its own filter');
+
+	// A reload keeps the search and the chip.
+	await page.reload();
+	await what(page).getByText('1 of 5 people matches').waitFor();
+	assert.equal(await field(page).inputValue(), 'res');
+	assert.equal(await chip(page, 'No photos').getAttribute('aria-pressed'), 'true');
+	// A second chip of a group replaces the first.
+	await chip(page, 'With photos').click();
+	await what(page).getByText('1 of 5 people matches').waitFor();
+	assert.equal(search(page).get('photos'), 'some');
+	assert.equal(await chip(page, 'No photos').getAttribute('aria-pressed'), 'false');
+	assert.deepEqual(await page.locator('article .name').allInnerTexts(), ['Resident A']);
+	await chip(page, 'Resident').click();
+	assert.equal(search(page).get('access'), 'resident');
+
+	// Nothing matches: say so, and offer the way back.
+	await field(page).fill('nobody');
+	await page.getByRole('heading', {name: 'No person matches'}).waitFor();
+	await page.getByText('The search and the filters look at all 5 profiles.').waitFor();
+	await page.locator('.empty').getByRole('button', {name: 'Clear filters'}).click();
+	await what(page).getByText('5 people', {exact: true}).waitFor();
+	assert.equal(new URL(page.url()).search, '');
+	assert.equal(await field(page).inputValue(), '');
+	// An edited value is dropped.
+	await page.goto(origin + '/people?access=owner&photos=few&q=%20guest%20');
+	await what(page).getByText('1 of 5 people matches').waitFor();
+	assert.equal(await chip(page, 'Guest').getAttribute('aria-pressed'), 'false');
+	assert.equal(state.writes.length, 0);
+});
+
+test('people: a range gets one access level after one question; a refused profile stays selected and says why', async t => {
+	const {page, state} = await open(t, '/people', {people: directory()});
+	await what(page).getByText('5 people', {exact: true}).waitFor();
+	assert.equal(await bar(page).count(), 0, 'no bar until something is selected');
+	assert.equal(await all(page).getAttribute('aria-label'), 'Select all 5 loaded people');
+	await all(page).check();
+	assert.equal(await selected(page), 5);
+	assert.deepEqual(await acts(page), ['Clear selection', 'Access level']);
+	await all(page).uncheck();
+	assert.equal(await selected(page), 0);
+	// A click, then a click with Shift: everything from the first to the second.
+	await tick(page, id(0)).check();
+	await tick(page, id(3)).click({modifiers: ['Shift']});
+	assert.deepEqual(await picked(page), [id(0), id(1), id(2), id(3)]);
+
+	// The dialog holds the choice. Until a level is chosen it says what the selection has now.
+	await act(page, 'Access level').click();
+	await dialog(page).getByRole('heading', {name: 'Change the access level of 4 profiles?'}).waitFor();
+	await dialog(page).getByText('Choose the level that every selected profile gets.', {exact: false}).waitFor();
+	assert.deepEqual(await facts(page), [['Resident now', '2', false], ['Guest now', '1', false], ['Not set now', '1', false]]);
+	assert.ok(await button(page, 'Set access level').isDisabled());
+	const levels = dialog(page).getByRole('group', {name: 'New access level'});
+	assert.deepEqual(await levels.getByRole('button').allInnerTexts(), ['Resident', 'Guest', 'Blocked', 'Not set']);
+	await levels.getByRole('button', {name: 'Guest'}).click();
+	assert.equal(await levels.getByRole('button', {name: 'Guest'}).getAttribute('aria-pressed'), 'true');
+	await dialog(page).getByText('This changes the access level of these 3 profiles to Guest. Notes and photos stay as they are.').waitFor();
+	assert.deepEqual(await facts(page), [['Resident to Guest', '2', false], ['Not set to Guest', '1', false], ['Already Guest, left as they are', '1', false]]);
+	// Cancel and Esc send nothing and keep the selection.
+	await button(page, 'Cancel').click();
+	await dialog(page).waitFor({state: 'detached'});
+	await act(page, 'Access level').click();
+	await levels.getByRole('button', {name: 'Blocked'}).click();
+	await page.keyboard.press('Escape');
+	await dialog(page).waitFor({state: 'detached'});
+	assert.equal(state.writes.length, 0);
+	assert.equal(await selected(page), 4);
+
+	// A level everybody has already changes nothing and cannot be sent.
+	await page.keyboard.press('Escape');
+	await tick(page, id(0)).check();
+	await act(page, 'Access level').click();
+	await levels.getByRole('button', {name: 'Resident'}).click();
+	await dialog(page).getByText('This profile is Resident already. Nothing would change.').waitFor();
+	assert.ok(await button(page, 'Set access level').isDisabled());
+	await button(page, 'Cancel').click();
+	await tick(page, id(3)).click({modifiers: ['Shift']});
+
+	// One request for the three that change. One of them is refused.
+	state.fate[id(1)] = 'unconfirmed';
+	await act(page, 'Access level').click();
+	assert.ok(await button(page, 'Set access level').isDisabled(), 'the dialog opens without a level');
+	await levels.getByRole('button', {name: 'Guest'}).click();
+	await button(page, 'Set 3 profiles to Guest').click();
+	const result = toast(page, 'Set 2 of 3 profiles to Guest.');
+	await result.waitFor();
+	assert.equal(await result.locator('.msg').innerText(), 'Set 2 of 3 profiles to Guest. 1 not changed: could not be confirmed. ' +
+		'1 skipped: already Guest. Everything that is not done stays selected.');
+	assert.deepEqual(state.writes, [{path: '/people/bulk/v1/access', body: {ids: [id(0), id(1), id(3)], access_level: 'guest'}}]);
+	await card(page, id(0)).locator('.state', {hasText: 'Guest'}).waitFor();
+	assert.deepEqual(await page.locator('article .state').allInnerTexts(), ['Guest', 'Resident', 'Guest', 'Guest', 'Blocked']);
+	assert.deepEqual(await picked(page), [id(1)], 'the refused profile is what stays selected');
+	await card(page, id(1)).getByText('Could not be confirmed').waitFor();
+	assert.equal(await count(page, 'Guest'), '3');
+
+	// The toast keeps one action: who was not changed, in a dialog.
+	await result.getByRole('button', {name: 'Show details'}).click();
+	await dialog(page).getByRole('heading', {name: 'Set 2 of 3 profiles to Guest.'}).waitFor();
+	await dialog(page).getByText('Could not be confirmed · 1').waitFor();
+	assert.deepEqual(await dialog(page).locator('li').allInnerTexts(), ['Resident B']);
+	await dialog(page).getByRole('button', {name: 'Close'}).click();
+	await result.getByRole('button', {name: 'Dismiss'}).click();
+	assert.equal(state.writes.length, 1);
+});
+
+test('people: more than a hundred profiles go a hundred at a time, and a lost reply stops the run', async t => {
+	const people = Array.from({length: 130}, (_, i) => profile(i, 'Visitor ' + String(i + 1).padStart(3, '0')));
+	const {page, state} = await open(t, '/people', {people});
+	await what(page).getByText('130 people', {exact: true}).waitFor();
+	await page.keyboard.press('Control+a');
+	assert.equal(await selected(page), 130);
+	await act(page, 'Access level').click();
+	await dialog(page).getByRole('button', {name: 'Guest'}).click();
+	assert.deepEqual(await facts(page), [['Not set to Guest', '130', false]]);
+	await button(page, 'Set 130 profiles to Guest').click();
+	await toast(page, 'Set 130 profiles to Guest.').waitFor();
+	assert.deepEqual(posts(state, '/access').map(write => [write.body.ids.length, write.body.access_level]), [[100, 'guest'], [30, 'guest']]);
+	assert.deepEqual(posts(state, '/access').flatMap(write => write.body.ids), people.map(p => p.id));
+	assert.equal(await selected(page), 0);
+	await what(page).getByText('130 people', {exact: true}).waitFor();
+	assert.equal(await count(page, 'Guest'), '130');
+
+	// The reply to the first request is lost: nothing more is sent, and everything stays selected.
+	state.writes.length = 0;
+	state.lose = () => true;
+	await page.keyboard.press('Control+a');
+	await act(page, 'Access level').click();
+	await dialog(page).getByRole('button', {name: 'Blocked'}).click();
+	await button(page, 'Set 130 profiles to Blocked').click();
+	const lost = toast(page, 'Set 0 of 130 profiles to Blocked.');
+	await lost.waitFor();
+	assert.match(await lost.locator('.msg').innerText(), /The reply for 100 profiles was lost or could not be verified\. They may have changed\. .*30 profiles were not sent\. Everything that is not done stays selected\./);
+	assert.equal(state.writes.length, 1);
+	assert.equal(await selected(page), 130);
+	assert.equal(await lost.getByRole('button', {name: 'Show details'}).count(), 0, 'no list of refused profiles when none was refused');
+});
+
+test('people: loading shows a skeleton, a failure says so with Try again, an empty service says what to do, and a person is added by name', async t => {
+	let release;
+	const {page, state} = await open(t, '/people', {}, {prepare: state => (release = state.hold('/people'))});
+	const busy = page.getByRole('status', {name: 'Loading people'});
+	await busy.waitFor();
+	assert.equal(await busy.getAttribute('aria-busy'), 'true');
+	assert.ok(await busy.locator('.sk').count() > 6);
+	assert.equal(await page.locator('.chipline').count(), 0, 'no filters before there is a list');
+	state.away.add('/people');
+	release();
+	await page.getByRole('heading', {name: 'People could not be loaded'}).waitFor();
+	await page.getByText('The face service did not answer. Nothing was changed.').waitFor();
+	assert.equal(await page.locator('.selectlist .pick').count(), 0);
+	state.away.clear();
+	await button(page, 'Try again').click();
+	await page.getByRole('heading', {name: 'No people yet'}).waitFor();
+	await what(page).getByText('0 people', {exact: true}).waitFor();
+
+	// A name alone makes a profile. The toast leads to it.
+	const name = page.getByRole('textbox', {name: 'Name of a new person'});
+	assert.ok(await button(page, 'Add person').isDisabled());
+	await name.fill('  Resident A ');
+	await name.press('Enter');
+	const added = toast(page, 'Added Resident A.');
+	await added.waitFor();
+	assert.deepEqual(state.writes, [{path: '/people', body: {name: 'Resident A'}}]);
+	await what(page).getByText('1 person', {exact: true}).waitFor();
+	assert.equal(await name.inputValue(), '');
+	const made = state.people[0].id;
+	assert.equal(await card(page, made).locator('.state').innerText(), 'Not set');
+	// A name that is taken is refused in plain words, and stays in the field.
+	await name.fill('resident a');
+	await button(page, 'Add person').click();
+	await toast(page, 'resident a was not added: a profile with this name exists already.').waitFor();
+	assert.equal(await name.inputValue(), 'resident a');
+	assert.equal(state.people.length, 1);
+	await added.getByRole('button', {name: 'Open profile'}).click();
+	await page.waitForURL(origin + '/people/' + made);
+});
+
+test('people: the keyboard reaches the search, selects and clears, and keeps out of fields and dialogs', async t => {
+	const {page, state} = await open(t, '/people', {people: directory()});
+	await what(page).getByText('5 people', {exact: true}).waitFor();
+	// "/" goes to the search. Esc clears what was typed, then leaves the field.
+	await page.keyboard.press('/');
+	assert.ok(await field(page).evaluate(el => el === document.activeElement));
+	await page.keyboard.type('vis/x');
+	assert.equal(await field(page).inputValue(), 'vis/x', 'keys typed in the field stay in the field');
+	await field(page).fill('vis');
+	await what(page).getByText('2 of 5 people match').waitFor();
+	await page.keyboard.press('Control+a');
+	assert.equal(await selected(page), 0, 'Ctrl A in the field selects its text');
+	await page.keyboard.press('Escape');
+	await what(page).getByText('5 people', {exact: true}).waitFor();
+	assert.equal(await field(page).inputValue(), '');
+	assert.equal(search(page).get('q'), null);
+	assert.ok(await field(page).evaluate(el => el === document.activeElement));
+	await page.keyboard.press('Escape');
+	assert.ok(await field(page).evaluate(el => el !== document.activeElement));
+
+	// x selects the focused card, Shift x the range from the last one.
+	await card(page, id(1)).focus();
+	await page.keyboard.press('x');
+	assert.deepEqual(await picked(page), [id(1)]);
+	const height = (await card(page, id(1)).boundingBox()).height;
+	await card(page, id(3)).focus();
+	await page.keyboard.press('Shift+X');
+	assert.deepEqual(await picked(page), [id(1), id(2), id(3)]);
+	assert.equal((await card(page, id(1)).boundingBox()).height, height, 'a selected card keeps its size');
+	// The same from the link inside a card.
+	await card(page, id(4)).getByRole('link').focus();
+	await page.keyboard.press('x');
+	assert.deepEqual(await picked(page), [id(1), id(2), id(3), id(4)]);
+	// Delete means nothing here: no profile is deleted from the list.
+	await page.keyboard.press('Delete');
+	assert.equal(await dialog(page).count(), 0);
+	// Esc with the search still filled clears the selection, not the search.
+	await page.keyboard.press('Escape');
+	assert.equal(await selected(page), 0);
+	await page.keyboard.press('Control+a');
+	assert.equal(await selected(page), 5);
+	assert.ok(await all(page).isChecked());
+
+	// Under the dialog no letter fires, and "/" does not leave it.
+	await act(page, 'Access level').click();
+	assert.equal(await focused(page), 'Resident', 'the dialog opens on its choice');
+	for (const key of ['x', '/', 'Control+a']) await page.keyboard.press(key);
+	assert.equal(await dialog(page).count(), 1);
+	assert.ok(await field(page).evaluate(el => el !== document.activeElement));
+	await page.keyboard.press('Escape');
+	await dialog(page).waitFor({state: 'detached'});
+	assert.equal(await selected(page), 5);
+	assert.equal(state.writes.length, 0);
+});
+
+test('people on a phone: Select first, 44 px controls, a dialog that fits, and no sideways scroll at 390 or 320 px', async t => {
+	const people = [...directory(), profile(5, 'Guest with a long family name of several words', 'guest', 2)];
+	const {page, state} = await open(t, '/people', {people}, {width: 390, touch: true});
+	await what(page).getByText('6 people', {exact: true}).waitFor();
+	assert.equal(await overflow(page), 0);
+	// One row of chips that scrolls sideways.
+	const line = page.locator('.chipline');
+	assert.ok(await line.evaluate(el => el.scrollWidth > el.clientWidth && getComputedStyle(el).flexWrap === 'nowrap'));
+	assert.equal(new Set(await line.locator('.chip').evaluateAll(list => list.map(el => Math.round(el.getBoundingClientRect().top)))).size, 1);
+
+	// No checkboxes until selecting starts.
+	assert.equal(await page.locator('.selectlist .pick').count(), 0);
+	await button(page, 'Select').tap();
+	assert.equal(await page.locator('.selectlist .pick').count(), 7);
+	await tick(page, id(0)).tap();
+	await tick(page, id(2)).tap();
+	assert.equal(await selected(page), 2);
+	const box = await bar(page).boundingBox();
+	assert.equal(await bar(page).evaluate(el => getComputedStyle(el).position), 'fixed');
+	assert.ok(box.x >= 0 && box.x + box.width <= 390 && box.y + box.height <= 844 && box.y > 700);
+	assert.ok(await act(page, 'Access level').locator('span').evaluate(el => el.getBoundingClientRect().width > 40), 'the one action keeps its name');
+	for (const control of [...await bar(page).getByRole('button').all(), tick(page, id(0)), all(page), button(page, 'Done'), button(page, 'Refresh'),
+		button(page, 'Add person'), page.getByRole('textbox', {name: 'Name of a new person'}), page.locator('label.search'),
+		...await line.locator('.chip').all(), ...await page.locator('main .sub-nav a').all(), ...await page.locator('article a.person').all()]) await big(control);
+	assert.ok((await head(page).boundingBox()).height <= 64, 'the heading stays one line');
+	assert.equal(await overflow(page), 0);
+
+	// The question fits the screen; its choice and its buttons are large.
+	await act(page, 'Access level').tap();
+	const asked = await dialog(page).boundingBox();
+	assert.ok(asked.x >= 0 && asked.x + asked.width <= 390 && asked.y >= 0 && asked.y + asked.height <= 844);
+	for (const control of await dialog(page).getByRole('button').all()) await big(control);
+	await dialog(page).getByRole('button', {name: 'Blocked'}).tap();
+	const [cancel, confirm] = [await button(page, 'Cancel').boundingBox(), await button(page, 'Set 2 profiles to Blocked').boundingBox()];
+	assert.ok(cancel.width + confirm.width > asked.width * 0.75, 'the buttons share the full width');
+	assert.ok(await dialog(page).evaluate(el => el.scrollWidth <= el.clientWidth));
+	await button(page, 'Cancel').tap();
+	// Done ends selecting: the selection, the checkboxes and the bar go.
+	await button(page, 'Done').tap();
+	assert.equal(await bar(page).count(), 0);
+	assert.equal(await page.locator('.selectlist .pick').count(), 0);
+	assert.equal(state.writes.length, 0);
+
+	await page.setViewportSize({width: 320, height: 700});
+	assert.equal(await overflow(page), 0);
+	await button(page, 'Select').tap();
+	await tick(page, id(5)).tap();
+	assert.equal(await overflow(page), 0);
+	await act(page, 'Access level').tap();
+	assert.ok(await dialog(page).evaluate(el => el.scrollWidth <= el.clientWidth));
+	const narrow = await dialog(page).boundingBox();
+	assert.ok(narrow.x >= 0 && narrow.x + narrow.width <= 320);
+});

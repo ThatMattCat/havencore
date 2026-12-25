@@ -457,3 +457,66 @@ test('a short list counts its own chips, and its days read as a few words', () =
 	assert.equal(daysSummary(read('from=2026-12-24&to=2026-12-24')).includes('–'), false);
 	assert.equal(daysSummary(read('from=2026-12-23&to=2026-12-24')).includes(' – '), true);
 });
+
+test('the directory is filtered by photos too, and an access level reads as a word', async () => {
+	const { accessLabel, accessTone, ago, sourceLabel, LEVELS } = await import('../src/lib/people/words.js');
+	const read = (query) => filters.read(DIRECTORY, new URLSearchParams(query));
+	const empty = { name: 'Resident A', access_level: 'resident', image_count: 0 };
+	assert.ok(matchesPerson(empty, read('photos=none')) && !matchesPerson(empty, read('photos=some')));
+	assert.ok(matchesPerson({ ...empty, image_count: 2 }, read('photos=some&access=resident&q=res')));
+	// A list from an older service has no count: that is "no photos", and an edited value is dropped.
+	assert.ok(matchesPerson({ name: 'Guest C', access_level: 'guest' }, read('photos=none')));
+	assert.deepEqual(read('photos=few'), { q: '', access: '', photos: '' });
+	assert.deepEqual(LEVELS.map(accessLabel), ['Resident', 'Guest', 'Blocked', 'Not set']);
+	assert.deepEqual(LEVELS.map(accessTone), ['ok', 'warn', 'bad', '']);
+	assert.equal(accessLabel('owner'), 'owner');
+	assert.equal(sourceLabel('detection_auto'), 'Automatic');
+	assert.equal(sourceLabel('made_up'), 'made_up');
+	const now = Date.parse('2026-12-24T12:00:00Z');
+	assert.deepEqual(['2026-12-24T11:59:20Z', '2026-12-24T11:15:00Z', '2026-12-24T03:00:00Z', '2026-12-01T12:00:00Z', '2026-12-25T12:00:00Z', null, 'soon']
+		.map((time) => ago(time, now)), ['40s ago', '45m ago', '9h ago', '23d ago', '0s ago', '', '']);
+});
+
+test('one access level for a selection: who changes from what, and who has it already', async () => {
+	const { accessFacts, accessPlan } = await import('../src/lib/people/actions.js');
+	const { accessLabel } = await import('../src/lib/people/words.js');
+	const chosen = [['a', 'resident'], ['b', 'guest'], ['c', 'unknown'], ['d', 'resident']].map(([id, access_level]) => ({ id, access_level }));
+	// Before a level is chosen: what the selection has now.
+	const before = accessPlan(chosen, '');
+	assert.deepEqual(before, { change: ['a', 'b', 'c', 'd'], same: [], from: [['resident', 2], ['guest', 1], ['unknown', 1]] });
+	assert.deepEqual(accessFacts(before, '', accessLabel), [
+		{ label: 'Resident now', value: '2' }, { label: 'Guest now', value: '1' }, { label: 'Not set now', value: '1' },
+	]);
+	const plan = accessPlan(chosen, 'guest');
+	assert.deepEqual(plan, { change: ['a', 'c', 'd'], same: ['b'], from: [['resident', 2], ['unknown', 1]] });
+	assert.deepEqual(accessFacts(plan, 'guest', accessLabel), [
+		{ label: 'Resident to Guest', value: '2' }, { label: 'Not set to Guest', value: '1' },
+		{ label: 'Already Guest, left as they are', value: '1' },
+	]);
+	const none = accessPlan(chosen.slice(0, 1), 'resident');
+	assert.deepEqual([none.change, none.same], [[], ['a']]);
+	assert.deepEqual(accessFacts(none, 'resident', accessLabel), [{ label: 'Already Resident, left as they are', value: '1' }]);
+});
+
+test('deleting reference photos says what recognition rests on, and warns when nothing remains', async () => {
+	const { confirmDeleteProfile, photoFacts, photoPlan } = await import('../src/lib/people/actions.js');
+	const images = ['guided', 'upload', 'detection_auto', 'detection_auto', 'camera_event'].map((source, i) => ({ id: 'p' + i, source }));
+	const plan = photoPlan(images, ['p3', 'p1', 'p2', 'gone']);
+	assert.deepEqual(plan, { ids: ['p1', 'p2', 'p3'], total: 5, left: 2, automatic: 2 });
+	assert.deepEqual(photoFacts(plan, 'Resident A'), [
+		{ label: 'Reference photos deleted', value: '3 of 5' },
+		{ label: 'Of them learned automatically', value: '2' },
+		{ label: 'Recognition of Resident A then rests on', value: '2 photos' },
+	]);
+	assert.deepEqual(photoFacts(photoPlan(images, ['p0', 'p1', 'p2', 'p3']), 'Resident A').at(-1),
+		{ label: 'Recognition of Resident A then rests on', value: '1 photo' });
+	const all = photoPlan(images.slice(0, 2), ['p0', 'p1']);
+	assert.deepEqual(photoFacts(all, 'Resident A'), [
+		{ label: 'Reference photos deleted', value: '2 of 2' },
+		{ label: 'No reference photo remains: Resident A will not be recognised', value: '0 photos', warn: true },
+	]);
+	const profile = confirmDeleteProfile('Resident A');
+	assert.equal(profile.title, 'Delete the profile of Resident A?');
+	assert.ok(profile.destructive && profile.lines[1].endsWith('This cannot be undone.'));
+	assert.equal(profile.confirm, 'Delete profile');
+});
