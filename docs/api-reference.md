@@ -806,7 +806,7 @@ the event files and the fields in each report.
 
 ### Dashboard camera overview
 
-The Cameras page's **All cameras** tab uses the existing HA
+The dashboard's **Cameras → Settings → Stills and locations** list uses the existing HA
 connection and agent database. Use a restricted admin network. This
 dashboard has no login. These three routes require
 `X-HavenCore-Dashboard: cameras`, no Authorization and the same browser

@@ -486,7 +486,7 @@ separate from these grants.
 
 ## Camera and people access (HC-16)
 
-The dashboard's **Cameras → All cameras** tab
+The dashboard's **Cameras → Settings → Stills and locations** list
 ([routes](api-reference.md#dashboard-camera-overview)) lists Home Assistant
 entities without a person sensor or worker. Dashboard still access is
 shared by everyone who can reach the dashboard. It never grants phone

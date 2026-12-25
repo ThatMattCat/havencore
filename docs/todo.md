@@ -199,9 +199,16 @@ cameras. Frigate stays the independent recorder. Build in this order:
      and embedding, so it stays a single, named decision.
    - A named sighting has no delete, single or bulk. It expires by
      retention.
-   - The Events tab filters and its select all, and every list in the
-     Android app, are not started. Paired phones are refused by the bulk
-     routes.
+   - The Events filters by content and zone tag, and the Events select
+     all, are steps 4 and 5 of the
+     [approved Cameras design](design/cameras-ui/README.md). Steps 1 to 3
+     were built on 2026-12-25: the tests, the shared styles and parts in
+     `services/agent/frontend/src/lib/ui`, and Events, Live, Zones and
+     Settings as pages with the camera and verdict filters and the open
+     event in the address. That README keeps the progress of the fourteen
+     steps.
+   - Every list in the Android app is not started. Paired phones are
+     refused by the bulk routes.
 
 The paired visit, rule, alert and setup routes and the matching Android
 screens [are removed](havencore-project.md#paired-camera-clean-up). The

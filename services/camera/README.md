@@ -8,8 +8,8 @@ earlier shadow, pilot and Coral work was removed in 0.35.25 and is in git histor
 
 - **Cameras.** The list is `volumes/camera/media/cameras.json`, written by
   the worker. The first start lists the camera saved by `scripts/cam` as
-  `front`. Add or remove others on the dashboard (Cameras → Events →
-  "Add or remove a camera") or with `POST /cameras?device=<id>` and
+  `front`. Add or remove others on the dashboard (Cameras → Settings →
+  "Watched cameras") or with `POST /cameras?device=<id>` and
   `DELETE /cameras/<id>`. The picker lists Home Assistant's camera
   devices. A camera can be added when the Reolink integration gives it
   Clear and Fluent streams, an address and at least one person, vehicle
@@ -415,7 +415,7 @@ earlier shadow, pilot and Coral work was removed in 0.35.25 and is in git histor
   - **Household notes.** Plain text on what is normal here, for every
     camera and optionally per camera, at most 1000 characters each, in
     `volumes/camera/media/notes.json` with a `revision`. Edit them on the
-    Events tab ("Household notes") or with `PUT /notes`. They start empty
+    dashboard (Cameras → Settings → "Household notes") or with `PUT /notes`. They start empty
     and the file does not exist until the first save. Notes outweigh the
     built-in levels: with "Nobody is expected between 23:00 and 05:00"
     the 03:21 walk became `concern` even for the recognised person, so
@@ -783,7 +783,8 @@ share. It is off until `CAMERA_ARCHIVE` is set.
 - **`/health`.** `archive` holds `enabled`, `mounted`, `available`,
   `archiving`, `waiting` (finished events still local), `last_archived_at`,
   `last_event`, `last_error`, `local_gb`, `share_gb`, `share_events` and
-  `share_free_gb`. The Events tab shows one line from it.
+  `share_free_gb`. The dashboard shows it under Cameras → Settings →
+  Storage.
 - **Measured on 2026-12-24.** 56 events (2.35 GB) moved to the share in
   about 40 s and every file matched its SHA-256 from before the move. With
   a stand-in share unmounted the worker started healthy, recorded and

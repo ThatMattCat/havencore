@@ -33,7 +33,7 @@ You can [run a smaller model](#running-it) on a single 24 GB card.
 
 ## Cameras
 
-Open **Cameras → All cameras** to see the cameras Home Assistant already knows about. Search by name, entity ID or location. Assign a location for routines, or enable stills on one camera and choose **Show still**. Discovery works without a person sensor, an RTSP URL or the camera worker.
+Open **Cameras → Settings → Stills and locations** to see the cameras Home Assistant already knows about. Search by name, entity ID or location. Assign a location for routines, or enable stills on one camera and choose **Show still**. Discovery works without a person sensor, an RTSP URL or the camera worker.
 
 > **Keep the dashboard on a trusted network.** It has no login. Anyone who can reach it can administer access, request enabled stills and watch or delete recorded camera events. Enabling stills leaves recording, analysis, alerts and paired access unchanged.
 
@@ -53,7 +53,7 @@ For people at the door, the [face service](docs/services/face-recognition/README
 
 The always-on [camera worker](docs/services/camera/README.md) watches the front camera's low-resolution stream. A moving person, vehicle or animal opens an event. The worker then saves the full-resolution video from up to 30 seconds before the trigger until the scene is quiet.
 
-Open **Cameras → Events** for the live frame, the event list and playback with overlays. Analysis runs after each recording and keeps the best three face views of each person. Choose **Who is this?** on a saved face to add it to a person's gallery after the face service's checks. Events with nothing moving are hidden by default.
+Open **Cameras** for the event list and playback with overlays under **Events**, and the live frame under **Live**. Analysis runs after each recording and keeps the best three face views of each person. Choose **Who is this?** on a saved face to add it to a person's gallery after the face service's checks. Events with nothing moving are hidden by default.
 
 ### What runs today
 
@@ -273,7 +273,7 @@ docker compose up -d     # first build: 60–90 min
 curl -fsS http://localhost/health  # gateway only
 ```
 
-See the [installation guide](docs/getting-started.md) for driver pinning, first-run checks and troubleshooting. With Home Assistant connected, open **Cameras → All cameras** in the dashboard. The [camera worker](docs/services/camera/README.md) needs a saved login from `scripts/cam` before it can start.
+See the [installation guide](docs/getting-started.md) for driver pinning, first-run checks and troubleshooting. With Home Assistant connected, open **Cameras → Settings** in the dashboard. The [camera worker](docs/services/camera/README.md) needs a saved login from `scripts/cam` before it can start.
 
 ### Things worth knowing
 - **Agent changes** require a fresh process. Use `docker compose up -d --build agent mcp-tools` for image or dependency changes. The production dashboard is baked into the agent image.

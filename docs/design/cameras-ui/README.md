@@ -22,7 +22,7 @@ Steps are those of [the implementation plan](proposal.md#7-implementation-plan).
 |---|---|---|
 | 1 | Safety net: fixtures, tests, the no-cost bug fixes | done 2026-12-25 |
 | 2 | Shared styles and parts | done 2026-12-25 |
-| 3 | Split `Events.svelte`, views as routes, state in the address | not started |
+| 3 | Split `Events.svelte`, views as routes, state in the address | done 2026-12-25 |
 | 4 | The new list | not started |
 | 5 | Selection and bulk actions | not started |
 | 6 | The event view | not started |
@@ -85,3 +85,54 @@ Changes of plan:
   on `body`.
 - **One divider in a chip row**, after the lead chip. Dividers before every
   group started a wrapped row with a stray line.
+
+### Step 3, as built
+
+Routes, all under one header (`routes/cameras/+layout.svelte`: title, one
+status line, the four view links):
+
+| Address | View | Parts |
+|---|---|---|
+| `/cameras?event=&cam=&level=&quiet=1` | Events | `EventFilters`, `EventList`, `EventRow`, `EventView` with `VerdictPanel`, `PanoramaPlayer`, `SubjectCard`, `NameFace` |
+| `/cameras/live?cam=` | Live | `live/+page.svelte` |
+| `/cameras/zones?cam=` | Zones | `zones/+page.svelte` (the editor, unchanged inside) |
+| `/cameras/settings` | Settings | `WatchedCameras`, `HouseholdNotes`, `Storage`, `Stills` (the Home Assistant list, unchanged inside) |
+
+- Opening an event adds a history entry, so Back closes it. A filter
+  replaces the address. An event the filters would hide stays in the list
+  while it is open. An address the page cannot read is ignored.
+- `src/lib/cameras/` has the logic. Plain modules, tested without a
+  browser in `tests/cameras-logic.test.js`: `api.js`, `format.js`,
+  `subjects.js`, `overlay.js`, `zones.js`, `address.js`. Stores:
+  `worker.svelte.js` (health and the newest 100 rows, one poll for all four
+  views, none in a hidden tab) and `event.svelte.js` (the open event, its
+  turn guard, its actions).
+- Times are on the home's clock. An event's id carries the home's wall
+  clock and `started_at` the same moment in UTC; `format.js` takes the
+  offset from the two. The tests run the browser in another time zone.
+- Delete event and remove camera ask in `ConfirmDialog`. Results and
+  failures are toasts. The view links, the status line, panels, fields,
+  buttons, verdict badges and status pills are the shared ones.
+- The overlay is drawn when the time, the size, a switch or the event
+  changes, and per frame only while the video plays.
+- An opened event is scrolled into sight and its heading takes the focus.
+  Close returns the focus to the event's row.
+
+Kept as it was, for the later steps: the card grid and its wording
+(step 4), the event view's layout and the words "Clear" and "Fluent"
+(step 6), the Live and Settings contents (step 7), the Zones editor's
+drawing (step 12). The list still reads `events?limit=100` and filters in
+the browser (step 8 moves that to the server).
+
+Where the later steps plug in:
+
+- Step 4: replace `EventList` and `EventRow`; put `FilterChips` in
+  `EventFilters`; add filter keys to `address.js` (`readFilters`, `href`,
+  `listed`).
+- Step 5: `SelectionHead`, `Pick` and `BulkBar` around `EventList`, with
+  `lib/bulk/selection.js` and `runner.js`.
+- Step 6: re-lay `EventView`, `VerdictPanel`, `SubjectCard`; the player's
+  crop and minimap go in `PanoramaPlayer` over `overlay.js`.
+- Step 7: `live/+page.svelte` and the three Settings panels.
+- Steps 8 to 11: `worker.svelte.js` is the only reader of the list, and
+  `event.svelte.js` holds every action on an event.

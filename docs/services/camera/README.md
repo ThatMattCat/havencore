@@ -114,9 +114,13 @@ The earlier shadow, pilot and visit work was removed on 2026-12-24. It is in git
 
 ## Review
 
-Dashboard → Cameras → **Events** shows each camera's live picture and
-sensors, the event list (all cameras or one) and playback with overlays.
-"Add or remove a camera" lists Home Assistant's cameras. An added camera
+Dashboard → **Cameras** has four views, each with its own address:
+**Events** (`/cameras`) has the event list (all cameras or one) and
+playback with overlays, **Live** has each camera's live picture and
+sensors, **Zones** the shapes, and **Settings** the watched cameras, the
+household notes and the storage state. The open event and the filters
+are in the address, so a link returns to them. Under Settings, "Add a
+camera" lists Home Assistant's cameras. An added camera
 brings its sensors with it. Empty events and events with nothing moving are
 hidden by default, with a count. "Re-analyse" and "Delete" act on one event.
 
@@ -156,7 +160,7 @@ Each event row and the playback card show the verdict as a badge
 The list can be filtered by verdict. "Judge again" asks for a new verdict
 from the stored report. "Was this right?" stores a yes or no and an
 optional note on the event for later tuning and changes nothing else.
-"Household notes" opens a small editor for what is normal here, for
+"Household notes" under Settings is a small editor for what is normal here, for
 every camera and per camera, and "Judge stored events again" applies
 changed notes to stored events in the background. The notes start empty.
 
@@ -173,7 +177,7 @@ gallery. The face service must find the face again and pass its quality
 checks, or it returns the reason and stores nothing. The event is then
 analysed again so the name can appear.
 
-The **All cameras** tab is separate. It lists Home Assistant cameras, shares
+**Stills and locations** under Settings is separate. It lists Home Assistant cameras, shares
 chosen stills on the dashboard and sets [locations for routines](../agent/autonomy/cameras.md).
 
 This worker sends no alerts. The existing [camera routines](../agent/autonomy/cameras.md)
@@ -218,7 +222,9 @@ Events collect locally up to `CAMERA_MAX_GB` and move when the share
 returns, with no restart. Archived events stay in the list, marked
 unavailable, and their video answers 503 until then. The worker never
 writes to the folder under an unmounted share. `GET /health` reports the
-state under `archive`, and the Events tab shows it in one line.
+state under `archive`. The dashboard shows it under Cameras → Settings →
+Storage, and the header of every Cameras view says when the share is
+unavailable.
 
 `.env` needs `CAMERA_ARCHIVE_PARENT` (host folder holding the mount point)
 and `CAMERA_ARCHIVE` (the share's path under `/archive` in the container).
