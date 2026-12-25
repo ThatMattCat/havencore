@@ -14,6 +14,10 @@
 		fluent_only: 'No Clear video',
 		analysis_failed: 'Analysis failed'
 	};
+	// "Is this a concern": the worker's verdict per event. It is only shown.
+	const LEVELS = { concern: 'Concern', notable: 'Notable', none: 'No concern' };
+	const levelOf = (verdict) => (verdict ? verdict.level ?? 'unknown' : '');
+	const levelWord = (verdict) => LEVELS[verdict?.level] ?? 'No verdict';
 
 	let health = $state(null);
 	let events = $state([]);
@@ -43,6 +47,11 @@
 	let nameBusy = $state(false);
 	let note = $state(null); // { ok, text }
 	let watching = null; // { id, seen, at } while a re-analysis is awaited
+	let level = $state(''); // list only events with this verdict
+	let said = $state(''); // the optional note with "was this right?"
+	let notes = $state(null); // household notes, while their editor is open
+	let notesBusy = $state(false);
+	let notesNote = $state(null); // { ok, text }
 	let video = $state();
 	let canvas = $state();
 	let frame;
@@ -86,6 +95,62 @@
 			detail = null;
 		}
 		zones = detail ? await get(`cameras/${detail.camera}/zones`).catch(() => null) : null;
+		said = detail?.feedback?.note ?? '';
+	}
+
+	// Ask for this event's verdict again from its stored report. No video is read.
+	async function judge(id) {
+		try {
+			const { result } = await send(`${API}/events/${id}/verdict?force=true`);
+			await open(id);
+			note = result === 'no_verdict'
+				? { ok: false, text: 'The model gave no verdict this time.' }
+				: { ok: true, text: 'Judged again.' };
+		} catch (error) {
+			note = { ok: false, text: `Could not judge: ${error.message}` };
+		}
+	}
+
+	// The owner's "was this right?". It is stored on the event and changes nothing else.
+	async function answer(right) {
+		try {
+			await send(`${API}/events/${detail.id}/feedback`, { right, note: said.trim() }, 'PUT');
+			await open(detail.id);
+			refresh();
+		} catch (error) {
+			note = { ok: false, text: `Could not save: ${error.message}` };
+		}
+	}
+
+	async function openNotes() {
+		notesNote = null;
+		try {
+			notes = await get('notes');
+		} catch {
+			notesNote = { ok: false, text: 'Could not load the notes.' };
+		}
+	}
+
+	async function saveNotes() {
+		notesBusy = true;
+		try {
+			notes = await send(`${API}/notes`, { revision: notes.revision, global: notes.global, cameras: notes.cameras }, 'PUT');
+			notesNote = { ok: true, text: 'Saved. Events are judged with the new notes when they are judged again.' };
+		} catch (error) {
+			notesNote = { ok: false, text: `Could not save: ${error.message}` };
+		}
+		notesBusy = false;
+	}
+
+	// Judge every stored event whose facts or notes changed. Runs in the worker.
+	async function judgeAll() {
+		try {
+			await send(`${API}/verdict`);
+			notesNote = { ok: true, text: 'Judging stored events in the background.' };
+			refresh();
+		} catch (error) {
+			notesNote = { ok: false, text: `Could not start: ${error.message}` };
+		}
 	}
 
 	// Re-apply the camera's current shapes to this event. No video is read.
@@ -112,9 +177,9 @@
 		refresh();
 	}
 
-	async function send(url, body) {
+	async function send(url, body, method = 'POST') {
 		const res = await fetch(url, {
-			method: 'POST',
+			method,
 			...(body ? { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : {})
 		});
 		const data = await res.json().catch(() => null);
@@ -372,9 +437,10 @@
 	const cam = $derived(cams.find((c) => c.id === camera) ?? cams[0] ?? null);
 	const ha = $derived(health?.home_assistant);
 	const nameOf = (id) => cams.find((c) => c.id === id)?.name ?? id;
-	const listed = $derived(only ? events.filter((e) => e.camera === only) : events);
+	const listed = $derived(events.filter((e) => (!only || e.camera === only) && (!level || (levelOf(e.verdict) || 'unknown') === level)));
 	const hidden = $derived(listed.filter(isEmpty).length);
 	const shown = $derived(hideEmpty ? listed.filter((e) => !isEmpty(e) || e.id === selected) : listed);
+	const judging = $derived(health?.verdict?.job);
 </script>
 
 {#if issue}<p class="issue">{issue}</p>{/if}
@@ -473,6 +539,25 @@
 			<button class="btn sm" onclick={() => remove(detail.id)}>Delete</button>
 			<button class="btn sm" onclick={() => (selected = detail = null)}>Close</button>
 		</div>
+		{#if detail.verdict}
+			<div class="verdict">
+				<span class="badge {levelOf(detail.verdict)}">{levelWord(detail.verdict)}</span>
+				<span class="reason">{detail.verdict.reason ?? `No verdict: ${detail.verdict.error ?? 'not judged'}.`}</span>
+				<span class="meta">
+					{detail.verdict.by?.startsWith('rule') ? 'Decided by a rule' : 'Judged by the chat model'} · {when(detail.verdict.at)}
+				</span>
+				<button class="btn sm" onclick={() => judge(detail.id)}>Judge again</button>
+				<span class="asked">
+					Was this right?
+					<button class="btn sm" aria-pressed={detail.feedback?.right === true} onclick={() => answer(true)}>Yes</button>
+					<button class="btn sm" aria-pressed={detail.feedback?.right === false} onclick={() => answer(false)}>No</button>
+					<input type="text" maxlength="300" placeholder="Optional note" aria-label="Note on this verdict" bind:value={said} />
+					{#if detail.feedback}<span class="meta">Saved {when(detail.feedback.at)}</span>{/if}
+				</span>
+			</div>
+		{:else if health?.verdict?.enabled && detail.analysis}
+			<p class="meta">No verdict yet. <button class="btn sm" onclick={() => judge(detail.id)}>Judge this event</button></p>
+		{/if}
 		{#if detail.has_video}
 			<div class="stage">
 				<!-- svelte-ignore a11y_media_has_caption -->
@@ -578,7 +663,13 @@
 				{#each cams as row (row.id)}<option value={row.id}>{row.name}</option>{/each}
 			</select>
 		{/if}
+		<select bind:value={level} aria-label="Verdict">
+			<option value="">Any verdict</option>
+			{#each Object.entries(LEVELS) as [id, word] (id)}<option value={id}>{word}</option>{/each}
+			<option value="unknown">No verdict</option>
+		</select>
 		<span class="grow"></span>
+		<button class="btn sm" aria-pressed={!!notes} onclick={() => (notes ? (notes = null) : openNotes())}>Household notes</button>
 		<label>
 			<input type="checkbox" bind:checked={hideEmpty} /> Hide events with nothing moving
 		</label>
@@ -586,8 +677,36 @@
 			<span class="meta">{hidden} of {listed.length} {hideEmpty ? 'hidden' : 'have nothing moving'}</span>
 		{/if}
 	</div>
-	{#if !listed.length}
+	{#if notes}
+		<div class="notes">
+			<p class="meta">
+				What is normal here, in your own words. The verdict on an event takes these notes into account. Leave them empty if you have nothing to add.
+				{#if !notes.enabled}<span class="warn">Verdicts are turned off.</span>{/if}
+			</p>
+			<label class="wide">For every camera
+				<textarea rows="3" maxlength={notes.max} bind:value={notes.global} disabled={notesBusy}></textarea>
+			</label>
+			{#each notes.camera_ids as id (id)}
+				<label class="wide">Only for {nameOf(id)}
+					<textarea rows="2" maxlength={notes.max} value={notes.cameras[id] ?? ''} oninput={(e) => (notes.cameras[id] = e.currentTarget.value)} disabled={notesBusy}></textarea>
+				</label>
+			{/each}
+			<div class="row">
+				<button class="btn sm" disabled={notesBusy} onclick={saveNotes}>Save notes</button>
+				<button class="btn sm" disabled={notesBusy || judging?.running} onclick={judgeAll}>Judge stored events again</button>
+				{#if judging?.running}<span class="meta">Judging {judging.done} of {judging.total}…</span>
+				{:else if judging?.finished_at}<span class="meta">Last run: {judging.done} of {judging.total} in {judging.seconds} s{judging.stopped ? `. ${judging.stopped}` : ''}</span>{/if}
+				<span class="meta">Revision {notes.revision}</span>
+			</div>
+			{#if notesNote}<p class="note" class:bad={!notesNote.ok} role="status">{notesNote.text}</p>{/if}
+		</div>
+	{:else if notesNote}
+		<p class="note" class:bad={!notesNote.ok} role="status">{notesNote.text}</p>
+	{/if}
+	{#if !events.length}
 		<p class="meta">No events yet. Walk past the camera or use “Record 15 s now”.</p>
+	{:else if !listed.length}
+		<p class="meta">No event matches this filter.</p>
 	{:else if !shown.length}
 		<p class="meta">Every recent event had nothing moving in its Clear analysis. Untick the filter to see them.</p>
 	{/if}
@@ -605,6 +724,13 @@
 				<span class="meta">
 					{Object.keys(event.clear_labels ?? event.labels ?? {}).join(', ') || 'no confirmed objects'}{tagWords(event.zones) ? ` · ${tagWords(event.zones)}` : ''}
 				</span>
+				{#if event.verdict}
+					<span class="meta" title={event.verdict.reason ?? event.verdict.error ?? ''}>
+						<span class="badge {levelOf(event.verdict)}">{levelWord(event.verdict)}</span>
+						{#if event.verdict.level && event.verdict.level !== 'none'}{event.verdict.reason}{/if}
+						{#if event.feedback}· you said {event.feedback.right === false ? 'wrong' : event.feedback.right ? 'right' : 'noted'}{/if}
+					</span>
+				{/if}
 			</button>
 		{/each}
 	</div>
@@ -651,4 +777,16 @@
 	.event[aria-pressed='true'] { border-color: var(--accent); background: var(--selected); }
 	.event img { width: 100%; aspect-ratio: 32 / 9; object-fit: cover; border-radius: 8px; background: #000; }
 	.title { font-weight: 600; font-size: .875rem; color: var(--heading); }
+	.badge { display: inline-block; font-size: .75rem; font-weight: 600; padding: 2px 9px; border-radius: 999px; background: var(--selected); color: var(--muted); }
+	.badge.notable { background: #ffb86b; color: #10121c; }
+	.badge.concern { background: #ff5d5d; color: #10121c; }
+	.badge.unknown { background: transparent; outline: 1px dashed var(--muted); }
+	.verdict { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-bottom: 10px; padding: 10px; border-radius: 10px; background: var(--selected); }
+	.verdict .reason { font-size: .875rem; color: var(--heading); }
+	.asked { flex-basis: 100%; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: .8125rem; color: var(--secondary); }
+	.asked input, .notes textarea { font: inherit; font-size: .8125rem; padding: 4px 8px; border-radius: 8px; border: 1px solid var(--muted); background: var(--surface); color: var(--heading); }
+	.asked input { flex: 1; min-width: 160px; max-width: 420px; }
+	.notes { display: grid; gap: 8px; margin: 4px 0 12px; padding: 10px; border-radius: 10px; background: var(--selected); }
+	.notes .wide { display: grid; gap: 4px; align-items: stretch; }
+	.notes textarea { width: 100%; resize: vertical; }
 </style>

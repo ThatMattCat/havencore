@@ -2,8 +2,11 @@
 
 The worker (`camera` in compose, `haven_camera.live`) owns the data. This
 only relays requests so the dashboard can reach it on the agent's port,
-including Range requests for video seeking and the small JSON body of a
-camera's shapes (`PUT cameras/<id>/zones`).
+including Range requests for video seeking and the small JSON bodies sent
+with PUT: a camera's shapes (`cameras/<id>/zones`), the household notes
+(`notes`) and the owner's answer to a verdict (`events/<id>/feedback`).
+The verdict routes (`events/<id>/verdict`, `cameras/<id>/verdict`,
+`verdict`) pass through like every other path.
 """
 
 import os
