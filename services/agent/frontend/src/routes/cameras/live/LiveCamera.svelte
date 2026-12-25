@@ -175,10 +175,13 @@
 	.none { display: grid; place-items: center; width: 100%; aspect-ratio: var(--ratio); color: var(--muted); }
 	.none :global(svg) { width: 26px; height: 26px; }
 	.none :global(.sk) { width: 100%; height: 100%; }
-	/* Enlarged: as tall as the page's width gives, and never so low that nothing can be made out.
-	   A picture wider than the page then scrolls sideways. */
+	/* Enlarged: as wide as the page. On a narrow page that is a strip, so there the picture is
+	   never lower than 320 px (or half the screen), and what is wider than the page pans sideways. */
 	.pan { overflow-x: auto; container-type: inline-size; scrollbar-width: thin; }
-	.pan img { width: auto; max-width: none; height: max(calc(100cqw / var(--ratio)), min(50dvh, 320px)); aspect-ratio: var(--ratio); object-fit: fill; }
+	.pan img { width: 100%; height: auto; aspect-ratio: var(--ratio); object-fit: fill; }
+	@media (max-width: 820px) {
+		.pan img { width: auto; max-width: none; height: max(calc(100cqw / var(--ratio)), min(50dvh, 320px)); }
+	}
 	.says { position: absolute; left: 10px; bottom: 10px; z-index: 1; max-width: calc(100% - 20px); padding: 4px 10px; border-radius: 8px; font-size: 12.5px; font-weight: 550; color: var(--amber); background: #0c0e16e0; box-shadow: 0 0 0 1px #ffffff1f; }
 	.corner { position: absolute; top: 8px; right: 8px; z-index: 1; background: #0c0e16d9; border-color: #ffffff26; color: var(--text); }
 	.corner:hover { background: #1d2033; }

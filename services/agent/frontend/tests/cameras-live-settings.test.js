@@ -224,6 +224,11 @@ test('one camera can be enlarged, by its picture or its link, and Esc or "All ca
 	await camera(page, 'Back yard').waitFor({state: 'detached'});
 	await page.goBack();
 	await camera(page, 'Back yard').waitFor();
+	// On a wide page the enlarged picture fits: even the widest does not pan.
+	await page.goto(origin + '/cameras/live?cam=porch');
+	await picture(page, 'Front porch').waitFor();
+	const fit = await page.getByRole('group', {name: /Front porch, enlarged/}).evaluate(el => ({room: el.scrollWidth - el.clientWidth, width: el.clientWidth, img: el.querySelector('img').clientWidth}));
+	assert.deepEqual([fit.room, fit.img], [0, fit.width]);
 	// A camera that is not watched is no address to get stuck on.
 	await page.goto(origin + '/cameras/live?cam=nowhere');
 	await camera(page, 'Front porch').waitFor();
