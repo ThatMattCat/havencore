@@ -10,6 +10,7 @@ import asyncio
 import logging
 import os
 from contextlib import nullcontext
+from dataclasses import astuple, dataclass
 from datetime import datetime
 from typing import Any, Optional
 from uuid import UUID
@@ -284,6 +285,42 @@ _DETECTION_SELECT = """
            d.revision, d.matched_images, d.xmin::text AS detection_version
     FROM face_detections d
     LEFT JOIN people p ON d.person_id = p.id
+"""
+
+
+@dataclass(frozen=True)
+class History:
+    """Filters on stored evidence, shared by history pages, counts and selections.
+
+    The field order is the parameter order of `_HISTORY_WHERE`. Photo
+    availability is checked per returned row and is never part of a filter.
+    """
+
+    camera: Optional[str] = None
+    since_seconds_ago: Optional[int] = None
+    person_id: Optional[UUID] = None
+    review_state: Optional[str] = None
+    linked: Optional[bool] = None
+    outcome: Optional[str] = None
+    captured_after: Optional[datetime] = None
+    captured_before: Optional[datetime] = None
+    min_quality: Optional[float] = None
+    max_quality: Optional[float] = None
+
+
+# Compare quality as REAL on both sides. A float8 bound would exclude a
+# stored 0.4 from "at most 0.4".
+_HISTORY_WHERE = """
+    WHERE ($1::text IS NULL OR d.camera = $1)
+      AND ($2::int IS NULL OR d.captured_at >= now() - make_interval(secs => $2))
+      AND ($3::uuid IS NULL OR d.person_id = $3)
+      AND ($4::text IS NULL OR d.review_state = $4)
+      AND ($5::bool IS NULL OR (d.person_id IS NOT NULL) = $5)
+      AND ($6::text IS NULL OR d.outcome = $6)
+      AND ($7::timestamptz IS NULL OR d.captured_at >= $7)
+      AND ($8::timestamptz IS NULL OR d.captured_at < $8)
+      AND ($9::real IS NULL OR d.quality_score >= $9)
+      AND ($10::real IS NULL OR d.quality_score <= $10)
 """
 
 
@@ -725,33 +762,33 @@ class Database:
         review_state: Optional[str] = None,
         unknowns_only: bool = False,
         visitors_only: bool = False,
+        history: Optional[History] = None,
     ) -> list[dict[str, Any]]:
         """Filter stored evidence in SQL, then fill the page past absent files.
 
         Unfiltered history retains dismissed activity and orphaned labels.
         Named sightings survive photo expiry. An unnamed visitor must still
         be reviewable. A confirmation does not rewrite the capture outcome.
+        `history` replaces the four positional filters when it is given.
         """
         assert self.pool is not None
+        if history is None:
+            history = History(camera=camera, since_seconds_ago=since_seconds_ago,
+                              person_id=person_id, review_state=review_state)
         async with self.pool.acquire() as conn, conn.transaction():
             cursor = await conn.cursor(
-                _DETECTION_SELECT + """
-                WHERE ($1::text IS NULL OR d.camera = $1)
-                  AND ($2::int IS NULL OR d.captured_at >= now() - make_interval(secs => $2))
-                  AND ($3::uuid IS NULL OR d.person_id = $3)
-                  AND ($4::text IS NULL OR d.review_state = $4)
-                  AND (NOT $5::bool OR d.review_eligible)
-                  AND (NOT $6::bool OR d.review_eligible OR (
+                _DETECTION_SELECT + _HISTORY_WHERE + """
+                  AND (NOT $11::bool OR d.review_eligible)
+                  AND (NOT $12::bool OR d.review_eligible OR (
                       p.id IS NOT NULL AND d.review_state <> 'rejected'
                       AND (d.outcome = 'identified' OR
                            (d.outcome = 'unknown' AND d.review_state = 'confirmed'))
                   ))
-                  AND (NOT ($5 OR $6) OR d.person_id IS NOT NULL OR $7::int <= 0
-                       OR d.captured_at >= now() - make_interval(days => $7))
+                  AND (NOT ($11 OR $12) OR d.person_id IS NOT NULL OR $13::int <= 0
+                       OR d.captured_at >= now() - make_interval(days => $13))
                 ORDER BY d.captured_at DESC, d.id DESC
                 """,
-                camera, since_seconds_ago, person_id, review_state,
-                unknowns_only, visitors_only, config.RETENTION_UNKNOWN_DAYS,
+                *astuple(history), unknowns_only, visitors_only, config.RETENTION_UNKNOWN_DAYS,
             )
             results = []
             size = limit
@@ -768,6 +805,87 @@ class Database:
                 # Avoid one query per missing file on a limit=1 lookup.
                 size = max(size, 32)
             return results[:limit]
+
+    async def page_detections(
+        self, history: History, limit: int, after: Optional[tuple[datetime, UUID]] = None,
+    ) -> tuple[list[dict[str, Any]], int, bool]:
+        """One page of the full history, the count of every match and whether more follow.
+
+        Rows keep the order of `list_detections`. `after` is the capture
+        time and ID of the last row of the previous page.
+        """
+        assert self.pool is not None
+        moment, last = after or (None, None)
+        async with self.pool.acquire() as conn, conn.transaction(isolation="repeatable_read", readonly=True):
+            rows = await conn.fetch(
+                _DETECTION_SELECT + _HISTORY_WHERE + """
+                  AND ($11::timestamptz IS NULL OR (d.captured_at, d.id) < ($11, $12::uuid))
+                ORDER BY d.captured_at DESC, d.id DESC LIMIT $13
+                """,
+                *astuple(history), moment, last, limit + 1,
+            )
+            total = await conn.fetchval(
+                "SELECT count(*) FROM face_detections d" + _HISTORY_WHERE, *astuple(history),
+            )
+        return await snapshots.with_availability(rows[:limit]), total, len(rows) > limit
+
+    async def matching_detections(self, history: History, limit: int) -> tuple[list[dict[str, Any]], int]:
+        """Keys and row versions of every match, newest first, for an explicit selection.
+
+        `open` is the stored review flag. The photo is checked again when a
+        selected row is reviewed.
+        """
+        assert self.pool is not None
+        async with self.pool.acquire() as conn, conn.transaction(isolation="repeatable_read", readonly=True):
+            rows = await conn.fetch(
+                """
+                SELECT d.id, d.revision, d.person_id IS NOT NULL AS linked,
+                       d.review_eligible AS open, d.outcome, d.review_state
+                FROM face_detections d
+                """ + _HISTORY_WHERE + " ORDER BY d.captured_at DESC, d.id DESC LIMIT $11",
+                *astuple(history), limit,
+            )
+            total = await conn.fetchval(
+                "SELECT count(*) FROM face_detections d" + _HISTORY_WHERE, *astuple(history),
+            )
+        return [dict(r) for r in rows], total
+
+    async def detection_facets(self, history: History) -> dict[str, Any]:
+        """Counts of the matching history by camera, outcome, review state and profile.
+
+        `open` counts the stored review flag, as `matching_detections` does.
+        """
+        assert self.pool is not None
+        rows = await self.pool.fetch(
+            """
+            SELECT GROUPING(d.camera, d.outcome, d.review_state, d.person_id) AS facet,
+                   d.camera, d.outcome, d.review_state, d.person_id, count(*) AS events,
+                   count(*) FILTER (WHERE d.review_eligible) AS open
+            FROM face_detections d
+            """ + _HISTORY_WHERE + """
+            GROUP BY GROUPING SETS ((d.camera), (d.outcome), (d.review_state), (d.person_id), ())
+            """,
+            *astuple(history),
+        )
+        result = dict(total=0, open=0, linked=0, unlinked=0,
+                      cameras={}, outcomes={}, review_states={}, people={})
+        # A set bit marks a column outside the grouping set of that row.
+        for row in rows:
+            facet, events = row["facet"], row["events"]
+            if facet == 0b1111:
+                result["total"], result["open"] = events, row["open"]
+            elif facet == 0b0111:
+                result["cameras"][row["camera"]] = events
+            elif facet == 0b1011:
+                result["outcomes"][row["outcome"]] = events
+            elif facet == 0b1101:
+                result["review_states"][row["review_state"]] = events
+            elif row["person_id"] is None:
+                result["unlinked"] = events
+            else:
+                result["people"][str(row["person_id"])] = events
+        result["linked"] = result["total"] - result["unlinked"]
+        return result
 
     async def available_detections(self, ids: list[UUID]) -> dict[UUID, bool]:
         """Available IDs and their review flags for the paired SQL reader."""

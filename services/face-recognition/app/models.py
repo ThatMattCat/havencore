@@ -83,6 +83,8 @@ class DetectionOut(BaseModel):
     quality_reason: str
     snapshot_available: bool
     review_eligible: bool
+    # Row version a bulk selection must repeat. Any change to the row bumps it.
+    revision: Optional[int] = None
     # InsightFace genderage outputs — informational only.
     age: Optional[int] = None
     sex: Optional[str] = None
