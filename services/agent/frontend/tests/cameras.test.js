@@ -64,9 +64,10 @@ test('the list opens an event with its clip, overlays, subjects and verdict', as
 	const event = page.locator(`[data-open-event="${ids.ARRIVAL}"]`);
 	await event.getByText('Resident A came home by car.').waitFor();
 	await event.getByText('No concern', {exact: true}).waitFor();
-	await event.getByText(/in 3 joined pieces/).waitFor();
-	assert.equal(await button(event, 'Gap').count(), 2);
-	assert.equal(await button(event, 'Who is this?').count(), 2);
+	await event.getByText('Seen in 3 parts, joined into one person. Weakest link: fair.').waitFor();
+	// One button per join plays its gap; one "Who is this?" per subject, not per saved face.
+	assert.equal(await event.getByRole('button', {name: /^Play the gap at /}).count(), 2);
+	assert.equal(await button(event, 'Who is this?').count(), 1);
 	await event.getByText('On the driveway until 0:02, at the door (Porch) from 0:03.').waitFor();
 	// The clip plays, and the boxes, paths and zones are drawn over it.
 	const video = event.locator('video');
@@ -77,14 +78,19 @@ test('the list opens an event with its clip, overlays, subjects and verdict', as
 	await page.waitForFunction(() => !document.querySelector('video').seeking);
 	await page.waitForTimeout(100);
 	assert.ok(await painted(page), 'overlay drawn');
-	for (const label of [/boxes/, /Paths/, 'Zones']) await event.getByLabel(label).first().uncheck();
+	// The layers are pressed buttons, all on to begin with.
+	for (const name of ['Boxes', 'Paths', 'Zones']) {
+		assert.equal(await button(event, name).getAttribute('aria-pressed'), 'true', name + ' is on');
+		await button(event, name).click();
+	}
 	await page.waitForTimeout(100);
 	assert.equal(await painted(page), false, 'overlay cleared when every layer is off');
-	await event.getByLabel('Zones').check();
+	await button(event, 'Zones').click();
 	await page.waitForTimeout(100);
 	assert.ok(await painted(page), 'zones drawn');
-	await button(event, 'Jump').last().click();
-	assert.equal(await video.evaluate(el => el.currentTime), 1);
+	// A join's button takes the clip to just before its gap and plays through it.
+	await button(event, 'Play the gap at 0:02').click();
+	await page.waitForFunction(() => { const el = document.querySelector('video'); return el.currentTime >= 0.5 && el.currentTime < 1.6; });
 });
 
 test('a delete the worker refuses says why and leaves the event open', async t => {
@@ -145,16 +151,17 @@ test('an event on an unavailable share, or one that is gone, says so instead of 
 
 test('a refresh keeps a note that is being typed', async t => {
 	const {page, state} = await open(t);
-	await show(page, ids.NIGHT);
+	// The note field is there once the verdict has an answer: this event has one.
+	await show(page, ids.CONCERN);
 	const field = page.getByLabel('Note on this verdict');
 	await field.fill('half a thou');
 	// The event is analysed again in the background: its state changes twice.
-	state.events.find(event => event.id === ids.NIGHT).state = 'recorded';
+	state.events.find(event => event.id === ids.CONCERN).state = 'recorded';
 	await poll(page);
-	await page.locator(`[data-open-event="${ids.NIGHT}"]`).getByText('Analysing Clear').waitFor();
-	state.events.find(event => event.id === ids.NIGHT).state = 'analysed';
+	await page.locator(`[data-open-event="${ids.CONCERN}"]`).getByText('Being analysed.').waitFor();
+	state.events.find(event => event.id === ids.CONCERN).state = 'analysed';
 	await poll(page);
-	await page.locator(`[data-open-event="${ids.NIGHT}"]`).getByText('Clear analysed').waitFor();
+	await page.locator(`[data-open-event="${ids.CONCERN}"]`).getByRole('heading', {name: /walked through the back yard at 23:14/}).waitFor();
 	assert.equal(await field.inputValue(), 'half a thou');
 
 	await view(page, 'Settings').click();
@@ -172,13 +179,19 @@ test('the verdict takes an answer with a note, and can be asked for again', asyn
 	await show(page, ids.NIGHT);
 	const event = page.locator(`[data-open-event="${ids.NIGHT}"]`);
 	await event.getByText('Notable', {exact: true}).waitFor();
-	await event.getByText(/In the pictures: A person in a courier jacket/).waitFor();
-	await event.getByText(/From the facts alone it was concern/).waitFor();
+	// What the verdict rests on is behind "Why?".
+	await button(event, 'Why?').click();
+	await event.getByText('A person in a courier jacket puts a parcel down at the door and leaves.').waitFor();
+	await event.getByText('Concern. An unknown person was at the door in the dark.').waitFor();
+	// The answer is saved at once; the note with Enter or Save.
+	await button(event, 'Wrong').click();
+	await event.getByText(/^Saved at /).waitFor();
+	assert.deepEqual(posts(state, `events/${ids.NIGHT}/feedback`)[0].body, {right: false, note: ''});
 	await page.getByLabel('Note on this verdict').fill('The usual courier');
-	await button(event, 'No').click();
-	await event.getByText(/^Saved /).waitFor();
-	assert.deepEqual(posts(state, `events/${ids.NIGHT}/feedback`)[0].body, {right: false, note: 'The usual courier'});
-	assert.equal(await button(event, 'No').getAttribute('aria-pressed'), 'true');
+	await page.getByLabel('Note on this verdict').press('Enter');
+	await toast(page, 'Note saved.').waitFor();
+	assert.deepEqual(posts(state, `events/${ids.NIGHT}/feedback`).at(-1).body, {right: false, note: 'The usual courier'});
+	assert.equal(await button(event, 'Wrong').getAttribute('aria-pressed'), 'true');
 	await row(page, ids.NIGHT).getByText(/you said wrong/).waitFor();
 	await button(event, 'Judge again').click();
 	await toast(page, 'Judged again.').waitFor();
@@ -197,11 +210,13 @@ test('a saved face is added to a person, and stale zones can be applied again', 
 
 	await show(page, ids.STREET);
 	await page.getByText(/zones changed after this event was tagged \(revision 2, now 3\)/).waitFor();
-	await button(page, 'Re-tag this event').click();
-	await toast(page, 'Tagged with the current shapes.').waitFor();
+	await button(page, 'Apply the current zones').click();
+	await toast(page, 'The current zones were applied.').waitFor();
 	assert.equal(posts(state, `events/${ids.STREET}/retag`).length, 1);
-	await button(page, 'Re-analyse').click();
-	await toast(page, /Re-analysis queued/).waitFor();
+	await button(page, 'More actions').click();
+	await page.getByRole('menuitem', {name: 'Analyse the video again'}).click();
+	await toast(page, /The video will be analysed again/).waitFor();
+	assert.equal(posts(state, `events/${ids.STREET}/analyse`).length, 1);
 });
 
 test('a failed recording or camera removal is reported', async t => {
@@ -346,7 +361,7 @@ test('the open event and the filters are in the address: reload, Back and a past
 	assert.equal(await row(page, ids.YARD_FIRST).getAttribute('aria-current'), 'true');
 	// A linked event is one more step, and Back returns through both.
 	await button(page, 'the event at 17:44:00').click();
-	await page.locator(`[data-open-event="${ids.YARD_NEXT}"]`).getByText(/Probably Resident A, carried over from the event at 17:42:30/).first().waitFor();
+	await page.locator(`[data-open-event="${ids.YARD_NEXT}"]`).getByText(/Probably Resident A, carried over from 17:42\./).first().waitFor();
 	await page.reload();
 	await page.locator(`[data-open-event="${ids.YARD_NEXT}"]`).getByText(/Probably Resident A/).first().waitFor();
 	assert.match(await page.locator('.chip.menu[data-menu="cam"]').innerText(), /^Camera\s*Back yard$/);
@@ -445,15 +460,27 @@ test('the event view and the view links can be used from the keyboard and fit a 
 	// The opened event takes the focus and is brought into sight.
 	await page.waitForFunction(() => document.activeElement?.tagName === 'H2');
 	assert.ok((await event.boundingBox()).y < 400, 'the event is in sight');
-	for (const name of ['Delete', 'Close', 'Jump', 'Gap', 'Who is this?', 'Yes', 'No', 'Judge again', 'Re-analyse']) {
+	for (const name of ['Delete', 'Close', 'Previous event', 'Next event', 'More actions', 'Play', 'Play the gap at 0:01', 'Who is this?', 'Right', 'Wrong', 'Why?']) {
 		const box = await button(event, name).first().boundingBox();
 		assert.ok(box.height >= 44, name + ' is a 44 px target');
 	}
-	assert.ok((await page.getByLabel('Note on this verdict').boundingBox()).height >= 44);
+	// Judging and analysing again moved into the menu, with rows as tall.
+	await button(event, 'More actions').click();
+	for (const name of ['Judge again', 'Analyse the video again', 'Delete this event…']) {
+		const box = await page.getByRole('menuitem', {name, exact: true}).boundingBox();
+		assert.ok(box.height >= 44, name + ' is a 44 px row');
+	}
+	await page.keyboard.press('Escape');
+	await page.getByRole('menu').waitFor({state: 'detached'});
+	assert.equal(await page.evaluate(() => document.activeElement?.getAttribute('aria-label')), 'More actions');
 	assert.equal(await page.evaluate(() => document.querySelector('main').scrollWidth > document.querySelector('main').clientWidth), false);
 	await button(event, 'Delete').focus();
 	await page.keyboard.press('Enter');
 	await page.getByRole('dialog').getByText('Resident A').waitFor();
 	await page.keyboard.press('Escape');
 	await page.waitForFunction(() => document.activeElement?.textContent?.trim() === 'Delete');
+	// The note field comes with an answer: on an event that has one it is a 44 px target too.
+	await page.goto(`${origin}/cameras?event=${ids.CONCERN}`);
+	assert.ok((await page.getByLabel('Note on this verdict').boundingBox()).height >= 44);
+	assert.equal(await page.evaluate(() => document.querySelector('main').scrollWidth > document.querySelector('main').clientWidth), false);
 });

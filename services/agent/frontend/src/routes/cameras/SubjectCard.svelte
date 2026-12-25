@@ -1,74 +1,187 @@
 <script>
-	// One subject of an event: a person, vehicle or animal, with its saved
-	// faces, where it went, the links to other events and its joined pieces.
+	// One subject of an event as a card: what it is and how that is known,
+	// where it was, the parts it was seen in, and its saved faces with "Who is
+	// this?". Scores and other internals are behind "Details". Each correction
+	// sits next to what it corrects.
+	import { Car, ChevronRight, PawPrint, Shapes, UserRound, UserRoundCheck, X, Check } from '$lib/icons';
+	import { LocateFixed, Play } from '$lib/cameras/icons.js';
+	import IdentityChip from '$lib/ui/IdentityChip.svelte';
 	import { media } from '$lib/cameras/api.js';
-	import { clockOf, joinWord } from '$lib/cameras/format.js';
-	import { COLORS } from '$lib/cameras/overlay.js';
-	import { faceNote, faceTitle, gapStart, seconds, speciesNote, startOf, titleOf } from '$lib/cameras/subjects.js';
+	import { accepts, correct, opened } from '$lib/cameras/event.svelte.js';
+	import { clock, secondsOf } from '$lib/cameras/player.js';
+	import { detailRows, facesWords, gapAt, headingOf, identityOf, kindWords, partsWords, seconds, startOf, whereWords, whoWords } from '$lib/cameras/subjects.js';
+	import { idClock } from '$lib/cameras/words.js';
 	import NameFace from './NameFace.svelte';
 
 	let {
 		subject,
 		event, // the open event's report
-		onseek, // (t) => move the video there
-		onfollow // (id) => open a linked event
+		camera = '', // its camera's name
+		hasZones = false, // the camera has zones drawn now
+		deciding = false, // the verdict rests on this subject
+		chosen = false, // the player follows it
+		lit = false, // its box, path and lane are highlighted
+		playable = true, // the event has a clip to show it in
+		onshow, // (id, moment?) => follow it in the player from there
+		onfollow, // (id) => open a linked event
+		onlit // (id | '', how) => highlight it: 'hover', 'focus' or 'tap'
 	} = $props();
 
-	let naming = $state(''); // the face picture being named
-	const links = [['continues_from', 'Continues from', 'earlier'], ['continues_in', 'Continues in', 'later']];
-	const summary = $derived(subject.zones?.summary);
+	let naming = $state(false);
+	const icons = { person: UserRound, vehicle: Car, animal: PawPrint };
+	const Icon = $derived(icons[subject.label] ?? UserRound);
+	const heading = $derived(headingOf(subject));
+	const who = $derived(identityOf(subject));
+	const offset = $derived(event.video?.offset_ms ?? 0);
+	const at = (moment) => clock(secondsOf(moment, offset));
+	const first = $derived(startOf(subject));
+	const kind = $derived(kindWords(subject));
+	const parts = $derived(partsWords(subject));
+	const name = $derived(subject.name ?? subject.carried?.name ?? '');
+	const busy = $derived(opened.busy === 'correct');
+	const article = (word) => (/^[aeiou]/i.test(word) ? 'an' : 'a');
 </script>
 
-<li>
-	{#each subject.faces as face (face.file)}
-		<span class="face">
-			<img src={media.face(event.id, face.file)} alt="Face picked from this track" title={faceTitle(face)} />
-			<button class="btn sm" aria-pressed={naming === face.file} onclick={() => (naming = naming === face.file ? '' : face.file)}>Who is this?</button>
-		</span>
-	{/each}
-	<span class="dot" style:background={COLORS[subject.label]}></span>
-	<strong>{titleOf(subject)}</strong>
-	<span class="meta">
-		{seconds(subject).toFixed(1)} s in view{subject.rows.length > 1 ? ` in ${subject.rows.length} joined pieces` : ''}{subject.static ? ' · still' : ''}{subject.confidence ? ` · match ${subject.confidence}` : ''}{faceNote(subject)}{speciesNote(subject)}
-	</span>
-	<button class="btn sm" disabled={startOf(subject) === undefined} onclick={() => onseek(startOf(subject))}>Jump</button>
-	{#if summary}
-		<span class="where">{summary[0].toUpperCase() + summary.slice(1)}.</span>
-	{/if}
-	{#if subject.carried}
-		<span class="where carried">Probably {subject.carried.name}, carried over from the event at {clockOf(subject.carried.event)}. Not recognised in this event.</span>
-	{/if}
-	{#each links as [key, words, side] (key)}
-		{#if subject[key]}
-			<span class="where">
-				{words} <button class="btn sm" title={subject[key].why} onclick={() => onfollow(subject[key].event)}>the event at {clockOf(subject[key].event)}</button>
-				{(subject[key].gap_ms / 1000).toFixed(0)} s {side} · link {subject[key].strength}
-			</span>
+<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions -->
+<article
+	class="subject" data-subject={subject.id} data-sel={chosen || null} data-lit={lit || null} aria-label={heading}
+	style:--kind="var(--kind-{subject.label}, var(--muted))"
+	onpointerenter={(e) => e.pointerType === 'mouse' && onlit?.(subject.id, 'hover')} onpointerleave={() => onlit?.('', 'hover')}
+	onfocusin={() => onlit?.(subject.id, 'focus')} onfocusout={() => onlit?.('', 'focus')}
+	onclick={() => onlit?.(subject.id, 'tap')}
+>
+	<header>
+		<span class="avatar"><Icon aria-hidden="true" /></span>
+		<div class="id">
+			<h4>{heading}{#if who}<IdentityChip {who} bare />{/if}</h4>
+			<small class="num">
+				{deciding ? 'Decided the verdict · ' : ''}{first === undefined ? 'never clearly in view' : `first seen ${at(first)}`} · {seconds(subject).toFixed(0)} s in view
+			</small>
+		</div>
+		{#if playable}
+			<button class="btn sm" aria-pressed={chosen} disabled={first === undefined} onclick={() => onshow(subject.id)}>
+				<LocateFixed aria-hidden="true" />{first === undefined ? 'Show' : `Show from ${at(first)}`}
+			</button>
 		{/if}
-	{/each}
-	{#if subject.joins?.length}
-		<ol class="joins">
-			{#each subject.joins as join (join.from + join.to)}
-				<li>
-					<button class="btn sm" title="Play from just before this gap" disabled={gapStart(subject, join) === undefined} onclick={() => onseek(gapStart(subject, join))}>Gap</button>
-					<span>Joined ({joinWord(join.strength)}, {join.strength}): {join.why}</span>
-				</li>
+	</header>
+
+	<div class="cols">
+		{#if subject.label === 'person'}
+			<section>
+				<h5>Who</h5>
+				<p>{whoWords(subject)}</p>
+				{#if subject.faces.length}
+					<div class="faces">
+						{#each subject.faces as face, i (face.file)}
+							<img src={media.face(event.id, face.file)} alt="Saved face picture {i + 1}" loading="lazy" />
+						{/each}
+						<small>{facesWords(subject)}</small>
+					</div>
+				{/if}
+				<div class="fix">
+					{#if subject.faces.length}
+						<button class="btn sm" class:primary={who !== 'recognised'} onclick={() => (naming = true)}><UserRoundCheck aria-hidden="true" />Who is this?</button>
+					{/if}
+					{#if who === 'carried'}
+						<button class="btn sm" onclick={() => onfollow(subject.carried.event)}>Open the event at {idClock(subject.carried.event)}</button>
+					{/if}
+					<!-- Step 11: these appear once the worker accepts them. -->
+					{#if name && accepts('identity')}
+						{#if who === 'carried'}
+							<button class="btn sm" disabled={busy} onclick={() => correct(event.id, subject.id, 'identity', { confirm: true }, `Noted: this is ${name}.`)}><Check aria-hidden="true" />Yes, {name}</button>
+						{/if}
+						<button class="btn sm" disabled={busy} onclick={() => correct(event.id, subject.id, 'identity', { name: null }, `Noted: this is not ${name}.`)}><X aria-hidden="true" />Not {name}</button>
+					{/if}
+				</div>
+			</section>
+		{/if}
+		{#if kind}
+			<section>
+				<h5>Kind</h5>
+				<p>{kind}</p>
+				{#if subject.species?.name && accepts('species')}
+					<div class="fix">
+						<button class="btn sm" disabled={busy} onclick={() => correct(event.id, subject.id, 'species', { wrong: true }, `Noted: this is not ${article(subject.species.name)} ${subject.species.name}.`)}><X aria-hidden="true" />Not {article(subject.species.name)} {subject.species.name}</button>
+					</div>
+				{/if}
+			</section>
+		{/if}
+		<section>
+			<h5>Where</h5>
+			<p>{whereWords(subject, { hasZones, tagged: !!event.analysis?.zones, camera })}</p>
+			<div class="fix">
+				<a class="btn sm" class:primary={!hasZones} href="/cameras/zones?cam={encodeURIComponent(event.camera)}&from={event.id}"><Shapes aria-hidden="true" />{hasZones ? 'Wrong? Fix the zones' : 'Draw zones for this camera'}</a>
+			</div>
+		</section>
+		{#if parts}
+			<section>
+				<h5>Parts</h5>
+				<p>{parts}</p>
+				<ul class="joins">
+					{#each subject.joins as join (join.from + join.to)}
+						{@const gap = gapAt(subject, join)}
+						<li>
+							{#if playable && gap !== undefined}
+								<button class="btn sm num" aria-label="Play the gap at {at(gap)}" title="Play from just before this gap" onclick={() => onshow(subject.id, gap - 2000)}><Play aria-hidden="true" />{at(gap)}</button>
+							{/if}
+							<span>{join.why}</span>
+						</li>
+					{/each}
+				</ul>
+			</section>
+		{/if}
+	</div>
+
+	<details class="inside">
+		<summary><ChevronRight size={14} aria-hidden="true" />Details</summary>
+		<dl>
+			{#each detailRows(subject, offset) as [label, text], i (i)}
+				<dt>{label}</dt><dd class="num">{text}</dd>
 			{/each}
-		</ol>
-	{/if}
-	{#if naming}
-		<NameFace event={event.id} file={naming} onclose={() => (naming = '')} />
-	{/if}
-</li>
+		</dl>
+	</details>
+</article>
+
+{#if naming}
+	<NameFace event={event.id} faces={subject.faces} onclose={() => (naming = false)} />
+{/if}
 
 <style>
-	li { display: flex; align-items: center; gap: 8px 10px; flex-wrap: wrap; font-size: 14px; color: var(--heading); }
-	.face { display: inline-grid; gap: 4px; justify-items: center; }
-	.face img { width: 56px; height: 56px; object-fit: cover; border-radius: 9px; }
-	.dot { width: 10px; height: 10px; border-radius: 50%; flex: none; }
-	.where { flex-basis: 100%; padding-left: 20px; font-size: 13px; line-height: 1.5; color: var(--secondary); }
-	.where.carried { color: var(--blue); }
-	.joins { flex-basis: 100%; list-style: none; margin: 0; padding: 0 0 0 20px; display: grid; gap: 6px; color: var(--muted); font-size: 13px; line-height: 1.5; }
-	.joins li { display: flex; flex-wrap: nowrap; align-items: baseline; gap: 8px; font-size: 13px; color: var(--muted); }
-	.joins li span { min-width: 0; }
+	.subject { border: 1px solid var(--edge); border-radius: var(--radius-card); background: var(--surface); min-width: 0; transition: border-color .16s, box-shadow .16s; }
+	.subject[data-lit] { border-color: color-mix(in srgb, var(--kind) 55%, var(--edge)); }
+	.subject[data-sel] { border-color: var(--selected-edge); box-shadow: 0 0 0 1px var(--selected-edge); }
+	header { display: flex; gap: 12px; align-items: center; padding: 12px 12px 12px 14px; }
+	.avatar { width: 42px; height: 42px; border-radius: 13px; display: grid; place-items: center; flex: none; color: var(--kind); background: color-mix(in srgb, var(--kind) 14%, transparent); }
+	.avatar :global(svg) { width: 21px; height: 21px; }
+	.id { min-width: 0; }
+	h4 { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; font-size: 15px; font-weight: 620; letter-spacing: -.012em; line-height: 1.3; color: var(--heading); }
+	header small { display: block; font-size: 12.5px; color: var(--muted); margin-top: 3px; }
+	header .btn { margin-left: auto; flex: none; }
+	.cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 14px 26px; padding: 12px 14px 14px; border-top: 1px solid var(--edge); }
+	h5 { font-size: 12px; font-weight: 560; color: var(--muted); margin-bottom: 4px; }
+	.cols p { font-size: 13px; line-height: 1.45; color: var(--text); text-wrap: pretty; }
+	.fix { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 9px; }
+	.fix:empty { display: none; }
+	.faces { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 8px; }
+	.faces img { width: 56px; height: 56px; border-radius: 10px; object-fit: cover; background: linear-gradient(160deg, #2c3250, #22263a); box-shadow: inset 0 0 0 1px #ffffff16; flex: none; }
+	.faces small { font-size: 12px; color: var(--muted); margin-left: 4px; }
+	.joins { list-style: none; padding: 0; margin: 8px 0 0; display: grid; gap: 7px; }
+	.joins li { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 9px; align-items: start; font-size: 12.5px; line-height: 1.45; color: var(--secondary); }
+	.joins li > span:only-child { grid-column: 1 / -1; }
+	.joins .btn :global(svg) { width: 12px; height: 12px; fill: currentColor; }
+	.inside { border-top: 1px solid var(--edge); font-size: 12.5px; color: var(--secondary); }
+	summary { cursor: pointer; padding: 9px 14px; color: var(--muted); font-weight: 540; list-style: none; display: flex; align-items: center; gap: 7px; border-radius: 0 0 var(--radius-card) var(--radius-card); }
+	summary::-webkit-details-marker { display: none; }
+	summary:hover { color: var(--heading); }
+	.inside[open] summary :global(svg) { transform: rotate(90deg); }
+	dl { display: grid; grid-template-columns: minmax(96px, auto) minmax(0, 1fr); gap: 5px 16px; margin: 0; padding: 0 14px 12px; }
+	dt { color: var(--muted); }
+	dd { margin: 0; color: var(--secondary); }
+	@container event (max-width: 559px) {
+		header { flex-wrap: wrap; }
+		header .btn { margin-left: 54px; }
+		summary { min-height: 44px; }
+		dl { grid-template-columns: minmax(0, 1fr); gap: 0; }
+		dd { margin-bottom: 6px; }
+	}
 </style>
