@@ -6,8 +6,9 @@ import assert from 'node:assert/strict';
 import { cleared, href, readEvent, readFilters } from '../src/lib/cameras/address.js';
 import { media } from '../src/lib/cameras/api.js';
 import {
-	GROUPS, LIST_LIMIT, dayWords, days, filtered, found, groupsFor, homeDay, isNight, isQuiet, isWorth, kindsOf, lengthWords,
-	levelFor, listed, personOption, placeOf, quietWords, runHiding, runWords, sentenceOf, stops, strip, timeOf, whoOf
+	GROUPS, PAGE, PAGE_MAX, countsOf, dayWords, days, filtered, filtersOf, found, groupsFor, groupsOf, homeDay, isNight, isQuiet, isWorth, kindsOf,
+	lengthWords, levelFor, listed, personOption, placeOf, queryOf, quietWords, runHiding, runWords, sentenceOf, stops, strip, test as listTest, timeOf,
+	whoOf, whosOf
 } from '../src/lib/cameras/list.js';
 import { SHORTCUTS, escapeStep } from '../src/lib/cameras/shortcuts.js';
 import { crowd, events as details, ids, row } from './fixtures-cameras.js';
@@ -230,7 +231,7 @@ test('the address holds the open event, the filters and the search, and drops wh
 	assert.equal(href(busy, {event: ''}), '/cameras?cam=yard&from=push');
 	assert.equal(href(busy, {look: true}), '/cameras?cam=yard&event=20270111-174400-yard&from=push&look=1');
 	assert.equal(cleared(new URL('http://dash/cameras?cam=yard&look=1&q=a&fold=0&event=20270111-174400-yard')), '/cameras?fold=0&event=20270111-174400-yard');
-	assert.equal(LIST_LIMIT, 500);
+	assert.equal(PAGE, 50);
 });
 
 test('Esc steps back from the nearest thing first, one step per press', () => {
@@ -250,4 +251,117 @@ test('the shortcut list names every key once per part of the page', () => {
 	const letters = SHORTCUTS.flatMap(section => section.keys.flatMap(line => line.keys.filter(key => /^[a-z]$/i.test(key))));
 	assert.equal(new Set(letters).size, letters.length, letters.join(' '));
 	for (const key of ['j', 'k', 'o', 'x', 'r', 'w', 't', 'f', 'z', 'c', 'b', 'p', 'm']) assert.ok(letters.includes(key), key);
+});
+
+// --- The worker's list: its query, its counts, what its rows say -----------
+
+test('the filters go to the worker under the address\'s own names, and come back the same', () => {
+	assert.equal(queryOf(none), '', 'no filter, no query');
+	assert.equal(queryOf({...none, fold: false}), '', 'folding is a way of showing, not a question for the worker');
+	assert.equal(queryOf({chosen: {level: ['notable', 'concern'], cam: ['yard']}, look: true, q: '  two words ', fold: true}),
+		'level=notable%2Cconcern&cam=yard&look=1&q=two+words');
+	assert.equal(queryOf({...none, chosen: {who: [personOption('Doe, Jane')], has: []}}), 'who=is%3ADoe%252C%2520Jane');
+	// Out and back: every group, the lead chip and the search.
+	const sets = [
+		none,
+		{chosen: {level: ['notable', 'concern'], has: ['animal'], who: ['recognised', personOption('Doe, Jane')], tag: ['on_driveway', 'at_door'], cam: ['yard', 'porch']}, look: true, q: 'two words'},
+		{chosen: {who: ['carried', 'unknown', 'noface']}, look: false, q: 'porch'},
+		{chosen: {cam: ['attic']}, look: true, q: ''}
+	];
+	for (const set of sets) {
+		const back = filtersOf(new URLSearchParams(queryOf({...set, fold: true})));
+		assert.deepEqual(back, {chosen: set.chosen, look: set.look, q: set.q});
+		assert.equal(queryOf(back), queryOf(set), 'and the same query again');
+	}
+	assert.deepEqual(filtersOf(new URLSearchParams('look=yes&level=&q=')), {chosen: {}, look: false, q: ''});
+	// It is the address's own writing: what the page shows is what the worker is asked for.
+	const address = new URL('http://dash' + href(new URL('http://dash/cameras?event=20270111-174400-yard&fold=0'), sets[1]));
+	const asked = new URLSearchParams(queryOf(readFilters(address.searchParams)));
+	for (const [key, value] of asked) assert.equal(address.searchParams.get(key), value, key);
+	assert.deepEqual([...asked.keys()], ['level', 'has', 'who', 'tag', 'cam', 'look', 'q']);
+	assert.deepEqual(filtersOf(asked), {chosen: sets[1].chosen, look: true, q: 'two words'});
+	assert.equal(PAGE, 50);
+	assert.equal(PAGE_MAX, 500);
+});
+
+test('the counts worked out for a set of rows are those of the list: totals, chips, days, people and cameras', () => {
+	const history = [...details, ...crowd(400, Date.UTC(2027, 0, 10, 18, 0))].map(row).sort((a, b) => (a.id < b.id ? 1 : -1));
+	const sets = [
+		none, {...none, look: true}, {...none, q: 'resident'}, {...none, chosen: {level: ['concern', 'notable']}},
+		{...none, chosen: {has: ['person'], cam: ['porch']}}, {chosen: {who: ['recognised'], tag: ['at_door']}, look: false, q: 'home'},
+		{...none, chosen: {who: [personOption('Resident B'), 'unknown']}, look: true}, {...none, chosen: {cam: ['attic']}}
+	];
+	for (const filters of sets) {
+		const counts = countsOf(history, filters, nameOf);
+		const shown = listed(history, filters, {nameOf, groups: groupsFor(history, cameras, filters.chosen)});
+		const words = queryOf({...filters, fold: true}) || 'no filter';
+		assert.equal(counts.total, history.length, words);
+		assert.equal(counts.matched, shown.matching.length, words);
+		assert.equal(counts.worth, shown.worth, words);
+		assert.equal(counts.look, shown.look, words);
+		assert.equal(counts.bytes, shown.matching.reduce((sum, e) => sum + e.bytes, 0), words);
+		// Every choice the page offers has the count the page would work out itself.
+		for (const [group, options] of Object.entries(shown.counts)) {
+			for (const [option, n] of Object.entries(options)) assert.equal(counts.groups[group][option] ?? 0, n, `${words}: ${group} ${option}`);
+		}
+		// The days, newest first, add up to the matches; a day's "worth a look" is what days() says.
+		assert.deepEqual(counts.days, days(shown.matching).map(day => ({day: day.day, events: day.events.length, worth: day.worth})), words);
+		assert.equal(counts.days.reduce((sum, day) => sum + day.events, 0), counts.matched);
+		assert.equal(counts.days.reduce((sum, day) => sum + day.worth, 0), counts.worth);
+	}
+	// What the choices can be comes from every row, whatever the filters.
+	const narrow = countsOf(history, {...none, chosen: {cam: ['attic']}}, nameOf);
+	assert.equal(narrow.matched, 0);
+	assert.deepEqual(narrow.days, []);
+	assert.deepEqual(narrow.people, ['Resident A', 'Resident B']);
+	assert.deepEqual(narrow.cameras, ['porch', 'yard']);
+	assert.equal(narrow.groups.cam.porch + narrow.groups.cam.yard, history.length, 'a group\'s own choice does not narrow its counts');
+	assert.deepEqual(countsOf([], none), {total: 0, matched: 0, worth: 0, look: 0, bytes: 0, groups: countsOf([], none).groups, days: [], people: [], cameras: []});
+	// With the search, the camera's name is what the owner types.
+	assert.equal(countsOf(history, {...none, q: 'back yard'}, nameOf).matched, history.filter(e => e.camera === 'yard').length);
+});
+
+test('the menus are built from what the worker knows of every stored event', () => {
+	const known = {people: ['Resident B', 'Resident A', 'Resident B'], cameras: ['yard', 'shed'], carried: false};
+	const groups = groupsOf(known, cameras);
+	const labels = id => groups.find(group => group.id === id).options.map(option => option.label);
+	assert.deepEqual(labels('who'), ['Anyone recognised', 'Resident A', 'Resident B', 'Unknown face', 'No usable face'], 'people once each, by name');
+	assert.deepEqual(groups.find(group => group.id === 'cam').options, [{value: 'porch', label: 'Front porch'}, {value: 'yard', label: 'Back yard'}, {value: 'shed', label: 'shed'}],
+		'the watched cameras first, then one that has events and is no longer watched');
+	assert.deepEqual(groups.filter(group => !['who', 'cam'].includes(group.id)), GROUPS.filter(group => !['who', 'cam'].includes(group.id)));
+	// "Name carried over" once the worker has counted one, or while it is chosen. Choices from the address stay offered.
+	assert.ok(groupsOf({...known, carried: true}, cameras).find(group => group.id === 'who').options.some(option => option.value === 'carried'));
+	const chosen = groupsOf({}, cameras, {who: ['carried', personOption('Doe, Jane')], cam: ['attic']});
+	assert.deepEqual(chosen.find(group => group.id === 'who').options.map(option => option.label), ['Anyone recognised', 'Doe, Jane', 'Name carried over', 'Unknown face', 'No usable face']);
+	assert.deepEqual(chosen.find(group => group.id === 'cam').options.map(option => option.value), ['porch', 'yard', 'attic']);
+	assert.deepEqual(groupsOf({}, []).find(group => group.id === 'cam').options, []);
+	// From rows in hand it is the same thing.
+	assert.deepEqual(groupsFor(events, cameras), groupsOf({people: ['Resident A'], cameras: ['porch', 'yard'], carried: false}, cameras));
+});
+
+test('an event with a recognised and an unknown person is both, when the worker says so', () => {
+	const both = {...by[ids.ARRIVAL], who: 'recognised', whos: ['recognised', 'unknown']};
+	assert.deepEqual(whosOf(both), ['recognised', 'unknown']);
+	assert.equal(whoOf(both), 'recognised', 'the row shows the recognised one');
+	assert.equal(levelFor(both), 'none');
+	assert.ok(isWorth(both), 'an unknown face is worth a look whoever else is there');
+	assert.ok(!isWorth(by[ids.ARRIVAL]));
+	assert.ok(!isQuiet(both));
+	// The Who chips and the search see both.
+	const set = [both, by[ids.STREET]];
+	const who = option => idsOf(listed(set, {...none, chosen: {who: [option]}}, {nameOf}).matching);
+	assert.deepEqual(who('unknown'), [both.id]);
+	assert.deepEqual(who('recognised'), [both.id]);
+	assert.deepEqual(who('noface'), []);
+	assert.deepEqual(idsOf(listed(set, {...none, q: 'unknown'}, {nameOf}).matching), [both.id]);
+	assert.equal(listed(set, none, {nameOf}).look, 1);
+	assert.equal(countsOf(set, none, nameOf).groups.who.unknown, 1);
+	// Without `whos` it is the one kind a row can tell, or none.
+	assert.deepEqual([ids.ARRIVAL, ids.NIGHT, ids.CONCERN, ids.STREET, ids.RECORDING].map(id => whosOf(by[id])), [['recognised'], ['unknown'], ['noface'], [], []]);
+	assert.deepEqual(whosOf({...by[ids.YARD_NEXT], who: 'carried'}), ['carried']);
+	assert.deepEqual(whosOf({...by[ids.STREET], whos: []}), []);
+	assert.ok(isWorth({...by[ids.STREET], whos: ['noface', 'unknown']}) && !isWorth({...by[ids.STREET], whos: ['noface', 'carried']}));
+	// A name carried over is "recognised" for the chip only when the worker says so.
+	const carried = {...by[ids.YARD_NEXT], who: 'carried', whos: ['carried'], carried: ['Resident A']};
+	assert.ok(listTest(carried, 'who', 'carried') && !listTest(carried, 'who', 'recognised') && listTest(carried, 'who', personOption('Resident A')));
 });

@@ -4,7 +4,7 @@
 import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { chromium } from 'playwright';
-import { cameraService, dashboard, ids, origin } from './cameras-harness.js';
+import { cameraService, dashboard, ids, origin, settled, until } from './cameras-harness.js';
 import { crowd, events as fixtureEvents, row as listRow } from './fixtures-cameras.js';
 import { sizeWords } from '../src/lib/cameras/bulk.js';
 
@@ -24,6 +24,7 @@ async function open(t, {width = 1366, change, query = '', touch = false} = {}) {
 	const state = await cameraService(page, change);
 	await page.goto(origin + '/cameras' + query);
 	await page.locator('.list .list-head .what').waitFor();
+	await settled(page);
 	return {page, state};
 }
 
@@ -107,7 +108,8 @@ test('rows, days, runs and everything that matches can be selected; a range with
 	await chip(page, 'Concern').click();
 	await page.waitForURL(url => url.searchParams.get('level') === 'notable,concern');
 	const flagged = events.filter(event => ['notable', 'concern'].includes(listRow(event).verdict?.level)).map(event => event.id);
-	assert.equal(await all(page).getAttribute('aria-label'), `Select all ${flagged.length} loaded events`);
+	await until(() => all(page).getAttribute('aria-label'), `Select all ${flagged.length} loaded events`);
+	await line(page, ids.STREET).waitFor();
 	await all(page).check();
 	assert.equal(await selected(page), flagged.length);
 	assert.equal(await notice(page).innerText(), `All ${flagged.length} events that match are selected.`);
@@ -115,7 +117,7 @@ test('rows, days, runs and everything that matches can be selected; a range with
 	assert.deepEqual((await picked(page)).toSorted(), flagged.toSorted());
 	// An event that leaves the list leaves the selection: nothing is selected unseen.
 	await chip(page, 'Notable').click();
-	assert.deepEqual(await picked(page), flagged.filter(id => listRow(events.find(event => event.id === id)).verdict.level === 'concern'));
+	await until(() => picked(page), flagged.filter(id => listRow(events.find(event => event.id === id)).verdict.level === 'concern'));
 	assert.equal(await selected(page), (await picked(page)).length);
 	// Esc clears.
 	await page.locator('main').focus();
@@ -400,17 +402,33 @@ test('on a phone, selecting starts with Select or a long press, and the bar floa
 	assert.deepEqual(state.writes, []);
 });
 
-test('when the list is cut at 500, selecting everything says that older events are not included', async t => {
+test('with more events than are listed, the heading selects what is loaded and offers all that match', async t => {
 	const {page, state} = await open(t, {width: 1440, change: {events: crowd(500)}});
+	// One page is read: the heading's checkbox is for those rows, and says how many.
+	const loaded = Number(/^Select all (\d+) loaded events$/.exec(await all(page).getAttribute('aria-label'))[1]);
+	assert.ok(loaded >= 50 && loaded < 200, `${loaded} of 500 events are loaded`);
 	const start = await page.evaluate(() => performance.now());
 	await all(page).check();
 	const took = Math.round(await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done(performance.now()))))) - start);
+	assert.equal(await selected(page), loaded);
+	assert.equal(await notice(page).innerText().then(text => text.replace(/\s+/g, ' ')), `All ${loaded} loaded events are selected. Select all 500 that match`);
+	await act(page, 'Delete').click();
+	await dialog(page).getByRole('heading', {name: `Delete ${loaded} events?`}).waitFor();
+	await dialog(page).getByRole('button', {name: 'Cancel'}).click();
+	// All that match: the selection is the filters, so it holds the events that were never read.
+	await notice(page).getByRole('button', {name: 'Select all 500 that match'}).click();
+	assert.equal(await notice(page).innerText(), 'All 500 events that match are selected. Those not read yet are included.');
 	assert.equal(await selected(page), 500);
-	assert.equal(await notice(page).innerText(), 'Every listed event that matches is selected. Events older than the newest 500 are not listed yet, so they are not selected.');
+	assert.equal(await all(page).isChecked(), true);
+	// An action on them reads the rest of the list first, then asks about every one.
 	await act(page, 'Delete').click();
 	await dialog(page).getByRole('heading', {name: 'Delete 500 events?'}).waitFor();
 	await dialog(page).getByRole('button', {name: 'Cancel'}).click();
-	console.log('500 events:', JSON.stringify({selectAll: took}));
-	assert.ok(took < 500, `selecting 500 took ${took} ms`);
+	assert.equal(await notice(page).innerText(), 'All 500 events that match are selected.');
+	assert.equal(await selected(page), 500);
+	assert.ok(await page.locator('[data-event]').count() < 150, 'the rows read for it are not all in the document');
+	console.log('500 events:', JSON.stringify({selectAll: took, loaded}));
+	assert.ok(took < 1500, `selecting ${loaded} took ${took} ms`);
+	assert.equal(state.count('events'), 0, 'never the whole list');
 	assert.deepEqual(state.writes, []);
 });

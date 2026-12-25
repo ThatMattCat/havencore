@@ -3,7 +3,7 @@
 import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { chromium } from 'playwright';
-import { cameraService, dashboard, ids, origin } from './cameras-harness.js';
+import { cameraService, dashboard, ids, origin, until } from './cameras-harness.js';
 
 let browser;
 before(async () => { browser = await chromium.launch(); });
@@ -14,7 +14,7 @@ const row = (page, id) => page.locator(`[data-event="${id}"]`);
 const rows = page => page.locator('[data-event]');
 // The page reads again at once when its tab comes back to the front.
 async function poll(page) {
-	const answered = page.waitForResponse(response => response.url().includes('/camera-events/events?'));
+	const answered = page.waitForResponse(response => /camera-events\/events\/(changes|page)\?/.test(response.url()));
 	await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
 	await answered;
 }
@@ -53,7 +53,7 @@ const painted = page => page.locator('.stage canvas').evaluate(canvas =>
 test('the list opens an event with its clip, overlays, subjects and verdict', async t => {
 	const {page} = await open(t);
 	await row(page, ids.NIGHT).waitFor();
-	assert.equal(await rows(page).count(), 11);
+	await until(() => rows(page).count(), 11);
 	await page.getByText('11 events', {exact: true}).waitFor();
 	// The home's clock, though this browser is seventeen hours ahead of it.
 	await row(page, ids.NIGHT).getByText('03:21', {exact: true}).waitFor();
@@ -167,9 +167,11 @@ test('a refresh keeps a note that is being typed', async t => {
 	await view(page, 'Settings').click();
 	const notes = page.getByLabel('For every camera');
 	await notes.fill('Deliveries come before noon');
-	const before = state.count('events');
+	// The list is not read again: the worker is asked what changed in it.
+	const before = state.count('events/changes');
 	await poll(page);
-	assert.ok(state.count('events') > before);
+	assert.ok(state.count('events/changes') > before);
+	assert.equal(state.count('events'), 0);
 	assert.equal(await notes.inputValue(), 'Deliveries come before noon');
 	assert.deepEqual(state.writes, []);
 });

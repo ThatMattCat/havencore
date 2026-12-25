@@ -248,8 +248,14 @@ export function row(detail) {
 		v: detail.id.replace(/\D/g, '').padEnd(16, '0').slice(0, 16), wide: [480, 135],
 		...(shown ? {shows: 'subject', subject: shown.id, label: shown.label, why: 'verdict', box: [0.38, 0.18, 0.62, 0.86], wide_box: [0.4, 0.3, 0.46, 0.7]} : {shows: 'wide'})
 	};
+	const linked = {};
+	for (const subject of report?.subjects ?? []) {
+		if (subject.continues_from?.event) linked.previous ??= subject.continues_from.event;
+		if (subject.continues_in?.event) linked.next ??= subject.continues_in.event;
+	}
 	return {
 		...rest, ...(brief ? {verdict: brief} : {}), names, ...(small ? {thumbs: small} : {}),
+		...(Object.keys(linked).length ? {linked} : {}),
 		...(report ? {
 			tracks: report.subjects.filter((s) => !s.static).length,
 			faces: report.tracks.reduce((sum, t) => sum + (t.faces?.length ?? 0), 0),
@@ -356,6 +362,8 @@ export function crowd(count, from = Date.UTC(2027, 0, 12, 22, 40, 0)) {
 export const cameraFixtures = {
 	'/camera-events/health': health,
 	'/camera-events/events': events.map(row),
+	'/camera-events/events/page': {events: events.map(row), next: null, total: events.length, token: 'fixture-1'},
+	'/camera-events/events/changes': {token: 'fixture-1', total: events.length},
 	'/camera-events/notes': notes,
 	'/camera-events/retag': {running: false},
 	'/camera-events/cameras/available': available,

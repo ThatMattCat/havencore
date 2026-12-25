@@ -1,10 +1,12 @@
 // The Events list against an in-memory camera worker: days, rows, folded
 // runs, filters, search, states, the keyboard and the two layouts.
+// The worker filters, counts and pages, so the list follows a chip or a key
+// after a round trip: `until` waits for what it should then hold.
 // Invented data only. Rebuild before running: the pages are loaded from build/.
 import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { chromium } from 'playwright';
-import { cameraService, dashboard, ids, origin } from './cameras-harness.js';
+import { cameraService, dashboard, ids, origin, poll, settled, shown, toEnd, until, walk } from './cameras-harness.js';
 import { crowd, events as fixtureEvents } from './fixtures-cameras.js';
 
 let browser;
@@ -22,14 +24,16 @@ async function open(t, {width = 1366, change, query = '', touch = false, wait = 
 	await page.clock.setFixedTime(NOW);
 	const state = await cameraService(page, change);
 	await page.goto(origin + '/cameras' + query);
-	if (wait) await page.locator('.list .list-head .what').waitFor();
+	if (wait) {
+		await page.locator('.list .list-head .what').waitFor();
+		await settled(page);
+	}
 	return {page, state};
 }
 
 const button = (page, name) => page.getByRole('button', {name, exact: true});
 const row = (page, id) => page.locator(`[data-event="${id}"]`);
 const line = (page, id) => page.locator('li.row', {has: row(page, id)});
-const shown = page => page.locator('[data-event]').evaluateAll(list => list.map(el => el.dataset.event));
 const chip = (page, name) => page.locator('.chip:not(.menu)').filter({hasText: new RegExp(`^\\s*${name}\\s*[\\d,]+\\s*$`)});
 const count = async (page, name) => Number((await chip(page, name).locator('.n').innerText()).replaceAll(',', ''));
 const menu = (page, id) => page.locator(`.chip.menu[data-menu="${id}"]`);
@@ -39,11 +43,10 @@ const search = page => page.getByRole('searchbox', {name: 'Search events'});
 const query = page => new URL(page.url()).search;
 const focused = page => page.evaluate(() => document.activeElement?.dataset.stop ?? document.activeElement?.tagName);
 const overflow = page => page.locator('main').evaluate(el => el.scrollWidth - el.clientWidth);
-async function poll(page) {
-	const answered = page.waitForResponse(response => response.url().includes('/camera-events/events?'));
-	await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
-	await answered;
-}
+// What the list holds once the worker has answered: the rows, the heading, a chip's count.
+const rows = (page, list, why) => until(() => shown(page), list, why);
+const says = (page, words) => until(() => head(page).innerText(), words);
+const counts = (page, name, n) => until(() => count(page, name), n, name);
 
 test('events are rows grouped by day, each day with its count and its strip', async t => {
 	const {page, state} = await open(t);
@@ -54,9 +57,10 @@ test('events are rows grouped by day, each day with its count and its strip', as
 		'Yesterday Mon 11 Jan · 5 events',
 		'Sunday Sun 10 Jan · 3 events · 3 worth a look'
 	]);
-	assert.deepEqual(await shown(page), fixtureEvents.map(event => event.id));
-	// The list asks for as many rows as the worker gives.
-	assert.ok(state.asked.includes('events?limit=500'));
+	await rows(page, fixtureEvents.map(event => event.id));
+	// The list asks the worker for a page, whole days, with the counts.
+	assert.ok(state.asked.includes('events/page?limit=50&days=1&counts=1'));
+	assert.equal(state.count('events'), 0, 'never the whole list');
 
 	// A full row: time on the home's clock, camera, night, verdict, sentence, who, where and how long.
 	const night = line(page, ids.NIGHT);
@@ -133,34 +137,42 @@ test('three or more quiet events in a row fold into one line, which opens and fo
 	const {page} = await open(t, {change: {events}});
 	const runs = page.locator('li.run');
 	const total = events.length;
+	const all = events.map(event => event.id);
+	// The heading counts every stored event, though the first page holds the newest days only.
 	assert.match(await head(page).innerText(), new RegExp(`^${total} events · \\d+ worth a look$`));
-	assert.ok(await runs.count() > 5);
-	const rowsFolded = (await shown(page)).length;
-	assert.ok(rowsFolded < total / 2, 'most of a quiet history is folded away');
+	assert.ok(await runs.count() >= 2, 'runs near the top of the list');
+	// Scrolled from top to end, the rows are fewer than half of the events: the rest are in runs.
+	const rowsFolded = await walk(page);
+	assert.ok(rowsFolded.length < total / 2, 'most of a quiet history is folded away');
+	assert.ok(rowsFolded.every(id => all.includes(id)));
 	const first = runs.first();
 	const words = await first.innerText();
 	assert.match(words.replace(/\s+/g, ' '), /^\d+ \d+ quiet events · \d\d:\d\d to \d\d:\d\d (\d+ with vehicles passing)?(, )?(\d+ with nothing moving)? Show$/);
 	const held = Number(/(\d+) quiet events/.exec(words)[1]);
 	assert.ok(held >= 3);
 	// Show: its events are rows under it. Fold: they go again.
+	const under = () => first.locator('~ li.row.quiet').count();
+	const before = await under();
 	await first.getByRole('button').click();
 	assert.equal(await first.getByRole('button').getAttribute('aria-expanded'), 'true');
-	assert.equal((await shown(page)).length, rowsFolded + held);
+	assert.equal(await under(), before + held);
 	await first.getByText('Fold').waitFor();
 	await first.getByRole('button').click();
-	assert.equal((await shown(page)).length, rowsFolded);
+	assert.equal(await under(), before);
 	// "Fold quiet" off shows every event, and the address remembers it.
 	await button(page, 'Fold quiet').click();
 	await page.waitForURL(url => url.search === '?fold=0');
 	assert.equal(await runs.count(), 0);
-	assert.equal((await shown(page)).length, total);
+	assert.deepEqual(await walk(page), all, 'every event is a row, from the top of the list to its end');
+	assert.equal(await runs.count(), 0);
 	await page.reload();
 	await head(page).waitFor();
+	await settled(page);
 	assert.equal(await button(page, 'Fold quiet').getAttribute('aria-pressed'), 'false');
 	assert.equal(await runs.count(), 0);
 	await button(page, 'Fold quiet').click();
 	await page.waitForURL(url => url.search === '');
-	assert.ok(await runs.count() > 5);
+	await until(async () => await runs.count() >= 2, true);
 	// An event opened from a link is shown in the list: its run unfolds.
 	const hidden = events.find(event => !fixtureEvents.some(known => known.id === event.id) && event.state === 'empty');
 	assert.equal(await row(page, hidden.id).count(), 0);
@@ -176,63 +188,68 @@ test('three or more quiet events in a row fold into one line, which opens and fo
 });
 
 test('every chip narrows the list and counts what it would show; the address keeps the filters', async t => {
-	const {page} = await open(t);
+	const {page, state} = await open(t);
+	const everything = fixtureEvents.map(event => event.id);
 	// The counts with nothing set.
 	for (const [name, n] of [['Worth a look', 4], ['Concern', 1], ['Notable', 2], ['No concern', 5], ['No verdict', 1], ['Person', 8], ['Vehicle', 3], ['Animal', 2]]) {
 		assert.equal(await count(page, name), n, name);
 	}
 	await chip(page, 'Concern').click();
-	assert.deepEqual(await shown(page), [ids.CONCERN]);
-	assert.equal(await head(page).innerText(), '1 event matches · 1 worth a look');
+	await rows(page, [ids.CONCERN]);
+	await says(page, '1 event matches · 1 worth a look');
 	await page.waitForURL(url => url.search === '?level=concern');
+	// The worker was asked for this list, with its counts. It is never filtered here.
+	assert.ok(state.asked.includes('events/page?limit=50&days=1&counts=1&level=concern'));
 	// "Or" within a group.
 	await chip(page, 'Notable').click();
-	assert.deepEqual(await shown(page), [ids.NIGHT, ids.CONCERN, ids.AWAY]);
-	assert.equal(await head(page).innerText(), '3 events match · 3 worth a look');
+	await rows(page, [ids.NIGHT, ids.CONCERN, ids.AWAY]);
+	await says(page, '3 events match · 3 worth a look');
 	// "And" between groups: the other groups' counts follow, a chip's own group does not.
 	assert.equal(await count(page, 'Vehicle'), 1);
 	assert.equal(await count(page, 'Animal'), 0);
 	assert.equal(await chip(page, 'Animal').getAttribute('data-zero'), '');
 	assert.equal(await count(page, 'No concern'), 5);
 	await chip(page, 'Vehicle').click();
-	assert.deepEqual(await shown(page), [ids.NIGHT]);
+	await rows(page, [ids.NIGHT]);
 	assert.equal(await count(page, 'Concern'), 0);
 	assert.equal(await chip(page, 'Concern').getAttribute('aria-pressed'), 'true', 'a pressed chip is not dimmed away');
 	await page.waitForURL(url => url.search === '?level=concern%2Cnotable&has=vehicle');
 	await button(page, 'Clear filters').click();
-	assert.equal((await shown(page)).length, 11);
+	await rows(page, everything);
 	assert.equal(query(page), '');
 	assert.equal(await button(page, 'Clear filters').count(), 0);
 
 	for (const [name, list] of [['No verdict', [ids.NO_VERDICT]], ['Animal', [ids.ANALYSING, ids.YARD_NEXT]], ['Worth a look', [ids.NIGHT, ids.CONCERN, ids.AWAY, ids.NO_VERDICT]]]) {
 		await chip(page, name).click();
-		assert.deepEqual(await shown(page), list, name);
+		await rows(page, list, name);
 		await chip(page, name).click();
+		await rows(page, everything, name + ' off');
 	}
-	assert.equal((await shown(page)).length, 11);
 
 	// The three menus: who, where, which camera.
 	await menu(page, 'who').click();
 	assert.deepEqual(await page.getByRole('menuitemcheckbox').evaluateAll(list => list.map(el => el.innerText.replace(/\s+/g, ' ').trim())),
 		['Anyone recognised 2', 'Resident A 2', 'Unknown face 1', 'No usable face 4']);
 	await option(page, /Unknown face/).click();
-	assert.deepEqual(await shown(page), [ids.NIGHT]);
+	await rows(page, [ids.NIGHT]);
 	await option(page, /Resident A/).click();
-	assert.deepEqual(await shown(page), [ids.NIGHT, ids.YARD_FIRST, ids.ARRIVAL]);
+	await rows(page, [ids.NIGHT, ids.YARD_FIRST, ids.ARRIVAL]);
 	await page.keyboard.press('Escape');
 	assert.match(await menu(page, 'who').innerText(), /^Who\s*2$/);
 	await menu(page, 'tag').click();
 	await option(page, /At the door/).click();
 	await page.keyboard.press('Escape');
-	assert.deepEqual(await shown(page), [ids.NIGHT, ids.ARRIVAL]);
+	await rows(page, [ids.NIGHT, ids.ARRIVAL]);
 	assert.match(await menu(page, 'tag').innerText(), /^Where\s*At the door$/);
 	await menu(page, 'cam').click();
 	assert.equal(await option(page, /Back yard/).getAttribute('data-zero'), '');
 	await option(page, /Front porch/).click();
 	await page.keyboard.press('Escape');
+	await page.waitForURL(url => url.searchParams.get('cam') === 'porch');
+	await settled(page);
 	assert.deepEqual(await shown(page), [ids.NIGHT, ids.ARRIVAL]);
 	await chip(page, 'Worth a look').click();
-	assert.deepEqual(await shown(page), [ids.NIGHT]);
+	await rows(page, [ids.NIGHT]);
 	assert.equal(await count(page, 'Worth a look'), 1);
 
 	// A reload and a pasted link give the same list; Back does not walk through the filters.
@@ -240,7 +257,7 @@ test('every chip narrows the list and counts what it would show; the address kee
 	assert.equal(address, '?who=unknown%2Cis%3AResident%2520A&tag=at_door&cam=porch&look=1');
 	await page.reload();
 	await head(page).waitFor();
-	assert.deepEqual(await shown(page), [ids.NIGHT]);
+	await rows(page, [ids.NIGHT]);
 	assert.equal(await chip(page, 'Worth a look').getAttribute('aria-pressed'), 'true');
 	assert.match(await menu(page, 'cam').innerText(), /Front porch/);
 	await menu(page, 'who').click();
@@ -254,19 +271,21 @@ test('every chip narrows the list and counts what it would show; the address kee
 	// A link with a filter set, and one this page cannot read.
 	await page.goto(`${origin}/cameras?has=animal&cam=yard,attic&level=loud`);
 	await head(page).waitFor();
-	assert.deepEqual(await shown(page), [ids.ANALYSING, ids.YARD_NEXT]);
+	await rows(page, [ids.ANALYSING, ids.YARD_NEXT]);
+	assert.equal(state.count('events'), 0, 'never the whole list');
 	assert.equal(await chip(page, 'Animal').getAttribute('aria-pressed'), 'true');
 	assert.equal(await page.locator('.chip:not(.menu)[aria-pressed="true"]').count(), 1);
 });
 
 test('the search finds names, cameras and reasons, and takes the keys while it has the focus', async t => {
 	const {page} = await open(t);
+	const everything = fixtureEvents.map(event => event.id);
 	await page.locator('main').focus();
 	await page.keyboard.press('/');
 	assert.equal(await page.evaluate(() => document.activeElement?.getAttribute('aria-label')), 'Search events');
 	await page.keyboard.type('resident a');
 	await page.waitForURL(url => url.searchParams.get('q') === 'resident a');
-	assert.deepEqual(await shown(page), [ids.YARD_NEXT, ids.YARD_FIRST, ids.ARRIVAL]);
+	await rows(page, [ids.YARD_NEXT, ids.YARD_FIRST, ids.ARRIVAL]);
 	assert.equal(await head(page).innerText(), '3 events match · nothing needs a look');
 	assert.equal(await count(page, 'No concern'), 3);
 	assert.equal(await count(page, 'Animal'), 1);
@@ -280,22 +299,22 @@ test('the search finds names, cameras and reasons, and takes the keys while it h
 	await page.getByText('The filters look at every stored event.').waitFor();
 	await button(page, 'Clear filters').first().click();
 	assert.equal(await search(page).inputValue(), '');
-	assert.equal((await shown(page)).length, 11);
+	await rows(page, everything);
 	for (const [words, list] of [['back yard dark', [ids.CONCERN, ids.AWAY]], ['delivery', [ids.NIGHT]], ['porch door', [ids.NIGHT, ids.ARRIVAL]]]) {
 		await search(page).fill(words);
 		await page.waitForURL(url => url.searchParams.get('q') === words);
-		assert.deepEqual(await shown(page), list, words);
+		await rows(page, list, words);
 	}
 	// A reload keeps the search. Esc clears it.
 	await page.reload();
 	await head(page).waitFor();
 	assert.equal(await search(page).inputValue(), 'porch door');
-	assert.deepEqual(await shown(page), [ids.NIGHT, ids.ARRIVAL]);
+	await rows(page, [ids.NIGHT, ids.ARRIVAL]);
 	await search(page).focus();
 	await page.keyboard.press('Escape');
 	assert.equal(await search(page).inputValue(), '');
 	await page.waitForURL(url => url.search === '');
-	assert.equal((await shown(page)).length, 11);
+	await rows(page, everything);
 });
 
 test('the list says why it is empty, shows what it is loading and when the share is away', async t => {
@@ -303,25 +322,27 @@ test('the list says why it is empty, shows what it is loading and when the share
 	const quiet = structuredClone(fixtureEvents).filter(event => [ids.ARRIVAL, ids.YARD_FIRST, ids.STREET, ids.EMPTY].includes(event.id));
 	const {page, state} = await open(t, {change: {events: quiet}, query: '?look=1'});
 	await page.getByRole('heading', {name: 'Nothing needs a look'}).waitFor();
-	await page.getByText('None of the 4 listed events is a concern, notable, without a verdict or has an unknown face.').waitFor();
+	await page.getByText('None of the 4 stored events is a concern, notable, without a verdict or has an unknown face.').waitFor();
 	assert.equal(await head(page).innerText(), '0 events match · nothing needs a look');
 	assert.equal(await count(page, 'Worth a look'), 0);
 	// With nothing open, the other pane says what to do.
 	await page.getByRole('heading', {name: 'Choose an event'}).waitFor();
 	await button(page, 'Show all events').click();
-	assert.equal((await shown(page)).length, 4);
+	await rows(page, quiet.map(event => event.id));
 	assert.equal(query(page), '');
 	// No match.
 	await chip(page, 'Animal').click();
 	await page.getByRole('heading', {name: 'No event matches'}).waitFor();
 	await button(page, 'Clear filters').first().click();
-	assert.equal((await shown(page)).length, 4);
+	await rows(page, quiet.map(event => event.id));
 	// No events at all.
 	state.events = [];
 	await poll(page);
 	await page.getByRole('heading', {name: 'No events yet'}).waitFor();
 	await page.getByRole('link', {name: 'Open Live to record 15 s'}).waitFor();
 	assert.equal(await head(page).innerText(), '0 events · nothing needs a look');
+	// The Events link counts every stored event.
+	assert.equal(await page.locator('nav[aria-label="Camera views"] a[aria-current="page"] b').innerText(), '0');
 
 	// Loading: a skeleton shaped like the list, and no claim about events.
 	const slow = await open(t, {wait: false, change: {gates: {'GET health': new Promise(() => {})}}});
@@ -418,10 +439,20 @@ test('the list is beside the open event on a wide screen, and one pane at a time
 	const small = phone.page;
 	assert.equal(await overflow(small), 0);
 	assert.equal(await small.locator('.view').isVisible(), false);
-	for (const target of [chip(small, 'Worth a look'), chip(small, 'Concern'), menu(small, 'cam'), button(small, 'Fold quiet'), small.locator('label.search'), small.locator('li.run button').first(), row(small, ids.NIGHT), row(small, ids.STREET)]) {
+	for (const target of [chip(small, 'Worth a look'), chip(small, 'Concern'), menu(small, 'cam'), button(small, 'Fold quiet'), small.locator('label.search'), row(small, ids.NIGHT), row(small, ids.STREET)]) {
 		const box = await target.boundingBox();
 		assert.ok(box.height >= 44, `${await target.innerText().catch(() => 'search')} is ${box.height} px high`);
 	}
+	// The page itself scrolls the list here. Only the rows near the screen are in the document: a run further down comes with the scroll.
+	assert.equal(await small.locator('.list .pane-scroll').evaluate(el => getComputedStyle(el).overflowY), 'visible');
+	const run = small.locator('li.run button').first();
+	for (let step = 0; step < 12 && !await run.count(); step += 1) {
+		await small.locator('main').evaluate(el => el.scrollBy(0, 700));
+		await settled(small);
+	}
+	assert.ok((await run.boundingBox()).height >= 44, 'a folded run is 44 px high');
+	await small.locator('main').evaluate(el => el.scrollTo(0, 0));
+	await settled(small);
 	// The chips are one row that scrolls sideways; the page itself never does.
 	const chips = small.locator('.chipline');
 	assert.ok(await chips.evaluate(el => el.scrollWidth > el.clientWidth && getComputedStyle(el).overflowX === 'auto'));
@@ -438,7 +469,9 @@ test('the list is beside the open event on a wide screen, and one pane at a time
 	await small.locator('main').evaluate(el => el.scrollTo(0, 600));
 	const before = await small.locator('main').evaluate(el => el.scrollTop);
 	await row(small, ids.YARD_FIRST).scrollIntoViewIfNeeded();
+	await settled(small);
 	const at = await small.locator('main').evaluate(el => el.scrollTop);
+	const place = (await row(small, ids.YARD_FIRST).boundingBox()).y;
 	await row(small, ids.YARD_FIRST).tap();
 	await small.locator(`[data-open-event="${ids.YARD_FIRST}"]`).waitFor();
 	for (const part of ['.list', '.filters', 'header.top']) assert.equal(await small.locator(part).isVisible(), false, part);
@@ -454,6 +487,8 @@ test('the list is beside the open event on a wide screen, and one pane at a time
 	await small.locator('[data-open-event]').waitFor({state: 'detached'});
 	await row(small, ids.YARD_FIRST).waitFor();
 	await small.waitForFunction(top => Math.abs(document.querySelector('main').scrollTop - top) < 80, at);
+	await settled(small);
+	assert.ok(Math.abs((await row(small, ids.YARD_FIRST).boundingBox()).y - place) < 4, 'its row is where it was, to the pixel: nothing was measured again while the list was away');
 	await row(small, ids.YARD_FIRST).tap();
 	await small.locator(`[data-open-event="${ids.YARD_FIRST}"]`).waitFor();
 	await back.click();
@@ -467,32 +502,54 @@ test('a list of 500 events opens quickly and stays quick to filter, unfold and s
 	const {page, state} = await open(t, {width: 1440, change: {events}, wait: false});
 	await page.locator('.dayhead').first().waitFor();
 	const frame = () => page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done(performance.now())))));
-	const timed = async act => {
+	// From an action to its result on screen: `there` waits for what the worker's answer brings.
+	const timed = async (act, there = () => {}) => {
 		const start = await page.evaluate(() => performance.now());
 		await act();
+		await there();
 		return Math.round(await frame() - start);
 	};
+	const heading = pattern => page.waitForFunction(source => new RegExp(source).test(document.querySelector('.list .list-head .what')?.innerText ?? ''), pattern.source);
+	const inDocument = () => page.locator('[data-event]').count();
+	// The heading and the Events link say 500 from the first moment, with one page read.
 	assert.match(await head(page).innerText(), /^500 events · \d+ worth a look$/);
-	const folded = (await shown(page)).length;
-	const times = {
-		// From the start of the page to the list of 500 on screen.
-		firstList: Math.round(await frame()),
-		filter: await timed(() => chip(page, 'Vehicle').click()),
-		clear: await timed(() => button(page, 'Clear filters').click()),
-		unfoldAll: await timed(() => button(page, 'Fold quiet').click())
-	};
-	assert.equal((await shown(page)).length, 500);
-	times.type = await timed(() => search(page).pressSequentially('street', {delay: 0}));
+	assert.equal(await page.locator('nav[aria-label="Camera views"] a[aria-current="page"] b').innerText(), '500');
+	const times = {firstList: Math.round(await frame())};
+	const firstPage = Number(/^([\d,]+) of 500 listed$/m.exec(await page.locator('.list-foot').innerText())[1]);
+	assert.ok(firstPage >= 50 && firstPage < 200, `the first page is the newest day or so: ${firstPage} events`);
+	// Pictures load as their rows come near: for the first screens, not for the page that was read.
+	const pictures = () => state.asked.filter(path => path.includes('thumb.jpg')).length;
+	await settled(page);
+	const firstPictures = pictures();
+	assert.ok(firstPictures <= await inDocument() && firstPictures < firstPage / 2, `${firstPictures} pictures requested for the first list`);
+	times.filter = await timed(() => chip(page, 'Vehicle').click(), () => heading(/ match · /));
+	times.clear = await timed(() => button(page, 'Clear filters').click(), () => heading(/^500 events · /));
+	const folded = await inDocument();
+	times.unfoldAll = await timed(() => button(page, 'Fold quiet').click(), () => page.locator('li.run').first().waitFor({state: 'detached'}));
+	const unfolded = await inDocument();
+	assert.ok(unfolded > folded && unfolded < 150, `${unfolded} rows in the document with nothing folded`);
+	times.type = await timed(() => search(page).pressSequentially('street', {delay: 0}), () => heading(/ match · /));
 	await search(page).fill('');
 	await page.waitForURL(url => !url.searchParams.has('q'));
-	times.scroll = await timed(() => page.locator('.list .pane-scroll').evaluate(el => el.scrollTo(0, el.scrollHeight)));
-	times.open = await timed(() => page.keyboard.press('Escape'));
+	await heading(/^500 events · /);
+	// The end of the list brings the page of older events, until every one is listed.
+	times.scroll = await timed(() => toEnd(page));
+	let pages = 1;
+	for (; await page.locator('.list-foot button').count(); pages += 1) {
+		assert.ok(pages < 20, 'the list comes to its end');
+		await toEnd(page);
+	}
+	assert.equal(await page.locator('.list-foot').innerText(), 'That is every stored event: 500.');
+	assert.ok(await inDocument() < 150, 'the rows away from the screen are not in the document');
+	await page.locator('.list .pane-scroll').evaluate(el => el.scrollTo(0, 0));
+	await settled(page);
+	times.open = await timed(() => page.locator('[data-event]').first().click(), () => page.locator('[data-open-event]').waitFor());
+	await page.keyboard.press('Escape');
 	times.refresh = await timed(() => poll(page));
-	// Pictures load as their rows come near: far fewer than 500 were asked for.
-	const pictures = state.asked.filter(path => path.includes('thumb.jpg')).length;
-	console.log('500 events:', JSON.stringify({...times, rowsFolded: folded, rowsUnfolded: 500, picturesRequested: pictures}));
-	assert.ok(pictures < 200, `${pictures} pictures requested`);
-	assert.ok(await page.locator('.list-foot').innerText().then(text => text.includes('newest 500 events')));
-	for (const [what, ms] of Object.entries(times)) assert.ok(ms < 1500, `${what} took ${ms} ms`);
-	assert.ok(times.filter < 500 && times.refresh < 500, 'an interaction with 500 events stays well under half a second');
+	const requests = {page: state.count('events/page'), changes: state.count('events/changes'), wholeList: state.count('events')};
+	console.log('500 events:', JSON.stringify({...times, rowsFolded: folded, rowsUnfolded: unfolded, firstPage, firstPictures, picturesRequested: pictures(), ...requests}));
+	assert.equal(requests.wholeList, 0, 'never the whole list');
+	// Generous: the worker's answer is part of each, and it is this test's own process.
+	for (const [what, ms] of Object.entries(times)) assert.ok(ms < 3000, `${what} took ${ms} ms`);
+	assert.ok(times.filter < 1500 && times.refresh < 1500, 'an interaction with 500 events stays quick');
 });

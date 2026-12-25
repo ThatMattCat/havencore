@@ -20,7 +20,7 @@ const asked = (state, id) => state.pictures.filter(row => row.camera === id);
 const overflow = page => page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
 // The page reads again at once when its tab comes back to the front.
 async function poll(page) {
-	const answered = page.waitForResponse(response => response.url().includes('/camera-events/events?'));
+	const answered = page.waitForResponse(response => /camera-events\/events\/(changes|page)\?/.test(response.url()));
 	await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
 	await answered;
 }
