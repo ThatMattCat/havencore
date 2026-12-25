@@ -2,7 +2,8 @@
 
 The worker (`camera` in compose, `haven_camera.live`) owns the data. This
 only relays requests so the dashboard can reach it on the agent's port,
-including Range requests for video seeking.
+including Range requests for video seeking and the small JSON body of a
+camera's shapes (`PUT cameras/<id>/zones`).
 """
 
 import os
@@ -15,16 +16,25 @@ from fastapi.responses import StreamingResponse
 CAMERA_URL = os.environ.get("CAMERA_WORKER_URL", "http://camera:6020")
 _PATH = re.compile(r"^[A-Za-z0-9_./-]{1,200}$")
 _PASS = ("content-type", "content-length", "content-range", "accept-ranges", "cache-control", "x-frame-age-ms")
+_MAX_BODY = 256 * 1024
 _TIMEOUT = aiohttp.ClientTimeout(total=None, connect=5, sock_read=60)
 
 router = APIRouter(prefix="/camera-events")
 
 
-@router.api_route("/{path:path}", methods=["GET", "POST", "DELETE"])
+@router.api_route("/{path:path}", methods=["GET", "POST", "PUT", "DELETE"])
 async def relay(path: str, request: Request):
     if not _PATH.match(path) or ".." in path:
         raise HTTPException(404)
     headers = {"Range": request.headers["range"]} if "range" in request.headers else {}
+    data = None
+    if request.method == "PUT":
+        if int(request.headers.get("content-length") or 0) > _MAX_BODY:
+            raise HTTPException(413)
+        data = await request.body()
+        if len(data) > _MAX_BODY:
+            raise HTTPException(413)
+        headers["Content-Type"] = request.headers.get("content-type", "application/json")
     session = aiohttp.ClientSession(timeout=_TIMEOUT)
     try:
         upstream = await session.request(
@@ -32,6 +42,7 @@ async def relay(path: str, request: Request):
             f"{CAMERA_URL}/{path}",
             params=dict(request.query_params),
             headers=headers,
+            data=data,
         )
     except aiohttp.ClientError:
         await session.close()
