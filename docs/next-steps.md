@@ -91,11 +91,12 @@ still unverified.
   built from the report and the owner's household notes, which start
   empty. The answer is checked, and a failure stores "no verdict" with
   the reason. Stored events are judged again from their reports without
-  video, and after every re-tag. The 84 stored events: 70 `none` by rule,
-  4 `none` and 10 `notable` by the model, no `concern`, in 46 s. Judged
-  twice, no level changed. Checked against frames: the 14 model verdicts
-  say what the reports say. Three are not what the owner would call
-  them. A truck on the road was read as crossing onto the property over
+  video, and after every re-tag. The 85 stored events: 70 `none` by rule,
+  4 `none` and 11 `notable` by the model, no `concern`, in 47 to 50 s.
+  Judged twice, no level changed. Checked against frames: the 15 model
+  verdicts say what the reports say. Some are not what the owner would
+  call them. A manual recording's "person" is a still object the
+  analysis counted as moving, and its sentence says it did not move. A truck on the road was read as crossing onto the property over
   "Driveway Entrance 1" (`20261224-132428-front`), the owner's car
   leaving alone is `notable`, and eight back yard events are `notable`
   because a hood hid the face or the face matched nobody. With the

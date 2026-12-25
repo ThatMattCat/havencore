@@ -261,15 +261,22 @@ earlier shadow, pilot and Coral work was removed in 0.35.25 and is in git histor
     `CAMERA_VERDICT_URL` (default `http://vllm:8000/v1`),
     `CAMERA_VERDICT_TIMEOUT_S` (default 30) and `CAMERA_VERDICT_MODEL`
     (empty asks the server).
-  - **Measured on 2026-12-25** on the 84 stored events (72 front, 12 back
+  - **Measured on 2026-12-25** on the 85 stored events (73 front, 12 back
     yard): 34 `none` by `nothing_moving`, 36 `none` by `vehicles_outside`,
-    4 `none` and 10 `notable` by the model, no `concern`. All 84 took 46
-    to 47 s. The 14 model answers took 1.4 to 4.3 s each (median 2.4 s,
-    34 s together). Judged twice, no level changed and all 14 sentences
-    were the same. During a run the chat model answered a one-word
-    request in 0.34 to 0.60 s (0.35 to 0.40 s idle) and the assistant's
-    own chat endpoint in 2.1 to 6.3 s (1.8 to 3.5 s idle). All 276 video
-    and picture files kept their SHA-256.
+    4 `none` and 11 `notable` by the model, no `concern`. All 85 took 47
+    to 50 s. The 15 model answers took 1.4 to 4.9 s each (median 2.1 s,
+    35 to 37 s together). Judged twice, no level changed and 12 of the 15
+    sentences were word for word the same. During a run the chat model
+    answered a one-word request in 0.35 to 0.57 s (0.35 to 0.40 s idle)
+    and the assistant's own chat endpoint in 1.9 to 5.3 s (1.8 to 3.5 s
+    idle). All 276 video and picture files stored before the work kept
+    their SHA-256.
+  - **A new recording** (`20261224-191621-front`, manual) was judged 3 s
+    after its analysis without being asked. Its "person" is a still
+    object at the picture's edge: one face detection in 226 frames made
+    the analysis count it as moving. The message to the model says when
+    a subject stayed in one place, so the sentence reads "did not move so
+    may be an object". The level stays `notable`.
   - **Known weak points.** The front camera's two areas cover the lawn and
     the porch, so a person on the gravel or by the carport has no known
     position: the 03:21 walk with the name withheld is `notable`, not
@@ -277,7 +284,9 @@ earlier shadow, pilot and Coral work was removed in 0.35.25 and is in git histor
     as crossing onto the property (`20261224-132428-front`). The owner's
     car leaving alone is `notable` because nothing links it to the person
     recognised a minute earlier in another event. A person whose hood
-    hides the face is "no usable face" in every back yard event.
+    hides the face is "no usable face" in every back yard event. A
+    verdict is only as good as its report: a still object that the
+    analysis reads as a moving person is judged as a person.
   - **Unverified.** No stranger has been recorded, so "unknown person on
     the property at night is a concern" has not been seen on real video.
     No real event has a person inside a drawn property or door area.

@@ -81,6 +81,10 @@ cameras. Frigate stays the independent recorder. Build in this order:
      step 3.
    - The detector called a cat a "bear" once, and the type is passed to
      the model as detected.
+   - One face detection in 226 frames made the analysis count a still
+     object as a moving person (`20261224-191621-front`). Ask for a
+     usable face, or more than one detection, before "a face proves a
+     person" in `live_post.py`.
    - A stranger, a person inside a drawn property or door area, and the
      owner's own notes are untested on real events. Use the stored
      "Was this right?" answers to tune the prompt.
