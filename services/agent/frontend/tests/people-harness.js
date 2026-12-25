@@ -223,6 +223,15 @@ export async function faceService(page, {events = [], people = []} = {}) {
 				state.people.push(row);
 				return route.fulfill({status: 201, json: person(row)});
 			}
+			// An uploaded photo. `fate.upload` is the status that refuses it.
+			const upload = /^\/people\/([^/]+)\/images$/.exec(path);
+			if (upload) {
+				if (state.fate.upload) return route.fulfill({status: state.fate.upload, json: {detail: 'Refused'}});
+				const owner = state.people.find(p => p.id === upload[1]);
+				const image = photo(9500 + owner.images.length, {is_primary: !owner.images.length});
+				owner.images.push(image);
+				return route.fulfill({status: 201, json: {id: image.id, quality_score: image.quality_score, faces_detected: 1}});
+			}
 			const first = /^\/people\/([^/]+)\/images\/([^/]+)\/set-primary$/.exec(path);
 			if (first) {
 				const owner = state.people.find(p => p.id === first[1]);
@@ -232,17 +241,21 @@ export async function faceService(page, {events = [], people = []} = {}) {
 			const photos = /^\/people\/([^/]+)\/images\/bulk\/v1\/delete$/.exec(path);
 			if (photos) {
 				const owner = state.people.find(p => p.id === photos[1]);
+				const before = owner.images.length;
 				const results = body.ids.map(id => {
 					const image = owner.images.find(i => i.id === id);
 					const status = state.fate[id] ?? (!image ? 'missing' : image.is_primary ? 'protected' : 'deleted');
-					if (status === 'deleted') owner.images = owner.images.filter(i => i.id !== id);
+					// An automatic photo goes with the photo it was learned from.
+					if (status === 'deleted') owner.images = owner.images.filter(i => i.id !== id && i.learned_from !== id);
 					return {id, status};
 				});
 				const deleted = results.filter(r => r.status === 'deleted').length;
-				return route.fulfill({json: {results, deleted, removed: deleted}});
+				return route.fulfill({json: {results, deleted, removed: before - owner.images.length}});
 			}
 			return posts[path] ? route.fulfill({json: posts[path](body)}) : route.fallback();
 		}
+		if (state.gates[path]) await state.gates[path];
+		if (state.away.has(path)) return route.fulfill({status: 503, json: {detail: 'Face service unavailable'}});
 		if (path === '/detections') {
 			state.lists.push(url.search);
 			if (state.down) return route.fulfill({status: 503, json: {detail: 'Face service unavailable'}});
@@ -277,8 +290,6 @@ export async function faceService(page, {events = [], people = []} = {}) {
 				people: tally(rows, 'person_id')
 			}});
 		}
-		if (state.gates[path]) await state.gates[path];
-		if (state.away.has(path)) return route.fulfill({status: 503, json: {detail: 'Face service unavailable'}});
 		if (path === '/people') return route.fulfill({json: state.people.map(person)});
 		const owner = state.people.find(p => path === '/people/' + p.id || path === `/people/${p.id}/gallery/v1`);
 		if (owner && path.endsWith('/gallery/v1')) {
