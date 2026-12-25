@@ -680,6 +680,18 @@ class Database:
             ))
         return dict(row) | {"image_count": count}
 
+    async def set_access_levels(self, person_ids: list[UUID], access_level: str) -> set[UUID]:
+        """Set one access level on several profiles. Returns the profiles found."""
+        assert self.pool is not None
+        rows = await self.pool.fetch(
+            """
+            UPDATE people SET access_level = $2, updated_at = now()
+            WHERE id = ANY($1::uuid[]) RETURNING id
+            """,
+            person_ids, access_level,
+        )
+        return {row["id"] for row in rows}
+
     # --- detections ----------------------------------------------------
 
     async def resolve_match(self, match, *, conn=None):

@@ -16,6 +16,7 @@ from typing import Annotated, Optional
 from fastapi import APIRouter, Body, Depends, Header, HTTPException, Path as PathParam, Query
 from fastapi.responses import Response
 
+import bulk
 import gallery
 import pipeline
 import review
@@ -339,6 +340,27 @@ async def apply_cleanup(body: review_groups.Delete, response: Response, phone: P
         raise HTTPException(403, "Dashboard only")
     response.headers["Cache-Control"] = "private, no-store"
     return await review_groups.purge(body)
+
+
+@router.post("/detections/bulk/v1/delete")
+async def delete_selected(body: bulk.Events, response: Response, phone: Phone = None):
+    bulk.dashboard_only(phone)
+    response.headers["Cache-Control"] = "private, no-store"
+    return await bulk.delete_events(body)
+
+
+@router.post("/detections/bulk/v1/preview")
+async def preview_selected(body: bulk.Ids, response: Response, phone: Phone = None):
+    bulk.dashboard_only(phone)
+    response.headers["Cache-Control"] = "private, no-store"
+    return await bulk.previews(body)
+
+
+@router.post("/detections/bulk/v1/review")
+async def review_selected(body: bulk.Reviews, response: Response, phone: Phone = None):
+    bulk.dashboard_only(phone)
+    response.headers["Cache-Control"] = "private, no-store"
+    return await bulk.reviews(body)
 
 
 @router.post("/detections/{detection_id}/reject", response_model=DetectionOut)

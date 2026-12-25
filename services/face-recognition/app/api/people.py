@@ -11,6 +11,7 @@ import cv2
 import numpy as np
 from fastapi import APIRouter, File, Form, Header, HTTPException, Path as PathParam, Response, UploadFile
 
+import bulk
 import config
 import curation
 import gallery
@@ -38,6 +39,7 @@ logger = logging.getLogger("face-recognition.api.people")
 
 router = APIRouter(prefix="/api/people", tags=["people"])
 
+Phone = Annotated[uuid.UUID | None, Header(alias="X-Haven-Review-Phone")]
 
 ENROLLMENT_DIR = Path(config.SNAPSHOT_DIR) / "enrollments"
 
@@ -95,6 +97,18 @@ async def update_person(
     if row is None:
         raise HTTPException(status_code=404, detail="person not found")
     return PersonOut(**row)
+
+
+@router.post("/bulk/v1/access")
+async def set_access_levels(body: bulk.Access, response: Response, phone: Phone = None):
+    """The access level change of the single update, for several profiles at once."""
+    bulk.dashboard_only(phone)
+    response.headers["Cache-Control"] = "private, no-store"
+    found = await db.set_access_levels(body.ids, body.access_level)
+    return dict(
+        results=[dict(id=key, status="updated" if key in found else "missing") for key in body.ids],
+        updated=len(found),
+    )
 
 
 @router.get("/{person_id}/gallery/v1")
@@ -295,17 +309,51 @@ async def delete_face_image(
     Refuses to delete a row marked is_primary — caller should set-primary
     on a different image first so the gallery always has a primary.
     """
+    await _withdraw_image(person_id, face_image_id)
+    return FaceImageDeleteResult(id=face_image_id)
+
+
+async def _withdraw_image(person_id: uuid.UUID, face_image_id: uuid.UUID) -> int:
+    """One reference and its automatic descendants, in one transaction. Returns the photos removed."""
     async with gallery.write() as conn:
         image = await conn.fetchrow("""
             SELECT * FROM face_images WHERE id=$1 AND person_id=$2 FOR UPDATE
         """, face_image_id, person_id)
         if not image:
             raise HTTPException(404, "face image not found")
-        await gallery.withdraw(conn, [image], person_id, image["detection_id"])
+        removed = await gallery.withdraw(conn, [image], person_id, image["detection_id"])
         if image["detection_id"]:
             await conn.execute("UPDATE face_detections SET embedding_contributed=false WHERE id=$1",
                                image["detection_id"])
-    return FaceImageDeleteResult(id=face_image_id)
+    return removed
+
+
+@router.post("/{person_id}/images/bulk/v1/delete")
+async def delete_face_images(person_id: uuid.UUID, body: bulk.Images, response: Response, phone: Phone = None):
+    """Delete several references with the single delete's checks, one result each.
+
+    `protected` is the single route's 409: the photo or one of its automatic
+    descendants is the primary. `missing` covers a photo that an earlier
+    item of the same request already withdrew as a descendant. `removed`
+    counts those descendants too.
+    """
+    bulk.dashboard_only(phone)
+    response.headers["Cache-Control"] = "private, no-store"
+    if await db.get_person(person_id) is None:
+        raise HTTPException(status_code=404, detail="person not found")
+    results, removed = [], 0
+    for key in body.ids:
+        try:
+            removed += await _withdraw_image(person_id, key)
+            status = "deleted"
+        except HTTPException as error:
+            status = {404: "missing", 409: "protected"}.get(error.status_code, "failed")
+        except Exception:
+            # Earlier photos are already withdrawn. Never lose their results.
+            logger.exception("Bulk gallery delete failed for one photo")
+            status = "failed"
+        results.append(dict(id=key, status=status))
+    return dict(results=results, deleted=sum(r["status"] == "deleted" for r in results), removed=removed)
 
 
 @router.post(
