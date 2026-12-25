@@ -62,7 +62,8 @@ function video(route) {
 
 /**
  * Answer the camera worker's routes from memory. `state` holds the data,
- * every request, and switches a test can set:
+ * every request (`reads` by path, `asked` with the query, `writes`), and
+ * switches a test can set:
  *   refuse['DELETE events/<id>'] = {status, detail}   answer one route with an error
  *   away.add(id)       the event is on a share that is unavailable (503)
  *   down = true        the worker does not answer at all
@@ -72,7 +73,7 @@ export async function cameraService(page, change = {}) {
 	const state = {
 		health: clone(data.health), events: clone(data.events), zones: clone(data.zones), notes: clone(data.notes),
 		available: clone(data.available), people: [{id: 'person-a', name: 'Resident A'}, {id: 'person-b', name: 'Resident B'}],
-		reads: [], writes: [], refuse: {}, away: new Set(), down: false, gates: {},
+		reads: [], asked: [], writes: [], refuse: {}, away: new Set(), down: false, gates: {},
 		hold(key) {
 			let release;
 			state.gates[key] = new Promise(resolve => (release = resolve));
@@ -99,7 +100,10 @@ export async function cameraService(page, change = {}) {
 		const path = url.pathname.slice(API.length);
 		const method = request.method();
 		const key = method + ' ' + path;
-		if (method === 'GET') state.reads.push(path);
+		if (method === 'GET') {
+			state.reads.push(path);
+			state.asked.push(path + url.search);
+		}
 		else state.writes.push({method, path, query: url.search, body: request.postDataJSON()});
 		if (state.gates[key]) await state.gates[key];
 		if (state.down) return json(route, {detail: 'Camera worker unavailable'}, 503);

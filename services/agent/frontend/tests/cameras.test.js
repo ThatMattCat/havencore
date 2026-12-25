@@ -19,6 +19,12 @@ async function poll(page) {
 	await answered;
 }
 const posts = (state, path) => state.writes.filter(write => write.path === path);
+// One choice in the Who, Where or Camera menu.
+async function choose(page, menu, option) {
+	await page.locator(`.chip.menu[data-menu="${menu}"]`).click();
+	await page.getByRole('menuitemcheckbox', {name: option}).click();
+	await page.keyboard.press('Escape');
+}
 
 // Where things are. A browser far from the home's time zone, so that a page
 // which uses the browser's clock shows it.
@@ -47,10 +53,10 @@ const painted = page => page.locator('.stage canvas').evaluate(canvas =>
 test('the list opens an event with its clip, overlays, subjects and verdict', async t => {
 	const {page} = await open(t);
 	await row(page, ids.NIGHT).waitFor();
-	assert.equal(await rows(page).count(), 10);
-	await page.getByText('1 of 11 hidden').waitFor();
+	assert.equal(await rows(page).count(), 11);
+	await page.getByText('11 events', {exact: true}).waitFor();
 	// The home's clock, though this browser is seventeen hours ahead of it.
-	await row(page, ids.NIGHT).getByText('Jan 12, 3:21:10 AM').waitFor();
+	await row(page, ids.NIGHT).getByText('03:21', {exact: true}).waitFor();
 	await row(page, ids.NIGHT).getByText('Front porch').waitFor();
 	await page.getByRole('status').getByText('2 cameras watching').waitFor();
 	await page.getByRole('link', {name: 'Front porch is recording'}).waitFor();
@@ -79,22 +85,6 @@ test('the list opens an event with its clip, overlays, subjects and verdict', as
 	assert.ok(await painted(page), 'zones drawn');
 	await button(event, 'Jump').last().click();
 	assert.equal(await video.evaluate(el => el.currentTime), 1);
-});
-
-test('camera, verdict and nothing-moving filters narrow the list', async t => {
-	const {page} = await open(t);
-	await row(page, ids.NIGHT).waitFor();
-	await page.getByLabel('Camera', {exact: true}).selectOption({label: 'Back yard'});
-	assert.equal(await rows(page).count(), 5);
-	await page.getByLabel('Verdict', {exact: true}).selectOption({label: 'Concern'});
-	assert.deepEqual(await rows(page).evaluateAll(list => list.map(el => el.dataset.event)), [ids.CONCERN]);
-	await page.getByLabel('Camera', {exact: true}).selectOption({label: 'All cameras'});
-	await page.getByLabel('Verdict', {exact: true}).selectOption({label: 'No verdict'});
-	assert.deepEqual(await rows(page).evaluateAll(list => list.map(el => el.dataset.event)), [ids.RECORDING, ids.ANALYSING, ids.NO_VERDICT]);
-	await page.getByLabel('Verdict', {exact: true}).selectOption({label: 'Any verdict'});
-	await page.getByLabel('Hide events with nothing moving').uncheck();
-	assert.equal(await rows(page).count(), 11);
-	await page.getByText('1 of 11 have nothing moving').waitFor();
 });
 
 test('a delete the worker refuses says why and leaves the event open', async t => {
@@ -131,7 +121,7 @@ test('a delete the worker refuses says why and leaves the event open', async t =
 
 test('an event on an unavailable share, or one that is gone, says so instead of opening to nothing', async t => {
 	const {page, state} = await open(t, 'events', {change: {away: new Set([ids.AWAY])}});
-	await row(page, ids.AWAY).getByText(/share unavailable/).waitFor();
+	await row(page, ids.AWAY).getByText(/share, which is unavailable/).waitFor();
 	await row(page, ids.AWAY).click();
 	const gone = page.locator(`[data-open-event="${ids.AWAY}"]`);
 	await gone.getByText(/stored on the share, which is unavailable/).waitFor();
@@ -347,9 +337,10 @@ test('the Zones editor loads a camera\'s shapes and writes them only on Save', a
 
 test('the open event and the filters are in the address: reload, Back and a pasted link all work', async t => {
 	const {page} = await open(t);
-	await page.getByLabel('Camera', {exact: true}).selectOption({label: 'Back yard'});
-	await page.getByLabel('Hide events with nothing moving').uncheck();
-	await page.waitForURL(url => url.search === '?cam=yard&quiet=1');
+	await row(page, ids.NIGHT).waitFor();
+	await choose(page, 'cam', 'Back yard');
+	await button(page, 'Fold quiet').click();
+	await page.waitForURL(url => url.search === '?cam=yard&fold=0');
 	await show(page, ids.YARD_FIRST);
 	await page.waitForURL(url => url.searchParams.get('event') === ids.YARD_FIRST);
 	assert.equal(await row(page, ids.YARD_FIRST).getAttribute('aria-current'), 'true');
@@ -358,14 +349,14 @@ test('the open event and the filters are in the address: reload, Back and a past
 	await page.locator(`[data-open-event="${ids.YARD_NEXT}"]`).getByText(/Probably Resident A, carried over from the event at 17:42:30/).first().waitFor();
 	await page.reload();
 	await page.locator(`[data-open-event="${ids.YARD_NEXT}"]`).getByText(/Probably Resident A/).first().waitFor();
-	assert.equal(await page.getByLabel('Camera', {exact: true}).inputValue(), 'yard');
-	assert.equal(await page.getByLabel('Hide events with nothing moving').isChecked(), false);
+	assert.match(await page.locator('.chip.menu[data-menu="cam"]').innerText(), /^Camera\s*Back yard$/);
+	assert.equal(await button(page, 'Fold quiet').getAttribute('aria-pressed'), 'false');
 	assert.equal(await rows(page).count(), 5);
 	await page.goBack();
 	await page.locator(`[data-open-event="${ids.YARD_FIRST}"]`).getByText('Resident A was in the back yard.').waitFor();
 	await page.goBack();
 	await page.locator('[data-open-event]').waitFor({state: 'detached'});
-	assert.equal(new URL(page.url()).search, '?cam=yard&quiet=1');
+	assert.equal(new URL(page.url()).search, '?cam=yard&fold=0');
 	await page.goForward();
 	await page.locator(`[data-open-event="${ids.YARD_FIRST}"]`).waitFor();
 	// Close puts the focus back on the event's row.
@@ -374,15 +365,15 @@ test('the open event and the filters are in the address: reload, Back and a past
 	assert.equal(await page.evaluate(() => document.activeElement?.dataset.event), ids.YARD_FIRST);
 
 	// A link from elsewhere, with a filter that would hide the event it opens.
-	await page.goto(`${origin}/cameras?event=${ids.EMPTY}&level=none`);
+	await page.goto(`${origin}/cameras?event=${ids.EMPTY}&level=concern`);
 	await page.locator(`[data-open-event="${ids.EMPTY}"]`).getByText(/found nothing moving, so the video was not kept/).waitFor();
-	assert.equal(await page.getByLabel('Verdict', {exact: true}).inputValue(), 'none');
-	assert.equal(await row(page, ids.EMPTY).count(), 1, 'the open event stays in the list');
+	assert.equal(await page.getByRole('button', {name: /^Concern/}).getAttribute('aria-pressed'), 'true');
+	assert.deepEqual(await rows(page).evaluateAll(list => list.map(el => el.dataset.event)), [ids.EMPTY, ids.CONCERN], 'the open event stays in the list');
 	// An address this page cannot read is ignored, not shown as an error.
 	await page.goto(`${origin}/cameras?event=../../x&level=loud&cam=`);
 	await row(page, ids.NIGHT).waitFor();
 	assert.equal(await page.locator('[data-open-event]').count(), 0);
-	assert.equal(await rows(page).count(), 10);
+	assert.equal(await rows(page).count(), 11);
 });
 
 test('Events, Live, Zones and Settings are pages of their own with one header', async t => {

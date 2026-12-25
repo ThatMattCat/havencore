@@ -51,6 +51,15 @@ export const people = {
 /** Addresses of pictures and clips. */
 export const media = {
 	thumb: (id) => `${API}/events/${id}/thumb.jpg`,
+	/**
+	 * A list row's small picture: the crop around the subject that matters,
+	 * or the whole view when there is none. Its address names one version, so
+	 * the browser keeps it. A row without `thumbs` gets the first picture.
+	 * @param {{ id: string, thumbs?: { v: string } }} event @param {1 | 2} [size] 2 for a dense screen
+	 */
+	small: (event, size = 1) => event.thumbs?.v
+		? `${API}/events/${event.id}/thumb.jpg?kind=subject&size=${size}&v=${event.thumbs.v}`
+		: `${API}/events/${event.id}/thumb.jpg`,
 	video: (id) => `${API}/events/${id}/video.mp4`,
 	original: (id) => `${API}/events/${id}/clear/0.mp4`,
 	face: (id, file) => `${API}/events/${id}/faces/${file}.jpg`,

@@ -1,8 +1,8 @@
-// The Cameras pages' plain modules: times on the home's clock, the address,
-// subjects and the box between two analysed samples. Invented data only.
+// The Cameras pages' plain modules: times on the home's clock, subjects and
+// the box between two analysed samples. Invented data only. The list and the
+// address are in cameras-list-logic.test.js.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { href, listed, readEvent, readFilters } from '../src/lib/cameras/address.js';
 import { ApiError, whyNot } from '../src/lib/cameras/api.js';
 import { cameraOf, clockOf, homeOffset, isEmpty, joinWord, levelOf, opener, when } from '../src/lib/cameras/format.js';
 import { boxAt } from '../src/lib/cameras/overlay.js';
@@ -10,7 +10,6 @@ import { faceNote, gapStart, seconds, shownSubjects, speciesNote, startOf, subje
 import { cameraFixtures, ids } from './fixtures-cameras.js';
 
 const detail = id => cameraFixtures['/camera-events/events/' + id];
-const events = cameraFixtures['/camera-events/events']; // the list's rows
 
 test('an event\'s times are on the home\'s clock, whatever the browser\'s zone', () => {
 	const night = {id: '20270112-032110-porch', started_at: '2027-01-12T11:21:10+00:00'};
@@ -40,30 +39,6 @@ test('words for verdicts, joins, openers and empty events', () => {
 	assert.ok(isEmpty({state: 'analysed', tracks: 0, faces: 0, names: []}));
 	assert.ok(!isEmpty({state: 'analysed', tracks: 2}));
 	assert.ok(!isEmpty({state: 'recording'}));
-});
-
-test('the address holds the open event and the filters, and drops what it cannot read', () => {
-	const read = query => readFilters(new URLSearchParams(query));
-	assert.deepEqual(read(''), {cam: '', level: '', quiet: false});
-	assert.deepEqual(read('cam=yard&level=concern&quiet=1'), {cam: 'yard', level: 'concern', quiet: true});
-	assert.deepEqual(read('level=loud&quiet=yes'), {cam: '', level: '', quiet: false});
-	assert.equal(readEvent(new URLSearchParams('event=20270111-174400-yard')), '20270111-174400-yard');
-	assert.equal(readEvent(new URLSearchParams('event=../../health')), '');
-	const url = new URL('http://dash/cameras?cam=yard&event=20270111-174400-yard&from=push');
-	assert.equal(href(url, {event: ''}), '/cameras?cam=yard&from=push');
-	assert.equal(href(url, {cam: '', level: 'none', quiet: true}), '/cameras?event=20270111-174400-yard&from=push&level=none&quiet=1');
-	assert.equal(href(new URL('http://dash/cameras?quiet=1'), {quiet: false}), '/cameras');
-});
-
-test('the list follows the filters and never hides the open event', () => {
-	const all = {cam: '', level: '', quiet: false};
-	assert.equal(listed(events, all).shown.length, 10);
-	assert.equal(listed(events, all).empty, 1);
-	assert.equal(listed(events, {...all, quiet: true}).shown.length, 11);
-	assert.deepEqual(listed(events, all, ids.EMPTY).shown.map(e => e.id).includes(ids.EMPTY), true);
-	assert.deepEqual(listed(events, {...all, cam: 'yard', level: 'concern'}).shown.map(e => e.id), [ids.CONCERN]);
-	assert.deepEqual(listed(events, {...all, level: 'unknown'}).shown.map(e => e.id), [ids.RECORDING, ids.ANALYSING, ids.NO_VERDICT]);
-	assert.deepEqual(listed(events, {...all, cam: 'attic'}), {matching: [], empty: 0, shown: []});
 });
 
 test('subjects gather their track pieces and faces', () => {

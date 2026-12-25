@@ -1,24 +1,36 @@
-// The Events view's state in the address: the open event and the filters.
-// /cameras?event=<id>&cam=<camera>&level=<verdict>&quiet=1
+// The Events view's state in the address: the open event, the filters and
+// the search.
+// /cameras?event=<id>&level=notable,concern&has=person&who=unknown&tag=at_door&cam=front&look=1&q=parcel&fold=0
 // No framework, so tests can use it.
-import { isEmpty, levelOf } from './format.js';
+import { read, write } from '../ui/chips.js';
+import { GROUPS } from './list.js';
 
-export const LEVEL_VALUES = ['concern', 'notable', 'none', 'unknown'];
+export { listed } from './list.js';
 
 /**
  * @typedef {object} Filters
- * @property {string} cam     A camera's id, or '' for all.
- * @property {string} level   One of LEVEL_VALUES, or '' for any verdict.
- * @property {boolean} quiet  Show events with nothing moving too.
+ * @property {Record<string, string[]>} chosen  The pressed chips, by group: level, has, who, tag, cam.
+ * @property {boolean} look   Only what is worth a look.
+ * @property {string} q       The search.
+ * @property {boolean} fold   Fold runs of quiet events. On unless the address says `fold=0`.
  */
+
+const MAX_VALUES = 20;
 
 /** @param {URLSearchParams} params @returns {Filters} */
 export function readFilters(params) {
-	const level = params.get('level') ?? '';
+	const chosen = read(GROUPS, params);
+	// Cameras and people are not known when the address is read, so their
+	// values are taken as they come, within reason.
+	for (const [group, values] of Object.entries(chosen)) {
+		chosen[group] = values.filter((value) => value.length <= 100).slice(0, MAX_VALUES);
+		if (!chosen[group].length) delete chosen[group];
+	}
 	return {
-		cam: (params.get('cam') ?? '').slice(0, 100),
-		level: LEVEL_VALUES.includes(level) ? level : '',
-		quiet: params.get('quiet') === '1'
+		chosen,
+		look: params.get('look') === '1',
+		q: (params.get('q') ?? '').slice(0, 100),
+		fold: params.get('fold') !== '0'
 	};
 }
 
@@ -38,22 +50,13 @@ export function href(url, change) {
 	const now = { ...readFilters(url.searchParams), event: readEvent(url.searchParams), ...change };
 	const set = (key, value) => (value ? next.searchParams.set(key, value) : next.searchParams.delete(key));
 	set('event', now.event);
-	set('cam', now.cam);
-	set('level', now.level);
-	set('quiet', now.quiet ? '1' : '');
+	write(GROUPS, now.chosen, next.searchParams);
+	set('look', now.look ? '1' : '');
+	set('q', now.q.trim() ? now.q : '');
+	set('fold', now.fold ? '' : '0');
+	next.searchParams.delete('quiet'); // the list before folding had this
 	return next.pathname + next.search;
 }
 
-/**
- * The rows the list shows for these filters, and what the filter line says.
- * The open event stays in the list when "nothing moving" would hide it.
- * @param {readonly any[]} events @param {Filters} filters @param {string} [open]
- */
-export function listed(events, filters, open = '') {
-	const matching = events.filter(
-		(e) => (!filters.cam || e.camera === filters.cam) && (!filters.level || (levelOf(e.verdict) || 'unknown') === filters.level)
-	);
-	const empty = matching.filter(isEmpty).length;
-	const shown = filters.quiet ? matching : matching.filter((e) => !isEmpty(e) || e.id === open);
-	return { matching, empty, shown };
-}
+/** The address with every filter and the search removed. The open event and the folding stay. */
+export const cleared = (url) => href(url, { chosen: {}, look: false, q: '' });

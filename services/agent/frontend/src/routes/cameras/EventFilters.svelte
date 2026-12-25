@@ -1,32 +1,122 @@
 <script>
-	// Which events the list shows: one camera, one verdict, and whether those
-	// with nothing moving are in it. The page keeps the choices in the address.
-	import { LEVEL_WORDS } from '$lib/ui/words.js';
-	import { LEVEL_VALUES } from '$lib/cameras/address.js';
-	import { worker } from '$lib/cameras/worker.svelte.js';
+	// The search and the filter chips above the list. The page keeps the
+	// choices in the address; this part shows them with their counts.
+	import { Car, Cctv, Eye, Link2, MapPin, PawPrint, Search, UserRound, UserRoundCheck, UserRoundSearch, UsersRound } from '$lib/icons';
+	import FilterChips from '$lib/ui/FilterChips.svelte';
+	import { filtered } from '$lib/cameras/list.js';
 
 	let {
-		filters, // { cam, level, quiet }
-		rows, // { matching, empty, shown }
+		filters, // from address.js readFilters()
+		groups, // from list.js groupsFor()
+		rows, // from list.js listed(): the counts
 		onchange // (change) => void
 	} = $props();
+
+	const TYPING_MS = 160;
+	const LOOKS = {
+		level: { options: { concern: { tone: 'var(--danger)' }, notable: { tone: 'var(--amber)' }, none: { tone: '#7d86a3' }, unknown: { tone: '#7d86a3', hollow: true } } },
+		has: { options: { person: { icon: UserRound }, vehicle: { icon: Car }, animal: { icon: PawPrint } } },
+		who: {
+			icon: UsersRound, note: 'People named in the listed events are offered here.',
+			options: { recognised: { icon: UserRoundCheck }, carried: { icon: Link2 }, unknown: { icon: UserRoundSearch }, noface: { icon: UserRound } }
+		},
+		tag: { icon: MapPin },
+		cam: { icon: Cctv }
+	};
+
+	// The groups with their icons and dots, in two rows: verdicts beside the
+	// search, then what an event contains and the three menus.
+	const dressed = $derived(groups.map((group) => {
+		const look = LOOKS[group.id] ?? {};
+		return {
+			...group, icon: look.icon, note: look.note,
+			options: group.options.map((option) => ({ ...option, ...(look.options?.[option.value] ?? (option.person ? { icon: UserRoundCheck } : {})) }))
+		};
+	}));
+	const first = $derived(dressed.filter((group) => group.id === 'level'));
+	const second = $derived(dressed.filter((group) => group.id !== 'level'));
+
+	// The field shows what is typed at once; the address follows a moment later.
+	let input = $state();
+	let text = $state('');
+	let sent = '';
+	let timer;
+	$effect(() => {
+		const q = filters.q;
+		if (q !== sent) text = sent = q;
+	});
+	function type(value) {
+		text = value;
+		clearTimeout(timer);
+		timer = setTimeout(() => onchange({ q: (sent = text) }), TYPING_MS);
+	}
+	function fieldKeys(event) {
+		if (event.key !== 'Escape') return;
+		if (text) {
+			event.preventDefault();
+			clearTimeout(timer);
+			text = sent = '';
+			onchange({ q: '' });
+		} else input.blur();
+	}
+
+	/** Put the focus in the search field. */
+	export function focus() {
+		input?.focus();
+		input?.select();
+	}
+
+	const chips = (chosen) => onchange({ chosen });
+	const clearAll = () => {
+		clearTimeout(timer);
+		text = sent = '';
+		onchange({ chosen: {}, look: false, q: '' });
+	};
 </script>
 
-{#if worker.cameras.length > 1 || filters.cam}
-	<select class="field" aria-label="Camera" value={filters.cam} onchange={(e) => onchange({ cam: e.currentTarget.value })}>
-		<option value="">All cameras</option>
-		{#each worker.cameras as cam (cam.id)}<option value={cam.id}>{cam.name}</option>{/each}
-		{#if filters.cam && worker.loaded && !worker.cameras.some((cam) => cam.id === filters.cam)}<option value={filters.cam}>{filters.cam}</option>{/if}
-	</select>
-{/if}
-<select class="field" aria-label="Verdict" value={filters.level} onchange={(e) => onchange({ level: e.currentTarget.value })}>
-	<option value="">Any verdict</option>
-	{#each LEVEL_VALUES as level (level)}<option value={level}>{LEVEL_WORDS[level]}</option>{/each}
-</select>
-<span class="grow"></span>
-<label class="check">
-	<input type="checkbox" checked={!filters.quiet} onchange={(e) => onchange({ quiet: !e.currentTarget.checked })} /> Hide events with nothing moving
-</label>
-{#if rows.empty}
-	<span class="meta">{rows.empty} of {rows.matching.length} {filters.quiet ? 'have nothing moving' : 'hidden'}</span>
-{/if}
+<div class="filters">
+	<label class="search">
+		<Search aria-hidden="true" />
+		<input
+			type="search" placeholder="Search names, cameras, reasons" aria-label="Search events" autocomplete="off" spellcheck="false"
+			bind:this={input} value={text} oninput={(e) => type(e.currentTarget.value)} onkeydown={fieldKeys}
+		/>
+		<kbd aria-hidden="true">/</kbd>
+	</label>
+	<div class="chipline">
+		<FilterChips groups={first} chosen={filters.chosen} counts={rows.counts} label="Verdict filters" onchange={chips} clear={false}>
+			{#snippet lead()}
+				<button class="chip lead" aria-pressed={filters.look} data-zero={rows.look === 0 ? '' : null} onclick={() => onchange({ look: !filters.look })}>
+					<Eye aria-hidden="true" />Worth a look<span class="n">{rows.look.toLocaleString('en')}</span>
+				</button>
+			{/snippet}
+		</FilterChips>
+		<FilterChips groups={second} chosen={filters.chosen} counts={rows.counts} label="Content filters" onchange={chips} dirty={filtered(filters)} onclear={clearAll} />
+	</div>
+</div>
+
+<style>
+	.filters { display: grid; grid-template-columns: minmax(210px, 300px) minmax(0, 1fr); gap: 8px 12px; align-items: center; margin-bottom: 14px; }
+	.search { display: flex; align-items: center; gap: 10px; height: 38px; padding: 0 10px 0 12px; border-radius: 12px; background: var(--panel); border: 1px solid var(--edge); color: var(--muted); cursor: text; }
+	.search:focus-within { border-color: var(--accent); box-shadow: 0 0 0 3px #997dff16; }
+	.search :global(svg) { width: 16px; height: 16px; flex: none; }
+	.search input { flex: 1; background: none; border: 0; outline: 0; color: var(--heading); font-size: 14px; width: 100%; }
+	.search input::-webkit-search-cancel-button { display: none; }
+	kbd { font: 500 11px 'DM Sans Variable', system-ui, sans-serif; border: 1px solid var(--strong-edge); border-radius: 5px; padding: 1px 6px; }
+	.chipline { display: contents; }
+	/* One pane: the search has a row of its own. */
+	:global(.cameras:not(.wide)) .filters { grid-template-columns: minmax(0, 1fr); }
+	:global(.cameras:not(.wide)) .search { max-width: 420px; }
+	.chipline > :global(.chips:last-child) { grid-column: 1 / -1; }
+	@media (max-width: 640px) {
+		.filters { display: block; margin-bottom: 12px; }
+		.search { height: 44px; margin-bottom: 10px; }
+		:global(.cameras:not(.wide)) .search { max-width: none; }
+		kbd { display: none; }
+		/* One row of chips that scrolls sideways, to the edges of the screen. */
+		.chipline { display: flex; align-items: center; gap: 6px; overflow-x: auto; scrollbar-width: none; margin-inline: calc(-1 * var(--gutter)); padding-inline: var(--gutter); scroll-padding-inline: var(--gutter); }
+		.chipline::-webkit-scrollbar { display: none; }
+		.chipline > :global(.chips) { display: contents; }
+		.chipline :global(.chips .clear) { margin-left: 0; flex: none; }
+	}
+</style>

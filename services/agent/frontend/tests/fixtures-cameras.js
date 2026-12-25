@@ -228,21 +228,28 @@ const details = [
 				zones: place('on the street the whole time', ['on_street'])}],
 			{zones: tagged()}
 		),
-		verdict: {level: null, error: 'the chat model did not answer', by: 'model', at: at(NO_VERDICT, 60000)}
+		verdict: {level: null, error: 'the chat model did not answer', by: 'model', at: at(NO_VERDICT, 60000)},
+		thumbs: null // stored before the small pictures were made
 	})
 ];
 
 /** The list row the worker makes of an event: counts instead of the report. */
 export function row(detail) {
-	const {fluent, clear, analysis: report, verdict, ...rest} = detail;
+	const {fluent, clear, analysis: report, verdict, thumbs, ...rest} = detail;
 	const names = [...new Set((report?.subjects ?? []).map((s) => s.name).filter(Boolean))];
 	const brief = verdict && {
 		at: verdict.at, by: verdict.by, level: verdict.level, reason: verdict.reason,
 		...(verdict.error ? {error: verdict.error} : {}),
 		...(verdict.stands === 'picture' ? {pictures: true, seen: verdict.picture.seen} : {})
 	};
+	// The small pictures: a crop around the first moving subject, or the whole view.
+	const shown = report?.subjects.find((s) => !s.static);
+	const small = thumbs === null || !report ? null : {
+		v: detail.id.replace(/\D/g, '').padEnd(16, '0').slice(0, 16), wide: [480, 135],
+		...(shown ? {shows: 'subject', subject: shown.id, label: shown.label, why: 'verdict', box: [0.38, 0.18, 0.62, 0.86], wide_box: [0.4, 0.3, 0.46, 0.7]} : {shows: 'wide'})
+	};
 	return {
-		...rest, ...(brief ? {verdict: brief} : {}), names,
+		...rest, ...(brief ? {verdict: brief} : {}), names, ...(small ? {thumbs: small} : {}),
 		...(report ? {
 			tracks: report.subjects.filter((s) => !s.static).length,
 			faces: report.tracks.reduce((sum, t) => sum + (t.faces?.length ?? 0), 0),
@@ -301,6 +308,49 @@ export const available = [
 ];
 
 export const events = details.toSorted((a, b) => (a.id < b.id ? 1 : -1));
+
+/**
+ * A long, mostly quiet history for the list: `count` invented events going
+ * back from `from` (the evening of 12 January), a few minutes apart. About one in
+ * six has a person or an animal in it; the rest are vehicles on the street and events
+ * in which nothing moved. The same call always gives the same events.
+ */
+export function crowd(count, from = Date.UTC(2027, 0, 12, 22, 40, 0)) {
+	const out = [];
+	let seed = 7;
+	const next = () => (seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648;
+	let clock = from;
+	for (let i = 0; i < count; i += 1) {
+		clock -= Math.round((4 + next() * 22) * 60000);
+		const stamp = new Date(clock).toISOString();
+		const camera = next() < 0.8 ? 'porch' : 'yard';
+		const id = `${stamp.slice(0, 10).replaceAll('-', '')}-${stamp.slice(11, 19).replaceAll(':', '')}-${camera}`;
+		const roll = i % 9 === 4 || i % 11 === 6 ? next() : 1;
+		const person = (extra = {}) => ({id: 's1', label: 'person', type: 'person', tracks: ['p1'], start: 0, end: 3000, face_frames: 20, face_usable: 0, faces: [], ...extra});
+		const faces = (n) => [track('p1', 'person', 0, 3000, [0.3, 0.3, 0.36, 0.8], [0.6, 0.3, 0.66, 0.8], {faces: Array.from({length: n}, (_, k) => face('p1-' + k, 1000))})];
+		const where = (tags) => camera === 'porch' ? {zones: place('', tags)} : {};
+		const report = camera === 'porch' ? {zones: tagged()} : {};
+		if (roll < 0.12) out.push(event(id, 'analysed', 52000, {labels: {person: 1}, clear_labels: {person: 1},
+			analysis: analysis(faces(0), [person(where(['on_property']))], report),
+			verdict: {level: 'concern', reason: 'A person who was not recognised stayed on the property for most of a minute.', by: 'model', at: at(id, 90000)}}));
+		else if (roll < 0.3) out.push(event(id, 'analysed', 44000, {labels: {person: 1}, clear_labels: {person: 1},
+			analysis: analysis(faces(1), [person({...where(['at_door', 'crossed_onto']), face_usable: 4, face_result: 'unknown_person', faces: ['p1-0']})], report),
+			verdict: {level: 'notable', reason: 'A person who was not recognised came to the door and left again.', by: 'model', at: at(id, 90000)}}));
+		else if (roll < 0.7) out.push(event(id, 'analysed', 38000, {labels: {person: 1, vehicle: 1}, clear_labels: {person: 1, vehicle: 1},
+			analysis: analysis(faces(1), [person({...where(['at_door', 'on_driveway']), name: i % 2 ? 'Resident A' : 'Resident B', face_result: 'identified', faces: ['p1-0']}),
+				{id: 's2', label: 'vehicle', type: 'car', tracks: [], start: 0, end: 2000, ...where(['on_driveway'])}], report),
+			verdict: {level: 'none', reason: `${i % 2 ? 'Resident A' : 'Resident B'} came home by car.`, by: 'rule:resident', at: at(id, 60000)}}));
+		else if (roll < 1) out.push(event(id, 'analysed', 27000, {labels: {animal: 1}, clear_labels: {animal: 1},
+			analysis: analysis([], [{id: 's1', label: 'animal', type: 'cat', tracks: [], start: 0, end: 2000, ...where(['on_property'])}], report),
+			verdict: {level: 'none', reason: 'A cat crossed the lawn.', by: 'model', at: at(id, 60000)}}));
+		else if (i % 3) out.push(event(id, 'analysed', 21000, {labels: {vehicle: 1 + (i % 2)}, clear_labels: {vehicle: 1 + (i % 2)},
+			analysis: analysis([], Array.from({length: 1 + (i % 2)}, (_, k) => ({id: 's' + k, label: 'vehicle', type: 'car', tracks: [], start: 0, end: 2000, ...where(['on_street'])})), report),
+			verdict: {level: 'none', reason: 'Only vehicles passing on the street.', by: 'rule:street', at: at(id, 30000)}}));
+		else out.push(event(id, 'empty', 19000, {has_video: false, labels: {}, clear_labels: {}, analysis: analysis([], [], report),
+			verdict: {level: 'none', reason: 'Nothing moved in this event.', by: 'rule:empty', at: at(id, 25000)}}));
+	}
+	return out;
+}
 
 /** Path-keyed answers for the plain fixture harness in dashboard.test.js. */
 export const cameraFixtures = {

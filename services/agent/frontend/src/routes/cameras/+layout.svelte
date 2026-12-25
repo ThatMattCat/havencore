@@ -5,6 +5,8 @@
 	import { page } from '$app/state';
 	import { Film, Shapes, SlidersHorizontal, Video } from '$lib/icons';
 	import Banner from '$lib/ui/Banner.svelte';
+	import { LIST_LIMIT } from '$lib/cameras/list.js';
+	import { shell } from '$lib/cameras/shell.svelte.js';
 	import { refresh, watch, worker } from '$lib/cameras/worker.svelte.js';
 
 	let { children } = $props();
@@ -18,17 +20,26 @@
 
 	onMount(watch);
 
+	// Wide enough for the list and the open event side by side. The page's
+	// own width decides, not the screen's: the sidebar can be folded away.
+	const TWO_PANES = 1000;
+	let width = $state(0);
+	$effect(() => {
+		shell.wide = width >= TWO_PANES;
+	});
+	const onEvents = $derived(page.url.pathname === '/cameras');
+
 	const cams = $derived(worker.cameras);
 	const recording = $derived(cams.filter((c) => c.event));
 	const archive = $derived(worker.health?.archive);
 </script>
 
-<div class="ui cameras">
+<div class="ui cameras" class:wide={shell.wide} class:fill={shell.wide && onEvents} class:solo={shell.solo} bind:clientWidth={width}>
 	<header class="top">
 		<h1>Cameras</h1>
 		<p class="status" role="status">
 			{#if worker.loaded}
-				<span class="say"><i class="dot ok"></i>{cams.length} {cams.length === 1 ? 'camera' : 'cameras'} watching</span>
+				<span class="say watching"><i class="dot ok"></i>{cams.length} {cams.length === 1 ? 'camera' : 'cameras'} watching</span>
 				{#each recording as cam (cam.id)}
 					<a class="say live" href="/cameras/live?cam={cam.id}"><i class="dot"></i>{cam.name} is recording</a>
 				{/each}
@@ -42,7 +53,10 @@
 		<nav class="sub-nav" aria-label="Camera views">
 			{#each views as view (view.href)}
 				{@const here = page.url.pathname === view.href}
-				<a href={view.href} class:active={here} aria-current={here ? 'page' : undefined}><view.icon size={16} aria-hidden="true" />{view.label}</a>
+				<a href={view.href} class:active={here} aria-current={here ? 'page' : undefined}>
+					<view.icon size={16} aria-hidden="true" /><span>{view.label}</span>
+					{#if view.href === '/cameras' && worker.loaded}<b aria-hidden="true">{worker.events.length.toLocaleString('en')}{worker.full ? '+' : ''}</b>{/if}
+				</a>
 			{/each}
 		</nav>
 	</header>
@@ -60,6 +74,12 @@
 
 <style>
 	.cameras { overflow-wrap: anywhere; }
+	/* Events on a wide page: the page is as tall as the screen, and its two panes scroll. */
+	.cameras.fill { height: 100%; min-height: 520px; display: flex; flex-direction: column; }
+	/* One pane with an event open: the event has the screen. */
+	.cameras.solo .top, .cameras.solo > :global(.banner) { display: none; }
+	.sub-nav a b { font-size: 11px; font-weight: 600; padding: 1px 7px; border-radius: 10px; background: var(--well); color: #c7c7e3; font-variant-numeric: tabular-nums; }
+	.sub-nav a[aria-current] b { background: var(--well-on); color: #d6c7ff; }
 	.top { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 22px; margin-bottom: 18px; }
 	h1 { font-size: 27px; font-weight: 650; color: var(--heading); }
 	.status { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 18px; font-size: 13px; color: var(--secondary); min-height: 20px; }
@@ -76,6 +96,7 @@
 		h1 { font-size: 22px; }
 		.sub-nav { width: 100%; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); margin-left: 0; }
 		.sub-nav a { min-height: 44px; padding-inline: 4px; }
+		.sub-nav a b, .say.watching { display: none; }
 		a.say { min-height: 44px; }
 	}
 	@media (max-width: 360px) {
