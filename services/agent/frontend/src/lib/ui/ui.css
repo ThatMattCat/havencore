@@ -138,7 +138,7 @@
 /* Selection: the drawn checkbox, the list heading, the notice line, a picked row */
 .ui .pick, .ui.pick { position: relative; display: grid; place-items: center; width: 30px; height: 30px; flex: none; cursor: pointer; border-radius: 9px; }
 .ui .pick input, .ui.pick input { position: absolute; inset: 0; opacity: 0; cursor: pointer; margin: 0; width: 100%; height: 100%; }
-.ui .pick span, .ui.pick span { width: 18px; height: 18px; border-radius: 6px; border: 1.5px solid #4b5170; background: var(--canvas); display: grid; place-items: center; transition: background-color .16s, border-color .16s; }
+.ui .pick span, .ui.pick span { pointer-events: none; width: 18px; height: 18px; border-radius: 6px; border: 1.5px solid #4b5170; background: var(--canvas); display: grid; place-items: center; transition: background-color .16s, border-color .16s; }
 .ui .pick:hover span, .ui.pick:hover span { border-color: var(--accent); }
 .ui .pick input:disabled, .ui.pick input:disabled { cursor: default; }
 .ui .pick input:disabled + span, .ui.pick input:disabled + span { opacity: .45; }
