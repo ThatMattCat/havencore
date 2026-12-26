@@ -24,6 +24,9 @@ from selene_agent.api.private_routes import HEADERS
 from selene_agent.utils.device_registry import Device
 
 KINDS = ("property", "street", "driveway", "door", "other", "ignore")
+# What lies on a line's inside: the property, the house, or this camera's view.
+# A line from before there were kinds, or of a kind not known here, is a boundary.
+LINE_KINDS = ("boundary", "doorway", "passage")
 # The worker samples about five boxes a second. A point is left out while every
 # box it stands for lies within this share of the picture of the line drawn
 # through the points kept. Each later step is tried only for an event whose
@@ -195,7 +198,10 @@ def _zones(tagged, shapes) -> dict:
     for row in (shapes.get("lines") if isinstance(shapes.get("lines"), list) else [])[:MAX_LINES]:
         shape = _shape(row, 2, 20)
         if shape:
-            lines.append(shape | {"inside": "left" if row.get("inside") == "left" else "right"})
+            lines.append(shape | {
+                "inside": "left" if row.get("inside") == "left" else "right",
+                "kind": row.get("kind") if row.get("kind") in LINE_KINDS else "boundary",
+            })
     return {"state": "current", "areas": areas, "lines": lines}
 
 

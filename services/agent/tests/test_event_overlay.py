@@ -56,7 +56,9 @@ def shapes(revision=4):
                dict(id="a3", name="Odd", kind="moat", points=[[0.2, 0.2], [0.3, 0.2], [0.3, 0.33333]]),
                dict(id="a4", name="Too few", kind="door", points=[[0.2, 0.2], [0.3, 0.2]])],
         lines=[dict(id="l1", name="Kerb", inside="left", points=[[0.0, 0.45], [1.0, 0.5]]),
-               dict(id="l2", name="Bent", inside="up", points=[[0.0, 0.1], [2, -1]]),
+               dict(id="l2", name="Bent", inside="up", kind="tunnel", points=[[0.0, 0.1], [2, -1]]),
+               dict(id="l4", name="Porch", inside="right", kind="doorway", points=[[0.2, 0.3], [0.3, 0.3]]),
+               dict(id="l5", name="Side", inside="left", kind="passage", points=[[0.9, 0.0], [0.9, 1.0]]),
                dict(id="l3", name="Bad", inside="left", points=[[0.0, 0.1], "x"])],
     )
 
@@ -133,8 +135,11 @@ async def test_overlay_is_what_the_phone_draws(client, worker):
             {"name": "Road", "kind": "ignore", "points": [[0.0, 0.0], [1.0, 0.0], [1.0, 0.2]]},
             {"name": "Odd", "kind": "other", "points": [[0.2, 0.2], [0.3, 0.2], [0.3, 0.3333]]},
         ], "lines": [
-            {"name": "Kerb", "inside": "left", "points": [[0.0, 0.45], [1.0, 0.5]]},
-            {"name": "Bent", "inside": "right", "points": [[0.0, 0.1], [1.0, 0.0]]},
+            # A line stored before there were kinds, and one of a kind not known here, are boundaries.
+            {"name": "Kerb", "inside": "left", "kind": "boundary", "points": [[0.0, 0.45], [1.0, 0.5]]},
+            {"name": "Bent", "inside": "right", "kind": "boundary", "points": [[0.0, 0.1], [1.0, 0.0]]},
+            {"name": "Porch", "inside": "right", "kind": "doorway", "points": [[0.2, 0.3], [0.3, 0.3]]},
+            {"name": "Side", "inside": "left", "kind": "passage", "points": [[0.9, 0.0], [0.9, 1.0]]},
         ]},
     }
     assert worker.calls == [f"/events/{WALK}", "/cameras/porch/zones"]
