@@ -21,7 +21,7 @@ import numpy as np
 import onnxruntime as ort
 from PIL import Image
 
-from . import species, thumbs, zones
+from . import corrections, species, thumbs, zones
 from . import subjects as grouping
 
 # YOLOX-L, Apache-2.0, from the Megvii-BaseDetection/YOLOX 0.1.1rc0 release.
@@ -882,6 +882,9 @@ def process(directory: Path):
     species.apply(data["analysis"])
     # One person in three pieces counts once.
     data["clear_labels"] = grouping.counts(data["analysis"])
+    # What the owner corrected on this event is found again on the new
+    # subjects and written onto them, or kept on the event as unattached.
+    corrections.apply(data)
     data["state"] = "analysed"
     report = data["analysis"]["detector"]
     if (

@@ -2,13 +2,19 @@
 	// One subject of an event as a card: what it is and how that is known,
 	// where it was, the parts it was seen in, and its saved faces with "Who is
 	// this?". Scores and other internals are behind "Details". Each correction
-	// sits next to what it corrects.
+	// sits next to what it corrects: "Yes, NAME" and "Not NAME" under Who, "Not
+	// a cat" with what it was under Kind. A correction is the owner's word on
+	// this event; it shows what the analysis had found and can be removed.
+	import { tick } from 'svelte';
 	import { Car, Check, ChevronRight, LocateFixed, PawPrint, Play, Shapes, UserRound, UserRoundCheck, X } from '$lib/icons';
 	import IdentityChip from '$lib/ui/IdentityChip.svelte';
 	import { media } from '$lib/cameras/api.js';
-	import { accepts, correct, opened } from '$lib/cameras/event.svelte.js';
+	import { accepts, animals, correct, opened, uncorrect } from '$lib/cameras/event.svelte.js';
 	import { clock, secondsOf } from '$lib/cameras/player.js';
-	import { detailRows, facesWords, gapAt, headingOf, identityOf, kindWords, partsWords, seconds, startOf, whereWords, whoWords } from '$lib/cameras/subjects.js';
+	import {
+		correctionOf, detailRows, facesWords, gapAt, headingOf, identityOf, kindWords, namedByOwner, partsWords, saidWords, seconds,
+		speciesShown, startOf, wasWords, whereWords, whoWords
+	} from '$lib/cameras/subjects.js';
 	import { idClock } from '$lib/cameras/words.js';
 	import NameFace from './NameFace.svelte';
 
@@ -39,6 +45,35 @@
 	const name = $derived(subject.name ?? subject.carried?.name ?? '');
 	const busy = $derived(opened.busy === 'correct');
 	const article = (word) => (/^[aeiou]/i.test(word) ? 'an' : 'a');
+
+	// The owner's corrections of this subject, where there are any.
+	const saidWho = $derived(correctionOf(subject, 'identity'));
+	const saidKind = $derived(correctionOf(subject, 'species'));
+	// "Not a cat": the species shown, or the detector's guess. '' when the analysis named none.
+	const called = $derived(speciesShown(subject));
+	const canKind = $derived(subject.label === 'animal' && !saidKind && accepts('species'));
+	const NOT_AN_ANIMAL = 'none';
+	let picking = $state(false);
+	let pick = $state('');
+	let picker = $state();
+	const choices = $derived(animals().filter((animal) => animal !== subject.species?.name));
+
+	async function askKind() {
+		pick = '';
+		picking = true;
+		await tick();
+		picker?.focus();
+	}
+
+	async function sayKind(e) {
+		e.preventDefault();
+		const body = { ...(called ? { wrong: true } : {}), ...(pick ? { species: pick } : {}) };
+		const wrong = called ? `not ${article(called)} ${called}` : '';
+		const done = pick === NOT_AN_ANIMAL ? 'Noted: this is not an animal.'
+			: pick ? `Noted: this is ${article(pick)} ${pick}${wrong && pick !== called ? `, ${wrong}` : ''}.`
+			: `Noted: this is ${wrong}.`;
+		if (await correct(event.id, subject.id, 'species', body, done)) picking = false;
+	}
 </script>
 
 <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions -->
@@ -52,7 +87,14 @@
 	<header>
 		<span class="avatar"><Icon aria-hidden="true" /></span>
 		<div class="id">
-			<h4>{heading}{#if who}<IdentityChip {who} bare />{/if}</h4>
+			<h4>
+				{heading}
+				{#if namedByOwner(subject)}<span class="mine">Named by you</span>
+				{:else}
+					{#if who}<IdentityChip {who} bare />{/if}
+					{#if saidWho || saidKind}<span class="mine">Corrected by you</span>{/if}
+				{/if}
+			</h4>
 			<small class="num">
 				{deciding ? 'Decided the verdict · ' : ''}{first === undefined ? 'never clearly in view' : `first seen ${at(first)}`} · {seconds(subject).toFixed(0)} s in view
 			</small>
@@ -84,24 +126,51 @@
 					{#if who === 'carried'}
 						<button class="btn sm" onclick={() => onfollow(subject.carried.event)}>Open the event at {idClock(subject.carried.event)}</button>
 					{/if}
-					<!-- Step 11: these appear once the worker accepts them. -->
-					{#if name && accepts('identity')}
-						{#if who === 'carried'}
-							<button class="btn sm" disabled={busy} onclick={() => correct(event.id, subject.id, 'identity', { confirm: true }, `Noted: this is ${name}.`)}><Check aria-hidden="true" />Yes, {name}</button>
-						{/if}
+					<!-- Only with a worker that stores them, and one correction at a time. -->
+					{#if name && !saidWho && accepts('identity')}
+						<button class="btn sm" disabled={busy} onclick={() => correct(event.id, subject.id, 'identity', { confirm: true }, `Noted: this is ${name}.`)}><Check aria-hidden="true" />Yes, {name}</button>
 						<button class="btn sm" disabled={busy} onclick={() => correct(event.id, subject.id, 'identity', { name: null }, `Noted: this is not ${name}.`)}><X aria-hidden="true" />Not {name}</button>
 					{/if}
 				</div>
+				{#if saidWho}
+					<div class="said" data-corrected="identity">
+						<p><b>{saidWords(subject, 'identity')}</b> {wasWords(subject, 'identity')}</p>
+						<button class="btn sm quiet" disabled={busy} onclick={() => uncorrect(event.id, subject.id, 'identity')}>Remove my correction</button>
+					</div>
+				{/if}
+				{#if saidWho || (name && accepts('identity'))}
+					<p class="hint">Your word is kept with this event and never teaches recognition. To teach it, use “Who is this?”.</p>
+				{/if}
 			</section>
 		{/if}
-		{#if kind}
+		{#if kind || saidKind || canKind}
 			<section>
 				<h5>Kind</h5>
-				<p>{kind}</p>
-				{#if subject.species?.name && accepts('species')}
-					<div class="fix">
-						<button class="btn sm" disabled={busy} onclick={() => correct(event.id, subject.id, 'species', { wrong: true }, `Noted: this is not ${article(subject.species.name)} ${subject.species.name}.`)}><X aria-hidden="true" />Not {article(subject.species.name)} {subject.species.name}</button>
+				{#if kind}<p>{kind}</p>{:else if !saidKind}<p>The analysis named no species.</p>{/if}
+				{#if saidKind}
+					<div class="said" data-corrected="species">
+						<p><b>{saidWords(subject, 'species')}</b> {wasWords(subject, 'species')}</p>
+						<button class="btn sm quiet" disabled={busy} onclick={() => uncorrect(event.id, subject.id, 'species')}>Remove my correction</button>
 					</div>
+				{:else if canKind && !picking}
+					<div class="fix">
+						<button class="btn sm" aria-expanded="false" disabled={busy} onclick={askKind}>
+							{#if called}<X aria-hidden="true" />Not {article(called)} {called}{:else}Say what it is{/if}
+						</button>
+					</div>
+				{:else if canKind}
+					<form class="species" onsubmit={sayKind}>
+						<label for="kind-{subject.id}">{called ? `Not ${article(called)} ${called}. What was it?` : 'What is it?'}</label>
+						<div class="fix">
+							<select class="field" id="kind-{subject.id}" bind:this={picker} bind:value={pick} onkeydown={(e) => e.key === 'Escape' && (e.stopPropagation(), (picking = false))}>
+								<option value="">{called ? 'I do not know' : 'Choose one'}</option>
+								{#each choices as animal (animal)}<option value={animal}>{animal[0].toUpperCase() + animal.slice(1)}</option>{/each}
+								<option value={NOT_AN_ANIMAL}>Not an animal</option>
+							</select>
+							<button class="btn sm primary" type="submit" disabled={busy || (!called && !pick)}>Save</button>
+							<button class="btn sm quiet" type="button" onclick={() => (picking = false)}>Cancel</button>
+						</div>
+					</form>
 				{/if}
 			</section>
 		{/if}
@@ -161,6 +230,14 @@
 	.cols p { font-size: 13px; line-height: 1.45; color: var(--text); text-wrap: pretty; }
 	.fix { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 9px; }
 	.fix:empty { display: none; }
+	.mine { font-size: 11.5px; font-weight: 580; letter-spacing: 0; color: var(--accent); background: var(--selected); border: 1px solid var(--selected-edge); border-radius: 999px; padding: 1px 8px; white-space: nowrap; }
+	.said { margin-top: 9px; padding: 9px 10px; border-radius: 10px; background: var(--selected); border: 1px solid var(--selected-edge); display: grid; gap: 7px; justify-items: start; }
+	.said p { color: var(--secondary); }
+	.said b { color: var(--heading); font-weight: 620; }
+	.cols p.hint { font-size: 12px; color: var(--muted); margin-top: 8px; }
+	.species { margin-top: 9px; display: grid; gap: 2px; font-size: 13px; color: var(--secondary); }
+	.species .fix { align-items: center; margin-top: 6px; }
+	.species select { flex: 1 1 150px; min-width: 0; }
 	.faces { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 8px; }
 	.faces img { width: 56px; height: 56px; border-radius: 10px; object-fit: cover; background: linear-gradient(160deg, #2c3250, #22263a); box-shadow: inset 0 0 0 1px #ffffff16; flex: none; }
 	.faces small { font-size: 12px; color: var(--muted); margin-left: 4px; }
@@ -180,6 +257,7 @@
 		header { flex-wrap: wrap; }
 		header .btn { margin-left: 54px; }
 		summary { min-height: 44px; }
+		.species select { min-height: 44px; }
 		dl { grid-template-columns: minmax(0, 1fr); gap: 0; }
 		dd { margin-bottom: 6px; }
 	}

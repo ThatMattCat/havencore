@@ -7,6 +7,7 @@ import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { fixtures } from './fixtures.js';
 import * as data from './fixtures-cameras.js';
+import { corrections, feedbackProblem, rowShown, verdictShown } from './corrections-harness.js';
 import { countsOf, filtersOf, isWorth, kindsOf, levelFor, listed } from '../src/lib/cameras/list.js';
 
 export const origin = 'https://haven.test';
@@ -271,7 +272,9 @@ export async function cameraService(page, change = {}) {
 	}
 
 	// The worker's list rows as they are now, newest first, and a token for them.
-	const rowsNow = () => state.events.map(event => ({...data.row(event), available: !state.away.has(event.id)})).sort((a, b) => (a.id < b.id ? 1 : -1));
+	// A row says what the owner corrected, and their level first (corrections-harness.js).
+	const rowsNow = () => state.events.map(event => ({...rowShown(data.row(event), event), available: !state.away.has(event.id)})).sort((a, b) => (a.id < b.id ? 1 : -1));
+	const owner = corrections(event => data.at(event.id, 7200000));
 	const snapshots = new Map(); // token -> Map(id -> the row as text)
 	const texts = new Map(); // id -> its row's text, one copy for every snapshot that holds it
 	const tokenOf = rows => {
@@ -419,7 +422,7 @@ export async function cameraService(page, change = {}) {
 			if (id && !action) {
 				if (!find(id)) return json(route, {detail: 'No such event'}, 404);
 				if (state.away.has(id)) return json(route, {detail: 'The share is unavailable'}, 503);
-				return json(route, find(id));
+				return json(route, {...find(id), verdict: verdictShown(find(id))});
 			}
 			return json(route, {detail: 'Not found'}, 404);
 		}
@@ -444,6 +447,12 @@ export async function cameraService(page, change = {}) {
 		}
 		const event = id ? find(id) : null;
 		if (id && !event) return json(route, {detail: 'No such event'}, 404);
+		// The owner's corrections of one subject: "yes, them", "not them", "not a cat".
+		const [, subject, what] = action?.match(/^subjects\/([^/]+)\/(identity|species)$/) ?? [];
+		if (event && what) {
+			const [status, answer] = owner.answer(event, method, subject, what, request.postDataJSON());
+			return json(route, answer, status);
+		}
 		if (event && method === 'DELETE') {
 			const [result, reason] = discard(id);
 			if (result !== 'deleted') return json(route, {detail: reason ?? 'No such event'}, STATUS[result] ?? 500);
@@ -451,8 +460,12 @@ export async function cameraService(page, change = {}) {
 			return json(route, {deleted: id, trashed: !!item, purge_at: item ? trashRow(item).purge_at : null});
 		}
 		if (event && action === 'feedback') {
-			event.feedback = {...request.postDataJSON(), at: data.at(id, 7200000)};
-			return json(route, event.feedback);
+			const {should, ...said} = request.postDataJSON();
+			const problem = feedbackProblem({...said, should});
+			if (problem) return json(route, {detail: problem}, 422);
+			// `level` is what the verdict said when the owner answered; it is never changed.
+			event.feedback = {...said, ...(should ? {should} : {}), at: data.at(id, 7200000)};
+			return json(route, {event: id, feedback: event.feedback, verdict: verdictShown(event)});
 		}
 		if (event && action === 'verdict') return json(route, {result: 'judged'});
 		if (event && action === 'retag') {

@@ -13,15 +13,15 @@
 	import { LEVEL_WORDS } from '$lib/ui/words.js';
 	import { media } from '$lib/cameras/api.js';
 	import { cameraOf, levelOf } from '$lib/cameras/format.js';
-	import { answer, judge, opened, reanalyse, recheck, restore, retag, retry } from '$lib/cameras/event.svelte.js';
+	import { answer, judge, opened, reanalyse, recheck, restore, retag, retry, uncorrect } from '$lib/cameras/event.svelte.js';
 	import { keptFor } from '$lib/cameras/jobs.js';
 	import { clockOfIso } from '$lib/cameras/live.js';
 	import { clock, ratioOf, secondsOf, shapeWords } from '$lib/cameras/player.js';
 	import { prefs, remember } from '$lib/cameras/prefs.svelte.js';
 	import { shell } from '$lib/cameras/shell.svelte.js';
 	import { typing } from '$lib/cameras/shortcuts.js';
-	import { arrange, decidingId, headingOf, seconds, startOf, subjectsOf } from '$lib/cameras/subjects.js';
-	import { STATE_PILLS, dayTime, headlineOf, idClock, lasts, openedBy } from '$lib/cameras/words.js';
+	import { arrange, decidingId, headingOf, saidWords, seconds, startOf, subjectsOf } from '$lib/cameras/subjects.js';
+	import { STATE_PILLS, dayTime, headlineOf, idClock, lasts, modelLevel, openedBy } from '$lib/cameras/words.js';
 	import { worker } from '$lib/cameras/worker.svelte.js';
 	import PanoramaPlayer from './PanoramaPlayer.svelte';
 	import SubjectCard from './SubjectCard.svelte';
@@ -65,6 +65,8 @@
 	// Zones changed since this event was tagged, or were all removed.
 	const stale = $derived(!!zones && !!detail?.analysis && (hasZones ? detail.analysis.zones?.revision !== zones.revision : !!detail.analysis.zones));
 	const level = $derived(levelOf(detail?.verdict));
+	// The owner's corrections that fit no subject since the event was analysed again.
+	const adrift = $derived((detail?.corrections ?? []).filter((said) => said.unattached));
 	const pill = $derived(detail ? STATE_PILLS[detail.state] : null);
 	const camera = $derived(worker.nameOf(detail?.camera ?? cameraOf(opened.id)));
 	const offset = $derived(detail?.video?.offset_ms ?? 0);
@@ -194,7 +196,7 @@
 		if (key === 't' && onwide && !shell.full) {
 			e.preventDefault();
 			onwide();
-		} else if ((key === 'r' || key === 'w') && detail?.verdict?.level) {
+		} else if ((key === 'r' || key === 'w') && modelLevel(detail?.verdict)) {
 			e.preventDefault();
 			answer(detail.id, key === 'r');
 		}
@@ -267,7 +269,9 @@
 		<header class="head">
 			<div class="headline">
 				{#if pill}<StatusPill tone={pill.tone}>{pill.word}</StatusPill>
-				{:else if level}<VerdictBadge {level} />{/if}
+				{:else if level}
+					{#if detail.verdict?.owner}<span class="yours"><VerdictBadge {level} /><small>Your answer</small></span>{:else}<VerdictBadge {level} />{/if}
+				{/if}
 				<h2 tabindex="-1">{headlineOf(detail)}</h2>
 			</div>
 			<p class="subline">
@@ -314,6 +318,18 @@
 			</div>
 		{:else if detail.analysis}
 			<p class="nobody">{everyone.length ? 'Nothing here came onto the property or stayed.' : 'Nothing moved in this event, so there is nobody to name and nothing to place.'}</p>
+		{/if}
+
+		{#if adrift.length}
+			<!-- After another analysis a correction is put back by where and when its subject was. One that fits no subject is kept here. -->
+			<ul class="adrift" aria-label="Corrections without a subject">
+				{#each adrift as said (said.what + said.subject)}
+					<li>
+						<span><b>{saidWords({ corrected: { [said.what]: said } }, said.what)}</b> The event was analysed again and this no longer fits one subject, so it is kept here and changes nothing.</span>
+						<button class="btn sm quiet" disabled={opened.busy === 'correct'} onclick={() => uncorrect(detail.id, said.subject, said.what)}>Remove my correction</button>
+					</li>
+				{/each}
+			</ul>
 		{/if}
 
 		{#if groups.also.length}
@@ -406,6 +422,12 @@
 	.head { padding: 16px 18px 12px 18px; background: linear-gradient(112deg, color-mix(in srgb, var(--tone) 9%, transparent), transparent 58%); }
 	.headline { display: flex; gap: 10px; align-items: flex-start; padding-right: 204px; min-height: 30px; }
 	.headline :global(.verdict), .headline :global(.state) { margin-top: 2px; }
+	.yours { display: grid; justify-items: center; gap: 2px; flex: none; }
+	.yours small { font-size: 11px; font-weight: 560; color: var(--accent); white-space: nowrap; }
+	.adrift { list-style: none; padding: 0; margin: 10px 18px 4px; display: grid; gap: 8px; }
+	.adrift li { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; padding: 9px 12px; border-radius: 10px; background: var(--selected); border: 1px solid var(--selected-edge); font-size: 13px; line-height: 1.45; color: var(--secondary); }
+	.adrift span { flex: 1 1 260px; min-width: 0; }
+	.adrift b { color: var(--heading); font-weight: 620; }
 	h2 { font-size: 17px; font-weight: 630; letter-spacing: -.022em; line-height: 1.35; color: var(--heading); text-wrap: pretty; min-width: 0; }
 	/* The heading takes the focus when an event opens, so that a screen reader starts there. It is not a control. */
 	h2:focus, h2:focus-visible { outline: none; }
@@ -454,7 +476,7 @@
 		.loading { padding-inline: 14px; }
 		.stale { margin-inline: 14px; }
 		.subjects, .section-title { padding-inline: 14px; }
-		.also, .more-info { margin-inline: 14px; }
+		.also, .more-info, .adrift { margin-inline: 14px; }
 		.also.quiet { margin-inline: 0; }
 		summary { min-height: 44px; }
 		.bar { position: sticky; top: 0; right: auto; padding: 6px 10px 6px 6px; background: var(--panel); border-bottom: 1px solid var(--edge); }

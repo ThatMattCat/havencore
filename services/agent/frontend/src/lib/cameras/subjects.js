@@ -117,8 +117,47 @@ export function identityOf(subject) {
 	return subject.faces?.length ? 'unknown' : 'noface';
 }
 
+/** What the owner said about a subject: its `identity` or `species` correction, or undefined. */
+export const correctionOf = (subject, what) => subject.corrected?.[what];
+
+/** Whether the owner's "yes, them" is what names this person: no face matched here. */
+export const namedByOwner = (subject) => {
+	const said = correctionOf(subject, 'identity');
+	return said?.said === 'is' && Object.keys(said.was ?? {}).length > 0;
+};
+
+/** The owner's word on a subject as a sentence: "You said this is not Resident A." '' without one. */
+export function saidWords(subject, what) {
+	const said = correctionOf(subject, what);
+	if (!said) return '';
+	if (what === 'identity') return `You said this is ${said.said === 'is' ? '' : 'not '}${said.name}.`;
+	if (said.species === 'none') return 'You said this is not an animal.';
+	const wrong = said.not ? `not ${article(said.not)} ${said.not}` : '';
+	if (!said.species) return wrong ? `You said this is ${wrong}.` : 'You said the species is wrong.';
+	return `You said this is ${article(said.species)} ${said.species}${wrong ? `, ${wrong}` : ''}.`;
+}
+
+/** What the analysis had found before the owner's word, as a sentence. '' when there is nothing to say. */
+export function wasWords(subject, what) {
+	const said = correctionOf(subject, what);
+	if (!said) return '';
+	const was = said.was ?? {};
+	if (what === 'species') {
+		const name = was.species?.name ?? was.species?.detector ?? was.type;
+		return name && name !== 'animal' ? `The analysis said ${name}.` : 'The analysis had not settled the species.';
+	}
+	if (was.name) return `The analysis recognised ${was.name} by face.`;
+	if (was.carried?.name) return `The analysis carried the name ${was.carried.name} over from the event at ${idClock(was.carried.event)}.`;
+	return said.said === 'is' ? 'The analysis recognised them by face too.' : '';
+}
+
+/** What "Not a cat" would be about: the species the card shows, or the detector's guess. '' when there is none. */
+export const speciesShown = (subject) =>
+	(subject.label === 'animal' && !correctionOf(subject, 'species') && (subject.species?.name ?? subject.species?.detector)) || '';
+
 /** A subject's heading: "Resident A", "Probably Resident A", "Unknown person", "Person", "Dog", "Car". */
 export function headingOf(subject) {
+	if (correctionOf(subject, 'species')?.species === 'none') return 'Not an animal';
 	const who = identityOf(subject);
 	if (who === 'recognised') return subject.name;
 	if (who === 'carried') return `Probably ${subject.carried.name}`;
@@ -130,7 +169,7 @@ export function headingOf(subject) {
 /** How the identity is known, as a sentence or two. */
 export function whoWords(subject) {
 	switch (identityOf(subject)) {
-		case 'recognised': return 'Recognised by face in this event.';
+		case 'recognised': return namedByOwner(subject) ? 'Named by you. No face matched in this event.' : 'Recognised by face in this event.';
 		case 'carried': {
 			const { name, event, hops, unknown_between: between } = subject.carried;
 			return `Probably ${name}, carried over from ${idClock(event)}. Not recognised here: the name comes from the event at ${idClock(event)}, where this person was recognised${hops > 1 ? `, ${hops} linked events away` : ''}, and was carried on into this one.${between ? ' A person whose face matched nobody was seen in between.' : ''}`;
@@ -156,6 +195,8 @@ const article = (word) => (/^[aeiou]/i.test(word) ? 'an' : 'a');
 export function kindWords(subject) {
 	const found = subject.label === 'animal' ? subject.species : null;
 	if (!found) return '';
+	// The owner's word stands: it is said on the card with what the analysis had found.
+	if (correctionOf(subject, 'species')) return found.name ? `${capital(article(found.name))} ${found.name}, named by you.` : 'The species is not settled.';
 	const detector = found.detector && found.detector !== found.name ? ` The detector said ${found.detector}.` : '';
 	if (!found.name) return `The species is not settled.${detector}${found.model?.answer === 'none' ? ' The chat model saw no animal.' : ''}`;
 	return `${SURE[found.sure] ?? 'Probably'} ${article(found.name)} ${found.name}, decided by ${SPECIES_BY[found.source] ?? found.source}.${detector}`;

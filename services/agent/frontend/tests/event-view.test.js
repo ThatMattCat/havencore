@@ -209,15 +209,12 @@ test('corrections the worker cannot store yet are not shown, and drop in when it
 	for (const name of [/^Not /, /^Yes, /]) assert.equal(await event.getByRole('button', {name}).count(), 0);
 	await page.close();
 
-	// Step 11: the worker lists what it accepts in its health answer.
+	// The worker lists what it accepts in its health answer (event-corrections.test.js has the corrections themselves).
 	const later = await open(t, ids.YARD_NEXT, {prepare: state => (state.health.corrections = ['should', 'identity', 'species'])});
 	const person = later.event.locator('[data-subject="s1"]'), dog = later.event.locator('[data-subject="s2"]');
 	await button(person, 'Yes, Resident A').waitFor();
 	await button(person, 'Not Resident A').waitFor();
-	await button(dog, 'Not a dog').click();
-	// The route is the worker's to add: the request is the contract.
-	await toast(later.page, /^Not corrected: /).waitFor();
-	assert.deepEqual(later.state.writes.map(write => [write.method, write.path, write.body]), [['PUT', `events/${ids.YARD_NEXT}/subjects/s2/species`, {wrong: true}]]);
+	await button(dog, 'Not a dog').waitFor();
 	await button(later.event, 'Wrong').click();
 	await later.event.getByText('It should have been').waitFor();
 	await button(later.event.getByRole('group', {name: 'It should have been'}), 'Notable').click();
