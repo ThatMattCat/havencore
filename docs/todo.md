@@ -157,8 +157,33 @@ cameras. Frigate stays the independent recorder. Build in this order:
      tab pages through every stored event with the worker's counts, bulk
      actions are worker jobs, and delete moves events to "Recently
      deleted" for `CAMERA_TRASH_HOURS`. Still open there: swipe to delete
-     on a phone, paging of a very long Recently deleted list, and a
-     job's skipped events by id.
+     on a phone, paging in `GET /trash` itself (the page shows 50 rows
+     at a time, the worker answers the whole list), and a job's skipped
+     events by id.
+   - The owner's corrections were built on 2026-12-26
+     ([step 11](design/cameras-ui/README.md#step-11-as-built)): what the
+     verdict should have been, "Yes, NAME" or "Not NAME" on a person,
+     and what an animal is or is not. They are stored in the event's
+     report, can be removed, survive another analysis, and later
+     verdicts are told at most three level corrections of similar
+     events. Still open there:
+     - The first real correction of a person and of an animal, end to
+       end. Only the level correction was tried on the real system, on
+       an event recorded for it and deleted again. To try: open an event
+       whose card shows a name and press **Not NAME** (or **Yes, NAME**
+       on a "probably" name), then **Remove my correction**; open one
+       with an animal, press **Not a …**, choose what it was and
+       **Save**. Each should show a new verdict within a few seconds
+       and the row under **Corrected by you**.
+     - States no real event has been in: a correction left unattached
+       by another analysis, one refused because the event was in use or
+       its share away, a verdict that was told a correction (the "Your
+       corrections" row under "Why?"), and a subject called "not an
+       animal" on the list and on a phone.
+     - An unattached correction can only be removed, not put on a
+       subject by hand.
+     - A correction of a rule's verdict teaches nothing, since rules
+       are not asked.
    - `20261224-120814-front` has damaged Clear video in the stored file
      itself.
    - A second look that failed because no picture could be cut, or
@@ -241,8 +266,9 @@ cameras. Frigate stays the independent recorder. Build in this order:
      open event (verdict as the headline with "Why?", the visit chain,
      the panoramic player with Fill, Follow, zoom and a full screen that
      keeps the overlay, subject cards), is built too. Its three
-     corrections ("It should have been", "Not this person", "Not a cat")
-     are hidden until the worker stores them (step 11). The Zones
+     corrections ("It should have been", "Yes, NAME" and "Not NAME",
+     "Not a cat") came with step 11 on 2026-12-26, with the "Corrected
+     by you" chip and "Your answer" on a row. The Zones
      editor (step 12) has the shapes as a list, zoom and pan, large
      corners that take the keyboard, undo and redo, a guard for unsaved
      shapes, and opens from an event on that event's picture with its
@@ -250,7 +276,8 @@ cameras. Frigate stays the independent recorder. Build in this order:
      Step 14 (2026-12-26) went through every Cameras and People page for
      layout shift while loading, 44 px targets on a tablet, the type
      scale and axe, and keeps those checks as a test; the event view is
-     left to step 11.
+     included since step 11. All fourteen steps are built. Not built, as
+     decided: swipe to delete.
    - Every list in the Android app is not started. Paired phones are
      refused by the bulk routes.
 

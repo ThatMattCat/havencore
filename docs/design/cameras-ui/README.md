@@ -25,15 +25,15 @@ Steps are those of [the implementation plan](proposal.md#7-implementation-plan).
 | 3 | Split `Events.svelte`, views as routes, state in the address | done 2026-12-25 |
 | 4 | The new list | done 2026-12-25 |
 | 5 | Selection and bulk actions | done 2026-12-25; worker jobs and Undo since step 9 |
-| 6 | The event view | done 2026-12-25; the three corrections wait for step 11 |
+| 6 | The event view | done 2026-12-25; its three corrections came with step 11 |
 | 7 | Live and Settings views | done 2026-12-25; "Recently deleted" came with step 9 |
 | 8 | Server list | done 2026-12-25 |
 | 9 | Server bulk and trash | done 2026-12-25; no swipe to delete |
-| 10 | Small pictures and caching | the relay part is done (step 8); the rest not started |
-| 11 | Corrections | not started |
+| 10 | Small pictures and caching | done 2026-12-25: the worker's small pictures ([its notes](../../../services/camera/README.md#live-worker)), the relay's caching (step 8), the rows (step 4) and Live's 304 (step 7) |
+| 11 | Corrections | done 2026-12-26; the owner's first correction of a person or an animal is still to come |
 | 12 | Zones editor | done 2026-12-25 |
 | 13 | People pages on the shared parts | done 2026-12-25 |
-| 14 | Polish and checks | done 2026-12-26, outside the event view (step 11's); what was found there is listed below |
+| 14 | Polish and checks | done 2026-12-26; the event view since step 11 |
 
 ### Step 1, as built
 
@@ -377,14 +377,12 @@ Beside the list (the reconciliation after both branches landed):
   above the view is gone.
 - The event view's icons moved into `src/lib/icons.js`.
 
-Not yet, and hidden until the worker can store them (step 11): **"It
-should have been …"** under Wrong, **"Not this person"** and "Yes, them"
-on a carried or recognised name, and **"Not a cat"** on an animal. The
-view asks the worker what it accepts: `/health` is to list
-`corrections` with any of `should`, `identity` and `species`, and each
-control appears when its word is there. The routes it would call are the
-proposal's (`PUT …/feedback` with `should`, `POST …/subjects/<sid>/identity`,
-`PUT …/subjects/<sid>/species`).
+The three corrections (**"It should have been …"** under Wrong, **"Yes,
+NAME"** and **"Not NAME"** on a carried or recognised name, and **"Not a
+cat"** on an animal) came with [step 11](#step-11-as-built). The view
+asks the worker what it accepts: `/health` lists `corrections` with any
+of `should`, `identity` and `species`, and each control appears only when
+its word is there.
 
 Checked on the owner's real events on 2026-12-25, read-only, in headless
 Chromium at 1920, 1440 and 390 px: a 32:9 front event and an 8:3 back yard
@@ -733,6 +731,124 @@ Tests: `services/camera/tests/test_trash.py` (38) and `test_jobs.py`
 `tests/cameras-trash.test.js` (7), `tests/cameras-jobs-logic.test.js` (8)
 and the changed bulk, paging and event-view tests.
 
+### Step 11, as built
+
+The owner can say three things about a stored event, each from the open
+event, each taken back with **Remove my correction**. The worker's side
+is in [its notes](../../../services/camera/README.md#corrections) and
+the routes in the [API reference](../../api-reference.md).
+
+- **"It should have been …"** After **Wrong**, a row of the three levels
+  (No concern, Notable, Concern) appears under the answer. Pressing
+  Wrong alone stores "wrong" as before and shows nothing else. With a
+  level chosen, the event shows the owner's level everywhere: the
+  headline's badge, the list row, the counts and filters, and a paired
+  phone. The verdict it corrects is kept and shown beside it: **"You
+  said: No concern. The model said: Notable."** (or "A rule said"). "Judge
+  again" writes a new verdict beside the answer and never replaces it.
+- **"Yes, NAME" and "Not NAME"** on a person's card, only where the card
+  shows a name: recognised by face, or carried over a link from a
+  neighbouring event. "Not NAME" makes a recognised person unknown or
+  drops a carried name, and that name is then carried neither to this
+  person nor past them. "Yes" on a carried name makes it the person's
+  own on this event. Neither enrols a face, asks the face service or
+  changes a profile: the card says so, and **Who is this?** stays the way
+  to teach recognition.
+- **"Not a cat"** on an animal's card opens a choice of what it was: one
+  of the worker's 21 animals (`/health` `animals`), **Not an animal**, or
+  nothing chosen, which leaves the species open and keeps what it is
+  not. The choice is a small form with its own keys (`data-keys="own"`
+  for [the shared rule](#step-14-as-built)): Esc closes the choice, not
+  the event, and no letter is a shortcut while it is open.
+
+What holds for all three:
+
+- **On the event only.** A correction is written into the event's
+  report (`event.json`), so it moves with the event to the share, into
+  Recently deleted and back. Nothing else is changed by it: no zone, no
+  household note, no face.
+- **Kept through another analysis.** "Analyse the video again" makes new
+  subjects. A correction is put back on the subject that was at the same
+  place at the same time. One that fits no subject, or two equally well,
+  changes nothing and is listed under the cards as **unattached**, with
+  its own "Remove my correction".
+- **A new verdict follows** a correction of who or what, and its removal,
+  unless the owner has already said what the level should have been. The
+  events linked with it are judged again too.
+- **Later verdicts hear the level corrections.** When the chat model
+  judges an event it is told at most three recent "should have been"
+  answers on similar events (same kind of subject, same sort of person,
+  same species, same light, this camera's first), each with the direction
+  the owner moved the level. Nothing is trained, a rule's verdict hears
+  none, and a correction never says who a person is. "Why?" says how
+  many the model was told. For something that always holds, the
+  **household notes** remain the place: the text under a correction
+  links there.
+- **Only what the worker stores is offered.** With an older worker
+  (`/health` without `corrections`) none of the controls, the chip or
+  the count exist.
+- **Refused while the event is in use** (recording, analysis, a move to
+  the share or to Recently deleted): the page says why and nothing is
+  written.
+
+In the list:
+
+- **"Corrected by you"** is a chip after the Who, Where and Camera menus,
+  with the worker's count (`counts.corrected`, what `corrected=1` would
+  show with the other filters as they are). It is in the address as
+  `corrected=1`. It appears once the worker has answered that it counts
+  them, and its place is remembered so the row of chips does not move on
+  the next visit.
+- **A row whose level is the owner's** has "Your answer" over its badge;
+  the badge's title and the screen reader's text say what the model or
+  rule had said. Under the sentence a corrected row says "you corrected
+  who it was" or "what it was".
+- **A corrected event is never a quiet one**: it is not folded into a
+  run.
+- **Right over a selection skips them.** The worker's `right` job leaves
+  an event with a "should have been" answer alone, and the result says
+  so: "N skipped: you said what the verdict should have been". When that
+  is every selected event the bar says so without starting a job.
+
+**What the owner called "not an animal"** becomes a subject of the kind
+`object`. It is under none of the three kinds: no Person, Vehicle or
+Animal chip or count has it, the row has no kind chip and a plain
+picture frame, the card has a box for its icon and the heading "Not an
+animal". The event is `none` by a rule when nothing else moved, yet it
+is neither "nothing moved" (`still=1`) nor quiet. A paired phone gets
+`labels: {"object": 1}` and a subject with `label: "object"`, and the
+route's `kind` filter (person, vehicle, animal) never selects it. The
+Android app words any kind from the label itself ("object" on a row,
+"Object" on its card) and sends no kind filter, so it needs no change.
+Nothing on the phone says that it was corrected.
+
+**The event view's own polish**, left by step 14: the headline is 17 px
+at every width (18 px was no step of the type scale); 13.5 and 11.5 px
+became 13, 12 and 11; the link in the sentence under a correction is
+underlined. On a touch screen of any width every control of the view,
+its verdict panel, cards, visit steps and player is 44 px, where before
+only the narrow layout had them. A phone on its side with the player
+expanded keeps the smaller controls, so the picture keeps the screen.
+`tests/polish.test.js` no longer leaves the event view out and opens it
+in three more states (an answer with "It should have been" and "Why?"
+open, the owner's level with More actions open, a name to confirm with
+the species choice open).
+
+Checked on the real system on 2026-12-26: see the
+[shared board](../../havencore-project.md). The owner's first
+correction of a person or an animal on a real event is still to come;
+the level correction, its removal, the chip, the row mark and the phone
+projection were tried on an event recorded for the purpose and deleted
+again.
+
+Tests: `services/camera/tests/test_corrections.py` (40);
+`tests/event-corrections.test.js` (8, on
+[an in-memory worker that stores corrections](../../../services/agent/frontend/tests/corrections-harness.js)),
+`tests/cameras-corrected.test.js` (5: the chip, its count and the
+address, the row mark, Right over corrected events, an older worker, a
+phone), more in the list, bulk and polish tests, and one in the agent's
+`tests/test_event_playback.py` for the phone and the `object` kind.
+
 ### Step 12, as built
 
 `/cameras/zones?cam=<camera>&from=<event>` (`zones/+page.svelte`, the
@@ -915,7 +1031,8 @@ Every Cameras and People page was gone through on the invented services at
 1920, 1440, 768 and 390 px, with axe-core, a layout-shift observer and a
 measure of every text size and control. The event view's own files
 (`EventView`, `VerdictPanel`, `SubjectCard`, `NameFace`,
-`lib/cameras/event.svelte.js`) were left to step 11.
+`lib/cameras/event.svelte.js`) were left to step 11, which
+[did them](#step-11-as-built).
 
 What was off, and is fixed:
 
@@ -996,23 +1113,24 @@ The leftovers of the earlier steps:
 
 Left, with the reason:
 
-- **In the event view** (step 11's files): the headline is 18 px on a
-  phone, which is not on the scale; on a tablet its small buttons and
-  toggles are under 44 px, since its 44 px rules are also under
-  `max-width: 640px`. `tests/polish.test.js` leaves the event view out
-  of its size and target checks for that reason; axe runs on it and
-  finds nothing serious.
+- **In the event view**: nothing any more. Its type sizes and its 44 px
+  controls on a tablet were done with [step 11](#step-11-as-built), and
+  `tests/polish.test.js` includes it.
 - **The page's own code for `/cameras` is 482 KB unpacked** on a first
   visit (the others 270 to 340 KB), since the event view and its player
   load with the list. Loading them when an event opens would delay the
   first open; not done.
 - **A first visit in a browser that has never shown the page** has no
-  remembered count widths or camera count. On the deployed Face events
-  page at 1920 px the counts, which are asked for after the list has
-  answered, then take the chips from one row to two once (0.47); from the
-  second visit on it is 0.03. Asking for the counts beside the list
-  would close it, at the cost of one refused request on an older face
-  service.
+  remembered count widths. On Face events the counts, which were asked
+  for after the list had answered, then took the chips from one row to
+  two under the cards (0.47 on the deployed page at 1920 px). Closed on
+  2026-12-26: the counts are asked for beside the list, the first cards
+  wait up to 400 ms for them, and with nothing remembered the chips wait
+  as a line of their own height until the counts are in. With invented
+  faces at the width where the counts wrap the chips (1720 px) it was
+  0.57 to 0.72 and is 0.04, whichever answers first. An older face
+  service refuses the counts (404), which costs one request and changes
+  nothing else.
 - **Swipe to delete** is not built, as decided.
 
 The built dashboard: 149 files, 1,417 KB (514 KB gzip) under
