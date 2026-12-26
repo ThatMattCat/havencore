@@ -50,7 +50,12 @@ The earlier shadow, pilot and visit work was removed on 2026-12-24. It is in git
    is joined across cameras.
 7. **Property lines and zones.** The owner draws areas (property, street,
    driveway, door, other, ignore) and lines with an inside on each
-   camera's picture. [`zones.py`](../../../services/camera/haven_camera/zones.py)
+   camera's picture. A line is a boundary of the property, a doorway of
+   the house or a way in from another part of the property, and its
+   crossings are worded by that kind: "crossed onto the property over",
+   "came out of the house through", "came into view from". A person
+   first seen coming out of the house through a doorway line is not
+   treated as a stranger. [`zones.py`](../../../services/camera/haven_camera/zones.py)
    then says where each subject went, from the bottom centre of its box:
    its stays per area in order, each line crossing with its direction and
    one line of plain words. A crossing in a gap between joined tracks is
@@ -138,8 +143,13 @@ picture or on the still of a chosen event:
    or click the first corner again). "Add line": click along the line,
    then "Finish line". Backspace removes the last point, Escape cancels.
 3. In the list, type the name and choose the kind of an area. On a line,
-   the short tick points to its inside (the property side). "Flip inside"
-   turns it round.
+   choose what it is: "Boundary" (the edge of the property), "Doorway"
+   (in front of a door of the house) or "Way in from elsewhere" (where a
+   path from another part of the property reaches this picture). The
+   short tick points to the line's inside, and the word at the tick says
+   what that is: "property side", "house side" or "this view". "Flip
+   inside" turns it round. "What each kind means" lists every kind with
+   the sentences a verdict is told about it.
 4. "Edit points" selects a shape: drag a corner to move it, drag a small
    dot between two corners to add one, double-click a corner to remove it.
    "Delete" removes the shape.

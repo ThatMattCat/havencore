@@ -907,7 +907,8 @@ job in `lib/cameras/retag.svelte.js`). Nothing is written before **Save**.
   edited in place (40 characters, and an empty name stops Save with the
   reason), the kind as a select for an area, **Flip inside** for a line,
   delete (a toast offers **Put it back**), and a line that says what it is
-  ("area · 4 corners", "line · 2 points · the tick points to the inside").
+  ("area · 4 corners", "line · 2 points · the tick points to the inside";
+  since [line kinds](#line-kinds) the last words name the side).
   Under the list, a sentence says what the chosen shape's kind means for
   an event, and "What each kind means" lists them all.
 - **Drawing.** **Area** or **Line**, then a press per corner. Enter
@@ -1233,3 +1234,33 @@ the agent and is off until the owner turns it on.
 - Not built: a notification's own page, rules by zone, and anything on
   the phone.
 
+### Line kinds
+
+Added on 2026-12-26, after the fourteen steps.
+
+- A line row in the Zones list has its kind beside **Flip inside**:
+  **Boundary**, **Doorway** or **Way in from elsewhere** (`passage` in
+  the worker). On a narrow list the two controls take a row of their
+  own, 44 px high on a tablet or phone.
+- The kind is the line's stroke on the picture, in the list's swatch and
+  over an event's video: whole for a boundary, long dashes for a
+  doorway, dots for a way in. The colour stays the line colour, so the
+  kind never rests on colour alone.
+- The tick still points to the inside and the word beside it says what
+  the inside is: "property side", "house side" or "this view". The row
+  says it too ("line · 2 points · the tick points to the house side"),
+  and the note under the list says it in a sentence, such as "The
+  inside is the house side: the tick points at the door."
+- **What each kind means** lists the six kinds of area and the three of
+  line. Each has what it is for and the sentences a verdict is told
+  about it, with `<name>` for the shape's name, both directions for a
+  line. The sentences come from the worker (`words` in the zones
+  answer), so the page has none of its own. `tests/fixtures-cameras.js`
+  reads the worker's pinned copy, `services/camera/tests/wording.json`.
+- A worker from before there were kinds sends no `line_kinds`. The page
+  then offers no kind and every line is a boundary.
+- The Where menu has "Came out of the house", "Went into the house",
+  "Came into view from elsewhere" and "Went out of view to elsewhere".
+- Tests: two in `tests/zones-logic.test.js`, three in
+  `tests/cameras-zones.test.js` and one state in `tests/polish.test.js`.
+  340 in all.

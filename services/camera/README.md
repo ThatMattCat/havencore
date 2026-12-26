@@ -144,11 +144,32 @@ earlier shadow, pilot and Coral work was removed in 0.35.25 and is in git histor
   with them. It marks and counts. It never hides, masks or deletes video.
   - **Shapes.** Areas are polygons (3 to 40 points) with a name and a
     kind: `property`, `street`, `driveway`, `door`, `other` or `ignore`.
-    Lines have 2 to 20 points, a name and an `inside` (`left` or `right`
-    of the walk from the first point to the last, as seen in the picture).
+    Lines have 2 to 20 points, a name, a `kind` and an `inside` (`left`
+    or `right` of the walk from the first point to the last, as seen in
+    the picture).
     Points are relative to the picture (0..1), so one shape fits Clear,
     the playback copy and the live picture. At most 24 areas and 12 lines
     a camera, names up to 40 characters.
+  - **Line kinds** (2026-12-26). A line says what lies on its inside,
+    and `onto` always means a step that ends there:
+
+    | `kind` | Draw it | The inside is | `onto` (tag) | `off` (tag) |
+    |---|---|---|---|---|
+    | `boundary` | along the edge of the property | the property | "crossed onto the property over NAME" (`crossed_onto`) | "left the property over NAME" (`crossed_off`) |
+    | `doorway` | in front of a door of the house, a step out from it | the house | "went into the house through NAME" (`went_in`) | "came out of the house through NAME" (`came_out`) |
+    | `passage` | where a way from another part of the property (a side gate, the corner of the house) reaches the picture | this camera's view | "came into view from NAME" (`came_into_view`) | "went out of view towards NAME" (`went_out_of_view`) |
+
+    A line without a kind is a boundary, which is every line drawn
+    before, and an unknown kind is refused with 422. `zones.json` gains
+    the key on the next save, and a file without it reads as before. An
+    event's stored crossing has `kind` only when it is not a boundary, so
+    events on a camera with boundary lines only are stored as before.
+    The table is `zones.CROSSED`. A doorway crossing that is the first
+    one of a path, goes `off`, was seen (not inferred) and whose path
+    begins behind the line (on its inside, no further from it than the
+    line is long) also has `began_inside: true`: the person came from
+    inside the house. The dashboard calls a passage "Way in from
+    elsewhere".
   - **Stored** in `volumes/camera/media/zones.json`, written by the
     worker like `cameras.json`: one entry per camera with `revision`
     (counts every save) and `updated_at`. Removing a camera keeps its
@@ -160,9 +181,11 @@ earlier shadow, pilot and Coral work was removed in 0.35.25 and is in git histor
     gets `zones`, from the bottom centre of its box along its path:
     `stays` (area id, name and kind, `from`, `to` and `ms` on the clip's
     clock, in order, `unseen_ms` when a joined gap fell inside the stay),
-    `crossings` (line, `t`, `direction` `onto` or `off`), `tags` and a
+    `crossings` (line, `t`, `direction` `onto` or `off`, and `kind` for
+    a doorway or passage line), `tags` and a
     `summary` in plain words, such as "on the street until 0:25, crossed
-    onto the property at 0:25". Summary times are playback times. Where
+    onto the property at 0:25" or "came out of the house through “Front
+    door” at 0:04". Summary times are playback times. Where
     areas overlap, the smallest names the moment, so a door inside the
     property reads "at the door". A crossing in the gap between two
     joined tracks has `inferred: true` and `unseen` (the gap).
@@ -190,7 +213,10 @@ earlier shadow, pilot and Coral work was removed in 0.35.25 and is in git histor
   - **Rows.** Each `/events` row of a tagged event has `zones`:
     `revision`, `tags` of its moving, not ignored subjects (most telling
     first: `at_door`, `on_property`, `on_driveway`, `crossed_onto`,
-    `crossed_off`, `on_street`, `in_other`, `outside`) and `ignored`.
+    `crossed_off`, `went_in`, `came_out`, `came_into_view`,
+    `went_out_of_view`, `on_street`, `in_other`, `outside`) and
+    `ignored`. The list's `tag` filter and counts take the four new tags,
+    and the "On the property" group includes them.
   - **Measured on 2026-12-25** with test shapes on the real cameras, all
     since deleted: 72 front events on the share re-tagged in 5.8 s and 10
     back yard events in 0.9 s. All 276 video and picture files kept their
@@ -357,6 +383,30 @@ earlier shadow, pilot and Coral work was removed in 0.35.25 and is in git histor
       an answer of `none` is refused and asked for once more, as any
       bad answer is. A second refusal stores "no verdict". Raising and
       keeping a level are never refused.
+    - **Out of the house** (2026-12-26, `verdict.from_house`). A person
+      whose first crossing is `came_out` with `began_inside` is not
+      unexplained: the facts say "Came from inside the house: this
+      person was first seen right behind NAME and came out through it",
+      and a `none` is accepted with no note, by day and by night. It
+      does not hold when that person then stayed more than 60 s
+      (`LONG_STAY_S`) at a door area they were not at when they came
+      out. The facts then say so and the person is unexplained again.
+      Pictures that disagree still raise the level in the second look.
+      Going into the house excuses nobody: the person came from outside
+      and is judged as any other, and is told plainly "went into the
+      house through NAME". A passage line excuses nobody either and is
+      never worded as coming onto the property. A boundary line is as
+      serious as before.
+    - **What the model is told about kinds.** Only on a camera that has
+      a doorway or passage line: the message lists the camera's lines by
+      kind, and the system prompt gains three short points on what each
+      kind means. On a camera with boundary lines only, the system
+      prompt, the message and so the `basis` are byte for byte what they
+      were, `VERSION` stays 3 and no stored verdict goes stale.
+      `test_verdict` pins that with digests made by the code from before.
+      `verdict.wording()` returns every sentence a kind can put into a
+      verdict. `GET /cameras/<id>/zones` serves it as `words`, and
+      `tests/wording.json` pins it for the dashboard's tests.
     - **Two things get a none through:** household notes for that
       camera, when the reason says that the household notes say so (a
       reason that says they do not apply does not count), and, in the
@@ -869,7 +919,7 @@ earlier shadow, pilot and Coral work was removed in 0.35.25 and is in git histor
   `unittest` with generated video and no camera:
   `docker run --rm --network none --entrypoint python -v "$PWD/services/camera:/src:ro" -e PYTHONPATH=/src -w /src/tests --tmpfs /tmp havencore-camera:0.35.26-gpu -B -m unittest test_ingest test_load test_ring test_rtsp test_recovery test_settings test_archive test_sensors test_subjects test_zones test_verdict test_species test_context test_thumbs test_index test_trash test_jobs test_corrections`.
   `test_subjects` joins hand-written track lists.
-  `test_zones` checks the shapes, the geometry and the tags of hand-written paths.
+  `test_zones` checks the shapes, the geometry, the line kinds and the tags of hand-written paths.
   `test_verdict` checks the rules, the message for the model, who is
   unexplained and what is told of other events, the checks on its answer
   and the second look with hand-written reports and a stand-in model.

@@ -63,6 +63,13 @@ cameras. Frigate stays the independent recorder. Build in this order:
    [worker notes](../services/camera/README.md#live-worker). Still open:
    - The front camera has the owner's shapes. The two back-yard cameras
      have none yet.
+   - Line kinds were added on 2026-12-26: a line is a boundary, a
+     doorway of the house or a way in from another part of the property,
+     and a person first seen coming out through a doorway line is not
+     treated as a stranger. The owner draws the doorway and passage
+     lines, then applies the shapes to stored events. The Android
+     overlay draws every line alike and has no words for the four new
+     tags yet.
    - An ignored subject still keeps its event's video. Deleting video
      for events with only ignored subjects is a later decision.
    - A subject is placed by the bottom centre of its box. A vehicle seen
