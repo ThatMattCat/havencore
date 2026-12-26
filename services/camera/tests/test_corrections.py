@@ -405,7 +405,7 @@ class Lessons(unittest.TestCase):
             line,
             "- Sunday 20 December 2026 14:00 on this camera, colour picture: a person with an unknown face, in Front Porch, "
             "came onto the property, 25 s in view. The verdict was notable (An unknown person stood at the door in daylight). "
-            "The owner said it should have been none, and wrote: That is the meter reader, fine.",
+            "The owner said it should have been none, which lowered the level, and wrote: That is the meter reader, fine.",
         )
         other = verdict._lesson(lesson(camera="yard", kind="animal", species="cat", dark=True, level=None), "front")
         self.assertIn("on the camera yard, dark: an animal (cat), position not known, 25 s in view. There was no verdict. "
@@ -421,7 +421,7 @@ class Lessons(unittest.TestCase):
         self.assertEqual(made["corrections"], [{"event": "20261220-140000-front", "should": "notable"}])
         self.assertEqual(made["level"], "notable")
         self.assertIn(verdict.CORRECTED_HEAD, asked)
-        self.assertIn("The owner said it should have been notable.", asked)
+        self.assertIn("The owner said it should have been notable, which lowered the level.", asked)
         self.assertEqual(asked.count("\n- "), 1)  # the vehicle's correction is not in it
         self.assertLess(asked.index(verdict.CORRECTED_FOOT), asked.index("Household notes:"))
         # Take the section out and the message is the one from before corrections.
@@ -809,7 +809,7 @@ class Worker(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((found["stored"]["level"], found["verdict"]["level"]), ("notable", "notable"))
         self.assertEqual(found["verdict"]["corrections"], [{"event": self.ids[0], "should": "concern"}])
         self.assertEqual(len(found["told"]), 1)
-        self.assertIn("The owner said it should have been concern, and wrote: nobody should stand there.", found["told"][0])
+        self.assertIn("The owner said it should have been concern, which raised the level, and wrote: nobody should stand there.", found["told"][0])
         self.assertIn(found["told"][0], self.state.model.asked[-1])
         status, plain = await self.ask("POST", f"/events/{name}/verdict", query="dry=true&lessons=false")
         self.assertEqual((status, plain["told"], "corrections" in plain["verdict"]), (200, [], False))

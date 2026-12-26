@@ -80,10 +80,11 @@ CORRECTED_HEAD = (
 )
 CORRECTED_FOOT = (
     "Use a correction only when this event matches it in the kind of subject, who it is, where it was and the "
-    "light. Then give the level the owner said, and write in the reason that the owner corrected a similar "
-    "event. A correction never says who a person in this event is: a person who is unknown or has no usable "
-    "face is never none because of a correction. The household notes outweigh a correction. When no "
-    "correction matches, judge as if there were none."
+    "light. Then move the level the way the owner did, and write in the reason that the owner corrected a "
+    "similar event: where the owner raised a level, give at least the level the owner said, and where the "
+    "owner lowered one, give at most that level. A correction never says who a person in this event is: a "
+    "person who is unknown or has no usable face is never none because of a correction. The household notes "
+    "outweigh a correction. When no correction matches, judge as if there were none."
 )
 # A picture whose colour channels differ by less than this on average is
 # grey, as infrared night video is.
@@ -702,7 +703,10 @@ def _lesson(row: dict, camera) -> str:
         when = datetime.fromisoformat(row.get("time")).strftime("%A %d %B %Y %H:%M")
     except (TypeError, ValueError):
         when = "An earlier event"
-    place = "this camera" if row.get("camera") == camera else f"the camera {plain(row.get('camera') or 'unknown', 48)}"
+    # A camera's id is written as in the message's own "Camera:" line.
+    other = str(row.get("camera") or "")
+    other = other if re.fullmatch(r"[a-z0-9_]{1,48}", other) else plain(other or "unknown", 48)
+    place = "this camera" if row.get("camera") == camera else f"the camera {other}"
     light = {True: "dark", False: "colour picture"}.get(row.get("dark"), "light not known")
     text = f"- {when} on {place}, {light}: {what}. "
     if row.get("level") in LEVELS:
@@ -711,6 +715,9 @@ def _lesson(row: dict, camera) -> str:
     else:
         text += "There was no verdict. "
     text += f"The owner said it should have been {row['should']}"
+    if row.get("level") in LEVELS and row["level"] != row["should"]:
+        raised = LEVELS.index(row["should"]) > LEVELS.index(row["level"])
+        text += ", which raised the level" if raised else ", which lowered the level"
     note = plain(row.get("note") or "", MAX_LESSON_NOTE)
     text += f", and wrote: {note.rstrip('. ')}." if note else "."
     return text if len(text) <= MAX_LESSON_LINE else text[: MAX_LESSON_LINE - 1].rstrip() + "."
