@@ -33,7 +33,7 @@ Steps are those of [the implementation plan](proposal.md#7-implementation-plan).
 | 11 | Corrections | not started |
 | 12 | Zones editor | done 2026-12-25 |
 | 13 | People pages on the shared parts | done 2026-12-25 |
-| 14 | Polish and checks | not started |
+| 14 | Polish and checks | done 2026-12-26, outside the event view (step 11's); what was found there is listed below |
 
 ### Step 1, as built
 
@@ -611,8 +611,10 @@ untick; no write was attempted.
 
 Differences from the plan, and what remains:
 
-- **The page reads at most 500 rows again after a worker restart.** A
-  selection of rows beyond that is forgotten then.
+- **After a worker restart the page reads the list on to where it was**
+  (since step 14): 500 rows in the first request, the rest in the next,
+  and the rows in hand stay until all are back, so a selection far down
+  the list is kept.
 - **The Zones page** asked the old `GET /events?limit=500` for its
   examples until step 12 landed; it now reads `events/page` with its camera
   as the filter (below).
@@ -906,3 +908,94 @@ Tests: `tests/people-bulk.test.js` (13, against `tests/people-harness.js`,
 an in-memory face service), `tests/people-profiles.test.js` (17),
 `tests/people-logic.test.js` (24) and the People parts of
 `tests/dashboard.test.js`.
+
+### Step 14, as built
+
+Every Cameras and People page was gone through on the invented services at
+1920, 1440, 768 and 390 px, with axe-core, a layout-shift observer and a
+measure of every text size and control. The event view's own files
+(`EventView`, `VerdictPanel`, `SubjectCard`, `NameFace`,
+`lib/cameras/event.svelte.js`) were left to step 11.
+
+What was off, and is fixed:
+
+- **Pages moved while they loaded.** Measured as layout shift (0.1 is
+  the usual limit for "good"), before and after: Events at 768 px 0.84
+  to 0.01; Live on a phone 0.56 to 0.04; Settings 0.18 to 0.03 (0.46 to
+  0.02 on a phone); Zones from an event on a phone 0.34 to 0.02; Face
+  events 0.50 to 0.06; Needs review 0.44 to 0.04; a profile on a phone
+  0.19 to 0.02. The causes: the Cameras header's status line grew when
+  it got a link and pushed the view links to a new row (below two panes
+  they now have their own row); filter chips and their counts arrived
+  after the list (a count's place is held, and the People pages hold the
+  chip line's place without showing a filter before there is a list);
+  the Settings panels, the Zones editor and a profile's Reference
+  coverage stood in at another size than their content (the waits are
+  laid out like what they stand for, with as many camera rows as the
+  last visit saw, kept in `localStorage`); a face event's card grew when
+  its photo arrived and "Review face" appeared (its place is held).
+- **A tablet had a phone's fingers and a desktop's targets.** The 44 px
+  sizes sat under `max-width: 640px` only. A touch screen of any width
+  (`hover: none` and `pointer: coarse`) now gets them: the shared parts
+  in `ui.css`, the view links, the Zones editor, a profile's upload, the
+  day's "Select day", a face event's name.
+- **Sizes off the type scale**: 10, 13.5 and 14.5 px and `rem` values
+  between steps are now 10.5, 13, 14, 12, 12.5, 15 and 17 px (the mock-up
+  itself has 13.5 px in two places; the proposal's scale wins).
+- **axe, serious**: a chip that would show nothing was dimmed by 46%
+  opacity, 3:1 on the page (now a colour of its own, above 4.5:1);
+  "Select day", the shell's Search button and its assistant link had a
+  name that was not what they show; a wait was a `div` with a label and
+  no role (now `role="status"`, as on the People pages). Moderate: the
+  list's day headings had no heading above them, and on a phone an open
+  event left the page without its `h1`.
+- **Zones**: the banner of the event the owner came from is there from
+  the first frame, and the tools are there, switched off, while the
+  shapes are read.
+
+Checked and found right: no "Clear" or "Fluent" for a stream on any page;
+no running animation under reduced motion; nothing scrolls sideways at
+any of the four widths; a focus ring on every control (the search field
+shows it on its frame, a zone's corner on its knob).
+
+The leftovers of the earlier steps:
+
+- **The 500-row re-read after a worker restart** is gone (above, under
+  step 8).
+- **"Recently deleted" is already paged in the page**: 50 rows, then
+  "Show 50 more". `GET /trash` itself is not paged; that is the worker's.
+- **The keyboard test that failed now and then** (`f` twice, in "the
+  keyboard drives the player"): the browser has the player full screen a
+  moment before it says so to the page, and the player went by what it
+  had been told. A second `f` in that moment asked for full screen again
+  and the player stayed there. `PanoramaPlayer.fullscreen()` now goes by
+  the browser's own word. 1 run in 24 failed before, none in 24 after,
+  and a test presses the second `f` in exactly that moment.
+
+Left, with the reason:
+
+- **In the event view** (step 11's files): the headline is 18 px on a
+  phone, which is not on the scale; on a tablet its small buttons and
+  toggles are under 44 px, since its 44 px rules are also under
+  `max-width: 640px`. `tests/polish.test.js` leaves the event view out
+  of its size and target checks for that reason; axe runs on it and
+  finds nothing serious.
+- **The font arrives after the first paint** (`font-display: swap`), a
+  shift of 0.02 to 0.04 on a first visit, and at 768 px on Face events a
+  chip that changes rows (0.14). It is cached after that.
+- **The page's own code for `/cameras` is 482 KB unpacked** on a first
+  visit (the others 270 to 340 KB), since the event view and its player
+  load with the list. Loading them when an event opens would delay the
+  first open; not done.
+- **Swipe to delete** is not built, as decided.
+
+The built dashboard: 149 files, 1,413 KB (513 KB gzip) under
+`_app/immutable`; 1,406 KB (511 KB) before this step, and 1,281 KB (449 KB)
+before steps 12 and 13.
+
+Tests: `tests/polish.test.js` (4: axe with nothing serious or critical,
+no sideways scroll, the type scale and the streams' names on fifteen
+pages and states at 1440 and 390 px and on each page while it loads; 44 px
+controls at 390 and 768 px with touch), one more in
+`tests/cameras-paging.test.js` (the restart) and one in
+`tests/event-view.test.js` (the second `f`). 298 in all.

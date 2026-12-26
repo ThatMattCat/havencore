@@ -41,6 +41,8 @@ The Cameras pages have their own files: [invented worker data](tests/fixtures-ca
 
 The People pages have an [in-memory face service](tests/people-harness.js) with invented faces, browser tests of [Face events and Needs review](tests/people-bulk.test.js) and of [the People list, a profile and the dialogs](tests/people-profiles.test.js), and tests of [their plain modules](tests/people-logic.test.js) and of [the selection, the address filters and the chunked runs](tests/bulk-logic.test.js).
 
+[The checks of the last step](tests/polish.test.js) run on every Cameras and People page, wide, on a phone and while it loads: axe-core finds nothing serious, nothing scrolls sideways, every text size is a step of the type scale, and on a touch screen (390 and 768 px) every control outside the event view is 44 px. A new page or state belongs in its list.
+
 `npm test` runs eight test files at a time. On a busy computer a browser test can still run into its 4 s waits: run that file alone (`node --test tests/<file>`) before believing a failure.
 
 ## Where the code is

@@ -247,6 +247,10 @@ cameras. Frigate stays the independent recorder. Build in this order:
      corners that take the keyboard, undo and redo, a guard for unsaved
      shapes, and opens from an event on that event's picture with its
      subjects' paths.
+     Step 14 (2026-12-26) went through every Cameras and People page for
+     layout shift while loading, 44 px targets on a tablet, the type
+     scale and axe, and keeps those checks as a test; the event view is
+     left to step 11.
    - Every list in the Android app is not started. Paired phones are
      refused by the bulk routes.
 
