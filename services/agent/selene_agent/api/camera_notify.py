@@ -20,7 +20,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
-from selene_agent.api import event_playback
+from selene_agent.api import event_playback, room_audio
 from selene_agent.api.private_routes import HEADERS
 from selene_agent.camera_notify import channels, settings as chosen, store
 from selene_agent.camera_notify.decide import Decision, event_of
@@ -89,6 +89,9 @@ async def overview(request: Request):
         "phones": [{"label": p["label"], "cameras": sorted(devices[p["pairing_id"]].event_cameras),
                     "push": bool(p["endpoint"]) and reminders.allowed(p["endpoint"])} for p in phones],
         "hints_ready": _hints_ready(),
+        # Paired displays that hold "Assistant announcements", by name. Music
+        # Assistant speakers are read by the page from /api/tts/players.
+        "displays": [{"name": d["name"], "state": d["state"]} for d in await room_audio.assistant_outputs()],
         "replay": await last_replay(),
         "max_replay_days": MAX_REPLAY_DAYS,
     }

@@ -524,6 +524,7 @@ async def test_it_starts_off_and_says_so(home):
     assert found["cameras"] == [{"id": "porch", "name": "Front porch"}, {"id": "yard", "name": "Back yard"}]
     assert found["phones"] == [{"label": "Phone", "cameras": ["porch", "yard"], "push": False}]
     assert found["hints_ready"] is True and found["fresh_minutes"] == 15 and found["replay"] is None
+    assert found["displays"] == []
     assert found["home"]["zone"] == "America/Los_Angeles"
     text = reply.text
     assert "ntfy.example" not in text and "endpoint" not in text and "pairing_id" not in text
