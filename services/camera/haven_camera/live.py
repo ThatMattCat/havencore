@@ -43,7 +43,7 @@ from urllib.parse import quote
 
 from PIL import Image, ImageDraw
 
-from . import __version__, context, pictures, species, thumbs, verdict, zones
+from . import __version__, context, corrections, pictures, species, thumbs, verdict, zones
 from . import index as listing
 from . import jobs as bulk
 from .archive import FINAL, Archive, Unavailable, detached, tree
@@ -786,6 +786,10 @@ class State:
             "index": self.index_state(),
             "trash": self.trash.state() if self.trash else None,
             "jobs": self.bulk.state(),
+            # What the owner can correct on an event, and what an animal can
+            # be said to be: the page shows a control per word.
+            "corrections": list(corrections.WHAT),
+            "animals": list(corrections.ANIMALS),
         }
 
 
@@ -1142,6 +1146,42 @@ async def with_event(state: State, event: str, work, timeout=30.0):
             state.tagging = None
 
 
+def in_use(state: State, event: str):
+    """Why this event cannot be changed just now, in plain words, or None."""
+    if event in state.sealing or any(cam.event is not None and cam.event.id == event for cam in state.cams.values()):
+        return "This event is still being recorded."
+    if state.job == event or event in state.jobs._queue:
+        return "This event is waiting for its analysis or being analysed. Try again when it has finished."
+    if state.archiving == event:
+        return "This event is being moved to the share. Try again shortly."
+    trash = state.trash
+    if event in state.deleting or (trash is not None and event in trash.moving):
+        return "This event is being deleted or moved just now. Try again shortly."
+    return None
+
+
+async def correct_event(state: State, event: str, work, timeout=30.0):
+    """Change what the owner said on one stored event: ``with_event``, and more.
+
+    The thread that writes also holds the claim a move to or from Recently
+    deleted takes (``Trash.claim``), so a correction can never write into a
+    folder that such a move is still working on after its caller stopped
+    waiting for a slow share. An event that is being moved answers "busy".
+    """
+    trash = state.trash
+
+    def claimed(directory):
+        if trash is None:
+            return work(directory)
+        with trash.claim(event):
+            return work(directory)
+
+    try:
+        return await with_event(state, event, claimed, timeout)
+    except Busy:
+        return "busy"
+
+
 async def name_animals(state: State, event: str) -> int:
     """Settle the species of one event's animal subjects. Returns the questions asked.
 
@@ -1211,6 +1251,8 @@ async def name_animals(state: State, event: str) -> int:
             found = subject.get("species")
             if row is None or not found or species.fingerprint(found) != row["basis"]:
                 continue  # analysed again meanwhile
+            if (subject.get("corrected") or {}).get("species"):
+                continue  # the owner said what it is while the model was asked
             asked = {"t": row["t"], "by": state.model.name}
             asked.update((k, row[k]) for k in ("answer", "error", "from", "ms") if k in row)
             if "answer" not in asked and (found.get("model") or {}).get("error") == asked.get("error"):
@@ -1420,9 +1462,12 @@ async def _judge(state: State, event: str, force=False) -> str:
         if not force and verdict.current(data, notes, dark, near, VERDICT_PICTURES):
             return "unchanged"
         seen = (lambda subject, data=data: look(data, subject)) if VERDICT_PICTURES else None
+        # What the owner said other verdicts should have been. The verdict
+        # chooses the few that are about an event like this one.
+        said = state.index.lessons() if state.index is not None else []
         async with state.model_lock:
             made = await asyncio.to_thread(
-                verdict.judge, data, notes, state.model, dark, (), near, seen, VERDICT_PICTURE_TIMEOUT_S
+                verdict.judge, data, notes, state.model, dark, (), near, seen, VERDICT_PICTURE_TIMEOUT_S, said
             )
             by_model = made["by"].startswith("model")
             if by_model:
@@ -1460,6 +1505,53 @@ async def _judge(state: State, event: str, force=False) -> str:
             return wrote
         near = await place_event(state, event)
     return "busy"
+
+
+async def try_event(state: State, event: str, lessons=True):
+    """What one stored event's verdict would be now. Nothing is stored.
+
+    The report is read once and nothing is written: no species is asked
+    for, no link is rewritten, no picture is cut (text only) and the stored
+    verdict stays. `lessons=False` leaves the owner's corrections of other
+    events out, to see what they change. Returns the answer, or what
+    ``with_event`` says.
+    """
+    notes = verdict.load_notes(MEDIA)
+
+    def read(directory):
+        data = json.loads((directory / "event.json").read_text())
+        analysis = data.get("analysis") or {}
+        dark = verdict.darkness(analysis)
+        if dark is None:
+            try:
+                dark = verdict.darkness(analysis, (directory / "thumb.jpg").read_bytes())
+            except OSError:
+                pass
+        return (data, dark), False
+
+    found = await with_event(state, event, read)
+    if isinstance(found, str):
+        return found
+    data, dark = found
+    if data.get("state") not in FINAL:
+        return "busy"
+    this = context.brief(data)
+    near = context.build(this, await asyncio.to_thread(around, state, event, this)) if this else None
+    said = state.index.lessons() if lessons and state.index is not None else []
+    async with state.model_lock:
+        made = await asyncio.to_thread(verdict.judge, data, notes, state.model, dark, (), near, None, None, said)
+        if (made.get("by") or "").startswith("model"):
+            await asyncio.sleep(VERDICT_PAUSE_S)
+    told = corrections.similar(verdict.facts(data, dark, near), said, event) if said else []
+    return {
+        "event": event,
+        "dry": True,
+        "lessons": bool(lessons),
+        "stored": verdict.brief(data.get("verdict"), data.get("feedback")),
+        "verdict": made,
+        # The lines the model read about the owner's corrections, if any.
+        "told": verdict.corrected(told, data.get("camera"))[1:-1],
+    }
 
 
 async def verdict_forever(state: State):
@@ -1716,8 +1808,9 @@ async def purge_event(state: State, event: str) -> tuple:
 async def mark_right(state: State, event: str) -> str:
     """Store "this verdict was right" on one event and keep its note.
 
-    Returns "marked", "already_right", "no_verdict" (nothing to confirm) or
-    what ``with_event`` says.
+    Returns "marked", "already_right", "no_verdict" (nothing to confirm),
+    "corrected" (the owner said what the verdict should have been, which a
+    job over many events never takes back) or what ``with_event`` says.
     """
 
     def work(directory):
@@ -1728,6 +1821,8 @@ async def mark_right(state: State, event: str) -> str:
         said = data.get("feedback") or {}
         if said.get("right") is True:
             return "already_right", False
+        if corrections.should_of(data):
+            return "corrected", False  # the owner said what it should have been: that stays
         data["feedback"] = verdict.feedback(data, True, said.get("note") or "")
         write_json(path, data)
         return "marked", True
@@ -1769,6 +1864,7 @@ SKIPPED = {
     "skipped": "never analysed",
     "no_verdict": "no verdict to confirm",
     "already_right": "already marked right",
+    "corrected": "you said what it should have been",
 }
 
 
@@ -1993,6 +2089,10 @@ def build_app(state: State):
         data = json.loads(read(path / "event.json"))
         data["has_video"] = present(path / "play.mp4")
         data["stored"] = "local" if local(path) else "share"
+        # The owner's level stands where one was given, the verdict's beside it.
+        level = verdict.shown(data)
+        if level is not None or "verdict" in data:
+            data["verdict"] = level
         return data
 
     @app.get("/events/{event}/thumb.jpg")
@@ -2446,14 +2546,30 @@ def build_app(state: State):
             raise HTTPException(409, "Verdicts are turned off (CAMERA_VERDICT)")
 
     @app.post("/events/{event}/verdict")
-    async def judge_one(event: str, force: bool = False):
+    async def judge_one(event: str, force: bool = False, dry: bool = False, lessons: bool = True):
         """Judge one event again from its stored report. No video is read.
 
         Without `force` an event whose facts and notes are unchanged keeps
-        its verdict and the model is not asked.
+        its verdict and the model is not asked. The owner's answer to "it
+        should have been" is never changed by this: the new verdict stands
+        beside it.
+
+        `dry=true` stores nothing and answers with the verdict the event
+        would get now (`verdict`), the stored one (`stored`) and the lines
+        about the owner's corrections the model read (`told`). With
+        `lessons=false` those corrections are left out.
         """
         judging_on()
         await asyncio.to_thread(folder, event)
+        if dry:
+            found = await try_event(state, event, lessons)
+            if found == "unavailable":
+                raise HTTPException(503, "The recordings share is unavailable")
+            if found == "busy":
+                raise HTTPException(409, in_use(state, event) or "This event is busy. Try again shortly.")
+            if isinstance(found, str):
+                raise HTTPException(404 if found == "missing" else 500, f"Verdict {found}")
+            return found
         result = await judge_event(state, event, force)
         if result == "unavailable":
             raise HTTPException(503, "The recordings share is unavailable")
@@ -2529,36 +2645,160 @@ def build_app(state: State):
         log("household notes saved, revision", found["revision"])
         return shown_notes(found)
 
+    def editable(event: str):
+        """Refuse a change to an event that is in use: 409 with the reason.
+
+        An event in Recently deleted answers 404 here as on every route.
+        """
+        if not EVENT_ID.match(event):
+            raise HTTPException(404)
+        reason = in_use(state, event)
+        if reason:
+            raise HTTPException(409, reason)
+
+    def edited(result, what: str):
+        """The answer of ``correct_event``, or the refusal it stands for."""
+        if result == "unavailable":
+            raise HTTPException(503, "The recordings share is unavailable")
+        if result == "busy":
+            raise HTTPException(409, "This event is busy. Try again shortly.")
+        if result in ("missing", "failed"):
+            raise HTTPException(404 if result == "missing" else 500, f"{what} {result}")
+        return result
+
     @app.put("/events/{event}/feedback")
     async def feedback(event: str, body: dict = Body(...)):
-        """Store the owner's "was this right?" on the event. Nothing else changes."""
+        """Store the owner's "was this right?" on the event, whole.
+
+        With `"right": false`, `should` says what the level should have
+        been (none, notable or concern): the event's rows and pages then
+        show that level as the owner's, with the verdict's beside it. The
+        stored verdict is not touched and nothing is judged again. `right`
+        null with an empty note removes the answer.
+        """
+        editable(event)
         await asyncio.to_thread(folder, event)
-        right, note = body.get("right"), body.get("note")
+        right, note, should = body.get("right"), body.get("note"), body.get("should")
 
         def work(directory):
             path = directory / "event.json"
             data = json.loads(path.read_text())
             if right is None and not note:
                 if "feedback" not in data:
-                    return None, False
+                    return (None, verdict.brief(data.get("verdict"))), False
                 data.pop("feedback")
             else:
-                data["feedback"] = verdict.feedback(data, right, note)
+                data["feedback"] = verdict.feedback(data, right, note, should)
             write_json(path, data)
-            return data.get("feedback"), True
+            return (data.get("feedback"), verdict.brief(data.get("verdict"), data.get("feedback"))), True
 
         try:
-            verdict.feedback({}, right, note)  # check before touching the event
+            verdict.feedback({}, right, note, should)  # check before touching the event
         except ValueError as error:
             raise HTTPException(422, str(error)) from None
-        result = await with_event(state, event, work)
-        if result == "unavailable":
-            raise HTTPException(503, "The recordings share is unavailable")
+        said, level = edited(await correct_event(state, event, work), "Feedback")
+        if (said or {}).get("should"):
+            log("corrected", event, "should")
+        return {"event": event, "feedback": said, "verdict": level}
+
+    async def say(event: str, subject: str, what: str, body):
+        """Store or remove (`body` None) one correction on a subject. See ``corrections``."""
+        editable(event)
+        if not re.fullmatch(corrections.SUBJECT_ID, subject):
+            raise HTTPException(404, "No such subject")
+        await asyncio.to_thread(folder, event)
+
+        def work(directory):
+            path = directory / "event.json"
+            data = json.loads(path.read_text())
+            if data.get("state") not in FINAL:
+                return ("busy", None), False
+            try:
+                if body is None:
+                    if not corrections.unsay(data, what, subject):
+                        return ("nothing", None), False
+                    entry = None
+                elif what == "identity":
+                    entry = corrections.say_identity(data, subject, body)
+                else:
+                    entry = corrections.say_species(data, subject, body)
+            except LookupError:
+                return ("no_subject", None), False
+            except ValueError as error:
+                return ("invalid", str(error)), False
+            write_json(path, data)
+            rows = (data.get("analysis") or {}).get("subjects")
+            if rows is None:
+                rows = (data.get("analysis") or {}).get("tracks") or []
+            row = next((r for r in rows if r.get("id") == subject), None) or {}
+            linked = [row[key]["event"] for key in ("continues_from", "continues_in") if (row.get(key) or {}).get("event")]
+            found = {
+                "event": event,
+                "subject": subject,
+                "correction": corrections.shown(entry) if entry else None,
+                "corrected": row.get("corrected") or None,
+                "should": corrections.should_of(data),
+            }
+            return ("done", (found, linked)), True
+
+        result, found = edited(await correct_event(state, event, work), "Correction")
         if result == "busy":
-            raise HTTPException(409, "This event is busy. Try again shortly.")
-        if result in ("missing", "failed"):
-            raise HTTPException(404 if result == "missing" else 500, f"Feedback {result}")
-        return {"event": event, "feedback": result}
+            raise HTTPException(409, "This event has not been analysed yet. Try again when it has finished.")
+        if result == "nothing":
+            raise HTTPException(404, "There is no such correction on this event")
+        if result == "no_subject":
+            raise HTTPException(404, "No such subject in this event")
+        if result == "invalid":
+            raise HTTPException(422, found)
+        found, linked = found
+        log("corrected" if body is not None else "correction removed", event, what)
+        # Who somebody is and what an animal is are facts a verdict rests
+        # on: judge again, unless the owner already said what the level
+        # should be. What the linked events carry is settled either way.
+        found["judging"] = bool(VERDICT) and not found["should"]
+        if found["judging"]:
+            state.wants_verdict(event)
+        else:
+            # A verdict is followed by the small pictures. Without one they
+            # are looked at here, so their label follows the correction.
+            async def pictured():
+                try:
+                    await picture_event(state, event)
+                except Exception as error:  # noqa: BLE001 - a picture never costs a correction
+                    log("small pictures failed", event, type(error).__name__)
+
+            task = asyncio.create_task(pictured())
+            state.tasks.add(task)
+            task.add_done_callback(state.tasks.discard)
+        for other in linked:
+            state.wants_verdict(other)
+        return found
+
+    @app.post("/events/{event}/subjects/{subject}/identity")
+    async def identity(event: str, subject: str, body: dict = Body(...)):
+        """ "Yes, this is NAME" (`{"confirm": true}`) or "Not NAME" (`{"name": null}`)
+        for the name this person shows, recognised or carried over.
+
+        Only this event's report changes. No face is enrolled and the face
+        service is not asked: "Who is this?" teaches recognition.
+        """
+        return await say(event, subject, "identity", body)
+
+    @app.delete("/events/{event}/subjects/{subject}/identity")
+    async def identity_removed(event: str, subject: str):
+        """Remove the owner's word on who this person is."""
+        return await say(event, subject, "identity", None)
+
+    @app.put("/events/{event}/subjects/{subject}/species")
+    async def species_said(event: str, subject: str, body: dict = Body(...)):
+        """ "Not a cat": `{"wrong": true}`, with `"species"` when the owner knows
+        what it was (one of `animals` in `/health`, or "none" for not an animal)."""
+        return await say(event, subject, "species", body)
+
+    @app.delete("/events/{event}/subjects/{subject}/species")
+    async def species_removed(event: str, subject: str):
+        """Remove the owner's word on what this animal is."""
+        return await say(event, subject, "species", None)
 
     return app
 
