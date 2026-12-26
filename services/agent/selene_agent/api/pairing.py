@@ -10,6 +10,7 @@ from selene_agent.api import (
     automation_decisions,
     automations,
     autonomy,
+    camera_notify,
     companion_memory,
     display_alerts,
     display_conversation,
@@ -383,6 +384,28 @@ async def event_face(event: str, name: str, device: Paired):
 @router.get("/camera-events/{event}/overlay")
 async def event_overlay_data(event: str, request: Request, device: Paired):
     return await event_overlay.overlay(device, event, request.headers.get("accept-encoding", ""))
+
+
+# Camera notifications for a phone with the Camera events grant and the
+# Camera notifications opt-in. The hint that announces one carries no content.
+@router.get("/camera-notifications")
+async def notification_list(device: Paired, query: Annotated[camera_notify.Listing, Query()]):
+    return await camera_notify.listing(device, query)
+
+
+@router.post("/camera-notifications")
+async def notification_pickup(body: camera_notify.Pickup, device: Paired):
+    return await camera_notify.pickup(device, body)
+
+
+@router.post("/camera-notifications/seen")
+async def notification_seen(body: camera_notify.Seen, device: Paired):
+    return await camera_notify.seen(device, body)
+
+
+@router.get("/camera-notifications/{notification}")
+async def notification_detail(notification: UUID, device: Paired):
+    return await camera_notify.one(device, notification)
 
 
 async def people_reader(device: Paired) -> Device:

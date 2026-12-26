@@ -116,6 +116,7 @@ async def world(pool, monkeypatch):
     await store.ensure_schema()
     monkeypatch.setattr(config, "CURRENT_TIMEZONE", "America/Los_Angeles")
     worker, clock, outside = StandInWorker(), Clock(), Outside()
+    monkeypatch.setattr(store, "now", clock)
 
     def follower():
         return f.Follower(worker=worker, now=clock, announce=outside.announce, hint=outside.hint)

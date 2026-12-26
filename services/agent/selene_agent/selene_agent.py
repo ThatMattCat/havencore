@@ -48,6 +48,7 @@ from selene_agent.api.face import router as face_router
 from selene_agent.api.cameras import router as cameras_router
 from selene_agent.api.camera_overview import router as camera_overview_router
 from selene_agent.api.camera_events import router as camera_events_router
+from selene_agent.api.camera_notify import router as camera_notify_router
 from selene_agent.api.agent import router as agent_router
 from selene_agent.api.logs import ws_router as logs_ws_router
 from selene_agent.api.pairing import router as pairing_router
@@ -222,6 +223,8 @@ async def lifespan(app: FastAPI):
         await push_db.ensure_schema()
         from selene_agent.utils.device_registry import device_registry
         await device_registry.ensure_schema()
+        from selene_agent.camera_notify import store as camera_notify_store
+        await camera_notify_store.ensure_schema()
     except Exception as e:
         logger.error(f"Failed to initialize database connection: {e}")
 
@@ -345,11 +348,26 @@ async def lifespan(app: FastAPI):
     else:
         logger.info("AutonomyEngine disabled via AUTONOMY_ENABLED=false")
 
+    # Camera notifications. The follower always runs. With its master switch
+    # off (the default, stored in the database) it records decisions and
+    # sends nothing.
+    from selene_agent.camera_notify.follower import Follower
+    camera_notifier = Follower(mcp_manager=mcp_manager)
+    app.state.camera_notifier = camera_notifier
+    try:
+        await camera_notifier.start()
+    except Exception as e:
+        logger.error(f"Failed to start the camera notifier: {e}")
+
     logger.info("Selene Agent initialized successfully")
 
     yield
 
     logger.info("Shutting down Selene Agent")
+    try:
+        await camera_notifier.stop()
+    except Exception as e:
+        logger.error(f"Error stopping the camera notifier: {e}")
     try:
         await autonomy_engine.stop()
     except Exception as e:
@@ -407,6 +425,7 @@ app.include_router(memory_router, prefix="/api")
 app.include_router(face_router, prefix="/api")
 app.include_router(cameras_router, prefix="/api")
 app.include_router(camera_overview_router, prefix="/api")
+app.include_router(camera_notify_router, prefix="/api")
 app.include_router(camera_events_router, prefix="/api")
 app.include_router(agent_router, prefix="/api")
 app.include_router(pairing_router, prefix="/api")

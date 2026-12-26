@@ -57,8 +57,10 @@ async def hint(endpoint: str | None, notification) -> str | None:
 
 def plain(text: str, limit: int = 300) -> str:
     """Text a voice can say: no emojis, quotes, brackets or markup."""
+    text = re.sub(r"<[^<>]{0,40}>", " ", text)  # markup is dropped, not read out
     text = text.replace("“", "").replace("”", "").replace("’", "'").replace("&", " and ")
     text = " ".join(_UNSPEAKABLE.sub(" ", text).split())
+    text = re.sub(r"\s+([.,?!:;])", r"\1", text)
     if len(text) > limit:
         text = text[:limit].rsplit(" ", 1)[0].rstrip(" ,;:-") + "."
     return text

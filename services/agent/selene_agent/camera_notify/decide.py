@@ -48,6 +48,7 @@ class Event:
     owner: bool = False
     judged: bool = False  # a verdict was stored, with or without a level
     finished: bool = True
+    started_at: datetime | None = None
     ended_at: datetime | None = None
     previous: str | None = None  # the event on the same camera this one carries on from
     sentence: str = ""
@@ -78,6 +79,7 @@ def event_of(row: dict) -> Event | None:
         owner=bool(verdict and verdict.get("owner") is True),
         judged=verdict is not None,
         finished=row.get("state") in _FINISHED,
+        started_at=_started(row),
         ended_at=_ended(row),
         previous=previous if isinstance(previous, str) and re.fullmatch(EVENT_ID, previous)
         and previous[16:] == key[16:] and previous < key else None,
@@ -88,13 +90,19 @@ def event_of(row: dict) -> Event | None:
     )
 
 
-def _ended(row: dict) -> datetime | None:
+def _started(row: dict) -> datetime | None:
     try:
         started = datetime.fromisoformat(row["started_at"])
-        if started.tzinfo is None:
-            return None
-        return started + timedelta(milliseconds=max(int(row.get("duration_ms") or 0), 0))
     except (KeyError, TypeError, ValueError):
+        return None
+    return started if started.tzinfo is not None else None
+
+
+def _ended(row: dict) -> datetime | None:
+    started = _started(row)
+    try:
+        return started + timedelta(milliseconds=max(int(row.get("duration_ms") or 0), 0)) if started else None
+    except (TypeError, ValueError):
         return None
 
 

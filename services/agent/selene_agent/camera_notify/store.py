@@ -14,7 +14,7 @@ Three tables in the agent's database, all additive:
   its grant is checked again.
 """
 import json
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from uuid import UUID, uuid4
 
 from selene_agent.camera_notify.decide import RATE_LIMIT, Decision
@@ -90,6 +90,11 @@ HINT_WINDOW = timedelta(minutes=10)
 HINT_PAUSE = timedelta(seconds=20)
 
 
+def now() -> datetime:
+    """The clock for what expires. One place, so a test can set it."""
+    return datetime.now(timezone.utc)
+
+
 def _pool():
     pool = conversation_db.pool
     if pool is None:
@@ -103,12 +108,12 @@ async def ensure_schema() -> None:
 
 
 async def purge() -> None:
-    pool = _pool()
-    await pool.execute(f"DELETE FROM camera_notifications WHERE created_at < now() - interval '{INBOX_DAYS} days'")
-    await pool.execute(
-        f"DELETE FROM camera_notify_decisions WHERE mode<>'replay' AND decided_at < now() - interval '{DECISION_DAYS} days'")
-    await pool.execute(
-        f"DELETE FROM camera_notify_events WHERE seen_at < now() - interval '{DECISION_DAYS} days'")
+    pool, at = _pool(), now()
+    await pool.execute("DELETE FROM camera_notifications WHERE created_at < $1", at - timedelta(days=INBOX_DAYS))
+    await pool.execute("DELETE FROM camera_notify_decisions WHERE mode<>'replay' AND at < $1",
+                       at - timedelta(days=DECISION_DAYS))
+    await pool.execute("DELETE FROM camera_notify_events WHERE COALESCE(ended_at, seen_at) < $1",
+                       at - timedelta(days=DECISION_DAYS))
 
 
 # ---- what the follower has handled ---------------------------------------------
@@ -268,8 +273,8 @@ async def per_day(*, modes: list[str], tz: str, days: int = 14) -> list[dict]:
         """SELECT to_char(at AT TIME ZONE $2, 'YYYY-MM-DD') AS day, channel, send, reason, count(*) AS n,
                   count(DISTINCT visit_id) AS visits
            FROM camera_notify_decisions
-           WHERE mode = ANY($1) AND at > now() - make_interval(days => $3)
-           GROUP BY 1, channel, send, reason ORDER BY 1 DESC, channel""", modes, tz, days)
+           WHERE mode = ANY($1) AND at > $3
+           GROUP BY 1, channel, send, reason ORDER BY 1 DESC, channel""", modes, tz, now() - timedelta(days=days))
     return [dict(row) for row in rows]
 
 
@@ -352,19 +357,21 @@ _INBOX = """n.id, n.event_id, n.visit_id, n.camera, n.level, n.kind, n.previous_
 async def inbox(phone: UUID, *, limit: int = 50, unseen: bool = False, one: UUID | None = None) -> list[dict]:
     """A phone's own notifications, newest first, while it holds the opt-in and
     the camera. A row on a camera that was withdrawn since is not listed."""
+    at = now()
     rows = await _pool().fetch(
         f"""SELECT {_INBOX} FROM camera_notifications n JOIN paired_devices d USING (pairing_id)
             WHERE n.pairing_id=$1 AND NOT d.display AND d.revoked_at IS NULL AND d.event_notify
               AND (n.camera IS NULL OR n.camera = ANY(d.event_cameras))
-              AND n.created_at > now() - make_interval(days => $2)
-              AND (NOT $3 OR (n.seen_at IS NULL AND n.expires_at > clock_timestamp()))
+              AND n.created_at > $2
+              AND (NOT $3 OR (n.seen_at IS NULL AND n.expires_at > $6))
               AND ($4::uuid IS NULL OR n.id=$4)
-            ORDER BY n.created_at DESC, n.id DESC LIMIT $5""", phone, INBOX_DAYS, unseen, one, limit)
+            ORDER BY n.created_at DESC, n.id DESC LIMIT $5""",
+        phone, at - timedelta(days=INBOX_DAYS), unseen, one, limit, at)
     return [dict(row) for row in rows]
 
 
 async def mark_seen(phone: UUID, ids: list[UUID]) -> int:
     status = await _pool().execute(
-        """UPDATE camera_notifications SET seen_at=clock_timestamp()
-           WHERE pairing_id=$1 AND id = ANY($2) AND seen_at IS NULL""", phone, ids)
+        """UPDATE camera_notifications SET seen_at=$3
+           WHERE pairing_id=$1 AND id = ANY($2) AND seen_at IS NULL""", phone, ids, now())
     return int(status.split()[-1])
