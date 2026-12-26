@@ -199,6 +199,8 @@
 	:global(.cameras.wide) .events :global(.pane) { min-height: 0; display: flex; flex-direction: column; overflow: hidden; position: relative; }
 	:global(.cameras.wide) .events :global(.pane-scroll) { flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; position: relative; }
 	:global(.cameras.wide) .view { min-width: 0; min-height: 0; overflow: auto; overscroll-behavior: contain; }
+	/* The pane under the toasts: room at its end while one stays, as the page has (Toasts.svelte). */
+	:global(.cameras.wide) .view:not(.idle)::after { content: ''; display: block; height: var(--toast-room, 0px); }
 	:global(.cameras.wide) .view.idle { display: grid; background: var(--panel); border: 1px solid var(--edge); border-radius: var(--radius); }
 	:global(.cameras.wide) .workspace.theatre { grid-template-columns: minmax(0, 1fr); }
 	:global(.cameras.wide) .workspace.theatre > :global(.list) { display: none; }

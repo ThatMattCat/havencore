@@ -125,7 +125,9 @@
 	main:focus-visible { outline-offset: -2px; }
 	main { flex: 1; min-height: 0; min-width: 0; overflow: auto; }
 	.wrap { max-width: 1510px; margin: 0 auto; padding: var(--gutter); height: 100%; }
-	.wrap::after { content: ''; display: block; height: var(--gutter); }
+	/* The room at the end grows by a toast that stays, so nothing is kept under it (Toasts.svelte). */
+	.wrap::after { content: ''; display: block; height: calc(var(--gutter) + var(--toast-room, 0px)); }
+	.wrap:has(:global(.cameras.fill))::after { height: var(--gutter); }
 	.wrap:has(:global(.chat-page), :global(.history-page))::after { display: none; }
 	.sidebar { display: flex; flex-direction: column; width: 236px; padding: 0 15px; background: var(--sidebar); border-right: 1px solid var(--edge); }
 	.mast, .brand, .nav-link, .search, .plain, .assistant { display: flex; align-items: center; }

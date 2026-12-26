@@ -109,6 +109,23 @@ test('selection: all loaded, a range, all that match, and the bulk bar', async t
 	await page.getByText('All 8 loaded sample events are selected.').waitFor();
 	await button(page, 'Select all 1,298 that match').click();
 	await page.getByText(/The first 8 of 1,298 matching sample events are selected/).waitFor();
+	// Esc with a filter menu open closes the menu, also while the focus is still on its chip,
+	// and leaves the selection. The next Esc, from the chip, clears it.
+	const camera = page.getByRole('button', {name: /^Camera/});
+	const menu = page.getByRole('menu', {name: 'Camera'});
+	await camera.click();
+	await menu.waitFor();
+	await camera.focus();
+	await page.keyboard.press('Escape');
+	await menu.waitFor({state: 'detached'});
+	await page.getByText(/The first 8 of 1,298 matching sample events are selected/).waitFor();
+	assert.ok(await camera.evaluate(el => el === document.activeElement), 'focus stays on the chip');
+	await page.keyboard.press('Escape');
+	await bar.waitFor({state: 'detached'});
+	// Esc clears from a checkbox too, where the focus is after a click.
+	await page.getByLabel('Select Sample event 2').check();
+	await bar.getByText('1 selected').waitFor();
+	assert.ok(await page.getByLabel('Select Sample event 2').evaluate(el => el === document.activeElement));
 	await page.keyboard.press('Escape');
 	await bar.waitFor({state: 'detached'});
 	// Changing a filter clears the selection.
@@ -167,10 +184,26 @@ test('toasts: a result leaves, a hovered one waits, a failure stays, progress en
 	await page.clock.runFor(7100);
 	assert.equal(await saved.count(), 0);
 
+	const scroll = () => page.evaluate(() => document.querySelector('main').scrollHeight);
+	const before = await scroll();
 	await button(page, 'Show a failure').click();
 	const failed = toast(page, 'Not deleted: the share is unavailable.');
 	await page.clock.runFor(60000);
 	assert.equal(await failed.count(), 1, 'a failure stays until dismissed');
+	// A toast that stays must not keep a control covered: the page gains its height at the end,
+	// so the last thing on the page can be scrolled clear of it. A result that leaves adds nothing.
+	const stack = await page.locator('.ui.toasts').evaluate(el => el.getBoundingClientRect().height);
+	assert.equal(await scroll(), before + Math.round(stack) + 12);
+	const clear = await page.evaluate(() => {
+		const main = document.querySelector('main');
+		main.scrollTop = main.scrollHeight;
+		const last = [...main.querySelectorAll('button, a, input')].filter(el => el.getBoundingClientRect().height).at(-1);
+		return last.getBoundingClientRect().bottom <= document.querySelector('.ui.toasts').getBoundingClientRect().top;
+	});
+	assert.ok(clear, 'the last control is above the toast when the page is scrolled to its end');
+	await button(failed, 'Dismiss').click();
+	assert.equal(await scroll(), before, 'and the room goes with the toast');
+	await button(page, 'Show a failure').click();
 	await button(page, 'Show progress').click();
 	const meter = page.getByRole('progressbar');
 	await meter.waitFor();

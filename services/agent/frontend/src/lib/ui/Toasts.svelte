@@ -5,6 +5,16 @@
 
 	const icons = { ok: CircleCheck, bad: CircleAlert, busy: LoaderCircle };
 
+	// A toast that stays (a failure until it is dismissed, a job until it ends)
+	// lies over the corner of the page. While one shows, the page gains the
+	// stack's height at its end (--toast-room, used by the shell and by panes
+	// that scroll on their own), so a control under it can be scrolled clear.
+	let height = $state(0);
+	const staying = $derived(toasts.some((item) => item.kind !== 'ok'));
+	$effect(() => {
+		document.documentElement.style.setProperty('--toast-room', staying && height ? `${height + 12}px` : '0px');
+	});
+
 	async function undo(item) {
 		const run = item.undo;
 		dismiss(item.id);
@@ -24,7 +34,7 @@
 
 <svelte:window onkeydown={keydown} />
 
-<div class="ui toasts" aria-live="polite">
+<div class="ui toasts" aria-live="polite" bind:clientHeight={height}>
 	{#each toasts as item (item.id)}
 		{@const Icon = icons[item.kind]}
 		<!-- svelte-ignore a11y_no_static_element_interactions -->
