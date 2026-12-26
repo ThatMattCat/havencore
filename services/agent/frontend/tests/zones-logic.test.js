@@ -3,10 +3,12 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-	KINDS, KIND_WORDS, LEAST, MOST_SHAPES, addShape, changes, describe, drawingOf, find, flipped, history, insertPoint, movePoint, nudge,
+	KINDS, KIND_WORDS, LEAST, LINE_KINDS, LINE_KIND_WORDS, MOST_SHAPES, addShape, changes, describe, drawingOf, find, flipped, history, insertPoint,
+	kindRows, lineDash, lineDashes, lineKind, lineLabel, movePoint, nudge,
 	patchShape, pathsOf, problem, record, redo, removePoint, removeShape, restoreShape, reveal, room, same, sizeOf, undo
 } from '../src/lib/cameras/zones.js';
-import { zones } from './fixtures-cameras.js';
+import { GROUPS, PLACE_WORDS } from '../src/lib/cameras/list.js';
+import { wording, zones } from './fixtures-cameras.js';
 
 const stored = () => drawingOf(zones.porch);
 
@@ -110,7 +112,77 @@ test('each kind is explained, small areas lie over large ones, and a shape is de
 	assert.ok(sizeOf(doc.areas[3].points) < sizeOf(doc.areas[1].points));
 	assert.equal(Math.round(sizeOf(doc.areas[0].points) * 100), 22);
 	assert.equal(describe('area', doc.areas[0]), 'area · 4 corners');
-	assert.equal(describe('line', doc.lines[0]), 'line · 2 points · the tick points to the inside');
+	assert.equal(describe('line', doc.lines[0]), 'line · 2 points · the tick points to the property side');
+});
+
+test('a line has a kind: a boundary unless it says otherwise, each with its stroke and its inside', () => {
+	assert.deepEqual(LINE_KINDS, ['boundary', 'doorway', 'passage']);
+	for (const kind of LINE_KINDS) {
+		const words = LINE_KIND_WORDS[kind];
+		assert.ok(words.label && words.side && words.to.endsWith(words.side) && words.means.length > 40 && words.inside.startsWith('The inside is '), kind);
+	}
+	assert.match(LINE_KIND_WORDS.doorway.inside, /^The inside is the house side/);
+	assert.match(LINE_KIND_WORDS.boundary.inside, /^The inside is the property side/);
+	assert.match(LINE_KIND_WORDS.passage.inside, /^The inside is this camera’s view/);
+	// A line from before there were kinds, or of a kind this page does not know.
+	for (const line of [{}, {kind: undefined}, {kind: 'tunnel'}, undefined]) assert.equal(lineKind(line), 'boundary');
+	assert.equal(lineKind({kind: 'doorway'}), 'doorway');
+	assert.equal(lineLabel({kind: 'passage'}), 'Way in from elsewhere');
+	// Told apart without colour: whole, long dashes, dots.
+	assert.equal(lineDashes({}), null);
+	assert.equal(lineDashes({kind: 'doorway'}), '10 5');
+	assert.equal(lineDashes({kind: 'passage'}), '2 6');
+	assert.deepEqual(lineDash({kind: 'doorway'}, 0.5), [5, 2.5]);
+	assert.equal(new Set(LINE_KINDS.map(kind => String(lineDash({kind})))).size, 3);
+	assert.equal(describe('line', {kind: 'doorway', points: [[0, 0], [1, 1]]}), 'line · 2 points · the tick points to the house side');
+	assert.equal(describe('line', {kind: 'passage', points: [[0, 0], [1, 1], [1, 0]]}), 'line · 3 points · the tick points to this view');
+
+	// What the worker stored without a kind is a boundary in the drawing, and that is no change.
+	const old = {areas: [], lines: [{id: 'l1', name: 'Fence', inside: 'left', points: [[0, 0.5], [1, 0.5]]}]};
+	const doc = drawingOf(old);
+	assert.equal(doc.lines[0].kind, 'boundary');
+	assert.equal(old.lines[0].kind, undefined, 'what was read is left as it was');
+	assert.ok(same(doc, drawingOf(old)));
+	assert.deepEqual(changes(drawingOf(old), doc), {added: 0, changed: 0, removed: 0});
+	// A new line is a boundary, and its kind is changed like an area's.
+	const made = addShape(doc, 'line', [[0.1, 0.1], [0.9, 0.9]], 'l2new000');
+	assert.deepEqual(Object.keys(made.doc.lines[1]), ['id', 'name', 'kind', 'inside', 'points']);
+	assert.equal(made.doc.lines[1].kind, 'boundary');
+	const door = patchShape(made.doc, 'l2new000', {kind: 'doorway'});
+	assert.equal(door.lines[1].kind, 'doorway');
+	assert.equal(door.lines[1].inside, 'left', 'the inside stays where it was');
+	assert.deepEqual(changes(doc, door), {added: 1, changed: 0, removed: 0});
+	assert.deepEqual(changes(made.doc, door), {added: 0, changed: 1, removed: 0});
+});
+
+test('every kind is explained with the sentences the worker tells a verdict, and the tags are worded as the worker words them', () => {
+	const rows = kindRows(wording);
+	assert.deepEqual(rows.map(row => `${row.type}:${row.kind}`), [...KINDS.map(kind => `area:${kind}`), ...LINE_KINDS.map(kind => `line:${kind}`)]);
+	for (const row of rows) assert.ok(row.label && row.means.length > 20 && row.told.length, `${row.kind} has what it is for and an example`);
+	const told = Object.fromEntries(rows.map(row => [row.kind, row.told]));
+	assert.deepEqual(told.driveway, ['in <name> (driveway) from 14:03:07 for 38 s']);
+	assert.deepEqual(told.ignore, ['Inside ignore areas the whole time (not judged): 1']);
+	// Both directions of a line, the usual one first.
+	assert.deepEqual(told.boundary, ['crossed onto the property over <name>', 'left the property over <name>']);
+	assert.deepEqual(told.doorway, ['came out of the house through <name>', 'went into the house through <name>']);
+	assert.deepEqual(told.passage, ['came into view from <name>', 'went out of view towards <name>']);
+	// The sentences are the worker's and nobody else's: none is written in this page's own words.
+	for (const kind of KINDS) assert.deepEqual(told[kind], wording.areas[kind]);
+	for (const kind of LINE_KINDS) assert.deepEqual([...told[kind]].sort(), Object.values(wording.lines[kind]).sort());
+	for (const row of rows.filter(row => row.type === 'line')) assert.ok(row.means.includes(LINE_KIND_WORDS[row.kind].inside), 'a line says which side is its inside');
+	// An older worker serves no sentences and knows boundaries only.
+	const bare = kindRows(undefined, KINDS, ['boundary']);
+	assert.equal(bare.length, 7);
+	assert.ok(bare.every(row => row.told.length === 0));
+	// A kind a newer worker might add is left out until this page can explain it.
+	assert.deepEqual(kindRows(wording, KINDS, ['boundary', 'tunnel']).filter(row => row.type === 'line').map(row => row.kind), ['boundary']);
+
+	// The list's words for each crossing tag are the worker's, and each has its choice under Where.
+	const where = GROUPS.find(group => group.id === 'tag').options;
+	for (const [tag, words] of Object.entries(wording.tags)) {
+		assert.equal(PLACE_WORDS[tag], words, tag);
+		assert.ok(where.some(option => option.value === tag), `${tag} can be chosen under Where`);
+	}
 });
 
 test('an event\'s paths are where the bottom of each moving box went', () => {

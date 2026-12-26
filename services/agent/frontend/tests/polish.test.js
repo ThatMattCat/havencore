@@ -120,6 +120,14 @@ const pages = [
 		await page.locator('.stage img').waitFor();
 		await page.locator('.shape .swatch').first().click();
 	}],
+	['Zones with a line chosen and every kind explained', '/cameras/zones', async page => {
+		await page.locator('.stage img').waitFor();
+		await page.locator('.shape.line select').selectOption('doorway');
+		await page.locator('.shape.line .swatch').click();
+		await page.locator('.means').getByText(/is a “Doorway” line/).waitFor();
+		await page.getByText('What each kind means').click();
+		await page.locator('.kinds dd[data-kind="passage"] q').first().waitFor();
+	}],
 	['Zones from an event', `/cameras/zones?cam=porch&from=${ids.NIGHT}`, async page => {
 		await page.locator('.stage img').waitFor();
 		await page.locator('.banner').waitFor();

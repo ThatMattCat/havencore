@@ -11,7 +11,8 @@
 	import { clamp, clampPan, frame, panTo, recentre, toPicture, zoomAbout, zoomWords } from '$lib/cameras/player.js';
 	import { typing } from '$lib/cameras/shortcuts.js';
 	import {
-		KIND_COLORS, LEAST, LINE_COLOR, MOST, centre, find, insertPoint, insideMark, movePoint, nudge, removePoint, reveal, round, sizeOf
+		KIND_COLORS, LEAST, LINE_COLOR, LINE_KIND_WORDS, MOST, centre, find, insertPoint, insideMark, lineDashes, lineKind, movePoint, nudge, removePoint,
+		reveal, round, sizeOf
 	} from '$lib/cameras/zones.js';
 
 	let {
@@ -299,11 +300,16 @@
 			{/each}
 			{#each doc.lines as line (line.id)}
 				<polyline class="reach" data-part="shape" data-id={line.id} points={px(line.points)} />
-				<polyline data-part="shape" data-id={line.id} points={px(line.points)} fill="none" stroke={LINE_COLOR} stroke-width={selected === line.id ? 4 : 3} />
+				<!-- The kind is the stroke: a boundary whole, a doorway in long dashes, a passage in dots. -->
+				<polyline
+					data-part="shape" data-id={line.id} data-kind={lineKind(line)} points={px(line.points)} fill="none" stroke={LINE_COLOR}
+					stroke-width={selected === line.id ? 4 : 3} stroke-dasharray={lineDashes(line)} stroke-linecap={lineKind(line) === 'passage' ? 'round' : 'butt'}
+				/>
 				{#each line.points.slice(0, -1) as point, i (i)}
 					{@const mark = insideMark(point, line.points[i + 1], line.inside, view.sw, view.sh, 18)}
 					<line class="tick" x1={pan.px + mark[0]} y1={pan.py + mark[1]} x2={pan.px + mark[2]} y2={pan.py + mark[3]} stroke={LINE_COLOR} />
-					{#if i === 0}<text x={pan.px + mark[2]} y={pan.py + mark[3]} fill={LINE_COLOR} text-anchor="middle" dy={mark[3] > mark[1] ? 13 : -5}>inside</text>{/if}
+					<!-- What lies on the inside of a line of this kind: the property, the house or this view. -->
+					{#if i === 0}<text class="side" x={pan.px + mark[2]} y={pan.py + mark[3]} fill={LINE_COLOR} text-anchor="middle" dy={mark[3] > mark[1] ? 13 : -5}>{LINE_KIND_WORDS[lineKind(line)].side}</text>{/if}
 				{/each}
 				<text x={Math.max(6, X(line.points[0][0]) + 6)} y={Y(line.points[0][1]) - 8} fill={LINE_COLOR}>{line.name}</text>
 			{/each}

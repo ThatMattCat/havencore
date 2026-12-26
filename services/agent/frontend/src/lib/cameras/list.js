@@ -51,7 +51,8 @@ export function isWorth(e) {
 	return level === 'concern' || level === 'notable' || level === 'unknown' || whosOf(e).includes('unknown');
 }
 
-const ON_THE_PROPERTY = ['at_door', 'on_property', 'on_driveway', 'crossed_onto', 'crossed_off', 'in_other'];
+// Every crossing of a line, of whatever kind, is on the property.
+const ON_THE_PROPERTY = ['at_door', 'on_property', 'on_driveway', 'in_other', 'crossed_onto', 'crossed_off', 'went_in', 'came_out', 'came_into_view', 'went_out_of_view'];
 
 /**
  * "No concern" with nothing moving, or only vehicles that stayed off the
@@ -134,6 +135,11 @@ export const PLACE_WORDS = {
 	on_driveway: 'on the driveway',
 	crossed_onto: 'came onto the property',
 	crossed_off: 'left the property',
+	// A doorway line and a passage line (the worker's zones.CROSSED).
+	went_in: 'went into the house',
+	came_out: 'came out of the house',
+	came_into_view: 'came into view from elsewhere on the property',
+	went_out_of_view: 'went out of view to elsewhere on the property',
 	on_street: 'on the street',
 	in_other: 'in a marked area'
 };
@@ -290,7 +296,10 @@ export const GROUPS = [
 	{ id: 'tag', label: 'Where', menu: true, options: [
 		{ value: 'at_door', label: 'At the door' }, { value: 'on_property', label: 'On the property' },
 		{ value: 'on_driveway', label: 'On the driveway' }, { value: 'crossed_onto', label: 'Came onto the property' },
-		{ value: 'crossed_off', label: 'Left the property' }, { value: 'on_street', label: 'On the street' }
+		{ value: 'crossed_off', label: 'Left the property' },
+		{ value: 'came_out', label: 'Came out of the house' }, { value: 'went_in', label: 'Went into the house' },
+		{ value: 'came_into_view', label: 'Came into view from elsewhere' }, { value: 'went_out_of_view', label: 'Went out of view to elsewhere' },
+		{ value: 'on_street', label: 'On the street' }
 	] },
 	{ id: 'cam', label: 'Camera', menu: true, open: true, options: [] }
 ];

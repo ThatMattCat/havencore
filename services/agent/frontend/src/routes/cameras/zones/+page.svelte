@@ -23,8 +23,8 @@
 	import { subjectsOf } from '$lib/cameras/subjects.js';
 	import { expectedCameras, worker } from '$lib/cameras/worker.svelte.js';
 	import {
-		KINDS, KIND_COLORS, KIND_WORDS, LEAST, LINE_COLOR, LINE_WORDS, NAME_MAX, addShape, changes, describe, drawingOf, find, flipped,
-		history, patchShape, pathsOf, problem, record, redo, removeShape, restoreShape, room, same, undo
+		KINDS, KIND_COLORS, KIND_WORDS, LEAST, LINE_COLOR, LINE_KINDS, LINE_KIND_WORDS, NAME_MAX, addShape, changes, describe, drawingOf, find, flipped,
+		history, kindRows, lineDashes, lineKind, patchShape, pathsOf, problem, record, redo, removeShape, restoreShape, room, same, undo
 	} from '$lib/cameras/zones.js';
 	import Shortcuts from '../Shortcuts.svelte';
 	import Stage from './Stage.svelte';
@@ -79,8 +79,15 @@
 	// The shapes are on their way: nothing failed, and there is or may be a camera.
 	const waiting = $derived(!stored && !issue && (cams.length > 0 || !worker.loaded));
 
+	// The kinds a line can be, when the worker knows any: an older one has
+	// boundaries only, and then no kind is offered.
+	const lineKinds = $derived(stored?.line_kinds ?? null);
+	// Every kind of area and line with the worker's own sentences about it.
+	const explained = $derived(kindRows(stored?.words, stored?.kinds ?? KINDS, lineKinds ?? LINE_KINDS.slice(0, 1)));
+
 	function show(shapes) {
-		stored = shapes;
+		// Every line with its kind, so a drawing that was not changed equals the stored one.
+		stored = { ...shapes, ...drawingOf(shapes) };
 		steps = history(drawingOf(shapes));
 		selected = '';
 		drawing = null;
@@ -172,6 +179,10 @@
 		drawing = null;
 		selected = made.id;
 	}
+
+	// A line whose kind or inside was changed is shown on the picture with what
+	// that means, also where a press gives no focus (a phone's own list of choices).
+	const pickLine = (id) => { if (!drawing) selected = id; };
 
 	function remove(shape) {
 		const { doc: next, removed } = removeShape(doc, shape.id);
@@ -385,10 +396,9 @@
 					<ul class="shapes" aria-label="Shapes on {name}" bind:this={list}>
 						{#each rows as { type, shape } (shape.id)}
 							{@const on = selected === shape.id}
-							{@const colour = type === 'area' ? KIND_COLORS[shape.kind] : LINE_COLOR}
-							<li class="shape" data-shape={shape.id} data-picked={on ? '' : null} onfocusin={() => { if (!drawing) selected = shape.id; }}>
+							<li class="shape" class:line={type === 'line'} data-shape={shape.id} data-picked={on ? '' : null} onfocusin={() => { if (!drawing) selected = shape.id; }}>
 								<button class="swatch" aria-pressed={on} aria-label="Show {shape.name || 'this shape'} on the picture" disabled={!!drawing} onclick={() => (selected = shape.id)}>
-									<i style:background={colour} class:dashed={shape.kind === 'ignore'}></i>
+									{#if type === 'area'}<i style:background={KIND_COLORS[shape.kind]} class:dashed={shape.kind === 'ignore'}></i>{:else}{@render stroke(shape)}{/if}
 								</button>
 								<input
 									class="field name" type="text" maxlength={NAME_MAX} value={shape.name} aria-label="{type === 'area' ? 'Area' : 'Line'} name"
@@ -399,7 +409,14 @@
 										{#each stored.kinds ?? KINDS as kind (kind)}<option value={kind}>{KIND_WORDS[kind]?.label ?? kind}</option>{/each}
 									</select>
 								{:else}
-									<button class="btn sm" onclick={() => change(patchShape(doc, shape.id, { inside: flipped(shape.inside) }))}>Flip inside</button>
+									<span class="line-acts">
+										{#if lineKinds}
+											<select class="field" value={lineKind(shape)} aria-label="Kind of {shape.name}" onchange={(event) => { change(patchShape(doc, shape.id, { kind: event.currentTarget.value })); pickLine(shape.id); }}>
+												{#each lineKinds as kind (kind)}<option value={kind}>{LINE_KIND_WORDS[kind]?.label ?? kind}</option>{/each}
+											</select>
+										{/if}
+										<button class="btn sm" title="The tick on the picture points to {LINE_KIND_WORDS[lineKind(shape)].to}. This turns it to the other side of the line." onclick={() => { change(patchShape(doc, shape.id, { inside: flipped(shape.inside) })); pickLine(shape.id); }}>Flip inside</button>
+									</span>
 								{/if}
 								<button class="btn sm quiet icon" aria-label="Delete {shape.name || 'this shape'}" onclick={() => remove(shape)}><Trash2 aria-hidden="true" /></button>
 								<small>{describe(type, shape)}</small>
@@ -408,9 +425,14 @@
 					</ul>
 					<!-- Under the list, not in the chosen row: a row that grew when chosen would move the others away from the pointer. -->
 					{#if chosen}
+						{@const words = LINE_KIND_WORDS[lineKind(chosen.shape)]}
 						<p class="means" role="status">
-							<i style:background={chosen.type === 'area' ? KIND_COLORS[chosen.shape.kind] : LINE_COLOR}></i>
-							<span><strong>{chosen.shape.name}</strong> is {chosen.type === 'area' ? `a “${KIND_WORDS[chosen.shape.kind]?.label ?? chosen.shape.kind}” area` : 'a line'}. {chosen.type === 'area' ? KIND_WORDS[chosen.shape.kind]?.means : LINE_WORDS}</span>
+							{#if chosen.type === 'area'}<i style:background={KIND_COLORS[chosen.shape.kind]}></i>{:else}{@render stroke(chosen.shape)}{/if}
+							{#if chosen.type === 'area'}
+								<span><strong>{chosen.shape.name}</strong> is a “{KIND_WORDS[chosen.shape.kind]?.label ?? chosen.shape.kind}” area. {KIND_WORDS[chosen.shape.kind]?.means}</span>
+							{:else}
+								<span><strong>{chosen.shape.name}</strong> is a “{words.label}” line. {words.means} <strong class="side">{words.inside}</strong> If the tick points the other way, press Flip inside.</span>
+							{/if}
 						</p>
 					{/if}
 				{:else if !drawing}
@@ -423,12 +445,20 @@
 				<details class="help kinds">
 					<summary>What each kind means</summary>
 					<dl>
-						{#each KINDS as kind (kind)}
-							<dt><i style:background={KIND_COLORS[kind]}></i>{KIND_WORDS[kind].label}</dt><dd>{KIND_WORDS[kind].means}</dd>
+						{#each explained as row (row.type + row.kind)}
+							<dt>
+								{#if row.type === 'area'}<i style:background={KIND_COLORS[row.kind]} class:dashed={row.kind === 'ignore'}></i>{:else}{@render stroke(row)}{/if}
+								{row.label}{#if row.type === 'line'}{' '}<small>line</small>{/if}
+							</dt>
+							<dd data-kind={row.kind}>
+								{row.means}
+								{#if row.told.length}
+									<span class="told">The verdict is told: {#each row.told as sentence, i (sentence)}{i ? ' or ' : ''}<q>{sentence}</q>{/each}.</span>
+								{/if}
+							</dd>
 						{/each}
-						<dt><i style:background={LINE_COLOR}></i>Line</dt><dd>{LINE_WORDS}</dd>
 					</dl>
-					<p>An event describes each person, vehicle and animal by where the bottom of its box went. Where areas overlap, the smallest one counts.</p>
+					<p>An event describes each person, vehicle and animal by where the bottom of its box went. Where areas overlap, the smallest one counts. A line is crossed when that point passes over it: the tick on the picture points to the line’s inside.</p>
 				</details>
 				{#if stored.events > 0 && stored.revision > 0}
 					<p class="stored">
@@ -440,6 +470,13 @@
 		</div>
 	{/if}
 </section>
+
+<!-- A line's kind as its stroke: whole, long dashes or dots. -->
+{#snippet stroke(line)}
+	<svg class="stroke" viewBox="0 0 22 10" aria-hidden="true">
+		<line x1="2" y1="5" x2="20" y2="5" stroke={LINE_COLOR} stroke-width="3" stroke-dasharray={lineKind(line) === 'doorway' ? '6 3' : lineKind(line) === 'passage' ? '0.1 5' : null} stroke-linecap={lineKind(line) === 'passage' ? 'round' : 'butt'} />
+	</svg>
+{/snippet}
 
 {#if help}<Shortcuts view="zones" onclose={() => (help = false)} />{/if}
 
@@ -484,6 +521,19 @@
 	.kinds dl { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 6px 12px; margin-top: 8px; }
 	.kinds dt { display: flex; align-items: center; gap: 7px; color: var(--text); font-weight: 560; white-space: nowrap; }
 	.kinds dt i, .swatch i { width: 10px; height: 10px; border-radius: 3px; flex: none; }
+	.kinds dt { align-self: start; }
+	/* Beside the picture and on a phone the list is narrow: each kind's name stands over what it means. */
+	.stacked .kinds dl { grid-template-columns: minmax(0, 1fr); gap: 2px; }
+	.stacked .kinds dt { white-space: normal; }
+	.stacked .kinds dd { margin-bottom: 10px; }
+	.kinds dt small { font-size: 11px; font-weight: 500; color: var(--muted); }
+	.kinds dt i.dashed { background: transparent !important; border: 1.5px dashed #9aa0b4; }
+	.told { display: block; margin-top: 2px; color: var(--secondary); }
+	.told q { quotes: "“" "”"; color: var(--text); }
+	.stroke { width: 22px; height: 10px; flex: none; }
+	.means .stroke { margin-top: 5px; }
+	.means .side { color: var(--text); }
+	.line-acts { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
 	.shapes { list-style: none; display: grid; gap: 2px; }
 	.beside .shapes { max-height: min(62vh, 620px); overflow-y: auto; }
 	/* Under the picture a shape is one line: name, kind, what it is, delete. Beside it and on a phone the small line goes below. */
@@ -492,10 +542,17 @@
 	.shape > .btn.icon { order: 2; }
 	.stacked .shape { grid-template-columns: auto minmax(0, 1fr) auto auto; gap: 4px 6px; }
 	.stacked .shape small { grid-column: 2 / -1; order: 3; }
+	/* A line has a kind and a flip: beside the picture and on a phone they take a row of their own. */
+	.stacked .shape.line { grid-template-columns: auto minmax(0, 1fr) auto; }
+	.stacked .shape.line > .btn.icon { order: 0; }
+	.stacked .shape.line .line-acts { grid-column: 2 / -1; order: 1; }
+	.stacked .shape.line small { order: 2; }
 	.shape:hover { background: var(--hover); }
 	.shape[data-picked] { background: var(--selected); border-color: var(--selected-edge); }
 	.shape .name { min-width: 0; width: 100%; font-weight: 560; }
 	.shape select { max-width: 124px; }
+	.shape .line-acts select { max-width: 190px; min-width: 0; }
+	.stacked .shape .line-acts select { flex: 1 1 auto; max-width: none; }
 	.shape small { font-size: 12px; line-height: 1.45; color: var(--muted); min-width: 0; }
 	.means { display: flex; gap: 9px; margin-top: 8px; padding: 9px 11px; border-radius: 10px; background: var(--well); font-size: 12.5px; line-height: 1.5; color: var(--secondary); }
 	.means i { width: 10px; height: 10px; border-radius: 3px; flex: none; margin-top: 4px; }

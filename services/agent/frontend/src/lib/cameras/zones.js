@@ -12,17 +12,17 @@ export const KIND_COLORS = {
 };
 export const LINE_COLOR = '#ffe14d';
 
-// The most telling tag of an event, for its row in the list.
-const TAG_WORDS = {
-	at_door: 'at the door',
-	on_property: 'on the property',
-	on_driveway: 'on the driveway',
-	crossed_onto: 'crossed onto the property',
-	crossed_off: 'left the property',
-	on_street: 'on the street',
-	in_other: 'in a marked area'
-};
-export const tagWords = (zones) => TAG_WORDS[zones?.tags?.[0]] ?? '';
+// What a line is. Its kind says what lies on its inside, and so what
+// crossing it means. The worker's zones answer lists the kinds it knows
+// (`line_kinds`) and serves each kind's sentence (`words`).
+export const LINE_KINDS = ['boundary', 'doorway', 'passage'];
+/** A line from before there were kinds, or of a kind this page does not know, is a boundary. */
+export const lineKind = (line) => (LINE_KINDS.includes(line?.kind) ? line.kind : 'boundary');
+// Every kind is drawn in the line colour and told apart by its stroke: whole, long dashes, dots.
+const LINE_DASH = { boundary: [], doorway: [10, 5], passage: [2, 6] };
+export const lineDash = (line, scale = 1) => LINE_DASH[lineKind(line)].map((n) => n * scale);
+/** The same stroke for an SVG line, or null for a whole one. */
+export const lineDashes = (line) => lineDash(line).join(' ') || null;
 
 // A short tick from the middle of a line segment towards the line's inside,
 // in pixels. Right and left are as seen walking from a to b in the picture.
@@ -73,7 +73,9 @@ export function drawZones(ctx, shapes, w, h) {
 		trace(line.points, false);
 		ctx.globalAlpha = 0.6;
 		ctx.strokeStyle = LINE_COLOR;
+		ctx.setLineDash(lineDash(line, 0.6));
 		ctx.stroke();
+		ctx.setLineDash([]);
 		ctx.beginPath();
 		for (let i = 0; i + 1 < line.points.length; i++) {
 			const [x0, y0, x1, y1] = insideMark(line.points[i], line.points[i + 1], line.inside, w, h, 9);
@@ -107,14 +109,60 @@ export const KIND_WORDS = {
 	other: { label: 'Other', means: 'Any other place worth naming, such as a gate or a shed. Events say “in a marked area”.' },
 	ignore: { label: 'Ignore', means: 'A place where movement never matters, such as a flag or a neighbour’s tree. A subject that stays inside is left out of the counts. Nothing is hidden: video and analysis stay complete.' }
 };
-export const LINE_WORDS = 'Where the property begins. Events say when a subject crossed onto the property or left it. The short tick points to the inside.';
+/**
+ * What each kind of line is for, and what lies on its inside. `side` is the
+ * word beside the tick on the picture, `to` the same in a sentence and
+ * `inside` the sentence about it.
+ */
+export const LINE_KIND_WORDS = {
+	boundary: {
+		label: 'Boundary', side: 'property side', to: 'the property side',
+		means: 'An edge of your property: a fence, a kerb, the mouth of the driveway. Crossing it is coming onto the property or leaving it.',
+		inside: 'The inside is the property side: the tick points onto your ground.'
+	},
+	doorway: {
+		label: 'Doorway', side: 'house side', to: 'the house side',
+		means: 'Right in front of a door of the house, a step or two out and wider than the door. Somebody first seen behind it who walks out across it came from inside the house, so they are no concern by themselves.',
+		inside: 'The inside is the house side: the tick points at the door.'
+	},
+	passage: {
+		label: 'Way in from elsewhere', side: 'this view', to: 'this view',
+		means: 'Where a way from another part of your property reaches this picture: the edge where somebody from the back door appears, or where the path along the house arrives. Crossing it is coming into view or going out of view, never coming onto the property.',
+		inside: 'The inside is this camera’s view: the tick points into the picture, away from where they come from.'
+	}
+};
+/** "Boundary", "Doorway", "Way in from elsewhere". */
+export const lineLabel = (line) => LINE_KIND_WORDS[lineKind(line)].label;
+
+/**
+ * The rows of "What each kind means": every kind of area and of line, what
+ * it is for, and the sentences a verdict is told about it. The sentences are
+ * the worker's own (`words` of its zones answer), so this page has none to
+ * keep in step. Without them a row has no examples.
+ * @param {any} words  { areas: { kind: [sentence] }, lines: { kind: { onto, off } } }
+ */
+export function kindRows(words, kinds = KINDS, lineKinds = LINE_KINDS) {
+	const areas = kinds.map((kind) => ({
+		type: 'area', kind, label: KIND_WORDS[kind]?.label ?? kind, means: KIND_WORDS[kind]?.means ?? '',
+		told: [...(words?.areas?.[kind] ?? [])]
+	}));
+	const lines = lineKinds.filter((kind) => LINE_KIND_WORDS[kind]).map((kind) => ({
+		type: 'line', kind, label: LINE_KIND_WORDS[kind].label, means: `${LINE_KIND_WORDS[kind].means} ${LINE_KIND_WORDS[kind].inside}`,
+		// Outwards first for a doorway, inwards first for the other two: the way it usually happens.
+		told: (kind === 'doorway' ? ['off', 'onto'] : ['onto', 'off']).map((way) => words?.lines?.[kind]?.[way]).filter(Boolean)
+	}));
+	return [...areas, ...lines];
+}
 
 export const round = (value) => Math.round(Math.min(1, Math.max(0, value)) * 10000) / 10000;
 export const newId = () => Math.random().toString(36).slice(2, 10).padEnd(8, '0');
 const copy = (value) => JSON.parse(JSON.stringify(value));
 
-/** Only what is stored: the shapes, without the revision and the counts around them. */
-export const drawingOf = (shapes) => ({ areas: copy(shapes?.areas ?? []), lines: copy(shapes?.lines ?? []) });
+/** Only what is stored: the shapes, without the revision and the counts around them. Every line has its kind. */
+export const drawingOf = (shapes) => ({
+	areas: copy(shapes?.areas ?? []),
+	lines: copy(shapes?.lines ?? []).map((line) => ({ ...line, kind: lineKind(line) }))
+});
 export const same = (a, b) => JSON.stringify([a.areas, a.lines]) === JSON.stringify([b.areas, b.lines]);
 
 /** A shape by its id: `{ type, shape, index }`, or null. */
@@ -126,9 +174,9 @@ export function find(doc, id) {
 	return null;
 }
 
-/** "area · 4 corners", "line · 2 points · the tick points to the inside". */
+/** "area · 4 corners", "line · 2 points · the tick points to the house side". */
 export const describe = (type, shape) =>
-	type === 'area' ? `area · ${shape.points.length} corners` : `line · ${shape.points.length} points · the tick points to the inside`;
+	type === 'area' ? `area · ${shape.points.length} corners` : `line · ${shape.points.length} points · the tick points to ${LINE_KIND_WORDS[lineKind(shape)].to}`;
 
 /** A polygon's size as a part of the picture. Small areas are drawn over large ones, as the worker lets the smallest win. */
 export function sizeOf(points) {
@@ -154,7 +202,7 @@ export function addShape(doc, type, points, id = newId()) {
 	const next = copy(doc);
 	const drawn = points.slice(0, MOST[type]).map((p) => [round(p[0]), round(p[1])]);
 	if (type === 'area') next.areas.push({ id, name: freeName(doc, 'Area'), kind: 'property', points: drawn });
-	else next.lines.push({ id, name: freeName(doc, 'Line'), inside: 'left', points: drawn });
+	else next.lines.push({ id, name: freeName(doc, 'Line'), kind: 'boundary', inside: 'left', points: drawn });
 	return { doc: next, id };
 }
 

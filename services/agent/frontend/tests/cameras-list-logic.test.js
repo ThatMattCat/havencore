@@ -131,7 +131,8 @@ test('each filter narrows the list, and each chip counts what it would show', ()
 	assert.equal(all.look, 4);
 	assert.deepEqual(all.counts.level, {concern: 1, notable: 2, none: 5, unknown: 1});
 	assert.deepEqual(all.counts.has, {person: 8, vehicle: 3, animal: 2});
-	assert.deepEqual(all.counts.tag, {at_door: 2, on_property: 0, on_driveway: 2, crossed_onto: 2, crossed_off: 0, on_street: 3});
+	assert.deepEqual(all.counts.tag, {at_door: 2, on_property: 0, on_driveway: 2, crossed_onto: 2, crossed_off: 0,
+		came_out: 0, went_in: 0, came_into_view: 0, went_out_of_view: 0, on_street: 3});
 	// One chip of each group.
 	assert.deepEqual(idsOf(list({chosen: {level: ['concern']}}).matching), [ids.CONCERN]);
 	assert.deepEqual(idsOf(list({chosen: {level: ['notable']}}).matching), [ids.NIGHT, ids.AWAY]);

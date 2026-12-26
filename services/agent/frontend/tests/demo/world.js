@@ -9,6 +9,7 @@
 // tests/fixtures-cameras.js, and is served by the same in-memory worker
 // (tests/cameras-harness.js).
 import { CAMERAS as VIEWS, boxAt } from './scenes.js';
+import { wording } from '../fixtures-cameras.js';
 
 // The demo home's clock is seven hours behind UTC. It is 19:42 on Friday
 // 18 September 2026: dusk, as in the dashboard's other pictures.
@@ -50,7 +51,11 @@ const SHAPES = {
 			{ id: 'a3drive0', name: 'Driveway', kind: 'driveway', points: [[0.644, 0.42], [0.898, 0.42], [0.968, 1], [0.608, 1]] },
 			{ id: 'a4porch0', name: 'Porch', kind: 'door', points: [[0, 0.78], [0.146, 0.78], [0.19, 1], [0, 1]] }
 		],
-		lines: [{ id: 'l1proper', name: 'Property line', inside: 'right', points: [[0, 0.412], [1, 0.412]] }]
+		lines: [
+			{ id: 'l1proper', name: 'Property line', kind: 'boundary', inside: 'right', points: [[0, 0.412], [1, 0.412]] },
+			// Across the porch, a step out from the door: the house is below it in the picture.
+			{ id: 'l3door00', name: 'Front door', kind: 'doorway', inside: 'right', points: [[0.012, 0.865], [0.16, 0.865]] }
+		]
 	},
 	garden: {
 		areas: [
@@ -67,7 +72,7 @@ const SHAPES = {
 			{ id: 'c2path00', name: 'Side path', kind: 'property', points: [[0.44, 0.46], [0.565, 0.46], [0.733, 1], [0.267, 1]] },
 			{ id: 'c3gate00', name: 'Gate', kind: 'door', points: [[0.432, 0.3], [0.568, 0.3], [0.568, 0.455], [0.432, 0.455]] }
 		],
-		lines: [{ id: 'l2fence0', name: 'Fence', inside: 'right', points: [[0, 0.452], [0.86, 0.452]] }]
+		lines: [{ id: 'l2fence0', name: 'Fence', kind: 'boundary', inside: 'right', points: [[0, 0.452], [0.86, 0.452]] }]
 	}
 };
 const REVISIONS = { porch: 4, garden: 2, gate: 1 };
@@ -502,7 +507,7 @@ export function row(detail) {
 // --- The worker's state ----------------------------------------------------------
 
 export const zones = Object.fromEntries(Object.keys(CAMERAS).map((camera) => [camera, {
-	camera, revision: REVISIONS[camera], updated_at: at(DRAWN[camera]), ...SHAPES[camera], kinds: KINDS,
+	camera, revision: REVISIONS[camera], updated_at: at(DRAWN[camera]), ...SHAPES[camera], kinds: KINDS, line_kinds: ['boundary', 'doorway', 'passage'], words: wording,
 	events: events.filter((e) => e.camera === camera).length
 }]));
 

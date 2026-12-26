@@ -6,6 +6,13 @@
 // must still show the times of the event ids.
 const HOME_BEHIND_H = 8;
 
+import { readFileSync } from 'node:fs';
+
+// What a shape can be, and the sentence a verdict is told about each kind:
+// the worker's own (`verdict.wording()`), which its test pins to this file.
+export const wording = JSON.parse(readFileSync(new URL('../../../camera/tests/wording.json', import.meta.url), 'utf8'));
+const vocabulary = {kinds: ['property', 'street', 'driveway', 'door', 'other', 'ignore'], line_kinds: ['boundary', 'doorway', 'passage'], words: wording};
+
 /** "20270112-032110-porch" plus some milliseconds, as the worker's UTC text. */
 export function at(id, plus = 0) {
 	const [day, clock] = id.split('-');
@@ -33,14 +40,13 @@ const porchShapes = {
 		{id: 'a3drive0', name: 'Driveway', kind: 'driveway', points: [[0.63, 0.3], [0.9, 0.3], [0.93, 1], [0.6, 1]]},
 		{id: 'a4porch0', name: 'Porch', kind: 'door', points: [[0.02, 0.78], [0.17, 0.78], [0.18, 1], [0.01, 1]]}
 	],
-	lines: [{id: 'l1proper', name: 'Property line', inside: 'right', points: [[0, 0.3], [1, 0.3]]}]
+	// Drawn before lines had kinds: the worker reads it back as a boundary.
+	lines: [{id: 'l1proper', name: 'Property line', inside: 'right', points: [[0, 0.3], [1, 0.3]], kind: 'boundary'}]
 };
 
 export const zones = {
-	porch: {camera: 'porch', revision: 3, updated_at: at('20270109-101500-porch'), ...porchShapes,
-		kinds: ['property', 'street', 'driveway', 'door', 'other', 'ignore'], events: 7},
-	yard: {camera: 'yard', revision: 0, updated_at: null, areas: [], lines: [],
-		kinds: ['property', 'street', 'driveway', 'door', 'other', 'ignore'], events: 5}
+	porch: {camera: 'porch', revision: 3, updated_at: at('20270109-101500-porch'), ...porchShapes, ...vocabulary, events: 7},
+	yard: {camera: 'yard', revision: 0, updated_at: null, areas: [], lines: [], ...vocabulary, events: 5}
 };
 
 const tagged = (revision = 3) => ({revision, updated_at: zones.porch.updated_at, ...porchShapes});

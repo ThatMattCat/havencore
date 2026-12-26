@@ -4,6 +4,7 @@ import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { chromium } from 'playwright';
 import { cameraService, dashboard, ids, origin } from './cameras-harness.js';
+import { wording, zones } from './fixtures-cameras.js';
 
 let browser;
 before(async () => { browser = await chromium.launch(); });
@@ -71,7 +72,7 @@ test('Zones: the shapes are listed beside the picture, and a shape and its row c
 	assert.ok(Math.abs(side.y - stage.y) < 40, 'and starts at its top');
 	assert.ok(Math.abs(stage.width / stage.height - 32 / 9) < 0.1, 'the whole 32:9 picture');
 	await shapeRow(page, 'a1street').getByText('area · 4 corners').waitFor();
-	await shapeRow(page, 'l1proper').getByText('line · 2 points · the tick points to the inside').waitFor();
+	await shapeRow(page, 'l1proper').getByText('line · 2 points · the tick points to the property side').waitFor();
 	assert.equal(await shapeRow(page, 'a3drive0').getByLabel('Kind of Driveway').inputValue(), 'driveway');
 	assert.equal(await handles(page).count(), 0, 'no corners until a shape is chosen');
 
@@ -92,7 +93,8 @@ test('Zones: the shapes are listed beside the picture, and a shape and its row c
 	await press(page, 0.97, 0.6);
 	assert.equal(await handles(page).count(), 0);
 	await button(page, 'Show Property line on the picture').click();
-	await means.getByText(/Property line is a line\. Where the property begins/).waitFor();
+	await means.getByText(/Property line is a “Boundary” line\. An edge of your property/).waitFor();
+	await means.getByText('The inside is the property side: the tick points onto your ground.').waitFor();
 	assert.equal(await handles(page).count(), 2);
 	await page.keyboard.press('Escape');
 	assert.equal(await handles(page).count(), 0, 'Esc lets go of the shape');
@@ -101,7 +103,8 @@ test('Zones: the shapes are listed beside the picture, and a shape and its row c
 	// Every kind is explained in plain words.
 	await page.getByText('What each kind means').click();
 	const kinds = page.locator('.kinds');
-	assert.deepEqual(await kinds.locator('dt').allTextContents(), ['Property', 'Street', 'Driveway', 'Door', 'Other', 'Ignore', 'Line']);
+	assert.deepEqual((await kinds.locator('dt').allTextContents()).map(text => text.trim().replace(/\s+/g, ' ')),
+		['Property', 'Street', 'Driveway', 'Door', 'Other', 'Ignore', 'Boundary line', 'Doorway line', 'Way in from elsewhere line']);
 	await kinds.getByText(/A subject that stays inside is left out of the counts\. Nothing is hidden/).waitFor();
 	await kinds.getByText(/Somebody who only passes here is not worth a look/).waitFor();
 	assert.deepEqual(state.writes, []);
@@ -141,12 +144,133 @@ test('Zones: rename, change the kind, flip a line, and delete with a way back, a
 	const body = await save(page, state);
 	assert.equal(body.revision, 3);
 	assert.deepEqual(body.areas.map(area => [area.id, area.name, area.kind]), [['a1street', 'Road', 'street'], ['a2lawn00', 'Front lawn', 'ignore'], ['a4porch0', 'Porch', 'door']]);
-	assert.deepEqual(body.lines.map(line => [line.id, line.name, line.inside]), [['l1proper', 'Property line', 'left']]);
+	assert.deepEqual(body.lines.map(line => [line.id, line.name, line.inside, line.kind]), [['l1proper', 'Property line', 'left', 'boundary']]);
 	assert.deepEqual(Object.keys(body).sort(), ['areas', 'lines', 'revision'], 'the saved format is the worker\'s');
 	assert.deepEqual(Object.keys(body.areas[0]).sort(), ['id', 'kind', 'name', 'points']);
-	assert.deepEqual(Object.keys(body.lines[0]).sort(), ['id', 'inside', 'name', 'points']);
+	assert.deepEqual(Object.keys(body.lines[0]).sort(), ['id', 'inside', 'kind', 'name', 'points']);
 	await saved(page).getByText('Revision 4').waitFor();
 	assert.ok(await button(page, 'Save').isDisabled());
+});
+
+test('Zones: a line is a boundary, a doorway or a way in from elsewhere: chosen in its row, shown by its stroke and its inside, and saved', async t => {
+	const {page, state} = await open(t);
+	await ready(page);
+	const row = shapeRow(page, 'l1proper');
+	const kind = row.getByLabel('Kind of Property line');
+	const line = page.locator('.stage polyline[data-kind]');
+	const side = page.locator('.stage text.side');
+	const means = page.locator('.means');
+	// A line drawn before there were kinds is a boundary: a whole stroke, the property on its inside, nothing to save.
+	assert.equal(await kind.inputValue(), 'boundary');
+	assert.deepEqual(await kind.locator('option').allTextContents(), ['Boundary', 'Doorway', 'Way in from elsewhere']);
+	assert.deepEqual([await line.getAttribute('data-kind'), await line.getAttribute('stroke-dasharray')], ['boundary', null]);
+	assert.equal(await side.textContent(), 'property side');
+	await saved(page).getByText('Revision 3').waitFor();
+
+	// A doorway, chosen with the keyboard alone: long dashes, and the inside is the house.
+	await kind.focus();
+	assert.equal(await row.getAttribute('data-picked'), '', 'the row with the focus is the chosen shape');
+	await page.keyboard.press('ArrowDown');
+	assert.equal(await kind.inputValue(), 'doorway');
+	assert.deepEqual([await line.getAttribute('data-kind'), await line.getAttribute('stroke-dasharray')], ['doorway', '10 5']);
+	assert.equal(await side.textContent(), 'house side');
+	await row.getByText('line · 2 points · the tick points to the house side').waitFor();
+	await means.getByText(/Property line is a “Doorway” line\. Right in front of a door of the house/).waitFor();
+	await means.getByText('The inside is the house side: the tick points at the door.').waitFor();
+	await means.getByText('If the tick points the other way, press Flip inside.').waitFor();
+	await saved(page).getByText('Unsaved changes').waitFor();
+
+	// Flip inside turns the tick to the other side of the line and leaves the kind alone.
+	const tick = () => page.locator('.stage line.tick').first().evaluate(el => Number(el.getAttribute('y2')) - Number(el.getAttribute('y1')));
+	const before = await tick();
+	await button(row, 'Flip inside').click();
+	assert.ok(Math.abs(await tick() + before) < 0.01 && Math.abs(before) > 5, 'the tick points the other way');
+	assert.equal(await kind.inputValue(), 'doorway');
+	assert.match(await button(row, 'Flip inside').getAttribute('title'), /points to the house side/);
+
+	// A way in from elsewhere: dots, and the inside is this camera's view.
+	await kind.selectOption('passage');
+	assert.deepEqual([await line.getAttribute('data-kind'), await line.getAttribute('stroke-dasharray')], ['passage', '2 6']);
+	assert.equal(await side.textContent(), 'this view');
+	await means.getByText('The inside is this camera’s view: the tick points into the picture, away from where they come from.').waitFor();
+	// Each change is one step back and forward.
+	await button(page, 'Undo').click();
+	assert.equal(await kind.inputValue(), 'doorway');
+	await button(page, 'Redo').click();
+	assert.equal(await kind.inputValue(), 'passage');
+
+	// A new line is a boundary until it is said to be something else.
+	await button(page, 'Add line').click();
+	await press(page, 0.05, 0.8);
+	await press(page, 0.15, 0.8);
+	await page.keyboard.press('Enter');
+	const made = page.locator('.shape[data-picked]');
+	assert.equal(await made.getByLabel('Line name').inputValue(), 'Line 2');
+	assert.equal(await made.getByLabel('Kind of Line 2').inputValue(), 'boundary');
+	await made.getByLabel('Kind of Line 2').selectOption('doorway');
+	await made.getByLabel('Line name').fill('Front door');
+	assert.deepEqual(await page.locator('.stage polyline[data-kind]').evaluateAll(list => list.map(el => el.dataset.kind)), ['passage', 'doorway']);
+	assert.deepEqual(await page.locator('.stage text.side').allTextContents(), ['this view', 'house side']);
+	assert.deepEqual(state.writes, [], 'nothing is written before Save');
+
+	const body = await save(page, state);
+	assert.deepEqual(body.lines.map(shape => [shape.name, shape.kind, shape.inside]), [['Property line', 'passage', 'left'], ['Front door', 'doorway', 'left']]);
+	await saved(page).getByText('Revision 4').waitFor();
+	await button(dialog(page), 'Not now').click();
+	assert.equal(await kind.inputValue(), 'passage', 'what was saved is what is shown');
+
+	// Every kind is explained: what it is for, and the sentences a verdict is told, which are the worker's own.
+	await page.getByText('What each kind means').click();
+	const kinds = page.locator('.kinds');
+	const told = name => kinds.locator(`dd[data-kind="${name}"] q`).allTextContents();
+	for (const [name, sentences] of Object.entries(wording.areas)) assert.deepEqual(await told(name), sentences, name);
+	assert.deepEqual(await told('boundary'), [wording.lines.boundary.onto, wording.lines.boundary.off]);
+	assert.deepEqual(await told('doorway'), [wording.lines.doorway.off, wording.lines.doorway.onto]);
+	assert.deepEqual(await told('passage'), [wording.lines.passage.onto, wording.lines.passage.off]);
+	assert.equal(await kinds.locator('dd').count(), 9, 'six kinds of area and three of line');
+	assert.equal(await kinds.locator('dd .told').count(), 9, 'each with its example');
+	await kinds.getByText('The inside is the house side: the tick points at the door.').waitFor();
+	await kinds.getByText(/Crossing it is coming into view or going out of view, never coming onto the property\./).waitFor();
+	assert.equal(await kinds.locator('dd[data-kind="doorway"] .told').textContent(),
+		'The verdict is told: came out of the house through <name> or went into the house through <name>.');
+	assert.ok(await overflow(page) <= 0);
+});
+
+test('Zones: a worker from before there were line kinds offers none, and its lines stay boundaries', async t => {
+	const older = JSON.parse(JSON.stringify(zones));
+	for (const camera of Object.values(older)) {
+		delete camera.line_kinds;
+		delete camera.words;
+		for (const shape of camera.lines) delete shape.kind;
+	}
+	const {page, state} = await open(t, {change: {zones: older}});
+	await ready(page);
+	const row = shapeRow(page, 'l1proper');
+	await row.getByText('line · 2 points · the tick points to the property side').waitFor();
+	assert.equal(await row.getByRole('combobox').count(), 0, 'no kind to choose');
+	await saved(page).getByText('Revision 3').waitFor();
+	assert.ok(await button(page, 'Save').isDisabled(), 'reading a line without a kind is no change');
+	await page.getByText('What each kind means').click();
+	assert.deepEqual((await page.locator('.kinds dt').allTextContents()).map(text => text.trim().replace(/\s+/g, ' ')),
+		['Property', 'Street', 'Driveway', 'Door', 'Other', 'Ignore', 'Boundary line']);
+	assert.equal(await page.locator('.kinds .told').count(), 0, 'and no sentence is made up here');
+	await button(row, 'Flip inside').click();
+	const body = await save(page, state);
+	assert.deepEqual(body.lines.map(shape => [shape.inside, shape.kind]), [['left', 'boundary']]);
+});
+
+test('Zones on a phone: a line\'s kind and its flip have a row of their own, 44 px tall', async t => {
+	const {page} = await open(t, {width: 390, options: {hasTouch: true}});
+	await ready(page);
+	const row = shapeRow(page, 'l1proper');
+	const [name, kind, flip, remove] = await Promise.all([row.getByLabel('Line name'), row.getByLabel('Kind of Property line'), button(row, 'Flip inside'), button(page, 'Delete Property line')].map(el => el.boundingBox()));
+	assert.ok(kind.y >= name.y + name.height - 1 && Math.abs(kind.y + kind.height / 2 - (flip.y + flip.height / 2)) < 3, 'under the name, side by side');
+	assert.ok(Math.abs(remove.y - name.y) < 6, 'delete stays beside the name');
+	for (const [what, box] of [['kind', kind], ['flip', flip], ['delete', remove]]) assert.ok(box.height >= 43.5 && box.width >= 43.5, `${what} is ${box.width}x${box.height}`);
+	await row.getByLabel('Kind of Property line').selectOption('passage');
+	assert.equal(await page.locator('.stage text.side').textContent(), 'this view');
+	await page.locator('.means').getByText(/Property line is a “Way in from elsewhere” line/).waitFor();
+	assert.ok(await overflow(page) <= 0, 'nothing scrolls sideways');
 });
 
 test('Zones: corners are large, drag, take the arrow keys, and are added and removed', async t => {
