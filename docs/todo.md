@@ -61,7 +61,8 @@ cameras. Frigate stays the independent recorder. Build in this order:
    drawn on the dashboard's Zones tab, tags per subject after analysis,
    re-tagging of stored events without video. See the
    [worker notes](../services/camera/README.md#live-worker). Still open:
-   - The owner draws the real shapes. No camera has any.
+   - The front camera has the owner's shapes. The two back-yard cameras
+     have none yet.
    - An ignored subject still keeps its event's video. Deleting video
      for events with only ignored subjects is a later decision.
    - A subject is placed by the bottom centre of its box. A vehicle seen

@@ -79,8 +79,8 @@ still unverified.
   (the 03:21 and 08:29 front visits, street traffic, three back yard
   events) matched the frames, 72 events on the share re-tagged in 5.8 s
   with every video file unchanged, and a re-analysis gave the same tags
-  as a re-tag. The test shapes are deleted. **No camera has shapes: the
-  owner draws the real ones.** Unverified: a share going away during a
+  as a re-tag. The test shapes are deleted. **Since then the owner has drawn
+  the front camera's shapes; the two back-yard cameras have none.** Unverified: a share going away during a
   re-tag (unit test only), the editor on a touch screen and on the
   owner's own browser, and an ignore area on a newly recorded event.
 - **Is this a concern.** Built on 2026-12-25. Every finished event gets
