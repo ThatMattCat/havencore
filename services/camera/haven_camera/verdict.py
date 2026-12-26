@@ -36,6 +36,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 from . import context as nearby
+from . import corrections as owner
 from . import species as naming
 
 LEVELS = ("none", "notable", "concern")
@@ -69,6 +70,21 @@ STILL = (0.015, 0.03)
 MAX_NOTES = 1000
 MAX_REASON = 240
 MAX_FEEDBACK = 300
+# One line per correction a verdict is told about (``corrected``), each cut
+# to this length, with the owner's note and the old reason cut shorter.
+MAX_LESSON_LINE = 420
+MAX_LESSON_NOTE = 160
+MAX_LESSON_REASON = 140
+CORRECTED_HEAD = (
+    "The owner has corrected similar events. Each line is the owner's own word about that one earlier event:"
+)
+CORRECTED_FOOT = (
+    "Use a correction only when this event matches it in the kind of subject, who it is, where it was and the "
+    "light. Then give the level the owner said, and write in the reason that the owner corrected a similar "
+    "event. A correction never says who a person in this event is: a person who is unknown or has no usable "
+    "face is never none because of a correction. The household notes outweigh a correction. When no "
+    "correction matches, judge as if there were none."
+)
 # A picture whose colour channels differ by less than this on average is
 # grey, as infrared night video is.
 GREY_SPREAD = 4.0
@@ -400,6 +416,21 @@ def facts(data: dict, dark=None, around=None) -> dict:
             # Links to the events before and after. A name that comes over
             # a link is "carried": it is never this subject's own identity.
             subject.update(linked)
+        # What the owner said about this subject (see ``corrections``). The
+        # row's own fields already say it: this is for the wording.
+        marked = row.get("corrected") or {}
+        if marked.get("identity"):
+            said = marked["identity"]
+            subject["said"] = {"identity": said.get("said"), "name": said.get("name")}
+            if said.get("said") == "not":
+                # The name the owner rejected is not brought back by a link.
+                if (subject.get("carried") or {}).get("name") == said.get("name"):
+                    subject.pop("carried")
+                for key in ("earlier", "later"):
+                    if (subject.get(key) or {}).get("name") == said.get("name"):
+                        subject[key] = {**subject[key], "who": None, "name": None}
+        elif marked.get("species") and subject["label"] == "object":
+            subject["said"] = {"species": owner.NOT_AN_ANIMAL}
         subjects.append(subject)
     # People first, then animals, then vehicles. Within each, the ones that
     # touched a drawn area or line, then the longest.
@@ -491,6 +522,8 @@ def rule(found: dict):
         if found["ignored"]:
             return "none", "The only movement was inside an ignore area.", "ignored_only"
         return "none", "Nothing moved in this event.", "nothing_moving"
+    if all((s.get("said") or {}).get("species") == owner.NOT_AN_ANIMAL for s in moving):
+        return "none", "The owner said that what moved here is not an animal.", "owner_not_an_animal"
     if found["zones"] and all(passing(s) for s in moving):
         count = len(moving)
         what = "One vehicle" if count == 1 else f"{count} vehicles"
@@ -505,16 +538,24 @@ def rule(found: dict):
 # ---- the question for the model -------------------------------------------
 def _identity(subject) -> str:
     who = subject["who"]
+    said = subject.get("said") or {}
     if who == "recognised":
-        return (
-            f"Identity: recognised by face as {plain(subject['name'])}, an enrolled person "
-            f"(match {subject['confidence']})."
-        )
+        name = plain(subject["name"])
+        if said.get("identity") == "is":
+            if subject["confidence"] is None:
+                return f"Identity: {name}, an enrolled person. The owner confirmed that this is {name}."
+            return (
+                f"Identity: recognised by face as {name}, an enrolled person (match {subject['confidence']}). "
+                "The owner confirmed it."
+            )
+        return f"Identity: recognised by face as {name}, an enrolled person (match {subject['confidence']})."
+    # The owner's "not NAME" says who this is not. It does not say who it is.
+    told = f" The owner said that this is not {plain(said['name'])}." if said.get("identity") == "not" else ""
     if who == "unknown":
-        return "Identity: unknown, a usable face matched nobody enrolled."
+        return "Identity: unknown, a usable face matched nobody enrolled." + told
     if who == "not_checked":
-        return "Identity: not checked, the face service was unavailable. It is not known who this is."
-    return "Identity: no usable face, so it is not known who this is."
+        return "Identity: not checked, the face service was unavailable. It is not known who this is." + told
+    return "Identity: no usable face, so it is not known who this is." + told
 
 
 def _position(subject) -> str:
@@ -629,8 +670,72 @@ def _recent(found: dict) -> list:
     return lines
 
 
-def describe(found: dict, notes: str = "") -> tuple:
-    """The message for the model and the labels it may name: (text, {label: id})."""
+def _lesson(row: dict, camera) -> str:
+    """One correction as a line for the model, cut to MAX_LESSON_LINE."""
+    subject = row.get("subject") or {}
+    kind = subject.get("kind")
+    if kind == "person":
+        if subject.get("who") == "recognised":
+            what = f"a person recognised as {plain(subject.get('name') or 'an enrolled person', 60)}"
+        else:
+            what = "a person with an unknown face" if subject.get("who") == "unknown" else "a person with no usable face"
+            if subject.get("carried"):
+                what += f", probably {plain(subject['carried'], 60)} by a link to another event"
+    elif kind == "animal":
+        what = f"an animal ({plain(subject['species'], 30)})" if subject.get("species") else "an animal, species not settled"
+    elif kind == "vehicle":
+        what = "a vehicle"
+    else:
+        what = "a still or unnamed object"
+    if subject.get("areas"):
+        what += ", in " + " and ".join(plain(name, 30) for name in subject["areas"][:4])
+    moves = [("came onto the property" if d == "onto" else "left the property") for d in subject.get("crossed") or ()]
+    if moves:
+        what += ", " + " and ".join(moves)
+    if not subject.get("areas") and not moves:
+        what += ", position not known"
+    if isinstance(subject.get("seconds"), (int, float)):
+        what += f", {round(subject['seconds'])} s in view"
+    if subject.get("stayed_put"):
+        what += ", it stayed in one place"
+    try:
+        when = datetime.fromisoformat(row.get("time")).strftime("%A %d %B %Y %H:%M")
+    except (TypeError, ValueError):
+        when = "An earlier event"
+    place = "this camera" if row.get("camera") == camera else f"the camera {plain(row.get('camera') or 'unknown', 48)}"
+    light = {True: "dark", False: "colour picture"}.get(row.get("dark"), "light not known")
+    text = f"- {when} on {place}, {light}: {what}. "
+    if row.get("level") in LEVELS:
+        reason = plain(row.get("reason") or "", MAX_LESSON_REASON)
+        text += f"The verdict was {row['level']}" + (f" ({reason.rstrip('. ')}). " if reason else ". ")
+    else:
+        text += "There was no verdict. "
+    text += f"The owner said it should have been {row['should']}"
+    note = plain(row.get("note") or "", MAX_LESSON_NOTE)
+    text += f", and wrote: {note.rstrip('. ')}." if note else "."
+    return text if len(text) <= MAX_LESSON_LINE else text[: MAX_LESSON_LINE - 1].rstrip() + "."
+
+
+def corrected(lessons, camera) -> list:
+    """The "owner has corrected similar events" lines of the message, or none.
+
+    `lessons` are the corrections ``corrections.similar`` chose for this
+    event: at most `corrections.MAX_LESSONS`, each one line of at most
+    MAX_LESSON_LINE characters, between two fixed sentences.
+    """
+    rows = list(lessons or ())[: owner.MAX_LESSONS]
+    if not rows:
+        return []
+    return [CORRECTED_HEAD, *(_lesson(row, camera) for row in rows), CORRECTED_FOOT]
+
+
+def describe(found: dict, notes: str = "", lessons=()) -> tuple:
+    """The message for the model and the labels it may name: (text, {label: id}).
+
+    `lessons` are the owner's corrections of similar events, already chosen
+    (``corrections.similar``). Without any the message is the same as it
+    was before there were corrections.
+    """
     when = datetime.fromisoformat(found["time"])
     lines = [
         f"Camera: {found['camera']}",
@@ -664,6 +769,8 @@ def describe(found: dict, notes: str = "") -> tuple:
         parts = [f"{label}: {kind}."]
         if subject["label"] == "person":
             parts.append(_identity(subject))
+        elif (subject.get("said") or {}).get("species") == owner.NOT_AN_ANIMAL:
+            parts.append("The owner said that this is not an animal.")
         parts += _linked(subject)
         parts.append(f"In view from {subject['from']} to {subject['to']} ({subject['seconds']} s).")
         if found["zones"]:
@@ -691,6 +798,7 @@ def describe(found: dict, notes: str = "") -> tuple:
     if found["ignored"]:
         lines.append(f"Inside ignore areas the whole time (not judged): {found['ignored']}")
     lines += _recent(found)
+    lines += corrected(lessons, found["camera"])
     lines.append("Household notes: " + (f"\n{notes}" if notes else "none given."))
     return "\n".join(lines), labels
 
@@ -891,6 +999,7 @@ def _kept(found: dict, subject=None) -> dict:
                 "seconds": s["seconds"],
                 "stayed_put": s["stayed_put"],
                 **({"species": s["species"]} if s.get("species") else {}),
+                **({"said": s["said"]} if s.get("said") else {}),
                 **({"carried": s["carried"]} if s.get("carried") else {}),
                 **({k: s[k] for k in ("earlier", "later") if s.get(k)}),
                 "areas": [x["name"] for x in s["stays"]],
@@ -965,12 +1074,16 @@ def second_look(
 
 def judge(
     data: dict, notes: dict, model: Model | None, dark=None, pictures=(), around=None, look=None,
-    look_timeout=None,
+    look_timeout=None, lessons=(),
 ) -> dict:
     """The verdict for one event.json. Never raises for a model failure.
 
     With `look`, a notable or concern verdict gets a second look with
-    pictures (see ``second_look``).
+    pictures (see ``second_look``). `lessons` are the owner's corrections
+    of other events (``corrections.lesson``): the model is told about the
+    few that are about an event like this one, and the verdict lists them
+    under `corrections`. They are no part of `basis`: a new correction
+    leaves the stored verdicts as they are.
     """
     found = facts(data, dark, around)
     text = notes_for(notes, found["camera"] or "")
@@ -993,7 +1106,10 @@ def judge(
     if model is None:
         verdict.update(by="model", error="the model verdict is turned off")
         return verdict
-    message, labels = describe(found, text)
+    told = owner.similar(found, lessons, data.get("id")) if lessons else []
+    message, labels = describe(found, text, told)
+    if told:
+        verdict["corrections"] = [{"event": row.get("event"), "should": row["should"]} for row in told]
 
     def ask(question):
         said = parse(model.ask(SYSTEM, question, pictures), labels, found["zones"])
@@ -1025,17 +1141,42 @@ def judge(
     return verdict
 
 
-def brief(verdict) -> dict | None:
-    """The part of a verdict that goes into an /events row."""
+def brief(verdict, feedback=None) -> dict | None:
+    """The part of a verdict that goes into an /events row.
+
+    When the owner said what the level should have been (`feedback.should`),
+    that is the row's `level`, `owner` is true and `model` holds the level
+    the verdict gave, or null.
+    """
+    said = feedback.get("should") if isinstance(feedback, dict) else None
+    said = said if said in LEVELS else None
     if not isinstance(verdict, dict):
-        return None
+        return {"level": said, "owner": True, "model": None} if said else None
     row = {"level": verdict.get("level")}
     row.update((k, verdict[k]) for k in ("reason", "by", "at", "error") if verdict.get(k) is not None)
     if verdict.get("stands") == "picture":
         # Pictures were looked at, and what they showed.
         row["pictures"] = True
         row["seen"] = verdict["picture"].get("seen")
+    if said:
+        row.update(model=row["level"], level=said, owner=True)
     return row
+
+
+def shown(data: dict):
+    """An event's verdict as a page or a phone reads it from the report.
+
+    The stored verdict is the model's or a rule's and stays so. When the
+    owner said what the level should have been, the answer's `level` is the
+    owner's, `owner` is true and `model` is the level the verdict gave.
+    """
+    stored = data.get("verdict")
+    said = owner.should_of(data)
+    if not said:
+        return stored
+    found = dict(stored) if isinstance(stored, dict) else {"reason": None, "by": None}
+    found.update(model=found.get("level"), level=said, owner=True)
+    return found
 
 
 def basis_of(data: dict, notes: dict, dark=None, around=None) -> str:
@@ -1063,10 +1204,20 @@ def current(data: dict, notes: dict, dark=None, around=None, pictures=False) -> 
     return True
 
 
-def feedback(data: dict, right, note) -> dict:
-    """The owner's "was this right?" for an event. It changes nothing else."""
+def feedback(data: dict, right, note, should=None) -> dict:
+    """The owner's "was this right?" for an event, and with "wrong" what the
+    level should have been (`should`).
+
+    The stored verdict is not touched. `about` keeps what that verdict was
+    about, so the correction still says what it corrected after the event
+    is judged again.
+    """
     if right is not None and not isinstance(right, bool):
         raise ValueError("right must be true, false or null")
+    if should is not None and should not in LEVELS:
+        raise ValueError("should must be none, notable or concern")
+    if should is not None and right is not False:
+        raise ValueError('should goes with "right": false')
     if note is None:
         note = ""
     if not isinstance(note, str):
@@ -1075,10 +1226,13 @@ def feedback(data: dict, right, note) -> dict:
     if len(note) > MAX_FEEDBACK:
         raise ValueError(f"A note may have at most {MAX_FEEDBACK} characters")
     stored = data.get("verdict") or {}
-    return {
+    found = {
         "right": right,
         "note": note,
         "at": _stamp(),
         "level": stored.get("level"),
         "verdict_at": stored.get("at"),
     }
+    if should is not None:
+        found.update(should=should, about=owner.about(data))
+    return found

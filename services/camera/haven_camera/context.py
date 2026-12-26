@@ -149,6 +149,10 @@ def brief(data: dict):
         for key in FIELDS:
             if row.get(key):
                 subject[key] = row[key]
+        # A name the owner said this subject is not (see ``corrections``).
+        said = (row.get("corrected") or {}).get("identity") or {}
+        if said.get("said") == "not" and said.get("name"):
+            subject["not"] = [said["name"]]
         found.append(subject)
     length = data.get("duration_ms") or last_seen
     return {
@@ -336,17 +340,23 @@ def build(this: dict, others: list) -> dict:
         results = []
         for direction, table in (("earlier", back), ("later", forward)):
             at, hops, weakest, doubt = key, 0, 1.0, False
+            # Names the owner said a subject on the way is not. Such a name
+            # is carried neither to that subject nor past it.
+            barred = set(subject_of[key].get("not") or ())
             while at in table and hops < MAX_HOPS:
                 event, subject, found = table[at]
                 at, hops, weakest = (event, subject), hops + 1, min(weakest, found["strength"])
                 name = subject_of[at].get("name")
                 if name:
+                    if name in barred:
+                        break
                     row = {"name": name, "event": event, "subject": subject, "direction": direction,
                            "hops": hops, "strength": weakest, "at": subject_of[at]["start"]}
                     if doubt:
                         row["unknown_between"] = True
                     results.append(row)
                     break
+                barred |= set(subject_of[at].get("not") or ())
                 doubt = doubt or subject_of[at].get("who") == "unknown"
         if not results or len({r["name"] for r in results}) > 1:
             return None  # nobody, or two names: carry neither

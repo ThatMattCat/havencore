@@ -1,7 +1,9 @@
 """Every stored event as one small row in memory: the list, its filters and counts.
 
 The rows are those of ``archive.summary`` with what a list needs added:
-`kinds`, `who`, `whos`, `carried`, `linked`, `night` and `bytes`. A local
+`kinds`, `who`, `whos`, `carried`, `linked`, `night` and `bytes`. A row's
+`corrected` says what the owner corrected on the event (``corrections``),
+and its verdict's `level` is then the owner's where one was given. A local
 event is read from its report whenever that file changes. An archived event
 comes from its row file on the local disk (see ``archive``), so nothing
 here ever touches the share: a hung share cannot hold the list up, and
@@ -155,7 +157,7 @@ class Facts:
     """What the filters ask of one row, worked out once."""
 
     __slots__ = ("level", "kinds", "whos", "names", "tags", "camera", "day", "worth", "quiet",
-                 "still", "text", "bytes", "state")
+                 "still", "text", "bytes", "state", "corrected")
 
     def __init__(self, row: dict):
         kinds = row["kinds"]
@@ -171,12 +173,13 @@ class Facts:
         self.day = row["id"][:8]
         self.state = row.get("state")
         self.bytes = int(row.get("bytes") or 0)
+        self.corrected = bool(row.get("corrected"))  # the owner corrected something here
         self.worth = self.level in ("concern", "notable", "unknown") or "unknown" in self.whos
         self.still = not self.kinds
         # "No concern" with nothing moving, or only vehicles that stayed off
         # the property, and nothing the owner said about it.
         self.quiet = (
-            self.level == "none" and not row.get("feedback")
+            self.level == "none" and not row.get("feedback") and not self.corrected
             and not kinds["person"] and not kinds["animal"] and not names
             and not any(tag in ON_THE_PROPERTY for tag in tags)
         )
@@ -227,11 +230,12 @@ class Filter:
         self.look = flag("look") is True
         self.quiet = flag("quiet")  # True only quiet events, False none of them
         self.still = flag("still")  # the same for events in which nothing moved
+        self.corrected = flag("corrected")  # the same for events the owner corrected
         self.q = str(source.get("q") or "")[:100]
         self.words = tuple(self.q.lower().split())
         self.since, self.until = day("from"), day("to")
 
-    KEYS = (*GROUPS, "look", "quiet", "still", "q", "from", "to")
+    KEYS = (*GROUPS, "look", "quiet", "still", "corrected", "q", "from", "to")
 
     @classmethod
     def problems(cls, source) -> list:
@@ -247,7 +251,7 @@ class Filter:
             value = source.get(key)
             if value is not None and not (isinstance(value, str) or (isinstance(value, list) and all(isinstance(v, str) for v in value))):
                 found.append(f"{key} is text or a list of texts")
-        for key in ("look", "quiet", "still"):
+        for key in ("look", "quiet", "still", "corrected"):
             if source.get(key) is not None and source[key] not in (True, False, 0, 1, "0", "1", "true", "false"):
                 found.append(f"{key} is 1 or 0")
         for key in ("from", "to"):
@@ -262,7 +266,7 @@ class Filter:
         found = {group: list(values) for group, values in self.chosen.items() if values}
         if self.look:
             found["look"] = True
-        for key in ("quiet", "still"):
+        for key in ("quiet", "still", "corrected"):
             if getattr(self, key) is not None:
                 found[key] = getattr(self, key)
         if self.q:
@@ -298,6 +302,8 @@ class Filter:
         if self.quiet is not None and facts.quiet != self.quiet:
             return False
         if self.still is not None and facts.still != self.still:
+            return False
+        if self.corrected is not None and facts.corrected != self.corrected:
             return False
         if self.words:
             text = f"{name.lower()} {facts.text}" if name else facts.text
@@ -528,11 +534,18 @@ class Index:
                 "cam": {},
             }
             people, cameras, days = set(), set(), {}
-            matched = worth = look = bytes_ = 0
+            matched = worth = look = bytes_ = corrected = 0
+            # "Corrected by you" is a choice of its own: its count is what it
+            # would show with every other filter as it is.
+            wide = filters
+            if filters.corrected is not True:
+                wide = Filter({**filters.plain(), "corrected": True})
             for name in self._order():
                 facts = self.facts[name]
                 cameras.add(facts.camera)
                 people.update(facts.names)
+                if facts.corrected and wide.match(facts, self._name(facts, names)):
+                    corrected += 1
                 if not filters.base(facts, self._name(facts, names)):
                     continue
                 passed = {group: filters.chips(facts, group) for group in Filter.GROUPS}
@@ -570,6 +583,7 @@ class Index:
                 "matched": matched,
                 "worth": worth,
                 "look": look,
+                "corrected": corrected,
                 "bytes": bytes_,
                 "groups": groups,
                 "days": [{"day": day, "events": n, "worth": w} for day, (n, w) in sorted(days.items(), reverse=True)],
@@ -632,6 +646,16 @@ class Index:
                     changed.append(self._serve(name))
             changed.sort(key=lambda row: row["id"], reverse=True)
             return {"token": now, "total": len(self.rows), "changed": changed, "gone": sorted(set(gone))}
+
+    def lessons(self) -> list:
+        """What the owner said the verdict of an event should have been, for
+        every stored event with such an answer: see ``corrections.similar``."""
+        self.refresh(True)
+        with self.lock:
+            return [
+                row["corrected"]["lesson"] for row in self.rows.values()
+                if (row.get("corrected") or {}).get("lesson")
+            ]
 
     def state(self) -> dict:
         with self.lock:

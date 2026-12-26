@@ -23,7 +23,7 @@ import threading
 import time
 from pathlib import Path
 
-from . import context, subjects, thumbs, verdict, zones
+from . import context, corrections, subjects, thumbs, verdict, zones
 
 FINAL = ("analysed", "fluent_only", "analysis_failed", "empty")
 # What a row says, as a number: rows written with an older one are rebuilt
@@ -40,6 +40,7 @@ class Unavailable(Exception):
 
 def summary(data: dict, has_video: bool) -> dict:
     """The /events row for one event.json."""
+    full = data
     data = dict(data)
     # What other events need to know about this one: see ``context``. It
     # lets a neighbour be linked and judged without opening this report.
@@ -67,8 +68,18 @@ def summary(data: dict, has_video: bool) -> dict:
     if tags:
         data["zones"] = tags
     # The level and the sentence. The facts stay in the event's report.
-    if "verdict" in data:
-        data["verdict"] = verdict.brief(data["verdict"])
+    # The owner's level stands where there is one, with the verdict's beside it.
+    level = verdict.brief(data.get("verdict"), data.get("feedback"))
+    if "verdict" in data or level is not None:
+        data["verdict"] = level
+    # What the owner corrected, and what later verdicts hear of it. The
+    # corrections themselves stay in the report.
+    data.pop("corrections", None)
+    said = corrections.brief(full)
+    if said:
+        data["corrected"] = said
+    if isinstance(data.get("feedback"), dict) and "about" in data["feedback"]:
+        data["feedback"] = {k: v for k, v in data["feedback"].items() if k != "about"}
     # Which small pictures there are, their version and what they show.
     small = thumbs.brief(data.pop("thumbs", None))
     if small:

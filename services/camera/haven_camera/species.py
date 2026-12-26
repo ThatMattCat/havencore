@@ -162,6 +162,8 @@ def apply(analysis: dict) -> list:
     for subject in analysis.get("subjects") or ():
         if subject.get("label") != "animal":
             continue
+        if (subject.get("corrected") or {}).get("species"):
+            continue  # the owner said what it is: see ``corrections``
         found = decide([tracks[i] for i in subject.get("tracks") or () if i in tracks])
         old = subject.get("species") or {}
         asked = old.get("model")
@@ -183,6 +185,13 @@ def words(species) -> str:
         return ""
     name = species.get("name")
     guess = species.get("detector")
+    if species.get("source") == "owner":
+        if name:
+            return f"{name}, named by the owner"
+        wrong = species.get("not")
+        if wrong:
+            return f"species not settled, the owner said it is not {'an' if wrong[0] in 'aeiou' else 'a'} {wrong}"
+        return "species not settled"
     if name:
         return f"{name}, {species.get('sure', 'low')} confidence"
     if (species.get("model") or {}).get("answer") == "none":
