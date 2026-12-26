@@ -181,7 +181,7 @@
 		</div>
 		<Banner title="The share is unavailable." text="New events stay on this computer until it is back." action="Storage" href="/system/ui" />
 		<Banner tone="info" title="Drawing on a stored picture." text="Saving applies the zones to that event again." />
-		<div class="loading" aria-busy="true" aria-label="Loading sample events">
+		<div class="loading" role="status" aria-busy="true" aria-label="Loading sample events">
 			<Skeleton width="104px" height="58px" radius="9px" />
 			<span><Skeleton width="60%" /><Skeleton width="90%" /><Skeleton width="40%" /></span>
 		</div>

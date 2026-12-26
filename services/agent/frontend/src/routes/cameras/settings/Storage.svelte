@@ -50,7 +50,7 @@
 		</ul>
 		{#if archive?.last_error}<p class="meta problem">Last problem: {archive.last_error}</p>{/if}
 	{:else if !worker.issue}
-		<div aria-busy="true" aria-label="Loading storage" class="wait"><Skeleton width="50%" /><Skeleton width="70%" /><Skeleton width="45%" /><Skeleton width="60%" /></div>
+		<div role="status" aria-busy="true" aria-label="Loading storage" class="wait"><Skeleton width="50%" /><Skeleton width="70%" /><Skeleton width="45%" /><Skeleton width="60%" /></div>
 	{/if}
 </section>
 

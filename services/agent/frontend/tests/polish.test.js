@@ -1,0 +1,213 @@
+// The checks of step 14, kept: every Cameras and People page on the invented
+// services, wide and on a phone, and on a tablet for what a finger needs.
+//
+// - axe-core finds nothing serious or critical (contrast, names, roles).
+// - Nothing scrolls sideways.
+// - Every text size is a step of the type scale.
+// - No stream is called by its old name ("Clear", "Fluent").
+// - On a touch screen every control is 44 px, at 768 px as at 390.
+// - The same of each page while its service has not answered yet.
+import { after, before, test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { chromium } from 'playwright';
+import { cameraService, dashboard, ids, origin } from './cameras-harness.js';
+import { event, faceService, faceless, ignored, named, profile, residentA } from './people-harness.js';
+
+const axe = readFileSync(createRequire(import.meta.url).resolve('axe-core/axe.min.js'), 'utf8');
+// The proposal's scale; 22 is the page title under 640 px, 16 an empty state's heading and a phone's fields.
+const SCALE = [27, 22, 20, 17, 16, 15, 14, 13, 12.5, 12, 11, 10.5];
+
+let browser;
+before(async () => { browser = await chromium.launch(); });
+after(() => browser?.close());
+
+const faces = () => ({
+	people: [profile(0, 'Resident A', 'resident', 6), profile(1, 'Resident B', 'guest', 0), profile(2, 'Guest C', 'unknown', 1)],
+	events: [...Array.from({length: 12}, (_, i) => event(i + 1)), event(20, named(residentA)), event(21, ignored(21)), event(22, faceless), event(23, {quality_score: 0.2})]
+});
+const rows = page => page.locator('[data-stop]').first().waitFor();
+const cards = page => page.locator('.selectlist article').first().waitFor();
+// On a touch screen the boxes come with Select.
+const select = async (page, touch) => { if (touch) await page.getByRole('button', {name: 'Select', exact: true}).click(); };
+
+/** Each page, and each state of it that shows other parts: [name, path, how to get there]. */
+const pages = [
+	['Events', '/cameras', rows],
+	['Events with a selection', '/cameras', async (page, touch) => {
+		await rows(page);
+		await select(page, touch);
+		await page.locator('li.row .pick input').first().check();
+		await page.locator('.bulkbar').waitFor();
+	}],
+	['Events with a filter menu open', '/cameras', async page => {
+		await rows(page);
+		await page.locator('.chip.menu').first().click();
+		await page.getByRole('menu').waitFor();
+	}],
+	['an open event', `/cameras?event=${ids.NIGHT}`, async page => {
+		await page.locator('[data-open-event]').waitFor();
+		await page.locator('[data-open-event] .subject, [data-open-event] article').first().waitFor();
+	}],
+	['Live', '/cameras/live', page => page.getByRole('img').first().waitFor()],
+	['Zones with a shape chosen', '/cameras/zones', async page => {
+		await page.locator('.stage img').waitFor();
+		await page.locator('.shape .swatch').first().click();
+	}],
+	['Zones from an event', `/cameras/zones?cam=porch&from=${ids.NIGHT}`, async page => {
+		await page.locator('.stage img').waitFor();
+		await page.locator('.banner').waitFor();
+	}],
+	['Zones with none drawn', '/cameras/zones?cam=yard', page => page.locator('.empty').waitFor()],
+	['Settings', '/cameras/settings', async page => {
+		await page.getByRole('button', {name: 'Save notes'}).waitFor();
+		await page.getByRole('heading', {name: 'Storage'}).waitFor();
+	}],
+	['People', '/people', cards],
+	['People with a selection', '/people', async (page, touch) => {
+		await cards(page);
+		await select(page, touch);
+		await page.locator('.selectlist .list-head .pick input').check();
+		await page.locator('.bulkbar').waitFor();
+	}],
+	['a profile', `/people/${faces().people[0].id}`, async page => {
+		await page.locator('.selectlist').waitFor();
+		await page.getByRole('heading', {name: 'Suggested photos'}).waitFor();
+	}],
+	['Face events', '/people/detections', cards],
+	['Face events, the question before a delete', '/people/detections', async (page, touch) => {
+		await cards(page);
+		await select(page, touch);
+		await page.locator('.selectlist .list-head .pick input').check();
+		await page.locator('.bulkbar').getByRole('button', {name: 'Delete'}).click();
+		await page.getByRole('dialog').waitFor();
+	}],
+	['Needs review', '/people/unknowns', cards]
+];
+
+// Runs in the page. What is measured is the open dialog, or the page's <main>.
+// The event view is another step's (its sizes and targets are checked by its own tests).
+const measure = ([scale, touch]) => {
+	const visible = el => {
+		const box = el.getBoundingClientRect(), style = getComputedStyle(el);
+		return box.width > 0 && box.height > 0 && style.visibility !== 'hidden' && style.display !== 'none';
+	};
+	const name = el => {
+		const words = node => (typeof node?.className === 'string' ? node.className.trim().split(/\s+/).filter(c => !/^svelte-|^s-/.test(c)).slice(0, 3) : []);
+		return `${el.parentElement?.tagName.toLowerCase()}${words(el.parentElement).map(c => '.' + c).join('')} > ${el.tagName.toLowerCase()}${words(el).map(c => '.' + c).join('')}`;
+	};
+	const root = document.querySelector('dialog[open]') ?? document.querySelector('main');
+	const mine = el => !el.closest('[data-open-event]');
+	const out = {sizes: [], words: [], small: []};
+
+	const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+	while (walker.nextNode()) {
+		const text = walker.currentNode.nodeValue.trim(), el = walker.currentNode.parentElement;
+		if (!text || !el || !visible(el)) continue;
+		if (/\bFluent\b|\bClear (analysed|connected|file|stream|event|video|picture|recording)/.test(text)) out.words.push(text.slice(0, 60));
+		// A monogram is as large as its circle.
+		if (!mine(el) || el.closest('.avatar')) continue;
+		const size = Math.round(parseFloat(getComputedStyle(el).fontSize) * 100) / 100;
+		if (!scale.includes(size)) out.sizes.push(`${size}px ${name(el)}`);
+	}
+
+	if (touch) {
+		const controls = 'button, a[href], input, select, textarea, summary, [role=button], [role=menuitemcheckbox], [role=slider], [tabindex]:not([tabindex="-1"])';
+		for (const el of root.querySelectorAll(controls)) {
+			if (!visible(el) || !mine(el) || el.disabled) continue;
+			// A link in a sentence is as tall as its line. A tick of the day strip stands for an
+			// event that is also a row of the list. A search field is its whole 44 px label.
+			if ((el.matches('a') && getComputedStyle(el).display === 'inline') || el.matches('.lane a.tick') || el.matches('label.search input')) continue;
+			// A checkbox or radio is as large as its label.
+			let box = (el.matches('input[type=checkbox], input[type=radio]') && el.closest('label') || el).getBoundingClientRect();
+			let {width, height} = box;
+			// A control may reach past its own box with ::after (a name that is a link, a small button).
+			const reach = getComputedStyle(el, '::after');
+			if (reach.content !== 'none' && reach.position === 'absolute') {
+				const past = side => Math.max(0, -(parseFloat(reach[side]) || 0));
+				width += past('left') + past('right');
+				height += past('top') + past('bottom');
+			}
+			if (width < 43.5 || height < 43.5) out.small.push(`${name(el)} ${Math.round(width)}x${Math.round(height)}`);
+		}
+	}
+	return {sizes: [...new Set(out.sizes)], words: [...new Set(out.words)], small: [...new Set(out.small)]};
+};
+
+const frames = page => page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
+const sheet = (_, width, touch) => dashboard(browser, {after() {}}, width, {hasTouch: touch, viewport: {width, height: width >= 1440 ? 1000 : 844}, timezoneId: 'UTC'});
+
+async function check(t, width, touch, each) {
+	for (const [name, path, ready] of pages) {
+		const {page} = await sheet(null, width, touch);
+		try {
+			await cameraService(page);
+			await faceService(page, faces());
+			await page.goto(origin + path);
+			await ready(page, touch);
+			await frames(page);
+			await each(page, `${name} at ${width} px`);
+		} finally {
+			await page.close();
+		}
+	}
+}
+
+/** Each page as it is before the camera worker and the face service have answered anything. */
+async function waiting(t, width, touch, each) {
+	for (const path of [...new Set(pages.map(([, path]) => path))]) {
+		const {page} = await sheet(null, width, touch);
+		let release;
+		const held = new Promise(done => { release = done; });
+		try {
+			await cameraService(page);
+			await faceService(page, faces());
+			await page.route(/\/api\/(camera-events|face)\//, async route => { await held; await route.fallback().catch(() => {}); });
+			await page.goto(origin + path);
+			await page.locator('main [aria-busy="true"]').first().waitFor({state: 'attached'});
+			await frames(page);
+			await each(page, `${path} while it loads, at ${width} px`);
+		} finally {
+			release();
+			await page.close();
+		}
+	}
+}
+
+async function standards(page, where) {
+	const over = await page.evaluate(() => Math.max(document.documentElement.scrollWidth - innerWidth, document.querySelector('main').scrollWidth - document.querySelector('main').clientWidth));
+	assert.ok(over <= 0, `${where}: scrolls sideways by ${over} px`);
+	await page.evaluate(axe);
+	const found = await page.evaluate(() => window.axe.run(document, {resultTypes: ['violations']}));
+	const serious = found.violations.filter(v => v.impact === 'serious' || v.impact === 'critical')
+		.map(v => `${v.id}: ${v.nodes.length} × ${v.nodes[0].target.join(' ').replace(/\.svelte-\w+/g, '')}`);
+	assert.deepEqual(serious, [], `${where}: axe`);
+	const {sizes, words} = await page.evaluate(measure, [SCALE, false]);
+	assert.deepEqual(sizes, [], `${where}: text sizes off the scale`);
+	assert.deepEqual(words, [], `${where}: a stream by its old name`);
+}
+
+test('wide (1440 px): no serious accessibility finding, no sideways scroll, every size on the type scale, on every Cameras and People page', async t => {
+	await check(t, 1440, false, standards);
+});
+
+test('on a phone (390 px, touch): the same, and every control is 44 px', async t => {
+	await check(t, 390, true, async (page, where) => {
+		await standards(page, where);
+		assert.deepEqual((await page.evaluate(measure, [SCALE, true])).small, [], `${where}: controls under 44 px`);
+	});
+});
+
+test('while a page waits for its service, wide and on a phone: nothing serious, no sideways scroll, sizes on the scale', async t => {
+	await waiting(t, 1440, false, standards);
+	await waiting(t, 390, true, standards);
+});
+
+test('on a tablet (768 px, touch) every control is 44 px too, and nothing scrolls sideways', async t => {
+	await check(t, 768, true, async (page, where) => {
+		const over = await page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
+		assert.ok(over <= 0, `${where}: scrolls sideways by ${over} px`);
+		assert.deepEqual((await page.evaluate(measure, [SCALE, true])).small, [], `${where}: controls under 44 px`);
+	});
+});

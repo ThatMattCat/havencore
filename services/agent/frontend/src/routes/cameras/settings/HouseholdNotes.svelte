@@ -92,7 +92,7 @@
 		<p class="meta"><span class="warn">Could not load the notes.</span> <button class="btn sm" onclick={() => notes.load()}>Try again</button></p>
 	{:else}
 		<!-- Laid out like the form: the lead, a field for every camera and one per camera, the buttons, the last run. -->
-		<div aria-busy="true" aria-label="Loading the notes" class="wait">
+		<div role="status" aria-busy="true" aria-label="Loading the notes" class="wait">
 			<span class="sk-lead"><Skeleton width="60%" /></span><span class="sk-field first"><Skeleton height="100%" /></span>
 			{#each { length: expectedCameras() } as _}<span class="sk-field"><Skeleton height="100%" /></span>{/each}
 			<span class="sk-buttons"><Skeleton width="110px" height="36px" /></span><Skeleton width="30%" height="12px" />

@@ -111,7 +111,7 @@
 		/>
 	{:else if !worker.issue}
 		<!-- As tall as the rows it stands for, so the panels below stay where they are. -->
-		<div aria-busy="true" aria-label="Loading the cameras" class="wait">
+		<div role="status" aria-busy="true" aria-label="Loading the cameras" class="wait">
 			{#each { length: expectedCameras() } as _}<span class="sk-row"><Skeleton width="55%" /><Skeleton width="70%" height="12px" /></span>{/each}
 			<Skeleton width="40%" height="12px" />
 		</div>

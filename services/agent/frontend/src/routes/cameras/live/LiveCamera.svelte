@@ -145,7 +145,7 @@
 		{:else if shot.issue || paused}
 			<div class="none"><VideoOff aria-hidden="true" /></div>
 		{:else}
-			<div class="none" aria-busy="true" aria-label={`Loading the picture from ${cam.name}`}><Skeleton height="100%" radius="0" /></div>
+			<div class="none" role="status" aria-busy="true" aria-label={`Loading the picture from ${cam.name}`}><Skeleton height="100%" radius="0" /></div>
 		{/if}
 		{#if notice}<p class="says" role="status">{notice}</p>{/if}
 		<!-- Enlarged, the way back is the page's "All cameras" and Esc. -->

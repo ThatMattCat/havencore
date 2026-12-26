@@ -322,7 +322,7 @@
 		<EmptyState icon={Shapes} title="No camera is watched yet" text="Zones are drawn on a watched camera's picture." action="Add a camera in Settings" href="/cameras/settings" />
 	{:else if !stored}
 		<!-- Laid out like the editor: the picture at its shape, then the list. -->
-		<div class="editor loading" aria-busy="true" aria-label="Loading this camera's shapes">
+		<div class="editor loading" role="status" aria-busy="true" aria-label="Loading this camera's shapes">
 			<div class="sk-pic" style:aspect-ratio={narrow ? null : pictureRatio(cam)} style:height={narrow ? 'clamp(200px, 62vw, 340px)' : null}><Skeleton height="100%" radius="10px" /></div>
 			<div class="sk-list"><Skeleton width="60%" /><Skeleton width="45%" /></div>
 		</div>
