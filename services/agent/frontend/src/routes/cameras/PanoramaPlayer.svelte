@@ -750,6 +750,27 @@
 	.viewbar .sp { flex: 1; }
 	.layers .toggle .tag { padding: 0 6px; }
 
+	/* A touch screen of any width (a tablet): every control is 44 px, as on
+	   a phone, in the wide layout. The narrow layout below comes after
+	   this, so what it lays out differently stands there. Not on a screen
+	   under 560 px high, which is a phone on its side with the player
+	   expanded: there the picture keeps most of the screen. */
+	@media (hover: none) and (pointer: coarse) and (min-height: 560px) {
+		.playbtn { width: 44px; height: 44px; }
+		.scrub { height: 44px; }
+		.scrub .track, .scrub .done { top: 20px; }
+		.scrub .knob { top: 14px; }
+		.scrub .mark { top: 15px; }
+		.lane-label, .tl { height: 44px; }
+		.tl::before, .tl i { top: 18px; }
+		.tl i.gap { top: 21px; }
+		.tl .now { top: 10px; bottom: 10px; }
+		.player .controls .toggle { height: 44px; }
+		.player .controls .speed { min-width: 44px; }
+		.player .controls .seg button { padding: 11px 16px; min-height: 44px; }
+		.zoom button { width: 44px; height: 44px; }
+	}
+
 	/* A narrow player (a phone, a slim pane): play and the scrub bar, the
 	   lanes, a row with the time, the speed and full screen, a row with the
 	   view and Follow, and the layers in a row that scrolls sideways when

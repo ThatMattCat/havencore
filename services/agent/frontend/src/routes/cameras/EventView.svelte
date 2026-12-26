@@ -443,7 +443,7 @@
 	.section-title { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 10px; padding: 16px 18px 0; font-size: 14px; font-weight: 600; color: #c2b4ff; }
 	.section-title small { font-size: 12.5px; font-weight: 450; color: var(--muted); }
 	.subjects { display: grid; gap: 12px; padding: 11px 18px 4px; }
-	.nobody { padding: 22px 18px 6px; font-size: 13.5px; color: var(--muted); text-align: center; }
+	.nobody { padding: 22px 18px 6px; font-size: 13px; color: var(--muted); text-align: center; }
 	.also { list-style: none; padding: 0; margin: 10px 18px 4px; border: 1px solid var(--edge); border-radius: var(--radius-card); overflow: hidden; }
 	.also li { display: flex; align-items: center; gap: 10px; padding: 7px 8px 7px 12px; font-size: 13px; color: var(--text); min-height: 44px; }
 	.also li + li { border-top: 1px solid var(--edge); }
@@ -468,11 +468,22 @@
 	.link { display: inline-flex; align-items: center; gap: 5px; color: var(--accent); }
 	.link:hover { text-decoration: underline; }
 
+	/* A touch screen of any width (a tablet): the same 44 px targets as on a
+	   phone. The five actions beside the headline are then 44 px each. The
+	   narrow layout below comes after this, so its own sizes stand there. */
+	@media (hover: none) and (pointer: coarse) {
+		.headline { padding-right: 262px; }
+		.bar .close { width: 44px; }
+		summary { min-height: 44px; }
+		.menu [role=menuitem] { height: 48px; font-size: 14px; }
+		.link { min-height: 44px; }
+		.adrift .btn { flex: none; }
+	}
+
 	/* A narrow event view (a phone, a slim pane). */
 	@container event (max-width: 559px) {
 		.head { padding: 12px 14px 12px; }
 		.headline { flex-direction: column; gap: 8px; padding-right: 0; min-height: 0; }
-		h2 { font-size: 18px; }
 		.loading { padding-inline: 14px; }
 		.stale { margin-inline: 14px; }
 		.subjects, .section-title { padding-inline: 14px; }

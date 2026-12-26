@@ -249,7 +249,7 @@
 	.cols p { font-size: 13px; line-height: 1.45; color: var(--text); text-wrap: pretty; }
 	.fix { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 9px; }
 	.fix:empty { display: none; }
-	.mine { font-size: 11.5px; font-weight: 580; letter-spacing: 0; color: var(--accent); background: var(--selected); border: 1px solid var(--selected-edge); border-radius: 999px; padding: 1px 8px; white-space: nowrap; }
+	.mine { font-size: 11px; font-weight: 580; letter-spacing: 0; color: var(--accent); background: var(--selected); border: 1px solid var(--selected-edge); border-radius: 999px; padding: 1px 8px; white-space: nowrap; }
 	.said { margin-top: 9px; padding: 9px 10px; border-radius: 10px; background: var(--selected); border: 1px solid var(--selected-edge); display: grid; gap: 7px; justify-items: start; }
 	.said p { color: var(--secondary); }
 	.said b { color: var(--heading); font-weight: 620; }
@@ -272,6 +272,11 @@
 	dl { display: grid; grid-template-columns: minmax(96px, auto) minmax(0, 1fr); gap: 5px 16px; margin: 0; padding: 0 14px 12px; }
 	dt { color: var(--muted); }
 	dd { margin: 0; color: var(--secondary); }
+	/* A touch screen of any width: "Details" and the species choice are 44 px, as on a phone. */
+	@media (hover: none) and (pointer: coarse) {
+		summary { min-height: 44px; }
+		.species select { min-height: 44px; }
+	}
 	@container event (max-width: 559px) {
 		header { flex-wrap: wrap; }
 		header .btn { margin-left: 54px; }

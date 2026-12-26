@@ -5,7 +5,8 @@
 // - Nothing scrolls sideways.
 // - Every text size is a step of the type scale.
 // - No stream is called by its old name ("Clear", "Fluent").
-// - On a touch screen every control is 44 px, at 768 px as at 390.
+// - On a touch screen every control is 44 px, at 768 px as at 390, in the
+//   open event as on the list.
 // - The same of each page while its service has not answered yet.
 import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -13,6 +14,7 @@ import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { chromium } from 'playwright';
 import { cameraService, dashboard, ids, origin } from './cameras-harness.js';
+import { accepted } from './corrections-harness.js';
 import { event, faceService, faceless, ignored, named, profile, residentA } from './people-harness.js';
 
 const axe = readFileSync(createRequire(import.meta.url).resolve('axe-core/axe.min.js'), 'utf8');
@@ -28,6 +30,13 @@ const faces = () => ({
 	events: [...Array.from({length: 12}, (_, i) => event(i + 1)), event(20, named(residentA)), event(21, ignored(21)), event(22, faceless), event(23, {quality_score: 0.2})]
 });
 const rows = page => page.locator('[data-stop]').first().waitFor();
+// The open event with its cards.
+async function opened(page) {
+	const event = page.locator('[data-open-event]');
+	await event.waitFor();
+	await event.locator('.subject, article').first().waitFor();
+	return event;
+}
 const cards = page => page.locator('.selectlist article').first().waitFor();
 // On a touch screen the boxes come with Select.
 const select = async (page, touch) => { if (touch) await page.getByRole('button', {name: 'Select', exact: true}).click(); };
@@ -46,9 +55,28 @@ const pages = [
 		await page.locator('.chip.menu').first().click();
 		await page.getByRole('menu').waitFor();
 	}],
-	['an open event', `/cameras?event=${ids.NIGHT}`, async page => {
-		await page.locator('[data-open-event]').waitFor();
-		await page.locator('[data-open-event] .subject, [data-open-event] article').first().waitFor();
+	['an open event', `/cameras?event=${ids.NIGHT}`, opened],
+	['an open event, answered "Wrong", with "Why?" open', `/cameras?event=${ids.NIGHT}`, async page => {
+		const event = await opened(page);
+		await event.getByRole('button', {name: 'Wrong', exact: true}).click();
+		await event.getByRole('group', {name: 'It should have been'}).waitFor();
+		await event.getByRole('button', {name: 'Why?'}).click();
+		await event.locator('#verdict-why').waitFor();
+	}],
+	['an open event with the owner\'s level and its actions open', `/cameras?event=${ids.NIGHT}`, async page => {
+		const event = await opened(page);
+		await event.getByRole('button', {name: 'Wrong', exact: true}).click();
+		await event.getByRole('group', {name: 'It should have been'}).getByRole('button').first().click();
+		await event.locator('[data-owner-level]').waitFor();
+		await event.getByRole('button', {name: 'More actions'}).click();
+		await page.getByRole('menu').waitFor();
+	}],
+	['an open event with a name to confirm and the species choice open', `/cameras?event=${ids.YARD_NEXT}`, async page => {
+		const event = await opened(page);
+		await event.getByRole('button', {name: /^Yes, /}).first().waitFor();
+		await event.getByRole('button', {name: /^Not an? (?!this)/}).last().click();
+		await event.locator('form.species select').waitFor();
+		await event.locator('details.more-info > summary, details > summary').last().click();
 	}],
 	['Live', '/cameras/live', page => page.getByRole('img').first().waitFor()],
 	['Zones with a shape chosen', '/cameras/zones', async page => {
@@ -86,8 +114,8 @@ const pages = [
 	['Needs review', '/people/unknowns', cards]
 ];
 
-// Runs in the page. What is measured is the open dialog, or the page's <main>.
-// The event view is another step's (its sizes and targets are checked by its own tests).
+// Runs in the page. What is measured is the open dialog, or the page's <main>,
+// the open event included.
 const measure = ([scale, touch]) => {
 	const visible = el => {
 		const box = el.getBoundingClientRect(), style = getComputedStyle(el);
@@ -98,7 +126,6 @@ const measure = ([scale, touch]) => {
 		return `${el.parentElement?.tagName.toLowerCase()}${words(el.parentElement).map(c => '.' + c).join('')} > ${el.tagName.toLowerCase()}${words(el).map(c => '.' + c).join('')}`;
 	};
 	const root = document.querySelector('dialog[open]') ?? document.querySelector('main');
-	const mine = el => !el.closest('[data-open-event]');
 	const out = {sizes: [], words: [], small: []};
 
 	const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
@@ -107,7 +134,7 @@ const measure = ([scale, touch]) => {
 		if (!text || !el || !visible(el)) continue;
 		if (/\bFluent\b|\bClear (analysed|connected|file|stream|event|video|picture|recording)/.test(text)) out.words.push(text.slice(0, 60));
 		// A monogram is as large as its circle.
-		if (!mine(el) || el.closest('.avatar')) continue;
+		if (el.closest('.avatar')) continue;
 		const size = Math.round(parseFloat(getComputedStyle(el).fontSize) * 100) / 100;
 		if (!scale.includes(size)) out.sizes.push(`${size}px ${name(el)}`);
 	}
@@ -115,7 +142,7 @@ const measure = ([scale, touch]) => {
 	if (touch) {
 		const controls = 'button, a[href], input, select, textarea, summary, [role=button], [role=menuitemcheckbox], [role=slider], [tabindex]:not([tabindex="-1"])';
 		for (const el of root.querySelectorAll(controls)) {
-			if (!visible(el) || !mine(el) || el.disabled) continue;
+			if (!visible(el) || el.disabled) continue;
 			// A link in a sentence is as tall as its line. A tick of the day strip stands for an
 			// event that is also a row of the list. A search field is its whole 44 px label.
 			if ((el.matches('a') && getComputedStyle(el).display === 'inline') || el.matches('.lane a.tick') || el.matches('label.search input')) continue;
@@ -138,11 +165,27 @@ const measure = ([scale, touch]) => {
 const frames = page => page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
 const sheet = (_, width, touch) => dashboard(browser, {after() {}}, width, {hasTouch: touch, viewport: {width, height: width >= 1440 ? 1000 : 844}, timezoneId: 'UTC'});
 
+// Every page is gone through before a finding fails the test, so one run says all there is to fix.
+const findings = [];
+async function noted(run) {
+	try {
+		await run();
+	} catch (error) {
+		if (error?.code !== 'ERR_ASSERTION') throw error;
+		findings.push(`${error.message.split('\n')[0]} ${JSON.stringify(error.actual)}`);
+	}
+}
+function report() {
+	const found = findings.splice(0);
+	assert.deepEqual(found, [], `${found.length} finding${found.length === 1 ? '' : 's'}`);
+}
+
 async function check(t, width, touch, each) {
 	for (const [name, path, ready] of pages) {
 		const {page} = await sheet(null, width, touch);
 		try {
-			await cameraService(page);
+			// A worker that stores the owner's corrections, as the deployed one does.
+			Object.assign((await cameraService(page)).health, accepted());
 			await faceService(page, faces());
 			await page.goto(origin + path);
 			await ready(page, touch);
@@ -152,6 +195,7 @@ async function check(t, width, touch, each) {
 			await page.close();
 		}
 	}
+	report();
 }
 
 /** Each page as it is before the camera worker and the face service have answered anything. */
@@ -173,19 +217,20 @@ async function waiting(t, width, touch, each) {
 			await page.close();
 		}
 	}
+	report();
 }
 
 async function standards(page, where) {
 	const over = await page.evaluate(() => Math.max(document.documentElement.scrollWidth - innerWidth, document.querySelector('main').scrollWidth - document.querySelector('main').clientWidth));
-	assert.ok(over <= 0, `${where}: scrolls sideways by ${over} px`);
+	await noted(() => assert.ok(over <= 0, `${where}: scrolls sideways by ${over} px`));
 	await page.evaluate(axe);
 	const found = await page.evaluate(() => window.axe.run(document, {resultTypes: ['violations']}));
 	const serious = found.violations.filter(v => v.impact === 'serious' || v.impact === 'critical')
 		.map(v => `${v.id}: ${v.nodes.length} × ${v.nodes[0].target.join(' ').replace(/\.svelte-\w+/g, '')}`);
-	assert.deepEqual(serious, [], `${where}: axe`);
+	await noted(() => assert.deepEqual(serious, [], `${where}: axe`));
 	const {sizes, words} = await page.evaluate(measure, [SCALE, false]);
-	assert.deepEqual(sizes, [], `${where}: text sizes off the scale`);
-	assert.deepEqual(words, [], `${where}: a stream by its old name`);
+	await noted(() => assert.deepEqual(sizes, [], `${where}: text sizes off the scale`));
+	await noted(() => assert.deepEqual(words, [], `${where}: a stream by its old name`));
 }
 
 test('wide (1440 px): no serious accessibility finding, no sideways scroll, every size on the type scale, on every Cameras and People page', async t => {
@@ -195,7 +240,8 @@ test('wide (1440 px): no serious accessibility finding, no sideways scroll, ever
 test('on a phone (390 px, touch): the same, and every control is 44 px', async t => {
 	await check(t, 390, true, async (page, where) => {
 		await standards(page, where);
-		assert.deepEqual((await page.evaluate(measure, [SCALE, true])).small, [], `${where}: controls under 44 px`);
+		const {small} = await page.evaluate(measure, [SCALE, true]);
+		await noted(() => assert.deepEqual(small, [], `${where}: controls under 44 px`));
 	});
 });
 
@@ -207,7 +253,8 @@ test('while a page waits for its service, wide and on a phone: nothing serious, 
 test('on a tablet (768 px, touch) every control is 44 px too, and nothing scrolls sideways', async t => {
 	await check(t, 768, true, async (page, where) => {
 		const over = await page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
-		assert.ok(over <= 0, `${where}: scrolls sideways by ${over} px`);
-		assert.deepEqual((await page.evaluate(measure, [SCALE, true])).small, [], `${where}: controls under 44 px`);
+		await noted(() => assert.ok(over <= 0, `${where}: scrolls sideways by ${over} px`));
+		const {small} = await page.evaluate(measure, [SCALE, true]);
+		await noted(() => assert.deepEqual(small, [], `${where}: controls under 44 px`));
 	});
 });

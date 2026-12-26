@@ -140,8 +140,8 @@
 	.yours { display: flex; align-items: flex-start; gap: 7px; margin: 0 18px 10px; padding: 8px 12px; border-radius: 10px; background: var(--selected); border: 1px solid var(--selected-edge); font-size: 13px; line-height: 1.45; color: var(--secondary); }
 	.yours :global(svg) { flex: none; margin-top: 2px; color: var(--accent); }
 	.yours b { color: var(--heading); font-weight: 620; }
-	.meta a { color: var(--accent); }
-	.meta a:hover { text-decoration: underline; }
+	/* A link inside a sentence is told from the text by more than its colour. */
+	.meta a { color: var(--accent); text-decoration: underline; text-underline-offset: 2px; }
 	.ask { margin-left: auto; display: flex; align-items: center; gap: 7px; color: var(--muted); }
 	.said { margin: 0 18px 12px; padding: 12px; border-radius: 12px; background: var(--surface); border: 1px solid var(--selected-edge); display: grid; gap: 10px; font-size: 13px; color: var(--secondary); }
 	.opts { display: flex; flex-wrap: wrap; gap: 6px 8px; align-items: center; }
@@ -156,6 +156,10 @@
 	dd a { color: var(--accent); }
 	dd a:hover { text-decoration: underline; }
 	.foot { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 8px 12px; border-top: 1px solid var(--edge); font-size: 12.5px; color: var(--muted); }
+	/* A touch screen of any width: the levels are 44 px, as on a phone. */
+	@media (hover: none) and (pointer: coarse) {
+		.said .seg button { min-height: 44px; padding-inline: 14px; }
+	}
 	@container event (max-width: 559px) {
 		.judged { padding: 0 14px 12px; }
 		.ask { margin-left: 0; width: 100%; }

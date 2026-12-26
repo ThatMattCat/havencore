@@ -40,7 +40,11 @@
 	.hop { display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 10px; border-radius: 8px; background: #151a2a; color: var(--text); font-size: 12.5px; font-weight: 550; border: 1px solid transparent; }
 	button.hop:hover { border-color: var(--blue); color: #fff; }
 	.hop[aria-current] { background: var(--blue); color: #08121f; }
-	.gap { font-size: 11.5px; color: var(--muted); }
+	.gap { font-size: 12px; color: var(--muted); }
+	/* A touch screen of any width: a step is 44 px, as on a phone. */
+	@media (hover: none) and (pointer: coarse) {
+		.hop { height: 44px; padding: 0 14px; }
+	}
 	@container event (max-width: 559px) {
 		.chain { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; margin-inline: 14px; padding: 8px 10px 8px 12px; }
 		.chain::-webkit-scrollbar { display: none; }
