@@ -231,6 +231,10 @@ def _names(values) -> list[str]:
 
 def _quiet(row: dict) -> bool:
     # The dashboard's "nothing moving": no clip was kept, or the analysis confirmed nothing.
+    # Never an event the owner corrected, as in the worker's own list: one the owner raised
+    # to notable would otherwise be left out of a phone's list.
+    if isinstance(row.get("corrected"), dict):
+        return False
     return row.get("state") == "empty" or (
         row.get("state") == "analysed" and not row.get("tracks") and not row.get("faces") and not row.get("names"))
 

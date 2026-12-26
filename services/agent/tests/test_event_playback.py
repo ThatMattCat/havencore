@@ -452,6 +452,27 @@ async def test_detail_is_trimmed_to_what_the_phone_shows(client, worker):
     assert (await client.get(f"{BASE}/{CAR}")).status_code == 502
 
 
+async def test_an_event_the_owner_corrected_is_not_a_quiet_one(client, worker):
+    """Nothing moved, and the owner said it should have been notable: a phone lists it, at the owner's level."""
+    worker.rows[3] = summary(QUIET, state="empty", clear={}, labels={"vehicle": 1}, video=False, level="notable",
+                             reason="Nothing moved in this event.", owner=None,
+                             corrected=dict(what=["should"], lesson=dict(event=QUIET, should="notable", level="none")))
+    worker.rows[3]["verdict"].update(owner=True, model="none")
+    uid, phone = await pair(client)
+    await events(uid, "porch")
+    client.headers.update(phone)
+    page = await client.get(BASE, params={"quiet": "false"})
+    private(page)
+    row = next(e for e in page.json()["events"] if e["id"] == QUIET)
+    assert row["quiet"] is False and row["verdict"]["level"] == "notable"
+    assert set(row["verdict"]) == {"level", "reason", "by", "at", "pictures", "seen"}  # Not whose level it is.
+    assert "lesson" not in page.text and "corrected" not in page.text
+    assert QUIET in [e["id"] for e in (await client.get(BASE, params={"quiet": "false", "level": "notable"})).json()["events"]]
+    # Without a correction the same event is left out, as before.
+    worker.rows[3].pop("corrected")
+    assert QUIET not in [e["id"] for e in (await client.get(BASE, params={"quiet": "false"})).json()["events"]]
+
+
 async def test_what_the_owner_called_no_animal_is_under_no_kind(client, worker):
     """The worker turns such a subject into `label: "object"`. A phone gets it as it is, under no kind."""
     box = "20261220-113000-yard"

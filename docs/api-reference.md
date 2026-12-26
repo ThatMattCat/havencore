@@ -1043,7 +1043,7 @@ The list takes these query parameters. Any other parameter gets 422.
 | `camera` | One camera id. 403 when this phone does not have it |
 | `kind` | `person`, `vehicle` or `animal`. Matches the confirmed subjects once an event is analysed, and the camera's own labels before that |
 | `level` | `concern`, `notable`, `none`, or `unknown` for events without a verdict |
-| `quiet` | `false` leaves out events in which nothing moved. Default `true` |
+| `quiet` | `false` leaves out events in which nothing moved, except one the owner corrected. Default `true` |
 | `before` | An event id. Only older events are returned |
 | `limit` | 1 to 100, default 30 |
 
@@ -1064,7 +1064,7 @@ on the dashboard.
 | `thumbs` | Null until the event has small pictures. Else `v`, `shows`, `subject`, `label`, `why`, `box`, `wide_box` and `wide`, see [small pictures](#small-pictures-on-a-phone) |
 | `has_video` | False when no clip was kept |
 | `available` | False while the event's recordings share is away. Its detail and media then get 503 |
-| `quiet` | Nothing moved, as counted by `quiet=false` |
+| `quiet` | Nothing moved, as counted by `quiet=false`. Never true for an event the owner corrected |
 
 The detail drops `tags`, `available` and `quiet` and adds `camera_name`,
 `stored` (`local` or `share`), `video` (`width`, `height` and `bytes`, or
