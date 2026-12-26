@@ -19,9 +19,10 @@ class Outcome(BaseModel):
 
 def allowed(endpoint: str | None) -> bool:
     # Only permit a single topic on the owner's configured ntfy server.
+    # ntfy's UnifiedPush endpoints end in "?up=1"; nothing else may follow the topic.
     base = os.getenv("REMINDER_NTFY_ORIGIN", "").rstrip("/")
     return bool(base.startswith(("https://", "http://")) and endpoint
-                and re.fullmatch(re.escape(base) + r"/[A-Za-z0-9_-]+", endpoint))
+                and re.fullmatch(re.escape(base) + r"/[A-Za-z0-9_-]+(\?up=1)?", endpoint))
 
 
 async def _hint(endpoint: str | None):
