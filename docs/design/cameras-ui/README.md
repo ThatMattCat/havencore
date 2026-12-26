@@ -973,8 +973,7 @@ What was off, and is fixed:
 
 All of the above was measured again with every answer 800 ms late, on a
 second visit, on eleven pages at the four widths: every page is at or
-under 0.05. A first visit in a browser that has never shown the page has
-no remembered count widths or camera count, and can still move once.
+under 0.05.
 
 Checked and found right: no "Clear" or "Fluent" for a stream on any page;
 no running animation under reduced motion; nothing scrolls sideways at
@@ -1007,6 +1006,13 @@ Left, with the reason:
   visit (the others 270 to 340 KB), since the event view and its player
   load with the list. Loading them when an event opens would delay the
   first open; not done.
+- **A first visit in a browser that has never shown the page** has no
+  remembered count widths or camera count. On the deployed Face events
+  page at 1920 px the counts, which are asked for after the list has
+  answered, then take the chips from one row to two once (0.47); from the
+  second visit on it is 0.03. Asking for the counts beside the list
+  would close it, at the cost of one refused request on an older face
+  service.
 - **Swipe to delete** is not built, as decided.
 
 The built dashboard: 149 files, 1,417 KB (514 KB gzip) under
