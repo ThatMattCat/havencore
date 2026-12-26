@@ -2,7 +2,7 @@
 	// Events: the list and the open event, side by side on a wide screen and
 	// one at a time on a narrow one. The open event, the filters and the
 	// search are in the address, so a reload, a link and the Back button all
-	// work: /cameras?event=<id>&level=notable&has=person&cam=front&look=1&q=parcel
+	// work: /cameras?event=<id>&level=notable&has=person&cam=front&look=1&corrected=1&q=parcel
 	import { onDestroy, tick, untrack } from 'svelte';
 	import { afterNavigate, beforeNavigate, goto } from '$app/navigation';
 	import { page } from '$app/state';
@@ -46,6 +46,8 @@
 			matched: counts?.matched ?? matching.length,
 			worth: counts?.worth ?? 0,
 			look: counts?.look ?? 0,
+			// Null from a worker that does not store corrections: the chip then stays away.
+			corrected: counts?.corrected ?? null,
 			counts: counts?.groups ?? null,
 			days: new Map((counts?.days ?? []).map((day) => [day.day, day])),
 			// False while the list on screen is still the one for the filters before.

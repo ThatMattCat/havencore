@@ -1,14 +1,14 @@
 <script>
 	// The search and the filter chips above the list. The page keeps the
 	// choices in the address; this part shows them with their counts.
-	import { Car, Cctv, Eye, Link2, MapPin, PawPrint, Search, UserRound, UserRoundCheck, UserRoundSearch, UsersRound } from '$lib/icons';
+	import { Car, Cctv, Eye, Link2, MapPin, PawPrint, Search, UserRound, UserRoundCheck, UserRoundPen, UserRoundSearch, UsersRound } from '$lib/icons';
 	import FilterChips from '$lib/ui/FilterChips.svelte';
 	import { filtered } from '$lib/cameras/list.js';
 
 	let {
 		filters, // from address.js readFilters()
 		groups, // from list.js groupsOf()
-		rows, // the worker's counts for these filters: counts (by group and choice) and look
+		rows, // the worker's counts for these filters: counts (by group and choice), look and corrected
 		onchange // (change) => void
 	} = $props();
 
@@ -74,8 +74,31 @@
 	const clearAll = () => {
 		clearTimeout(timer);
 		text = sent = '';
-		onchange({ chosen: {}, look: false, q: '' });
+		onchange({ chosen: {}, look: false, corrected: false, q: '' });
 	};
+
+	// "Corrected by you" is offered by a worker that stores corrections (it
+	// then counts them), and stays while it is pressed. Whether it was there
+	// on the last visit is remembered, so the chips after it keep their place
+	// while the counts are on their way.
+	const MINE = 'havencore.chips.events-corrected';
+	const recalled = (() => {
+		try {
+			return JSON.parse(localStorage.getItem(MINE) ?? 'null');
+		} catch {
+			return null;
+		}
+	})();
+	const mine = $derived(filters.corrected || rows.corrected !== null || (!rows.counts && recalled !== null));
+	$effect(() => {
+		if (!rows.counts) return;
+		try {
+			if (rows.corrected === null) localStorage.removeItem(MINE);
+			else localStorage.setItem(MINE, JSON.stringify(rows.corrected));
+		} catch {
+			// Without storage the chip arrives with the counts.
+		}
+	});
 </script>
 
 <div class="filters">
@@ -93,6 +116,17 @@
 				<button class="chip lead" aria-pressed={filters.look} data-zero={rows.look === 0 ? '' : null} onclick={() => onchange({ look: !filters.look })}>
 					<Eye aria-hidden="true" />Worth a look<span class="n">{rows.look.toLocaleString('en')}</span>
 				</button>
+			{/snippet}
+			{#snippet tail()}
+				{#if mine}
+					<button
+						class="chip mine" aria-pressed={filters.corrected} data-zero={rows.corrected === 0 ? '' : null}
+						title="Events where you said what the verdict should have been, who a person is or what an animal is"
+						onclick={() => onchange({ corrected: !filters.corrected })}
+					>
+						<UserRoundPen aria-hidden="true" />Corrected by you{#if rows.corrected !== null}<span class="n">{rows.corrected.toLocaleString('en')}</span>{:else if !rows.counts}<span class="n wait" aria-hidden="true" data-was={Number(recalled ?? 0).toLocaleString('en')}></span>{/if}
+					</button>
+				{/if}
 			{/snippet}
 		</FilterChips>
 		<FilterChips groups={second} chosen={filters.chosen} {counts} pending={!counts} remember="events-content" label="Content filters" onchange={chips} dirty={filtered(filters)} onclear={clearAll} />

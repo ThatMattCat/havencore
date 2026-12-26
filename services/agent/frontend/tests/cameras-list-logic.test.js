@@ -6,9 +6,9 @@ import assert from 'node:assert/strict';
 import { cleared, href, readEvent, readFilters } from '../src/lib/cameras/address.js';
 import { media } from '../src/lib/cameras/api.js';
 import {
-	GROUPS, PAGE, PAGE_MAX, countsOf, dayWords, days, filtered, filtersOf, found, groupsFor, groupsOf, homeDay, isNight, isQuiet, isWorth, kindsOf,
-	lengthWords, levelFor, listed, personOption, placeOf, queryOf, quietWords, runHiding, runWords, sentenceOf, stops, strip, test as listTest, timeOf,
-	whoOf, whosOf
+	GROUPS, PAGE, PAGE_MAX, countsOf, dayWords, days, filtered, filtersOf, found, groupsFor, groupsOf, homeDay, isCorrected, isNight, isQuiet, isWorth,
+	kindsOf, lengthWords, levelFor, listed, othersOf, ownerLevel, personOption, placeOf, queryOf, quietWords, runHiding, runWords, saidOf, sentenceOf, stops,
+	strip, test as listTest, timeOf, whoOf, whosOf
 } from '../src/lib/cameras/list.js';
 import { SHORTCUTS, escapeStep, shortcutsFor } from '../src/lib/cameras/shortcuts.js';
 import { crowd, events as details, ids, row } from './fixtures-cameras.js';
@@ -17,7 +17,7 @@ const events = details.map(row); // the list's rows, newest first
 const by = Object.fromEntries(events.map(e => [e.id, e]));
 const cameras = [{id: 'porch', name: 'Front porch'}, {id: 'yard', name: 'Back yard'}];
 const nameOf = id => cameras.find(cam => cam.id === id)?.name ?? id;
-const none = {chosen: {}, look: false, q: '', fold: true};
+const none = {chosen: {}, look: false, corrected: false, q: '', fold: true};
 const list = (filters, options) => listed(events, {...none, ...filters}, {nameOf, ...options});
 const idsOf = rows => rows.map(e => e.id);
 
@@ -210,9 +210,10 @@ test('the address holds the open event, the filters and the search, and drops wh
 	assert.deepEqual(read(''), none);
 	assert.deepEqual(read('level=notable,concern&has=person&who=unknown,is:Resident%2520A&tag=at_door&cam=porch&look=1&q=parcel&fold=0'), {
 		chosen: {level: ['notable', 'concern'], has: ['person'], who: ['unknown', 'is:Resident%20A'], tag: ['at_door'], cam: ['porch']},
-		look: true, q: 'parcel', fold: false
+		look: true, corrected: false, q: 'parcel', fold: false
 	});
-	assert.deepEqual(read('level=loud,concern&has=ghost&tag=&look=yes&fold=1&quiet=1'), {...none, chosen: {level: ['concern']}});
+	assert.deepEqual(read('level=loud,concern&has=ghost&tag=&look=yes&corrected=yes&fold=1&quiet=1'), {...none, chosen: {level: ['concern']}});
+	assert.deepEqual(read('corrected=1'), {...none, corrected: true});
 	assert.equal(read('q=' + 'x'.repeat(300)).q.length, 100);
 	assert.deepEqual(read('cam=' + 'y'.repeat(101)).chosen, {});
 	assert.equal(readEvent(new URLSearchParams('event=20270111-174400-yard')), '20270111-174400-yard');
@@ -220,7 +221,7 @@ test('the address holds the open event, the filters and the search, and drops wh
 
 	// Every filter makes the round trip through the address.
 	const url = new URL('http://dash/cameras');
-	const set = {chosen: {level: ['notable', 'concern'], has: ['animal'], who: ['recognised', personOption('Doe, Jane')], tag: ['on_driveway'], cam: ['yard', 'porch']}, look: true, q: 'two words', fold: false};
+	const set = {chosen: {level: ['notable', 'concern'], has: ['animal'], who: ['recognised', personOption('Doe, Jane')], tag: ['on_driveway'], cam: ['yard', 'porch']}, look: true, corrected: true, q: 'two words', fold: false};
 	const there = href(url, set);
 	assert.deepEqual(readFilters(new URL('http://dash' + there).searchParams), set);
 	assert.deepEqual(readFilters(new URL('http://dash' + href(new URL('http://dash' + there), {})).searchParams), set);
@@ -230,7 +231,9 @@ test('the address holds the open event, the filters and the search, and drops wh
 	const busy = new URL('http://dash/cameras?cam=yard&event=20270111-174400-yard&from=push&quiet=1');
 	assert.equal(href(busy, {event: ''}), '/cameras?cam=yard&from=push');
 	assert.equal(href(busy, {look: true}), '/cameras?cam=yard&event=20270111-174400-yard&from=push&look=1');
-	assert.equal(cleared(new URL('http://dash/cameras?cam=yard&look=1&q=a&fold=0&event=20270111-174400-yard')), '/cameras?fold=0&event=20270111-174400-yard');
+	assert.equal(href(busy, {corrected: true}), '/cameras?cam=yard&event=20270111-174400-yard&from=push&corrected=1');
+	assert.equal(href(new URL('http://dash/cameras?corrected=1&look=1'), {corrected: false}), '/cameras?look=1');
+	assert.equal(cleared(new URL('http://dash/cameras?cam=yard&look=1&corrected=1&q=a&fold=0&event=20270111-174400-yard')), '/cameras?fold=0&event=20270111-174400-yard');
 	assert.equal(PAGE, 50);
 });
 
@@ -275,22 +278,24 @@ test('the filters go to the worker under the address\'s own names, and come back
 	// Out and back: every group, the lead chip and the search.
 	const sets = [
 		none,
-		{chosen: {level: ['notable', 'concern'], has: ['animal'], who: ['recognised', personOption('Doe, Jane')], tag: ['on_driveway', 'at_door'], cam: ['yard', 'porch']}, look: true, q: 'two words'},
-		{chosen: {who: ['carried', 'unknown', 'noface']}, look: false, q: 'porch'},
-		{chosen: {cam: ['attic']}, look: true, q: ''}
+		{chosen: {level: ['notable', 'concern'], has: ['animal'], who: ['recognised', personOption('Doe, Jane')], tag: ['on_driveway', 'at_door'], cam: ['yard', 'porch']}, look: true, corrected: true, q: 'two words'},
+		{chosen: {who: ['carried', 'unknown', 'noface']}, look: false, corrected: false, q: 'porch'},
+		{chosen: {cam: ['attic']}, look: true, corrected: false, q: ''},
+		{chosen: {}, look: false, corrected: true, q: ''}
 	];
 	for (const set of sets) {
 		const back = filtersOf(new URLSearchParams(queryOf({...set, fold: true})));
-		assert.deepEqual(back, {chosen: set.chosen, look: set.look, q: set.q});
+		assert.deepEqual(back, {chosen: set.chosen, look: set.look, corrected: set.corrected, q: set.q});
 		assert.equal(queryOf(back), queryOf(set), 'and the same query again');
 	}
-	assert.deepEqual(filtersOf(new URLSearchParams('look=yes&level=&q=')), {chosen: {}, look: false, q: ''});
+	assert.deepEqual(filtersOf(new URLSearchParams('look=yes&corrected=yes&level=&q=')), {chosen: {}, look: false, corrected: false, q: ''});
+	assert.equal(queryOf({...none, corrected: true}), 'corrected=1', 'the worker\'s own name for it');
 	// It is the address's own writing: what the page shows is what the worker is asked for.
 	const address = new URL('http://dash' + href(new URL('http://dash/cameras?event=20270111-174400-yard&fold=0'), sets[1]));
 	const asked = new URLSearchParams(queryOf(readFilters(address.searchParams)));
 	for (const [key, value] of asked) assert.equal(address.searchParams.get(key), value, key);
-	assert.deepEqual([...asked.keys()], ['level', 'has', 'who', 'tag', 'cam', 'look', 'q']);
-	assert.deepEqual(filtersOf(asked), {chosen: sets[1].chosen, look: true, q: 'two words'});
+	assert.deepEqual([...asked.keys()], ['level', 'has', 'who', 'tag', 'cam', 'look', 'corrected', 'q']);
+	assert.deepEqual(filtersOf(asked), {chosen: sets[1].chosen, look: true, corrected: true, q: 'two words'});
 	assert.equal(PAGE, 50);
 	assert.equal(PAGE_MAX, 500);
 });
@@ -327,7 +332,7 @@ test('the counts worked out for a set of rows are those of the list: totals, chi
 	assert.deepEqual(narrow.people, ['Resident A', 'Resident B']);
 	assert.deepEqual(narrow.cameras, ['porch', 'yard']);
 	assert.equal(narrow.groups.cam.porch + narrow.groups.cam.yard, history.length, 'a group\'s own choice does not narrow its counts');
-	assert.deepEqual(countsOf([], none), {total: 0, matched: 0, worth: 0, look: 0, bytes: 0, groups: countsOf([], none).groups, days: [], people: [], cameras: []});
+	assert.deepEqual(countsOf([], none), {total: 0, matched: 0, worth: 0, look: 0, corrected: 0, bytes: 0, groups: countsOf([], none).groups, days: [], people: [], cameras: []});
 	// With the search, the camera's name is what the owner types.
 	assert.equal(countsOf(history, {...none, q: 'back yard'}, nameOf).matched, history.filter(e => e.camera === 'yard').length);
 });
@@ -375,4 +380,70 @@ test('an event with a recognised and an unknown person is both, when the worker 
 	// A name carried over is "recognised" for the chip only when the worker says so.
 	const carried = {...by[ids.YARD_NEXT], who: 'carried', whos: ['carried'], carried: ['Resident A']};
 	assert.ok(listTest(carried, 'who', 'carried') && !listTest(carried, 'who', 'recognised') && listTest(carried, 'who', personOption('Resident A')));
+});
+
+test('what the owner corrected: its own filter and count, the level shown as theirs, and something that is no animal under no kind', () => {
+	// As the worker serves them: a level the owner said, a rejected name, and a cat the owner called no animal.
+	const said = {...by[ids.NIGHT], verdict: {...by[ids.NIGHT].verdict, level: 'none', model: by[ids.NIGHT].verdict.level, owner: true},
+		feedback: {right: false, should: 'none', note: ''}, corrected: {what: ['should']}};
+	const renamed = {...by[ids.YARD_NEXT], corrected: {what: ['identity']}};
+	const thing = {...by[ids.STREET], labels: {animal: 1}, clear_labels: {object: 1}, kinds: {person: 0, vehicle: 0, animal: 0}, names: [],
+		verdict: {level: 'none', reason: 'The owner said that what moved here is not an animal.', by: 'rule:owner_not_an_animal'},
+		thumbs: {v: 'abcdef0123456789', shows: 'subject', label: 'object', box: [0.2, 0.2, 0.4, 0.6]}, corrected: {what: ['species']}};
+	const rows = events.map(e => ({[ids.NIGHT]: said, [ids.YARD_NEXT]: renamed, [ids.STREET]: thing})[e.id] ?? e);
+	const mine = [said, renamed, thing].map(e => e.id).toSorted().reverse();
+	const of = filters => listed(rows, {...none, ...filters}, {nameOf});
+
+	assert.deepEqual(rows.filter(isCorrected).map(e => e.id), mine);
+	// The filter is "and" with the others, and its count is what it would show with them as they are.
+	assert.deepEqual(idsOf(of({corrected: true}).matching), mine);
+	assert.equal(of({}).corrected, 3);
+	assert.equal(of({corrected: true}).corrected, 3, 'pressed, it counts what is listed');
+	assert.equal(of({chosen: {cam: [said.camera]}}).corrected, rows.filter(e => isCorrected(e) && e.camera === said.camera).length);
+	assert.equal(of({chosen: {has: ['animal']}}).corrected, rows.filter(e => isCorrected(e) && kindsOf(e).animal).length);
+	assert.equal(of({corrected: true, look: true}).matching.length, mine.filter(id => isWorth(rows.find(e => e.id === id))).length);
+	assert.equal(of({q: 'not an animal'}).corrected, 1);
+	// The other chips count within it.
+	assert.equal(of({corrected: true}).counts.level.none, [said, renamed, thing].filter(e => levelFor(e) === 'none').length);
+	assert.equal(of({corrected: true}).look, [said, renamed, thing].filter(isWorth).length);
+	assert.equal(countsOf(rows, {...none, corrected: true}, nameOf).matched, 3);
+	assert.equal(countsOf(rows, none, nameOf).corrected, 3);
+	assert.equal(countsOf(events, none, nameOf).corrected, 0);
+	assert.equal(filtered({...none, corrected: true}), true, '"Clear filters" is offered');
+
+	// The owner's level is the row's level: its chip, its tick, and whether it is worth a look.
+	assert.equal(levelFor(said), 'none');
+	assert.equal(isWorth(said), isWorth({...said, verdict: {level: 'none'}}));
+	assert.deepEqual(ownerLevel(said), {level: 'none', model: by[ids.NIGHT].verdict.level, words: `Your answer: No concern. The chat model said ${{concern: 'Concern', notable: 'Notable'}[by[ids.NIGHT].verdict.level]}.`});
+	assert.equal(ownerLevel({verdict: {level: 'concern', model: null, owner: true}}).words, 'Your answer: Concern. There was no verdict.');
+	assert.equal(ownerLevel({verdict: {level: 'none', model: 'none', owner: true, by: 'rule:nothing_moving'}}).words, 'Your answer: No concern. A rule said No concern too.');
+	assert.equal(ownerLevel(by[ids.NIGHT]), null);
+	assert.equal(ownerLevel({}), null);
+	// A corrected event is never one of the quiet ones, as in the worker.
+	assert.equal(isQuiet({...by[ids.STREET]}), true);
+	assert.equal(isQuiet({...by[ids.STREET], corrected: {what: ['should']}}), false);
+	assert.equal(isQuiet(thing), false);
+
+	// What is no animal is none of the three kinds: no chip lists it, no count has it, the search does not call it one.
+	assert.deepEqual(kindsOf(thing), {person: 0, vehicle: 0, animal: 0});
+	assert.deepEqual(kindsOf({clear_labels: {object: 2, animal: 1}}), {person: 0, vehicle: 0, animal: 1});
+	assert.equal(othersOf(thing), 1);
+	assert.equal(othersOf({clear_labels: {object: 2, animal: 1}}), 2);
+	assert.equal(othersOf(by[ids.NIGHT]), 0);
+	assert.equal(othersOf({}), 0);
+	for (const kind of ['person', 'vehicle', 'animal']) assert.equal(listTest(thing, 'has', kind), false, kind);
+	assert.equal(of({}).counts.has.animal, rows.filter(e => kindsOf(e).animal).length);
+	assert.equal(found(thing, 'animal'), true, 'only by the sentence that says it is not one');
+	assert.equal(found({...thing, verdict: {level: 'none', reason: 'Nothing of note.'}}, 'animal'), false);
+	assert.equal(whoOf(thing), '');
+
+	// The end of a row says what the owner said.
+	assert.equal(saidOf(by[ids.NIGHT]), '');
+	assert.equal(saidOf({feedback: {right: true}}), 'you said right');
+	assert.equal(saidOf({feedback: {right: false}}), 'you said wrong');
+	assert.equal(saidOf({feedback: {right: null, note: 'x'}}), 'you said noted');
+	assert.equal(saidOf(said), '', 'the level is marked as theirs beside the badge');
+	assert.equal(saidOf(renamed), 'you corrected who it was');
+	assert.equal(saidOf({...thing, feedback: {right: false}}), 'you said wrong · you corrected what it was');
+	assert.equal(saidOf({corrected: {what: ['should', 'identity', 'species']}, feedback: {right: false, should: 'none'}}), 'you corrected who it was and what it was');
 });

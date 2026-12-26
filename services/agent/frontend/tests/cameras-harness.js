@@ -7,7 +7,7 @@ import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { fixtures } from './fixtures.js';
 import * as data from './fixtures-cameras.js';
-import { corrections, feedbackProblem, rowShown, verdictShown } from './corrections-harness.js';
+import { corrections, feedbackProblem, rowShown, shouldOf, verdictShown } from './corrections-harness.js';
 import { countsOf, filtersOf, isWorth, kindsOf, levelFor, listed } from '../src/lib/cameras/list.js';
 
 export const origin = 'https://haven.test';
@@ -166,7 +166,7 @@ export async function cameraService(page, change = {}) {
 	const STATUS = {missing: 404, recording: 409, busy: 409, exists: 409, unavailable: 503, failed: 500};
 
 	// --- Jobs ---------------------------------------------------------------
-	const SKIPS = ['recording', 'unavailable', 'busy', 'missing', 'skipped', 'no_verdict', 'already_right', 'not_asked'];
+	const SKIPS = ['recording', 'unavailable', 'busy', 'missing', 'skipped', 'no_verdict', 'already_right', 'corrected', 'not_asked'];
 	const told = ([result, reason], done) => (result === done ? ['ok', result, null] : SKIPS.includes(result) ? ['skipped', result, null] : ['failed', result, reason || 'The worker could not do it.']);
 	const handlers = {
 		delete: id => told(discard(id), 'deleted'),
@@ -186,6 +186,8 @@ export async function cameraService(page, change = {}) {
 			if (state.away.has(id)) return ['skipped', 'unavailable', null];
 			if (!event.verdict?.level) return ['skipped', 'no_verdict', null];
 			if (event.feedback?.right === true) return ['skipped', 'already_right', null];
+			// The owner said what it should have been: a job over many events never takes that back.
+			if (shouldOf(event)) return ['skipped', 'corrected', null];
 			event.feedback = {right: true, note: event.feedback?.note ?? '', at: data.at(id, 7200000)};
 			return ['ok', 'marked', null];
 		}
@@ -302,6 +304,8 @@ export async function cameraService(page, change = {}) {
 		const {tag, cam, who} = counts.groups;
 		for (const group of [tag, cam]) for (const key of Object.keys(group)) if (!group[key]) delete group[key];
 		for (const key of Object.keys(who)) if (key.startsWith('is:') && !who[key]) delete who[key];
+		// Only a worker that stores corrections counts them.
+		if (!state.health.corrections) delete counts.corrected;
 		return {...counts, token: tokenOf(rows)};
 	}
 	function pageOf(rows, params) {

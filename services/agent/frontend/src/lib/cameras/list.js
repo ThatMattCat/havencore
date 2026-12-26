@@ -59,10 +59,50 @@ const ON_THE_PROPERTY = ['at_door', 'on_property', 'on_driveway', 'crossed_onto'
  * and fold into runs.
  */
 export function isQuiet(e) {
-	if (levelFor(e) !== 'none' || e.feedback) return false;
+	if (levelFor(e) !== 'none' || e.feedback || e.corrected) return false;
 	const kinds = kindsOf(e);
 	if (kinds.person || kinds.animal || e.names?.length) return false;
 	return !(e.zones?.tags ?? []).some((tag) => ON_THE_PROPERTY.includes(tag));
+}
+
+/** The owner corrected something on this event: the level, who a person is, or what an animal is. */
+export const isCorrected = (e) => !!e.corrected;
+
+/**
+ * Things that moved and are no person, vehicle or animal: what the owner
+ * said is not an animal (the worker's label `object`). They are under no
+ * kind and in no kind's count.
+ */
+export function othersOf(e) {
+	const found = e.clear_labels ?? e.labels ?? {};
+	return Object.entries(found).reduce((sum, [label, count]) => sum + (['person', 'vehicle', 'animal'].includes(label) ? 0 : Number(count) || 0), 0);
+}
+
+const LEVEL_SAID = { none: 'No concern', notable: 'Notable', concern: 'Concern' };
+
+/**
+ * A row's level when it is the owner's: what they said, and what the
+ * verdict itself gave. Null where the level is the verdict's own.
+ * @returns {{ level: string, model: string | null, words: string } | null}
+ */
+export function ownerLevel(e) {
+	const verdict = e.verdict;
+	if (!verdict?.owner || !verdict.level) return null;
+	const by = verdict.by?.startsWith('rule') ? 'A rule' : 'The chat model';
+	const theirs = !verdict.model ? 'There was no verdict.'
+		: `${by} said ${LEVEL_SAID[verdict.model] ?? verdict.model}${verdict.model === verdict.level ? ' too' : ''}.`;
+	return { level: verdict.level, model: verdict.model ?? null, words: `Your answer: ${LEVEL_SAID[verdict.level] ?? verdict.level}. ${theirs}` };
+}
+
+/**
+ * What the owner said about an event, for the end of a row: "you said
+ * right", "you said wrong", "you corrected who it was". '' without any.
+ */
+export function saidOf(e) {
+	const what = e.corrected?.what ?? [];
+	const answer = what.includes('should') ? '' : e.feedback ? (e.feedback.right === false ? 'you said wrong' : e.feedback.right ? 'you said right' : 'you said noted') : '';
+	const fixed = [what.includes('identity') ? 'who it was' : '', what.includes('species') ? 'what it was' : ''].filter(Boolean).join(' and ');
+	return [answer, fixed ? `you corrected ${fixed}` : ''].filter(Boolean).join(' · ');
 }
 
 /** Hours of the home's clock that count as night, when a row does not say. */
@@ -335,19 +375,24 @@ export function found(e, q, nameOf = (id) => id) {
  * chip would show with the others as they are. The open event stays in the
  * list when the filters would hide it.
  * @param {readonly any[]} events  Newest first.
- * @param {{ chosen: Record<string, readonly string[]>, look: boolean, q: string }} filters
+ * "Corrected by you" is a choice of its own, like "Worth a look": its count
+ * is what it would show with every other filter as it is.
+ * @param {{ chosen: Record<string, readonly string[]>, look: boolean, corrected?: boolean, q: string }} filters
  * @param {{ open?: string, groups?: readonly any[], nameOf?: (id: string) => string }} [options]
  */
 export function listed(events, filters, { open = '', groups = GROUPS, nameOf } = {}) {
-	const pool = filters.q ? events.filter((e) => found(e, filters.q, nameOf)) : events;
+	const searched = filters.q ? events.filter((e) => found(e, filters.q, nameOf)) : events;
+	const pool = filters.corrected ? searched.filter(isCorrected) : searched;
 	const chipped = pool.filter((e) => passes(e, filters.chosen, test));
 	const matching = filters.look ? chipped.filter(isWorth) : chipped;
 	const ids = new Set(matching.map((e) => e.id));
+	const wide = filters.corrected ? matching : searched.filter((e) => isCorrected(e) && passes(e, filters.chosen, test) && (!filters.look || isWorth(e)));
 	return {
 		matching,
 		shown: open && !ids.has(open) ? events.filter((e) => ids.has(e.id) || e.id === open) : matching,
 		worth: filters.look ? matching.length : matching.filter(isWorth).length,
 		look: chipped.filter(isWorth).length,
+		corrected: wide.length,
 		counts: chipCounts(filters.look ? pool.filter(isWorth) : pool, groups, filters.chosen, test)
 	};
 }
@@ -355,11 +400,12 @@ export function listed(events, filters, { open = '', groups = GROUPS, nameOf } =
 /**
  * The filters as the worker reads them: the same names as the address, so
  * `events/page?` + this is the list the page shows. '' without any.
- * @param {{ chosen: Record<string, readonly string[]>, look: boolean, q: string }} filters
+ * @param {{ chosen: Record<string, readonly string[]>, look: boolean, corrected?: boolean, q: string }} filters
  */
 export function queryOf(filters) {
 	const params = write(GROUPS, filters.chosen);
 	if (filters.look) params.set('look', '1');
+	if (filters.corrected) params.set('corrected', '1');
 	if (filters.q.trim()) params.set('q', filters.q.trim());
 	return params.toString();
 }
@@ -371,7 +417,7 @@ export function filtersOf(params) {
 		const values = (params.get(group.id) ?? '').split(',').filter(Boolean);
 		if (values.length) chosen[group.id] = values;
 	}
-	return { chosen, look: params.get('look') === '1', q: params.get('q') ?? '' };
+	return { chosen, look: params.get('look') === '1', corrected: ['1', 'true'].includes(params.get('corrected') ?? ''), q: params.get('q') ?? '' };
 }
 
 /**
@@ -394,11 +440,11 @@ export function countsOf(events, filters, nameOf) {
 		byDay.set(day.day, day);
 	}
 	return {
-		total: events.length, matched: found.matching.length, worth: found.worth, look: found.look,
+		total: events.length, matched: found.matching.length, worth: found.worth, look: found.look, corrected: found.corrected,
 		bytes: found.matching.reduce((sum, e) => sum + (e.bytes ?? 0), 0),
 		groups: found.counts, days: [...byDay.values()], people, cameras
 	};
 }
 
 /** Is any filter set? Folding is a way of showing, not a filter. */
-export const filtered = (filters) => filters.look || !!filters.q || Object.values(filters.chosen).some((values) => values.length > 0);
+export const filtered = (filters) => filters.look || !!filters.corrected || !!filters.q || Object.values(filters.chosen).some((values) => values.length > 0);

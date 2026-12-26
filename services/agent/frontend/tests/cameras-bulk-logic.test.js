@@ -4,7 +4,7 @@
 // end, are in cameras-jobs-logic.test.js.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { SMALL_JOB, applies, cannotDelete, deleteFacts, deletePlan, deleteWords, planOf, sizeWords } from '../src/lib/cameras/bulk.js';
+import { SMALL_JOB, applies, cannotDelete, deleteFacts, deletePlan, deleteWords, planOf, rightNothing, sizeWords } from '../src/lib/cameras/bulk.js';
 import { ACTIONS, DELETE_AT_ONCE, SKIPPED, jobFlaws, jobWords } from '../src/lib/cameras/jobs.js';
 import { events as details, ids, row } from './fixtures-cameras.js';
 
@@ -109,6 +109,16 @@ test('judging and confirming apply only where they can', () => {
 	assert.equal(applies.right(byId[ids.STREET]), true);
 	assert.equal(applies.right(byId[ids.NO_VERDICT]), false);
 	assert.equal(applies.right(byId[ids.ANALYSING]), false);
+	// "Right" leaves an event where the owner said what the verdict should have been, and says so.
+	assert.equal(rightNothing(1, 0), 'This verdict is already marked right.');
+	assert.equal(rightNothing(3, 0), 'All 3 verdicts are already marked right.');
+	assert.equal(rightNothing(0, 1), 'You said what this verdict should have been. Your answer stays.');
+	assert.equal(rightNothing(0, 2), 'You said what all 2 verdicts should have been. Your answers stay.');
+	assert.equal(rightNothing(2, 1), 'Nothing to mark: 2 already marked right, and 1 where you said what the verdict should have been.');
+	assert.equal(SKIPPED.corrected, 'you said what the verdict should have been');
+	// The worker's own count, for "all that match": it skips them itself.
+	assert.equal(jobWords({state: 'done', ok: 4, skipped: {corrected: 2, already_right: 1}, failures: 0}, ACTIONS.right).text,
+		'4 events marked right. 2 skipped: you said what the verdict should have been. 1 skipped: already marked right.');
 });
 
 // The worker's answer for a job over these rows: `failed` is index -> reason, `skipped` is word -> count.

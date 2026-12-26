@@ -3,7 +3,7 @@
 	// events folded into one line. Or the reason there is nothing to show.
 	// Rows can be selected, and the bar under the list acts on the selection.
 	import { tick, untrack } from 'svelte';
-	import { ChevronDown, CircleCheck, Film, Layers, Scale, Search, ThumbsUp, Trash2 } from '$lib/icons';
+	import { ChevronDown, CircleCheck, Film, Layers, Scale, Search, ThumbsUp, Trash2, UserRoundPen } from '$lib/icons';
 	import BulkBar from '$lib/ui/BulkBar.svelte';
 	import ConfirmDialog from '$lib/ui/ConfirmDialog.svelte';
 	import EmptyState from '$lib/ui/EmptyState.svelte';
@@ -13,7 +13,7 @@
 	import { fail, show } from '$lib/ui/toasts.svelte.js';
 	import * as picks from '$lib/bulk/selection.js';
 	import { send } from '$lib/cameras/api.js';
-	import { applies, cannotDelete, deleteFacts, deletePlan, deleteWords, planOf } from '$lib/cameras/bulk.js';
+	import { applies, cannotDelete, deleteFacts, deletePlan, deleteWords, planOf, rightNothing } from '$lib/cameras/bulk.js';
 	import { SKIPPED, filterOf, keptFor } from '$lib/cameras/jobs.js';
 	import { dayWords, days, filtered, homeDay, many, queryOf, runHiding, runWords, stops } from '$lib/cameras/list.js';
 	import { linkOf, shell } from '$lib/cameras/shell.svelte.js';
@@ -224,7 +224,7 @@
 	});
 	// Other filters are another selection.
 	$effect(() => {
-		JSON.stringify([filters.chosen, filters.look, filters.q]);
+		JSON.stringify([filters.chosen, filters.look, filters.corrected, filters.q]);
 		untrack(() => {
 			if (everything) clear();
 		});
@@ -380,12 +380,17 @@
 		if (busy) return;
 		if (everything) return run('right', matchOf());
 		const judged = chosen.filter(applies.right);
-		const items = judged.filter((event) => event.feedback?.right !== true);
+		// Where the owner said what the verdict should have been, that stays:
+		// the worker leaves such an event as it is, and so does the page.
+		const mine = judged.filter((event) => event.verdict?.owner);
+		const open = judged.filter((event) => !event.verdict?.owner);
+		const items = open.filter((event) => event.feedback?.right !== true);
 		if (!judged.length) return fail('None of the selected events has a verdict to confirm.');
-		if (!items.length) return show(judged.length === 1 ? 'This verdict is already marked right.' : `All ${n(judged.length)} verdicts are already marked right.`);
+		if (!items.length) return show(rightNothing(open.length, mine.length));
 		await run('right', { ids: items.map((event) => event.id) }, {
 			skipped: [
-				{ count: judged.length - items.length, why: SKIPPED.already_right },
+				{ count: open.length - items.length, why: SKIPPED.already_right },
+				{ count: mine.length, why: SKIPPED.corrected },
 				{ count: chosen.length - judged.length, why: SKIPPED.no_verdict }
 			]
 		});
@@ -600,17 +605,23 @@
 				text="An event opens when a camera's person, vehicle or animal sensor fires."
 				action="Open Live to record 15 s" href="/cameras/live"
 			/>
-		{:else if !rows.shown.length && filters.look && !filters.q && !Object.keys(filters.chosen).length}
+		{:else if !rows.shown.length && filters.look && !filters.corrected && !filters.q && !Object.keys(filters.chosen).length}
 			<EmptyState
 				icon={CircleCheck} tone="good" title="Nothing needs a look"
 				text={`None of the ${many(worker.total, 'stored event')} is a concern, notable, without a verdict or has an unknown face.`}
 				action="Show all events" onaction={() => onfilter({ look: false })}
 			/>
+		{:else if !rows.shown.length && filters.corrected && !filters.look && !filters.q && !Object.keys(filters.chosen).length}
+			<EmptyState
+				icon={UserRoundPen} title="You have corrected no event"
+				text="Open an event and press Wrong to say what its verdict should have been, or correct a name or an animal on a subject's card."
+				action="Show all events" onaction={() => onfilter({ corrected: false })}
+			/>
 		{:else if !rows.shown.length}
 			<EmptyState
 				icon={Search} title="No event matches"
 				text="The filters look at every stored event."
-				action="Clear filters" onaction={() => onfilter({ chosen: {}, look: false, q: '' })}
+				action="Clear filters" onaction={() => onfilter({ chosen: {}, look: false, corrected: false, q: '' })}
 			/>
 		{:else}
 			<ol class="rows">

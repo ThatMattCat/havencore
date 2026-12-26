@@ -79,7 +79,8 @@ export function corrections(stamp) {
 		}
 		if (!event.corrections?.length) delete event.corrections;
 		const labels = {};
-		for (const subject of report.subjects) if (!subject.static && !subject.ignored && subject.label !== 'object') labels[subject.label] = (labels[subject.label] ?? 0) + 1;
+		// As the worker counts: what the owner said is no animal is an `object`, beside the three kinds.
+		for (const subject of report.subjects) if (!subject.static && !subject.ignored) labels[subject.label ?? 'object'] = (labels[subject.label ?? 'object'] ?? 0) + 1;
 		if (event.clear_labels) event.clear_labels = labels;
 	}
 

@@ -78,6 +78,7 @@ export const SKIPPED = {
 	skipped: 'never analysed',
 	no_verdict: 'no verdict to confirm',
 	already_right: 'already marked right',
+	corrected: 'you said what the verdict should have been',
 	not_asked: 'the model is not answering'
 };
 

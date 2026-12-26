@@ -96,3 +96,15 @@ export const applies = {
 	/** A finished event whose report can be read. */
 	judge: (e) => !isPending(e) && e.available !== false
 };
+
+/**
+ * Why "Right" has nothing to mark: every selected verdict is marked right
+ * already, or the owner said what it should have been, which stays.
+ * @param {number} marked  Already marked right. @param {number} corrected  With the owner's own level.
+ */
+export function rightNothing(marked, corrected) {
+	const n = (count) => count.toLocaleString('en');
+	if (!corrected) return marked === 1 ? 'This verdict is already marked right.' : `All ${n(marked)} verdicts are already marked right.`;
+	if (!marked) return corrected === 1 ? 'You said what this verdict should have been. Your answer stays.' : `You said what all ${n(corrected)} verdicts should have been. Your answers stay.`;
+	return `Nothing to mark: ${n(marked)} already marked right, and ${n(corrected)} where you said what the verdict should have been.`;
+}

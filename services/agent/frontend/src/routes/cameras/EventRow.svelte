@@ -9,7 +9,7 @@
 	import StatusPill from '$lib/ui/StatusPill.svelte';
 	import VerdictBadge from '$lib/ui/VerdictBadge.svelte';
 	import { media } from '$lib/cameras/api.js';
-	import { isNight, kindsOf, lengthWords, levelFor, many, placeOf, quietWords, sentenceOf, timeOf, whoOf } from '$lib/cameras/list.js';
+	import { isNight, kindsOf, lengthWords, levelFor, many, ownerLevel, placeOf, quietWords, saidOf, sentenceOf, timeOf, whoOf } from '$lib/cameras/list.js';
 	import { worker } from '$lib/cameras/worker.svelte.js';
 
 	let {
@@ -37,7 +37,9 @@
 	const away = $derived(event.available === false);
 	const place = $derived(placeOf(event));
 	const shows = $derived(event.thumbs?.shows === 'subject' ? event.thumbs : null);
-	const said = $derived(event.feedback ? (event.feedback.right === false ? 'wrong' : event.feedback.right ? 'right' : 'noted') : '');
+	// What the owner said: an answer, a correction of a subject, or the level itself.
+	const said = $derived(saidOf(event));
+	const mine = $derived(ownerLevel(event));
 	const locked = $derived(event.state === 'recording' ? 'it is being recorded' : away ? 'the share is unavailable' : '');
 
 	const pct = (value) => `${Math.max(0, Math.min(1, value)) * 100}%`;
@@ -94,6 +96,7 @@
 					<span class="end">
 						{#if event.state === 'recording'}<StatusPill tone="live">Recording</StatusPill>
 						{:else if event.state === 'recorded'}<StatusPill tone="busy">Analysing</StatusPill>
+						{:else if mine}<span class="mine" title={mine.words}><small>Your answer</small><VerdictBadge {level} /><span class="unseen">{mine.words}</span></span>
 						{:else if level && level !== 'none'}<VerdictBadge {level} />{/if}
 					</span>
 				{/if}
@@ -104,7 +107,7 @@
 					{#if who}<IdentityChip {who} name={event.names?.join(', ') ?? ''} />{/if}
 					{#if kinds.animal}<KindChip kind="animal" text={many(kinds.animal, 'animal')} />{/if}
 					{#if kinds.vehicle}<KindChip kind="vehicle" text={many(kinds.vehicle, 'vehicle')} />{/if}
-					<span>{[place, event.state === 'recording' ? '' : lengthWords(event.duration_ms), said ? `you said ${said}` : ''].filter(Boolean).join(' · ')}</span>
+					<span>{[place, event.state === 'recording' ? '' : lengthWords(event.duration_ms), said].filter(Boolean).join(' · ')}</span>
 				</span>
 			{/if}
 			{#if away}<span class="note">On the share, which is unavailable</span>{/if}
@@ -138,6 +141,8 @@
 	.thumb .box { position: absolute; border: 1.5px solid var(--kind-person); border-radius: 3px; box-shadow: 0 0 0 1px #0a0c1480; }
 	.thumb .box[data-kind=vehicle] { border-color: var(--kind-vehicle); }
 	.thumb .box[data-kind=animal] { border-color: var(--kind-animal); }
+	/* Something the owner said is no animal: none of the three kinds' colours. */
+	.thumb .box[data-kind=object] { border-color: #d5d9e6; }
 	.thumb .flag { position: absolute; left: 4px; bottom: 4px; display: flex; align-items: center; height: 17px; padding: 0 5px; border-radius: 5px; background: #0a0c14d9; color: var(--amber); }
 	.thumb .flag :global(svg) { width: 11px; height: 11px; }
 	.thumb.dim img, .thumb.dim .box { opacity: .4; }
@@ -145,6 +150,10 @@
 	.l1 time { font-size: 14px; font-weight: 630; color: var(--heading); font-variant-numeric: tabular-nums; letter-spacing: -.01em; }
 	.l1 .cam { font-size: 13px; color: var(--secondary); overflow: hidden; text-overflow: ellipsis; }
 	.l1 > :global(svg) { width: 12px; height: 12px; color: var(--muted); flex: none; }
+	/* The level is the owner's: the badge with "Your answer", also for "No concern". The verdict's own level is in the title. */
+	.mine { display: inline-flex; align-items: center; gap: 6px; }
+	.mine small { font-size: 11px; font-weight: 560; color: var(--accent); }
+	.unseen { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 	.l1 .end { margin-left: auto; display: flex; align-items: center; gap: 6px; flex: none; font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
 	.reason { display: -webkit-box; -webkit-line-clamp: 2; line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; margin-top: 3px; font-size: 13px; line-height: 1.4; color: var(--text); text-wrap: pretty; }
 	.row[data-level=none] .reason, .row:not([data-level]) .reason { color: var(--secondary); }

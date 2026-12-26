@@ -17,7 +17,8 @@
 		clear = true, // offer "Clear filters" here (off for all but one of several rows of chips)
 		dirty = false, // something outside `chosen` is set that "Clear filters" also clears
 		onclear = null, // () => void, when it clears more than `chosen`
-		lead // a snippet for the page's one saved combination, shown first
+		lead, // a snippet for the page's one saved combination, shown first
+		tail // a snippet for a choice of the page's own after the groups, such as "Corrected by you"
 	} = $props();
 
 	let open = $state(''); // the id of the open menu
@@ -149,6 +150,7 @@
 			</div>
 		{/if}
 	{/each}
+	{@render tail?.()}
 	{#if clear && (any(chosen) || dirty)}
 		<button class="btn quiet sm clear" onclick={() => (onclear ? onclear() : onchange({}))}><X aria-hidden="true" />Clear filters</button>
 	{/if}
