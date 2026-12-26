@@ -294,6 +294,37 @@ class Around(unittest.TestCase):
         found = context.build(context.brief(later), rows)
         self.assertEqual(found["recent"][0]["vehicles"], [{"type": "car", "crossed": ["off"], "lines": ["Driveway Entrance 2"]}])
 
+    def test_recently_keeps_the_kind_of_the_lines_a_vehicle_crossed(self):
+        car = {"id": "c", "label": "vehicle", "type": "car", "static": False,
+               "points": [{"t": 1000, "box": SPOT}, {"t": 9000, "box": FAR}]}
+        zones = {"stays": [], "crossings": [
+            {"name": "Driveway Entrance 2", "direction": "onto", "t": 3000},
+            {"name": "Side Path", "direction": "off", "t": 5000, "kind": "passage"},
+            {"name": "Side Path", "direction": "off", "t": 8000, "kind": "passage"},
+            {"name": "Garage", "direction": "onto", "t": 6000, "kind": "doorway"}]}
+        through = event("08:25:16", [car], [subject(car, type="car", zones=zones)], camera="front", length=34000)
+        brief = context.brief(through)["subjects"][0]
+        # On and off the property are the boundary's alone.
+        self.assertEqual((brief["crossed"], brief["lines"]), (["onto"], ["Driveway Entrance 2"]))
+        self.assertEqual(brief["moved"], [["went_in", "Garage"], ["went_out_of_view", "Side Path"]])
+        only = {"stays": [], "crossings": [zones["crossings"][1]]}
+        passing = event("08:27:00", [car], [subject(car, type="car", zones=only)], camera="front", length=20000)
+        brief = context.brief(passing)["subjects"][0]
+        self.assertEqual(brief["moved"], [["went_out_of_view", "Side Path"]])
+        self.assertNotIn("crossed", brief)
+        later = one("08:29:11", "p", camera="front")
+        found = context.build(context.brief(later), briefs(through, passing))
+        self.assertEqual([row["vehicles"] for row in found["recent"]], [
+            [{"type": "car", "crossed": [], "lines": [], "moved": [["went_out_of_view", "Side Path"]]}],
+            [{"type": "car", "crossed": ["onto"], "lines": ["Driveway Entrance 2"],
+              "moved": [["went_in", "Garage"], ["went_out_of_view", "Side Path"]]}],
+        ])
+        facts = verdict.facts(later, around=found)
+        text = verdict.describe(facts)[0]
+        self.assertIn("a vehicle (car) went out of view towards Side Path.", text)
+        self.assertIn("a vehicle (car) came onto the property over Driveway Entrance 2 and went into the house "
+                      "through Garage and went out of view towards Side Path.", text)
+
     def test_separate_earlier_visits_by_an_unidentified_person_are_counted(self):
         first = one("14:10:00", "a", extra=UNKNOWN)
         second = one("14:30:00", "b")

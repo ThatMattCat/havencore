@@ -39,6 +39,7 @@ from datetime import datetime, timedelta
 
 from . import species as naming
 from . import subjects as grouping
+from . import zones
 
 # What `/health` lists under `corrections`: the page shows a control per word.
 WHAT = ("should", "identity", "species")
@@ -407,9 +408,14 @@ def about(data: dict) -> dict:
             subject["species"] = words.split(",")[0].strip()
         if row.get("areas"):
             subject["areas"] = list(dict.fromkeys(row["areas"]))[:4]
-        crossed = sorted({str(c).split(" ")[0] for c in row.get("crossings") or ()} & {"onto", "off"})
+        ways = {str(c).split(" ")[0] for c in row.get("crossings") or ()}
+        crossed = sorted(ways & {"onto", "off"})
         if crossed:
             subject["crossed"] = crossed
+        # Crossings of doorway and passage lines, by their tags.
+        moved = sorted(ways & set(zones.MOVES) - {"crossed_onto", "crossed_off"})
+        if moved:
+            subject["moved"] = moved
         if row.get("stayed_put"):
             subject["stayed_put"] = True
         found["subject"] = subject

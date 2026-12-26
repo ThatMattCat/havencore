@@ -3,6 +3,7 @@
 Hand-written reports and a stand-in model. No video, no network.
 """
 
+import hashlib
 import io
 import json
 import tempfile
@@ -845,6 +846,306 @@ class SecondLook(unittest.TestCase):
         data = event([known()])
         data["verdict"], _ = self.judge(good("none"), subjects=[known()])
         self.assertTrue(verdict.current(data, NOTES, pictures=True))
+
+
+# A camera with a line of every kind. Front Porch is the door the doorway
+# line lies in front of, Side Door another door further along the wall.
+KINDS = {
+    "revision": 4,
+    "updated_at": "2026-12-26T10:00:00+00:00",
+    "areas": [*ZONES["areas"], {"id": "sd", "name": "Side Door", "kind": "door"}],
+    "lines": [
+        *ZONES["lines"],
+        {"id": "dw", "name": "Front Door", "inside": "left", "kind": "doorway"},
+        {"id": "ps", "name": "Side Path", "inside": "right", "kind": "passage"},
+    ],
+}
+PORCH = {"area": "dr", "name": "Front Porch", "kind": "door", "from": 30000, "to": 34000, "ms": 4000}
+YARD = {"area": "yd", "name": "Front Yard", "kind": "property", "from": 30000, "to": 52000, "ms": 22000}
+OUT = {"line": "dw", "name": "Front Door", "t": 33000, "direction": "off", "kind": "doorway", "began_inside": True}
+IN = {"line": "dw", "name": "Front Door", "t": 48000, "direction": "onto", "kind": "doorway"}
+ARRIVED = {"line": "ps", "name": "Side Path", "t": 31000, "direction": "onto", "kind": "passage"}
+LEFT_VIEW = {"line": "ps", "name": "Side Path", "t": 50000, "direction": "off", "kind": "passage"}
+
+
+def moved(*crossings, stays=(PORCH, YARD)):
+    return {"stays": list(stays), "crossings": list(crossings), "tags": [], "summary": ""}
+
+
+def at_side_door(seconds, since=40000):
+    return {"area": "sd", "name": "Side Door", "kind": "door", "from": since, "to": since + seconds * 1000,
+            "ms": seconds * 1000}
+
+
+FROM_HOUSE = "A person with no usable face came out of the house through the front door at 03:21 in darkness."
+
+
+class LineKinds(unittest.TestCase):
+    def found(self, zones, dark=None, **more):
+        return verdict.facts(event([person(zones=zones, **more)], zones=KINDS), dark)
+
+    def text(self, zones, dark=None, **more):
+        return verdict.describe(self.found(zones, dark, **more))[0]
+
+    # ---- a camera whose lines are all boundaries is told what it always was ----
+    def test_a_camera_with_boundaries_only_gets_the_same_message_prompt_and_fingerprint(self):
+        """Written by the code before there were line kinds, for the same report."""
+        crossed = {**OUTSIDE, "crossings": [AT_DOOR["crossings"][0]]}
+        found = verdict.facts(event([stranger(), car("c1", zones=crossed)]), True)
+        found["recent"] = [{"event": "e1", "camera": "front", "at": "03:10", "ago_s": 300, "people": [],
+                            "vehicles": [{"type": "car", "crossed": ["off", "onto"], "lines": ["Driveway Entrance 1"]}]}]
+        lesson = {"event": "e0", "should": "none", "level": "notable", "camera": "front",
+                  "time": "2026-12-20T10:00:00+00:00", "dark": True,
+                  "subject": {"kind": "vehicle", "crossed": ["onto"], "seconds": 12}}
+        text, _ = verdict.describe(found, "Deliveries come before noon.", [lesson])
+        self.assertEqual(text.split("\n")[3:9], [
+            "Drawn areas on this camera: Front Yard (property), Front Porch (door). Lines onto the property: "
+            "Driveway Entrance 1.",
+            "Event length: 60 s",
+            "Moving subjects: 2",
+            "S1: person. Identity: unknown, a usable face matched nobody enrolled. No link to a recognised person. "
+            "In view from 11:21:30 to 11:21:55 (25 s). Position: crossed onto the property over Driveway Entrance 1 "
+            "at 11:21:30; in Front Yard (property) from 11:21:31 for 21 s; in Front Porch (door) from 11:21:36 for "
+            "14 s; left the property over Driveway Entrance 1 at 11:21:53 (inferred, not seen).",
+            "S2: vehicle (car). In view from 11:21:01 to 11:21:09 (8 s). Position: crossed onto the property over "
+            "Driveway Entrance 1 at 11:21:30.",
+            "Recently, by time only (other events that ended in the 10 minutes before this one):",
+        ])
+        self.assertIn("- 03:10 on front, ended 5 min before: a vehicle (car) left the property and came onto the "
+                      "property over Driveway Entrance 1.", text)
+        self.assertIn("dark: a vehicle, came onto the property, 12 s in view.", text)
+        digest = lambda value: hashlib.sha256(value.encode()).hexdigest()  # noqa: E731
+        self.assertEqual(digest(text), "61c6f19cd7c5ddcf84d4a77cf94e49f2a68a41db663c5d389c3b980a2e9b2efa")
+        self.assertEqual(verdict.basis(found, "Deliveries come before noon."), "f23a3db76119f7ad")
+        self.assertEqual(digest(verdict.SYSTEM), "7b2678ce9e103e507e320d77a1dc0d5b1d6aed841ba2177ba6af63865bca2e98")
+        self.assertEqual(digest(verdict.PICTURE_SYSTEM),
+                         "b50c68928cf327300449ca502e723d39015fd4b1b95974b495df5e38c53607ae")
+        self.assertIs(verdict.system_for(found), verdict.SYSTEM)
+        self.assertEqual(verdict.system_for(found, pictures=True), verdict.PICTURE_SYSTEM)
+        self.assertNotIn("line_kinds", found)
+        self.assertTrue(all("kind" not in c for s in found["subjects"] for c in s["crossings"]))
+        self.assertEqual(verdict._kept(found)["subjects"][0]["crossings"],
+                         ["onto Driveway Entrance 1 11:21:30", "off Driveway Entrance 1 11:21:53 inferred"])
+        # A line stored with the kind "boundary" is the same thing.
+        named = {**ZONES, "lines": [{**ZONES["lines"][0], "kind": "boundary"}]}
+        again = verdict.facts(event([stranger(), car("c1", zones=crossed)], zones=named), True)
+        again["recent"] = found["recent"]
+        self.assertEqual(again, found)
+
+    # ---- every sentence that mentions a crossing uses the words of its kind ----
+    def test_the_position_is_worded_by_the_kind_of_each_line(self):
+        text = self.text(moved(AT_DOOR["crossings"][0], ARRIVED, OUT, IN, LEFT_VIEW, stays=()))
+        self.assertIn(
+            "Position: crossed onto the property over Driveway Entrance 1 at 11:21:30; came into view from Side Path "
+            "at 11:21:31; came out of the house through Front Door at 11:21:33; went into the house through Front "
+            "Door at 11:21:48; went out of view towards Side Path at 11:21:50.", text)
+        inferred = self.text(moved({**IN, "inferred": True}, stays=()))
+        self.assertIn("went into the house through Front Door at 11:21:48 (inferred, not seen).", inferred)
+        for wrong in ("crossed onto the property over Front Door", "left the property over Front Door",
+                      "the property over Side Path"):
+            self.assertNotIn(wrong, text)
+
+    def test_the_lines_of_a_camera_are_listed_by_kind(self):
+        text = self.text(moved(OUT))
+        self.assertIn(
+            "Drawn areas on this camera: Front Yard (property), Front Porch (door), Side Door (door). Lines onto the "
+            "property: Driveway Entrance 1. Doorway lines in front of a door of the house: Front Door. Passage lines "
+            "where a way from another part of the property reaches this view: Side Path.", text)
+        only = {**KINDS, "lines": [KINDS["lines"][1]]}
+        text = verdict.describe(verdict.facts(event([person(zones=moved(OUT))], zones=only)))[0]
+        self.assertIn("Side Door (door). Doorway lines in front of a door of the house: Front Door.\n", text)
+        self.assertNotIn("Lines onto the property", text)
+
+    def test_recently_words_a_vehicle_by_the_kind_of_its_lines(self):
+        found = self.found(moved(OUT))
+        found["recent"] = [
+            {"event": "e1", "camera": "front", "at": "03:10", "ago_s": 300, "people": [],
+             "vehicles": [{"type": "car", "crossed": ["onto"], "lines": ["Driveway Entrance 1"],
+                           "moved": [["went_out_of_view", "Side Path"]]}]},
+            {"event": "e2", "camera": "front", "at": "03:05", "ago_s": 600, "people": [],
+             "vehicles": [{"type": None, "crossed": [], "lines": [], "moved": [["came_into_view", "Side Path"]]}]},
+        ]
+        text = verdict.describe(found)[0]
+        self.assertIn("a vehicle (car) came onto the property over Driveway Entrance 1 and went out of view towards "
+                      "Side Path.", text)
+        self.assertIn("ended 10 min before: a vehicle came into view from Side Path.", text)
+
+    def test_a_lesson_words_its_crossings_by_kind(self):
+        row = {"event": "e0", "should": "none", "level": "notable", "camera": "front", "dark": False,
+               "time": "2026-12-20T10:00:00+00:00",
+               "subject": {"kind": "person", "who": "no_usable_face", "seconds": 12, "crossed": ["onto"],
+                           "moved": ["came_out", "went_in", "came_into_view", "went_out_of_view"]}}
+        self.assertIn(
+            "a person with no usable face, came onto the property and came out of the house and went into the house "
+            "and came into view from elsewhere on the property and went out of view to elsewhere on the property, "
+            "12 s in view.", verdict._lesson(row, "front"))
+
+    def test_the_owners_answer_keeps_how_the_subject_moved(self):
+        data = event([person(zones=moved(OUT, IN))], zones=KINDS)
+        data["verdict"] = verdict.judge(data, NOTES, Fake(good("none", reason=FROM_HOUSE)), dark=True)
+        kept = data["verdict"]["facts"]["subjects"][0]
+        self.assertEqual(kept["crossings"], ["came_out Front Door 11:21:33", "went_in Front Door 11:21:48"])
+        self.assertEqual(kept["came_out"], {"line": "Front Door"})
+        about = verdict.feedback(data, False, "", "notable")["about"]["subject"]
+        self.assertEqual(about["moved"], ["came_out", "went_in"])
+        self.assertNotIn("crossed", about)
+
+    def test_the_prompt_explains_the_kinds_only_where_there_are_some(self):
+        found = self.found(moved(OUT))
+        system = verdict.system_for(found)
+        self.assertEqual(found["line_kinds"], ["boundary", "doorway", "passage"])
+        self.assertEqual(system.replace(verdict.LINE_KINDS, ""), verdict.SYSTEM)
+        self.assertTrue(system.isascii())
+        for words in ("A boundary line is an edge of the property", "A doorway line lies in front of a door",
+                      "A passage line is where a way from another part of the property",
+                      "never that it came onto or left the property", "came from inside the house",
+                      "normally none, in daylight and in darkness",
+                      "then stayed at another door for more than a minute",
+                      "judge that person as any other person", "Coming into view over a passage line explains nobody"):
+            self.assertIn(words, system)
+        # Every phrase the guidance quotes is one the message uses.
+        for ways in verdict.shapes.CROSSED.values():
+            for words in ways.values():
+                self.assertIn(words["told"].rsplit(" ", 1)[0], system)
+        # The notes still have the last word, and the second look has the same guidance.
+        self.assertLess(system.index(verdict.LINE_KINDS), system.index("- Household notes are"))
+        self.assertIn(verdict.LINE_KINDS, verdict.system_for(found, pictures=True))
+        self.assertNotIn("doorway", verdict.SYSTEM)
+        # The kinds are part of the fingerprint: drawing a doorway judges the camera's events again.
+        plain = verdict.facts(event([person(zones=moved(OUT))], zones={**KINDS, "lines": ZONES["lines"]}))
+        self.assertNotEqual(verdict.basis(found, ""), verdict.basis(plain, ""))
+
+    def test_the_model_is_asked_with_the_prompt_for_its_camera(self):
+        look = lambda subject: (["data:wide", "data:crop"], {})  # noqa: E731
+        answer = json.dumps({"level": "notable", "subject": "S1", "shows": "person", "seen": "A person walks.",
+                             "reason": "A person with no usable face went into the house in darkness."})
+        model = Fake(good("notable", reason="A person with no usable face went into the house."), answer)
+        verdict.judge(event([person(zones=moved(IN))], zones=KINDS), NOTES, model, look=look)
+        self.assertEqual([sent[0] for sent in model.sent],
+                         [verdict.system_for({"line_kinds": ["doorway"]}),
+                          verdict.system_for({"line_kinds": ["doorway"]}, pictures=True)])
+        model = Fake(good(), answer.replace("went into the house", "stood at the door"))
+        verdict.judge(event([stranger()]), NOTES, model, look=look)
+        self.assertEqual([sent[0] for sent in model.sent], [verdict.SYSTEM, verdict.PICTURE_SYSTEM])
+
+    def test_the_examples_for_the_zones_page_are_the_sentences_of_the_message(self):
+        words = verdict.wording()
+        self.assertEqual(set(words["lines"]), set(verdict.shapes.LINE_KINDS))
+        self.assertEqual(set(words["areas"]), set(verdict.shapes.KINDS))
+        self.assertEqual(words["lines"], {
+            "boundary": {"onto": "crossed onto the property over <name>", "off": "left the property over <name>"},
+            "doorway": {"onto": "went into the house through <name>", "off": "came out of the house through <name>"},
+            "passage": {"onto": "came into view from <name>", "off": "went out of view towards <name>"},
+        })
+        self.assertEqual(words["areas"]["driveway"], ["in <name> (driveway) from 14:03:07 for 38 s"])
+        self.assertEqual(words["areas"]["ignore"], [])
+        text = self.text(moved(AT_DOOR["crossings"][0], AT_DOOR["crossings"][1], ARRIVED, OUT, IN, LEFT_VIEW))
+        names = {"boundary": "Driveway Entrance 1", "doorway": "Front Door", "passage": "Side Path"}
+        for kind, ways in words["lines"].items():
+            for sentence in ways.values():
+                self.assertIn(sentence.replace("<name>", names[kind]) + " at ", text)
+        self.assertIn(words["areas"]["door"][0].replace("<name>", "Front Porch").split(" from ")[0] + " from ", text)
+        self.assertEqual(words["tags"]["came_out"], "came out of the house")
+        self.assertEqual(set(words["tags"]), set(verdict.shapes.MOVES))
+
+    # ---- who came out of the house is explained ----
+    def test_a_person_who_came_out_of_the_house_is_explained_by_day_and_by_night(self):
+        for dark in (False, True, None):
+            found = self.found(moved(OUT), dark)
+            self.assertEqual(found["subjects"][0]["came_out"], {"line": "Front Door"})
+            self.assertEqual(found["unexplained"], [], dark)
+            self.assertIn("at 11:21:33. Came from inside the house: this person was first seen right behind Front "
+                          "Door and came out through it.", verdict.describe(found)[0])
+            # None is accepted as it is, with no household notes and no second question.
+            model = Fake(good("none", reason=FROM_HOUSE))
+            made = verdict.judge(event([person(zones=moved(OUT))], zones=KINDS), NOTES, model, dark=dark)
+            self.assertEqual((made["level"], made.get("retried"), len(model.asked)), ("none", None, 1), dark)
+        # An unknown face that came out is explained as well, and a model that raises it is not stopped.
+        self.assertEqual(self.found(moved(OUT), True, faces=["p1"], face_result="unknown_person")["unexplained"], [])
+        made = verdict.judge(event([person(zones=moved(OUT))], zones=KINDS), NOTES, Fake(good("notable")), dark=True)
+        self.assertEqual(made["level"], "notable")
+
+    def test_a_long_stay_at_another_door_afterwards_is_not_explained(self):
+        for seconds, explained in ((45, True), (60, True), (61, False), (200, False)):
+            stays = (PORCH, YARD, at_side_door(seconds))
+            found = self.found(moved(OUT, stays=stays), True)
+            self.assertEqual(found["unexplained"] == [], explained, seconds)
+            self.assertEqual("other_door" in found["subjects"][0]["came_out"], not explained)
+        found = self.found(moved(OUT, stays=(PORCH, YARD, at_side_door(200))), True)
+        self.assertEqual(found["subjects"][0]["came_out"],
+                         {"line": "Front Door", "other_door": {"name": "Side Door", "seconds": 200}})
+        self.assertIn("After coming out, this person stayed 200 s at Side Door, another door, so coming out of the "
+                      "house does not explain this person.", verdict.describe(found)[0])
+        data = event([person(zones=moved(OUT, stays=(PORCH, YARD, at_side_door(200))))], zones=KINDS)
+        model = Fake(good("none", reason=FROM_HOUSE), good("concern", reason=FROM_HOUSE))
+        made = verdict.judge(data, NOTES, model, dark=True)
+        self.assertEqual(made["level"], "concern")
+        self.assertIn("so the level must be notable or concern", made["retried"])
+        # However long at the door they came out of: locking it, waiting on the porch.
+        waiting = {**PORCH, "to": 230000, "ms": 200000}
+        self.assertEqual(self.found(moved(OUT, stays=(waiting, YARD)), True)["unexplained"], [])
+        back = {**PORCH, "from": 100000, "to": 300000, "ms": 200000}
+        self.assertEqual(self.found(moved(OUT, stays=(PORCH, back, YARD)), True)["unexplained"], [])
+
+    def test_going_into_the_house_is_not_explained(self):
+        for crossings in ((IN,), (IN, {**OUT, "t": 52000, "began_inside": False}),
+                          (AT_DOOR["crossings"][0], IN)):
+            crossings = [{k: v for k, v in c.items() if k != "began_inside"} for c in crossings]
+            for dark in (False, True):
+                found = self.found(moved(*crossings), dark)
+                self.assertEqual(found["unexplained"], ["sp1"], crossings)
+                self.assertNotIn("came_out", found["subjects"][0])
+                self.assertNotIn("Came from inside the house", verdict.describe(found)[0])
+        self.assertIn("went into the house through Front Door at 11:21:48", self.text(moved(IN)))
+        data = event([person(zones=moved(IN))], zones=KINDS)
+        made = verdict.judge(data, NOTES, Fake(good("none", reason=FROM_HOUSE), good("notable", reason=FROM_HOUSE)))
+        self.assertEqual(made["level"], "notable")
+        self.assertIn("is not recognised and has no sure link to a recognised person", made["retried"])
+
+    def test_coming_out_is_only_believed_from_behind_the_line_and_when_seen(self):
+        cases = {
+            "walked round the end of the line": [{k: v for k, v in OUT.items() if k != "began_inside"}],
+            "in a gap between two pieces": [{**OUT, "inferred": True, "unseen": [32000, 34000]}],
+            "came from elsewhere first": [ARRIVED, {**OUT, "t": 40000}],
+            "came onto the property first": [AT_DOOR["crossings"][0], {**OUT, "t": 40000}],
+            "a boundary marked by mistake": [{**OUT, "kind": "boundary"}],
+            "a passage marked by mistake": [{**OUT, "kind": "passage"}],
+        }
+        for why, crossings in cases.items():
+            self.assertEqual(self.found(moved(*crossings), True)["unexplained"], ["sp1"], why)
+        # Only a person: a vehicle or an animal has no household to belong to.
+        dog = {**person(zones=moved(OUT)), "label": "animal", "type": "dog"}
+        self.assertNotIn("came_out", verdict.facts(event([dog], zones=KINDS))["subjects"][0])
+
+    def test_a_passage_explains_nobody_and_is_never_the_property_line(self):
+        for crossings in ((ARRIVED,), (LEFT_VIEW,), (ARRIVED, LEFT_VIEW)):
+            for dark in (False, True):
+                found = self.found(moved(*crossings, stays=(YARD,)), dark)
+                self.assertEqual(found["unexplained"], ["sp1"])
+                text = verdict.describe(found)[0]
+                self.assertNotIn("onto the property over Side Path", text)
+                self.assertNotIn("left the property over Side Path", text)
+        self.assertIn("came into view from Side Path at 11:21:31", self.text(moved(ARRIVED)))
+        self.assertIn("went out of view towards Side Path at 11:21:50", self.text(moved(LEFT_VIEW)))
+        data = event([person(zones=moved(ARRIVED))], zones=KINDS)
+        made = verdict.judge(data, NOTES, Fake(good("none", reason=FROM_HOUSE), good("notable", reason=FROM_HOUSE)))
+        self.assertEqual((made["level"], "retried" in made), ("notable", True))
+
+    def test_a_vehicle_over_any_line_is_not_plain_traffic(self):
+        for crossing in (ARRIVED, LEFT_VIEW, OUT, IN):
+            found = verdict.facts(event([car(zones={**OUTSIDE, "crossings": [crossing]})], zones=KINDS))
+            self.assertIsNone(verdict.rule(found))
+
+    def test_a_reason_may_not_claim_the_house_where_nothing_is_drawn(self):
+        labels = {"S1": "sp1"}
+        for reason in ("A person came out of the house at 14:00.", "A person went into the house at 14:00.",
+                       "A person is going into the house."):
+            with self.assertRaises(verdict.BadAnswer):
+                verdict.parse(good("notable", reason=reason), labels, False)
+            self.assertEqual(verdict.parse(good("notable", reason=reason), labels, True)["level"], "notable")
+        # Every subject is said to be in view, with or without shapes.
+        for reason in ("A person with no usable face came into view for 20 s.", "A person went out of view at 14:00."):
+            self.assertEqual(verdict.parse(good("notable", reason=reason), labels, False)["level"], "notable")
 
 
 class Light(unittest.TestCase):

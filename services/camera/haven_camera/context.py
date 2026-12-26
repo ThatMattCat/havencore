@@ -32,6 +32,7 @@ the event list rows, so no video and no other event's report is read.
 from datetime import datetime
 
 from . import subjects as grouping
+from . import zones
 
 VERSION = 1
 # Events that ended within this long before an event began are "recent".
@@ -127,10 +128,18 @@ def brief(data: dict):
             subject["who"] = who
         if name:
             subject["name"] = name
-        crossed = sorted({c["direction"] for c in tagged.get("crossings", ())})
+        # Onto and off the property are crossings of boundary lines. What a
+        # doorway or a passage line saw is listed apart, as [tag, line name].
+        edges = [c for c in tagged.get("crossings", ()) if zones.kind_of(c) == "boundary"]
+        crossed = sorted({c["direction"] for c in edges})
         if crossed:
             subject["crossed"] = crossed
-            subject["lines"] = sorted({c["name"] for c in tagged.get("crossings", ())})
+            subject["lines"] = sorted({c["name"] for c in edges})
+        moved = sorted(
+            {(zones.words_of(c)["tag"], c["name"]) for c in tagged.get("crossings", ()) if c not in edges}
+        )
+        if moved:
+            subject["moved"] = [list(m) for m in moved]
         areas = sorted({s["kind"] for s in tagged.get("stays", ()) if s["kind"] != "ignore"})
         if areas:
             subject["areas"] = areas
@@ -434,10 +443,13 @@ def build(this: dict, others: list) -> dict:
                     if probable:
                         entry["carried"] = probable["name"]
                 people.append(entry)
-            elif subject["label"] == "vehicle" and (subject.get("crossed") or set(subject.get("areas", ())) - {"street"}):
+            elif subject["label"] == "vehicle" and (
+                subject.get("crossed") or subject.get("moved") or set(subject.get("areas", ())) - {"street"}
+            ):
                 vehicles.append(
                     {"type": subject.get("type"), "crossed": subject.get("crossed", []),
-                     "lines": subject.get("lines", [])}
+                     "lines": subject.get("lines", []),
+                     **({"moved": subject["moved"]} if subject.get("moved") else {})}
                 )
         if people or vehicles:
             recent.append(

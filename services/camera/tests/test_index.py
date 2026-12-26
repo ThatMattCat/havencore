@@ -313,6 +313,39 @@ class Filters(Fixture):
         self.assertEqual(len(self.ids(cam="yard,front")), 11)
         self.assertEqual(self.ids(cam="yard", has="person", level="none"), ["20270112-154200-yard"])
 
+    def test_the_tags_of_doorway_and_passage_lines_filter_and_count(self):
+        local(self.events, report("20270113-070000-front", people=[{}], tags=("at_door", "came_out"),
+                                  reason="A person left."))
+        local(self.events, report("20270113-071000-front", people=[{"who": "unknown"}], tags=("went_in",),
+                                  level="notable", reason="An unknown person."))
+        local(self.events, report("20270113-072000-yard", vehicles=1, tags=("came_into_view", "went_out_of_view"),
+                                  reason="A vehicle."))
+        made = self.index()
+        ids = lambda **filters: [r["id"] for r in made.page(Filter(filters), limit=500)["events"]]  # noqa: E731
+        self.assertEqual(ids(tag="came_out"), ["20270113-070000-front"])
+        self.assertEqual(ids(tag="went_in"), ["20270113-071000-front"])
+        self.assertEqual(ids(tag="came_into_view"), ["20270113-072000-yard"])
+        self.assertEqual(ids(tag="went_out_of_view"), ["20270113-072000-yard"])
+        self.assertEqual(ids(tag="came_out,went_in"), ["20270113-071000-front", "20270113-070000-front"])
+        self.assertEqual(ids(tag="went_in", level="none"), [])
+        # A boundary's tags are for boundaries alone.
+        self.assertEqual(ids(tag="crossed_onto"), ["20270111-130000-front"])
+        self.assertEqual(ids(tag="crossed_off"), [])
+        counted = made.counts(Filter({}))["groups"]["tag"]
+        self.assertEqual({k: counted[k] for k in ("came_out", "went_in", "came_into_view", "went_out_of_view",
+                                                  "crossed_onto", "at_door")},
+                         {"came_out": 1, "went_in": 1, "came_into_view": 1, "went_out_of_view": 1,
+                          "crossed_onto": 1, "at_door": 2})
+        self.assertEqual(made.counts(Filter({"tag": "came_out"}))["matched"], 1)
+        # The words of each tag can be searched, and a vehicle that came into view is not folded away.
+        self.assertEqual(ids(q="came out of the house"), ["20270113-070000-front"])
+        self.assertEqual(ids(q="went into the house"), ["20270113-071000-front"])
+        self.assertEqual(ids(q="came into view"), ["20270113-072000-yard"])
+        self.assertNotIn("20270113-072000-yard", ids(quiet="1"))
+        self.assertEqual(listing.PLACE_WORDS["crossed_onto"], "came onto the property")
+        self.assertEqual(listing.PLACE_WORDS["crossed_off"], "left the property")
+        self.assertEqual(listing.ON_THE_PROPERTY[:4], ("at_door", "on_property", "on_driveway", "in_other"))
+
     def test_worth_a_look(self):
         self.assertEqual(self.ids(look="1"), [
             "20270112-154000-yard", "20270112-101000-yard", "20270112-032110-front",

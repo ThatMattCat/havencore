@@ -27,6 +27,7 @@ from collections import deque
 from pathlib import Path
 from urllib.parse import unquote
 
+from . import zones
 from .archive import summary
 
 EVENT_ID = re.compile(r"^[0-9]{8}-[0-9]{6}-[a-z0-9_]{1,48}$")
@@ -35,15 +36,16 @@ LEVELS = ("concern", "notable", "none", "unknown")
 KINDS = ("person", "vehicle", "animal")
 WHO = ("recognised", "carried", "unknown", "noface")
 NAMED = "is:"
-ON_THE_PROPERTY = ("at_door", "on_property", "on_driveway", "crossed_onto", "crossed_off", "in_other")
+# Every crossing of a line, of whatever kind, is on the property.
+ON_THE_PROPERTY = ("at_door", "on_property", "on_driveway", "in_other", *zones.MOVES)
 PLACE_WORDS = {
     "at_door": "at the door",
     "on_property": "on the property",
     "on_driveway": "on the driveway",
-    "crossed_onto": "came onto the property",
-    "crossed_off": "left the property",
     "on_street": "on the street",
     "in_other": "in a marked area",
+    # "came onto the property", "came out of the house" and the rest.
+    **{words["tag"]: words["short"] for ways in zones.CROSSED.values() for words in ways.values()},
 }
 # Hours of the home's clock that count as night when an event cannot say.
 NIGHT_UNTIL, NIGHT_FROM = 6, 21

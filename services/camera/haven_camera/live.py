@@ -2427,11 +2427,16 @@ def build_app(state: State):
             raise HTTPException(404, "No such camera")
         return camera
 
+    def vocabulary() -> dict:
+        """What a shape can be, and each kind's sentence as a verdict is told
+        it: the Zones page shows these and keeps no wording of its own."""
+        return {"kinds": zones.KINDS, "line_kinds": zones.LINE_KINDS, "words": verdict.wording()}
+
     @app.get("/cameras/{camera}/zones")
     def shapes(camera: str):
         """The areas and lines drawn on this camera's picture, in 0..1 coordinates."""
         found = zones.load(MEDIA, known(camera))
-        return {**found, "kinds": zones.KINDS, "events": len(events_of(state, camera))}
+        return {**found, **vocabulary(), "events": len(events_of(state, camera))}
 
     @app.put("/cameras/{camera}/zones")
     def draw(camera: str, body: dict = Body(...)):
@@ -2450,7 +2455,7 @@ def build_app(state: State):
             ) from None
         log("zones saved", camera, "revision", found["revision"],
             f"{len(found['areas'])} areas, {len(found['lines'])} lines")
-        return {**found, "kinds": zones.KINDS, "events": len(events_of(state, camera))}
+        return {**found, **vocabulary(), "events": len(events_of(state, camera))}
 
     @app.post("/events/{event}/retag")
     async def retag(event: str):

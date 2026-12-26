@@ -1,12 +1,14 @@
 """Zones: geometry, validation and tagging of hand-written paths. No video."""
 
 import json
+import shutil
 import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
 
-from haven_camera import live, subjects, zones
+from asgi import call
+from haven_camera import live, subjects, verdict, zones
 from haven_camera.archive import Archive
 
 STREET = {"id": "st", "name": "Street", "kind": "street", "points": [[0, 0.8], [1, 0.8], [1, 1], [0, 1]]}
@@ -339,6 +341,178 @@ class Events(unittest.TestCase):
             self.assertEqual(zones.retag(event, media), "skipped")
 
 
+# A door in the top wall of the picture: the house is above DOORWAY, whose
+# inside is on the left of the walk from its first point to its second.
+DOORWAY = {"id": "dw", "name": "Front door", "kind": "doorway", "inside": "left", "points": [[0.4, 0.3], [0.6, 0.3]]}
+# The left edge of this camera's view, where a side path arrives. Drawn from
+# the bottom up, so the view is on its right.
+PASSAGE = {"id": "ps", "name": "Side path", "kind": "passage", "inside": "right", "points": [[0.1, 1], [0.1, 0]]}
+OUT = walk((0.5, 0.25), (0.5, 0.6), 8)  # begins at the door and walks away from the house
+IN = walk((0.5, 0.6), (0.5, 0.25), 8)
+ARRIVES = walk((0.02, 0.5), (0.4, 0.5), 8)
+LEAVES = walk((0.4, 0.5), (0.02, 0.5), 8)
+
+
+class LineKinds(unittest.TestCase):
+    def test_a_line_without_a_kind_is_a_boundary(self):
+        _, lines = zones.validate({"lines": [{"name": "Fence", "points": [[0, 0.5], [1, 0.5]]}]})
+        self.assertEqual(lines[0]["kind"], "boundary")
+        self.assertEqual(list(lines[0]), ["id", "name", "kind", "inside", "points"])
+        for kind in zones.LINE_KINDS:
+            _, lines = zones.validate({"lines": [{"name": "L", "kind": kind, "points": [[0, 0.5], [1, 0.5]]}]})
+            self.assertEqual(lines[0]["kind"], kind)
+        self.assertEqual(zones.LINE_KINDS, ("boundary", "doorway", "passage"))
+
+    def test_an_unknown_kind_is_refused_in_plain_words(self):
+        for kind in ("gate", "", None, 3, ["doorway"], "Doorway"):
+            with self.assertRaises(ValueError) as refused:
+                zones.validate({"lines": [{"name": "L", "kind": kind, "points": [[0, 0.5], [1, 0.5]]}]})
+            self.assertEqual(str(refused.exception), "A line's kind must be one of: boundary, doorway, passage")
+
+    def test_stored_lines_read_back_with_a_kind_and_are_not_rewritten(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            media = Path(tmp)
+            # As every line was stored before there were kinds, beside a kind
+            # that only a later version knows.
+            old = {"version": 1, "cameras": {"front": {
+                "camera": "front", "revision": 7, "updated_at": "2026-12-25T10:00:00+00:00", "areas": [YARD],
+                "lines": [LINE, {**LINE, "id": "l2", "name": "Tunnel", "kind": "tunnel"}]}}}
+            text = json.dumps(old, separators=(",", ":"))
+            (media / "zones.json").write_text(text)
+            found = zones.load(media, "front")
+            self.assertEqual([line["kind"] for line in found["lines"]], ["boundary", "boundary"])
+            self.assertEqual({k: found["lines"][0][k] for k in LINE}, LINE)
+            self.assertEqual((found["revision"], found["areas"]), (7, [YARD]))
+            self.assertEqual((media / "zones.json").read_text(), text)
+            self.assertEqual(zones.kind_of({}), "boundary")
+            # A save stores the kind, counts the revision as before and
+            # leaves the other cameras' shapes as they were.
+            zones.save(media, "back", {"lines": [DOORWAY, PASSAGE, LINE]}, expected=0)
+            stored = json.loads((media / "zones.json").read_text())["cameras"]
+            self.assertEqual(stored["front"], old["cameras"]["front"])
+            self.assertEqual([line["kind"] for line in stored["back"]["lines"]], ["doorway", "passage", "boundary"])
+            self.assertEqual(stored["back"]["revision"], 1)
+            with self.assertRaises(LookupError):
+                zones.save(media, "back", {"lines": []}, expected=0)
+
+    def tagged(self, feet, *lines, areas=()):
+        return zones.tag([path(*feet)], shapes(areas, lines))
+
+    def test_every_kind_and_direction_has_its_tag_and_words(self):
+        cases = [
+            (OUT, DOORWAY, "off", "came_out", "came out of the house through “Front door” at 0:00"),
+            (IN, DOORWAY, "onto", "went_in", "went into the house through “Front door” at 0:01"),
+            (ARRIVES, PASSAGE, "onto", "came_into_view", "came into view from “Side path” at 0:00"),
+            (LEAVES, PASSAGE, "off", "went_out_of_view", "went out of view towards “Side path” at 0:01"),
+        ]
+        for feet, line, direction, tag, words in cases:
+            found = self.tagged(feet, line)
+            self.assertEqual(len(found["crossings"]), 1, tag)
+            crossing = found["crossings"][0]
+            self.assertEqual((crossing["direction"], crossing["kind"], crossing["name"]),
+                             (direction, line["kind"], line["name"]))
+            self.assertEqual(found["tags"], [tag, "outside"])
+            self.assertEqual(found["summary"], words)
+            self.assertEqual(zones.words_of(crossing)["tag"], tag)
+        # The other side is the inside when the line is flipped.
+        flipped = self.tagged(OUT, {**DOORWAY, "inside": "right"})
+        self.assertEqual(flipped["tags"], ["went_in", "outside"])
+
+    def test_a_boundary_is_tagged_and_stored_as_before_there_were_kinds(self):
+        up = walk((0.5, 0.9), (0.5, 0.5), 8)
+        plain = self.tagged(up, LINE)
+        explicit = self.tagged(up, {**LINE, "kind": "boundary"})
+        self.assertEqual(plain, explicit)
+        self.assertEqual(plain["tags"], ["crossed_onto", "outside"])
+        self.assertEqual(plain["summary"], "crossed onto the property at 0:01")
+        self.assertEqual(set(plain["crossings"][0]), {"line", "name", "t", "direction"})
+        down = self.tagged(up[::-1], LINE)
+        self.assertEqual((down["tags"], down["summary"]), (["crossed_off", "outside"], "left the property at 0:01"))
+        # Only a boundary says on or off the property, and with a second line it is named.
+        both = self.tagged(walk((0.5, 0.9), (0.5, 0.25), 12), LINE, DOORWAY, areas=[YARD])
+        self.assertEqual(both["tags"], ["on_property", "crossed_onto", "went_in"])
+        self.assertEqual(
+            both["summary"],
+            "crossed onto the property over “Property line” at 0:01, went into the house through “Front door” at 0:02",
+        )
+
+    def test_the_tags_of_all_kinds_are_in_the_row_order(self):
+        for ways in zones.CROSSED.values():
+            for words in ways.values():
+                self.assertIn(words["tag"], zones.TAG_ORDER)
+                self.assertEqual(zones.CROSSED[zones.MOVES[words["tag"]][0]][zones.MOVES[words["tag"]][1]], words)
+        self.assertEqual(len(zones.MOVES), 6)
+        data = analysis()
+        data["subjects"][0]["tracks"] = ["aaaa"]
+        data["tracks"][0]["points"] = path(*OUT)
+        zones.apply(data, shapes([YARD], [DOORWAY, PASSAGE, LINE]))
+        self.assertEqual(zones.row(data)["tags"][:2], ["on_property", "came_out"])
+        # The kind is stored with a line only where it is not a boundary.
+        self.assertEqual(
+            data["zones"]["lines"],
+            [{"id": "dw", "name": "Front door", "inside": "left", "kind": "doorway"},
+             {"id": "ps", "name": "Side path", "inside": "right", "kind": "passage"},
+             {"id": "ln", "name": "Property line", "inside": "left"}],
+        )
+
+    def test_coming_out_needs_a_path_that_begins_behind_the_line(self):
+        out = self.tagged(OUT, DOORWAY)["crossings"][0]
+        self.assertTrue(out["began_inside"])
+        # Along the wall, round the end of the line and then away from the
+        # house across it: outwards, but not from behind the door.
+        round_the_end = [(0.9, 0.28), (0.8, 0.28), (0.7, 0.28), (0.58, 0.28), (0.5, 0.28), (0.5, 0.4), (0.5, 0.6)]
+        sneaked = self.tagged(round_the_end, DOORWAY)["crossings"]
+        self.assertEqual([c["direction"] for c in sneaked], ["off"])
+        self.assertNotIn("began_inside", sneaked[0])
+        # From far inside the picture, further behind the line than it is long.
+        far = self.tagged(walk((0.5, 0.05), (0.5, 0.6), 8), DOORWAY)["crossings"][0]
+        self.assertNotIn("began_inside", far)
+        # Went in and came out again: the first crossing is inwards.
+        visit = zones.tag([path(*IN, *OUT, step=600)], shapes(lines=[DOORWAY]))["crossings"]
+        self.assertEqual([c["direction"] for c in visit], ["onto", "off"])
+        self.assertFalse(any("began_inside" in c for c in visit))
+        # A boundary or a passage never says so.
+        self.assertNotIn("began_inside", self.tagged(OUT, {**DOORWAY, "kind": "boundary"})["crossings"][0])
+        self.assertNotIn("began_inside", self.tagged(OUT, {**DOORWAY, "kind": "passage"})["crossings"][0])
+        self.assertTrue(zones.behind((0.5, 0.25), DOORWAY))
+        self.assertFalse(zones.behind((0.5, 0.35), DOORWAY))  # in front of it
+        self.assertFalse(zones.behind((0.7, 0.25), DOORWAY))  # beside it
+        self.assertFalse(zones.behind((0.5, 0.05), DOORWAY))  # too far behind it
+
+    def test_a_crossing_in_a_gap_is_inferred_for_every_kind(self):
+        pieces = [path(*OUT[:2]), path(*OUT[6:], start=3000)]
+        found = zones.tag(pieces, shapes(lines=[DOORWAY]))
+        self.assertTrue(found["crossings"][0]["inferred"])
+        self.assertIn("came out of the house through “Front door” at 0:0", found["summary"])
+        self.assertTrue(found["summary"].endswith("(inferred, not seen then)"))
+
+    def test_retag_applies_a_changed_kind_from_the_stored_paths(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            media = Path(tmp)
+            event = media / "events" / "20261224-000000-front"
+            event.mkdir(parents=True)
+            report = analysis()
+            report["tracks"][0]["points"] = path(*OUT)
+            report["subjects"][0]["tracks"] = ["aaaa"]
+            data = {"camera": "front", "state": "analysed", "analysis": report, "video": {"offset_ms": 0}}
+            (event / "event.json").write_text(json.dumps(data))
+            zones.save(media, "front", {"lines": [{**DOORWAY, "kind": "boundary"}]})
+            self.assertEqual(zones.retag(event, media), "tagged")
+            first = json.loads((event / "event.json").read_text())["analysis"]
+            self.assertEqual(first["subjects"][0]["zones"]["tags"], ["crossed_off", "outside"])
+            self.assertNotIn("kind", first["subjects"][0]["zones"]["crossings"][0])
+            self.assertNotIn("kind", first["zones"]["lines"][0])
+            # The same line, now a doorway: only event.json is read.
+            zones.save(media, "front", {"lines": [DOORWAY]})
+            self.assertEqual(zones.retag(event, media), "tagged")
+            second = json.loads((event / "event.json").read_text())["analysis"]
+            crossing = second["subjects"][0]["zones"]["crossings"][0]
+            self.assertEqual((crossing["kind"], crossing["direction"], crossing["began_inside"]), ("doorway", "off", True))
+            self.assertEqual(second["subjects"][0]["zones"]["tags"], ["came_out", "outside"])
+            self.assertEqual(second["zones"]["lines"][0]["kind"], "doorway")
+            self.assertEqual(zones.retag(event, media), "unchanged")
+
+
 class Worker(unittest.IsolatedAsyncioTestCase):
     async def test_retag_copes_with_an_absent_share_and_busy_events(self):
         with tempfile.TemporaryDirectory() as tmp, mock.patch.object(live, "EVENTS", Path(tmp) / "events"):
@@ -353,6 +527,43 @@ class Worker(unittest.IsolatedAsyncioTestCase):
             self.assertIsNone(state.tagging)
             self.assertEqual(live.events_of(state, "front"), ["20261224-000000-front"])
             self.assertEqual(live.events_of(state, "fro"), [])
+
+
+class Routes(unittest.IsolatedAsyncioTestCase):
+    """The worker's zones route with line kinds, on an invented event."""
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        for name, value in (("EVENTS", self.tmp / "events"), ("MEDIA", self.tmp)):
+            patch = mock.patch.object(live, name, value)
+            patch.start()
+            self.addCleanup(patch.stop)
+        event = live.EVENTS / "20261224-000000-front"
+        event.mkdir(parents=True)
+        (event / "event.json").write_text(json.dumps({"id": event.name, "camera": "front", "state": "empty"}))
+        self.app = live.build_app(live.State())
+
+    async def test_the_route_serves_the_kinds_and_the_words_and_refuses_an_unknown_kind(self):
+        status, _, found = await call(self.app, "GET", "/cameras/front/zones")
+        self.assertEqual((status, found["revision"], found["lines"]), (200, 0, []))
+        self.assertEqual(found["line_kinds"], ["boundary", "doorway", "passage"])
+        self.assertEqual(found["kinds"], list(zones.KINDS))
+        self.assertEqual(found["words"], json.loads(json.dumps(verdict.wording())))
+        self.assertEqual(found["words"]["lines"]["doorway"]["off"], "came out of the house through <name>")
+        # Without a kind, as a page from before there were kinds sends it.
+        body = {"revision": 0, "areas": [], "lines": [{"name": "Fence", "points": [[0, 0.5], [1, 0.5]]}, DOORWAY]}
+        status, _, saved = await call(self.app, "PUT", "/cameras/front/zones", body=body)
+        self.assertEqual((status, saved["revision"]), (200, 1))
+        self.assertEqual([line["kind"] for line in saved["lines"]], ["boundary", "doorway"])
+        self.assertEqual(saved["line_kinds"], found["line_kinds"])
+        again = (await call(self.app, "GET", "/cameras/front/zones"))[2]
+        self.assertEqual((again["lines"], again["revision"]), (saved["lines"], 1))
+        bad = {"revision": 1, "lines": [{**DOORWAY, "kind": "gate"}]}
+        status, _, refused = await call(self.app, "PUT", "/cameras/front/zones", body=bad)
+        self.assertEqual((status, refused["detail"]), (422, "A line's kind must be one of: boundary, doorway, passage"))
+        self.assertEqual((await call(self.app, "GET", "/cameras/front/zones"))[2]["revision"], 1)
+
 
 if __name__ == "__main__":
     unittest.main()

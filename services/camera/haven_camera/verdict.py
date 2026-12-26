@@ -20,6 +20,15 @@ event, by time alone, never lowers the level for a person here. That is kept
 by what the model is told (`facts`) and by a check on its answer (`hold`),
 not by the prompt alone.
 
+One thing besides a face explains a person: a path that begins right behind
+a doorway line and first crosses it outwards. That person came out of the
+house (`came_out`), so a household member or a guest, and may be none
+without a note, unless they then stay long at another door.
+
+A line has a kind (``zones.CROSSED``) and every crossing is worded by it. On
+a camera whose lines are all boundaries the message, the system prompt and
+the fingerprint are what they were before there were kinds.
+
 Only event.json is read and written. No video is decoded, no picture is sent
 and nothing is notified: this module only produces the verdict.
 """
@@ -38,6 +47,7 @@ from pathlib import Path
 from . import context as nearby
 from . import corrections as owner
 from . import species as naming
+from . import zones as shapes
 
 LEVELS = ("none", "notable", "concern")
 # Bump when the rules or the wording of the facts change, so stored verdicts
@@ -67,6 +77,9 @@ WEAK_JOIN = 0.6
 # width and height, ignoring the odd partial box, did not go anywhere. The
 # analysis uses the same limits for "static".
 STILL = (0.015, 0.03)
+# After coming out of the house, a stay longer than this at a door other
+# than the one the person came out of is no longer explained by coming out.
+LONG_STAY_S = 60
 MAX_NOTES = 1000
 MAX_REASON = 240
 MAX_FEEDBACK = 300
@@ -124,6 +137,28 @@ Answer with one JSON object and nothing else, like this:
 {"level": "none", "subject": "S1", "reason": "One plain sentence."}
 "level" is none, notable or concern. "subject" is the label of the subject that decided the level, or "" when nothing stands out. "reason" is one plain sentence of at most 30 words using only letters, digits, commas and a full stop: no quotation marks, emojis or special characters. Say what kind of subject, who it is or that the face is unknown or not usable, where it was or that the position is not known, and the time. Do not write labels such as S1 in the reason."""
 
+# Added to the guidance only for a camera that has a doorway or a passage
+# line, so that every other camera's prompt, and with it the fingerprint of
+# its stored verdicts, stays as it was.
+LINE_KINDS = (
+    "- The lines of this camera are of three kinds, and a crossing is worded by the kind of its line. A boundary "
+    'line is an edge of the property: "crossed onto the property" and "left the property" mean that. A doorway '
+    'line lies in front of a door of the house: "came out of the house" means the subject came from inside the '
+    'house, and "went into the house" means it went in through that door. A passage line is where a way from '
+    'another part of the property reaches this camera\'s view: "came into view from" and "went out of view '
+    'towards" say only where the subject appeared or went, and never that it came onto or left the property.\n'
+    '- "Came from inside the house" is stated for a person who was first seen right behind a doorway line and '
+    "came out through it. That person is a household member or a guest: normally none, in daylight and in "
+    "darkness, also when unknown or with no usable face and with no link to a recognised person, and however "
+    "long they are then on the property. This outweighs the levels above. Say in the reason that the person came "
+    "out of the house. It does not hold when the facts say that the person then stayed at another door for more "
+    "than a minute, or when the household notes say otherwise.\n"
+    '- A person who "went into the house" without first coming out of it came from outside: judge that person '
+    "as any other person, and say in the reason that the person went into the house. Coming into view over a "
+    "passage line explains nobody.\n"
+)
+_LAST_GUIDE = "- Household notes are the owner's own words"
+
 SCHEMA = {
     "type": "object",
     "properties": {
@@ -137,7 +172,7 @@ SCHEMA = {
 
 # Levels that get a second look with pictures.
 SECOND_LOOK = ("notable", "concern")
-PICTURE_SYSTEM = """You check one verdict on an event from a home security camera against two pictures of it. The verdict was made from the event's facts alone.
+_PICTURE_SYSTEM = """You check one verdict on an event from a home security camera against two pictures of it. The verdict was made from the event's facts alone.
 
 Picture 1 is the whole camera view at one moment, with the subject in a red box. Picture 2 is a close crop of that subject at the same moment.
 
@@ -156,9 +191,34 @@ Rules:
 
 Answer with one JSON object and nothing else, like this:
 {{"level": "notable", "subject": "S1", "shows": "person", "seen": "One plain sentence.", "reason": "One plain sentence."}}
-"level" is none, notable or concern. "subject" is the subject's label from the facts. "shows" is what the red box holds in the pictures, one word: person, animal, vehicle, object (a thing, a shadow, a reflection or damaged video, not a person, animal or vehicle) or unclear. "seen" is one plain sentence of at most 30 words on what the pictures show of the subject. "reason" is one plain sentence of at most 30 words for the level, written like the first verdict's reason and changed where the pictures change it. Use only letters, digits, commas and a full stop: no quotation marks, emojis or special characters. Do not write labels such as S1 in either sentence.""".format(
-    guidance=SYSTEM[SYSTEM.index("Levels:") : SYSTEM.index("\n\nAnswer with one JSON object")]
-)
+"level" is none, notable or concern. "subject" is the subject's label from the facts. "shows" is what the red box holds in the pictures, one word: person, animal, vehicle, object (a thing, a shadow, a reflection or damaged video, not a person, animal or vehicle) or unclear. "seen" is one plain sentence of at most 30 words on what the pictures show of the subject. "reason" is one plain sentence of at most 30 words for the level, written like the first verdict's reason and changed where the pictures change it. Use only letters, digits, commas and a full stop: no quotation marks, emojis or special characters. Do not write labels such as S1 in either sentence."""
+
+
+def _for_pictures(system: str) -> str:
+    """The second look's prompt, with the levels and guidance of `system`."""
+    return _PICTURE_SYSTEM.format(
+        guidance=system[system.index("Levels:") : system.index("\n\nAnswer with one JSON object")]
+    )
+
+
+PICTURE_SYSTEM = _for_pictures(SYSTEM)
+
+
+def kinds_drawn(found: dict) -> bool:
+    """Has this camera a doorway or a passage line? (`found` is ``facts``.)"""
+    return bool(found.get("line_kinds"))
+
+
+def system_for(found: dict, pictures=False) -> str:
+    """The system prompt for one event's facts: SYSTEM, or PICTURE_SYSTEM for
+    the second look. A camera with a doorway or a passage line gets the
+    guidance on line kinds as well."""
+    text = SYSTEM
+    if kinds_drawn(found):
+        text = SYSTEM.replace(_LAST_GUIDE, LINE_KINDS + _LAST_GUIDE)
+    return _for_pictures(text) if pictures else text
+
+
 PICTURE_SCHEMA = {
     "type": "object",
     "properties": {
@@ -173,10 +233,14 @@ PICTURE_SCHEMA = {
 }
 
 # Words that claim a position. A camera with no drawn areas has none to give.
+# What a doorway line says is such a claim too. "In view" is not: every
+# subject is said to be in view, with or without shapes.
 POSITIONS = re.compile(
     r"\b(?:on|onto|off|left|entered|crossed onto|inside|outside) the property\b"
     r"|\bat the (?:front |back )?door\b"
-    r"|\bon the (?:street|driveway|porch)\b",
+    r"|\bon the (?:street|driveway|porch)\b"
+    r"|\b(?:came|come|comes|coming) out of the house\b"
+    r"|\b(?:went|go|goes|going|gone) into the house\b",
     re.I,
 )
 
@@ -341,6 +405,36 @@ def _who(row) -> tuple:
     return "no_usable_face", None
 
 
+def _came_out(tagged: dict):
+    """Did this path come out of the house, from a subject's stored zone tags?
+
+    Yes when its first crossing of any line is outwards through a doorway
+    line, was seen and not inferred, and the path began right behind that
+    line (``zones.behind``). Returns the line's name, and under `other_door`
+    the longest stay of more than LONG_STAY_S at a door area the subject was
+    not in when it came out: with that, coming out explains the person no
+    longer.
+    """
+    crossed = sorted(tagged.get("crossings") or (), key=lambda c: c["t"])
+    first = crossed[0] if crossed else None
+    if (
+        not first
+        or shapes.kind_of(first) != "doorway"
+        or first["direction"] != "off"
+        or first.get("inferred")
+        or not first.get("began_inside")
+    ):
+        return None
+    doors = [s for s in tagged.get("stays") or () if s["kind"] == "door"]
+    own = {s["area"] for s in doors if s["from"] <= first["t"]}
+    others = [s for s in doors if s["area"] not in own and s["ms"] > LONG_STAY_S * 1000]
+    found = {"line": first["name"]}
+    if others:
+        longest = max(others, key=lambda s: s["ms"])
+        found["other_door"] = {"name": longest["name"], "seconds": round(longest["ms"] / 1000)}
+    return found
+
+
 def facts(data: dict, dark=None, around=None) -> dict:
     """What a verdict may rest on, from one event.json. No model, no video.
 
@@ -398,6 +492,8 @@ def facts(data: dict, dark=None, around=None) -> dict:
                     "direction": c["direction"],
                     "at": wall(c["t"]).strftime("%H:%M:%S"),
                     "inferred": bool(c.get("inferred")),
+                    # A boundary's crossing is told as it always was.
+                    **({} if shapes.kind_of(c) == "boundary" else {"kind": shapes.kind_of(c)}),
                 }
                 for c in tagged.get("crossings", ())
             ],
@@ -406,6 +502,9 @@ def facts(data: dict, dark=None, around=None) -> dict:
             "pieces": len(row.get("tracks") or [1]),
             "weakest_join": min((j["strength"] for j in joins), default=None),
         }
+        out = _came_out(tagged) if subject["label"] == "person" else None
+        if out:
+            subject["came_out"] = out
         if subject["label"] == "animal" and row.get("species"):
             # One species over the whole subject, and how sure it is. The
             # detector's own label for one track can be wrong.
@@ -459,6 +558,12 @@ def facts(data: dict, dark=None, around=None) -> dict:
         "zones": bool(info),
         "areas": [{"name": a["name"], "kind": a["kind"]} for a in (info or {}).get("areas", ())],
         "lines": [line["name"] for line in (info or {}).get("lines", ())],
+        # Only with a doorway or a passage line: the kind of each line.
+        **(
+            {"line_kinds": [shapes.kind_of(line) for line in info["lines"]]}
+            if any(shapes.kind_of(line) != "boundary" for line in (info or {}).get("lines", ()))
+            else {}
+        ),
         "zones_revision": (info or {}).get("revision"),
         "subjects": subjects,
         "still": sum(1 for r in rows if r.get("static") and not r.get("ignored")),
@@ -499,16 +604,28 @@ def disagrees(subject: dict) -> bool:
     return bool(carried) and (subject["who"] == "unknown" or bool(carried.get("unknown_between")))
 
 
+def from_house(subject: dict) -> bool:
+    """Did this person come out of the house, and not stay long at another door?
+
+    See ``_came_out``. Going into the house does not count, and neither does
+    a passage line: only a path that begins behind a doorway line.
+    """
+    out = subject.get("came_out")
+    return subject["label"] == "person" and bool(out) and not out.get("other_door")
+
+
 def unexplained(subject: dict) -> bool:
     """Is this a person nothing in the facts explains?
 
     Not recognised by face in this event, not a passer-by in a drawn street
-    area and not linked to a recognised person, or linked while a face says
-    otherwise. Such a person keeps the event at notable or above. Somebody
-    recognised in another event does not change that. Only the household
-    notes can.
+    area, not come out of the house through a doorway line and not linked
+    to a recognised person, or linked while a face says otherwise. Such a
+    person keeps the event at notable or above. Somebody recognised in
+    another event does not change that. Only the household notes can.
     """
     if subject["label"] != "person" or subject["who"] == "recognised" or passer_by(subject):
+        return False
+    if from_house(subject):
         return False
     return not subject.get("carried") or disagrees(subject)
 
@@ -559,17 +676,40 @@ def _identity(subject) -> str:
     return "Identity: no usable face, so it is not known who this is." + told
 
 
+def stay_words(name: str, kind: str, since: str, seconds) -> str:
+    """One stay in a drawn area, as the model is told it."""
+    return f"in {name} ({kind}) from {since} for {seconds} s"
+
+
+def crossing_words(kind: str, direction: str, name: str, at: str = "", inferred=False) -> str:
+    """One crossing of a line, as the model is told it."""
+    text = f"{shapes.CROSSED[kind]['onto' if direction == 'onto' else 'off']['told']} {name}"
+    if at:
+        text += f" at {at}"
+    return text + (" (inferred, not seen)" if inferred else "")
+
+
+def wording() -> dict:
+    """An example of every sentence about a place, exactly as the model is
+    told it, with "<name>" where the shape's name goes. The Zones page shows
+    these beside each kind, so its help cannot drift from the message."""
+    return {
+        "areas": {
+            kind: [stay_words("<name>", kind, "14:03:07", 38)] for kind in shapes.KINDS if kind != "ignore"
+        } | {"ignore": []},
+        "lines": {
+            kind: {way: crossing_words(kind, way, "<name>") for way in ("onto", "off")} for kind in shapes.LINE_KINDS
+        },
+        "tags": {words["tag"]: words["short"] for ways in shapes.CROSSED.values() for words in ways.values()},
+    }
+
+
 def _position(subject) -> str:
     moves = [
-        (s["from"], f"in {plain(s['name'])} ({s['kind']}) from {s['from']} for {s['seconds']} s")
+        (s["from"], stay_words(plain(s["name"]), s["kind"], s["from"], s["seconds"]))
         for s in subject["stays"]
     ] + [
-        (
-            c["at"],
-            ("crossed onto the property over " if c["direction"] == "onto" else "left the property over ")
-            + f"{plain(c['name'])} at {c['at']}"
-            + (" (inferred, not seen)" if c["inferred"] else ""),
-        )
+        (c["at"], crossing_words(shapes.kind_of(c), c["direction"], plain(c["name"]), c["at"], c["inferred"]))
         for c in subject["crossings"]
     ]
     if not moves:
@@ -578,7 +718,32 @@ def _position(subject) -> str:
     words = [m[1] for m in moves[:MAX_MOVES]]
     if len(moves) > MAX_MOVES:
         words.append(f"and {len(moves) - MAX_MOVES} more changes")
-    return "Position: " + "; ".join(words) + "."
+    text = "Position: " + "; ".join(words) + "."
+    out = subject.get("came_out")
+    if out:
+        text += (
+            f" Came from inside the house: this person was first seen right behind {plain(out['line'])} and came"
+            " out through it."
+        )
+        other = out.get("other_door")
+        if other:
+            text += (
+                f" After coming out, this person stayed {other['seconds']} s at {plain(other['name'])}, another"
+                " door, so coming out of the house does not explain this person."
+            )
+    return text
+
+
+def _moved(rows) -> list:
+    """Crossings of doorway and passage lines in words, from [tag, line name] rows."""
+    found = []
+    for row in rows or ():
+        tag, name = (list(row) + [""])[:2] if isinstance(row, (list, tuple)) else (row, "")
+        if tag not in shapes.MOVES or shapes.MOVES[tag][0] == "boundary":
+            continue
+        kind, way = shapes.MOVES[tag]
+        found.append(crossing_words(kind, way, plain(name)) if name else shapes.CROSSED[kind][way]["short"])
+    return list(dict.fromkeys(found))
 
 
 def _linked(subject) -> list:
@@ -659,7 +824,9 @@ def _recent(found: dict) -> list:
                     ("came onto the property" if d == "onto" else "left the property") for d in vehicle["crossed"]
                 ]
                 over = f" over {', '.join(plain(n) for n in vehicle['lines'])}" if vehicle["lines"] else ""
-                what.append(kind + " " + (" and ".join(moves) + over if moves else "on the property"))
+                # Doorway and passage lines, each in the words of its kind.
+                told = ([" and ".join(moves) + over] if moves else []) + _moved(vehicle.get("moved"))
+                what.append(kind + " " + (" and ".join(told) if told else "on the property"))
             lines.append(
                 f"- {row['at']} on {row['camera']}, ended {nearby.ago(row['ago_s'])} before: " + "; ".join(what) + "."
             )
@@ -691,6 +858,7 @@ def _lesson(row: dict, camera) -> str:
     if subject.get("areas"):
         what += ", in " + " and ".join(plain(name, 30) for name in subject["areas"][:4])
     moves = [("came onto the property" if d == "onto" else "left the property") for d in subject.get("crossed") or ()]
+    moves += _moved(subject.get("moved"))
     if moves:
         what += ", " + " and ".join(moves)
     if not subject.get("areas") and not moves:
@@ -757,7 +925,17 @@ def describe(found: dict, notes: str = "", lessons=()) -> tuple:
     if found["zones"]:
         areas = ", ".join(f"{plain(a['name'])} ({a['kind']})" for a in found["areas"]) or "none"
         text = f"Drawn areas on this camera: {areas}."
-        if found["lines"]:
+        if kinds_drawn(found):
+            # Listed by kind, in the words each kind's crossings use.
+            for kind, words in (
+                ("boundary", "Lines onto the property"),
+                ("doorway", "Doorway lines in front of a door of the house"),
+                ("passage", "Passage lines where a way from another part of the property reaches this view"),
+            ):
+                names = [plain(n) for n, k in zip(found["lines"], found["line_kinds"]) if k == kind]
+                if names:
+                    text += f" {words}: " + ", ".join(names) + "."
+        elif found["lines"]:
             text += " Lines onto the property: " + ", ".join(plain(n) for n in found["lines"]) + "."
         lines.append(text)
     else:
@@ -812,7 +990,7 @@ def describe(found: dict, notes: str = "", lessons=()) -> tuple:
 
 def basis(found: dict, notes: str) -> str:
     """A fingerprint of everything a verdict rests on."""
-    text = json.dumps([VERSION, SYSTEM, found, notes], sort_keys=True)
+    text = json.dumps([VERSION, system_for(found), found, notes], sort_keys=True)
     return hashlib.sha256(text.encode()).hexdigest()[:16]
 
 
@@ -858,6 +1036,8 @@ def hold(answer: dict, found: dict, notes: str, labels: dict, pictured=None) -> 
     With a person in the event whom nothing explains (see ``unexplained``),
     the level is notable or concern. Somebody recognised in another event
     is no ground for none, and neither is a link that a face contradicts.
+    A person who came out of the house through a doorway line is explained
+    (``from_house``): a none for them is let through, by day and by night.
     Two things are: the household notes, when there are any and the reason
     says that they say so, and, in the second look, pictures that show the
     subject in the red box (`pictured`) is not a person at all.
@@ -1010,10 +1190,14 @@ def _kept(found: dict, subject=None) -> dict:
                 **({"carried": s["carried"]} if s.get("carried") else {}),
                 **({k: s[k] for k in ("earlier", "later") if s.get(k)}),
                 "areas": [x["name"] for x in s["stays"]],
+                # "onto NAME 14:03:07" for a boundary, and the crossing's
+                # tag in place of the direction for the other kinds.
                 "crossings": [
-                    f"{c['direction']} {c['name']} {c['at']}" + (" inferred" if c["inferred"] else "")
+                    f"{c['direction'] if shapes.kind_of(c) == 'boundary' else shapes.words_of(c)['tag']} "
+                    f"{c['name']} {c['at']}" + (" inferred" if c["inferred"] else "")
                     for c in s["crossings"]
                 ],
+                **({"came_out": s["came_out"]} if s.get("came_out") else {}),
             }
             for s in chosen
         ],
@@ -1055,8 +1239,10 @@ def second_look(
     )
 
     def answer(text):
-        seen = parse_seen(model.ask(PICTURE_SYSTEM, text, urls, PICTURE_SCHEMA, "second_look", timeout),
-                          labels, found["zones"])
+        seen = parse_seen(
+            model.ask(system_for(found, pictures=True), text, urls, PICTURE_SCHEMA, "second_look", timeout),
+            labels, found["zones"],
+        )
         hold(seen, found, notes, labels, subject)
         return seen
 
@@ -1119,7 +1305,7 @@ def judge(
         verdict["corrections"] = [{"event": row.get("event"), "should": row["should"]} for row in told]
 
     def ask(question):
-        said = parse(model.ask(SYSTEM, question, pictures), labels, found["zones"])
+        said = parse(model.ask(system_for(found), question, pictures), labels, found["zones"])
         hold(said, found, text, labels)
         return said
 

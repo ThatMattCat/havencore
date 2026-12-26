@@ -1,9 +1,21 @@
 """Property lines and zones: where each subject of an event was.
 
 The owner draws shapes on a camera's picture: areas (polygons with a kind
-such as street or door) and lines with an inside. They are stored per camera
-in /media/zones.json, in coordinates relative to the picture (0..1), so they
-fit Clear, the playback copy and the live picture alike.
+such as street or door) and lines with a kind and an inside. They are stored
+per camera in /media/zones.json, in coordinates relative to the picture
+(0..1), so they fit Clear, the playback copy and the live picture alike.
+
+A line's kind says what lies on its inside, and so what crossing it means:
+
+    boundary  an edge of the property        the inside is the property
+    doorway   in front of a door of the      the inside is the house
+              house
+    passage   where a way from another part  the inside is this camera's
+              of the property reaches this   view
+              camera's view
+
+A line stored without a kind is a boundary, as every line was before there
+were kinds. `CROSSED` holds the words and the tag of each kind and direction.
 
 After an event is analysed, every subject and track is tagged from the point
 where it touches the ground (the bottom centre of its box): the areas it was
@@ -28,6 +40,35 @@ from . import subjects as grouping
 # ---- what may be stored ----------------------------------------------------
 KINDS = ("property", "street", "driveway", "door", "other", "ignore")
 SIDES = ("left", "right")
+LINE_KINDS = ("boundary", "doorway", "passage")
+# What crossing a line means, by its kind and the direction. A step that ends
+# on the line's inside is "onto", the other way is "off". `tag` marks the
+# subject and the event, `told` goes before the line's name wherever a
+# crossing is put into words, and `short` stands alone where no line is named.
+CROSSED = {
+    "boundary": {
+        "onto": {"tag": "crossed_onto", "told": "crossed onto the property over", "short": "came onto the property"},
+        "off": {"tag": "crossed_off", "told": "left the property over", "short": "left the property"},
+    },
+    "doorway": {
+        "onto": {"tag": "went_in", "told": "went into the house through", "short": "went into the house"},
+        "off": {"tag": "came_out", "told": "came out of the house through", "short": "came out of the house"},
+    },
+    "passage": {
+        "onto": {
+            "tag": "came_into_view",
+            "told": "came into view from",
+            "short": "came into view from elsewhere on the property",
+        },
+        "off": {
+            "tag": "went_out_of_view",
+            "told": "went out of view towards",
+            "short": "went out of view to elsewhere on the property",
+        },
+    },
+}
+# Each crossing tag back to its kind and direction.
+MOVES = {words["tag"]: (kind, way) for kind, ways in CROSSED.items() for way, words in ways.items()}
 MAX_AREAS = 24
 MAX_LINES = 12
 AREA_POINTS = (3, 40)
@@ -61,6 +102,7 @@ PHRASES = {
 }
 # Which stay names an event row, most telling first.
 TAG_ORDER = ("at_door", "on_property", "on_driveway", "crossed_onto", "crossed_off",
+             "went_in", "came_out", "came_into_view", "went_out_of_view",
              "on_street", "in_other", "outside")
 _lock = threading.Lock()
 
@@ -77,9 +119,26 @@ def read_all(media: Path) -> dict:
         return {}
 
 
+def kind_of(row) -> str:
+    """The kind of a line, or of a crossing of one. A line drawn before there
+    were kinds has none and is a boundary, and so is a kind this code does
+    not know."""
+    kind = row.get("kind")
+    return kind if kind in LINE_KINDS else "boundary"
+
+
+def words_of(crossing) -> dict:
+    """The tag and the words of one crossing (see ``CROSSED``)."""
+    return CROSSED[kind_of(crossing)]["onto" if crossing["direction"] == "onto" else "off"]
+
+
 def load(media: Path, camera: str) -> dict:
-    """One camera's shapes. A camera with none has revision 0."""
-    return read_all(media).get(camera) or empty(camera)
+    """One camera's shapes, every line with its kind. A camera with none has
+    revision 0. Nothing is written: a line stored without a kind stays so."""
+    found = read_all(media).get(camera)
+    if not found:
+        return empty(camera)
+    return {**found, "lines": [{**line, "kind": kind_of(line)} for line in found.get("lines", ())]}
 
 
 def save(media: Path, camera: str, body, expected=None) -> dict:
@@ -169,7 +228,10 @@ def validate(body) -> tuple[list, list]:
         inside = row.get("inside", "left")
         if inside not in SIDES:
             raise ValueError("A line's inside must be left or right")
-        out_lines.append({"id": _id(row, used), "name": name, "inside": inside, "points": points})
+        kind = row.get("kind", "boundary")
+        if kind not in LINE_KINDS:
+            raise ValueError(f"A line's kind must be one of: {', '.join(LINE_KINDS)}")
+        out_lines.append({"id": _id(row, used), "name": name, "kind": kind, "inside": inside, "points": points})
     return out_areas, out_lines
 
 
@@ -220,6 +282,24 @@ def crossings(p, q, line) -> list:
         if 0 <= along < 1 or (last and along == 1):
             found.append((k, (after > 0) == (line["inside"] == "right")))
     return sorted(found)
+
+
+def behind(point, line) -> bool:
+    """Is the point just behind the line: on its inside, beside one of its
+    segments and no further from it than the line is long?
+
+    A line has two sides only where it runs. This is how a path that begins
+    at a door is told from one that walks round the end of the door's line.
+    """
+    points = line["points"]
+    reach = sum(math.dist(a, b) for a, b in zip(points, points[1:]))
+    for a, b in zip(points, points[1:]):
+        length = math.dist(a, b)
+        along = ((point[0] - a[0]) * (b[0] - a[0]) + (point[1] - a[1]) * (b[1] - a[1])) / length**2
+        across = side(a, b, point)
+        if 0 <= along <= 1 and (across > 0) == (line["inside"] == "right") and abs(across) / length <= reach:
+            return True
+    return False
 
 
 def foot(point) -> tuple:
@@ -307,6 +387,9 @@ def tag(pieces, shapes, offset=0) -> dict:
                     "t": int(t0 + (t1 - t0) * k),
                     "direction": "onto" if onto else "off",
                 }
+                if kind_of(line) != "boundary":
+                    # A boundary's crossing is stored as it always was.
+                    row["kind"] = kind_of(line)
                 if n0 != n1:
                     row["inferred"] = True
                     row["unseen"] = [t0, t1]
@@ -317,8 +400,13 @@ def tag(pieces, shapes, offset=0) -> dict:
                 kept.pop()
             else:
                 kept.append(row)
+        if kept and kind_of(line) == "doorway" and kept[0]["direction"] == "off" and behind(samples[0][1], line):
+            # The path begins right behind the door's line and first crosses
+            # it outwards: this subject came from inside the house.
+            kept[0]["began_inside"] = True
         crossed += kept
     crossed.sort(key=lambda c: c["t"])
+    moved = {words_of(c)["tag"] for c in crossed}
     kinds = {s["kind"] for s in stays if s["kind"] != "ignore"}
     tags = [
         name for name, wanted in (
@@ -328,8 +416,7 @@ def tag(pieces, shapes, offset=0) -> dict:
             ("on_driveway", "driveway" in kinds),
             ("on_street", "street" in kinds),
             ("in_other", "other" in kinds),
-            ("crossed_onto", any(c["direction"] == "onto" for c in crossed)),
-            ("crossed_off", any(c["direction"] == "off" for c in crossed)),
+            *((name, name in moved) for name in MOVES),
             ("outside", not kinds and not ignored),
         ) if wanted
     ]
@@ -390,15 +477,20 @@ def _summary(samples, covered, result, shapes, offset, ignore, inside) -> str:
     named_lines = len(shapes["lines"]) > 1
     for _, order, item in sorted(items, key=lambda i: i[:2]):
         if order == 0:
-            which = f" over “{item['name']}”" if named_lines else ""
-            text = (
-                f"crossed onto the property{which} at {at(item['t'])}"
-                if item["direction"] == "onto"
-                else f"left the property{which} at {at(item['t'])}"
-            )
+            if kind_of(item) == "boundary":
+                which = f" over “{item['name']}”" if named_lines else ""
+                text = (
+                    f"crossed onto the property{which} at {at(item['t'])}"
+                    if item["direction"] == "onto"
+                    else f"left the property{which} at {at(item['t'])}"
+                )
+                on_property = item["direction"] == "onto"
+            else:
+                # A doorway or a passage is always named: its name says which
+                # door, or where the subject came from.
+                text = f"{words_of(item)['told']} “{item['name']}” at {at(item['t'])}"
             if item.get("inferred"):
                 text += " (inferred, not seen then)"
-            on_property = item["direction"] == "onto"
             parts.append(text)
             continue
         stay, first, last = item
@@ -451,7 +543,12 @@ def apply(analysis: dict, shapes: dict, offset=0):
         "revision": shapes["revision"],
         "updated_at": shapes["updated_at"],
         "areas": [{k: a[k] for k in ("id", "name", "kind")} for a in shapes["areas"]],
-        "lines": [{k: line[k] for k in ("id", "name", "inside")} for line in shapes["lines"]],
+        # A boundary is listed as every line was before there were kinds.
+        "lines": [
+            {**{k: line[k] for k in ("id", "name", "inside")},
+             **({} if kind_of(line) == "boundary" else {"kind": kind_of(line)})}
+            for line in shapes["lines"]
+        ],
     }
 
 
