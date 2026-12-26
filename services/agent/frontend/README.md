@@ -1,6 +1,6 @@
 # HavenCore dashboard
 
-[Desktop](../../../docs/images/dashboard.png) · [Phone](../../../docs/images/dashboard-mobile.png) · [Chat](../../../docs/images/chat-live.png) · [Playgrounds](../../../docs/images/playgrounds.png)
+[Desktop](../../../docs/images/dashboard.png) · [Phone](../../../docs/images/dashboard-mobile.png) · [Chat](../../../docs/images/chat-live.png) · [Cameras](../../../docs/images/cameras.png) · [Playgrounds](../../../docs/images/playgrounds.png)
 
 ## Find your way around
 
@@ -44,6 +44,27 @@ The People pages have an [in-memory face service](tests/people-harness.js) with 
 [The checks of the last step](tests/polish.test.js) run on every Cameras and People page, wide, on a phone and while it loads: axe-core finds nothing serious, nothing scrolls sideways, every text size is a step of the type scale, and on a touch screen (390 and 768 px) every control is 44 px, the open event's included. A new page or state belongs in its list.
 
 `npm test` runs eight test files at a time. On a busy computer a browser test can still run into its 4 s waits: run that file alone (`node --test tests/<file>`) before believing a failure.
+
+## README pictures
+
+Every dashboard picture in the [project README](../../../README.md) is made by one script from invented data. Run it here after a build:
+
+```sh
+npm run build
+npm run shots
+```
+
+It writes 19 PNG files to `docs/images/` in about a minute and a half. `npm run shots cameras` makes only the pictures whose names contain "cameras", and `SHOTS_DIR=/tmp/shots npm run shots` writes somewhere else. Look at each picture before committing it.
+
+The script and its data are in [`tests/demo/`](tests/demo/):
+
+- [`world.js`](tests/demo/world.js) is a made-up household: three cameras, their zones, the notes, two residents, and a week of 144 events. Each event is written as a small cast of actors with a position at each moment. Boxes, paths, joins, faces, zone tags and the small list pictures are worked out from those positions, so the overlays line up with the picture.
+- [`scenes.js`](tests/demo/scenes.js) draws each camera's view and the figures as SVG, in daylight, at dusk and in infrared grey. Nothing is recorded or photographed.
+- [`studio.js`](tests/demo/studio.js) turns a drawing into a JPEG in a headless page, and films a clip frame by frame for the player. Clips are encoded by the ffmpeg that Playwright installs with Chromium (`FFMPEG=/path/to/ffmpeg` uses another one).
+- [`people.js`](tests/demo/people.js) and [`pages.js`](tests/demo/pages.js) hold the face events and the answers for the other pages. [`png.js`](tests/demo/png.js) repacks each PNG without loss.
+- [`shots.js`](tests/demo/shots.js) opens every page at the size of its picture, with the clock fixed at 19:42 on 18 September 2026, and saves it.
+
+The pages are answered by the same [camera worker](tests/cameras-harness.js) and [face service](tests/people-harness.js) stand-ins as the tests. The tests' own fixtures are separate and stay unchanged. No running agent, camera, model or GPU is needed, and nothing is read from a real home. Keep it that way: the repository is public, so the demo data must stay invented.
 
 ## Where the code is
 
