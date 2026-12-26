@@ -21,7 +21,7 @@
 	import { applyToStored, retag } from '$lib/cameras/retag.svelte.js';
 	import { typing } from '$lib/cameras/shortcuts.js';
 	import { subjectsOf } from '$lib/cameras/subjects.js';
-	import { worker } from '$lib/cameras/worker.svelte.js';
+	import { expectedCameras, worker } from '$lib/cameras/worker.svelte.js';
 	import {
 		KINDS, KIND_COLORS, KIND_WORDS, LEAST, LINE_COLOR, LINE_WORDS, NAME_MAX, addShape, changes, describe, drawingOf, find, flipped,
 		history, patchShape, pathsOf, problem, record, redo, removeShape, restoreShape, room, same, undo
@@ -75,6 +75,8 @@
 	const picture = $derived(source === 'live' ? media.live(camera, tick, false) : media.thumb(source));
 	const chosen = $derived(drawing ? null : find(doc, selected));
 	const applying = $derived(retag.camera === camera && !!camera);
+	// The shapes are on their way: nothing failed, and there is or may be a camera.
+	const waiting = $derived(!stored && !issue && (cams.length > 0 || !worker.loaded));
 
 	function show(shapes) {
 		stored = shapes;
@@ -279,9 +281,9 @@
 <svelte:window onkeydown={keys} />
 
 <section class="panel zones" class:beside={width >= BESIDE} class:stacked={width >= BESIDE || narrow} aria-labelledby="zones-heading" bind:clientWidth={width}>
-	{#if arrived}
+	{#if arrived || (from && !camera)}
 		<Banner
-			tone="info" icon={Link2} title="Drawing on the picture from the {fromClock} {name} event."
+			tone="info" icon={Link2} title="Drawing on the picture from the {fromClock}{name ? ` ${name}` : ''} event."
 			text="{paths.length ? 'The dotted lines are where its subjects walked.' : report ? 'It has no moving subject to show a path for.' : ''} Saving applies the zones to that event again."
 			action="Back to the event" href="/cameras?event={from}"
 		/>
@@ -294,15 +296,21 @@
 					<button aria-pressed={camera === row.id} onclick={() => pick(row.id)}>{row.name}</button>
 				{/each}
 			</div>
+		{:else if !worker.loaded && expectedCameras()}
+			<!-- The cameras' place while the worker answers, so the tools do not move to the next row. -->
+			<div class="seg" aria-hidden="true">
+				{#each { length: expectedCameras() } as _}<button disabled><Skeleton width="58px" height="12px" /></button>{/each}
+			</div>
 		{/if}
 		<span class="grow"></span>
-		{#if stored}
+		<!-- The tools are there, off, while the shapes are read: the head keeps its height. -->
+		{#if stored || waiting}
 			<div class="acts">
-				<button class="btn sm" aria-label="Add area" disabled={!!drawing || !room(doc, 'area')} onclick={() => start('area')}><Plus aria-hidden="true" />Area</button>
-				<button class="btn sm" aria-label="Add line" disabled={!!drawing || !room(doc, 'line')} onclick={() => start('line')}><Plus aria-hidden="true" />Line</button>
+				<button class="btn sm" aria-label="Add area" disabled={!stored || !!drawing || !room(doc, 'area')} onclick={() => start('area')}><Plus aria-hidden="true" />Area</button>
+				<button class="btn sm" aria-label="Add line" disabled={!stored || !!drawing || !room(doc, 'line')} onclick={() => start('line')}><Plus aria-hidden="true" />Line</button>
 				<button class="btn sm icon" aria-label="Undo" title="Undo (Ctrl Z)" disabled={drawing ? !drawing.points.length : !steps.past.length} onclick={back}><Undo2 aria-hidden="true" /></button>
 				<button class="btn sm icon" aria-label="Redo" title="Redo (Ctrl Shift Z)" disabled={!!drawing || !steps.next.length} onclick={forward}><Redo2 aria-hidden="true" /></button>
-				<span class="saved" class:unsaved={dirty} role="status">{dirty ? 'Unsaved changes' : `Revision ${stored.revision}`}</span>
+				<span class="saved" class:unsaved={dirty} role="status">{dirty ? 'Unsaved changes' : stored ? `Revision ${stored.revision}` : 'Loading…'}</span>
 				<button class="btn sm primary" disabled={!dirty || busy || !!drawing || !!trouble} onclick={save}>{busy ? 'Saving…' : 'Save'}</button>
 			</div>
 		{/if}
@@ -313,8 +321,10 @@
 	{:else if !cams.length && worker.loaded}
 		<EmptyState icon={Shapes} title="No camera is watched yet" text="Zones are drawn on a watched camera's picture." action="Add a camera in Settings" href="/cameras/settings" />
 	{:else if !stored}
-		<div class="loading" aria-busy="true" aria-label="Loading this camera's shapes">
-			<Skeleton height="220px" radius="10px" /><Skeleton width="60%" /><Skeleton width="45%" />
+		<!-- Laid out like the editor: the picture at its shape, then the list. -->
+		<div class="editor loading" aria-busy="true" aria-label="Loading this camera's shapes">
+			<div class="sk-pic" style:aspect-ratio={narrow ? null : pictureRatio(cam)} style:height={narrow ? 'clamp(200px, 62vw, 340px)' : null}><Skeleton height="100%" radius="10px" /></div>
+			<div class="sk-list"><Skeleton width="60%" /><Skeleton width="45%" /></div>
 		</div>
 	{:else}
 		{#if drawing}
@@ -452,7 +462,8 @@
 	.acts { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 	.saved { font-size: 12.5px; color: var(--muted); margin-inline: 6px 2px; white-space: nowrap; }
 	.saved.unsaved { color: var(--amber); }
-	.loading { display: grid; gap: 10px; }
+	.sk-pic { display: grid; margin-bottom: 52px; }
+	.sk-list { display: grid; align-content: start; gap: 10px; }
 	.draw-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 14px; padding: 8px 10px 8px 14px; margin-bottom: 10px; border-radius: 12px; background: #201d33; border: 1px solid #3a3260; font-size: 13px; color: var(--secondary); }
 	.draw-bar strong { color: var(--heading); font-weight: 600; }
 	.draw-acts { display: flex; flex-wrap: wrap; gap: 6px; }

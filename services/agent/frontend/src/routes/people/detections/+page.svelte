@@ -305,6 +305,9 @@
 								<button class="btn sm inspect" onclick={() => (selected = d)}>
 									{d.review_state === 'rejected' || d.snapshot_available === false ? 'Check for undo' : 'Review face'}
 								</button>
+							{:else if review}
+								<!-- The button's place while the photo loads, so the card does not grow under the pointer. -->
+								<span class="btn sm inspect hold" aria-hidden="true"></span>
 							{/if}
 						</div>
 					</PickCard>
@@ -340,6 +343,12 @@
 	.meta { gap: 2px 12px; font-size: 12px; color: var(--muted); }
 	.contrib { color: var(--mint); }
 	.inspect { margin-top: 2px; }
+	.hold { visibility: hidden; }
+	/* The name is a link to the profile: to the touch it is 44 px tall, over the card's own padding and the line below. */
+	@media (max-width: 640px), (hover: none) and (pointer: coarse) {
+		a.name { position: relative; }
+		a.name::after { content: ''; position: absolute; inset: -13px -8px; }
+	}
 	.foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 8px 14px; padding: 6px 12px 16px; }
 	@media (max-width: 640px) {
 		/* The heading keeps one line: Refresh is its icon. */

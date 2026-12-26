@@ -238,8 +238,8 @@
 		</form>
 	</div>
 
-	{#if people.length || narrowed}
-		<ChipLine label="People filters" dirty={narrowed} onclear={clearFilters}>
+	{#if people.length || narrowed || loading}
+		<ChipLine label="People filters" dirty={narrowed} onclear={clearFilters} hold={loading && !people.length && !narrowed}>
 			<FilterChips {groups} {chosen} {counts} label="People filters" onchange={chips} clear={false} />
 		</ChipLine>
 	{/if}

@@ -282,7 +282,7 @@
 	<a class="btn quiet sm back" href="/people"><ArrowLeft aria-hidden="true" />People</a>
 	<PeopleHeader
 		title={person?.name ?? 'Profile'}
-		subtitle={person ? `${plural(images.length, 'reference photo')} · created ${new Date(person.created_at).toLocaleDateString()}` : ''}
+		subtitle={person ? `${plural(images.length, 'reference photo')} · created ${new Date(person.created_at).toLocaleDateString()}` : error ? '' : 'Loading…'}
 	>
 		{#if person}<StatusPill tone={accessTone(person.access_level)}>{accessLabel(person.access_level)}</StatusPill>{/if}
 	</PeopleHeader>

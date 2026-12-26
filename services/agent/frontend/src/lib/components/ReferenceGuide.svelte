@@ -157,12 +157,16 @@
 <section class="panel coverage" aria-label="Reference coverage">
 	{#if issue}
 		<p role="alert">{issue}</p><button class="btn" onclick={() => onresult('')}>Refresh profile</button>
-	{:else if report}
+	{:else}
+		<!-- The head is there from the start, and the wait is as tall as a report with no suggestion. -->
 		<div class="panel-head">
 			<h2><ScanFace aria-hidden="true" />Reference coverage</h2>
 			<span class="grow"></span>
-			<button class="btn primary" onclick={guide}>Guide a new photo</button>
+			<button class="btn primary" disabled={!report} onclick={guide}>Guide a new photo</button>
 		</div>
+	{/if}
+	{#if issue}
+	{:else if report}
 		<div class="counts">
 			{#each Object.entries(labels) as [tag, name]}
 				<span class="view" class:present={report.coverage[tag] > 0}>{name} <strong>{report.coverage[tag]}</strong></span>
@@ -186,7 +190,7 @@
 			{/each}
 		</ul>
 	{:else}
-		<p role="status">Checking reference coverage…</p>
+		<p role="status" class="checking">Checking reference coverage…</p>
 	{/if}
 </section>
 
@@ -255,6 +259,8 @@
 	.coverage { font-size: 14px; line-height: 1.45; overflow-wrap: anywhere; }
 	.coverage p { margin-top: 10px; font-size: 13px; color: var(--secondary); }
 	.coverage > p[role="alert"] { margin: 0 0 12px; }
+	.coverage > .checking { margin-top: 0; min-height: 136px; }
+	@media (max-width: 640px) { .coverage > .checking { min-height: 190px; } }
 	.counts { display: flex; flex-wrap: wrap; gap: 6px; }
 	.view { padding: 4px 10px; border: 1px dashed var(--strong-edge); border-radius: var(--radius-tag); font-size: 13px; color: var(--muted); }
 	.view strong { margin-left: 5px; font-variant-numeric: tabular-nums; }

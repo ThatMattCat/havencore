@@ -417,7 +417,7 @@
 	{/if}
 
 	{#if loading || queue.length || narrowed}
-		<ChipLine label="Review filters" dirty={narrowed} onclear={clearFilters}>
+		<ChipLine label="Review filters" dirty={narrowed} onclear={clearFilters} hold={loading && !queue.length && !narrowed}>
 			<FilterChips {groups} {chosen} {counts} label="Review filters" onchange={chips} clear={false} />
 			<FormChip label="Dates" icon={CalendarDays} summary={daysSummary(values)}>
 				<MoreFilters {values} onchange={filter} quality={false} />
