@@ -88,14 +88,14 @@
 		<kbd aria-hidden="true">/</kbd>
 	</label>
 	<div class="chipline">
-		<FilterChips groups={first} chosen={filters.chosen} {counts} pending={!counts} label="Verdict filters" onchange={chips} clear={false}>
+		<FilterChips groups={first} chosen={filters.chosen} {counts} pending={!counts} remember="events-verdict" label="Verdict filters" onchange={chips} clear={false}>
 			{#snippet lead()}
 				<button class="chip lead" aria-pressed={filters.look} data-zero={rows.look === 0 ? '' : null} onclick={() => onchange({ look: !filters.look })}>
 					<Eye aria-hidden="true" />Worth a look<span class="n">{rows.look.toLocaleString('en')}</span>
 				</button>
 			{/snippet}
 		</FilterChips>
-		<FilterChips groups={second} chosen={filters.chosen} {counts} pending={!counts} label="Content filters" onchange={chips} dirty={filtered(filters)} onclear={clearAll} />
+		<FilterChips groups={second} chosen={filters.chosen} {counts} pending={!counts} remember="events-content" label="Content filters" onchange={chips} dirty={filtered(filters)} onclear={clearAll} />
 	</div>
 </div>
 

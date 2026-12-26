@@ -215,7 +215,7 @@
 	<PeopleHeader title="Face events" subtitle="The face service keeps poor views here." />
 
 	<ChipLine label="Face event filters" dirty={narrowed} onclear={clearFilters}>
-		<FilterChips {groups} {chosen} {counts} pending={!counted} label="Face event filters" onchange={chips} clear={false} />
+		<FilterChips {groups} {chosen} {counts} pending={!counted} remember="face-events" label="Face event filters" onchange={chips} clear={false} />
 		{#if full}
 			<FormChip label="More" icon={SlidersHorizontal} summary={moreSummary(values)}>
 				<MoreFilters {values} onchange={filter} sizes />

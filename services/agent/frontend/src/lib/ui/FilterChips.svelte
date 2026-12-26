@@ -11,6 +11,7 @@
 		chosen = {}, // { groupId: [values] }
 		counts = null, // { groupId: { value: n } }, from chips.js counts()
 		pending = false, // the counts are on their way: keep their place
+		remember = '', // a name for these chips: their last counts are kept under it, and hold that width while the next are on their way
 		label = 'Filters',
 		onchange, // (chosen) => void
 		clear = true, // offer "Clear filters" here (off for all but one of several rows of chips)
@@ -23,6 +24,29 @@
 	let root;
 
 	const count = (group, option) => counts?.[group.id]?.[option.value];
+
+	// The numbers shown last time, for the flat chips only (a menu's options
+	// are names). A count's place is as wide as that number until the new one
+	// is here, so the chips after it, and the row, do not move.
+	const KEY = 'havencore.chips.';
+	function recall() {
+		try {
+			return JSON.parse((remember && localStorage.getItem(KEY + remember)) || 'null');
+		} catch {
+			return null;
+		}
+	}
+	const last = recall();
+	const was = (group, option) => Number(last?.[group.id]?.[option.value] ?? 0).toLocaleString('en');
+	$effect(() => {
+		if (!remember || !counts) return;
+		const flat = Object.fromEntries(groups.filter((group) => !group.menu).map((group) => [group.id, Object.fromEntries(group.options.map((option) => [option.value, count(group, option) ?? 0]))]));
+		try {
+			localStorage.setItem(KEY + remember, JSON.stringify(flat));
+		} catch {
+			// Without storage a count's place is one digit wide.
+		}
+	});
 	const picked = (group) => chosen[group.id] ?? [];
 	const set = (group, option) => onchange(toggle(chosen, group.id, option.value));
 
@@ -119,7 +143,7 @@
 						data-zero={n === 0 ? '' : null} onclick={() => set(group, option)}
 					>
 						{#if option.icon}<option.icon aria-hidden="true" />{:else if option.tone}<i class="dot" class:hollow={option.hollow} style:color={option.tone}></i>{/if}
-						{option.label}{#if n !== undefined}<span class="n">{n.toLocaleString('en')}</span>{:else if pending}<span class="n wait" aria-hidden="true"></span>{/if}
+						{option.label}{#if n !== undefined}<span class="n">{n.toLocaleString('en')}</span>{:else if pending}<span class="n wait" aria-hidden="true" data-was={was(group, option)}></span>{/if}
 					</button>
 				{/each}
 			</div>

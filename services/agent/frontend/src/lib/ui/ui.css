@@ -89,7 +89,8 @@
 .ui .chip[data-zero]:not([aria-pressed=true]) .n { color: #868da6; background: transparent; }
 .ui .chip[data-zero]:not([aria-pressed=true]) :is(svg, .dot) { opacity: .55; }
 /* The place of a count that has not arrived, so the row does not wrap anew when it does. */
-.ui .chip .n.wait { height: 16px; opacity: .5; }
+.ui .chip .n.wait { opacity: .5; }
+.ui .chip .n.wait::before { content: attr(data-was); visibility: hidden; }
 .ui .chip.lead { border-color: #4a3f78; color: var(--accent); padding-left: 11px; }
 .ui .chip.lead svg { color: var(--accent); }
 .ui .chip-menu { position: relative; flex: none; }

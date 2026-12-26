@@ -34,7 +34,7 @@ const toast = (page, text) => page.locator('.toast', {hasText: text});
 const dialog = page => page.getByRole('dialog');
 const facts = page => dialog(page).locator('.facts li').evaluateAll(list => list.map(el => [el.children[0].textContent, el.children[1].textContent, el.classList.contains('warn')]));
 const chip = (page, name) => page.locator('.chip:not(.menu)').filter({hasText: new RegExp(`^\\s*${name}\\s*[\\d,]*\\s*$`)});
-const count = (page, name) => chip(page, name).locator('.n').innerText();
+const count = (page, name) => chip(page, name).locator('.n:not(.wait)').innerText();
 const menu = (page, name) => page.locator('.chip.menu').filter({hasText: name});
 const item = (page, name) => page.getByRole('menuitemcheckbox', {name});
 const posts = (state, path) => state.writes.filter(write => write.path.endsWith(path));

@@ -927,8 +927,13 @@ What was off, and is fixed:
   0.19 to 0.02. The causes: the Cameras header's status line grew when
   it got a link and pushed the view links to a new row (below two panes
   they now have their own row); filter chips and their counts arrived
-  after the list (a count's place is held, and the People pages hold the
-  chip line's place without showing a filter before there is a list);
+  after the list (a count's place is held at the width of the number it
+  showed on the last visit, kept in `localStorage` for the fixed chips
+  only, never a menu's names; the People pages hold the chip line's place
+  without showing a filter before there is a list). On the deployed Face
+  events page with the counts 1.5 s late, the three-digit counts took the
+  chips from one row to two at 1920 px, a shift of 0.44; with the width
+  remembered, none;
   the Settings panels, the Zones editor and a profile's Reference
   coverage stood in at another size than their content (the waits are
   laid out like what they stand for, with as many camera rows as the
@@ -997,5 +1002,6 @@ Tests: `tests/polish.test.js` (4: axe with nothing serious or critical,
 no sideways scroll, the type scale and the streams' names on fifteen
 pages and states at 1440 and 390 px and on each page while it loads; 44 px
 controls at 390 and 768 px with touch), one more in
-`tests/cameras-paging.test.js` (the restart) and one in
-`tests/event-view.test.js` (the second `f`). 298 in all.
+`tests/cameras-paging.test.js` (the restart), one in
+`tests/event-view.test.js` (the second `f`) and one in
+`tests/people-bulk.test.js` (a count's remembered width). 299 in all.

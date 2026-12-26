@@ -65,7 +65,7 @@ const noticeWords = page => notice(page).innerText().then(text => text.replace(/
 const dialog = page => page.getByRole('dialog');
 const toast = (page, text) => page.locator('.toast', {hasText: text});
 const chip = (page, name) => page.locator('.chip:not(.menu)').filter({hasText: new RegExp(`^\\s*${name}\\s*[\\d,]+\\s*$`)});
-const count = async (page, name) => Number((await chip(page, name).locator('.n').innerText()).replaceAll(',', ''));
+const count = async (page, name) => Number((await chip(page, name).locator('.n:not(.wait)').innerText()).replaceAll(',', ''));
 const menu = (page, id) => page.locator(`.chip.menu[data-menu="${id}"]`);
 const head = page => page.locator('.list .list-head .what');
 const foot = page => page.locator('.list-foot').innerText().then(text => text.replace(/\s+/g, ' ').trim());

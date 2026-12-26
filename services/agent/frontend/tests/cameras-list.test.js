@@ -35,7 +35,7 @@ const button = (page, name) => page.getByRole('button', {name, exact: true});
 const row = (page, id) => page.locator(`[data-event="${id}"]`);
 const line = (page, id) => page.locator('li.row', {has: row(page, id)});
 const chip = (page, name) => page.locator('.chip:not(.menu)').filter({hasText: new RegExp(`^\\s*${name}\\s*[\\d,]+\\s*$`)});
-const count = async (page, name) => Number((await chip(page, name).locator('.n').innerText()).replaceAll(',', ''));
+const count = async (page, name) => Number((await chip(page, name).locator('.n:not(.wait)').innerText()).replaceAll(',', ''));
 const menu = (page, id) => page.locator(`.chip.menu[data-menu="${id}"]`);
 const option = (page, name) => page.getByRole('menuitemcheckbox', {name});
 const head = page => page.locator('.list .list-head .what');

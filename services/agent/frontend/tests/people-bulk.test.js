@@ -34,7 +34,7 @@ const toast = (page, text) => page.locator('.toast', {hasText: text});
 const dialog = page => page.getByRole('dialog');
 const facts = page => dialog(page).locator('.facts li').evaluateAll(list => list.map(el => [el.children[0].textContent, el.children[1].textContent, el.classList.contains('warn')]));
 const chip = (page, name) => page.locator('.chip:not(.menu)').filter({hasText: new RegExp(`^\\s*${name}\\s*[\\d,]*\\s*$`)});
-const count = (page, name) => chip(page, name).locator('.n').innerText();
+const count = (page, name) => chip(page, name).locator('.n:not(.wait)').innerText();
 const menu = (page, name) => page.locator('.chip.menu').filter({hasText: name});
 const item = (page, name) => page.getByRole('menuitemcheckbox', {name});
 const posts = (state, path) => state.writes.filter(write => write.path.endsWith(path));
@@ -126,6 +126,33 @@ test('face events: the chips count what they would show, and a filter replaces t
 	assert.equal(new URL(page.url()).search, '');
 	assert.equal(await button(page, 'Clear filters').count(), 0);
 	assert.equal(state.writes.length, 0);
+});
+
+test('face events: a count keeps the width it had on the last visit while the next one is on its way', async t => {
+	const {page} = await open(t, '/people/detections', {events: Array.from({length: 130}, (_, i) => event(i + 1))}, {width: 1920});
+	const flat = page.locator('.chipline .chip:not(.menu)');
+	const widths = () => flat.evaluateAll(chips => chips.map(el => Math.round(el.getBoundingClientRect().width)));
+	const tops = () => page.locator('.chipline .chip').evaluateAll(chips => chips.map(el => Math.round(el.getBoundingClientRect().top)));
+	await flat.locator('.n:not(.wait)').first().waitFor();
+	assert.ok((await flat.locator('.n').allInnerTexts()).some(text => text.length >= 3), 'a count of three digits is among them');
+	const [wide, rows] = [await widths(), await tops()];
+
+	// The next visit: the list answers, the counts do not yet.
+	let release;
+	const held = new Promise(done => { release = done; });
+	await page.route(/\/face\/detections\/facets\/v1/, async route => { await held; await route.fallback(); });
+	await page.reload();
+	await cards(page).first().waitFor();
+	const wells = page.locator('.chipline .n.wait');
+	assert.equal(await wells.count(), await flat.count(), 'every count is on its way');
+	assert.deepEqual(await wells.allInnerTexts(), (await wells.allInnerTexts()).map(() => ''), 'and none shows a number of last time');
+	assert.deepEqual(await widths(), wide, 'each chip is as wide as it was');
+	assert.deepEqual(await tops(), rows, 'and where it was');
+	release();
+	await flat.locator('.n:not(.wait)').first().waitFor();
+	assert.equal(await wells.count(), 0);
+	assert.deepEqual(await widths(), wide);
+	assert.deepEqual(await tops(), rows);
 });
 
 test('face events: a link carries its filters, an edited value is dropped, and an older service offers no selection', async t => {
