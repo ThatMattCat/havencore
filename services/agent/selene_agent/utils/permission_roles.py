@@ -8,7 +8,7 @@ _STARTER_PHONE = (
     "operations_read", "audio_receive", "audio_send", "display_manager",
 )
 # Opt-in grants. No starter role includes them.
-PHONE = _STARTER_PHONE + ("people_enroll", "event_read")
+PHONE = _STARTER_PHONE + ("people_enroll", "event_read", "event_notify")
 KIOSK = (
     "tiles", "light.power", "light.brightness", "fan.power", "fan.speed", "switch.power",
     "climate.target", "camera.stream", "alerts", "alert_camera", "audio_receive", "remote_management",
@@ -18,6 +18,8 @@ KIOSK = (
 KIOSK_OPTIONAL = ("audio_receive", "audio_assistant")
 REQUIRES = {
     "people_enroll": "people_review",
+    # Being told about camera events is its own opt-in on top of viewing them.
+    "event_notify": "event_read",
     "home_control": "home_read", "memory_manage": "memory_read", "people_review": "people_read",
     "automation_manage": "automation_read", "automation_decide": "automation_read",
     "automation_admin": "automation_read", "alert_camera": "alerts",

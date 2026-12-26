@@ -199,6 +199,8 @@ async def _snapshot(conn):
                 grants.append("people_enroll")
             if d.event_cameras:
                 grants.append("event_read")
+            if d.event_cameras and d.event_notify:
+                grants.append("event_notify")
             if d.audio_receive:
                 grants.append("audio_receive")
             if d.audio_targets:
@@ -250,6 +252,7 @@ async def _phone(conn, d, access):
     await repo.set_home(uid, access.home_entities if "home_read" in grants else None)
     await repo.set_cameras(uid, access.cameras)
     await repo.set_event_cameras(uid, access.event_cameras)
+    await repo.set_event_notify(uid, "event_notify" in grants)
     await repo.set_speakers(uid, access.speakers)
     await repo.set_operations(uid, "operations_read" in grants)
     await repo.set_memory(uid, "manage" if "memory_manage" in grants else "read" if "memory_read" in grants else "off")

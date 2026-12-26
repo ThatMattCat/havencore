@@ -45,6 +45,10 @@ ALTER TABLE paired_devices ADD COLUMN IF NOT EXISTS cameras TEXT[] NOT NULL DEFA
 ALTER TABLE paired_devices ADD COLUMN IF NOT EXISTS people_enroll BOOLEAN NOT NULL DEFAULT false;
 -- Camera worker ids whose recorded events and clips this phone may view.
 ALTER TABLE paired_devices ADD COLUMN IF NOT EXISTS event_cameras TEXT[] NOT NULL DEFAULT '{}';
+-- Camera notifications: an opt-in beside the per-camera event grant, and where
+-- this phone's content-free hints go. Viewing events never grants being told.
+ALTER TABLE paired_devices ADD COLUMN IF NOT EXISTS event_notify BOOLEAN NOT NULL DEFAULT false;
+ALTER TABLE paired_devices ADD COLUMN IF NOT EXISTS event_notify_endpoint TEXT;
 ALTER TABLE paired_devices ADD COLUMN IF NOT EXISTS people_access TEXT NOT NULL DEFAULT 'off'
     CHECK (people_access IN ('off', 'read', 'review'));
 CREATE TABLE IF NOT EXISTS companion_detection_claims (
@@ -161,6 +165,7 @@ class Device:
     people_enroll: bool = False
     audio_assistant: bool = False
     event_cameras: list[str] = field(default_factory=list)
+    event_notify: bool = False
 
     @property
     def outputs(self) -> dict[str, str]:
@@ -181,7 +186,7 @@ _DEVICE_FIELDS = """pairing_id, label, paired_at, revoked_at, reminders, home_en
                     memory_access, automation_scopes, cameras, people_access, operations_read,
                     display, assignment, area_id, display_reads, display_controls,
                     audio_receive, audio_targets, audio_revision, dashboard_revision, people_enroll,
-                    audio_assistant, event_cameras"""
+                    audio_assistant, event_cameras, event_notify"""
 
 
 class DeviceRegistry:
@@ -581,11 +586,36 @@ class DeviceRegistry:
         if len(cameras) > MAX_EVENT_CAMERAS or any(not re.fullmatch(EVENT_CAMERA, key) for key in cameras):
             raise ValueError("Specify exact camera worker IDs")
         status = await self._pool.execute(
-            """UPDATE paired_devices SET role_id=NULL, event_cameras=$2
+            """UPDATE paired_devices SET role_id=NULL, event_cameras=$2,
+                      event_notify=event_notify AND cardinality($2::text[]) > 0,
+                      event_notify_endpoint=CASE WHEN event_notify AND cardinality($2::text[]) > 0
+                                                 THEN event_notify_endpoint END
                WHERE pairing_id=$1 AND NOT display AND revoked_at IS NULL""",
             pairing_id, sorted(set(cameras)),
         )
         return status == "UPDATE 1"
+
+    async def set_event_notify(self, pairing_id: UUID, enabled: bool) -> bool:
+        """Whether a phone is told about events on its event cameras. Off by
+        default and never implied by the cameras themselves. Turning it off
+        forgets where its hints went."""
+        status = await self._pool.execute(
+            """UPDATE paired_devices SET role_id=NULL,
+                      event_notify=$2 AND cardinality(event_cameras) > 0,
+                      event_notify_endpoint=CASE WHEN $2 AND cardinality(event_cameras) > 0
+                                                 THEN event_notify_endpoint END
+               WHERE pairing_id=$1 AND NOT display AND revoked_at IS NULL""",
+            pairing_id, enabled,
+        )
+        return status == "UPDATE 1"
+
+    async def can_notify_events(self, pairing_id: UUID, cameras: list[str]) -> bool:
+        """Whether an active phone is still told about every one of these cameras."""
+        return bool(await self._pool.fetchval(
+            """SELECT event_notify AND $2::text[] <@ event_cameras FROM paired_devices
+               WHERE pairing_id=$1 AND NOT display AND revoked_at IS NULL""",
+            pairing_id, cameras,
+        ))
 
     async def can_view_events(self, pairing_id: UUID, cameras: list[str]) -> bool:
         """Whether an active phone still holds every one of these event cameras."""
@@ -666,7 +696,7 @@ class DeviceRegistry:
                 """UPDATE paired_devices SET setup_hash=NULL, editor_hash=NULL, editor_cameras='{}',
                           dashboard=NULL, dashboard_streams=NULL, dashboard_revision=0,
                           role_id=NULL, revoked_at = clock_timestamp(), credential_hash = NULL,
-                          reminder_endpoint = NULL
+                          reminder_endpoint = NULL, event_notify_endpoint = NULL
                    WHERE pairing_id = $1 AND revoked_at IS NULL""", pairing_id,
             )
             await conn.execute("DELETE FROM display_management WHERE pairing_id=$1 OR owner_id=$1", pairing_id)

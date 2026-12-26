@@ -205,24 +205,32 @@ class SpeakerNotifier:
         except Exception as e:
             logger.error(f"[SpeakerNotifier] TTS failed: {e}")
             return False
-        if await self._play_on_speaker(audio_bytes):
+        return await self.play(audio_bytes)
+
+    async def play(self, audio_bytes: bytes, mime: str = "audio/mpeg") -> bool:
+        """Play one finished clip on the device: a Music Assistant player by
+        that name, else a paired display. Camera notifications use this for
+        their chime, which is a sound and not speech."""
+        if not self.device or not audio_bytes:
+            return False
+        if await self._play_on_speaker(audio_bytes, mime):
             self.delivered_via = "speaker"
             return True
         # No working Music Assistant player by that name. A paired display the
         # owner opened to the assistant can still speak it over room audio.
-        if await self._play_on_display(audio_bytes):
+        if await self._play_on_display(audio_bytes, mime):
             self.delivered_via = "display"
             return True
         return False
 
-    async def _play_on_display(self, audio_bytes: bytes) -> bool:
+    async def _play_on_display(self, audio_bytes: bytes, mime: str = "audio/mpeg") -> bool:
         try:
             from selene_agent.api import room_audio
 
             volume = self.volume
             if volume is not None:
                 volume = int(round(volume * 100 if 0.0 <= volume <= 1.0 else volume))
-            result = await room_audio.announce(self.device, "audio/mpeg", audio_bytes, volume)
+            result = await room_audio.announce(self.device, mime, audio_bytes, volume)
         except Exception as e:
             logger.error(f"[SpeakerNotifier] display fallback failed: {e}")
             return False
@@ -233,10 +241,10 @@ class SpeakerNotifier:
         logger.error(f"[SpeakerNotifier] no display took the announcement: {result.get('error')}")
         return False
 
-    async def _play_on_speaker(self, audio_bytes: bytes) -> bool:
+    async def _play_on_speaker(self, audio_bytes: bytes, mime: str = "audio/mpeg") -> bool:
         # 2. Stage behind a short-lived token.
         try:
-            token = await self._get_store().put(audio_bytes, content_type="audio/mpeg")
+            token = await self._get_store().put(audio_bytes, content_type=mime)
         except Exception as e:
             logger.error(f"[SpeakerNotifier] audio_store.put failed: {e}")
             return False
