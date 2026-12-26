@@ -834,12 +834,46 @@ in three more states (an answer with "It should have been" and "Why?"
 open, the owner's level with More actions open, a name to confirm with
 the species choice open).
 
-Checked on the real system on 2026-12-26: see the
-[shared board](../../havencore-project.md). The owner's first
-correction of a person or an animal on a real event is still to come;
-the level correction, its removal, the chip, the row mark and the phone
-projection were tried on an event recorded for the purpose and deleted
-again.
+**A phone and a corrected event.** The paired routes give the owner's
+level, name and kind and do not say whose they are. An event in which
+nothing moved is left out of a phone's list unless it asks for the quiet
+ones; one the owner corrected is not quiet there either
+(`event_playback._quiet`), so an event raised to Notable is listed.
+
+Checked on the real system on 2026-12-25 (the home's evening), after
+the worker was restarted and the agent rebuilt:
+
+- **Read-only**, in headless Chromium at 1920, 1440 and 390 px with
+  every request but GET refused (none was tried): `/health` lists the
+  three corrections and 21 animals. On five real events (a named person,
+  an unnamed one, an animal, vehicles only, nothing moving) the cards
+  have "Yes, NAME" and "Not NAME" exactly where the report has a name,
+  the species button exactly on animals, and its choice lists the 21
+  animals and "Not an animal". No event shows "It should have been"
+  before Wrong is pressed. `POST events/<id>/verdict?dry=true` on one
+  real event answered in 3 s and left `verdict.at` and the report's
+  bytes as they were.
+- **The level correction end to end**, on an event made for it: "Record
+  15 s now" once on a back yard camera with every sensor off gave an
+  empty event (nothing moved, `none` by the rule). Wrong, then
+  **Notable**: the view says "You said: Notable. A rule said: No
+  concern.", the row has "Your answer", "Corrected by you" counts 1 and
+  lists that one event under `?corrected=1`, the worker's row has
+  `verdict.owner` with `model: none`, the stored verdict is still the
+  rule's, and a phone would get `notable`. **Right** over it changes
+  nothing and says "You said what this verdict should have been. Your
+  answer stays."; the worker's `right` job skips it as `corrected`.
+  "Remove my correction" and "Remove my answer" put the event back as
+  it was. It was then deleted and removed for good from Recently
+  deleted.
+- **The owner's 115 events** were compared before the restart and after
+  all of this: the same ids, the same 955 files with the same sizes, the
+  same checksum for every report, the same counts by level, and zones,
+  notes and cameras untouched.
+
+Not tried on the real system: a correction of who a person is or what
+an animal is. That needs a subject, and the only events with subjects
+are the owner's.
 
 Tests: `services/camera/tests/test_corrections.py` (40);
 `tests/event-corrections.test.js` (8, on
