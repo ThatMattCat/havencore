@@ -109,15 +109,26 @@ function take(page, query) {
 
 let starting = null; // { query, promise }: the first page being read
 
-/** The first rows for these filters: as many as are held now, at least a page. */
+/**
+ * The first rows for these filters: as many as are held now, at least a page.
+ * One request carries PAGE_MAX rows at most, so a longer list is read on from
+ * there before any of it is shown: the rows in hand, and a selection of
+ * them, stay as they are until all of them are back.
+ */
 function first(query) {
 	if (starting?.query === query) return starting.promise;
 	const mine = ++turn;
-	const size = query === worker.query ? Math.min(PAGE_MAX, Math.max(PAGE, worker.events.length)) : PAGE;
+	const held = query === worker.query ? worker.events.length : 0;
+	const size = Math.min(PAGE_MAX, Math.max(PAGE, held));
 	worker.reading = true;
 	const promise = (async () => {
 		try {
 			const page = await get(withQuery(`events/page?limit=${size}&days=1&counts=1`, query));
+			while (mine === turn && page.next && page.events.length < held) {
+				const rest = await get(withQuery(`events/page?limit=${Math.min(PAGE_MAX, held - page.events.length)}&days=1&before=${page.next}`, query));
+				page.events = page.events.concat(rest.events ?? []);
+				page.next = rest.next ?? null;
+			}
 			if (mine === turn) take(page, query);
 		} finally {
 			if (starting?.promise === promise) starting = null;

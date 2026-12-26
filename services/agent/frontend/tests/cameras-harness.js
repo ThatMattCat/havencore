@@ -89,7 +89,8 @@ function video(route) {
  * The list is the worker's: `events/page` pages and filters (with the page's
  * own arithmetic from list.js, which the worker's tests hold to the same
  * numbers), `events/counts`, `events/changes` and `events/selection`.
- * `health.index.token` moves whenever a row does.
+ * `health.index.token` moves whenever a row does. `reindex()` is the index
+ * built again: the next `events/changes` says `reset`.
  */
 export async function cameraService(page, change = {}) {
 	const state = {
@@ -102,6 +103,9 @@ export async function cameraService(page, change = {}) {
 		trash: [], trashHours: 24, selections: [], now: Date.parse('2027-01-12T14:10:00Z'),
 		jobs: [], started: [], jobStep: 3, jobHoldAt: null, jobLimit: 4, jobFail: {}, jobSkip: {}, noVerdict: new Set(),
 		forget() { state.jobs = []; },
+		// The list's index was built again (a restart): no token from before is known, so events/changes answers "reset".
+		epoch: 0,
+		reindex() { state.epoch += 1; snapshots.clear(); },
 		bin(id) { return discard(id); },
 		hold(key) {
 			let release;
@@ -280,7 +284,7 @@ export async function cameraService(page, change = {}) {
 			now.set(row.id, text);
 			hash.update(text);
 		}
-		const token = `harness-${rows.length}-${hash.digest('hex').slice(0, 12)}`;
+		const token = `harness${state.epoch || ''}-${rows.length}-${hash.digest('hex').slice(0, 12)}`;
 		snapshots.set(token, now);
 		if (snapshots.size > 50) snapshots.delete(snapshots.keys().next().value);
 		return token;

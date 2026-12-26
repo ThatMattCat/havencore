@@ -834,3 +834,37 @@ test('on a phone the page itself scrolls the list: its end brings the older even
 	assert.equal(await churn(page), 0);
 	assert.equal(state.count('events'), 0, 'never the whole list');
 });
+
+test('after a worker restart a list longer than one request is read on to where it was, and a selection far down it stays', async t => {
+	const events = crowd(1300);
+	const list = events.map(event => event.id);
+	const {page, state} = await open(t, {change: {events}});
+	// Read on well past 500 rows, and past the day that the 500th is in: more than one request may carry.
+	let listed = 0;
+	for (let turns = 0; listed <= 700; turns += 1) {
+		assert.ok(turns < 20, 'the list grows');
+		await toEnd(page);
+		listed = Number(/^Load older events ([\d,]+) of 1,300 listed$/.exec(await foot(page))[1].replaceAll(',', ''));
+	}
+	await all(page).check();
+	assert.equal(await selected(page), listed);
+	const before = pages(state).length;
+
+	// The worker restarts: it knows no token from before, and says so when asked what changed.
+	state.reindex();
+	await poll(page);
+	await until(() => pages(state).length > before + 1, true);
+	await frame(page);
+	const again = pages(state).slice(before);
+	assert.equal(again[0], 'events/page?limit=500&days=1&counts=1');
+	let first = 500;
+	while (first < list.length && dayOf(list[first]) === dayOf(list[first - 1])) first += 1;
+	assert.ok(first < listed, 'one request does not carry the list');
+	assert.equal(again[1], `events/page?limit=${listed - first}&days=1&before=${list[first - 1]}`);
+	assert.equal(again.length, 2, 'the rest in one more request');
+	// The list is as long as it was, and every row of it is still selected.
+	assert.equal(await foot(page), `Load older events ${n(listed)} of 1,300 listed`);
+	assert.equal(await selected(page), listed);
+	assert.equal(await all(page).getAttribute('aria-label'), `Select all ${n(listed)} loaded events`);
+	assert.deepEqual(state.writes, []);
+});
