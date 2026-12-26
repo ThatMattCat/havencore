@@ -104,15 +104,33 @@ const RANK = { none: 0, notable: 1, concern: 2 };
 export function decidedWords(event) {
 	const verdict = event.verdict;
 	if (!verdict) return '';
-	if (!verdict.level) return 'The chat model gave no verdict';
+	// Where the owner said the level, `level` is theirs and `model` the verdict's own.
+	const level = modelLevel(verdict);
+	if (!level) return verdict.by || !verdict.owner ? 'The chat model gave no verdict' : 'Never judged';
 	const who = verdict.by?.startsWith('rule') ? 'Decided by a rule' : 'Judged by the chat model';
 	const at = homeClock(verdict.at, event);
 	let pictures = '';
 	if (verdict.stands === 'picture' && verdict.text?.level) {
-		pictures = verdict.text.level === verdict.level ? ' · the pictures agree'
-			: ` · the pictures ${RANK[verdict.level] < RANK[verdict.text.level] ? 'lowered' : 'raised'} it from ${LEVELS[verdict.text.level] ?? verdict.text.level}`;
+		pictures = verdict.text.level === level ? ' · the pictures agree'
+			: ` · the pictures ${RANK[level] < RANK[verdict.text.level] ? 'lowered' : 'raised'} it from ${LEVELS[verdict.text.level] ?? verdict.text.level}`;
 	} else if (verdict.picture?.error) pictures = ' · pictures not used';
 	return `${who}${at ? ` at ${at}` : ''}${pictures}`;
+}
+
+/** The level the verdict itself gave: the model's or a rule's, whatever the owner said since. */
+export const modelLevel = (verdict) => (verdict?.owner ? verdict.model ?? null : verdict?.level ?? null);
+
+/**
+ * The owner's level beside the verdict's own, in two short sentences:
+ * ["You said: No concern.", "The model said: Notable."]. Empty when the
+ * owner did not say what the level should have been.
+ */
+export function ownerWords(verdict) {
+	if (!verdict?.owner) return [];
+	const own = modelLevel(verdict);
+	const theirs = !own ? 'There was no verdict.'
+		: `${verdict.by?.startsWith('rule') ? 'A rule said' : 'The model said'}: ${LEVELS[own] ?? own}${own === verdict.level ? ' too' : ''}.`;
+	return [`You said: ${LEVELS[verdict.level] ?? verdict.level}.`, theirs];
 }
 
 /** A rule's name as words: "rule:resident" is "resident". */
@@ -128,6 +146,7 @@ export function whyRows(event, { subjects = [], zoneNames = [], zonesRevision = 
 	if (!verdict) return [];
 	const rows = [];
 	const picture = verdict.picture;
+	if (verdict.owner) rows.push(['Your answer', `${ownerWords(verdict).join(' ')} Yours is the one this event shows.`]);
 	if (verdict.stands === 'picture' && picture?.seen) {
 		rows.push(['In the pictures', picture.seen]);
 		const shown = subjects.find((s) => s.id === picture.subject);
@@ -138,7 +157,10 @@ export function whyRows(event, { subjects = [], zoneNames = [], zonesRevision = 
 	}
 	rows.push(['Decided by', verdict.by?.startsWith('rule')
 		? `A fixed rule${ruleName(verdict.by) ? ` (${ruleName(verdict.by)})` : ''}, without asking the chat model.`
-		: verdict.level ? 'The chat model, from the facts below and the household notes.' : `The chat model was asked and gave no verdict: ${verdict.error ?? 'no answer'}.`]);
+		: modelLevel(verdict) ? 'The chat model, from the facts below and the household notes.'
+		: verdict.by || !verdict.owner ? `The chat model was asked and gave no verdict: ${verdict.error ?? 'no answer'}.` : 'Nobody yet: this event was never judged.']);
+	const told = verdict.corrections?.length ?? 0;
+	if (told) rows.push(['Your corrections', `The chat model was told about ${told === 1 ? 'one correction' : `${told} corrections`} you made on similar events.`]);
 	const dark = verdict.facts?.dark;
 	rows.push(['When', `${homeClock(event.started_at, event, true)}${dark === true ? ', dark' : dark === false ? ', daylight' : ''}`]);
 	rows.push(['Zones', zoneNames.length ? `${zoneNames.join(', ')} (revision ${zonesRevision})` : 'None drawn on this camera when it was tagged']);

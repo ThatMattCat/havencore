@@ -2,7 +2,7 @@
 // The Events page decides which event is open (from the address) and calls
 // open() and close(); the parts of the event view read `opened`.
 import { get, send, whyNot } from './api.js';
-import { clockOf } from './format.js';
+import { LEVELS, clockOf } from './format.js';
 import { trash } from './jobs.js';
 import { linksOf, subjectsOf } from './subjects.js';
 import { removeOne } from './work.svelte.js';
@@ -195,20 +195,25 @@ export const judge = (id) => act('judge', async () => {
 });
 
 /**
- * The owner's "was this right?". It is stored on the event and changes
- * nothing else. `right` is true, false, or undefined to keep the answer and
- * save only the note. `should` (none, notable, concern) is what the verdict
- * should have been; the worker stores it from step 11 on.
+ * The owner's "was this right?". It is stored on the event; the verdict
+ * itself is not changed. `right` is true, false, or undefined to keep the
+ * answer and save only the note. `should` (none, notable, concern) is what
+ * the verdict should have been: the event then shows that level as the
+ * owner's. `should` null takes that back and keeps "wrong" and the note.
+ * The answer is sent whole, so a note saved later keeps the level.
  */
 export const answer = (id, right, should) => act('answer', async () => {
 	try {
-		const body = { right: right ?? opened.detail?.feedback?.right ?? null, note: opened.said.trim() };
-		if (should !== undefined) body.should = should;
-		else if (right === false && opened.detail?.feedback?.should) body.should = opened.detail.feedback.should;
+		const stored = opened.detail?.feedback;
+		const body = { right: right ?? stored?.right ?? null, note: opened.said.trim() };
+		if (should) body.should = should;
+		else if (should === undefined && body.right === false && stored?.should) body.should = stored.should;
 		await send(`events/${id}/feedback`, body, 'PUT');
 		await open(id);
 		refresh();
-		if (right === undefined && should === undefined) show('Note saved.');
+		if (should) show(`Noted: it should have been ${LEVELS[should] ?? should}. This event now shows your answer.`);
+		else if (should === null) show('Your correction was removed.');
+		else if (right === undefined) show('Note saved.');
 	} catch (error) {
 		failed(id, error, `Could not save: ${error.message}`);
 	}
@@ -227,27 +232,52 @@ export const unanswer = (id) => act('answer', async () => {
 	}
 });
 
-// --- Corrections (step 11) ----------------------------------------------------
+// --- Corrections ----------------------------------------------------------------
 // The worker says in /health which corrections it accepts: `corrections`
-// lists `should`, `identity` and `species`. Until it does, the event view
-// shows none of their controls.
+// lists `should`, `identity` and `species`, and `animals` what an animal can
+// be said to be. A worker that does not say so gets none of the controls.
 
 /** Whether the worker accepts this correction: should, identity or species. */
 export const accepts = (what) => worker.health?.corrections?.includes(what) ?? false;
 
+/** What the owner can say an animal is, as the worker lists it. */
+export const animals = () => worker.health?.animals ?? [];
+
+// The worker judges the event again after a correction, unless the owner
+// said what the level should be.
+const judging = (found) => (found?.judging ? ' The event is being judged again.' : '');
+
 /**
  * Correct one subject. `what` is identity (`{ name: null }` for "not this
  * person", `{ confirm: true }` for "yes, them") or species (`{ wrong: true }`
- * or `{ name }`). The worker stores the owner's word and judges again.
+ * with `species` when the owner knows what it was). The worker stores the
+ * owner's word on this event only: no face is enrolled. True when stored.
  */
-export const correct = (id, subject, what, body, done) => act('correct', async () => {
+export async function correct(id, subject, what, body, done) {
+	let stored = false;
+	await act('correct', async () => {
+		try {
+			const found = await send(`events/${id}/subjects/${subject}/${what}`, body, what === 'identity' ? 'POST' : 'PUT');
+			stored = true;
+			await open(id);
+			refresh();
+			show(done + judging(found));
+		} catch (error) {
+			failed(id, error, `Not corrected: ${error.message}`);
+		}
+	});
+	return stored;
+}
+
+/** "Remove my correction": the subject says again what the analysis found. */
+export const uncorrect = (id, subject, what) => act('correct', async () => {
 	try {
-		await send(`events/${id}/subjects/${subject}/${what}`, body, what === 'identity' ? 'POST' : 'PUT');
+		const found = await send(`events/${id}/subjects/${subject}/${what}`, undefined, 'DELETE');
 		await open(id);
 		refresh();
-		show(done);
+		show(`Your correction was removed.${judging(found)}`);
 	} catch (error) {
-		fail(`Not corrected: ${error.message}`);
+		failed(id, error, `Not removed: ${error.message}`);
 	}
 });
 
@@ -311,7 +341,10 @@ export const restore = (id) => act('restore', async () => {
 // notice the end of an awaited analysis.
 onRefresh(async () => {
 	const row = worker.rowOf(opened.id);
-	if (row && opened.detail && row.state !== opened.detail.state) open(opened.id);
+	// Its state moved, or it has a newer verdict than the one on screen (a
+	// correction is followed by one a few seconds later).
+	const newer = Date.parse(row?.verdict?.at ?? '') > (Date.parse(opened.detail?.verdict?.at ?? '') || 0);
+	if (row && opened.detail && (row.state !== opened.detail.state || newer)) open(opened.id);
 	if (!watching) return;
 	const health = worker.health;
 	if (health.analysing === watching.id) watching.seen = true;
