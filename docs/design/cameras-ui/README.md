@@ -1178,3 +1178,56 @@ controls at 390 and 768 px with touch), one more in
 `tests/cameras-paging.test.js` (the restart), one in
 `tests/event-view.test.js` (the second `f`) and one in
 `tests/people-bulk.test.js` (a count's remembered width). 299 in all.
+
+### Notifications, as built
+
+Added on 2026-12-26, after the fourteen steps and outside the proposal.
+The [notifier](../../../services/camera/README.md#notifications) is in
+the agent and is off until the owner turns it on.
+
+- **Cameras → Settings → Notifications** (`settings/Notifications.svelte`,
+  `#notifications`), between Household notes and Storage. The master
+  switch comes first and states itself in a sentence: "Off: nothing is
+  sent. Decisions below show what would have been sent." Turning it on
+  asks once and says who will be told; turning it off is one press. The
+  switch is not part of **Save settings**, and cannot be turned on
+  while changes are unsaved.
+- **Two channels**, each a fieldset with the same controls: on or off,
+  the levels that notify, at most how many in one hour, and quiet hours
+  per level by the half hour on the home's clock, which is named.
+  **Phone app** lists the phones that hold Camera notifications and
+  says when the app has not registered for push or no push server is
+  set. **Speakers and displays** adds a sentence or a chime, volume,
+  "Say names aloud" (with what is spoken either way) and the targets:
+  Music Assistant speakers and displays that take announcements. A
+  chosen target that is no longer offered stays listed as "not found
+  now" so it can be removed.
+- **Test buttons**, one per channel, with "Sends one clearly labelled
+  test now, also while notifications are off" beside each. The answer
+  names who it reached and why not the others.
+- **Cameras**: a checkbox per watched camera.
+- **Recent decisions**: counts per day (phone, speaker, held back with
+  the reasons, level does not notify), then a row per event with its
+  time, camera, level, one line ("Would have notified: phone", "Not
+  notified: quiet hours") and what would have been said, linking to
+  the event. Events whose level simply does not notify are counted and
+  listed only on request. A deleted event has no link.
+- **Replay stored events in shadow**: the last 1 to 60 days with the
+  saved settings, the result in numbers, and its decisions as a second
+  list. It says it sends nothing.
+- **The mark on an event** (`NotifyMark.svelte`), under the verdict
+  line: the same one line and a link to the section. Nothing is shown
+  for an event from before notifications or while the agent cannot be
+  asked.
+- **Permissions** has **Camera notifications** under Camera events, off
+  for every phone.
+- Shared parts only (`panel`, `seg`, `rowlist`, `field`, `btn`,
+  `StatusPill`, `VerdictBadge`, `ConfirmDialog`, toasts). The words are
+  in `lib/cameras/notify.js`, the state in `lib/cameras/notify.svelte.js`.
+- Tests: `tests/notify-logic.test.js` (9), `tests/cameras-notify.test.js`
+  (11), one Permissions test in `tests/dashboard.test.js`, and two
+  states in `tests/polish.test.js` (the section turned on with every
+  kind of decision, and an event with its mark). 335 in all.
+- Not built: a notification's own page, rules by zone, and anything on
+  the phone.
+

@@ -105,7 +105,7 @@ still unverified.
   so the position is not known. **Unverified:** a real stranger, a
   person inside a drawn property or door area, and a verdict for an
   event opened by a sensor (one manual recording got its verdict by
-  itself). Nothing is notified. See the
+  itself). The worker notifies nobody. See the
   [worker notes](../services/camera/README.md#live-worker).
 - **Better verdict inputs.** Done on 2026-12-25, four changes.
   **Standing people:** a person track that never moved is kept as a
@@ -179,7 +179,22 @@ still unverified.
   [paired routes](api-reference.md#paired-camera-events) with a
   per-camera permission and an Android **Events** tab. It has not run
   on a phone.
-- **Alerts.** None from this worker. Existing routines remain in charge.
+- **Notifications.** Built and deployed on 2026-12-26, **switched
+  off**: nothing is sent until the owner turns it on under Cameras →
+  Settings → Notifications. The agent, not the worker, follows judged
+  events and records what it would have sent
+  ([notes](../services/camera/README.md#notifications)). A replay in
+  shadow over the 115 stored events (101 visits; 8 `concern`, 2
+  `notable`, 105 `none`) with the default settings: the phone channel
+  would have sent 7, all on 2026-12-25, one more was the same visit,
+  107 were below the level; the speaker channel is off. Nothing was
+  delivered: no phone holds Camera notifications, ntfy's count of
+  published messages did not move and no speaker was called.
+  **Unverified:** everything on a real device. No hint has reached a
+  phone, no sentence or chime has played on a speaker, the test buttons
+  have not been pressed, and the Android app does not read these
+  notifications yet. The older camera routines are separate and
+  unchanged.
 
 Run and change it with the [live worker notes](../services/camera/README.md#live-worker).
 The earlier shadow, pilot and visit code was removed on 2026-12-24,

@@ -863,6 +863,64 @@ time and goes on when the page that started it is closed.
   for a list row, `size=2` on a screen of two or more device pixels per
   CSS pixel.
 
+### Camera notifications
+
+The dashboard's Cameras → Settings → Notifications section uses
+`/api/camera-notify`. See [how notifications work](../services/camera/README.md#notifications).
+They are **off by default**. Like [Permissions](#dashboard-permissions)
+it has **no login**: the page sends `X-HavenCore-Dashboard: camera-notify`,
+and the agent refuses cross-site browser requests and requests that
+carry an Authorization header. Answers are `no-store`.
+
+| Request relative to `/api/camera-notify` | Result |
+|---|---|
+| `GET` | `settings`, `defaults`, `mode` (`shadow` while off, `live` while on), `follower` (`running`, `last_poll`, `worker`), `home` (`zone`, `time`), `fresh_minutes`, `cameras`, `phones` that hold the permission (`label`, `cameras`, `push`), `displays` that take announcements (`name`, `state`), `hints_ready`, the last `replay` and `max_replay_days`. No pairing id, endpoint or token |
+| `PUT /settings` | Replace the settings. The body is the whole `settings` object with the `revision` it was read at. 422 with the field and the reason; 409 when the revision is stale |
+| `GET /decisions?limit=&before=&everything=&replay=` | `decisions`, newest first, and `days` (counts per home-clock day, channel and reason). Without `everything=true` an event whose level simply does not notify is counted and not listed. `replay=true` lists the last replay instead |
+| `GET /events?ids=a,b` | What was decided for up to 200 events, per channel: the mark beside an event's verdict |
+| `POST /replay` | Body `{"days": 1..60}`. Decides the stored events of those days again in shadow and returns the numbers. Sends nothing. 503 while the worker does not answer |
+| `POST /test` | Body `{"channel": "phone"}` or `{"channel": "speaker"}`. Sends one labelled test now, also while notifications are off. Answers `sent`, `results` per target and a `problem` sentence when there is nobody to send to |
+
+`settings`:
+
+```json
+{
+  "enabled": false,
+  "cameras": {"back_yard": false},
+  "phone": {
+    "enabled": true, "levels": ["concern"], "max_per_hour": 4,
+    "quiet": {"concern": {"on": false, "start": "22:00", "end": "07:00"},
+              "notable": {"on": true, "start": "22:00", "end": "07:00"}}
+  },
+  "speaker": {
+    "enabled": false, "levels": ["concern"], "max_per_hour": 2,
+    "quiet": {"concern": {"on": true, "start": "22:00", "end": "07:00"},
+              "notable": {"on": true, "start": "22:00", "end": "07:00"}},
+    "mode": "speak", "targets": [], "say_names": false, "volume": null
+  },
+  "revision": 0
+}
+```
+
+`enabled` is the master switch. `cameras` lists only cameras turned
+off or on by hand; an unlisted camera notifies. `levels` holds
+`concern`, `notable` or both. Quiet hours are `HH:MM` on the home's
+clock and may pass midnight; equal times mean the whole day.
+`max_per_hour` is 1 to 30. `mode` is `speak` or `chime`, `targets` at
+most 8 speaker or display names, `volume` 1 to 100 or null for the
+speaker's own. Unknown fields are refused.
+
+One decision: `id`, `event`, `visit`, `camera`, `level`, `mode`
+(`shadow`, `live`, `replay` or `test`), `at`, `gone` (the event was
+deleted since) and `channels`, with `phone` and `speaker` each holding
+`send`, `reason`, `note`, `devices` (labels), `text` (what was or would
+have been said), `previous_level`, `more` and `delivery` (per target,
+once tried).
+`reason` is `first`, `escalation` or `test` when `send` is true, else
+one of `no_verdict`, `channel_off`, `camera_off`, `below_level`,
+`owner_lowered`, `visit_told`, `quiet_hours`, `no_device`,
+`rate_limit`, `missed`, `late`. Decisions are kept for 30 days.
+
 ### Dashboard camera overview
 
 The dashboard's **Cameras → Settings → Stills and locations** list uses the existing HA
@@ -1201,6 +1259,78 @@ without scores. Request lines stay out of the agent and
 gateway access logs, like every other paired route. Nothing is written.
 Delete, enrol, analyse again, judge again, feedback, notes and zones
 remain [dashboard actions](#camera-events).
+
+### Paired camera notifications
+
+A personal phone reads its own camera notifications through four
+routes. They need **Camera notifications** for that phone, which
+requires [Camera events](#paired-camera-events) with at least one
+camera. Both are off by default. See
+[camera notifications](companion-pairing.md#camera-notifications) for
+the whole contract: the hint, the order of calls, collapsing and expiry.
+
+| Request relative to `/api/companion/pairing` | Result |
+|---|---|
+| `POST /camera-notifications` | Body `{"endpoint": "<UnifiedPush URL>"}` or `{"endpoint": null}`. Stores where this phone's hints go and returns `{"notifications": [...], "push": bool}`: every notification not yet seen and not yet expired, newest first, at most 100. `push` says whether the endpoint was accepted |
+| `GET /camera-notifications?limit=50&unseen=false` | `{"notifications": [...]}`, newest first, the last 7 days. `limit` 1 to 100. `unseen=true` gives only those not seen and not expired |
+| `GET /camera-notifications/{id}` | One notification by the `id` a hint carried |
+| `POST /camera-notifications/seen` | Body `{"ids": ["<uuid>", ...]}`, 1 to 100. Returns `{"seen": n}`, the number newly marked. Ids of other phones and unknown ids count as 0 |
+
+One notification:
+
+```json
+{
+  "id": "0d6a6a3e-7f0e-4d0b-9a55-3f2d1c9b8e11",
+  "kind": "first",
+  "visit": "20270112-032110-porch",
+  "event": "20270112-032110-porch",
+  "camera": "porch",
+  "camera_name": "Front porch",
+  "started_at": "2027-01-12T03:21:10-08:00",
+  "level": "concern",
+  "current_level": "concern",
+  "previous_level": null,
+  "sentence": "An unknown person stood at the door for two minutes.",
+  "more": 0,
+  "thumb": "/api/companion/pairing/camera-events/20270112-032110-porch/thumb.jpg?kind=subject&size=1&v=3",
+  "created_at": "2027-01-12T03:25:02-08:00",
+  "expires_at": "2027-01-13T03:25:02-08:00",
+  "seen_at": null
+}
+```
+
+- `id` is the dedupe key. It never changes and is what a hint carries.
+- `kind` is `first`, `escalation` (the visit was told before at
+  `previous_level` and has risen to `level`) or `test`.
+- `visit` is the collapse key: notifications with the same `visit`
+  are one visit, and the newest replaces the earlier on the phone.
+- `level` is the level it was told at. `current_level` is the event's
+  level now, which the owner may have corrected since.
+- `sentence` is the verdict's sentence as it stands now, or null.
+- `more` counts events the hourly limit held back since this phone's
+  channel last sent: show "3 more events since".
+- `thumb` is a path on the same origin, the paired
+  [small picture](#small-pictures-on-a-phone), or null.
+- Times are ISO 8601 on the home's clock with its offset.
+- A `test` has null `visit`, `event`, `camera`, `camera_name`,
+  `started_at`, `level`, `current_level` and `thumb`, and a fixed
+  `sentence` that says it is a test.
+
+Every answer carries `Cache-Control: private, no-store` and
+`X-Content-Type-Options: nosniff`. The permission is checked before the
+worker is asked and again after it answers. A notification whose event
+was deleted, or is in Recently deleted, is left out of lists and is 404
+by id. So is one on a camera withdrawn from the phone since.
+
+| Status | `detail` | Meaning |
+|---|---|---|
+| 401 | | No or unknown paired credential, or the pairing was revoked |
+| 403 | `HTTPS required` | Not through the trusted HTTPS gateway |
+| 403 | `notify_access_required` | A display, a phone without Camera notifications or without an event camera, or the permission was withdrawn while the worker answered |
+| 404 | `not_found` | Unknown id, another phone's, older than 7 days, or its event is gone |
+| 422 | | A malformed body, id or query |
+| 502 | `camera_error` | The worker answered with something else than a list |
+| 503 | `camera_unavailable` | The worker did not answer. Try again later; nothing is lost |
 
 ### Kiosk conversations
 

@@ -292,7 +292,10 @@ earlier shadow, pilot and Coral work was removed in 0.35.25 and is in git histor
   - **Not done.** Appearance is never compared across cameras.
 - **Is this a concern.** [`verdict.py`](haven_camera/verdict.py) gives
   every finished event a verdict after analysis and tagging. It is stored
-  and shown. Nothing is notified and Home Assistant is not touched.
+  and shown. The worker notifies nobody and Home Assistant is not
+  touched. The agent reads the stored level for its
+  [notifications](#notifications), which are off until the owner turns
+  them on.
   - **Stored** as `verdict` in `event.json`: `level` (`none`, `notable`,
     `concern`, or null for "no verdict"), `reason` (one plain sentence,
     letters, digits and simple punctuation only), `by` (`rule:<name>` or
@@ -651,7 +654,7 @@ earlier shadow, pilot and Coral work was removed in 0.35.25 and is in git histor
   [`corrections.py`](haven_camera/corrections.py). Three things can be
   corrected on a stored event. `/health` lists them as `corrections`
   (`should`, `identity`, `species`), with `animals`, what an animal can
-  be said to be. Nothing is notified, no face is enrolled and the face
+  be said to be. No face is enrolled and the face
   service is never asked: "Who is this?" is the way to teach recognition.
   - **`should`: what the verdict should have been.** With `"right":
     false`, `PUT /events/<id>/feedback` takes `"should"`: `none`,
@@ -1012,3 +1015,83 @@ share. It is off until `CAMERA_ARCHIVE` is set.
   were archived within 20 s of the mount returning, without a restart.
   Deleting an archived event and a hung (not unmounted) share were only
   exercised in the unit tests.
+
+## Notifications
+
+The worker never notifies and holds no phone's permissions. The agent
+does it, in `services/agent/selene_agent/camera_notify/`, and it is
+**off by default**: nothing is sent until the owner turns it on in
+Cameras → Settings → Notifications on the dashboard. While it is off
+the agent still decides for every event and records what it would have
+sent, or why not ("shadow"). The page lists those decisions, and each
+event says it beside its verdict.
+
+- **Following.** A task in the agent (`follower.py`) reads
+  `GET /events/changes` every 5 s, and the newest 500 rows at its start
+  and whenever the worker restarted. An event is decided once it is
+  finished and has a verdict. The worker needs no change and is never
+  written to.
+- **Restarts.** What was decided is in the agent's database, per event,
+  so a restart of either side sends nothing twice. An event first seen
+  more than 15 minutes after it ended (`FRESH`) is recorded as `missed`
+  (it ended while the agent or the worker was away) or `late` (its
+  verdict came late) and is never sent. A finished event without a
+  verdict waits for one for 15 minutes, then is recorded as
+  `no_verdict`. Events from before the feature first ran are noted
+  silently and never listed.
+- **Level.** The event's level as the list shows it: the owner's
+  answer when a verdict was corrected, else the model's or rule's. A
+  failed or missing verdict never notifies.
+- **One per visit.** A visit is a chain of linked events on one camera
+  (`linked.previous`), and its key is the id of the chain's first
+  event. A visit is told once per channel. It is told again only when a
+  later event of it has a higher level (`notable` then `concern`), and
+  says so.
+- **The order of the checks**, per channel; the first that applies is
+  the recorded reason: `no_verdict`, `channel_off`, `camera_off`,
+  `below_level` (or `owner_lowered` when the owner's answer is what
+  lowered it), `visit_told`, `quiet_hours`, `no_device`, `rate_limit`,
+  else `send` as `first` or `escalation`. In shadow nobody to tell is a
+  note on the decision, not a reason, so the list stays useful before
+  any phone is chosen.
+- **Settings**, stored in the agent's database (`agent_state` key
+  `camera_notify_settings`), not the environment. Master switch: off.
+  Per camera: on unless turned off. Phone: on, `concern` only, no quiet
+  hours for `concern`, `notable` silent 22:00 to 07:00, at most 4 an
+  hour. Speaker: off, `concern` only, silent 22:00 to 07:00 for both
+  levels, at most 2 an hour, a spoken sentence, no targets, names not
+  said. Quiet hours are on the home's clock (`CURRENT_TIMEZONE`). What
+  the hourly limit holds back is counted on the next notification ("3
+  more events since").
+- **Phone.** Each phone that holds
+  [Camera notifications](../../docs/companion-pairing.md#camera-notifications)
+  for that camera gets a row in its inbox and a content-free hint
+  through ntfy (`{"type":"camera_hint","id":"<uuid>"}`). The phone
+  fetches the notification over its paired HTTPS route, where the
+  permission is checked again. A hint is tried at most 3 times within
+  10 minutes. Nothing about the event passes through ntfy.
+- **Speaker.** The same code as the `speaker_announce` tool, called in
+  the agent without the model: Music Assistant first, then a paired
+  display that holds "Assistant announcements". One attempt per target.
+  A display that is quiet, busy or offline is skipped and nothing is
+  queued. The spoken sentence has letters, digits and simple
+  punctuation only: "A concern at the Front camera: a person." The
+  verdict's own sentence, which can name people, is added only with
+  "Say names aloud". The chime is a two-note sound the agent makes
+  itself; no speaker has played it yet.
+- **Test buttons** send one labelled test to the phones or the chosen
+  speakers, also while notifications are off. Nothing else can send
+  while they are off.
+- **Replay in shadow** (`POST /api/camera-notify/replay`) goes over the
+  stored events of the last 1 to 60 days with the settings saved now,
+  each decided 90 seconds after its end, and stores the decisions as
+  mode `replay`. It reads the worker's list only and has no path to a
+  phone or speaker.
+- **Logs** carry event ids and reason codes only:
+  `[camera-notify] <event id> shadow phone=send:first speaker=skip:channel_off`.
+- **Not done.** Rules by zone tag, area or dwell time. One visit across
+  two cameras. An alert while an event is still recording.
+
+Routes: [dashboard](../../docs/api-reference.md#camera-notifications),
+[paired phone](../../docs/api-reference.md#paired-camera-notifications).
+Tests: `services/agent/tests/test_camera_notify_*.py`.

@@ -74,8 +74,9 @@ CLI display assignment switches it to individual access.
 Home inventory exposes all device states. People access covers detection
 history and photos from every camera. Read the sections below before
 granting these permissions. General Android permissions and local opt-ins
-remain under device control. No starter role includes guided enrollment
-or [camera events](#camera-events-on-a-phone). Add them to one phone or
+remain under device control. No starter role includes guided enrollment,
+[camera events](#camera-events-on-a-phone) or
+[camera notifications](#camera-notifications). Add them to one phone or
 to a role of your own.
 
 ## Owner commands
@@ -667,6 +668,102 @@ and a video that is being sent is cut short. Neither can recall what
 the phone already received. The app keeps pictures and video in memory
 only and shows them on an unlocked personal phone, never on a shared
 display.
+
+## Camera notifications
+
+**Camera notifications** lets one personal phone be told about events
+on the cameras it may already see. It is a separate permission from
+[Camera events](#camera-events-on-a-phone), requires it, and is off for
+every pairing and on no starter role. A shared display cannot have it.
+Seeing a camera's events never turns it on.
+
+Two things must both be on before a phone is told anything:
+
+1. **The phone's permission.** In [Permissions](#dashboard-permissions),
+   select the phone, turn on **Camera notifications** in the Home group
+   (under Camera events) and save. Removing every event camera or
+   turning Camera events off clears it, and the hint destination with it.
+   A role of your own can carry it; no starter role does. There is no
+   owner command for it.
+2. **The master switch** in the dashboard's Cameras → Settings →
+   Notifications, which is off by default. That section also sets the
+   levels, quiet hours, cameras and the hourly limit, and has a test
+   button. See [how it decides](../services/camera/README.md#notifications).
+
+`GET /me` does not list this permission, for the same reason as Camera
+events. The app calls `POST /camera-notifications` and reads 403
+`notify_access_required` as "not granted".
+
+### What travels where
+
+- **The hint.** When a notification is queued the agent POSTs to the
+  phone's UnifiedPush endpoint exactly
+  `{"type":"camera_hint","id":"<notification uuid>"}`. Nothing else:
+  no camera, time, level, sentence or name passes through ntfy. The
+  endpoint must be a single topic on `REMINDER_NTFY_ORIGIN`, as for
+  [private reminders](#private-reminders-hc-04), with no redirects and
+  no fallback to general push. While that variable is empty no hint is
+  sent and the phone learns of a notification only when it asks.
+- **The pickup.** The phone fetches the notification over its paired
+  HTTPS credential, where the permission is checked for every request.
+  The answer is `private, no-store`.
+- **The picture and the clip** come from the existing
+  [paired event routes](api-reference.md#paired-camera-events), by the
+  `thumb` path and the `event` id.
+
+### The contract for the app
+
+Routes, fields and errors are in the
+[API reference](api-reference.md#paired-camera-notifications). All
+paths are under `/api/companion/pairing`.
+
+1. **Register and catch up.** With push enabled and at every app start,
+   `POST /camera-notifications` with `{"endpoint": "<UnifiedPush URL>"}`
+   (or `null` when push is off, which stops hints). The answer holds
+   every notification this phone has not seen and that has not expired.
+   `push: false` means the endpoint was not accepted (wrong origin, or
+   the server has none set); the list is still good.
+2. **On a hint** `{"type":"camera_hint","id":"..."}`: fetch
+   `GET /camera-notifications/{id}`. On 404 show nothing (the event
+   was deleted or the camera withdrawn). On 403 show nothing and stop
+   until the next app start. On 502, 503 or a network error try again
+   later, or let the next `POST /camera-notifications` catch up. An
+   unknown `type` is ignored. A hint is sent at most 3 times for one
+   notification and can arrive twice.
+3. **Dedupe** by `id`: never show the same `id` twice.
+4. **Collapse** by `visit`: post the system notification under a tag
+   made from `visit`, so an `escalation` replaces the visit's earlier
+   notification. For an escalation say that it rose: "Now a concern
+   (was notable)". With `more` above 0 add "3 more events since".
+5. **Show** `camera_name`, the time from `started_at` (already the
+   home's clock; show its wall-clock time whatever the phone's zone),
+   `level`, `sentence` and the picture at `thumb`. Open the event with
+   the `event` id in the Events screen. Fetch the picture with the
+   paired credential; do not put the sentence or picture where a locked
+   screen shows it unless the owner chose that on the phone.
+6. **Expire.** Do not alert for a notification after `expires_at`
+   (24 hours after it was made). It stays in the list for 7 days.
+7. **Mark seen** with `POST /camera-notifications/seen` when the
+   notification is opened or dismissed. A seen one is not returned by
+   step 1 again. Seen is this phone's own; it changes nothing for
+   another phone or the dashboard.
+8. **History.** `GET /camera-notifications?limit=50` for a list screen,
+   newest first.
+9. **A test** (`kind: "test"`) has no event: show its `sentence` and
+   offer nothing to open.
+
+**Ordering.** Lists are newest first by `created_at`. Hints are sent in
+the order the notifications were made and may arrive out of order or
+not at all; step 1 is the source of truth.
+
+**Withdrawal.** After the owner turns the permission off, withdraws a
+camera or revokes the pairing, no further hint is sent and every route
+answers 403 or 401 at the next request. That cannot recall what the
+phone already showed. Keep sentences and pictures in memory only.
+
+The agent keeps an inbox row per phone and notification (an event id
+and a level, no sentence) for 7 days. Its logs carry event ids and
+reason codes only.
 
 ## Phone camera setup
 

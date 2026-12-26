@@ -87,7 +87,7 @@ The earlier shadow, pilot and visit work was removed on 2026-12-24. It is in git
    from the stored video, a wide frame and a close crop. The model
    confirms or changes the level and says what it sees. It is told never
    to identify people from pictures. `CAMERA_VERDICT_PICTURES=0` keeps
-   verdicts to text. Verdicts are stored and shown. Nothing is notified. See the
+   verdicts to text. Verdicts are stored and shown. The worker notifies nobody. See the
    [worker notes](../../../services/camera/README.md#live-worker) for the
    prompt's inputs, the measurements and the known weak points.
 9. **Empty events.** When the first analysis of a new recording finds no
@@ -187,8 +187,13 @@ analysed again so the name can appear.
 **Stills and locations** under Settings is separate. It lists Home Assistant cameras, shares
 chosen stills on the dashboard and sets [locations for routines](../agent/autonomy/cameras.md).
 
-This worker sends no alerts. The existing [camera routines](../agent/autonomy/cameras.md)
-remain in charge. A paired phone with the
+This worker sends no alerts. The agent can notify about a finished,
+judged event: a hint to chosen phones, a sentence or chime on chosen
+speakers, once per visit. It is **off by default** and nothing is sent
+until the owner turns it on under Cameras → Settings → Notifications.
+While off, the page lists what would have been sent and why not. See
+[notifications](../../../services/camera/README.md#notifications). The existing [camera routines](../agent/autonomy/cameras.md)
+are separate and unchanged. A paired phone with the
 [Camera events](../../companion-pairing.md#camera-events-on-a-phone)
 permission reads the events, clips, small pictures and face pictures
 through the agent. It cannot change anything.

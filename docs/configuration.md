@@ -154,7 +154,7 @@ Every finished event gets an "is this a concern" verdict. Rules decide
 the clear cases. The rest is one short text question to the chat model
 at `CAMERA_VERDICT_URL`, one at a time. It must accept images for the
 second look and the species question. The verdict is stored and shown
-on the dashboard. It notifies nobody. `CAMERA_VERDICT=0` turns it off.
+on the dashboard. The worker notifies nobody. `CAMERA_VERDICT=0` turns it off.
 When the model does not answer within `CAMERA_VERDICT_TIMEOUT_S`, the
 event stores "no verdict" with the reason and is otherwise unchanged.
 A `notable` or `concern` verdict gets a second look with two pictures
@@ -165,6 +165,13 @@ endpoint is asked for an animal's species when the detector cannot
 settle it. After changing these variables run
 `docker compose up -d --no-deps camera`.
 See the [worker notes](../services/camera/README.md#live-worker).
+
+[Camera notifications](../services/camera/README.md#notifications) have
+no environment variable. The master switch (off by default), levels,
+quiet hours, cameras and speakers are set on the dashboard under
+Cameras → Settings → Notifications and stored in the agent's database.
+Quiet hours follow `CURRENT_TIMEZONE`. A hint to a phone needs
+`REMINDER_NTFY_ORIGIN`.
 
 ```bash
 # Camera worker (compose `camera` service). All optional.
@@ -554,7 +561,7 @@ and the trusted proxy address together. Recreate the affected containers.
 
 | Agent setting | Default | When to set it |
 |---|---|---|
-| `REMINDER_NTFY_ORIGIN` | Empty | Exact trusted ntfy origin, including any port, for content-free [private reminder hints](companion-pairing.md#private-reminders-hc-04). The topic must accept an unauthenticated POST. Without hints, open the app with push enabled for pickup. |
+| `REMINDER_NTFY_ORIGIN` | Empty | Exact trusted ntfy origin, including any port, for content-free [private reminder hints](companion-pairing.md#private-reminders-hc-04) and [camera notification hints](companion-pairing.md#camera-notifications). The topic must accept an unauthenticated POST. Without hints, open the app with push enabled for pickup. |
 | `SPEAKER_AUDIO_ORIGIN` | Empty | HTTPS origin accessible to [direct HA speakers](companion-pairing.md#speaker-playback-hc-13). Android receivers use the paired gateway independently. |
 
 Recreate the agent after editing `.env`. Issue invitations and grant access

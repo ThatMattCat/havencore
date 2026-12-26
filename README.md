@@ -33,7 +33,7 @@ You can [run a smaller model](#running-it) on a single 24 GB card.
 
 ## Cameras
 
-HavenCore records what happens outside the house, works out what each recording shows and says whether it is worth your attention. Three panoramic cameras are watched: one at the front and two over the back yard. Everything runs on the server in the shed. No video leaves the house, and **no notification or alert is sent for an event**. You read the results on the dashboard when you choose to.
+HavenCore records what happens outside the house, works out what each recording shows and says whether it is worth your attention. Three panoramic cameras are watched: one at the front and two over the back yard. Everything runs on the server in the shed. No video leaves the house. **Notifications are off by default: nothing is sent for an event until the owner turns them on**, and until then you read the results on the dashboard when you choose to. What exists, switched off: a hint with no content to chosen phones and a spoken sentence or chime on chosen speakers, once per visit, for the levels, hours and cameras set under Cameras → Settings → Notifications. While off, that page lists what would have been sent and why not.
 
 ![Cameras with the day's events listed on the left and, on the right, an open event judged Notable: a drawn courier at a front door with boxes, a path and zone outlines over the picture](docs/images/cameras.png)
 
@@ -160,7 +160,7 @@ The [Android app](https://github.com/ThatMattCat/havencore-companion-app) has tw
 
 **Camera access** is per device. A personal phone needs a [grant for each Home Assistant camera](docs/companion-pairing.md#camera-and-people-access-hc-16) and a separate one for people and detections. Shared displays have their own live view permissions.
 
-[**Camera events**](https://github.com/ThatMattCat/havencore-companion-app#camera-events) is a read-only screen for a paired phone that has the per-camera [Camera events permission](docs/companion-pairing.md#camera-events-on-a-phone), which is off by default. It lists recorded events with a small picture of the subject that mattered, the verdict and its sentence, and plays the clip with boxes, paths and zone shapes drawn over it. Nothing can be changed or deleted from the phone, and no notification is sent for an event. It is installed on a phone and a tablet and plays real clips; the overlays have not yet been checked against real clips on a device. The app's earlier Camera visits, rules, alerts and setup screens [are gone](docs/companion-pairing.md#phone-camera-setup).
+[**Camera events**](https://github.com/ThatMattCat/havencore-companion-app#camera-events) is a read-only screen for a paired phone that has the per-camera [Camera events permission](docs/companion-pairing.md#camera-events-on-a-phone), which is off by default. It lists recorded events with a small picture of the subject that mattered, the verdict and its sentence, and plays the clip with boxes, paths and zone shapes drawn over it. Nothing can be changed or deleted from the phone. The app does not show event notifications yet: the server side [is built and switched off](docs/companion-pairing.md#camera-notifications). It is installed on a phone and a tablet and plays real clips; the overlays have not yet been checked against real clips on a device. The app's earlier Camera visits, rules, alerts and setup screens [are gone](docs/companion-pairing.md#phone-camera-setup).
 
 Open [Permissions](docs/companion-pairing.md#dashboard-permissions) to invite a device, edit roles or revoke access. Match the full pairing ID before saving. **Anyone who can reach the dashboard can change access.** Keep the gateway and direct service ports on a trusted network.
 
@@ -180,7 +180,7 @@ The [camera worker](services/camera/README.md#live-worker) reads two RTSP stream
 - **One subject per person.** Broken tracks are joined by time, position, clothing colour and the face vote. The tracks themselves are kept as tracked.
 - **Faces.** Every full-resolution frame of a person track is measured by the face service. The best three views are matched. Views that disagree name nobody.
 - **Zones.** Areas and lines are applied to stored tracks, so changed shapes re-tag old events without reading video.
-- **Verdict.** Rules first, then one text question to the chat model, then a second look with two pictures for anything notable. The answer is checked before it is stored, and it never notifies.
+- **Verdict.** Rules first, then one text question to the chat model, then a second look with two pictures for anything notable. The answer is checked before it is stored. The worker never notifies; the agent's [notifications](services/camera/README.md#notifications) read the stored level and are off until the owner turns them on.
 - **Storage.** Recordings with nothing moving keep only a report and a thumbnail. Finished events move from a 50 GB local buffer to a network share, and the oldest are deleted past a size limit.
 
 ### Single-process, event-driven agent orchestrator

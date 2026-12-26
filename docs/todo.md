@@ -189,14 +189,35 @@ cameras. Frigate stays the independent recorder. Build in this order:
      itself.
    - A second look that failed because no picture could be cut, or
      whose answer was refused twice, is not tried again on its own.
-6. **Notifications.** Only after the owner asks for them. Replaces the
-   older snapshot-based alert routines. A rule can match on the
-   `verdict.level` of an `/events` row. The owner decides which levels
-   notify, where, and the quiet hours. Rules can also match on the `zones`
-   of an `/events` row without opening the report: its `tags` (such as
-   `at_door`, `on_property`, `crossed_onto`, `on_street`) cover the
-   moving subjects that were not ignored. Rules by area name or dwell
-   time need the per-subject `stays`.
+6. **Notifications.** Built on 2026-12-26 and deployed **switched
+   off**: nothing is sent until the owner turns it on in Cameras →
+   Settings → Notifications. The agent follows the worker's judged
+   events and records for each what it would have sent and why not
+   ([how it works](../services/camera/README.md#notifications),
+   [dashboard routes](api-reference.md#camera-notifications),
+   [the phone's contract](companion-pairing.md#camera-notifications)).
+   One notification per visit, again only when its level rises. Levels,
+   quiet hours, cameras and an hourly limit are set per channel. Two
+   channels: a content-free hint to phones that hold the per-phone
+   **Camera notifications** permission, and a spoken sentence or chime
+   on chosen Music Assistant speakers and announcement displays. Still
+   open:
+   - The owner tunes the household notes and zones with the shadow
+     decisions, then turns it on. Nothing has been sent to a real phone
+     or speaker, by test button or otherwise.
+   - The Android app does not fetch or show these notifications yet.
+     Until it does, the phone channel reaches nobody.
+   - A phone hint needs `REMINDER_NTFY_ORIGIN`, which is empty on this
+     host. Without it a phone learns of a notification only when the
+     app asks.
+   - The chime is a two-note sound made by the server. It has not been
+     heard on any speaker; Music Assistant taking a WAV announcement is
+     unchecked.
+   - Rules match on the verdict's level and the camera only. Rules by
+     zone tag (`at_door`, `on_property`), area name or dwell time are
+     not built.
+   - Notifications are per camera: a person who walks from the front to
+     the back yard is two visits.
 7. **Phone playback.** Built on 2026-12-25, not yet deployed or tried on
    a phone: five read-only [paired routes](api-reference.md#paired-camera-events),
    the per-camera [Camera events](companion-pairing.md#camera-events-on-a-phone)
@@ -282,11 +303,17 @@ cameras. Frigate stays the independent recorder. Build in this order:
    - Every list in the Android app is not started. Paired phones are
      refused by the bulk routes.
 
+10. **Fast door alert.** Low priority; the owner said not yet. An early
+    alert on a zone rule (a person at the door) while an event is still
+    recording, before any verdict. Step 6 tells only finished, judged
+    events, so its first word comes a minute or more after the person.
+
 The paired visit, rule, alert and setup routes and the matching Android
 screens [are removed](havencore-project.md#paired-camera-clean-up). The
-phone's camera alert code was visit-specific and went with them. Build
-step 6 on the reminder pattern: a content-free push hint, then a
-paired HTTPS pickup of the event through the step 7 routes. The Fluent detector is now only the fallback while Home
+phone's camera alert code was visit-specific and went with them. Step 6
+is built on the reminder pattern: a content-free push hint, then a
+paired HTTPS pickup of the notification, with the picture and clip
+through the step 7 routes. The Fluent detector is now only the fallback while Home
 Assistant is away, so a better live model is not needed. Continuous recording remains a longer-term idea.
 
 ## Stretch goals

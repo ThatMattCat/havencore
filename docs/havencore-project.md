@@ -37,8 +37,10 @@ Also on 2026-12-24 the 22 paired visit, rule, alert and setup routes,
 their grants and CLI commands, and the Android screens that called them
 [were removed](api-reference.md#removed-paired-camera-routes). The phone's
 camera alert path was not kept: every part carried visit, rule or policy
-fields. A future event notification should follow the reminder path
-(content-free push hint, then paired HTTPS pickup), which is unchanged.
+fields. Event notifications were rebuilt on 2026-12-26 on the reminder
+path (content-free push hint, then paired HTTPS pickup), which is
+unchanged: see [camera notifications](companion-pairing.md#camera-notifications).
+They are off until the owner turns them on.
 The installed phone and tablet need the new Android build. Until then
 their old camera screens fail to load.
 
@@ -197,6 +199,18 @@ loopback HTTPS comparison of synthetic HEVC video and AAC audio. See
   matched the local build and the launcher resolved. See [build and
   test results](../../havencore-companion-app/docs/companion-roadmap.md#implementation-handoff).
   The tablet was unchanged. No on-device camera or pairing test.
+
+- **Camera notifications, 2026-12-26 UTC.** Built in the agent and
+  deployed switched off: rebuilt the agent image for the dashboard and
+  recreated only the agent. MCP tools, the camera worker and nginx were
+  not touched (the paired path was already covered). 11 MCP servers and
+  70 tools connected afterwards. The master switch is off and no phone
+  holds the new **Camera notifications** permission. A replay in shadow
+  over 115 stored events sent nothing; see
+  [status](next-steps.md#camera-goals-and-status). The
+  [contract for the Android app](companion-pairing.md#camera-notifications)
+  is written; the app side is not started. No notification test, no
+  speaker test, no client install.
 
 - **Camera dashboard, 2026-12-23 UTC.** Deployed server `46bedfe` with
   new dashboard assets on the rehearsed agent runtime. Recreated only
