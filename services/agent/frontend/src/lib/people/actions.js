@@ -283,3 +283,199 @@ export function result(outcome, { done, one, many, describe, suffix = '', gone }
 		clean,
 	};
 }
+
+/** Why the last review of one face was not undone. @param {string} status */
+export function undoFailure(status) {
+	return (
+		{
+			404: 'No longer exists',
+			409: 'Changed since it was listed',
+			410: 'Photo is no longer available',
+			unverified: 'Has no review to undo',
+		}[status] ?? 'Could not be confirmed'
+	);
+}
+
+/**
+ * @param {number} count  Faces whose last review will be undone.
+ * @returns {Confirmation}
+ */
+export function confirmUndo(count) {
+	return {
+		title: `Undo the review of ${plural(count, 'face')}?`,
+		lines: [
+			`${count === 1 ? 'This face goes' : `These ${count} faces go`} back to what ` +
+				`${count === 1 ? 'it was' : 'they were'} before the last review: an ignored face returns to Needs review ` +
+				'and a label is taken off.',
+			'Profiles stay saved. No reference photos are added.',
+		],
+		confirm: `Undo ${plural(count, 'review')}`,
+		destructive: false,
+	};
+}
+
+/** The status an item gets when a job was stopped before the item was sent. */
+export const STOPPED = 'stopped';
+
+/**
+ * Move the items a stopped job never sent from the answers to `skipped`,
+ * so a result says they were not sent and not that they failed.
+ * @param {Outcome} outcome
+ * @param {string} [mark]  The status those items carry.
+ * @returns {Outcome}
+ */
+export function settle(outcome, mark = STOPPED) {
+	const held = new Set(outcome.results.filter((item) => !item.ok && item.status === mark).map((item) => item.id));
+	if (!held.size) return outcome;
+	return {
+		...outcome,
+		results: outcome.results.filter((item) => !held.has(item.id)),
+		skipped: [...held, ...outcome.skipped],
+		stopped: true,
+	};
+}
+
+/**
+ * What deleting the selected detections would do, for the confirmation's
+ * list of facts. `row` may be a loaded row or one built with `rowOf`.
+ * @param {readonly { key: Key, row: { outcome?: string, review_state?: string, appearances?: number } }[]} entries
+ */
+export function deletePlan(entries) {
+	const go = entries.filter(({ key }) => !key.linked && key.revision !== null);
+	return {
+		items: go.map(({ key }) => ({ id: key.id, revision: /** @type {number} */ (key.revision) })),
+		named: entries.filter(({ key }) => key.linked).length,
+		waiting: go.filter(({ key }) => key.open).length,
+		ignored: go.filter(({ row }) => row.review_state === 'rejected').length,
+		noFace: go.filter(({ row }) => row.outcome === 'no_face').length,
+		grouped: go.filter(({ row }) => (row.appearances ?? 0) > 1).length,
+	};
+}
+
+/**
+ * The facts of a delete confirmation: what is in the selection that the
+ * owner might not expect, and what is skipped and why.
+ * @param {ReturnType<typeof deletePlan>} plan
+ * @returns {{ label: string, value: string, warn?: boolean }[]}
+ */
+export function deleteFacts(plan) {
+	const n = (/** @type {number} */ value) => value.toLocaleString('en');
+	return [
+		{ label: 'Events and their snapshots', value: n(plan.items.length) },
+		...(plan.noFace ? [{ label: 'Without a usable face', value: n(plan.noFace) }] : []),
+		...(plan.ignored ? [{ label: 'Ignored faces', value: n(plan.ignored) }] : []),
+		...(plan.waiting ? [{ label: 'Faces that still wait for a review', value: n(plan.waiting), warn: true }] : []),
+		...(plan.grouped ? [{ label: 'Best photo of a visit with more photos', value: n(plan.grouped), warn: true }] : []),
+		...(plan.named ? [{ label: 'Skipped: named faces, which are never deleted here', value: n(plan.named), warn: true }] : []),
+	];
+}
+
+const lower = (/** @type {string} */ text) => text.charAt(0).toLowerCase() + text.slice(1);
+
+/**
+ * A result as one line for a toast: what was done, what failed and why,
+ * what was skipped. "Deleted 29 of 30 face events. 1 not deleted: changed
+ * after it was listed. 1 skipped: has a name. Everything that is not done
+ * stays selected."
+ * @param {ReturnType<typeof result>} outcome
+ * @param {object} words
+ * @param {string} words.not  As in "not deleted", "not labeled".
+ * @param {{ count: number, why: string }[]} [words.skipped]  Items the action left out before it ran.
+ */
+export function resultText(outcome, { not, skipped = [] }) {
+	const parts = [outcome.headline];
+	for (const group of outcome.failed) parts.push(`${group.ids.length.toLocaleString('en')} ${not}: ${lower(group.reason)}.`);
+	for (const { count, why } of skipped) if (count) parts.push(`${count.toLocaleString('en')} skipped: ${why}.`);
+	parts.push(...outcome.notes);
+	return parts.join(' ');
+}
+
+/**
+ * What setting one access level on the selected profiles would do: which
+ * of them change, from what, and which have the level already.
+ * @param {readonly { id: string, access_level: string }[]} people  The selected profiles.
+ * @param {string} level  The level to set, or '' while none is chosen.
+ * @returns {{ change: string[], same: string[], from: [string, number][] }}
+ *   `from` counts the profiles that change by the level they have now, in first-seen order.
+ */
+export function accessPlan(people, level) {
+	/** @type {Map<string, number>} */
+	const from = new Map();
+	const moving = people.filter((person) => person.access_level !== level);
+	for (const person of moving) from.set(person.access_level, (from.get(person.access_level) ?? 0) + 1);
+	return {
+		change: moving.map((person) => person.id),
+		same: people.filter((person) => person.access_level === level).map((person) => person.id),
+		from: [...from],
+	};
+}
+
+/**
+ * The facts of the access level confirmation: how many profiles go from
+ * which level to which, and how many have it already. Before a level is
+ * chosen, what the selection holds now.
+ * @param {ReturnType<typeof accessPlan>} plan
+ * @param {string} level  '' while none is chosen.
+ * @param {(level: string) => string} words  A level as a person reads it.
+ * @returns {{ label: string, value: string, warn?: boolean }[]}
+ */
+export function accessFacts(plan, level, words) {
+	const n = (/** @type {number} */ value) => value.toLocaleString('en');
+	if (!level) return plan.from.map(([now, count]) => ({ label: `${words(now)} now`, value: n(count) }));
+	return [
+		...plan.from.map(([now, count]) => ({ label: `${words(now)} to ${words(level)}`, value: n(count) })),
+		...(plan.same.length ? [{ label: `Already ${words(level)}, left as they are`, value: n(plan.same.length) }] : []),
+	];
+}
+
+/**
+ * What deleting the selected reference photos leaves of a gallery.
+ * @param {readonly { id: string, source: string }[]} images  Every photo of the profile.
+ * @param {readonly string[]} ids  The photos to delete.
+ * @returns {{ ids: string[], total: number, left: number, automatic: number }}
+ */
+export function photoPlan(images, ids) {
+	const wanted = new Set(ids);
+	const go = images.filter((image) => wanted.has(image.id));
+	return {
+		ids: go.map((image) => image.id),
+		total: images.length,
+		left: images.length - go.length,
+		automatic: go.filter((image) => image.source === 'detection_auto').length,
+	};
+}
+
+/**
+ * The facts of a delete of reference photos: how many of how many, and
+ * what recognition of the person rests on afterwards.
+ * @param {ReturnType<typeof photoPlan>} plan
+ * @param {string} person
+ * @returns {{ label: string, value: string, warn?: boolean }[]}
+ */
+export function photoFacts(plan, person) {
+	const n = (/** @type {number} */ value) => value.toLocaleString('en');
+	return [
+		{ label: 'Reference photos deleted', value: `${n(plan.ids.length)} of ${n(plan.total)}` },
+		...(plan.automatic ? [{ label: 'Of them learned automatically', value: n(plan.automatic) }] : []),
+		plan.left
+			? { label: `Recognition of ${person} then rests on`, value: plural(plan.left, 'photo') }
+			: { label: `No reference photo remains: ${person} will not be recognised`, value: '0 photos', warn: true },
+	];
+}
+
+/**
+ * @param {string} person
+ * @returns {Confirmation}
+ */
+export function confirmDeleteProfile(person) {
+	return {
+		title: `Delete the profile of ${person}?`,
+		lines: [
+			'This permanently removes the profile, its reference photos and their entries in the face index. ' +
+				`The cameras will no longer recognise ${person}.`,
+			'Face events stay in Face events and lose this name. This cannot be undone.',
+		],
+		confirm: 'Delete profile',
+		destructive: true,
+	};
+}

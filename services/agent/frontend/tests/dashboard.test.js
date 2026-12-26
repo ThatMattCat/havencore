@@ -334,8 +334,8 @@ test('activity retains mixed outcomes and only counts reviews on this page', asy
 	});
 	await page.route('**/face/detections?*', route => route.fulfill({json: mixed}));
 	await page.goto(origin + '/people/detections');
-	await page.getByText(/Events shown · 9\s+Needs review · 1/).waitFor();
-	await cameraRender(page, 'detections', page.getByText(/Events shown · 9/));
+	await page.getByText('9 events · 1 needs review').waitFor();
+	await cameraRender(page, 'detections', page.getByText('9 events · 1 needs review'));
 	const rows = page.locator('article');
 	assert.deepEqual(await rows.locator('.name').allTextContents(), [
 		'No face detected', 'Unmatched face', 'Robin', 'Face quality too low', 'Profile unavailable',
@@ -421,7 +421,7 @@ test('review waits for the photo, previews the exact crop and labels without add
 	await page.getByText('Loading photo…').waitFor();
 	assert.equal(await button(page, 'Review face').count(), 0);
 	release();
-	await page.getByText('Faces shown · 1').waitFor();
+	await page.getByText('1 face to review').waitFor();
 	await cameraRender(page, 'inbox', button(page, 'Review face'));
 	await button(page, 'Review face').press('Enter');
 	const crop = page.getByAltText('Selected face for this review');
@@ -546,13 +546,13 @@ test('old responses still show activity and do not turn missing labels into revi
 		{...old, id:'known', person_name:'Robin', person_id:'sample', review_state:'confirmed'}
 	]}));
 	await page.goto(origin + '/people/detections');
-	await page.getByText(/Events shown · 3\s+Needs review · 0/).waitFor();
+	await page.getByText('3 events · 0 need review').waitFor();
 	assert.deepEqual(await page.locator('article .name').allTextContents(),
 		['No usable face', 'Uncertain identity', 'Robin']);
 	await page.locator('article button.thumb').first().click();
 	await page.keyboard.press('Escape');
 	await page.locator('main nav').getByText('Needs review').click();
-	await page.getByText('Faces shown · 0').waitFor();
+	await page.getByText('0 faces to review').waitFor();
 	await page.getByText(/lack review information/).waitFor();
 	assert.equal(await page.locator('article').count(), 0);
 	assert.ok(await page.getByRole('button', {name:'Rescan faces'}).isDisabled());
@@ -567,10 +567,10 @@ test('lost photos and stale reviews close the form and never replay the write', 
 		? route.fulfill({status:410}) : route.fulfill({path:'build/mark.svg'}));
 	await page.goto(origin + '/people/detections');
 	await page.getByText('Photo unavailable').waitFor();
-	await page.getByText(/Needs review · 0/).waitFor();
+	await page.getByText('1 event · 0 need review').waitFor();
 	await page.locator('main nav').getByText('Needs review').click();
 	await page.getByText(/Photo unavailable/).waitFor();
-	await page.getByText('Faces shown · 0').waitFor();
+	await page.getByText('0 faces to review').waitFor();
 	assert.equal(await page.locator('article').count(), 0);
 	missing = false;
 	await page.getByRole('button', {name:'Refresh'}).click();
@@ -601,15 +601,30 @@ test('cleanup explains the wider scope even when no faces need review', async t 
 	await page.getByPlaceholder('All cameras').fill('camera.demo');
 	await button(page, 'Preview cleanup').click();
 	await page.getByText(/5 events · 2 ignored · 3 without a face/).waitFor();
-	const prompts = [];
-	page.on('dialog', async dialog => {
-		prompts.push(dialog.message());
-		await dialog.accept(dialog.type() === 'prompt' ? 'wrong' : undefined);
-	});
+	// One dialog asks. Its list of what goes says how wide the scope is; no route
+	// takes the delete here, so a request would fail the test.
 	await remove.click();
-	await page.getByText(/confirmation text did not match/).waitFor();
-	assert.match(prompts[0], /events outside this queue/);
-	assert.match(prompts[1], /DELETE/);
+	const asked = page.getByRole('dialog');
+	await asked.getByRole('heading', {name:'Delete 5 events from camera.demo?'}).waitFor();
+	await asked.getByText(/events outside this queue/).waitFor();
+	await asked.getByText('This cannot be undone.', {exact:false}).waitFor();
+	assert.deepEqual(await asked.locator('.facts li').evaluateAll(list => list.map(el => [el.children[0].textContent, el.children[1].textContent, el.classList.contains('warn')])), [
+		['Scope', 'All unlinked activity', true],
+		['Camera', 'camera.demo', false],
+		['Ignored events', '2', false],
+		['Events without a face', '3', false],
+		['Never reviewed, deleted without a look', '3', true],
+		['Snapshot files, where no other event uses them', '4', false]
+	]);
+	assert.ok(await asked.evaluate(el => el.scrollWidth <= el.clientWidth));
+	assert.equal(await page.evaluate(() => document.activeElement.textContent.trim()), 'Cancel');
+	await page.keyboard.press('Enter');
+	await asked.waitFor({state:'detached'});
+	await remove.click();
+	await button(asked, 'Delete 5 events').waitFor();
+	await page.keyboard.press('Escape');
+	await asked.waitFor({state:'detached'});
+	assert.ok(await remove.isVisible());
 	await page.getByPlaceholder('All cameras').clear();
 	assert.ok(!await remove.isVisible());
 });
@@ -624,7 +639,7 @@ test('new profile and ignore target only the selected open review', async t => {
 	await page.getByRole('textbox').fill('  River  ');
 	await button(page,'Review label').click();
 	await button(page,'Save label').click();
-	await page.getByText('Faces shown · 1').waitFor();
+	await page.getByText('1 face to review').waitFor();
 	await page.getByText('Label saved for River. No reference photo was added.').waitFor();
 	state.result = {...empty, review_state:'rejected'};
 	await button(page,'Review face').click();
@@ -676,11 +691,17 @@ test('rescan previews first, restores a cancelled run and only applies on confir
 	assert.match(await panel.innerText(), /200 unmatched/);
 	assert.match(await panel.innerText(), /1 conflict/);
 	assert.ok(await page.locator('main').evaluate(el => el.scrollWidth <= el.clientWidth));
-	page.once('dialog', dialog => dialog.dismiss());
+	const asked = page.getByRole('dialog');
 	await button('Apply matches').click();
+	await asked.getByRole('heading', {name:'Confirm 2 previewed matches?'}).waitFor();
+	await asked.getByText('This updates Face events.', {exact:false}).waitFor();
+	assert.match(await asked.locator('.facts').innerText(), /Reference photos added\s+None/);
+	assert.ok(await asked.evaluate(el => el.scrollWidth <= el.clientWidth));
+	await button('Cancel').click();
+	await asked.waitFor({state:'detached'});
 	assert.deepEqual(writes, ['rescan-unknowns/preview', 'jobs/first/cancel', 'jobs/first/resume']);
-	page.once('dialog', dialog => dialog.accept());
 	await button('Apply matches').click();
+	await button('Confirm 2 matches').click();
 	await panel.getByText('2 confirmed').waitFor();
 	assert.equal(writes[3], 'jobs/first/apply');
 	assert.equal(writes.length, 4);
@@ -765,7 +786,8 @@ test('a changed group closes the preview and never repeats a write', async t => 
 	});
 	await page.goto(origin+'/people/unknowns');
 	await button(page,'Related appearances').click();
-	await page.getByRole('checkbox').last().check();
+	// The cards behind the dialog have a checkbox each now: the appearances are the dialog's.
+	await page.getByRole('dialog').getByRole('checkbox').last().check();
 	const profile = page.getByRole('combobox', {name:'Existing profile'});
 	await profile.press('End');
 	await readableFocus(profile, 15);

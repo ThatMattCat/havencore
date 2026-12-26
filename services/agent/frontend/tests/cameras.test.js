@@ -328,17 +328,17 @@ test('two quick camera choices in Zones never show one camera\'s shapes under an
 	await page.getByLabel('Area name').first().waitFor();
 	assert.equal(await page.getByLabel('Area name').count(), 4);
 	await button(page, 'Back yard').click();
-	await page.getByText(/No shapes on this camera yet/).waitFor();
+	await page.getByText('No zones on Back yard yet').waitFor();
 	// The front camera's answer is slow, and the owner goes back to the yard meanwhile.
 	const release = state.hold('GET cameras/porch/zones');
 	await button(page, 'Front porch').click();
 	await button(page, 'Back yard').click();
-	await page.getByText(/No shapes on this camera yet/).waitFor();
+	await page.getByText('No zones on Back yard yet').waitFor();
 	release();
 	await page.waitForTimeout(300);
 	assert.equal(await button(page, 'Back yard').getAttribute('aria-pressed'), 'true');
 	assert.equal(await page.getByLabel('Area name').count(), 0, 'the late answer for the other camera is dropped');
-	await page.getByText(/No shapes on this camera yet/).waitFor();
+	await page.getByText('No zones on Back yard yet').waitFor();
 	assert.deepEqual(state.writes, []);
 });
 
@@ -353,12 +353,13 @@ test('the Zones editor loads a camera\'s shapes and writes them only on Save', a
 	await page.getByText('Unsaved changes').waitFor();
 	assert.deepEqual(state.writes, []);
 	await button(page, 'Save').click();
-	await page.getByRole('status').getByText(/Saved \(revision 4\)/).waitFor();
+	await toast(page, /Saved as revision 4\./).waitFor();
 	const [write] = posts(state, 'cameras/porch/zones');
 	assert.equal(write.body.revision, 3);
 	assert.equal(write.body.areas[0].name, 'Road');
-	await button(page, 'Re-tag 7 events').click();
-	await page.getByText(/Re-tagged in 0.2 s: 1 changed/).waitFor();
+	// The offer to apply the shapes to stored events is the page's dialog, its result a toast.
+	await confirm(page, 'Apply to 7 events');
+	await toast(page, /The zones were applied to 1 stored event in 0.2 s: 1 changed/).waitFor();
 });
 
 test('the open event and the filters are in the address: reload, Back and a pasted link all work', async t => {
@@ -444,9 +445,9 @@ test('Events, Live, Zones and Settings are pages of their own with one header', 
 	await page.getByLabel('Area name').first().waitFor();
 	await button(page, 'Back yard').click();
 	await page.waitForURL(url => url.search === '?cam=yard');
-	await page.getByText(/No shapes on this camera yet/).waitFor();
+	await page.getByText('No zones on Back yard yet').waitFor();
 	await page.reload();
-	await page.getByText(/No shapes on this camera yet/).waitFor();
+	await page.getByText('No zones on Back yard yet').waitFor();
 	assert.equal(await button(page, 'Back yard').getAttribute('aria-pressed'), 'true');
 	// The pictures to draw on are named by the home's clock.
 	assert.ok((await page.getByLabel('Picture to draw on').locator('option').allTextContents()).some(text => text.startsWith('Jan 11, 5:44:00 PM')));

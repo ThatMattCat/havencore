@@ -1,49 +1,77 @@
 <script>
 	// Zones: the areas and lines drawn on one camera's picture.
-	// /cameras/zones?cam=<camera>
+	// /cameras/zones?cam=<camera>&from=<event>
+	// `from` is the event the owner came from: its picture is drawn on, with
+	// the paths its subjects took, and a save applies the shapes to it again.
+	// Nothing is written before Save. Points stay 0..1 of the picture.
 	import { onMount, untrack } from 'svelte';
-	import { goto } from '$app/navigation';
+	import { beforeNavigate, goto } from '$app/navigation';
 	import { page } from '$app/state';
-	import { Shapes } from '$lib/icons';
+	import Redo2 from '@lucide/svelte/icons/redo-2';
+	import Undo2 from '@lucide/svelte/icons/undo-2';
+	import { Link2, Plus, Route, Shapes, Trash2, TriangleAlert } from '$lib/icons';
+	import Banner from '$lib/ui/Banner.svelte';
+	import ConfirmDialog from '$lib/ui/ConfirmDialog.svelte';
+	import EmptyState from '$lib/ui/EmptyState.svelte';
+	import Skeleton from '$lib/ui/Skeleton.svelte';
+	import { fail, show as say } from '$lib/ui/toasts.svelte.js';
 	import { get, media, send } from '$lib/cameras/api.js';
-	import { when } from '$lib/cameras/format.js';
+	import { cameraOf, clockOf, when } from '$lib/cameras/format.js';
+	import { pictureRatio } from '$lib/cameras/live.js';
+	import { applyToStored, retag } from '$lib/cameras/retag.svelte.js';
+	import { typing } from '$lib/cameras/shortcuts.js';
+	import { subjectsOf } from '$lib/cameras/subjects.js';
 	import { worker } from '$lib/cameras/worker.svelte.js';
-	import { KINDS, KIND_COLORS, LINE_COLOR, centre, insideMark } from '$lib/cameras/zones.js';
+	import {
+		KINDS, KIND_COLORS, KIND_WORDS, LEAST, LINE_COLOR, LINE_WORDS, NAME_MAX, addShape, changes, describe, drawingOf, find, flipped,
+		history, patchShape, pathsOf, problem, record, redo, removeShape, restoreShape, room, same, undo
+	} from '$lib/cameras/zones.js';
+	import Stage from './Stage.svelte';
 
-	const LEAST = { area: 3, line: 2 };
-	const MOST = { area: 40, line: 20 };
+	const NARROW = 700; // one column, and the picture fills its height
+	const BESIDE = 1180; // the list of shapes fits beside the picture
 
 	let camera = $state('');
-	let stored = $state(null); // the shapes as the worker holds them
-	let areas = $state([]);
-	let lines = $state([]);
-	let events = $state([]);
-	let source = $state('live'); // 'live', or the event whose still is shown
+	let stored = $state.raw(null); // the shapes as the worker holds them
+	let steps = $state.raw(history({ areas: [], lines: [] })); // the drawing and what can be undone
+	let source = $state('live'); // 'live', or the event whose picture is drawn on
+	let report = $state.raw(null); // that event's report, for its paths
+	let showPaths = $state(true);
 	let tick = $state(Date.now());
 	let selected = $state(''); // a shape's id
-	let drawing = $state(null); // { type: 'area' | 'line', points }
-	let drag = null; // { shape, index }
-	let pressed = null; // the last corner pressed, to tell a double click
+	let drawing = $state(null); // { type, points }
 	let width = $state(0);
-	let height = $state(0);
 	let busy = $state(false);
-	let note = $state(null); // { ok, text }
-	let offer = $state(false); // saved: offer to re-tag
-	let job = $state(null); // the worker's re-tag job
 	let issue = $state('');
+	let asking = $state(null); // { kind: 'leave' | 'reload' | 'apply', to }
+	let list = $state(null);
 	let choosing = 0; // counts choose() calls, so that a late answer is dropped
-	let gone = false; // the tab was left: stop following the re-tag job
+	let reading = 0;
+	let pass = false; // the owner agreed to leave
 
 	const cams = $derived(worker.cameras);
 	// The camera the address names, or the first one.
 	const wanted = $derived((cams.find((c) => c.id === page.url.searchParams.get('cam')) ?? cams[0])?.id ?? '');
-
-	const copy = (value) => JSON.parse(JSON.stringify(value));
+	const from = $derived(page.url.searchParams.get('from') ?? '');
+	const cam = $derived(cams.find((c) => c.id === camera));
+	const name = $derived(cam?.name ?? camera);
+	const doc = $derived(steps.now);
+	const dirty = $derived(!!stored && !same(doc, stored));
+	const unsaved = $derived(dirty || !!drawing?.points.length);
+	const trouble = $derived(problem(doc));
+	const rows = $derived([...doc.areas.map((shape) => ({ type: 'area', shape })), ...doc.lines.map((shape) => ({ type: 'line', shape }))]);
+	const narrow = $derived(width > 0 && width < NARROW);
+	const arrived = $derived(!!from && source === from && cameraOf(from) === camera);
+	const fromClock = $derived(from ? clockOf(from).slice(0, 5) : '');
+	const stills = $derived(worker.events.filter((e) => e.camera === camera).slice(0, 60));
+	const paths = $derived(source !== 'live' && report?.id === source ? pathsOf(subjectsOf(report.analysis)) : []);
+	const picture = $derived(source === 'live' ? media.live(camera, tick, false) : media.thumb(source));
+	const chosen = $derived(drawing ? null : find(doc, selected));
+	const applying = $derived(retag.camera === camera && !!camera);
 
 	function show(shapes) {
 		stored = shapes;
-		areas = copy(shapes.areas);
-		lines = copy(shapes.lines);
+		steps = history(drawingOf(shapes));
 		selected = '';
 		drawing = null;
 	}
@@ -55,13 +83,11 @@
 	async function choose(id) {
 		const turn = ++choosing;
 		camera = id;
-		source = 'live';
-		note = null;
-		offer = false;
-		job = null;
+		source = from && cameraOf(from) === id ? from : 'live';
 		stored = null;
-		areas = [];
-		lines = [];
+		steps = history({ areas: [], lines: [] });
+		selected = '';
+		drawing = null;
 		issue = '';
 		try {
 			const shapes = await get(`cameras/${id}/zones`);
@@ -69,7 +95,7 @@
 			show(shapes);
 		} catch (error) {
 			if (turn !== choosing) return;
-			issue = `Could not read this camera's shapes: ${error.message}`;
+			issue = error.message;
 		}
 	}
 
@@ -79,327 +105,366 @@
 		untrack(() => { if (id && id !== camera) choose(id); });
 	});
 
+	// The chosen event's report, for the paths. A late answer is dropped.
+	$effect(() => {
+		const id = source;
+		untrack(async () => {
+			const turn = ++reading;
+			report = null;
+			if (id === 'live') return;
+			try {
+				const answer = await get(`events/${id}`);
+				if (turn === reading) report = answer;
+			} catch {
+				// The picture may still show; there are just no paths.
+			}
+		});
+	});
+
 	const pick = (id) => goto(`/cameras/zones?cam=${encodeURIComponent(id)}`, { replaceState: true, noScroll: true, keepFocus: true });
 
-	// Stored events to draw on: more of them than the Events view lists.
-	async function load() {
-		try {
-			events = await get('events?limit=500');
-		} catch {
-			events = worker.events;
-		}
+	// --- Changes, each of which can be undone --------------------------------
+	const change = (next, tag = '') => { steps = record(steps, next, tag); };
+	function back() {
+		if (drawing) drawing = { ...drawing, points: drawing.points.slice(0, -1) };
+		else steps = undo(steps);
 	}
-
-	const round = (v) => Math.round(Math.min(1, Math.max(0, v)) * 10000) / 10000;
-	const newId = () => Math.random().toString(36).slice(2, 10).padEnd(8, '0');
-	const shapeOf = (id) => areas.find((a) => a.id === id) ?? lines.find((l) => l.id === id);
-	const typeOf = (shape) => (areas.includes(shape) ? 'area' : 'line');
-
-	function at(event) {
-		const box = event.currentTarget.getBoundingClientRect();
-		return [round((event.clientX - box.left) / box.width), round((event.clientY - box.top) / box.height)];
-	}
+	const forward = () => { steps = redo(steps); };
 
 	function start(type) {
 		drawing = { type, points: [] };
 		selected = '';
-		note = null;
 	}
 
 	function finish() {
-		if (!drawing || drawing.points.length < LEAST[drawing.type]) return;
-		const id = newId();
-		if (drawing.type === 'area') {
-			areas.push({ id, name: `Area ${areas.length + 1}`, kind: 'property', points: drawing.points });
-		} else {
-			lines.push({ id, name: `Line ${lines.length + 1}`, inside: 'left', points: drawing.points });
-		}
+		if (!drawing) return;
+		const made = addShape(doc, drawing.type, drawing.points);
+		if (!made) return;
+		change(made.doc);
 		drawing = null;
-		selected = id;
-	}
-
-	function press(event) {
-		if (!drawing) {
-			selected = '';
-			return;
-		}
-		const point = at(event);
-		const first = drawing.points[0];
-		// A click on the first point closes an area.
-		if (
-			drawing.type === 'area' && drawing.points.length >= 3 &&
-			Math.hypot((point[0] - first[0]) * width, (point[1] - first[1]) * height) < 12
-		) return finish();
-		if (drawing.points.length < MOST[drawing.type]) drawing.points.push(point);
-	}
-
-	function grab(event, shape, index, insert = false) {
-		event.stopPropagation();
-		if (drawing) return;
-		selected = shape.id;
-		if (insert) {
-			if (shape.points.length >= MOST[typeOf(shape)]) return;
-			const a = shape.points[index], b = shape.points[(index + 1) % shape.points.length];
-			shape.points.splice(index + 1, 0, [round((a[0] + b[0]) / 2), round((a[1] + b[1]) / 2)]);
-			index += 1;
-		}
-		// The picture captures the pointer while dragging, so a double click
-		// on a corner is told from two quick presses.
-		const again = !insert && pressed?.shape === shape && pressed.index === index && Date.now() - pressed.at < 400;
-		pressed = { shape, index, at: Date.now() };
-		if (again) {
-			pressed = null;
-			if (shape.points.length > LEAST[typeOf(shape)]) shape.points.splice(index, 1);
-			return;
-		}
-		drag = { shape, index };
-		event.currentTarget.ownerSVGElement.setPointerCapture(event.pointerId);
-	}
-
-	function move(event) {
-		if (drag) drag.shape.points[drag.index] = at(event);
+		selected = made.id;
 	}
 
 	function remove(shape) {
-		areas = areas.filter((a) => a !== shape);
-		lines = lines.filter((l) => l !== shape);
+		const { doc: next, removed } = removeShape(doc, shape.id);
+		change(next);
 		if (selected === shape.id) selected = '';
+		say(`“${shape.name}” was deleted. Nothing is stored until you save.`, {
+			action: { label: 'Put it back', run: () => { change(restoreShape(steps.now, removed)); selected = shape.id; } }
+		});
 	}
 
-	function keys(event) {
-		if (!drawing || event.target.closest?.('input, select, button')) return;
-		if (event.key === 'Enter') finish();
-		else if (event.key === 'Escape') drawing = null;
-		else if (event.key === 'Backspace') drawing.points.pop();
-		else return;
-		event.preventDefault();
-	}
-
-	async function save() {
-		busy = true;
-		note = null;
-		try {
-			show(await send(`cameras/${camera}/zones`, { areas, lines, revision: stored.revision }, 'PUT'));
-			note = { ok: true, text: `Saved (revision ${stored.revision}). New events are tagged with these shapes.` };
-			offer = stored.events > 0;
-			job = null;
-		} catch (error) {
-			note = { ok: false, text: `Not saved: ${error.message}` };
-		} finally {
-			busy = false;
-		}
-	}
-
-	async function retag() {
-		offer = false;
-		try {
-			job = await send(`cameras/${camera}/retag`);
-			while (job.running && !gone) {
-				await new Promise((done) => setTimeout(done, 500));
-				job = await get('retag');
-			}
-		} catch (error) {
-			note = { ok: false, text: job ? `Lost sight of the re-tag: ${error.message}. It may still be running.` : `Re-tag did not start: ${error.message}` };
-			job = null;
-		}
-	}
-
-	onMount(() => {
-		load();
-		const live = setInterval(() => { if (source === 'live' && !drag && !document.hidden) tick = Date.now(); }, 2000);
-		return () => { gone = true; clearInterval(live); };
+	// A shape chosen on the picture is brought into sight in the list.
+	$effect(() => {
+		const id = selected;
+		if (id) list?.querySelector(`[data-shape="${CSS.escape(id)}"]`)?.scrollIntoView({ block: 'nearest' });
 	});
 
-	const px = (points) => points.map((p) => `${p[0] * width},${p[1] * height}`).join(' ');
-	const dirty = $derived(!!stored && JSON.stringify([areas, lines]) !== JSON.stringify([stored.areas, stored.lines]));
-	const stills = $derived(events.filter((e) => e.camera === camera).slice(0, 60));
-	const picture = $derived(
-		source === 'live' ? media.live(camera, tick, false) : media.thumb(source)
-	);
+	function keys(event) {
+		if (!(event.ctrlKey || event.metaKey) || event.altKey || !stored) return;
+		const key = event.key.toLowerCase();
+		const redoes = key === 'y' || (key === 'z' && event.shiftKey);
+		if (key !== 'z' && !redoes) return;
+		// In a field Ctrl Z belongs to the typing, and under a dialog to nothing.
+		if (document.querySelector('dialog[open]') || (typing(event) && !event.target.closest?.('.shapes'))) return;
+		event.preventDefault();
+		if (redoes) forward();
+		else back();
+	}
+
+	// --- Saving ---------------------------------------------------------------
+	async function save() {
+		busy = true;
+		try {
+			const sent = drawingOf(doc);
+			show(await send(`cameras/${camera}/zones`, { ...sent, revision: stored.revision }, 'PUT'));
+		} catch (error) {
+			busy = false;
+			if (error.status === 409) {
+				return fail('Not saved: these shapes were changed somewhere else after this page read them. Your drawing is still here.', {
+					action: { label: 'Load the stored shapes', run: () => (asking = { kind: 'reload' }) }
+				});
+			}
+			return fail(`Not saved: ${error.message}`);
+		}
+		busy = false;
+		let also = '';
+		if (arrived) {
+			try {
+				await send(`events/${from}/retag`);
+				also = ` They were applied to the ${fromClock} event.`;
+			} catch (error) {
+				fail(`The shapes were saved, but not applied to the ${fromClock} event: ${error.message}`);
+			}
+		}
+		say(`Saved as revision ${stored.revision}. New events on ${name} are tagged with these shapes.${also}`);
+		if (stored.events > 0 && !retag.camera) asking = { kind: 'apply' };
+	}
+
+	function apply() {
+		asking = null;
+		applyToStored(camera, name);
+	}
+
+	// --- Leaving with a drawing that is not stored ---------------------------
+	beforeNavigate((nav) => {
+		if (pass || !unsaved) return;
+		nav.cancel(); // a closed tab or a reload: the browser asks
+		if (nav.type !== 'leave' && nav.to) asking = { kind: 'leave', to: nav.to.url };
+	});
+
+	async function discard() {
+		const { kind, to } = asking;
+		asking = null;
+		if (kind === 'reload') return choose(camera);
+		pass = true;
+		drawing = null;
+		if (stored) show(stored);
+		try {
+			await goto(to);
+		} finally {
+			pass = false;
+		}
+	}
+
+	const facts = $derived.by(() => {
+		if (!stored || asking?.kind === 'apply') return [];
+		const { added, changed, removed } = changes(stored, doc);
+		return [
+			added && { label: 'New shapes', value: added },
+			changed && { label: 'Changed shapes', value: changed },
+			removed && { label: 'Deleted shapes', value: removed, warn: true },
+			drawing?.points.length && { label: `The ${drawing.type} being drawn`, value: `${drawing.points.length} ${drawing.points.length === 1 ? 'point' : 'points'}` }
+		].filter(Boolean);
+	});
+
+	onMount(() => {
+		const live = setInterval(() => { if (source === 'live' && !document.hidden) tick = Date.now(); }, 2000);
+		return () => clearInterval(live);
+	});
+
+	const count = (n, word) => `${n.toLocaleString('en')} ${word}${n === 1 ? '' : 's'}`;
 </script>
 
 <svelte:window onkeydown={keys} />
 
-{#if issue}<p class="issue" role="alert">{issue}</p>{/if}
-
-<section class="panel" aria-labelledby="zones-heading">
+<section class="panel zones" class:beside={width >= BESIDE} class:stacked={width >= BESIDE || narrow} aria-labelledby="zones-heading" bind:clientWidth={width}>
+	{#if arrived && stored}
+		<Banner
+			tone="info" icon={Link2} title="Drawing on the picture from the {fromClock} {name} event."
+			text="{paths.length ? 'The dotted lines are where its subjects walked.' : report ? 'It has no moving subject to show a path for.' : ''} Saving applies the zones to that event again."
+			action="Back to the event" href="/cameras?event={from}"
+		/>
+	{/if}
 	<div class="panel-head">
 		<h2 id="zones-heading"><Shapes aria-hidden="true" />Zones</h2>
-		{#each cams as row (row.id)}
-			<button class="btn sm" aria-pressed={camera === row.id} disabled={dirty || !!drawing} onclick={() => pick(row.id)}>{row.name}</button>
-		{/each}
+		{#if cams.length}
+			<div class="seg" role="group" aria-label="Camera">
+				{#each cams as row (row.id)}
+					<button aria-pressed={camera === row.id} onclick={() => pick(row.id)}>{row.name}</button>
+				{/each}
+			</div>
+		{/if}
 		<span class="grow"></span>
-		<label>
-			Picture
-			<select class="field" bind:value={source} aria-label="Picture to draw on">
-				<option value="live">Live picture</option>
-				{#each stills as event (event.id)}
-					<option value={event.id}>{when(event.started_at, event)}{event.tracks ? ` · ${Object.keys(event.clear_labels ?? {}).join(', ')}` : ''}</option>
-				{/each}
-			</select>
-		</label>
+		{#if stored}
+			<div class="acts">
+				<button class="btn sm" aria-label="Add area" disabled={!!drawing || !room(doc, 'area')} onclick={() => start('area')}><Plus aria-hidden="true" />Area</button>
+				<button class="btn sm" aria-label="Add line" disabled={!!drawing || !room(doc, 'line')} onclick={() => start('line')}><Plus aria-hidden="true" />Line</button>
+				<button class="btn sm icon" aria-label="Undo" title="Undo (Ctrl Z)" disabled={drawing ? !drawing.points.length : !steps.past.length} onclick={back}><Undo2 aria-hidden="true" /></button>
+				<button class="btn sm icon" aria-label="Redo" title="Redo (Ctrl Shift Z)" disabled={!!drawing || !steps.next.length} onclick={forward}><Redo2 aria-hidden="true" /></button>
+				<span class="saved" class:unsaved={dirty} role="status">{dirty ? 'Unsaved changes' : `Revision ${stored.revision}`}</span>
+				<button class="btn sm primary" disabled={!dirty || busy || !!drawing || !!trouble} onclick={save}>{busy ? 'Saving…' : 'Save'}</button>
+			</div>
+		{/if}
 	</div>
-	<p class="meta">
-		Mark where things are in this camera's picture: the property, the street, the driveway, the door, and the line where the property begins.
-		Each person, vehicle or animal in an event is then described by where the bottom of its box went. Nothing is hidden: video and analysis stay complete.
-		A subject that stays inside an “ignore” area is only left out of the counts.
-	</p>
-	{#if camera && !stored && !issue}<p class="meta" role="status">Loading this camera's shapes…</p>
-	{:else if !camera && worker.loaded}<p class="meta">No camera is watched yet. Add one under <a href="/cameras/settings">Settings</a>.</p>{/if}
-	{#if stored}
-		<div class="row">
-			<button class="btn sm" disabled={!!drawing} onclick={() => start('area')}>Add area</button>
-			<button class="btn sm" disabled={!!drawing} onclick={() => start('line')}>Add line</button>
-			{#if drawing}
-				<span class="meta">
-					{drawing.type === 'area' ? 'Click the corners of the area in order.' : 'Click along the line, from one end to the other.'}
-					{drawing.points.length} point{drawing.points.length === 1 ? '' : 's'}.
+
+	{#if issue}
+		<EmptyState icon={TriangleAlert} tone="bad" title="This camera's shapes could not be read" text={issue} action="Try again" onaction={() => choose(camera)} />
+	{:else if !cams.length && worker.loaded}
+		<EmptyState icon={Shapes} title="No camera is watched yet" text="Zones are drawn on a watched camera's picture." action="Add a camera in Settings" href="/cameras/settings" />
+	{:else if !stored}
+		<div class="loading" aria-busy="true" aria-label="Loading this camera's shapes">
+			<Skeleton height="220px" radius="10px" /><Skeleton width="60%" /><Skeleton width="45%" />
+		</div>
+	{:else}
+		{#if drawing}
+			<div class="draw-bar" role="status">
+				<span>
+					<strong>{drawing.type === 'area' ? 'Press the corners of the area, in order.' : 'Press along the line, from one end to the other.'}</strong>
+					{count(drawing.points.length, 'point')}{drawing.points.length < LEAST[drawing.type] ? `, at least ${LEAST[drawing.type]}` : ''}.
 				</span>
-				<button class="btn sm" disabled={drawing.points.length < LEAST[drawing.type]} onclick={finish}>Finish {drawing.type}</button>
-				<button class="btn sm" disabled={!drawing.points.length} onclick={() => drawing.points.pop()}>Undo point</button>
-				<button class="btn sm" onclick={() => (drawing = null)}>Cancel drawing</button>
-			{/if}
-			<span class="grow"></span>
-			<span class="meta">{dirty ? 'Unsaved changes' : `Revision ${stored.revision}`}</span>
-			<button class="btn sm primary" disabled={!dirty || busy || !!drawing} onclick={save}>{busy ? 'Saving…' : 'Save'}</button>
-			<button class="btn sm" disabled={!dirty || busy} onclick={() => show(stored)}>Cancel</button>
-		</div>
-		<div class="stage" class:drawing={!!drawing} bind:clientWidth={width} bind:clientHeight={height}>
-			<img src={picture} alt="Camera view to draw on" draggable="false" />
-			<svg
-				role="application" aria-label="Shapes on the camera's picture"
-				onpointerdown={press} onpointermove={move} onpointerup={() => (drag = null)} onpointercancel={() => (drag = null)}
-			>
-				{#each areas as area (area.id)}
-					{@const color = KIND_COLORS[area.kind]}
-					{@const mid = centre(area.points)}
-					<polygon
-						role="presentation" points={px(area.points)} fill={color} fill-opacity={selected === area.id ? 0.28 : 0.14}
-						stroke={color} stroke-width={selected === area.id ? 3 : 2} stroke-dasharray={area.kind === 'ignore' ? '6 5' : null}
-						onpointerdown={(e) => { if (!drawing) { e.stopPropagation(); selected = area.id; } }}
-					/>
-					<text x={mid[0] * width} y={mid[1] * height} fill={color} text-anchor="middle">{area.name}</text>
-				{/each}
-				{#each lines as line (line.id)}
-					<polyline
-						role="presentation" points={px(line.points)} fill="none" stroke={LINE_COLOR} stroke-width={selected === line.id ? 4 : 3}
-						onpointerdown={(e) => { if (!drawing) { e.stopPropagation(); selected = line.id; } }}
-					/>
-					{#each line.points.slice(0, -1) as point, i (i)}
-						{@const mark = insideMark(point, line.points[i + 1], line.inside, width, height, 18)}
-						<line x1={mark[0]} y1={mark[1]} x2={mark[2]} y2={mark[3]} stroke={LINE_COLOR} stroke-width="2" />
-						{#if i === 0}<text x={mark[2]} y={mark[3]} fill={LINE_COLOR} text-anchor="middle" dy={mark[3] > mark[1] ? 12 : -4}>inside</text>{/if}
-					{/each}
-					<text x={line.points[0][0] * width + 6} y={line.points[0][1] * height - 8} fill={LINE_COLOR}>{line.name}</text>
-				{/each}
-				{#if !drawing && shapeOf(selected)}
-					{@const shape = shapeOf(selected)}
-					{@const closed = typeOf(shape) === 'area'}
-					{#each shape.points as point, i (i)}
-						{#if closed || i + 1 < shape.points.length}
-							{@const next = shape.points[(i + 1) % shape.points.length]}
-							<circle
-								role="presentation" class="mid" cx={((point[0] + next[0]) / 2) * width} cy={((point[1] + next[1]) / 2) * height} r="6"
-								onpointerdown={(e) => grab(e, shape, i, true)}
-							><title>Drag to add a point here</title></circle>
+				<span class="draw-acts">
+					<button class="btn sm primary" disabled={drawing.points.length < LEAST[drawing.type]} onclick={finish}>Finish {drawing.type}</button>
+					<button class="btn sm" disabled={!drawing.points.length} onclick={back}>Remove last point</button>
+					<button class="btn sm quiet" onclick={() => (drawing = null)}>Cancel drawing</button>
+				</span>
+			</div>
+		{/if}
+		{#if trouble}<p class="meta warn" role="status">{trouble}</p>{/if}
+		<div class="editor">
+			<div class="pic">
+				<Stage
+					{doc} bind:selected bind:drawing src={picture} ratio={pictureRatio(cam)} label={name} {narrow}
+					paths={showPaths ? paths : []} onedit={change} onfinish={finish}
+				>
+					{#snippet tools()}
+						{#if source !== 'live'}
+							<button class="toggle" aria-pressed={showPaths && paths.length > 0} disabled={!paths.length} onclick={() => (showPaths = !showPaths)}><Route aria-hidden="true" />Paths</button>
 						{/if}
-					{/each}
-					{#each shape.points as point, i (i)}
-						<circle
-							role="presentation" class="handle" cx={point[0] * width} cy={point[1] * height} r="8"
-							onpointerdown={(e) => grab(e, shape, i)}
-						><title>Drag to move. Double-click to remove.</title></circle>
-					{/each}
-				{/if}
-				{#if drawing}
-					{#if drawing.type === 'area' && drawing.points.length > 2}
-						<polygon points={px(drawing.points)} fill="#fff" fill-opacity="0.12" stroke="none" />
+						<label class="source">
+							Picture
+							<select class="field" bind:value={source} aria-label="Picture to draw on">
+								<option value="live">Live picture</option>
+								{#if from && cameraOf(from) === camera && !stills.some((e) => e.id === from)}<option value={from}>The {fromClock} event</option>{/if}
+								{#each stills as event (event.id)}
+									<option value={event.id}>{when(event.started_at, event)}{event.id === from ? ' · the event you came from' : ''}</option>
+								{/each}
+							</select>
+						</label>
+					{/snippet}
+				</Stage>
+				<details class="help">
+					<summary>How to draw and change shapes</summary>
+					<p>
+						<strong>Draw:</strong> choose Area or Line, then press each corner on the picture. Enter finishes, Backspace removes the last point, Esc cancels.
+						Without a mouse, the arrow keys move a cross over the picture and Space puts a point there.
+					</p>
+					<p>
+						<strong>Change:</strong> choose a shape on the picture or in the list. Drag a corner, or Tab to it and use the arrow keys (Shift for larger steps, Alt for finer ones).
+						Drag the small dot between two corners to add one, or press Insert on a corner. Double-press a corner, or press Delete on it, to remove it.
+					</p>
+					<p>
+						<strong>See more:</strong> Ctrl and the wheel, a pinch, or the + and − keys zoom. Drag the picture to move it. Ctrl Z undoes, Ctrl Shift Z does again.
+					</p>
+				</details>
+			</div>
+			<div class="side">
+				{#if rows.length}
+					<ul class="shapes" aria-label="Shapes on {name}" bind:this={list}>
+						{#each rows as { type, shape } (shape.id)}
+							{@const on = selected === shape.id}
+							{@const colour = type === 'area' ? KIND_COLORS[shape.kind] : LINE_COLOR}
+							<li class="shape" data-shape={shape.id} data-picked={on ? '' : null} onfocusin={() => { if (!drawing) selected = shape.id; }}>
+								<button class="swatch" aria-pressed={on} aria-label="Show {shape.name || 'this shape'} on the picture" disabled={!!drawing} onclick={() => (selected = shape.id)}>
+									<i style:background={colour} class:dashed={shape.kind === 'ignore'}></i>
+								</button>
+								<input
+									class="field name" type="text" maxlength={NAME_MAX} value={shape.name} aria-label="{type === 'area' ? 'Area' : 'Line'} name"
+									aria-invalid={!shape.name.trim()} oninput={(event) => change(patchShape(doc, shape.id, { name: event.currentTarget.value }), `name:${shape.id}`)}
+								/>
+								{#if type === 'area'}
+									<select class="field" value={shape.kind} aria-label="Kind of {shape.name}" onchange={(event) => change(patchShape(doc, shape.id, { kind: event.currentTarget.value }))}>
+										{#each stored.kinds ?? KINDS as kind (kind)}<option value={kind}>{KIND_WORDS[kind]?.label ?? kind}</option>{/each}
+									</select>
+								{:else}
+									<button class="btn sm" onclick={() => change(patchShape(doc, shape.id, { inside: flipped(shape.inside) }))}>Flip inside</button>
+								{/if}
+								<button class="btn sm quiet icon" aria-label="Delete {shape.name || 'this shape'}" onclick={() => remove(shape)}><Trash2 aria-hidden="true" /></button>
+								<small>{describe(type, shape)}</small>
+							</li>
+						{/each}
+					</ul>
+					<!-- Under the list, not in the chosen row: a row that grew when chosen would move the others away from the pointer. -->
+					{#if chosen}
+						<p class="means" role="status">
+							<i style:background={chosen.type === 'area' ? KIND_COLORS[chosen.shape.kind] : LINE_COLOR}></i>
+							<span><strong>{chosen.shape.name}</strong> is {chosen.type === 'area' ? `a “${KIND_WORDS[chosen.shape.kind]?.label ?? chosen.shape.kind}” area` : 'a line'}. {chosen.type === 'area' ? KIND_WORDS[chosen.shape.kind]?.means : LINE_WORDS}</span>
+						</p>
 					{/if}
-					<polyline points={px(drawing.points)} fill="none" stroke="#fff" stroke-width="2" stroke-dasharray="5 4" />
-					{#each drawing.points as point, i (i)}
-						<circle class="handle" cx={point[0] * width} cy={point[1] * height} r={i === 0 && drawing.type === 'area' ? 9 : 5} />
-					{/each}
+				{:else if !drawing}
+					<EmptyState
+						icon={Shapes} title="No zones on {name} yet"
+						text="Until there are some, events on this camera cannot say where a subject was, and an unidentified person is always notable."
+						action="Draw an area" primary onaction={() => start('area')}
+					/>
 				{/if}
-			</svg>
+				<details class="help kinds">
+					<summary>What each kind means</summary>
+					<dl>
+						{#each KINDS as kind (kind)}
+							<dt><i style:background={KIND_COLORS[kind]}></i>{KIND_WORDS[kind].label}</dt><dd>{KIND_WORDS[kind].means}</dd>
+						{/each}
+						<dt><i style:background={LINE_COLOR}></i>Line</dt><dd>{LINE_WORDS}</dd>
+					</dl>
+					<p>An event describes each person, vehicle and animal by where the bottom of its box went. Where areas overlap, the smallest one counts.</p>
+				</details>
+				{#if stored.events > 0 && stored.revision > 0}
+					<p class="stored">
+						<span>{name} has {count(stored.events, 'stored event')}. {dirty ? 'Save before applying the shapes to them.' : 'They keep their tags until the saved shapes are applied to them.'}</span>
+						<button class="btn sm" disabled={dirty || !!drawing || !!retag.camera} onclick={() => (asking = { kind: 'apply' })}>{applying ? 'Applying…' : 'Apply to stored events'}</button>
+					</p>
+				{/if}
+			</div>
 		</div>
-		<p class="meta">
-			Select a shape to change it: drag a corner to move it, drag a small dot between two corners to add one, double-click a corner to remove it.
-			While drawing, Enter finishes, Backspace removes the last point and Escape cancels.
-		</p>
-		{#if areas.length || lines.length}
-			<ul class="shapes">
-				{#each areas as area (area.id)}
-					<li class:selected={selected === area.id}>
-						<span class="dot" style:background={KIND_COLORS[area.kind]}></span>
-						<span class="meta">Area</span>
-						<input class="field" type="text" maxlength="40" bind:value={area.name} aria-label="Area name" onfocus={() => (selected = area.id)} />
-						<select class="field" bind:value={area.kind} aria-label="Kind of area" onfocus={() => (selected = area.id)}>
-							{#each KINDS as kind (kind)}<option value={kind}>{kind}</option>{/each}
-						</select>
-						<span class="meta">{area.points.length} points</span>
-						<span class="grow"></span>
-						<button class="btn sm" aria-pressed={selected === area.id} onclick={() => (selected = area.id)}>Edit points</button>
-						<button class="btn sm danger" onclick={() => remove(area)}>Delete</button>
-					</li>
-				{/each}
-				{#each lines as line (line.id)}
-					<li class:selected={selected === line.id}>
-						<span class="dot" style:background={LINE_COLOR}></span>
-						<span class="meta">Line</span>
-						<input class="field" type="text" maxlength="40" bind:value={line.name} aria-label="Line name" onfocus={() => (selected = line.id)} />
-						<button class="btn sm" title="The short tick on the line points to its inside (the property side)" onclick={() => { line.inside = line.inside === 'left' ? 'right' : 'left'; selected = line.id; }}>Flip inside</button>
-						<span class="meta">{line.points.length} points · the tick points to the inside</span>
-						<span class="grow"></span>
-						<button class="btn sm" aria-pressed={selected === line.id} onclick={() => (selected = line.id)}>Edit points</button>
-						<button class="btn sm danger" onclick={() => remove(line)}>Delete</button>
-					</li>
-				{/each}
-			</ul>
-		{:else if !drawing}
-			<p class="meta">No shapes on this camera yet. Events are not tagged until you draw some.</p>
-		{/if}
-		{#if note}<p class="note" class:bad={!note.ok} role="status">{note.text}</p>{/if}
-		{#if offer}
-			<p class="note" role="status">
-				This camera has {stored.events} stored event{stored.events === 1 ? '' : 's'}. Re-tagging applies the new shapes to them without touching any video.
-				<button class="btn sm" onclick={retag}>Re-tag {stored.events} event{stored.events === 1 ? '' : 's'}</button>
-				<button class="btn sm" onclick={() => (offer = false)}>Not now</button>
-			</p>
-		{:else if job}
-			<p class="note" class:bad={!job.running && !!(job.unavailable || job.failed)} role="status">
-				{#if job.running}
-					Re-tagging {job.done} of {job.total} events…
-				{:else}
-					Re-tagged in {job.seconds} s: {job.tagged ?? 0} changed, {job.unchanged ?? 0} already right{job.skipped ? `, ${job.skipped} without an analysis` : ''}{job.busy ? `, ${job.busy} busy (they are tagged when their analysis finishes)` : ''}{job.unavailable ? `, ${job.unavailable} on the share could not be reached. Re-tag again when the share is back` : ''}{job.failed || job.missing ? `, ${(job.failed ?? 0) + (job.missing ?? 0)} failed` : ''}.
-				{/if}
-			</p>
-		{:else if stored.events && (stored.areas.length || stored.lines.length) && !dirty}
-			<p class="meta"><button class="btn sm" onclick={retag}>Re-tag this camera's {stored.events} events</button> applies the saved shapes to stored events without touching any video.</p>
-		{/if}
 	{/if}
 </section>
 
+{#if asking?.kind === 'apply'}
+	<ConfirmDialog
+		danger={false} icon={Shapes} title="Apply the zones to {count(stored.events, 'stored event')}?"
+		text="{name}'s stored events are tagged with the shapes as they were when each was analysed. Applying the saved shapes changes where each event says its subjects were. No video is read or changed."
+		confirm="Apply to {count(stored.events, 'event')}" cancel="Not now" onconfirm={apply} oncancel={() => (asking = null)}
+	/>
+{:else if asking}
+	<ConfirmDialog
+		icon={Trash2} title={asking.kind === 'reload' ? 'Load the stored shapes?' : 'Leave without saving?'}
+		text={asking.kind === 'reload'
+			? `What you changed on ${name} since this page read its shapes is discarded.`
+			: `The changes to ${name}'s zones are only on this page. Leaving discards them.`}
+		{facts} confirm="Discard changes" cancel="Keep editing" onconfirm={discard} oncancel={() => (asking = null)}
+	/>
+{/if}
+
 <style>
-	.row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-bottom: 10px; }
-	.grow { flex: 1; }
-	.meta { margin-bottom: 8px; }
-	.row .meta { margin-bottom: 0; }
-	.meta a { color: var(--accent); }
-	.issue { color: var(--danger); margin-bottom: 12px; }
-	label { display: inline-flex; gap: 6px; align-items: center; font-size: 13px; color: var(--secondary); }
-	.stage { position: relative; line-height: 0; margin-bottom: 8px; user-select: none; }
-	.stage img { width: 100%; display: block; border-radius: 10px; background: #000; min-height: 80px; }
-	.stage svg { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none; }
-	.stage.drawing svg { cursor: crosshair; }
-	svg text { font: 600 12px system-ui; paint-order: stroke; stroke: #10121c; stroke-width: 3px; pointer-events: none; }
-	polygon, polyline { cursor: pointer; }
-	.handle { fill: #fff; stroke: #10121c; stroke-width: 2; cursor: grab; }
-	.mid { fill: #10121c; stroke: #fff; stroke-width: 1.5; cursor: copy; opacity: .85; }
-	.shapes { list-style: none; padding: 0; margin: 8px 0; display: grid; gap: 6px; }
-	.shapes li { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 6px 8px; border-radius: 10px; }
-	.shapes li.selected { background: var(--selected); }
-	.shapes li .meta { margin-bottom: 0; }
-	.dot { width: 10px; height: 10px; border-radius: 50%; }
-	.note { font-size: .8125rem; margin: 8px 0; color: #7be08a; display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
-	.note.bad { color: #ff8f8f; }
+	.acts { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+	.saved { font-size: 12.5px; color: var(--muted); margin-inline: 6px 2px; white-space: nowrap; }
+	.saved.unsaved { color: var(--amber); }
+	.loading { display: grid; gap: 10px; }
+	.draw-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 14px; padding: 8px 10px 8px 14px; margin-bottom: 10px; border-radius: 12px; background: #201d33; border: 1px solid #3a3260; font-size: 13px; color: var(--secondary); }
+	.draw-bar strong { color: var(--heading); font-weight: 600; }
+	.draw-acts { display: flex; flex-wrap: wrap; gap: 6px; }
+	.editor { display: grid; gap: 14px; min-width: 0; }
+	.beside .editor { grid-template-columns: minmax(0, 1fr) 360px; align-items: start; gap: 18px; }
+	.pic, .side { min-width: 0; }
+	.source { display: inline-flex; align-items: center; gap: 7px; margin-left: auto; font-size: 12.5px; color: var(--secondary); min-width: 0; }
+	.source select { min-height: 30px; padding-block: 3px; max-width: 220px; }
+	.help { margin-top: 10px; font-size: 12.5px; line-height: 1.5; color: var(--muted); }
+	.help summary { cursor: pointer; color: var(--accent); font-weight: 550; width: fit-content; padding-block: 4px; }
+	.help p { margin-top: 6px; max-width: 75ch; }
+	.help strong { color: var(--secondary); font-weight: 600; }
+	.kinds dl { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 6px 12px; margin-top: 8px; }
+	.kinds dt { display: flex; align-items: center; gap: 7px; color: var(--text); font-weight: 560; white-space: nowrap; }
+	.kinds dt i, .swatch i { width: 10px; height: 10px; border-radius: 3px; flex: none; }
+	.shapes { list-style: none; display: grid; gap: 2px; }
+	.beside .shapes { max-height: min(62vh, 620px); overflow-y: auto; }
+	/* Under the picture a shape is one line: name, kind, what it is, delete. Beside it and on a phone the small line goes below. */
+	.shape { display: grid; grid-template-columns: auto minmax(120px, 280px) auto minmax(0, 1fr) auto; align-items: center; gap: 4px 8px; padding: 6px 6px 6px 4px; border-radius: 10px; border: 1px solid transparent; }
+	.shape small { order: 1; }
+	.shape > .btn.icon { order: 2; }
+	.stacked .shape { grid-template-columns: auto minmax(0, 1fr) auto auto; gap: 4px 6px; }
+	.stacked .shape small { grid-column: 2 / -1; order: 3; }
+	.shape:hover { background: var(--hover); }
+	.shape[data-picked] { background: var(--selected); border-color: var(--selected-edge); }
+	.shape .name { min-width: 0; width: 100%; font-weight: 560; }
+	.shape select { max-width: 124px; }
+	.shape small { font-size: 12px; line-height: 1.45; color: var(--muted); min-width: 0; }
+	.means { display: flex; gap: 9px; margin-top: 8px; padding: 9px 11px; border-radius: 10px; background: var(--well); font-size: 12.5px; line-height: 1.5; color: var(--secondary); }
+	.means i { width: 10px; height: 10px; border-radius: 3px; flex: none; margin-top: 4px; }
+	.means strong { color: var(--heading); font-weight: 600; }
+	.swatch { width: 30px; height: 30px; display: grid; place-items: center; border-radius: 8px; flex: none; }
+	.swatch:hover:enabled { background: var(--well); }
+	.swatch i.dashed { background: transparent !important; border: 1.5px dashed #9aa0b4; }
+	.stored { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--edge); font-size: 12.5px; line-height: 1.45; color: var(--muted); }
+	.stored span { flex: 1 1 200px; }
+	@media (max-width: 640px) {
+		.seg button { min-height: 44px; }
+		.acts { width: 100%; }
+		.acts .primary { margin-left: auto; }
+		.saved { flex: 1; text-align: right; }
+		.source { margin-left: 0; width: 100%; }
+		.source select { min-height: 44px; flex: 1; max-width: none; }
+		.swatch { width: 44px; height: 44px; }
+		.help summary { padding-block: 12px; }
+		.draw-acts { width: 100%; }
+	}
 </style>

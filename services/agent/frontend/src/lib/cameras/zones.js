@@ -88,3 +88,186 @@ export function drawZones(ctx, shapes, w, h) {
 	}
 	ctx.restore();
 }
+
+// --- The editor ---------------------------------------------------------------
+// A drawing is `{ areas, lines }` as the worker stores it. Every change makes
+// a new drawing, so that each one can be undone. No framework and no DOM.
+
+export const LEAST = { area: 3, line: 2 };
+export const MOST = { area: 40, line: 20 };
+export const MOST_SHAPES = { area: 24, line: 12 };
+export const NAME_MAX = 40;
+
+/** What each kind of area means for an event, in plain words. */
+export const KIND_WORDS = {
+	property: { label: 'Property', means: 'Your own ground: a lawn, a path, a yard. Events say “on the property”.' },
+	street: { label: 'Street', means: 'The road or the pavement. Somebody who only passes here is not worth a look.' },
+	driveway: { label: 'Driveway', means: 'Where vehicles arrive and park. Events say “on the driveway”.' },
+	door: { label: 'Door', means: 'The doorstep or the porch. Events say “at the door”, the most telling place.' },
+	other: { label: 'Other', means: 'Any other place worth naming, such as a gate or a shed. Events say “in a marked area”.' },
+	ignore: { label: 'Ignore', means: 'A place where movement never matters, such as a flag or a neighbour’s tree. A subject that stays inside is left out of the counts. Nothing is hidden: video and analysis stay complete.' }
+};
+export const LINE_WORDS = 'Where the property begins. Events say when a subject crossed onto the property or left it. The short tick points to the inside.';
+
+export const round = (value) => Math.round(Math.min(1, Math.max(0, value)) * 10000) / 10000;
+export const newId = () => Math.random().toString(36).slice(2, 10).padEnd(8, '0');
+const copy = (value) => JSON.parse(JSON.stringify(value));
+
+/** Only what is stored: the shapes, without the revision and the counts around them. */
+export const drawingOf = (shapes) => ({ areas: copy(shapes?.areas ?? []), lines: copy(shapes?.lines ?? []) });
+export const same = (a, b) => JSON.stringify([a.areas, a.lines]) === JSON.stringify([b.areas, b.lines]);
+
+/** A shape by its id: `{ type, shape, index }`, or null. */
+export function find(doc, id) {
+	for (const [type, list] of [['area', doc.areas], ['line', doc.lines]]) {
+		const index = list.findIndex((shape) => shape.id === id);
+		if (index >= 0) return { type, shape: list[index], index };
+	}
+	return null;
+}
+
+/** "area · 4 corners", "line · 2 points · the tick points to the inside". */
+export const describe = (type, shape) =>
+	type === 'area' ? `area · ${shape.points.length} corners` : `line · ${shape.points.length} points · the tick points to the inside`;
+
+/** A polygon's size as a part of the picture. Small areas are drawn over large ones, as the worker lets the smallest win. */
+export function sizeOf(points) {
+	let sum = 0;
+	for (let i = 0; i < points.length; i++) {
+		const a = points[i], b = points[(i + 1) % points.length];
+		sum += a[0] * b[1] - b[0] * a[1];
+	}
+	return Math.abs(sum) / 2;
+}
+
+function freeName(doc, word) {
+	const taken = new Set([...doc.areas, ...doc.lines].map((shape) => shape.name));
+	for (let n = (word === 'Area' ? doc.areas : doc.lines).length + 1; ; n++) if (!taken.has(`${word} ${n}`)) return `${word} ${n}`;
+}
+
+/** Whether one more area or line fits. The worker takes 24 areas and 12 lines. */
+export const room = (doc, type) => (type === 'area' ? doc.areas : doc.lines).length < MOST_SHAPES[type];
+
+/** A drawn shape joins the drawing. Returns `{ doc, id }`, or null for too few points. */
+export function addShape(doc, type, points, id = newId()) {
+	if (points.length < LEAST[type] || !room(doc, type)) return null;
+	const next = copy(doc);
+	const drawn = points.slice(0, MOST[type]).map((p) => [round(p[0]), round(p[1])]);
+	if (type === 'area') next.areas.push({ id, name: freeName(doc, 'Area'), kind: 'property', points: drawn });
+	else next.lines.push({ id, name: freeName(doc, 'Line'), inside: 'left', points: drawn });
+	return { doc: next, id };
+}
+
+function edit(doc, id, change) {
+	const next = copy(doc);
+	const found = find(next, id);
+	if (!found || change(found.shape, found.type) === false) return doc;
+	return next;
+}
+
+export const movePoint = (doc, id, index, point) =>
+	edit(doc, id, (shape) => (shape.points[index] ? void (shape.points[index] = [round(point[0]), round(point[1])]) : false));
+
+/** A new corner half way between corner `index` and the next. */
+export const insertPoint = (doc, id, index) =>
+	edit(doc, id, (shape, type) => {
+		if (shape.points.length >= MOST[type]) return false;
+		const a = shape.points[index], b = shape.points[(index + 1) % shape.points.length];
+		shape.points.splice(index + 1, 0, [round((a[0] + b[0]) / 2), round((a[1] + b[1]) / 2)]);
+	});
+
+/** Remove a corner, unless the shape would have too few. */
+export const removePoint = (doc, id, index) =>
+	edit(doc, id, (shape, type) => (shape.points.length > LEAST[type] ? void shape.points.splice(index, 1) : false));
+
+/** Rename, change the kind, or flip a line's inside: `patch` holds the new values. */
+export const patchShape = (doc, id, patch) => edit(doc, id, (shape) => void Object.assign(shape, patch));
+
+export const flipped = (inside) => (inside === 'left' ? 'right' : 'left');
+
+/** Take a shape out. Returns `{ doc, removed }`; `removed` puts it back with restoreShape. */
+export function removeShape(doc, id) {
+	const found = find(doc, id);
+	if (!found) return { doc, removed: null };
+	const next = copy(doc);
+	(found.type === 'area' ? next.areas : next.lines).splice(found.index, 1);
+	return { doc: next, removed: { type: found.type, index: found.index, shape: copy(found.shape) } };
+}
+
+/** Put a removed shape back where it was, unless it is there again. */
+export function restoreShape(doc, removed) {
+	if (!removed || find(doc, removed.shape.id)) return doc;
+	const next = copy(doc);
+	const list = removed.type === 'area' ? next.areas : next.lines;
+	list.splice(Math.min(removed.index, list.length), 0, copy(removed.shape));
+	return next;
+}
+
+/** Why the drawing cannot be saved as it is, or ''. The worker checks the rest. */
+export function problem(doc) {
+	const shapes = [...doc.areas, ...doc.lines];
+	if (shapes.some((shape) => !shape.name.trim())) return 'Every shape needs a name.';
+	if (shapes.some((shape) => shape.name.trim().length > NAME_MAX)) return `A name is at most ${NAME_MAX} characters.`;
+	return '';
+}
+
+/** What differs from the stored shapes, for the question asked before leaving. */
+export function changes(stored, doc) {
+	const before = new Map([...stored.areas, ...stored.lines].map((shape) => [shape.id, JSON.stringify(shape)]));
+	const now = [...doc.areas, ...doc.lines];
+	const added = now.filter((shape) => !before.has(shape.id)).length;
+	const changed = now.filter((shape) => before.has(shape.id) && before.get(shape.id) !== JSON.stringify(shape)).length;
+	const ids = new Set(now.map((shape) => shape.id));
+	const removed = [...before.keys()].filter((id) => !ids.has(id)).length;
+	return { added, changed, removed };
+}
+
+// Undo and redo. `tag` joins the steps of one gesture (a drag, typing a name,
+// nudging one corner with the arrow keys) into one step.
+const DEEPEST = 100;
+export const history = (doc) => ({ past: [], now: doc, next: [], tag: '' });
+export function record(h, doc, tag = '') {
+	if (doc === h.now || same(doc, h.now)) return h;
+	if (tag && tag === h.tag) return { ...h, now: doc, next: [] };
+	return { past: [...h.past, h.now].slice(-DEEPEST), now: doc, next: [], tag };
+}
+export const undo = (h) => (h.past.length ? { past: h.past.slice(0, -1), now: h.past.at(-1), next: [h.now, ...h.next], tag: '' } : h);
+export const redo = (h) => (h.next.length ? { past: [...h.past, h.now], now: h.next[0], next: h.next.slice(1), tag: '' } : h);
+
+/**
+ * Where an event's moving subjects walked: the bottom middle of each box,
+ * which is the point the worker tests against the shapes. One entry per
+ * subject, `pieces` per track (a subject can be joined from several).
+ * @param {any} subjects  From subjects.js subjectsOf(): each with `rows`.
+ * @returns {{ id: string, label: string, pieces: number[][][] }[]}
+ */
+export function pathsOf(subjects) {
+	return (subjects ?? [])
+		.filter((subject) => !subject.static)
+		.map((subject) => ({
+			id: subject.id,
+			label: subject.label,
+			pieces: subject.rows
+				.map((row) => (row.points ?? []).map((p) => [(p.box[0] + p.box[2]) / 2, p.box[3]]))
+				.filter((piece) => piece.length > 1)
+		}))
+		.filter((path) => path.pieces.length);
+}
+
+/** The pan that brings a point of the picture into sight, `margin` pixels from the viewport's edge. Unchanged when it is. */
+export function reveal(view, pan, point, margin = 30) {
+	const x = pan.px + point[0] * view.sw, y = pan.py + point[1] * view.sh;
+	const mx = Math.min(margin, view.vw / 3), my = Math.min(margin, view.vh / 3);
+	const px = x < mx ? pan.px + (mx - x) : x > view.vw - mx ? pan.px - (x - (view.vw - mx)) : pan.px;
+	const py = y < my ? pan.py + (my - y) : y > view.vh - my ? pan.py - (y - (view.vh - my)) : pan.py;
+	return {
+		px: view.sw <= view.vw ? (view.vw - view.sw) / 2 : Math.min(0, Math.max(view.vw - view.sw, px)),
+		py: view.sh <= view.vh ? (view.vh - view.sh) / 2 : Math.min(0, Math.max(view.vh - view.sh, py))
+	};
+}
+
+/** A step of the arrow keys, as a part of the picture: fine with Alt, coarse with Shift. */
+export const nudge = (key, { shift = false, alt = false } = {}) => {
+	const step = alt ? 0.001 : shift ? 0.025 : 0.005;
+	return { ArrowLeft: [-step, 0], ArrowRight: [step, 0], ArrowUp: [0, -step], ArrowDown: [0, step] }[key] ?? null;
+};
