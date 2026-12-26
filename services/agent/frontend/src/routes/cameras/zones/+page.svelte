@@ -31,6 +31,7 @@
 
 	const NARROW = 700; // one column, and the picture fills its height
 	const BESIDE = 1180; // the list of shapes fits beside the picture
+	const TIGHT = 900; // below this the tools have a row of their own, whatever the cameras are called
 	const EXAMPLES = 60; // this camera's newest events, offered as pictures to draw on
 
 	let camera = $state('');
@@ -280,7 +281,7 @@
 
 <svelte:window onkeydown={keys} />
 
-<section class="panel zones" class:beside={width >= BESIDE} class:stacked={width >= BESIDE || narrow} aria-labelledby="zones-heading" bind:clientWidth={width}>
+<section class="panel zones" class:tight={width > 0 && width < TIGHT} class:beside={width >= BESIDE} class:stacked={width >= BESIDE || narrow} aria-labelledby="zones-heading" bind:clientWidth={width}>
 	{#if arrived || (from && !camera)}
 		<Banner
 			tone="info" icon={Link2} title="Drawing on the picture from the {fromClock}{name ? ` ${name}` : ''} event."
@@ -462,6 +463,10 @@
 	.acts { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 	.saved { font-size: 12.5px; color: var(--muted); margin-inline: 6px 2px; white-space: nowrap; }
 	.saved.unsaved { color: var(--amber); }
+	/* Whether the tools fit beside the cameras would depend on the cameras' names, and change as they load. */
+	.tight .acts { width: 100%; }
+	.tight .acts .primary { margin-left: auto; }
+	.tight .saved { flex: 1; text-align: right; }
 	.sk-pic { display: grid; margin-bottom: 52px; }
 	.sk-list { display: grid; align-content: start; gap: 10px; }
 	.draw-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 14px; padding: 8px 10px 8px 14px; margin-bottom: 10px; border-radius: 12px; background: #201d33; border: 1px solid #3a3260; font-size: 13px; color: var(--secondary); }

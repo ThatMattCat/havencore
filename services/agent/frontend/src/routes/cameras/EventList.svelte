@@ -735,8 +735,12 @@
 	.sk-row span { display: grid; gap: 8px; }
 	.list-head.plain { padding-left: 16px; }
 	.list :global(.list-head .what) { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+	/* With 44 px buttons in it the heading is 61 px: the same while it waits for them. */
+	@media (hover: none) and (pointer: coarse) {
+		.list :global(.list-head) { min-height: 61px; }
+	}
 	@media (max-width: 640px) {
-		.list :global(.list-head) { min-height: 52px; }
+		.list :global(.list-head) { min-height: 61px; }
 		.run-main { min-height: 48px; }
 		.run:not(.bare) { grid-template-columns: 44px minmax(0, 1fr); }
 		/* While selecting, the heading has a checkbox and Done: Fold quiet keeps its icon. */

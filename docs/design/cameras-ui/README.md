@@ -956,7 +956,16 @@ What was off, and is fixed:
   event left the page without its `h1`.
 - **Zones**: the banner of the event the owner came from is there from
   the first frame, and the tools are there, switched off, while the
-  shapes are read.
+  shapes are read. Under 900 px of panel the tools have a row of their
+  own: whether they fit beside the cameras depended on the cameras' names
+  and changed as these arrived (0.44 at 768 px with late answers).
+- **The Events list's heading** was 52 px while it waited and 61 px with
+  its 44 px buttons on a touch screen (0.60 on the deployed page on a
+  phone when the list was 1.5 s late); it is 61 px from the start.
+
+All of the above was measured again with every answer 800 ms late, on a
+second visit, on eleven pages at the four widths: every page is at or
+under 0.05, but for the font below.
 
 Checked and found right: no "Clear" or "Fluent" for a stream on any page;
 no running animation under reduced motion; nothing scrolls sideways at
@@ -985,9 +994,11 @@ Left, with the reason:
   `max-width: 640px`. `tests/polish.test.js` leaves the event view out
   of its size and target checks for that reason; axe runs on it and
   finds nothing serious.
-- **The font arrives after the first paint** (`font-display: swap`), a
-  shift of 0.02 to 0.04 on a first visit, and at 768 px on Face events a
-  chip that changes rows (0.14). It is cached after that.
+- **The font arrives after the first paint** (`font-display: swap`) where
+  it is not cached yet: a shift of 0.02 to 0.04, and on Face events a
+  chip that changes rows at some widths (0.14 at 768 px, 0.27 at 1920 px
+  on the test build, which never caches). The deployed page showed none
+  in 18 first visits. A preload needs the font under a fixed name.
 - **The page's own code for `/cameras` is 482 KB unpacked** on a first
   visit (the others 270 to 340 KB), since the event view and its player
   load with the list. Loading them when an event opens would delay the
