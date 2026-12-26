@@ -13,7 +13,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { chromium } from 'playwright';
-import { cameraService, dashboard, ids, origin } from './cameras-harness.js';
+import { cameraService, dashboard, ids, notifyDefaults, origin } from './cameras-harness.js';
 import { accepted } from './corrections-harness.js';
 import { event, faceService, faceless, ignored, named, profile, residentA } from './people-harness.js';
 
@@ -42,6 +42,43 @@ const cards = page => page.locator('.selectlist article').first().waitFor();
 const select = async (page, touch) => { if (touch) await page.getByRole('button', {name: 'Select', exact: true}).click(); };
 
 /** Each page, and each state of it that shows other parts: [name, path, how to get there]. */
+// A household that has turned notifications on. Invented, like everything here.
+function notifying() {
+	const row = (send, reason, extra = {}) => ({send, reason, note: null, devices: send ? ['Pixel'] : [], text: send ? 'A person stood at the door.' : null, previous_level: null, more: 0, delivery: null, ...extra});
+	const entry = (id, event, level, phone, speaker, extra = {}) => ({id, event, visit: event, camera: event?.slice(16) ?? null, level, mode: 'live', at: '2027-01-12T11:25:00+00:00', gone: false, channels: {phone, speaker}, ...extra});
+	const settings = notifyDefaults();
+	Object.assign(settings, {enabled: true, revision: 4, cameras: {yard: false}});
+	Object.assign(settings.phone, {levels: ['concern', 'notable']});
+	Object.assign(settings.speaker, {enabled: true, targets: ['Kitchen', 'Old speaker'], volume: 40});
+	return {notify: {
+		settings,
+		phones: [{label: 'Pixel', cameras: ['porch', 'yard'], push: true}, {label: 'Old phone', cameras: ['porch'], push: false}],
+		hintsReady: false, worker: 'unreachable',
+		decisions: [
+			entry('e1', ids.CONCERN, 'concern', row(true, 'escalation', {previous_level: 'notable', more: 3}), row(true, 'first', {devices: ['Kitchen'], text: 'A concern at the Back yard camera: a person.', delivery: [{target: 'Kitchen', played: false, via: null, error: 'display is busy'}]})),
+			entry('e2', ids.NIGHT, 'notable', row(false, 'quiet_hours'), row(false, 'below_level')),
+			entry('e3', ids.NO_VERDICT, null, row(false, 'no_verdict'), row(false, 'no_verdict')),
+			entry('e4', ids.YARD_FIRST, 'concern', row(false, 'visit_told'), row(false, 'rate_limit'), {gone: true}),
+			entry('e5', null, null, row(true, 'test', {text: 'This is a test notification from HavenCore. No camera event happened.'}), undefined, {mode: 'test'})
+		],
+		days: [
+			{day: '2027-01-12', channel: 'phone', send: true, reason: 'first', n: 2, visits: 2},
+			{day: '2027-01-12', channel: 'phone', send: false, reason: 'quiet_hours', n: 3, visits: 3},
+			{day: '2027-01-12', channel: 'phone', send: false, reason: 'visit_told', n: 1, visits: 1},
+			{day: '2027-01-12', channel: 'phone', send: false, reason: 'below_level', n: 38, visits: 38},
+			{day: '2027-01-12', channel: 'speaker', send: true, reason: 'first', n: 1, visits: 1},
+			{day: '2027-01-11', channel: 'phone', send: false, reason: 'missed', n: 2, visits: 2}
+		],
+		marks: {[ids.CONCERN]: {phone: {...row(true, 'first'), mode: 'live', level: 'concern', at: '2027-01-12T11:25:00+00:00'}, speaker: {...row(false, 'quiet_hours'), mode: 'live', level: 'concern', at: '2027-01-12T11:25:00+00:00'}}},
+		replay: {
+			ran_at: '2027-01-12T14:10:00+00:00', days: 7, events: 41, visits: 37, levels: {none: 36, notable: 3, concern: 2}, settings_revision: 4,
+			channels: {phone: {would_send: 4, visits_told: 3, not_sent: {below_level: 34, visit_told: 1, quiet_hours: 2}, recipients: ['Pixel']},
+				speaker: {would_send: 1, visits_told: 1, not_sent: {below_level: 39, quiet_hours: 1}, recipients: ['Kitchen']}},
+			per_day: []
+		}
+	}};
+}
+
 const pages = [
 	['Events', '/cameras', rows],
 	['Events with a selection', '/cameras', async (page, touch) => {
@@ -91,7 +128,20 @@ const pages = [
 	['Settings', '/cameras/settings', async page => {
 		await page.getByRole('button', {name: 'Save notes'}).waitFor();
 		await page.getByRole('heading', {name: 'Storage'}).waitFor();
+		await page.getByRole('button', {name: 'Save settings'}).waitFor();
 	}],
+	// Notifications turned on, with a speaker chosen, phones, decisions of every kind and a replay.
+	['Settings with notifications on', '/cameras/settings#notifications', async page => {
+		const panel = page.getByRole('region', {name: 'Notifications', exact: true});
+		await panel.getByText('On: events are sent as set below.', {exact: true}).waitFor();
+		await panel.getByRole('list', {name: 'Recent decisions'}).getByRole('listitem').nth(3).waitFor();
+		await panel.getByRole('list', {name: 'What the last replay found'}).waitFor();
+		await panel.getByRole('table').waitFor();
+	}, notifying],
+	['An event with its notification mark', `/cameras?event=${ids.CONCERN}`, async page => {
+		await page.locator('.told').getByText('Notified: phone').waitFor();
+		await page.locator('[data-player] video').waitFor();
+	}, notifying],
 	['People', '/people', cards],
 	['People with a selection', '/people', async (page, touch) => {
 		await cards(page);
@@ -181,11 +231,11 @@ function report() {
 }
 
 async function check(t, width, touch, each) {
-	for (const [name, path, ready] of pages) {
+	for (const [name, path, ready, change] of pages) {
 		const {page} = await sheet(null, width, touch);
 		try {
 			// A worker that stores the owner's corrections, as the deployed one does.
-			Object.assign((await cameraService(page)).health, accepted());
+			Object.assign((await cameraService(page, change?.())).health, accepted());
 			await faceService(page, faces());
 			await page.goto(origin + path);
 			await ready(page, touch);

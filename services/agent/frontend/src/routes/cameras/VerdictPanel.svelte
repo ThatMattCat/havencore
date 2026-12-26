@@ -11,6 +11,7 @@
 	import { decidedWords, homeClock, modelLevel, ownerWords, whyRows } from '$lib/cameras/words.js';
 	import { worker } from '$lib/cameras/worker.svelte.js';
 	import { whoWords } from '$lib/ui/words.js';
+	import NotifyMark from './NotifyMark.svelte';
 
 	let {
 		event,
@@ -73,6 +74,7 @@
 			{/if}
 		</span>
 	</div>
+	<NotifyMark {event} />
 
 	{#if (feedback && own) || should.length}
 		<form class="said" onsubmit={save}>

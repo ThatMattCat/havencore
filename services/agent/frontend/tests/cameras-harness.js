@@ -5,7 +5,8 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
-import { fixtures } from './fixtures.js';
+import { fixtures, notifyDefaults } from './fixtures.js';
+export { notifyDefaults };
 import * as data from './fixtures-cameras.js';
 import { corrections, feedbackProblem, rowShown, shouldOf, verdictShown } from './corrections-harness.js';
 import { countsOf, filtersOf, isWorth, kindsOf, levelFor, listed } from '../src/lib/cameras/list.js';
@@ -94,6 +95,75 @@ function video(route) {
  * built again: the next `events/changes` says `reset`. A `row` function in
  * `change` makes the list rows in place of the fixtures' own (tests/demo).
  */
+/**
+ * The agent's notification routes (/api/camera-notify) and the list of
+ * speakers, as the Cameras pages ask them. `notify.settings` is what is
+ * stored, `notify.marks` the decision per event id, `notify.decisions` and
+ * `notify.days` the recent list. Every write is in `notify.writes`.
+ * `notify.refuse['PUT settings']` answers a request with an error.
+ */
+async function notifyService(page, state) {
+	const notify = state.notify = {
+		settings: notifyDefaults(), phones: [], hintsReady: true, worker: 'ok', decisions: [], replayDecisions: [], days: [],
+		marks: {}, replay: null, writes: [], asked: [], refuse: {}, down: false,
+		players: [{name: 'Kitchen', player_id: 'p1', available: true, powered: true}], displays: [{name: 'Hall tablet', state: 'available'}],
+		tests: {phone: {channel: 'phone', sent: 0, results: [], problem: 'No phone has Camera notifications turned on in Permissions.'},
+			speaker: {channel: 'speaker', sent: 0, results: [], problem: 'No speaker or display is chosen.'}},
+		...(state.notify ?? {})
+	};
+	const overview = () => ({
+		settings: notify.settings, defaults: notifyDefaults(), mode: notify.settings.enabled ? 'live' : 'shadow',
+		follower: {running: true, last_poll: '2027-01-12T14:09:58+00:00', worker: notify.worker, error: null},
+		home: {zone: 'America/Los_Angeles', time: '06:10'}, fresh_minutes: 15,
+		cameras: state.health.cameras.map(camera => ({id: camera.id, name: camera.name})),
+		phones: notify.phones, hints_ready: notify.hintsReady, displays: notify.displays, replay: notify.replay, max_replay_days: 60
+	});
+	await page.route(origin + '/api/tts/players', route => route.fulfill({json: {players: notify.players}}));
+	await page.route(origin + '/api/camera-notify**', async route => {
+		const request = route.request();
+		const url = new URL(request.url());
+		const path = url.pathname.slice('/api/camera-notify'.length).replace(/^\//, '');
+		const method = request.method();
+		const key = `${method} ${path}`.trim();
+		const answer = (body, status = 200) => route.fulfill({status, json: body});
+		if (request.headers()['x-havencore-dashboard'] !== 'camera-notify') return answer({detail: 'Open Cameras, Settings from the HavenCore dashboard.'}, 403);
+		if (method === 'GET') notify.asked.push(path + url.search);
+		else notify.writes.push({method, path, body: request.postDataJSON()});
+		if (notify.down) return answer({detail: 'The notifier is not running yet.'}, 503);
+		if (notify.refuse[key]) return answer({detail: notify.refuse[key].detail}, notify.refuse[key].status);
+		if (key === 'GET') return answer(overview());
+		if (key === 'GET decisions') {
+			const rows = url.searchParams.get('replay') === 'true' ? notify.replayDecisions : notify.decisions;
+			const telling = entry => Object.values(entry.channels).some(found => found.send || !['below_level', 'channel_off', 'camera_off'].includes(found.reason));
+			return answer({decisions: url.searchParams.get('everything') === 'true' ? rows : rows.filter(telling), days: notify.days});
+		}
+		if (key === 'GET events') {
+			const wanted = (url.searchParams.get('ids') ?? '').split(',');
+			return answer({events: Object.fromEntries(wanted.filter(id => notify.marks[id]).map(id => [id, notify.marks[id]]))});
+		}
+		if (key === 'PUT settings') {
+			const body = request.postDataJSON();
+			if (body.revision !== notify.settings.revision) return answer({detail: 'The settings were changed elsewhere. Load them again.'}, 409);
+			notify.settings = {...body, revision: body.revision + 1};
+			return answer({settings: notify.settings, mode: notify.settings.enabled ? 'live' : 'shadow'});
+		}
+		if (key === 'POST replay') {
+			notify.replay = {
+				ran_at: '2027-01-12T14:10:00+00:00', days: request.postDataJSON().days, events: 41, visits: 37,
+				levels: {none: 36, notable: 3, concern: 2}, settings_revision: notify.settings.revision,
+				channels: {
+					phone: {would_send: 2, visits_told: 2, not_sent: {below_level: 38, visit_told: 1}, recipients: []},
+					speaker: {would_send: 0, visits_told: 0, not_sent: {channel_off: 41}, recipients: []}
+				},
+				per_day: [{day: '2027-01-12', events: 41, phone: {send: 2, escalations: 0}, speaker: {send: 0, escalations: 0}}]
+			};
+			return answer(notify.replay);
+		}
+		if (key === 'POST test') return answer(notify.tests[request.postDataJSON().channel]);
+		return answer({detail: 'Not Found'}, 404);
+	});
+}
+
 export async function cameraService(page, change = {}) {
 	const state = {
 		health: clone(data.health), events: clone(data.events), zones: clone(data.zones), notes: clone(data.notes),
@@ -363,6 +433,8 @@ export async function cameraService(page, change = {}) {
 		}
 		return {...found, ...(body.list ? {ids: chosen.map(row => row.id)} : {}), worth: chosen.filter(isWorth).length};
 	}
+
+	await notifyService(page, state);
 
 	await page.route(origin + '/api/face/people', route => {
 		const request = route.request();

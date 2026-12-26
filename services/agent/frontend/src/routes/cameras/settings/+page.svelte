@@ -1,14 +1,16 @@
 <script>
-	// Settings: which cameras are watched, the household notes, where
-	// recordings are kept, and every camera Home Assistant knows, with its
-	// still and location.
+	// Settings: which cameras are watched, the household notes, notifications,
+	// where recordings are kept, and every camera Home Assistant knows, with
+	// its still and location.
 	import { tick } from 'svelte';
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
 	import { Images } from '$lib/icons';
 	import { notes } from '$lib/cameras/notes.svelte.js';
+	import { notify } from '$lib/cameras/notify.svelte.js';
 	import { worker } from '$lib/cameras/worker.svelte.js';
 	import HouseholdNotes from './HouseholdNotes.svelte';
+	import Notifications from './Notifications.svelte';
 	import Stills from './Stills.svelte';
 	import Storage from './Storage.svelte';
 	import WatchedCameras from './WatchedCameras.svelte';
@@ -21,7 +23,7 @@
 	$effect(() => {
 		const hash = page.url.hash;
 		if (!hash) followed = '';
-		if (!hash || hash === followed || !worker.loaded || !(notes.from || notes.phase === 'failed')) return;
+		if (!hash || hash === followed || !worker.loaded || !(notes.from || notes.phase === 'failed') || !(notify.from || notify.phase === 'failed')) return;
 		followed = hash;
 		tick().then(() => document.getElementById(decodeURIComponent(hash.slice(1)))?.scrollIntoView({ block: 'start' }));
 	});
@@ -35,6 +37,7 @@
 <div class="stack">
 	<WatchedCameras />
 	<HouseholdNotes />
+	<Notifications />
 	<Storage />
 	<section class="panel" id="stills" aria-labelledby="stills-heading">
 		<div class="panel-head">

@@ -38,6 +38,15 @@ const agenda = ['Morning briefing', 'Water the garden', 'Office lights', 'Air qu
 		next_fire_at: next.toISOString(), last_fired_at: new Date(next.getTime() - 86400000).toISOString()
 	};
 });
+/** Camera notifications as a new install stores them: off, with the careful defaults. */
+export const notifyDefaults = () => ({
+	enabled: false, cameras: {}, revision: 0,
+	phone: {enabled: true, levels: ['concern'], max_per_hour: 4,
+		quiet: {concern: {on: false, start: '22:00', end: '07:00'}, notable: {on: true, start: '22:00', end: '07:00'}}},
+	speaker: {enabled: false, levels: ['concern'], max_per_hour: 2, mode: 'speak', targets: [], say_names: false, volume: null,
+		quiet: {concern: {on: true, start: '22:00', end: '07:00'}, notable: {on: true, start: '22:00', end: '07:00'}}}
+});
+
 export const fixtures = {
 	'/autonomy/reminders': {tasks: []}, '/tts/players': {players: []},
 	'/status': {
@@ -80,13 +89,21 @@ export const fixtures = {
 	'/face/people': [person], '/face/people/sample': person, '/face/detections': [], '/face/cameras': [],
 	'/cameras/overview': {states_available:true, registry_available:true, settings_available:true, cameras: [{camera_entity:'camera.porch',name:'Porch',status:'available',preview_enabled:false,zone:'porch',zone_label:'Porch'}],zones:['porch']},
 	'/permissions': {
-		revision: 'example', requires: {people_enroll:'people_review', people_review:'people_read'},
+		revision: 'example', requires: {people_enroll:'people_review', people_review:'people_read', event_notify:'event_read'},
 		roles: [{id: 'guest', name: 'Guest', display: false, grants: ['home_read']}],
 		devices: [{id: 'sample-phone', label: 'Test phone', display: false, scopes: ['home_read'],
 			access: {role_id: null, display: false, grants: ['home_read'], home_entities: [], speakers: [], cameras: [],
 				event_cameras: [], audio_targets: []}}]
 	}, '/permissions/catalog': {entities: [],areas:{}},
 	'/camera-events/cameras': {cameras: [{id: 'porch', name: 'Front porch'}, {id: 'yard', name: 'Back yard'}]},
+	'/camera-notify': {
+		settings: notifyDefaults(), defaults: notifyDefaults(), mode: 'shadow',
+		follower: {running: true, last_poll: '2027-01-12T14:09:58+00:00', worker: 'ok', error: null},
+		home: {zone: 'America/Los_Angeles', time: '06:10'}, fresh_minutes: 15,
+		cameras: [{id: 'porch', name: 'Front porch'}, {id: 'yard', name: 'Back yard'}],
+		phones: [], displays: [], hints_ready: true, replay: null, max_replay_days: 60
+	},
+	'/camera-notify/decisions': {decisions: [], days: []}, '/camera-notify/events': {events: {}},
 	...cameraFixtures,
 	'/tts/voices': { voices: [{id: 'test', label: 'Sample',kind: 'bundled'}], formats: ['wav'], default: 'test' },
 	...Object.fromEntries(['stt','tts','comfy','vision'].map(key => ['/'+key+'/health', {status:'healthy'}]))
