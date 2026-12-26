@@ -159,7 +159,14 @@ Each event row and the playback card show the verdict as a badge
 ("Concern", "Notable", "No concern" or "No verdict") with its sentence.
 The list can be filtered by verdict. "Judge again" asks for a new verdict
 from the stored report. "Was this right?" stores a yes or no and an
-optional note on the event for later tuning and changes nothing else.
+optional note on the event. With "Wrong" the owner can say what it
+should have been: the event then shows that level as the owner's, with
+the model's beside it, and later verdicts on similar events are told
+about it. On a subject, "Yes, NAME" and "Not NAME" confirm or reject a
+recognised or carried name, and "Not a cat" corrects an animal's species
+or says that it is no animal. Each can be taken back, survives a new
+analysis and never enrols a face. See
+[the owner's corrections](../../../services/camera/README.md#corrections).
 "Household notes" under Settings is a small editor for what is normal here, for
 every camera and per camera, and "Judge stored events again" applies
 changed notes to stored events in the background. The notes start empty.

@@ -439,9 +439,11 @@ earlier shadow, pilot and Coral work was removed in 0.35.25 and is in git histor
     second between questions. After three unanswered questions in a row
     a job stops and leaves the remaining events as they are.
   - **Was this right?** `PUT /events/<id>/feedback` with
-    `{"right": true|false|null, "note": "..."}` stores `feedback` on the
-    event with the level it refers to. It changes nothing else and a new
-    verdict keeps it. `right: null` with an empty note removes it.
+    `{"right": true|false|null, "note": "...", "should": level}` stores
+    `feedback` on the event with the level it refers to. The stored
+    verdict is not changed and a new verdict keeps the answer. `right:
+    null` with an empty note removes it. `should` is the first of the
+    owner's corrections, below.
   - **Settings.** `CAMERA_VERDICT` (default 1, 0 turns verdicts off),
     `CAMERA_VERDICT_URL` (default `http://vllm:8000/v1`),
     `CAMERA_VERDICT_TIMEOUT_S` (default 30), `CAMERA_VERDICT_MODEL`
@@ -645,6 +647,148 @@ earlier shadow, pilot and Coral work was removed in 0.35.25 and is in git histor
     - The wide pictures of an 8:3 or 32:9 camera do not fill a 16:9
       list slot. A page has to cut the middle out (`object-fit: cover`)
       or show bars.
+- <a id="corrections"></a>**The owner's corrections.**
+  [`corrections.py`](haven_camera/corrections.py). Three things can be
+  corrected on a stored event. `/health` lists them as `corrections`
+  (`should`, `identity`, `species`), with `animals`, what an animal can
+  be said to be. Nothing is notified, no face is enrolled and the face
+  service is never asked: "Who is this?" is the way to teach recognition.
+  - **`should`: what the verdict should have been.** With `"right":
+    false`, `PUT /events/<id>/feedback` takes `"should"`: `none`,
+    `notable` or `concern`. It is stored in `feedback` with `about`, a
+    small copy of what that verdict rested on (camera, time, light, its
+    sentence, and the deciding subject's kind, who, species, areas,
+    crossings and seconds). The stored `verdict` stays the model's or the
+    rule's. Every reader of the event gets the owner's level instead:
+    the list row's `verdict` has `level` (the owner's), `owner: true`
+    and `model` (the level the verdict gave), `GET /events/<id>` answers
+    the same three in its `verdict`, and counts, filters and the paired
+    phone routes go by that `level`. "Judge again" writes a new verdict
+    beside the answer and never changes it. The `right` job over many
+    events skips an event with `should` (`corrected`).
+  - **`identity`: who a person is.** `POST
+    /events/<id>/subjects/<sid>/identity` with `{"confirm": true}` ("yes,
+    this is NAME") or `{"name": null}` ("not NAME") is about the name
+    the person shows: recognised by face, or carried over a link. Any
+    other name is refused: naming a face is "Who is this?". "Not NAME"
+    makes a recognised person unknown (`face_result` `unknown_person`,
+    no `name`), removes a carried name, and the name is then carried
+    neither to this subject nor past it to the events it is linked with
+    (`context.brief` lists it as `not`; the links themselves stay).
+    "Yes" on a carried name makes it the person's own (`name`,
+    `face_result` `recognised`, no `confidence`), and from there it is
+    carried on like a face match.
+  - **`species`: what an animal is.** `PUT
+    /events/<id>/subjects/<sid>/species` with `{"wrong": true}` ("not a
+    cat") and, when the owner knows, `"species"`: one of `animals`, or
+    `"none"` for not an animal. A named species is stored with `source`
+    `owner` and is never asked of the model or changed by the detector's
+    votes again. Without one the species is unsettled and `not` keeps
+    what it is not. "Not an animal" makes the subject's `label`
+    `object`: it leaves the animals in `clear_labels`, `kinds` and every
+    count, and an event whose only moving things are such objects is
+    `none` by `rule:owner_not_an_animal`.
+  - **The report says what the owner said.** A correction is written
+    into the subject's own fields, so the verdict, the links, the list
+    rows and counts, the small pictures and the phone routes need to
+    know nothing about corrections. What the analysis had found is kept
+    under the subject's `corrected.<what>.was` and comes back with
+    `DELETE` on the same address ("Remove my correction"). The event's
+    `corrections` list is the record: one entry per corrected subject
+    with what was said, when, and an `anchor` (the subject's kind, its
+    time in view and six of its boxes).
+  - **After a new analysis** (also the one that follows "Who is this?")
+    `live_post` calls `corrections.apply`, which finds each correction's
+    subject again by its anchor: the same kind, in view for mostly the
+    same time (overlap at least `ATTACH_TIME`, 0.5 of the whole span)
+    and in the same place (mean overlap of the boxes nearest in time at
+    least `ATTACH_PLACE`, 0.3). A correction that fits no subject, or two
+    within `ATTACH_MARGIN` (0.1) of each other, stays in `corrections`
+    with `unattached: true`. It changes nothing while it is unattached,
+    is tried again after every analysis, can be removed by the subject
+    id it had, and is never dropped. A re-tag keeps the subjects, so it
+    keeps the corrections.
+  - **A new verdict follows** an identity or species correction and its
+    removal, because who somebody is and what an animal is are facts a
+    verdict rests on, unless the owner has said `should` on that event.
+    The events it is linked with are judged again either way, so what
+    they carry is settled.
+  - **In use.** A correction is refused with 409 and the reason while
+    the event is being recorded, waits for or is under analysis, or is
+    being moved to the share or to Recently deleted. The thread that
+    writes a correction holds the same claim as a move to or from
+    Recently deleted (`Trash.claim`), so the two can never meet in one
+    folder. A deleted event answers 404 like every route. On a share
+    that is away the answer is 503 and nothing is written.
+  - **Where it is kept.** In `event.json`, so it moves with the event to
+    the share, into Recently deleted and back. A list row has
+    `corrected`: `what` (the words above that apply), `unattached` (how
+    many, when any) and `lesson` (what later verdicts hear).
+    `corrected=1` filters the list to "Corrected by you", and
+    `/events/counts` has `corrected`, what that choice would show. A
+    corrected event is never one of the quiet ones.
+  - **Later verdicts hear the owner's `should` answers.** Nothing is
+    trained. When the model is asked about an event, the message gets a
+    section "The owner has corrected similar events" before the
+    household notes: at most `MAX_LESSONS` (3) lines, each at most
+    `MAX_LESSON_LINE` (420) characters with the note cut to 160 and the
+    old sentence to 140, between two fixed sentences. A line says when,
+    on which camera, the light, what was seen and where, what the
+    verdict was, what the owner said it should have been, whether that
+    raised or lowered the level, and the owner's note.
+    `corrections.similar` chooses them: only from other events, at most
+    `LESSON_DAYS` (90) days away, only where the corrected subject's
+    kind moved here too, a person of the same sort (known by face, the
+    owner's word or a sure link, or not identified), an animal of the
+    same species where both are settled, and in the same light where
+    both are known. This camera's come first, then the newest. The
+    model is told to use one only for an event that matches it, to move
+    the level the way the owner did (at least the owner's level after a
+    raise, at most it after a lowering), that a correction never says
+    who a person is, and that the household notes outweigh it. The check
+    on a `none` for an unexplained person (`hold`) is unchanged: a
+    correction never makes such a person `none`, only the household
+    notes do. A verdict lists what it was told under `corrections`
+    (`event`, `should`).
+    - **Unchanged without one.** With no fitting correction the message
+      is byte for byte the one from before, and the system prompt is
+      untouched. Corrections are no part of `basis`, so a new one never
+      makes stored verdicts out of date: it is heard by the next verdict
+      that is made anyway, or by "Judge again".
+    - **Rules come first** as before: an event a rule decides is never
+      shown to the model, so no correction reaches it.
+    - **Only `should` is told.** An identity or species correction
+      changes its own event's facts and nothing else.
+  - **Dry run.** `POST /events/<id>/verdict?dry=true` answers with the
+    verdict the event would get now (`verdict`), the stored one
+    (`stored`) and the correction lines the model read (`told`), and
+    stores nothing: no species is asked for, no link is rewritten, no
+    picture is cut. `&lessons=false` leaves the corrections out, to see
+    what they change.
+  - **Dry runs on real reports, 2026-12-26,** on copies in memory with a
+    correction that was only pretended, ten text questions, nothing
+    stored. A no-concern verdict for a person with no usable face in a
+    back yard, pretended to be `notable`: another such person there
+    stayed `none` where the household notes say that a person with a
+    cat is normal; an event with only a vehicle on another camera got
+    no line and the same message as without; a concern for a person
+    alone stayed `concern`. A first run of that last one had come out
+    `notable`, pulled down by a correction that had raised a level: the
+    lines now say which way the owner moved it. A vehicle in the
+    carport, pretended to be `notable`: a like event was `notable` and
+    its sentence said that the owner corrected a similar event. A
+    concern pretended to be `notable`: a like concern became `notable`.
+    A concern for an unknown face pretended to be `none`: another
+    unknown person there stayed `concern`. A cat's correction was not
+    told to an event with a squirrel. The three runs without
+    corrections gave the stored text level.
+  - **Known weak points.** Which correction "matches" in place is left
+    to the model: the gate knows kinds, people, species and light, not
+    areas. A correction of a rule's verdict (nothing moved, vehicles
+    that touched nothing) teaches nothing, because rules are not asked.
+    A name the owner confirmed is described to later links as
+    "recognised there". An unattached correction is only shown, not
+    offered for a subject by hand.
 - **Empty events.** When the first analysis of a new recording finishes on
   the GPU with no retry note, no face service error and no moving track,
   `clear/` and `play.mp4` are deleted. `event.json`, `thumb.jpg` and the
@@ -686,7 +830,9 @@ earlier shadow, pilot and Coral work was removed in 0.35.25 and is in git histor
   `GET` and `PUT /cameras/<id>/zones`, `POST /cameras/<id>/retag`,
   `POST /events/<id>/retag`, `GET /retag`, `POST /events/<id>/verdict`,
   `POST /cameras/<id>/verdict`, `POST` and `GET /verdict`, `GET` and
-  `PUT /notes`, `PUT /events/<id>/feedback`. `/live.jpg` and
+  `PUT /notes`, `PUT /events/<id>/feedback`, `POST` and `DELETE
+  /events/<id>/subjects/<sid>/identity`, `PUT` and `DELETE
+  /events/<id>/subjects/<sid>/species`. `/live.jpg` and
   `/record` take `camera=<id>` and default to the first camera. `/health`
   has one row per camera under `cameras` and the Home Assistant link under
   `home_assistant`. Each `/events` row counts moving subjects as `tracks` and saved
@@ -696,7 +842,8 @@ earlier shadow, pilot and Coral work was removed in 0.35.25 and is in git histor
   loads worker edits. Analysis edits apply to the next job. `zones.py` is
   used by both: restart the worker after changing it, or re-tagging and
   new analyses disagree. `verdict.py` and `context.py` run only in the
-  worker. `species.py`, `thumbs.py` and `pictures.py` are used by both. A changed
+  worker. `species.py`, `thumbs.py`, `pictures.py` and `corrections.py`
+  are used by both. A changed
   prompt makes every stored model verdict count as out of date, so
   `POST /verdict` judges them again.
 - **Image.** The `gpu` build target adds `onnxruntime-gpu` with CUDA and cuDNN
@@ -710,12 +857,12 @@ earlier shadow, pilot and Coral work was removed in 0.35.25 and is in git histor
   `zones.py` holds the drawn shapes and tags subjects with them,
   `species.py` names animals, `context.py` links neighbouring events,
   `pictures.py` cuts stills from stored video, `thumbs.py` makes the
-  small pictures for lists,
+  small pictures for lists, `corrections.py` keeps the owner's corrections,
   `verdict.py` judges each event and `archive.py` moves events to the
   share.
 - **Tests.** The image has no test runner dependency. The unit tests use
   `unittest` with generated video and no camera:
-  `docker run --rm --network none --entrypoint python -v "$PWD/services/camera:/src:ro" -e PYTHONPATH=/src -w /src/tests --tmpfs /tmp havencore-camera:0.35.26-gpu -B -m unittest test_ingest test_load test_ring test_rtsp test_recovery test_settings test_archive test_sensors test_subjects test_zones test_verdict test_species test_context test_thumbs test_index test_trash test_jobs`.
+  `docker run --rm --network none --entrypoint python -v "$PWD/services/camera:/src:ro" -e PYTHONPATH=/src -w /src/tests --tmpfs /tmp havencore-camera:0.35.26-gpu -B -m unittest test_ingest test_load test_ring test_rtsp test_recovery test_settings test_archive test_sensors test_subjects test_zones test_verdict test_species test_context test_thumbs test_index test_trash test_jobs test_corrections`.
   `test_subjects` joins hand-written track lists.
   `test_zones` checks the shapes, the geometry and the tags of hand-written paths.
   `test_verdict` checks the rules, the message for the model, who is
@@ -737,6 +884,12 @@ earlier shadow, pilot and Coral work was removed in 0.35.25 and is in git histor
   removes only what is past its time.
   `test_jobs` checks the queue, progress, stop, the failures list and each
   action through the worker's routes.
+  `test_corrections` checks each correction and its removal on
+  hand-written reports, that a new analysis finds the subject again or
+  leaves the correction unattached, what later verdicts are told and that
+  it stays small and is not told to unlike events, the rows, filter and
+  counts, and the routes with their refusals, the claim, the dry run,
+  Recently deleted and the stand-in share.
   `test_sensors` uses made-up registry rows and sensor states, with no Home Assistant.
   `test_archive` uses the container's `/dev/shm` as a stand-in mount point.
   `python3 -B -m unittest test_cam` in `scripts/` checks the login helper
