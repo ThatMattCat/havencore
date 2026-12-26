@@ -6,7 +6,7 @@
 	// a cat" with what it was under Kind. A correction is the owner's word on
 	// this event; it shows what the analysis had found and can be removed.
 	import { tick } from 'svelte';
-	import { Car, Check, ChevronRight, LocateFixed, PawPrint, Play, Shapes, UserRound, UserRoundCheck, X } from '$lib/icons';
+	import { Box, Car, Check, ChevronRight, LocateFixed, PawPrint, Play, Shapes, UserRound, UserRoundCheck, X } from '$lib/icons';
 	import IdentityChip from '$lib/ui/IdentityChip.svelte';
 	import { media } from '$lib/cameras/api.js';
 	import { accepts, animals, correct, opened, uncorrect } from '$lib/cameras/event.svelte.js';
@@ -33,7 +33,8 @@
 	} = $props();
 
 	let naming = $state(false);
-	const icons = { person: UserRound, vehicle: Car, animal: PawPrint };
+	// `object` is what the owner said is no animal: it has no kind's icon or colour.
+	const icons = { person: UserRound, vehicle: Car, animal: PawPrint, object: Box };
 	const Icon = $derived(icons[subject.label] ?? UserRound);
 	const heading = $derived(headingOf(subject));
 	const who = $derived(identityOf(subject));
@@ -63,6 +64,23 @@
 		picking = true;
 		await tick();
 		picker?.focus();
+	}
+
+	// Closing the choice returns the focus to the button that opened it.
+	let opener = $state();
+	async function closeKind() {
+		picking = false;
+		await tick();
+		opener?.focus();
+	}
+
+	// Esc in the open choice, on any of its controls, closes only the choice
+	// (the form has its own keys: lib/ui/keys.js).
+	function formKeys(e) {
+		if (e.key !== 'Escape') return;
+		e.preventDefault();
+		e.stopPropagation();
+		closeKind();
 	}
 
 	async function sayKind(e) {
@@ -154,21 +172,22 @@
 					</div>
 				{:else if canKind && !picking}
 					<div class="fix">
-						<button class="btn sm" aria-expanded="false" disabled={busy} onclick={askKind}>
+						<button class="btn sm" aria-expanded="false" disabled={busy} bind:this={opener} onclick={askKind}>
 							{#if called}<X aria-hidden="true" />Not {article(called)} {called}{:else}Say what it is{/if}
 						</button>
 					</div>
 				{:else if canKind}
-					<form class="species" onsubmit={sayKind}>
+					<!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+					<form class="species" data-keys="own" onsubmit={sayKind} onkeydown={formKeys}>
 						<label for="kind-{subject.id}">{called ? `Not ${article(called)} ${called}. What was it?` : 'What is it?'}</label>
 						<div class="fix">
-							<select class="field" id="kind-{subject.id}" bind:this={picker} bind:value={pick} onkeydown={(e) => e.key === 'Escape' && (e.stopPropagation(), (picking = false))}>
+							<select class="field" id="kind-{subject.id}" bind:this={picker} bind:value={pick}>
 								<option value="">{called ? 'I do not know' : 'Choose one'}</option>
 								{#each choices as animal (animal)}<option value={animal}>{animal[0].toUpperCase() + animal.slice(1)}</option>{/each}
 								<option value={NOT_AN_ANIMAL}>Not an animal</option>
 							</select>
 							<button class="btn sm primary" type="submit" disabled={busy || (!called && !pick)}>Save</button>
-							<button class="btn sm quiet" type="button" onclick={() => (picking = false)}>Cancel</button>
+							<button class="btn sm quiet" type="button" onclick={() => closeKind()}>Cancel</button>
 						</div>
 					</form>
 				{/if}

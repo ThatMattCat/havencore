@@ -4,7 +4,7 @@
 	// its subjects, what matters first. It reads the open event's store; the
 	// page above owns the address and passes the ways out of it.
 	import { tick } from 'svelte';
-	import { ArrowLeft, Car, ChevronDown, ChevronRight, ChevronUp, CloudOff, Download, Ellipsis, LoaderCircle, LocateFixed, PawPrint, RotateCcw, Trash2, TriangleAlert, UserRound, Video, VideoOff, X } from '$lib/icons';
+	import { ArrowLeft, Box, Car, ChevronDown, ChevronRight, ChevronUp, CloudOff, Download, Ellipsis, LoaderCircle, LocateFixed, PawPrint, RotateCcw, Trash2, TriangleAlert, UserRound, Video, VideoOff, X } from '$lib/icons';
 	import ConfirmDialog from '$lib/ui/ConfirmDialog.svelte';
 	import EmptyState from '$lib/ui/EmptyState.svelte';
 	import Skeleton from '$lib/ui/Skeleton.svelte';
@@ -39,7 +39,7 @@
 	} = $props();
 
 	const TONES = { concern: 'var(--danger)', notable: 'var(--amber)' };
-	const KIND_ICONS = { person: UserRound, vehicle: Car, animal: PawPrint };
+	const KIND_ICONS = { person: UserRound, vehicle: Car, animal: PawPrint, object: Box };
 
 	let asking = $state(false);
 	let menu = $state(false);

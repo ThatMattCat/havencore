@@ -236,6 +236,18 @@ test('"Not a dog" asks what it was: an animal of the worker\'s list, not an anim
 	await choice.waitFor({state: 'detached'});
 	await event.waitFor();
 	assert.deepEqual(state.writes, [], 'nothing is sent before Save');
+	assert.equal(await button(dog, 'Not a dog').evaluate(el => el === document.activeElement), true, 'the focus is back on the button that opened it');
+	// The same from its buttons: the open choice has the keys, as a menu has (lib/ui/keys.js),
+	// so Esc closes the choice and not the event, and w is not "Wrong".
+	await page.keyboard.press('Enter');
+	await choice.waitFor();
+	await button(dog, 'Cancel').focus();
+	await page.keyboard.press('w');
+	await page.keyboard.press('Escape');
+	await choice.waitFor({state: 'detached'});
+	await event.waitFor();
+	assert.equal(new URL(page.url()).searchParams.get('event'), ids.YARD_NEXT, 'the event stays open');
+	assert.deepEqual(state.writes, [], 'and no answer was sent');
 
 	// r is a letter in the choice, not "Right".
 	await button(dog, 'Not a dog').click();
