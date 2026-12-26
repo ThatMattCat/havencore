@@ -6,7 +6,8 @@
     "dev": "vite dev",
     "build": "vite build",
     "preview": "vite preview",
-    "test": "node --test --test-concurrency=8 tests/*.test.js"
+    "test": "node --test --test-concurrency=8 tests/*.test.js",
+    "shots": "node tests/demo/shots.js"
   },
   "devDependencies": {
     "@sveltejs/adapter-static": "^3.0.0",

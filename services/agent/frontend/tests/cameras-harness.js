@@ -91,7 +91,8 @@ function video(route) {
  * own arithmetic from list.js, which the worker's tests hold to the same
  * numbers), `events/counts`, `events/changes` and `events/selection`.
  * `health.index.token` moves whenever a row does. `reindex()` is the index
- * built again: the next `events/changes` says `reset`.
+ * built again: the next `events/changes` says `reset`. A `row` function in
+ * `change` makes the list rows in place of the fixtures' own (tests/demo).
  */
 export async function cameraService(page, change = {}) {
 	const state = {
@@ -117,6 +118,8 @@ export async function cameraService(page, change = {}) {
 		...change
 	};
 	const find = id => state.events.find(event => event.id === id);
+	// The list row of an event: the fixtures' own, or `row` from `change` (tests/demo has its own small pictures).
+	const rowOf = event => (state.row ?? data.row)(event);
 	const json = (route, body, status = 200) => route.fulfill({status, json: body});
 
 	// --- Recently deleted ---------------------------------------------------
@@ -124,7 +127,7 @@ export async function cameraService(page, change = {}) {
 	const homeIso = ms => new Date(ms - 8 * 3600000).toISOString().slice(0, 19) + '-08:00';
 	const shareAway = () => !!state.health.archive?.enabled && !state.health.archive.available;
 	const kept = id => state.trash.find(item => item.event.id === id);
-	const trashRow = item => ({...data.row(item.event), stored: item.event.stored ?? 'local', deleted_at: homeIso(item.at), purge_at: homeIso(item.at + state.trashHours * 3600000)});
+	const trashRow = item => ({...rowOf(item.event), stored: item.event.stored ?? 'local', deleted_at: homeIso(item.at), purge_at: homeIso(item.at + state.trashHours * 3600000)});
 	function trashState() {
 		if (state.trashHours === null) return null;
 		const rows = state.trash.map(trashRow);
@@ -275,7 +278,7 @@ export async function cameraService(page, change = {}) {
 
 	// The worker's list rows as they are now, newest first, and a token for them.
 	// A row says what the owner corrected, and their level first (corrections-harness.js).
-	const rowsNow = () => state.events.map(event => ({...rowShown(data.row(event), event), available: !state.away.has(event.id)})).sort((a, b) => (a.id < b.id ? 1 : -1));
+	const rowsNow = () => state.events.map(event => ({...rowShown(rowOf(event), event), available: !state.away.has(event.id)})).sort((a, b) => (a.id < b.id ? 1 : -1));
 	const owner = corrections(event => data.at(event.id, 7200000));
 	const snapshots = new Map(); // token -> Map(id -> the row as text)
 	const texts = new Map(); // id -> its row's text, one copy for every snapshot that holds it
