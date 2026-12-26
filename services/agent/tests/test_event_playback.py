@@ -452,6 +452,47 @@ async def test_detail_is_trimmed_to_what_the_phone_shows(client, worker):
     assert (await client.get(f"{BASE}/{CAR}")).status_code == 502
 
 
+async def test_what_the_owner_called_no_animal_is_under_no_kind(client, worker):
+    """The worker turns such a subject into `label: "object"`. A phone gets it as it is, under no kind."""
+    box = "20261220-113000-yard"
+    row = summary(box, clear={"object": 1}, labels={"animal": 1}, tracks=1, by="rule:owner_not_an_animal",
+                  reason="You said that what moved here is not an animal.", camera="yard",
+                  thumbs=dict(v=VERSION, shows="subject", subject="s4", label="object"),
+                  corrected=dict(what=["species"], unattached=0, lesson=False))
+    found = report(box)
+    found["clear_labels"] = {"object": 1}
+    found["analysis"]["subjects"] = [dict(
+        id="s4", label="object", tracks=["t4"], static=False, start=20000, end=23000,
+        corrected=dict(species=dict(species="not_an_animal", at="2026-12-20T12:00:00+00:00",
+                                    was=dict(label="animal", type="bear", species=dict(name="cat")))))]
+    found["corrections"] = dict(subjects=[dict(species="not_an_animal", note="Traceback is private")])
+    worker.rows.insert(0, row)
+    worker.reports[box] = found
+    uid, phone = await pair(client)
+    await events(uid, "yard")
+    client.headers.update(phone)
+
+    page = await client.get(BASE)
+    private(page)
+    listed = page.json()["events"]
+    assert [e["id"] for e in listed] == [box, CAT]
+    assert listed[0]["labels"] == {"object": 1} and listed[0]["quiet"] is False
+    assert listed[0]["thumbs"]["label"] == "object"
+    for kind in ("animal", "person", "vehicle"):
+        assert box not in [e["id"] for e in (await client.get(BASE, params={"kind": kind})).json()["events"]]
+    assert (await client.get(BASE, params={"kind": "object"})).status_code == 422
+
+    detail = await client.get(f"{BASE}/{box}")
+    private(detail)
+    body = detail.json()
+    assert body["labels"] == {"object": 1}
+    [subject] = body["subjects"]
+    assert (subject["id"], subject["label"], subject["type"], subject["species"]) == ("s4", "object", None, None)
+    assert subject["face_result"] is None and subject["faces"] == []
+    # What the owner said, and what the subject was before, stay on the dashboard.
+    assert "corrected" not in subject and "corrections" not in body and "bear" not in detail.text
+
+
 async def test_pictures_and_video_ranges(client, worker):
     uid, phone = await pair(client)
     await events(uid, "porch")
