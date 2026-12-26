@@ -706,11 +706,28 @@ class Worker(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await self.drain(), [(name, "ruled")])
         row = await self.row(name)
         self.assertEqual((row["kinds"]["animal"], row["clear_labels"], row["verdict"]["by"]), (0, {"object": 1}, "rule:owner_not_an_animal"))
+        # What is no animal is under no kind: not in a chip's list or count.
+        # Something did move, so it is not "nothing moved" nor a quiet event.
+        before = (await self.ask("GET", "/events/counts"))[1]
+
+        async def listed(query):
+            return name in [r["id"] for r in (await self.ask("GET", "/events/page", query=query))[1]["events"]]
+
+        for kind in ("animal", "person", "vehicle"):
+            self.assertFalse(await listed(f"has={kind}"), kind)
+        self.assertEqual(
+            [await listed(query) for query in ("still=1", "still=0", "quiet=1", "corrected=1", "level=none", "q=not+an+animal")],
+            [False, True, False, True, True, True],
+        )
+        self.assertEqual((await self.ask("GET", "/events/counts", query="still=1&corrected=1"))[1]["matched"], 0)
         status, found = await self.ask("DELETE", f"/events/{name}/subjects/sc/species")
         self.assertEqual(status, 200)
         await self.drain()
         row = await self.row(name)
         self.assertEqual((row["kinds"]["animal"], self.subject(name)["species"]["name"], "corrected" in row), (1, "cat", False))
+        after = (await self.ask("GET", "/events/counts"))[1]
+        self.assertEqual(after["groups"]["has"]["animal"], before["groups"]["has"]["animal"] + 1)
+        self.assertEqual((before["corrected"], after["corrected"]), (1, 0))
 
     async def test_refusals(self):
         name, cat = self.ids[2], self.cat["id"]

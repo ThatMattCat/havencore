@@ -687,7 +687,9 @@ earlier shadow, pilot and Coral work was removed in 0.35.25 and is in git histor
     what it is not. "Not an animal" makes the subject's `label`
     `object`: it leaves the animals in `clear_labels`, `kinds` and every
     count, and an event whose only moving things are such objects is
-    `none` by `rule:owner_not_an_animal`.
+    `none` by `rule:owner_not_an_animal`. An object is under none of the
+    three kinds (`has=` never finds it), yet it did move: the event is not
+    one of `still=1`, and as a corrected event it is not a quiet one.
   - **The report says what the owner said.** A correction is written
     into the subject's own fields, so the verdict, the links, the list
     rows and counts, the small pictures and the phone routes need to

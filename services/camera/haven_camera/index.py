@@ -66,6 +66,16 @@ def kinds_of(row: dict) -> dict:
     return {kind: int(found.get(kind) or 0) for kind in KINDS}
 
 
+def others_of(row: dict) -> int:
+    """Moving things that are no person, vehicle or animal: what the owner
+    said is not an animal (`object`, see ``corrections``). They are under no
+    kind and in no kind's count, and the event is not one where nothing moved."""
+    found = row.get("clear_labels")
+    if found is None:
+        found = row.get("labels") or {}
+    return sum(int(count or 0) for label, count in found.items() if label not in KINDS)
+
+
 def level_of(row: dict) -> str:
     """concern, notable, none, or unknown for a finished event without one. '' while pending."""
     if row.get("state") in PENDING:
@@ -175,7 +185,7 @@ class Facts:
         self.bytes = int(row.get("bytes") or 0)
         self.corrected = bool(row.get("corrected"))  # the owner corrected something here
         self.worth = self.level in ("concern", "notable", "unknown") or "unknown" in self.whos
-        self.still = not self.kinds
+        self.still = not self.kinds and not others_of(row)
         # "No concern" with nothing moving, or only vehicles that stayed off
         # the property, and nothing the owner said about it.
         self.quiet = (
