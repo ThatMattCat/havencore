@@ -823,6 +823,31 @@ async function boxesOnly(page) {
 	await frames(page);
 }
 
+test('f pressed again before the browser has said that the player has the screen still leaves full screen', async t => {
+	// The browser sets the full screen element first and tells the page a moment later. A second f in
+	// that moment is pressed here by a listener that hears the news before the player does.
+	const {page} = await open(t, ids.CONCERN, {script: () => {
+		document.addEventListener('fullscreenchange', () => {
+			if (!window.pressAgain || !document.fullscreenElement) return;
+			window.pressAgain = false;
+			document.body.dispatchEvent(new KeyboardEvent('keydown', {key: 'f', bubbles: true}));
+		});
+	}});
+	await ready(page);
+	const own = player(page);
+	await page.evaluate(() => { window.pressAgain = true; });
+	await page.keyboard.press('f');
+	await page.waitForFunction(() => window.pressAgain === false);
+	await page.waitForFunction(() => !document.fullscreenElement);
+	await own.locator('button[aria-label="Full screen"][aria-pressed="false"]').waitFor();
+	// And once more, the usual way: in, then out.
+	await page.keyboard.press('f');
+	await own.locator('button[aria-label="Full screen"][aria-pressed="true"]').waitFor();
+	await page.keyboard.press('f');
+	await page.waitForFunction(() => !document.fullscreenElement);
+	await own.locator('button[aria-label="Full screen"][aria-pressed="false"]').waitFor();
+});
+
 test('boxes stay on their subjects under follow, zoom, pan, both views and a resize (32:9)', async t => {
 	const {page} = await open(t, ids.ARRIVAL);
 	await ready(page);

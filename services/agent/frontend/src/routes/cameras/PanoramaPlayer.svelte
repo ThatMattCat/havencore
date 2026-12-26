@@ -444,7 +444,10 @@
 	// --- Full screen ------------------------------------------------------------
 
 	export async function fullscreen() {
-		if (full === 'screen') return (document.exitFullscreen ?? document.webkitExitFullscreen)?.call(document);
+		// The browser's own word comes first: it has the player full screen a moment before it
+		// says so here, and a second f in that moment must leave, not ask again.
+		const has = (document.fullscreenElement ?? document.webkitFullscreenElement) === root;
+		if (full === 'screen' || has) return (document.exitFullscreen ?? document.webkitExitFullscreen)?.call(document);
 		if (full === 'page') return shrink();
 		const request = root.requestFullscreen ?? root.webkitRequestFullscreen;
 		if (request && (document.fullscreenEnabled ?? document.webkitFullscreenEnabled)) {
