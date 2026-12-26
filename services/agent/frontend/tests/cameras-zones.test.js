@@ -385,6 +385,35 @@ test('Zones: undo and redo walk every change, by button and by key', async t => 
 	assert.ok(await button(page, 'Undo').isDisabled(), 'a save starts afresh');
 });
 
+test('Zones: ? lists the editor\'s keys first, with those of the other views, and takes the keys while it is open', async t => {
+	const {page, state} = await open(t);
+	await ready(page);
+	await shapeRow(page, 'a1street').getByRole('button', {name: 'Show Street on the picture'}).click();
+	await page.keyboard.press('?');
+	const sheet = page.getByRole('dialog', {name: 'Keyboard shortcuts'});
+	await sheet.waitFor();
+	const titles = await sheet.locator('h3').allTextContents();
+	assert.deepEqual(titles.slice(0, 3), ['Zones: drawing a shape', 'Zones: a chosen shape', 'Zones: the picture and your changes']);
+	assert.ok(titles.includes('The list') && titles.includes('The player'), 'one sheet for every Cameras view');
+	for (const text of ['Put a point at the cross', 'Finish the shape', 'Remove the last point', 'Go from corner to corner', 'Add a corner after this one', 'Remove the corner', 'The whole picture again', 'Undo, and do again']) {
+		await sheet.getByText(text, {exact: true}).waitFor();
+	}
+	assert.equal(await page.evaluate(() => document.activeElement?.textContent), 'Done');
+	// Under the sheet Esc closes the sheet and the shape stays chosen; no key reaches the editor.
+	await page.keyboard.press('+');
+	await page.keyboard.press('Escape');
+	await sheet.waitFor({state: 'detached'});
+	assert.equal(await shapeRow(page, 'a1street').getAttribute('data-picked'), '');
+	assert.equal(await button(page, 'Zoom out').isDisabled(), true, 'the picture was not zoomed under the sheet');
+	// In a name field "?" is a character.
+	await shapeRow(page, 'a1street').getByLabel('Area name').focus();
+	await page.keyboard.press('End');
+	await page.keyboard.type('?');
+	assert.equal(await sheet.count(), 0);
+	assert.equal(await shapeRow(page, 'a1street').getByLabel('Area name').inputValue(), 'Street?');
+	assert.equal(writes(state, 'cameras/porch/zones').length, 0);
+});
+
 test('Zones: leaving with unsaved shapes asks first, for a view, a camera and a half-drawn shape', async t => {
 	const {page, state} = await open(t);
 	await ready(page);

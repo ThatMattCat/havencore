@@ -1,16 +1,17 @@
 <script>
 	// The keyboard shortcuts, shown by "?".
 	import Modal from '$lib/components/Modal.svelte';
-	import { SHORTCUTS } from '$lib/cameras/shortcuts.js';
+	import { shortcutsFor } from '$lib/cameras/shortcuts.js';
 
-	let { onclose } = $props();
+	let { onclose, view = 'events' } = $props(); // the view it was opened on: its keys come first
+	const sections = $derived(shortcutsFor(view));
 </script>
 
 <Modal label="Keyboard shortcuts" {onclose}>
 	<section class="ui sheet wide">
 		<h2>Keyboard shortcuts</h2>
 		<div class="keys">
-			{#each SHORTCUTS as section (section.title)}
+			{#each sections as section (section.title)}
 				<h3>{section.title}</h3>
 				{#each section.keys as line (line.what)}
 					<div><span>{line.what}</span><span class="set">{#each line.keys as key (key)}<kbd>{key}</kbd>{/each}</span></div>

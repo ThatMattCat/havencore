@@ -368,6 +368,26 @@ test('x selects, Shift x a range, Ctrl A everything, Delete asks, Esc clears', a
 	await page.waitForURL(url => !url.searchParams.has('q'));
 	await page.waitForFunction(count => document.querySelectorAll('li.row[data-picked]').length > 3 && document.querySelector('.bulkbar .count')?.textContent.startsWith(String(count)), total);
 
+	// An open filter menu has the keys from the moment it opens: Esc with the focus still on
+	// its chip closes the menu and leaves the selection, and no letter reaches the list.
+	const chip = page.locator('.chip.menu[data-menu="cam"]');
+	await chip.click();
+	await page.getByRole('menu', {name: 'Camera'}).waitFor();
+	await chip.focus();
+	for (const key of ['x', 'j', 'Delete']) await page.keyboard.press(key);
+	assert.equal(await dialog(page).count(), 0);
+	await page.keyboard.press('Escape');
+	await page.getByRole('menu').waitFor({state: 'detached'});
+	assert.equal(await selected(page), total, 'the selection is as it was');
+	assert.ok(await chip.evaluate(el => el === document.activeElement), 'the focus is on the chip');
+	// The same with the focus nowhere in particular.
+	await chip.click();
+	await page.getByRole('menu', {name: 'Camera'}).waitFor();
+	await page.evaluate(() => document.activeElement.blur());
+	await page.keyboard.press('Escape');
+	await page.getByRole('menu').waitFor({state: 'detached'});
+	assert.equal(await selected(page), total);
+
 	// Delete asks about the selection; in the dialog the keys are the dialog's.
 	await page.locator('main').focus();
 	await page.keyboard.press('Delete');

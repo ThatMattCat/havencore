@@ -38,9 +38,15 @@
 	function outside(event) {
 		if (open && !root?.contains(event.target)) close(false);
 	}
+	// Esc closes the form also while the focus is on its chip or nowhere.
+	function escape(event) {
+		if (event.key !== 'Escape' || !open || event.defaultPrevented) return;
+		event.preventDefault();
+		close();
+	}
 </script>
 
-<svelte:window onpointerdown={outside} />
+<svelte:window onpointerdown={outside} onkeydown={escape} />
 
 <div class="chip-menu" bind:this={root}>
 	<button class="chip menu" aria-haspopup="dialog" aria-expanded={open} aria-pressed={!!summary} bind:this={chip} onclick={toggle}>

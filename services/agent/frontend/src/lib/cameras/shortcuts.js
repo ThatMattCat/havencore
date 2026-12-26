@@ -1,7 +1,9 @@
-// The keyboard shortcuts of the Events view, as the "?" sheet lists them.
-// A part of the page that takes keys adds its section here.
+// The keyboard shortcuts of the Cameras views, as the "?" sheet lists them.
+// A part of a page that takes keys adds its section here. A section without
+// `view` belongs to Events.
+import { elsewhere } from '../ui/keys.js';
 
-/** @type {{ title: string, keys: { what: string, keys: string[] }[] }[]} */
+/** @type {{ title: string, view?: 'zones', keys: { what: string, keys: string[] }[] }[]} */
 export const SHORTCUTS = [
 	{
 		title: 'The list',
@@ -46,16 +48,49 @@ export const SHORTCUTS = [
 			{ what: 'Choose a subject', keys: ['1', '…', '9'] },
 			{ what: 'Sound, when the recording has any', keys: ['m'] }
 		]
+	},
+	{
+		title: 'Zones: drawing a shape',
+		view: 'zones',
+		keys: [
+			{ what: 'Move the cross over the picture, with Shift further, with Alt finer', keys: ['←', '→', '↑', '↓'] },
+			{ what: 'Put a point at the cross', keys: ['Space'] },
+			{ what: 'Finish the shape', keys: ['Enter'] },
+			{ what: 'Remove the last point', keys: ['Backspace'] },
+			{ what: 'Cancel the drawing', keys: ['Esc'] }
+		]
+	},
+	{
+		title: 'Zones: a chosen shape',
+		view: 'zones',
+		keys: [
+			{ what: 'Go from corner to corner', keys: ['Tab', 'Shift Tab'] },
+			{ what: 'Move the corner, with Shift further, with Alt finer', keys: ['←', '→', '↑', '↓'] },
+			{ what: 'Add a corner after this one', keys: ['Insert', 'n'] },
+			{ what: 'Remove the corner', keys: ['Delete'] },
+			{ what: 'Let go of the shape', keys: ['Esc'] }
+		]
+	},
+	{
+		title: 'Zones: the picture and your changes',
+		view: 'zones',
+		keys: [
+			{ what: 'Zoom the picture in and out', keys: ['+', '-'] },
+			{ what: 'The whole picture again', keys: ['0'] },
+			{ what: 'Undo, and do again', keys: ['Ctrl Z', 'Ctrl Shift Z'] },
+			{ what: 'These keys', keys: ['?'] }
+		]
 	}
 ];
 
-/** Is the key meant for a field, a menu or a dialog, and not for the page? */
-export function typing(event) {
-	const at = event.target;
-	if (!(at instanceof Element)) return false;
-	return !!at.closest('input:not([type=checkbox]), textarea, select, [contenteditable]:not([contenteditable=false]), [role=menu]')
-		|| !!document.querySelector('dialog[open]');
+/** The sections with those of the view the sheet was opened on first. @param {'events' | 'zones'} [view] */
+export function shortcutsFor(view = 'events') {
+	const here = (section) => (section.view ?? 'events') === view;
+	return [...SHORTCUTS.filter(here), ...SHORTCUTS.filter((section) => !here(section))];
 }
+
+/** Is the key meant for a field, a menu or a dialog, and not for the page? The dashboard's one rule. */
+export const typing = elsewhere;
 
 /**
  * What Esc does on the Events page, one step per press, nearest first. A

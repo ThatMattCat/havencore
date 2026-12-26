@@ -14,6 +14,7 @@
 	import { setContext } from 'svelte';
 	import { MediaQuery } from 'svelte/reactivity';
 	import BulkBar from '$lib/ui/BulkBar.svelte';
+	import { elsewhere } from '$lib/ui/keys.js';
 	import SelectionHead from '$lib/ui/SelectionHead.svelte';
 	import * as picks from '$lib/bulk/selection.js';
 
@@ -70,27 +71,9 @@
 		}
 	});
 
-	// Is the key meant for a field, a menu or a dialog, and not for the list?
-	function elsewhere(event) {
-		const at = event.target;
-		if (!(at instanceof Element)) return true;
-		// An open menu or form has the keys even while the focus is still on its chip.
-		return !!at.closest('input:not([type=checkbox]), textarea, select, [contenteditable]:not([contenteditable=false])')
-			|| !!document.querySelector('dialog[open], .ui .pop');
-	}
 	function focused() {
 		const card = document.activeElement?.closest?.('[data-pick]');
 		return card && root?.contains(card) ? card.dataset.pick : null;
-	}
-	// A menu takes the focus a frame after it opens. Esc before that, with the
-	// focus still on its chip, closes the menu and leaves the selection alone.
-	function guard(event) {
-		if (event.key !== 'Escape') return;
-		const chip = document.activeElement?.closest?.('.chip.menu[aria-expanded="true"]');
-		if (!chip || !chip.closest('.ui')) return;
-		event.preventDefault();
-		event.stopImmediatePropagation();
-		chip.click();
 	}
 	function keys(event) {
 		if (event.defaultPrevented || event.altKey || busy || !ids.length || elsewhere(event)) return;
@@ -109,14 +92,14 @@
 		} else if (event.key === 'Delete' && ondelete && (sum.count || id)) {
 			event.preventDefault();
 			ondelete(sum.count ? null : id);
-		} else if (event.key === 'Escape' && (selecting || sum.count)) {
-			// The bar clears on Esc too, but not from a checkbox, where the focus is after a click.
+		} else if (event.key === 'Escape' && selecting && !sum.count) {
+			// A selection is cleared by its bar (BulkBar). With nothing selected, Esc ends selecting on a phone.
 			clear();
 		}
 	}
 </script>
 
-<svelte:window onkeydown={keys} onkeydowncapture={guard} />
+<svelte:window onkeydown={keys} />
 
 {#snippet extra()}
 	{@render tools?.()}

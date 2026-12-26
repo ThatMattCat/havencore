@@ -26,6 +26,7 @@
 		KINDS, KIND_COLORS, KIND_WORDS, LEAST, LINE_COLOR, LINE_WORDS, NAME_MAX, addShape, changes, describe, drawingOf, find, flipped,
 		history, patchShape, pathsOf, problem, record, redo, removeShape, restoreShape, room, same, undo
 	} from '$lib/cameras/zones.js';
+	import Shortcuts from '../Shortcuts.svelte';
 	import Stage from './Stage.svelte';
 
 	const NARROW = 700; // one column, and the picture fills its height
@@ -51,6 +52,7 @@
 	let examples = $state.raw([]); // this camera's newest events, whatever the Events view is filtered to
 	let listing = 0;
 	let pass = false; // the owner agreed to leave
+	let help = $state(false); // the "?" sheet
 
 	const cams = $derived(worker.cameras);
 	// The camera the address names, or the first one.
@@ -184,6 +186,11 @@
 	});
 
 	function keys(event) {
+		if (event.key === '?' && !event.ctrlKey && !event.metaKey && !event.altKey && !event.defaultPrevented && !typing(event)) {
+			event.preventDefault();
+			help = true;
+			return;
+		}
 		if (!(event.ctrlKey || event.metaKey) || event.altKey || !stored) return;
 		const key = event.key.toLowerCase();
 		const redoes = key === 'y' || (key === 'z' && event.shiftKey);
@@ -358,6 +365,7 @@
 					</p>
 					<p>
 						<strong>See more:</strong> Ctrl and the wheel, a pinch, or the + and − keys zoom. Drag the picture to move it. Ctrl Z undoes, Ctrl Shift Z does again.
+						Press ? for every key.
 					</p>
 				</details>
 			</div>
@@ -421,6 +429,8 @@
 		</div>
 	{/if}
 </section>
+
+{#if help}<Shortcuts view="zones" onclose={() => (help = false)} />{/if}
 
 {#if asking?.kind === 'apply'}
 	<ConfirmDialog

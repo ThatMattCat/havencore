@@ -5,6 +5,7 @@
 	// An action that cannot apply to part of the selection runs on the rest
 	// and reports what it skipped.
 	import { X } from '$lib/icons';
+	import { elsewhere } from './keys.js';
 
 	let {
 		count,
@@ -17,9 +18,11 @@
 
 	const ordered = $derived([...actions.filter((action) => !action.danger), ...actions.filter((action) => action.danger)].slice(0, 3));
 
+	// Esc clears the selection, from a row or its checkbox as well. A field, a
+	// dialog and an open filter menu take their own Esc first (keys.js), and
+	// nothing is cleared while an action runs.
 	function keydown(event) {
-		if (event.key !== 'Escape' || !count || document.querySelector('dialog[open]')) return;
-		if (event.target.closest?.('input, textarea, select, [role=menu]')) return;
+		if (event.key !== 'Escape' || !count || busy || event.defaultPrevented || elsewhere(event)) return;
 		onclear?.();
 	}
 </script>

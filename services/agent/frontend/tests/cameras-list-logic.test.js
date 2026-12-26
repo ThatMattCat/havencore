@@ -10,7 +10,7 @@ import {
 	lengthWords, levelFor, listed, personOption, placeOf, queryOf, quietWords, runHiding, runWords, sentenceOf, stops, strip, test as listTest, timeOf,
 	whoOf, whosOf
 } from '../src/lib/cameras/list.js';
-import { SHORTCUTS, escapeStep } from '../src/lib/cameras/shortcuts.js';
+import { SHORTCUTS, escapeStep, shortcutsFor } from '../src/lib/cameras/shortcuts.js';
 import { crowd, events as details, ids, row } from './fixtures-cameras.js';
 
 const events = details.map(row); // the list's rows, newest first
@@ -246,11 +246,22 @@ test('Esc steps back from the nearest thing first, one step per press', () => {
 });
 
 test('the shortcut list names every key once per part of the page', () => {
-	assert.deepEqual(SHORTCUTS.map(section => section.title), ['The list', 'Selecting', 'The open event', 'The player']);
+	const events = SHORTCUTS.filter(section => !section.view);
+	assert.deepEqual(events.map(section => section.title), ['The list', 'Selecting', 'The open event', 'The player']);
 	// A letter means one thing on the page: the list's and the view's keys do not overlap.
-	const letters = SHORTCUTS.flatMap(section => section.keys.flatMap(line => line.keys.filter(key => /^[a-z]$/i.test(key))));
+	const letters = events.flatMap(section => section.keys.flatMap(line => line.keys.filter(key => /^[a-z]$/i.test(key))));
 	assert.equal(new Set(letters).size, letters.length, letters.join(' '));
 	for (const key of ['j', 'k', 'o', 'x', 'r', 'w', 't', 'f', 'z', 'c', 'b', 'p', 'm']) assert.ok(letters.includes(key), key);
+	// The Zones editor's keys are in the same sheet, and first when it is opened there.
+	const zones = SHORTCUTS.filter(section => section.view === 'zones');
+	assert.deepEqual(zones.map(section => section.title), ['Zones: drawing a shape', 'Zones: a chosen shape', 'Zones: the picture and your changes']);
+	const zoneKeys = zones.flatMap(section => section.keys.flatMap(line => line.keys));
+	for (const key of ['Space', 'Enter', 'Backspace', 'Esc', 'Tab', 'Insert', 'n', 'Delete', '+', '-', '0', 'Ctrl Z', 'Ctrl Shift Z', '?']) assert.ok(zoneKeys.includes(key), key);
+	assert.deepEqual(shortcutsFor().map(section => section.title), SHORTCUTS.map(section => section.title), 'Events first on Events');
+	assert.deepEqual(shortcutsFor('zones').map(section => section.title).slice(0, 3), zones.map(section => section.title), 'Zones first on Zones');
+	assert.equal(shortcutsFor('zones').length, SHORTCUTS.length, 'and nothing is left out');
+	// Within a section a description is said once (the sheet keys its lines by it).
+	for (const section of SHORTCUTS) assert.equal(new Set(section.keys.map(line => line.what)).size, section.keys.length, section.title);
 });
 
 // --- The worker's list: its query, its counts, what its rows say -----------

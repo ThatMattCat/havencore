@@ -64,9 +64,17 @@
 	function outside(event) {
 		if (open && !event.target.closest?.('.chip-menu')) close(false);
 	}
+
+	// Esc closes the open menu wherever the focus is: it is still on the chip
+	// for a frame after the menu opens, and may never have moved into it.
+	function escape(event) {
+		if (event.key !== 'Escape' || !open || event.defaultPrevented) return;
+		event.preventDefault();
+		close();
+	}
 </script>
 
-<svelte:window onpointerdown={outside} />
+<svelte:window onpointerdown={outside} onkeydown={escape} />
 
 <div class="ui chips" role="group" aria-label={label} bind:this={root}>
 	{@render lead?.()}
