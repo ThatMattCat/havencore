@@ -963,9 +963,18 @@ What was off, and is fixed:
   its 44 px buttons on a touch screen (0.60 on the deployed page on a
   phone when the list was 1.5 s late); it is 61 px from the start.
 
+- **The font arrived a frame after the first paint.** Text first set in
+  the stand-in font is wider, so a row of chips wrapped one way and then
+  the other and the list under it moved: 0.45 on the deployed Events page
+  at 768 px, 0.27 on Face events at 1920 px. The first paint of the whole
+  dashboard now waits for the font, 300 ms at most
+  (`src/routes/+layout.js`); it was ready 25 to 30 ms after it was asked
+  for.
+
 All of the above was measured again with every answer 800 ms late, on a
 second visit, on eleven pages at the four widths: every page is at or
-under 0.05, but for the font below.
+under 0.05. A first visit in a browser that has never shown the page has
+no remembered count widths or camera count, and can still move once.
 
 Checked and found right: no "Clear" or "Fluent" for a stream on any page;
 no running animation under reduced motion; nothing scrolls sideways at
@@ -994,18 +1003,13 @@ Left, with the reason:
   `max-width: 640px`. `tests/polish.test.js` leaves the event view out
   of its size and target checks for that reason; axe runs on it and
   finds nothing serious.
-- **The font arrives after the first paint** (`font-display: swap`) where
-  it is not cached yet: a shift of 0.02 to 0.04, and on Face events a
-  chip that changes rows at some widths (0.14 at 768 px, 0.27 at 1920 px
-  on the test build, which never caches). The deployed page showed none
-  in 18 first visits. A preload needs the font under a fixed name.
 - **The page's own code for `/cameras` is 482 KB unpacked** on a first
   visit (the others 270 to 340 KB), since the event view and its player
   load with the list. Loading them when an event opens would delay the
   first open; not done.
 - **Swipe to delete** is not built, as decided.
 
-The built dashboard: 149 files, 1,413 KB (513 KB gzip) under
+The built dashboard: 149 files, 1,417 KB (514 KB gzip) under
 `_app/immutable`; 1,406 KB (511 KB) before this step, and 1,281 KB (449 KB)
 before steps 12 and 13.
 
