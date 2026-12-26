@@ -253,15 +253,15 @@
 
 <style>
 	.coverage { font-size: 14px; line-height: 1.45; overflow-wrap: anywhere; }
-	.coverage p { margin-top: 10px; font-size: 13.5px; color: var(--secondary); }
+	.coverage p { margin-top: 10px; font-size: 13px; color: var(--secondary); }
 	.coverage > p[role="alert"] { margin: 0 0 12px; }
 	.counts { display: flex; flex-wrap: wrap; gap: 6px; }
 	.view { padding: 4px 10px; border: 1px dashed var(--strong-edge); border-radius: var(--radius-tag); font-size: 13px; color: var(--muted); }
 	.view strong { margin-left: 5px; font-variant-numeric: tabular-nums; }
 	.view.present { border-style: solid; border-color: transparent; background: var(--well); color: var(--heading); }
-	h3 { margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--edge); font-size: 14.5px; font-weight: 620; color: var(--heading); }
+	h3 { margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--edge); font-size: 14px; font-weight: 620; color: var(--heading); }
 	.rowline .what strong { font-weight: 600; color: var(--heading); }
-	.none { padding-top: 8px; font-size: 13.5px; color: var(--muted); }
+	.none { padding-top: 8px; font-size: 13px; color: var(--muted); }
 	.coverage p[role="alert"], .sheet.guide p[role="alert"] { color: var(--amber); }
 	.guide { overflow-wrap: anywhere; }
 	.guide .camera { display: grid; gap: 6px; margin-top: 14px; font-size: 13px; font-weight: 550; color: var(--secondary); }

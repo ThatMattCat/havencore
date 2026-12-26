@@ -455,7 +455,7 @@
 	.thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
 	.thumb:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 	.line { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; min-height: 22px; }
-	.src { font-size: 13.5px; font-weight: 600; color: var(--heading); }
+	.src { font-size: 13px; font-weight: 600; color: var(--heading); }
 	.tag.primary { color: var(--accent); background: var(--selected); }
 	.photo .meta { display: flex; flex-direction: column; gap: 2px; font-size: 12px; }
 	.acts { display: flex; flex-wrap: wrap; gap: 6px; margin-top: auto; }
@@ -483,5 +483,9 @@
 	@media (max-width: 350px) {
 		.cards { grid-template-columns: minmax(0, 1fr); }
 		.thumb { max-width: 220px; }
+	}
+	@media (hover: none) and (pointer: coarse) {
+		.upload summary { min-height: 44px; display: flex; align-items: center; }
+		.upload-row input[type=file]::file-selector-button { min-height: 44px; }
 	}
 </style>

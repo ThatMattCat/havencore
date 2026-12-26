@@ -27,6 +27,6 @@
 
 <style>
 	.group { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--edge); }
-	h3 { font-size: 13.5px; font-weight: 600; color: var(--amber); }
+	h3 { font-size: 13px; font-weight: 600; color: var(--amber); }
 	ul { list-style: none; margin-top: 6px; display: grid; gap: 4px; font-size: 13px; line-height: 1.45; color: var(--secondary); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 </style>

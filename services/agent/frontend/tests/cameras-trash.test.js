@@ -149,7 +149,7 @@ test('a worker that keeps nothing: every delete asks, says it is permanent, and 
 
 test('a job that was running before a reload is found again, with its progress, Stop, its result and Undo', async t => {
 	const {page, state} = await open(t, {change: {events: history(60), jobStep: 0}});
-	await day(page, 'Sunday').getByRole('button', {name: /^Select Sunday/}).click();
+	await day(page, 'Sunday').getByRole('button', {name: /^Select day: Sunday/}).click();
 	const count = Number.parseInt(await bar(page).locator('.count').innerText(), 10);
 	assert.ok(count > 20, `${count} events on Sunday`);
 	await act(page, 'Delete').click();
@@ -194,7 +194,7 @@ test('a job that was running before a reload is found again, with its progress, 
 test('a job the worker will not take, and a worker that restarts in the middle of one', async t => {
 	const {page, state} = await open(t, {change: {jobLimit: 0}});
 	// Too many jobs wait: the worker says so, and the page with it.
-	await day(page, 'Yesterday').getByRole('button', {name: /^Select Yesterday/}).click();
+	await day(page, 'Yesterday').getByRole('button', {name: /^Select day: Yesterday/}).click();
 	const picked = await bar(page).locator('.count').innerText();
 	await act(page, 'Right').click();
 	await toast(page, 'Marking right did not start: too many jobs are waiting. Try again when one has finished.').waitFor();

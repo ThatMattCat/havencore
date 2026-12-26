@@ -195,7 +195,7 @@
 	.subject { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin-top: 14px; padding: 12px; background: var(--canvas); border: 1px solid var(--edge); border-radius: 12px; }
 	.subject div { flex: 1 1 8rem; min-width: 0; }
 	.subject span { color: var(--accent); font-size: 0.8125rem; font-weight: 550; }
-	.subject strong { display: block; font-size: 1.125rem; color: var(--heading); }
+	.subject strong { display: block; font-size: 17px; color: var(--heading); }
 	.subject small { color: var(--muted); font-size: 0.75rem; }
 	.sheet.review .subject p { font-size: 0.8125rem; margin-top: 4px; }
 	img { width: min(118px, 30vw); aspect-ratio: 1; object-fit: contain; border-radius: 8px; background: var(--panel); }

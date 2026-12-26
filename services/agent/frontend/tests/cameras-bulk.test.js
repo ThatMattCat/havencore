@@ -77,7 +77,7 @@ test('rows, days, runs and everything that matches can be selected; a range with
 
 	// A day: every event of it, folded or not. Then the day clears.
 	const sunday = events.filter(event => event.id.startsWith('20270110'));
-	await day(page, 'Sunday').getByRole('button', {name: /^Select Sunday/}).click();
+	await day(page, 'Sunday').getByRole('button', {name: /^Select day: Sunday/}).click();
 	assert.equal(await selected(page), sunday.length);
 	assert.ok(sunday.length > await day(page, 'Sunday').locator('li.row').count(), 'the folded events of the day are selected too');
 	for (const id of SUNDAY) assert.equal(await line(page, id).getAttribute('data-picked'), '');
@@ -93,7 +93,7 @@ test('rows, days, runs and everything that matches can be selected; a range with
 	assert.equal(await selected(page), sunday.length - held + 1);
 	await run.locator('.pick input').check();
 	assert.equal(await selected(page), sunday.length);
-	await day(page, 'Sunday').getByRole('button', {name: /^Clear Sunday/}).click();
+	await day(page, 'Sunday').getByRole('button', {name: /^Clear day: Sunday/}).click();
 	assert.equal(await selected(page), 0);
 
 	// Everything listed, which is everything stored here: the heading says so.
@@ -258,7 +258,7 @@ test('Delete asks once, with what is in the selection, and says how long the eve
 test('Judge again and Right run over the selection as jobs, show progress, and can be stopped', async t => {
 	const {page, state} = await open(t);
 	// Right: only verdicts that are there and not confirmed yet.
-	await day(page, 'Sunday').getByRole('button', {name: /^Select Sunday/}).click();
+	await day(page, 'Sunday').getByRole('button', {name: /^Select day: Sunday/}).click();
 	assert.deepEqual((await picked(page)).toSorted(), SUNDAY.toSorted());
 	await act(page, 'Right').click();
 	await toast(page, '1 event marked right. 1 skipped: already marked right. 1 skipped: no verdict to confirm.').waitFor();
@@ -465,7 +465,7 @@ test('on a phone, selecting starts with Select or a long press, and the bar floa
 	assert.ok(head.height <= 64, 'the heading stays one line');
 	assert.ok(await page.locator('.list .list-head .what').evaluate(el => el.scrollWidth <= el.clientWidth), 'and says what the list holds in full');
 	await page.getByRole('button', {name: 'Fold quiet', exact: true}).waitFor();
-	await day(page, 'Yesterday').getByRole('button', {name: /^Select Yesterday/}).tap();
+	await day(page, 'Yesterday').getByRole('button', {name: /^Select day: Yesterday/}).tap();
 	assert.equal(await selected(page), 6);
 	assert.equal(await overflow(), 0);
 	// Delete asks the same question, in a sheet that fits the screen.

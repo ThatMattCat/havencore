@@ -279,7 +279,7 @@
 <svelte:window onkeydown={keys} />
 
 <section class="panel zones" class:beside={width >= BESIDE} class:stacked={width >= BESIDE || narrow} aria-labelledby="zones-heading" bind:clientWidth={width}>
-	{#if arrived && stored}
+	{#if arrived}
 		<Banner
 			tone="info" icon={Link2} title="Drawing on the picture from the {fromClock} {name} event."
 			text="{paths.length ? 'The dotted lines are where its subjects walked.' : report ? 'It has no moving subject to show a path for.' : ''} Saving applies the zones to that event again."
@@ -489,15 +489,20 @@
 	.swatch i.dashed { background: transparent !important; border: 1.5px dashed #9aa0b4; }
 	.stored { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--edge); font-size: 12.5px; line-height: 1.45; color: var(--muted); }
 	.stored span { flex: 1 1 200px; }
-	@media (max-width: 640px) {
+	/* 44 px to the touch, on a phone and on a tablet. */
+	@media (max-width: 640px), (hover: none) and (pointer: coarse) {
 		.seg button { min-height: 44px; }
+		.source select { min-height: 44px; }
+		.swatch { width: 44px; height: 44px; }
+		.help summary { line-height: 44px; padding-block: 0; }
+		.shape .name { min-height: 44px; }
+	}
+	@media (max-width: 640px) {
 		.acts { width: 100%; }
 		.acts .primary { margin-left: auto; }
 		.saved { flex: 1; text-align: right; }
 		.source { margin-left: 0; width: 100%; }
-		.source select { min-height: 44px; flex: 1; max-width: none; }
-		.swatch { width: 44px; height: 44px; }
-		.help summary { padding-block: 12px; }
+		.source select { flex: 1; max-width: none; }
 		.draw-acts { width: 100%; }
 	}
 </style>

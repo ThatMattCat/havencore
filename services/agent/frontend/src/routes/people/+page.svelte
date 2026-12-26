@@ -349,7 +349,7 @@
 	.avatar img { width: 100%; height: 100%; object-fit: cover; display: block; }
 	.initial { font-size: 30px; font-weight: 650; color: var(--strong-edge); }
 	.body { flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: flex-start; gap: 6px; }
-	.name { font-size: 14.5px; font-weight: 620; color: var(--heading); letter-spacing: -.01em; }
+	.name { font-size: 14px; font-weight: 620; color: var(--heading); letter-spacing: -.01em; }
 	.person:hover .name { color: var(--accent); text-decoration: underline; }
 	.body .meta { display: flex; flex-wrap: wrap; gap: 2px 12px; font-size: 12px; }
 	.levels { margin-top: 14px; }

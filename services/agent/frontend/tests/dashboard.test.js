@@ -262,7 +262,7 @@ test('a provider switch requires confirmation and keeps the original on error', 
 test('menu search navigates by click and permission review can be canceled', async t => {
 	const {page} = await dashboard(t);
 	await page.goto(origin);
-	await page.getByRole('button', {name:'Search pages'}).click();
+	await page.getByRole('button', {name: /^Search (Ctrl|⌘) K$/}).click();
 	await page.getByRole('combobox').fill('roles');
 	await page.getByRole('option', {name:'Permissions'}).click();
 	await page.getByRole('heading', {name:'Test phone'}).waitFor();

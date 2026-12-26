@@ -556,6 +556,7 @@
 {/snippet}
 
 <section class="pane list" class:picking={count > 0} aria-label="Events" aria-busy={!rows.settled}>
+	<h2>Events</h2>
 	{#if worker.loaded && bare}
 		<div class="list-head plain"><span class="what">{@render what()}</span>{@render tools()}</div>
 	{:else if worker.loaded}
@@ -624,7 +625,7 @@
 							<span class="sum">{words.date} · {many(size, 'event')}{worth ? ` · ${n(worth)} worth a look` : ''}</span>
 							{#if !bare}
 								{@const all = has(group.events.map((event) => event.id)) === group.events.length}
-								<button class="btn sm quiet" aria-label={`${all ? 'Clear' : 'Select'} ${words.title}, ${words.date}`} disabled={busy} onclick={() => pickSet(group.events)}>{all ? 'Clear day' : 'Select day'}</button>
+								<button class="btn sm quiet" aria-label={`${all ? 'Clear day' : 'Select day'}: ${words.title}, ${words.date}`} disabled={busy} onclick={() => pickSet(group.events)}>{all ? 'Clear day' : 'Select day'}</button>
 							{/if}
 						</div>
 						<div class="block" use:block={group.strip} style:height={hereDay(group) ? null : `${heights.get(group.strip) ?? GUESS.strip}px`}>
@@ -701,6 +702,12 @@
 	.dayhead h3 { font-size: 14px; font-weight: 630; color: var(--heading); letter-spacing: -.015em; }
 	.dayhead .sum { overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
 	.dayhead :global(.btn) { margin-left: auto; min-height: 26px; font-size: 12px; flex: none; }
+	.list > h2 { font-size: 14px; position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+	@media (max-width: 640px), (hover: none) and (pointer: coarse) {
+		/* "Select day" is 44 px to the touch; the heading gives up its own padding for it. */
+		.dayhead { padding-block: 2px 1px; }
+		.dayhead :global(.btn) { min-height: 44px; }
+	}
 	.run { display: grid; grid-template-columns: 30px minmax(0, 1fr); align-items: center; margin-top: 2px; border-radius: 12px; }
 	.run.bare { grid-template-columns: minmax(0, 1fr); }
 	.run[data-picked] { background: #6955d91f; }

@@ -85,7 +85,11 @@
 .ui .chip[aria-pressed=true] { background: var(--selected); border-color: var(--selected-edge); color: var(--accent); }
 .ui .chip[aria-pressed=true] svg { color: inherit; }
 .ui .chip[aria-pressed=true] .n { background: var(--well-on); color: #d6c7ff; }
-.ui .chip[data-zero]:not([aria-pressed=true]) { opacity: .46; }
+.ui .chip[data-zero]:not([aria-pressed=true]) { color: #868da6; border-color: #1f2333; background: transparent; }
+.ui .chip[data-zero]:not([aria-pressed=true]) .n { color: #868da6; background: transparent; }
+.ui .chip[data-zero]:not([aria-pressed=true]) :is(svg, .dot) { opacity: .55; }
+/* The place of a count that has not arrived, so the row does not wrap anew when it does. */
+.ui .chip .n.wait { height: 16px; opacity: .5; }
 .ui .chip.lead { border-color: #4a3f78; color: var(--accent); padding-left: 11px; }
 .ui .chip.lead svg { color: var(--accent); }
 .ui .chip-menu { position: relative; flex: none; }
@@ -98,7 +102,8 @@
 .ui .pop p { padding: 7px 9px 4px; margin-top: 4px; border-top: 1px solid var(--edge); font-size: 12px; line-height: 1.45; color: var(--muted); white-space: normal; }
 .ui .menu-shade { display: none; }
 .ui .pop [role=menuitemcheckbox] .n { margin-left: auto; padding-left: 14px; font-size: 12px; font-variant-numeric: tabular-nums; color: var(--muted); }
-.ui .pop [role=menuitemcheckbox][data-zero]:not([aria-checked=true]) { opacity: .5; }
+.ui .pop [role=menuitemcheckbox][data-zero]:not([aria-checked=true]) { color: #868da6; }
+.ui .pop [role=menuitemcheckbox][data-zero]:not([aria-checked=true]) :is(svg, .box) { opacity: .55; }
 .ui .pop .box { width: 16px; height: 16px; border-radius: 5px; border: 1.5px solid #4b5170; background: var(--canvas); display: grid; place-items: center; flex: none; }
 .ui .pop [aria-checked=true] .box { background: var(--primary); border-color: #876be3; }
 .ui .pop [aria-checked=true] .box::after { content: ''; width: 8px; height: 4px; border: 2px solid #fff; border-top: 0; border-right: 0; transform: translateY(-1px) rotate(-45deg); }
@@ -157,7 +162,7 @@
 /* Bulk bar: docked at the foot of its list, floating on a phone */
 .ui .bulkbar, .ui.bulkbar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 8px 8px 8px 14px; background: #24253b; border-top: 1px solid #544a76; box-shadow: 0 -10px 24px #0f111740; animation: ui-rise .18s ease; position: sticky; bottom: 0; z-index: 5; }
 @keyframes ui-rise { from { opacity: 0; transform: translateY(8px); } }
-.ui .bulkbar .count, .ui.bulkbar .count { font-size: 13.5px; font-weight: 620; white-space: nowrap; font-variant-numeric: tabular-nums; color: var(--heading); }
+.ui .bulkbar .count, .ui.bulkbar .count { font-size: 13px; font-weight: 620; white-space: nowrap; font-variant-numeric: tabular-nums; color: var(--heading); }
 .ui .bulkbar .actions, .ui.bulkbar .actions { display: flex; gap: 6px; margin-left: auto; }
 
 /* Dialog surface, inside Modal.svelte's native dialog */
@@ -196,7 +201,7 @@
 .ui .empty .glyph.bad, .ui.empty .glyph.bad { background: var(--tint-amber); color: var(--amber); }
 .ui .empty .glyph svg, .ui.empty .glyph svg { width: 22px; height: 22px; }
 .ui .empty h3, .ui.empty h3 { font-size: 16px; font-weight: 620; color: var(--heading); letter-spacing: -.02em; }
-.ui .empty p, .ui.empty p { max-width: 38ch; font-size: 13.5px; line-height: 1.5; }
+.ui .empty p, .ui.empty p { max-width: 38ch; font-size: 13px; line-height: 1.5; }
 .ui .empty .btn, .ui.empty .btn { margin-top: 12px; }
 .ui .banner, .ui.banner { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 11px; padding: 10px 12px 10px 14px; border-radius: 12px; font-size: 13px; line-height: 1.45; color: var(--text); background: #2a2118; border: 1px solid #5b4326; margin-bottom: 14px; }
 .ui .banner > svg, .ui.banner > svg { color: var(--amber); width: 18px; height: 18px; }
@@ -249,6 +254,24 @@
 	.ui.sheet { padding: 20px; }
 	.ui.sheet .buttons .btn { flex: 1 1 auto; }
 	.ui .rowline .end { margin-left: 0; }
+}
+/* A touch screen of any width (a tablet): the same 44 px targets as on a phone. The phone's
+   layout (one row of chips, the menu as a sheet) stays with the width above. */
+@media (hover: none) and (pointer: coarse) {
+	.ui .btn, .ui .btn.sm { min-height: 44px; }
+	.ui :is(input[type=text], input[type=search], select).field { min-height: 44px; }
+	.ui label.check { min-height: 44px; }
+	.ui label.check input { width: 20px; height: 20px; }
+	.ui .btn.icon, .ui .btn.icon.sm { width: 44px; }
+	.ui .btn.sm { padding-inline: 13px; font-size: 13px; }
+	.ui .notice .btn { min-height: 44px; }
+	.ui .toggle { height: 44px; padding-inline: 11px 13px; }
+	.ui .toggle.icon { width: 44px; padding: 0; }
+	.ui .seg :is(button, a) { padding: 11px 14px; }
+	.ui .chip { height: 44px; padding-inline: 14px 10px; }
+	.ui .pop [role=menuitemcheckbox] { height: 48px; font-size: 14px; }
+	.ui .pick, .ui.pick { width: 44px; height: 44px; }
+	.ui .sub-nav a { min-height: 44px; }
 }
 @media (max-width: 820px) {
 	.ui .bulkbar, .ui.bulkbar { position: fixed; left: 10px; right: 10px; bottom: 10px; z-index: 30; padding: 6px 6px 6px 14px; gap: 4px; flex-wrap: nowrap; border: 1px solid #544a76; border-radius: var(--radius-card); box-shadow: var(--float); }

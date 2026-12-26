@@ -227,9 +227,9 @@
 
 <style>
 	section, article, label, form, .preview { display: grid; gap: .8rem; min-width: 0; }
-	section { font-size: .94rem; line-height: 1.5; }
-	h2 { font-size: 1.12rem; margin-right: auto; }
-	h3 { font-size: 1.02rem; font-weight: 610; }
+	section { font-size: 14px; line-height: 1.5; }
+	h2 { font-size: 17px; margin-right: auto; }
+	h3 { font-size: 15px; font-weight: 610; }
 	p { color: var(--secondary); }
 	.warning { color: var(--amber); }
 	article { padding: clamp(.85rem, 2vw, 1.25rem); background: var(--panel); border: 1px solid var(--edge); border-radius: var(--radius); }
@@ -238,9 +238,9 @@
 	.identity { flex: 1 1 15rem; flex-wrap: nowrap; gap: .9rem; }
 	.identity > *, .identity, .actions, .tools > * { min-width: 0; }
 	.icon { display: grid; place-items: center; flex: none; width: 42px; height: 42px; border-radius: 13px; color: var(--accent); background: var(--selected); }
-	.status { border-radius: 1rem; padding: .12rem .56rem; font-size: .82rem; background: var(--surface); color: var(--secondary); }
+	.status { border-radius: 1rem; padding: .12rem .56rem; font-size: 12px; background: var(--surface); color: var(--secondary); }
 	.available { color: var(--mint); background: #57dcb012; }
-	.entity { color: var(--muted); font-size: .85rem; margin-top: .14rem; }
+	.entity { color: var(--muted); font-size: 12.5px; margin-top: .14rem; }
 	button, input, .search { border: 1px solid var(--strong-edge); background: var(--surface); min-height: 44px; border-radius: 10px; padding: .56rem .82rem; max-width: 100%; }
 	button, .search { display: inline-flex; align-items: center; justify-content: center; gap: .48rem; font-weight: 560; }
 	button:disabled { opacity: .55; }

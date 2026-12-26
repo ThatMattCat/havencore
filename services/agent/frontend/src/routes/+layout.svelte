@@ -74,8 +74,9 @@
 		{/if}
 	</div>
 
-	<button class="search" aria-label="Search pages" title={'Search pages (' + shortcut + ')'} onclick={showSearch}>
-		<Search size={17}/><span>Search</span><kbd>{shortcut}</kbd>
+	<!-- Named by what it shows ("Search Ctrl K"), so that saying what is on the button reaches it. -->
+	<button class="search" aria-keyshortcuts={shortcut.includes('⌘') ? 'Meta+K' : 'Control+K'} title={'Search pages (' + shortcut + ')'} onclick={showSearch}>
+		<Search size={17}/><span>Search</span> <kbd>{shortcut}</kbd>
 	</button>
 
 	<nav aria-label="Main">
@@ -92,9 +93,9 @@
 		{/each}
 	</nav>
 
-	<a class="assistant" href="/chat" title="Open assistant" aria-label="Open assistant">
+	<a class="assistant" href="/chat" title="Open assistant">
 		<span class="orb"></span>
-		<div>Selene<small>AI assistant</small></div>
+		<div>Selene <small>AI assistant</small></div>
 		<ArrowUpRight size={17}/>
 	</a>
 {/snippet}

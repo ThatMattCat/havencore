@@ -53,7 +53,7 @@
 	.tick.notable { background: var(--amber); top: -1px; bottom: -1px; z-index: 1; }
 	.tick.concern { background: var(--danger); top: -2px; bottom: -2px; width: 4px; z-index: 1; }
 	.tick[data-open] { box-shadow: 0 0 0 2px var(--panel), 0 0 0 3.5px #fff; z-index: 3; }
-	.hours { grid-column: 2; display: flex; justify-content: space-between; font-size: 10px; color: #7a829e; font-variant-numeric: tabular-nums; margin-top: 1px; }
+	.hours { grid-column: 2; display: flex; justify-content: space-between; font-size: 10.5px; color: #7a829e; font-variant-numeric: tabular-nums; margin-top: 1px; }
 	.legend { grid-column: 2; display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: 10.5px; color: var(--muted); margin-top: 6px; }
 	.legend i { display: inline-block; width: 7px; height: 7px; border-radius: 2px; margin-right: 5px; background: #4a5172; }
 	.legend i.concern { background: var(--danger); }

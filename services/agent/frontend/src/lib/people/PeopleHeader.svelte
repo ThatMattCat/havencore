@@ -30,7 +30,10 @@
 	h1 { font-size: 27px; font-weight: 650; color: var(--heading); }
 	p { margin-top: 2px; font-size: 13px; line-height: 1.5; color: var(--muted); }
 	.sub-nav { margin-left: auto; }
-	.sub-nav a { display: inline-flex; align-items: center; justify-content: center; min-height: 36px; font-size: 13px; font-weight: 580; }
+	.sub-nav a { display: inline-flex; align-items: center; justify-content: center; min-height: 36px; font-size: 13px; font-weight: 580; white-space: nowrap; overflow: hidden; }
+	@media (hover: none) and (pointer: coarse) {
+		.sub-nav a { min-height: 44px; }
+	}
 	@media (max-width: 640px) {
 		h1 { font-size: 22px; }
 		.sub-nav { width: 100%; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); margin-left: 0; }
