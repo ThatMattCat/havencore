@@ -80,3 +80,17 @@ export function write(groups, chosen, params = new URLSearchParams()) {
 	}
 	return params;
 }
+
+/**
+ * Whether FilterChips has kept the last counts under this name (its
+ * `remember`). A browser that has never shown the page has none, and a
+ * count's place is then one digit wide until the count is there.
+ * @param {string} name
+ */
+export function remembers(name) {
+	try {
+		return localStorage.getItem('havencore.chips.' + name) !== null;
+	} catch {
+		return true;
+	}
+}

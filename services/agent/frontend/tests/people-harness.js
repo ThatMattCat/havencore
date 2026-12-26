@@ -282,6 +282,8 @@ export async function faceService(page, {events = [], people = []} = {}) {
 		}
 		if (path === '/detections/facets/v1') {
 			state.facets.push(url.search);
+			// An older service has no such route.
+			if (state.older) return route.fulfill({status: 404, json: {detail: 'Not Found'}});
 			const rows = matches(state.events, q);
 			const linked = rows.filter(e => e.person_id !== null).length;
 			return route.fulfill({json: {

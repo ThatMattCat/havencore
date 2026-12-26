@@ -82,6 +82,9 @@ async function dashboard(t, width = 1366) {
 			}
 			const key = pathname.slice(4);
 			if (offline.has(key)) return route.fulfill({status: 503, json: {detail:'Test outage'}});
+			// These fixtures are an older face service: a plain list and no counts. Face events
+			// asks for the counts beside the list and takes the refusal.
+			if (key === '/face/detections/facets/v1') return route.fulfill({status: 404, json: {detail: 'Not Found'}});
 			if (!fixtures[key]) failures.push('Missing fixture ' + pathname);
 			return route.fulfill({json: fixtures[key] || {}});
 		}

@@ -24,6 +24,7 @@
 	import PickCard from '$lib/people/PickCard.svelte';
 	import FaceReview from '$lib/components/FaceReview.svelte';
 	import DetectionPhoto from '$lib/components/DetectionPhoto.svelte';
+	import { remembers } from '$lib/ui/chips.js';
 	import EmptyState from '$lib/ui/EmptyState.svelte';
 	import FilterChips from '$lib/ui/FilterChips.svelte';
 	import IdentityChip from '$lib/ui/IdentityChip.svelte';
@@ -61,6 +62,16 @@
 	const selectable = $derived(paged ? detections.filter((d) => Number.isSafeInteger(d.revision)) : []);
 	const narrowed = $derived(active(HISTORY, values, ['limit']).length > 0);
 	let revision = 0;
+	const FIRST_COUNTS_MS = 400; // how long the first cards wait for the counts
+	// A first visit in a browser that has never shown the page: no count's
+	// width is remembered, and three-digit counts can take the chips from one
+	// row to two. The chips then wait, as a line of the same height, until
+	// their counts are here or the first cards are, so they are laid out once.
+	let holding = $state(!remembers('face-events'));
+	$effect(() => {
+		if (counted || answered || error) holding = false;
+	});
+	let uncounted = 0; // the read whose list said that there are no counts to show (an older service, or no answer)
 
 	const n = (value) => value.toLocaleString('en');
 
@@ -74,18 +85,31 @@
 			failed = {};
 			ready = {};
 		}
+		// The counts are asked for beside the list, not after it: the chips then
+		// have their numbers when the cards arrive, and the row of chips is laid
+		// out once. An older face service refuses them, which costs one request.
+		const counts = cursor ? null : loadCounts(current);
 		try {
 			const result = await pageDetections(cursor ? { ...query, cursor } : query);
 			if (current !== revision) return;
+			// The first cards of a visit wait a moment for the counts, so the
+			// chips and the list under them are laid out once, whichever answers first.
+			if (counts && !answered && result.total !== null) {
+				await Promise.race([counts, new Promise((done) => setTimeout(done, FIRST_COUNTS_MS))]);
+				// The chips take their rows first, the cards the frame after: two small steps, not one large one.
+				if (counted) await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
+				if (current !== revision) return;
+			}
 			const seen = new Set(cursor ? detections.map((d) => d.id) : []);
 			detections = cursor ? [...detections, ...result.rows.filter((d) => !seen.has(d.id))] : result.rows;
 			total = result.total;
 			answered = true;
 			next = result.next;
-			if (result.total === null) { facets = null; counted = true; }
-			else if (!cursor) loadCounts(current);
+			// An older service: it has no counts, whatever it answered to the question.
+			if (result.total === null) { uncounted = current; facets = null; counted = true; }
 		} catch {
 			if (current === revision) {
+				if (!cursor) uncounted = current;
 				if (cursor) error = { title: 'The next events could not be loaded', text: 'The face service did not answer. Nothing was changed.', action: 'Try again' };
 				else {
 					detections = [];
@@ -107,7 +131,7 @@
 		const queries = facetQueries(values);
 		const replies = new Map();
 		await Promise.allSettled([...new Set(Object.values(queries))].map(async (key) => replies.set(key, await detectionFacets(JSON.parse(key)))));
-		if (current !== revision) return;
+		if (current !== revision || uncounted === current) return;
 		counted = true;
 		// A camera stays in the menu when the other filters leave it nothing.
 		seen = [...new Set([...seen, ...[...replies.values()].flatMap((reply) => Object.keys(reply?.cameras ?? {}))])];
@@ -214,7 +238,7 @@
 <div class="ui people">
 	<PeopleHeader title="Face events" subtitle="The face service keeps poor views here." />
 
-	<ChipLine label="Face event filters" dirty={narrowed} onclear={clearFilters}>
+	<ChipLine label="Face event filters" dirty={narrowed} onclear={clearFilters} hold={holding}>
 		<FilterChips {groups} {chosen} {counts} pending={!counted} remember="face-events" label="Face event filters" onchange={chips} clear={false} />
 		{#if full}
 			<FormChip label="More" icon={SlidersHorizontal} summary={moreSummary(values)}>

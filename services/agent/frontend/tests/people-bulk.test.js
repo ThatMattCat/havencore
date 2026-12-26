@@ -155,6 +155,26 @@ test('face events: a count keeps the width it had on the last visit while the ne
 	assert.deepEqual(await tops(), rows);
 });
 
+test('face events: the counts are asked for beside the list, so a first visit lays the chips out once', async t => {
+	// A browser that has never shown the page: no remembered widths. Three-digit counts.
+	const {page, state} = await open(t, '/people', {events: Array.from({length: 130}, (_, i) => event(i + 1))}, {width: 1920});
+	await page.evaluate(() => localStorage.clear());
+	const release = state.hold('/detections');
+	const asked = page.waitForResponse(/\/face\/detections\/facets\/v1/);
+	await page.goto(origin + '/people/detections');
+	// The list has not answered, and the counts are already asked for and answered.
+	await asked;
+	assert.equal(await cards(page).count(), 0);
+	assert.equal(state.lists.length, 0, 'the list is still held');
+	await page.locator('.chipline .chip:not(.menu) .n:not(.wait)').first().waitFor();
+	const tops = () => page.locator('.chipline .chip').evaluateAll(chips => chips.map(el => Math.round(el.getBoundingClientRect().top)));
+	const before = await tops();
+	release();
+	await cards(page).first().waitFor();
+	assert.deepEqual(await tops(), before, 'the chips are where they were when the cards arrive');
+	assert.ok((await page.locator('.chipline .chip:not(.menu) .n').allInnerTexts()).some(text => text.length >= 3));
+});
+
 test('face events: a link carries its filters, an edited value is dropped, and an older service offers no selection', async t => {
 	const events = [event(1), event(2, {quality_score: 0.2}), event(3, named(residentA)), event(40)];
 	const {page, state} = await open(t,
@@ -177,9 +197,13 @@ test('face events: a link carries its filters, an edited value is dropped, and a
 	await what(page).getByText('4 events · 3 need review').waitFor();
 
 	// A face service without paging sends no row versions: nothing can be selected.
+	// It refuses the counts, which are asked for beside the list, and the page goes on without them.
 	state.older = true;
+	state.facets.length = 0;
 	await button(page, 'Refresh').click();
 	await page.getByText('This face service is older.', {exact: false}).waitFor();
+	assert.ok(state.facets.length > 0, 'the counts were asked for, and refused');
+	assert.equal(await cards(page).count(), 4, 'the list is there all the same');
 	assert.equal(await page.getByRole('checkbox').count(), 0);
 	assert.equal(await menu(page, 'Person').count() + await menu(page, 'More').count() + await chip(page, 'Unmatched').count(), 0);
 	assert.equal(await chip(page, 'Automatic').locator('.n').count(), 0, 'and it has no counts');
