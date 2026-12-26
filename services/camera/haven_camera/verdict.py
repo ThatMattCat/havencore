@@ -681,6 +681,11 @@ def stay_words(name: str, kind: str, since: str, seconds) -> str:
     return f"in {name} ({kind}) from {since} for {seconds} s"
 
 
+def ignored_words(count: int) -> str:
+    """The subjects that stayed inside ignore areas, as the model is told of them."""
+    return f"Inside ignore areas the whole time (not judged): {count}"
+
+
 def crossing_words(kind: str, direction: str, name: str, at: str = "", inferred=False) -> str:
     """One crossing of a line, as the model is told it."""
     text = f"{shapes.CROSSED[kind]['onto' if direction == 'onto' else 'off']['told']} {name}"
@@ -692,11 +697,13 @@ def crossing_words(kind: str, direction: str, name: str, at: str = "", inferred=
 def wording() -> dict:
     """An example of every sentence about a place, exactly as the model is
     told it, with "<name>" where the shape's name goes. The Zones page shows
-    these beside each kind, so its help cannot drift from the message."""
+    these beside each kind, so its help cannot drift from the message. An
+    ignore area is never named: its subjects are only counted."""
     return {
         "areas": {
-            kind: [stay_words("<name>", kind, "14:03:07", 38)] for kind in shapes.KINDS if kind != "ignore"
-        } | {"ignore": []},
+            kind: [ignored_words(1) if kind == "ignore" else stay_words("<name>", kind, "14:03:07", 38)]
+            for kind in shapes.KINDS
+        },
         "lines": {
             kind: {way: crossing_words(kind, way, "<name>") for way in ("onto", "off")} for kind in shapes.LINE_KINDS
         },
@@ -981,7 +988,7 @@ def describe(found: dict, notes: str = "", lessons=()) -> tuple:
     if found["still"]:
         lines.append(f"Not moving the whole time (parked vehicles or scenery, not judged): {found['still']}")
     if found["ignored"]:
-        lines.append(f"Inside ignore areas the whole time (not judged): {found['ignored']}")
+        lines.append(ignored_words(found["ignored"]))
     lines += _recent(found)
     lines += corrected(lessons, found["camera"])
     lines.append("Household notes: " + (f"\n{notes}" if notes else "none given."))

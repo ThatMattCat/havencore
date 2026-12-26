@@ -1,0 +1,44 @@
+{
+ "areas": {
+  "property": [
+   "in <name> (property) from 14:03:07 for 38 s"
+  ],
+  "street": [
+   "in <name> (street) from 14:03:07 for 38 s"
+  ],
+  "driveway": [
+   "in <name> (driveway) from 14:03:07 for 38 s"
+  ],
+  "door": [
+   "in <name> (door) from 14:03:07 for 38 s"
+  ],
+  "other": [
+   "in <name> (other) from 14:03:07 for 38 s"
+  ],
+  "ignore": [
+   "Inside ignore areas the whole time (not judged): 1"
+  ]
+ },
+ "lines": {
+  "boundary": {
+   "onto": "crossed onto the property over <name>",
+   "off": "left the property over <name>"
+  },
+  "doorway": {
+   "onto": "went into the house through <name>",
+   "off": "came out of the house through <name>"
+  },
+  "passage": {
+   "onto": "came into view from <name>",
+   "off": "went out of view towards <name>"
+  }
+ },
+ "tags": {
+  "crossed_onto": "came onto the property",
+  "crossed_off": "left the property",
+  "went_in": "went into the house",
+  "came_out": "came out of the house",
+  "came_into_view": "came into view from elsewhere on the property",
+  "went_out_of_view": "went out of view to elsewhere on the property"
+ }
+}

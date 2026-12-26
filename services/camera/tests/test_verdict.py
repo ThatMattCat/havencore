@@ -1038,7 +1038,12 @@ class LineKinds(unittest.TestCase):
             "passage": {"onto": "came into view from <name>", "off": "went out of view towards <name>"},
         })
         self.assertEqual(words["areas"]["driveway"], ["in <name> (driveway) from 14:03:07 for 38 s"])
-        self.assertEqual(words["areas"]["ignore"], [])
+        self.assertEqual(words["areas"]["ignore"], ["Inside ignore areas the whole time (not judged): 1"])
+        ignored = verdict.describe(verdict.facts(event([person(), person("p2", ignored=True)])))[0]
+        self.assertIn("\n" + words["areas"]["ignore"][0] + "\n", ignored)
+        # The dashboard's tests show these very sentences in the Zones help (tests/wording.json).
+        pinned = json.loads((Path(__file__).parent / "wording.json").read_text())
+        self.assertEqual(pinned, json.loads(json.dumps(words)), "wording.json is out of step with verdict.wording()")
         text = self.text(moved(AT_DOOR["crossings"][0], AT_DOOR["crossings"][1], ARRIVED, OUT, IN, LEFT_VIEW))
         names = {"boundary": "Driveway Entrance 1", "doorway": "Front Door", "passage": "Side Path"}
         for kind, ways in words["lines"].items():
