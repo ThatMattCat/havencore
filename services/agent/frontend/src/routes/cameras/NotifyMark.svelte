@@ -1,7 +1,9 @@
 <script>
 	// Beside an event's verdict: whether it notified, or would have, and why
-	// not. Read from the agent, which decides notifications. Nothing is shown
-	// for an event from before notifications were built, or while the agent
+	// not. Read from the agent, which decides notifications. An event from
+	// before notifications were built shows what the last replay in shadow
+	// decided, and says so. Nothing is shown for an event nothing was decided
+	// for, for a quiet event that simply does not notify, or while the agent
 	// cannot be asked.
 	import { Bell, BellOff } from '$lib/icons';
 	import { markOf } from '$lib/cameras/notify.js';
@@ -20,13 +22,16 @@
 		return () => { current = false; };
 	});
 	const mode = $derived(found?.phone?.mode ?? found?.speaker?.mode);
-	const mark = $derived(found ? markOf(found, mode) : null);
+	// A level of "none" that no channel tells needs no line on every quiet event.
+	const plain = $derived(!!found && Object.values(found).every((row) => !row.send && row.level === 'none' && ['below_level', 'channel_off'].includes(row.reason)));
+	const mark = $derived(found && !plain ? markOf(found, mode) : null);
+	const text = $derived(mark && (mode === 'replay' ? `In the last replay: ${mark.text[0].toLowerCase()}${mark.text.slice(1)}` : mark.text));
 </script>
 
 {#if mark}
 	<p class="told" data-notified={mark.sent}>
 		{#if mark.sent}<Bell size={16} aria-hidden="true" />{:else}<BellOff size={16} aria-hidden="true" />{/if}
-		<span>{mark.text}. <a href="/cameras/settings#notifications">{mode === 'live' ? 'Notifications are on' : 'Notifications are off'}</a></span>
+		<span>{text}. <a href="/cameras/settings#notifications">{mode === 'live' ? 'Notifications are on' : mode === 'replay' ? 'Notification settings' : 'Notifications are off'}</a></span>
 	</p>
 {/if}
 

@@ -583,6 +583,12 @@ async def test_the_replay_from_the_dashboard(home):
     listed = (await c.get(WEB + "/decisions?replay=true&everything=true", headers=DASH)).json()
     assert {e["mode"] for e in listed["decisions"]} == {"replay"} and len(listed["decisions"]) == 2
     assert (await c.get(WEB + "/decisions", headers=DASH)).json()["decisions"] == []
+    # An event's mark is the replay's until the notifier itself has decided the event.
+    marks = (await c.get(f"{WEB}/events?ids={A},{YARD}", headers=DASH)).json()["events"]
+    assert {marks[A]["phone"]["mode"], marks[YARD]["speaker"]["mode"]} == {"replay"} and marks[A]["phone"]["send"]
+    await home.notifier.step()
+    marks = (await c.get(f"{WEB}/events?ids={A},{YARD}", headers=DASH)).json()["events"]
+    assert {marks[A]["phone"]["mode"], marks[A]["speaker"]["mode"], marks[YARD]["phone"]["mode"]} == {"shadow"}
     for days in (0, 61, "7", None):
         assert (await c.post(WEB + "/replay", headers=DASH, json={"days": days})).status_code == 422
     home.worker.down = True

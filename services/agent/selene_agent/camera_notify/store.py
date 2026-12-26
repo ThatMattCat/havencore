@@ -259,11 +259,12 @@ async def recent(*, modes: list[str], limit: int = 200, before: datetime | None 
 
 
 async def for_events(events: list[str]) -> list[dict]:
-    """The latest live or shadow decision per event and channel."""
+    """The latest live or shadow decision per event and channel. An event
+    that has none (it is older than the notifier) gives the last replay's."""
     rows = await _pool().fetch(
         f"""SELECT DISTINCT ON (event_id, channel) {_SHOWN} FROM camera_notify_decisions
-            WHERE event_id = ANY($1) AND mode IN ('shadow','live')
-            ORDER BY event_id, channel, decided_at DESC""", events)
+            WHERE event_id = ANY($1) AND mode IN ('shadow','live','replay')
+            ORDER BY event_id, channel, (mode = 'replay'), decided_at DESC""", events)
     return [_decision(row) for row in rows]
 
 

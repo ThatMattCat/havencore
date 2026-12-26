@@ -301,7 +301,20 @@ test('an event says beside its verdict whether it notified, and links to the set
 	assert.equal(await night.getAttribute('data-notified'), 'false');
 	await night.getByRole('link', {name: 'Notifications are on'}).waitFor();
 
-	// An event from before notifications were built, or an agent that cannot be asked: no mark, no error.
+	// An event from before notifications were built says what the last replay decided for it.
+	state.notify.marks[ids.YARD_FIRST] = {phone: {...sent(), mode: 'replay', level: 'concern', at: '2027-01-12T11:25:00+00:00'}, speaker: {...held('channel_off'), mode: 'replay', level: 'concern', at: '2027-01-12T11:25:00+00:00'}};
+	await page.goto(`${origin}/cameras?event=${ids.YARD_FIRST}`);
+	const replayed = page.locator(`[data-open-event="${ids.YARD_FIRST}"]`).locator('.told');
+	await replayed.getByText('In the last replay: would have notified: phone.').waitFor();
+	await replayed.getByRole('link', {name: 'Notification settings'}).waitFor();
+	// A quiet event that simply does not notify has no line.
+	state.notify.marks[ids.STREET] = {phone: {...held('below_level'), mode: 'shadow', level: 'none', at: '2027-01-12T11:25:00+00:00'}, speaker: {...held('channel_off'), mode: 'shadow', level: 'none', at: '2027-01-12T11:25:00+00:00'}};
+	await page.goto(`${origin}/cameras?event=${ids.STREET}`);
+	await page.locator(`[data-open-event="${ids.STREET}"]`).waitFor();
+	await page.waitForTimeout(300);
+	assert.equal(await page.locator('.told').count(), 0);
+
+	// An event nothing was decided for, or an agent that cannot be asked: no mark, no error.
 	await page.goto(`${origin}/cameras?event=${ids.ARRIVAL}`);
 	await page.locator(`[data-open-event="${ids.ARRIVAL}"]`).getByRole('button', {name: 'Why?'}).waitFor();
 	assert.equal(await page.locator('.told').count(), 0);

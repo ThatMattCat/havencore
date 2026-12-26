@@ -1024,7 +1024,8 @@ does it, in `services/agent/selene_agent/camera_notify/`, and it is
 Cameras → Settings → Notifications on the dashboard. While it is off
 the agent still decides for every event and records what it would have
 sent, or why not ("shadow"). The page lists those decisions, and each
-event says it beside its verdict.
+event says it beside its verdict. An event that was only replayed says
+what the last replay decided.
 
 - **Following.** A task in the agent (`follower.py`) reads
   `GET /events/changes` every 5 s, and the newest 500 rows at its start

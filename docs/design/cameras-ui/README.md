@@ -1216,9 +1216,11 @@ the agent and is off until the owner turns it on.
   saved settings, the result in numbers, and its decisions as a second
   list. It says it sends nothing.
 - **The mark on an event** (`NotifyMark.svelte`), under the verdict
-  line: the same one line and a link to the section. Nothing is shown
-  for an event from before notifications or while the agent cannot be
-  asked.
+  line: the same one line and a link to the section. An event from
+  before notifications shows what the last replay decided ("In the
+  last replay: would have notified: phone"). Nothing is shown for a
+  quiet event whose level simply does not notify, for an event nothing
+  was decided for, or while the agent cannot be asked.
 - **Permissions** has **Camera notifications** under Camera events, off
   for every phone.
 - Shared parts only (`panel`, `seg`, `rowlist`, `field`, `btn`,

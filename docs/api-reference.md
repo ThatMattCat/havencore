@@ -877,7 +877,7 @@ carry an Authorization header. Answers are `no-store`.
 | `GET` | `settings`, `defaults`, `mode` (`shadow` while off, `live` while on), `follower` (`running`, `last_poll`, `worker`), `home` (`zone`, `time`), `fresh_minutes`, `cameras`, `phones` that hold the permission (`label`, `cameras`, `push`), `displays` that take announcements (`name`, `state`), `hints_ready`, the last `replay` and `max_replay_days`. No pairing id, endpoint or token |
 | `PUT /settings` | Replace the settings. The body is the whole `settings` object with the `revision` it was read at. 422 with the field and the reason; 409 when the revision is stale |
 | `GET /decisions?limit=&before=&everything=&replay=` | `decisions`, newest first, and `days` (counts per home-clock day, channel and reason). Without `everything=true` an event whose level simply does not notify is counted and not listed. `replay=true` lists the last replay instead |
-| `GET /events?ids=a,b` | What was decided for up to 200 events, per channel: the mark beside an event's verdict |
+| `GET /events?ids=a,b` | What was decided for up to 200 events, per channel: the mark beside an event's verdict. The newest `shadow` or `live` decision, else the last replay's (`mode` `replay`) |
 | `POST /replay` | Body `{"days": 1..60}`. Decides the stored events of those days again in shadow and returns the numbers. Sends nothing. 503 while the worker does not answer |
 | `POST /test` | Body `{"channel": "phone"}` or `{"channel": "speaker"}`. Sends one labelled test now, also while notifications are off. Answers `sent`, `results` per target and a `problem` sentence when there is nobody to send to |
 
