@@ -4,7 +4,7 @@
 
 ### A self-hosted, GPU-accelerated AI that actually lives in your house.
 
-Local voice and vision, Home Assistant controls and camera events in one web dashboard.
+Local voice and vision, Home Assistant controls and recorded camera events with a verdict, in one web dashboard.
 
 [![License: LGPL v2.1](https://img.shields.io/badge/license-LGPL_v2.1-blue.svg)](./LICENSE)
 [![Docker Compose](https://img.shields.io/badge/deploy-docker_compose-2496ED?logo=docker&logoColor=white)](./compose.yaml)
@@ -19,7 +19,7 @@ Local voice and vision, Home Assistant controls and camera events in one web das
 
 [Mobile browser view](docs/images/dashboard-mobile.png) · [Dashboard guide](services/agent/frontend/README.md)
 
-<sub>All screenshots show the web dashboard with synthetic data. The garden scene is AI-generated.</sub>
+<sub>All screenshots show the web dashboard with invented data. The camera views are [drawn by a script](services/agent/frontend/README.md#readme-pictures), not recorded. The dashboard banner is AI-generated.</sub>
 
 </div>
 
@@ -33,11 +33,51 @@ You can [run a smaller model](#running-it) on a single 24 GB card.
 
 ## Cameras
 
-Open **Cameras → Settings → Stills and locations** to see the cameras Home Assistant already knows about. Search by name, entity ID or location. Assign a location for routines, or enable stills on one camera and choose **Show still**. Discovery works without a person sensor, an RTSP URL or the camera worker.
+HavenCore records what happens outside the house, works out what each recording shows and says whether it is worth your attention. Three panoramic cameras are watched: one at the front and two over the back yard. Everything runs on the server in the shed. No video leaves the house, and **no notification or alert is sent for an event**. You read the results on the dashboard when you choose to.
 
-> **Keep the dashboard on a trusted network.** It has no login. Anyone who can reach it can administer access, request enabled stills and watch or delete recorded camera events. Enabling stills leaves recording, analysis, alerts and paired access unchanged.
+![Cameras with the day's events listed on the left and, on the right, an open event judged Notable: a drawn courier at a front door with boxes, a path and zone outlines over the picture](docs/images/cameras.png)
 
-![All cameras showing a requested still of a ginger cat on a garden path at dusk](docs/images/cameras.png)
+> **Keep the dashboard on a trusted network.** It has no login. Anyone who can reach it can administer access, request enabled stills, watch or delete recorded camera events and change zones, notes and watched cameras.
+
+### From a sensor to a verdict
+
+The always-on [camera worker](docs/services/camera/README.md) does the work in five steps.
+
+1. **The camera's own sensors open the event.** Each camera's person, vehicle and animal sensors are read from Home Assistant. One of them turning on opens an event and 15 seconds of quiet closes it. The low-resolution stream only feeds the live picture. If Home Assistant is away for five minutes, a small detector on that stream takes over until it returns.
+2. **Full resolution, from before the trigger.** The last 60 seconds of the full-resolution stream stay in memory, so a recording starts up to 30 seconds before the sensor fired. Nothing is written to disk until an event opens.
+3. **Analysis afterwards.** Each clip is decoded once. Pieces of one person or animal are joined into a single subject when a track breaks behind a tree or a dropped frame. Every face found for a subject goes into one vote, so views that disagree name nobody. An animal gets a species.
+4. **Where it happened.** Draw areas (property, street, driveway, door) and lines on each camera's picture. Every subject then carries where it went, such as "crossed onto the property at 0:09". Zones only tag. They never hide or delete video.
+5. **Is this a concern?** Every finished event gets a verdict of **No concern**, **Notable** or **Concern** with one plain sentence. Rules settle the easy cases, such as traffic on the street. Everything else is one short text question to the local chat model, with your household notes, the previous ten minutes and any linked events. A Notable or Concern answer gets a second look with two pictures from the clip.
+
+Finished events move from a local buffer to a network share. The oldest are deleted first when the share fills. A deleted event waits in **Recently deleted** for 24 hours before it is removed.
+
+### Review an event
+
+**Events** groups recordings by day, with a timeline of each camera above the list. Filter by verdict, kind, person, place or camera. Each filter shows its count. Search names, cameras and reasons, or fold the quiet events away.
+
+![An open garden event: the verdict sentence and the facts behind it, a three-event visit, the panoramic player with boxes, paths and zone outlines over a drawn person and dog, and the subject card with Yes and Not buttons](docs/images/camera-event.png)
+
+Open an event to read the verdict and **Why?**, the facts the verdict was given. The player follows a subject across the panorama, zooms, shows a minimap of the whole view and goes full screen. Boxes, paths and zones are separate overlays. A **Visit** links events that continue one another on the same camera, so a name recognised in the first carries into the next as "Probably".
+
+Each subject has a card with its best pictures, where it went and how long it stayed. **Who is this?** adds a saved face to a person after the face service's checks. If the verdict, a name or an animal is wrong, say so. Your answer is kept with the event, shown in the list, and given to later verdicts as context.
+
+| Select and act | Live |
+|---|---|
+| ![The events list filtered to people with four events selected and a bar offering Judge again, Right and Delete](docs/images/cameras-select.png) | ![Live pictures of three drawn camera views with sensor chips, one camera marked as recording](docs/images/cameras-live.png) |
+| Select events one by one, by day or all that match, then judge them again, confirm them or delete them. | A fresh picture from each camera about once a second, the sensors that are on, and a button to record 15 seconds now. |
+
+| Zones | Settings |
+|---|---|
+| ![The zone editor on a drawn front view with street, garden, driveway and porch areas and a property line](docs/images/cameras-zones.png) | ![Camera settings: three watched cameras, household notes for the verdict, storage on the share and local buffer, and Recently deleted](docs/images/cameras-settings.png) |
+| Draw areas and lines on the live picture or on a stored event, then apply them to stored events without reading video again. | Add cameras from the Home Assistant list, write the household notes and watch storage. |
+
+**Stills and locations**, under Settings, lists every camera Home Assistant knows, watched or not. Assign a location for routines, or enable stills on one camera. That choice leaves recording, analysis and paired access unchanged.
+
+### People
+
+The [face service](docs/services/face-recognition/README.md#pipeline-per-trigger-event) keeps its own record of faces at the door. Ask Selene about [recent visitors](docs/services/agent/tools/face.md), or open **People → Face events** to see why a view was inconclusive. Filter by state, outcome, camera or person, select several and label, ignore or delete them together. In **Needs review**, check related appearances together. You can correct a name, undo a review or rescan older sightings. [Adding a reference photo](docs/services/face-recognition/README.md#guided-enrollment) for future matches is a separate choice.
+
+![Face events with filter chips and counts, drawn snapshots of recognised and unmatched figures, three selected, and a bar offering Label, Ignore and Delete](docs/images/people-face-events.png)
 
 ### Ask Selene about the view
 
@@ -47,19 +87,35 @@ Follow up with “Are the garden lights on?” and she checks Home Assistant. In
 
 ![Chat showing the garden camera request, Selene’s description of the cat and a follow-up light check with timings](docs/images/chat-live.png)
 
-For people at the door, the [face service](docs/services/face-recognition/README.md#pipeline-per-trigger-event) checks a burst of frames. Ask about [recent visitors](docs/services/agent/tools/face.md), or open **People → Face events** to see why a view was inconclusive. In **Needs review**, check related appearances together. You can correct a name, undo a review or rescan older sightings. [Adding a reference photo](docs/services/face-recognition/README.md#guided-enrollment) for future matches is a separate choice.
+### On a phone
 
-### Review a recorded event
+The Cameras pages work at phone width in a browser. The list becomes one column and an open event takes the whole screen.
 
-The always-on [camera worker](docs/services/camera/README.md) watches the front camera's low-resolution stream. A moving person, vehicle or animal opens an event. The worker then saves the full-resolution video from up to 30 seconds before the trigger until the scene is quiet.
+<p align="center">
+<img src="docs/images/cameras-mobile.png" width="320" alt="The events list at phone width with a day timeline and rows with small drawn pictures">
+&nbsp;&nbsp;
+<img src="docs/images/camera-event-mobile.png" width="320" alt="An open event at phone width: a drawn cat on a garden path with its box, path and zone outlines in the player">
+</p>
 
-Open **Cameras** for the event list and playback with overlays under **Events**, and the live frame under **Live**. Analysis runs after each recording and keeps the best three face views of each person. Choose **Who is this?** on a saved face to add it to a person's gallery after the face service's checks. Events with nothing moving are hidden by default.
+The Android app has its own read-only [Camera events](#android-phones-and-shared-tablets) screen for paired phones.
 
-### What runs today
+### What has run for real, and what has not
 
-The camera worker records and analyses real events from one front camera. A recognised face, a real animal and playback on the owner's own browser are still unverified. See [camera goals and status](docs/next-steps.md#camera-goals-and-status).
+All three cameras record and are analysed today. Real events have been opened by the cameras' sensors, recorded from before the trigger and joined into one person per event. Stored real events have been judged and re-tagged on the share. The deployed pages were opened in a headless browser with real events.
 
-The worker sends no alerts. The existing face service and [camera routines](docs/services/agent/autonomy/cameras.md) handle everyday events. **Frigate still records** continuously. The earlier shadow, pilot and visit work was removed on 2026-12-24.
+Still unverified on real video or real devices:
+
+- **Two different people in one event.** Every recorded person event so far shows a single person. Only unit tests cover keeping two apart. Nothing is joined across cameras.
+- **Enrolling from a recording.** Nobody has been enrolled through **Who is this?** yet, so the name appearing afterwards is untested.
+- **Zones on real ground.** Tagging was checked against real frames with test shapes. The real shapes are not finished, so no real event has had a person inside a drawn property or door area.
+- **A stranger, or an unlikely animal.** Neither has been recorded. The stored real events produced no Concern verdict.
+- **Corrections.** Only a corrected verdict level was tried on the real system. Correcting a real person or animal is still to come.
+- **The owner's own browser and a touch screen.** Playback and the zone editor have only run in headless Chromium.
+- **A phone.** The Android Camera events screen is built and tested but not yet deployed or run on a phone.
+
+The pictures above are drawn, not recorded. See [camera goals and status](docs/next-steps.md#camera-goals-and-status) and the [open items](docs/todo.md).
+
+The existing face service and [camera routines](docs/services/agent/autonomy/cameras.md) still handle everyday events, and **Frigate still records** continuously as the independent recorder. The earlier shadow, pilot and visit work was removed on 2026-12-24.
 
 ---
 
@@ -102,7 +158,9 @@ The [Android app](https://github.com/ThatMattCat/havencore-companion-app) has tw
 
 **Create** uses Qwen-Image 2.1 on Android and the web. Pick one of seven ratios, optionally review a local Enhance suggestion, then generate. Each mobile job has its own HTTPS grant.
 
-**Camera access** is per device. A personal phone needs a [grant for each Home Assistant camera](docs/companion-pairing.md#camera-and-people-access-hc-16) and a separate one for people and detections. Shared displays have their own live view permissions. Recorded camera events are on the dashboard only. The app's Camera visits, rules, alerts and setup screens [have no source](docs/companion-pairing.md#phone-camera-setup) since 2026-12-24 and will be removed.
+**Camera access** is per device. A personal phone needs a [grant for each Home Assistant camera](docs/companion-pairing.md#camera-and-people-access-hc-16) and a separate one for people and detections. Shared displays have their own live view permissions.
+
+[**Camera events**](https://github.com/ThatMattCat/havencore-companion-app#camera-events) is a read-only screen for a paired phone that has the per-camera [Camera events permission](docs/companion-pairing.md#camera-events-on-a-phone), which is off by default. It lists recorded events with a small picture of the subject that mattered, the verdict and its sentence, and plays the clip with boxes, paths and zone shapes drawn over it. Nothing can be changed or deleted from the phone, and no notification is sent for an event. It is built and passes the app's tests, but it has not yet been deployed or run on a real phone. The app's earlier Camera visits, rules, alerts and setup screens [are gone](docs/companion-pairing.md#phone-camera-setup).
 
 Open [Permissions](docs/companion-pairing.md#dashboard-permissions) to invite a device, edit roles or revoke access. Match the full pairing ID before saving. **Anyone who can reach the dashboard can change access.** Keep the gateway and direct service ports on a trusted network.
 
@@ -116,11 +174,14 @@ The [HC plan](docs/havencore-project.md) records implementation and deployment t
 
 ### Local camera recording and analysis
 
-The [camera worker](services/camera/README.md#live-worker) reads two RTSP streams from one camera. A small CPU detector and tracker run on the low-resolution stream. The full-resolution stream stays in a 60 second memory ring, so an event includes video from before its trigger. Nothing is written until an event opens.
+The [camera worker](services/camera/README.md#live-worker) reads two RTSP streams from each of three cameras. Each camera's own person, vehicle and animal sensors, read from Home Assistant over a read-only websocket, open and close events. The full-resolution stream, 7680 × 2160 on the front camera, stays in a 60 second memory ring, so an event includes video from before its trigger. Nothing is written until an event opens.
 
-- **Analysis afterwards.** Each recording is decoded once in its own process. YOLOX-L runs on a shared GPU with a memory cap and falls back to the CPU when the GPU is full.
+- **Analysis afterwards.** Each recording is decoded once in its own process, one clip at a time. YOLOX-L runs on a shared GPU with a memory cap and falls back to the CPU when the GPU is full.
+- **One subject per person.** Broken tracks are joined by time, position, clothing colour and the face vote. The tracks themselves are kept as tracked.
 - **Faces.** Every full-resolution frame of a person track is measured by the face service. The best three views are matched. Views that disagree name nobody.
-- **Storage.** Recordings with nothing moving keep only a report and a thumbnail. The oldest events are deleted past a size limit.
+- **Zones.** Areas and lines are applied to stored tracks, so changed shapes re-tag old events without reading video.
+- **Verdict.** Rules first, then one text question to the chat model, then a second look with two pictures for anything notable. The answer is checked before it is stored, and it never notifies.
+- **Storage.** Recordings with nothing moving keep only a report and a thumbnail. Finished events move from a 50 GB local buffer to a network share, and the oldest are deleted past a size limit.
 
 ### Single-process, event-driven agent orchestrator
 The core loop ([`orchestrator.py`](services/agent/selene_agent/orchestrator.py)) is a typed async generator that emits `THINKING` / `TOOL_CALL` / `TOOL_RESULT` / `METRIC` / `DONE` / `ERROR` events. The WebSocket handler streams them straight to the dashboard; the OpenAI-compatible endpoint assembles them into SSE. **Same code path, three surfaces.**
@@ -244,9 +305,10 @@ Wake-word + mic + speaker runs on an ESP32-S3-BOX-3 and talks to HavenCore over 
 │  │                 ├─ metrics_db (turn_metrics)                  │
 │  │                 ├─ cameras ──► Home Assistant / face-rec      │
 │  │                 ├─ camera-events ─► camera worker (6020)      │
+│  │                 │     3 cameras · HA sensors · verdict        │
 │  │                 └─ autonomy engine (asyncio)                  │
 │  │                                                               │
-│  │   stt (6001)  tts (6005)  comfy (8188)  [vllm-vision: opt]    │
+│  │   stt (6001)  tts (6015)  comfy (8188)  [vllm-vision: opt]    │
 │  │   face-rec (6006)  ntfy (8585)  embeddings (3000)             │
 │  │   qdrant (6333)  mosquitto (1883)  signal-api (127.0.0.1:8080)│
 │  └───────────────────────────────────────────────────────────────┘
@@ -273,7 +335,7 @@ docker compose up -d     # first build: 60–90 min
 curl -fsS http://localhost/health  # gateway only
 ```
 
-See the [installation guide](docs/getting-started.md) for driver pinning, first-run checks and troubleshooting. With Home Assistant connected, open **Cameras → Settings** in the dashboard. The [camera worker](docs/services/camera/README.md) needs a saved login from `scripts/cam` before it can start.
+See the [installation guide](docs/getting-started.md) for driver pinning, first-run checks and troubleshooting. With Home Assistant connected, open **Cameras → Settings** in the dashboard and add cameras from the Home Assistant list. The [camera worker](docs/services/camera/README.md) needs a saved login from `scripts/cam` before it can start.
 
 ### Things worth knowing
 - **Agent changes** require a fresh process. Use `docker compose up -d --build agent mcp-tools` for image or dependency changes. The production dashboard is baked into the agent image.
@@ -300,7 +362,7 @@ havencore/
 │   ├── text-to-speech/       # Optional Chatterbox-Turbo
 │   ├── vllm/  vllm-vision/   # LLM backends (chat model also serves vision; vllm-vision shelved)
 │   ├── text-to-image/        # ComfyUI
-│   ├── camera/               # Always-on front camera worker: events, recording, analysis
+│   ├── camera/               # Always-on camera worker: recording, analysis, zones, verdict
 │   ├── face-recognition/     # InsightFace buffalo_l
 │   ├── postgres/ qdrant/         # Embeddings uses an upstream image
 │   ├── nginx/ mosquitto/
@@ -316,7 +378,9 @@ havencore/
 |---|---|
 | [Goals and status](docs/next-steps.md) | Camera results and shared work queue |
 | [Shared HC plan](docs/havencore-project.md) | Milestones, verification and open decisions |
-| [Camera service](docs/services/camera/README.md) | Live worker, event recording, analysis and review |
+| [Camera service](docs/services/camera/README.md) | Sensors, recording, analysis, zones, verdict and review |
+| [Cameras pages design](docs/design/cameras-ui/README.md) | The four Cameras pages as built, step by step |
+| [Open items](docs/todo.md) | What is unverified or not built yet |
 | [Live worker notes](services/camera/README.md#live-worker) | Settings, file formats and measurements |
 | [Face recognition](docs/services/face-recognition/README.md) | Recognition, review, gallery references and retention |
 | [Android coverage](https://github.com/ThatMattCat/havencore-companion-app/blob/main/docs/mobile-coverage.md) | Phone actions, dashboard administration and gaps |
