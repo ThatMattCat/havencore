@@ -53,6 +53,11 @@
 	const values = $derived(read(HISTORY, page.url.searchParams));
 	const link = $derived(href(HISTORY, values, page.url));
 	const paged = $derived(total !== null);
+	// Until the first answer the page shows the chips of a current face service, so the row is
+	// not laid out anew when it answers. An older service takes the extra chips away once.
+	let answered = $state(false);
+	let counted = $state(false); // the counts have arrived, or it is known that none will
+	const full = $derived(paged || !answered);
 	const selectable = $derived(paged ? detections.filter((d) => Number.isSafeInteger(d.revision)) : []);
 	const narrowed = $derived(active(HISTORY, values, ['limit']).length > 0);
 	let revision = 0;
@@ -75,14 +80,16 @@
 			const seen = new Set(cursor ? detections.map((d) => d.id) : []);
 			detections = cursor ? [...detections, ...result.rows.filter((d) => !seen.has(d.id))] : result.rows;
 			total = result.total;
+			answered = true;
 			next = result.next;
-			if (result.total === null) facets = null;
+			if (result.total === null) { facets = null; counted = true; }
 			else if (!cursor) loadCounts(current);
 		} catch {
 			if (current === revision) {
 				if (cursor) error = { title: 'The next events could not be loaded', text: 'The face service did not answer. Nothing was changed.', action: 'Try again' };
 				else {
 					detections = [];
+					counted = true;
 					error = { title: 'Face events could not be loaded', text: 'The face service did not answer. Nothing was changed.', action: 'Try again' };
 				}
 			}
@@ -101,6 +108,7 @@
 		const replies = new Map();
 		await Promise.allSettled([...new Set(Object.values(queries))].map(async (key) => replies.set(key, await detectionFacets(JSON.parse(key)))));
 		if (current !== revision) return;
+		counted = true;
 		// A camera stays in the menu when the other filters leave it nothing.
 		seen = [...new Set([...seen, ...[...replies.values()].flatMap((reply) => Object.keys(reply?.cameras ?? {}))])];
 		facets = historyCounts(Object.fromEntries(Object.entries(queries).map(([group, key]) => [group, replies.get(key) ?? null])));
@@ -142,8 +150,8 @@
 	});
 	const groups = $derived([
 		{ id: 'state', label: 'Review state', options: STATES },
-		...(paged ? [{ id: 'outcome', label: 'Outcome', options: OUTCOMES }] : []),
-		...(paged ? [{ id: 'person', label: 'Person', menu: true, icon: UsersRound, options: persons, note: 'A profile that has no events here shows 0.' }] : []),
+		...(full ? [{ id: 'outcome', label: 'Outcome', options: OUTCOMES }] : []),
+		...(full ? [{ id: 'person', label: 'Person', menu: true, icon: UsersRound, options: persons, note: 'A profile that has no events here shows 0.' }] : []),
 		{ id: 'camera', label: 'Camera', menu: true, icon: Cctv, options: cameras }
 	]);
 	const chosen = $derived(Object.fromEntries(Object.entries({
@@ -207,8 +215,8 @@
 	<PeopleHeader title="Face events" subtitle="The face service keeps poor views here." />
 
 	<ChipLine label="Face event filters" dirty={narrowed} onclear={clearFilters}>
-		<FilterChips {groups} {chosen} {counts} label="Face event filters" onchange={chips} clear={false} />
-		{#if paged}
+		<FilterChips {groups} {chosen} {counts} pending={!counted} label="Face event filters" onchange={chips} clear={false} />
+		{#if full}
 			<FormChip label="More" icon={SlidersHorizontal} summary={moreSummary(values)}>
 				<MoreFilters {values} onchange={filter} sizes />
 			</FormChip>
@@ -323,7 +331,7 @@
 	.sk-card span { display: grid; gap: 9px; }
 	.note { padding: 10px 16px 0; font-size: 13px; line-height: 1.5; color: var(--muted); }
 	.body { flex: 1 1 11rem; min-width: 0; display: flex; flex-direction: column; justify-content: center; align-items: flex-start; gap: 6px; }
-	.name { font-size: 14.5px; font-weight: 620; color: var(--heading); letter-spacing: -.01em; }
+	.name { font-size: 14px; font-weight: 620; color: var(--heading); letter-spacing: -.01em; }
 	a.name:hover { color: var(--accent); text-decoration: underline; }
 	.line { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; font-size: 13px; color: var(--secondary); max-width: 100%; }
 	.where { gap: 4px 10px; }

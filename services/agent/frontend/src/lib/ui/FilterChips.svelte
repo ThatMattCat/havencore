@@ -10,6 +10,7 @@
 		groups, // [{ id, label, menu, icon, note, options: [{ value, label, tone, hollow, icon }] }]
 		chosen = {}, // { groupId: [values] }
 		counts = null, // { groupId: { value: n } }, from chips.js counts()
+		pending = false, // the counts are on their way: keep their place
 		label = 'Filters',
 		onchange, // (chosen) => void
 		clear = true, // offer "Clear filters" here (off for all but one of several rows of chips)
@@ -118,7 +119,7 @@
 						data-zero={n === 0 ? '' : null} onclick={() => set(group, option)}
 					>
 						{#if option.icon}<option.icon aria-hidden="true" />{:else if option.tone}<i class="dot" class:hollow={option.hollow} style:color={option.tone}></i>{/if}
-						{option.label}{#if n !== undefined}<span class="n">{n.toLocaleString('en')}</span>{/if}
+						{option.label}{#if n !== undefined}<span class="n">{n.toLocaleString('en')}</span>{:else if pending}<span class="n wait" aria-hidden="true"></span>{/if}
 					</button>
 				{/each}
 			</div>

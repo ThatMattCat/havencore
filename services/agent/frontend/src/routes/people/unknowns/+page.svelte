@@ -416,7 +416,7 @@
 		</section>
 	{/if}
 
-	{#if queue.length || narrowed}
+	{#if loading || queue.length || narrowed}
 		<ChipLine label="Review filters" dirty={narrowed} onclear={clearFilters}>
 			<FilterChips {groups} {chosen} {counts} label="Review filters" onchange={chips} clear={false} />
 			<FormChip label="Dates" icon={CalendarDays} summary={daysSummary(values)}>
@@ -551,7 +551,7 @@
 	.sk-card span { display: grid; gap: 10px; }
 	.note { padding: 10px 16px 0; font-size: 13px; line-height: 1.5; color: var(--muted); }
 	.body { flex: 1 1 11rem; min-width: 0; display: flex; flex-direction: column; justify-content: center; align-items: flex-start; gap: 7px; }
-	.name { font-size: 14.5px; font-weight: 620; color: var(--heading); letter-spacing: -.01em; }
+	.name { font-size: 14px; font-weight: 620; color: var(--heading); letter-spacing: -.01em; }
 	.line { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; font-size: 13px; color: var(--secondary); max-width: 100%; }
 	.where { gap: 4px 10px; }
 	.cam { color: var(--text); font-weight: 520; }

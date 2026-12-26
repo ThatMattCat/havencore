@@ -45,6 +45,24 @@ class Worker {
 
 export const worker = new Worker();
 
+const SEEN = 'havencore.cameras.count';
+/** How many cameras the last visit saw (3 on a first visit): the size of what stands in for them while loading. */
+export function expectedCameras() {
+	if (worker.loaded) return worker.cameras.length;
+	try {
+		return Math.min(12, Math.max(0, Number(localStorage.getItem(SEEN) ?? 3) || 0));
+	} catch {
+		return 3;
+	}
+}
+function remember(count) {
+	try {
+		localStorage.setItem(SEEN, String(count));
+	} catch {
+		// A browser without storage shows three rows while loading.
+	}
+}
+
 const listeners = new Set();
 /** Call `fn` after every successful refresh. Returns a function that stops it. */
 export function onRefresh(fn) {
@@ -149,6 +167,7 @@ async function once(all) {
 			do await first(wantQuery); while (wantQuery !== worker.query);
 		} else if (all || moved) await changes();
 		if (all || moved || wantKeep !== keptFor) await keep();
+		if (!worker.loaded || health.cameras?.length !== worker.cameras.length) remember(health.cameras?.length ?? 0);
 		worker.health = health;
 		worker.loaded = true;
 		worker.issue = false;

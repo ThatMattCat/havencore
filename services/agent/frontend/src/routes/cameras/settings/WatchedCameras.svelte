@@ -9,7 +9,7 @@
 	import { get, send } from '$lib/cameras/api.js';
 	import { KINDS } from '$lib/cameras/format.js';
 	import { cameraState, sensorWords, shapeOf } from '$lib/cameras/live.js';
-	import { refresh, worker } from '$lib/cameras/worker.svelte.js';
+	import { expectedCameras, refresh, worker } from '$lib/cameras/worker.svelte.js';
 	import { fail, show } from '$lib/ui/toasts.svelte.js';
 
 	let offered = $state.raw(null); // Home Assistant cameras, while the picker is open
@@ -110,7 +110,11 @@
 			action={offered ? '' : 'Add a camera'} onaction={openPicker}
 		/>
 	{:else if !worker.issue}
-		<div aria-busy="true" aria-label="Loading the cameras" class="wait"><Skeleton width="55%" /><Skeleton width="70%" /></div>
+		<!-- As tall as the rows it stands for, so the panels below stay where they are. -->
+		<div aria-busy="true" aria-label="Loading the cameras" class="wait">
+			{#each { length: expectedCameras() } as _}<span class="sk-row"><Skeleton width="55%" /><Skeleton width="70%" height="12px" /></span>{/each}
+			<Skeleton width="40%" height="12px" />
+		</div>
 	{/if}
 	{#if offered}
 		<h3 id="offered-heading">Cameras in Home Assistant</h3>
@@ -155,7 +159,9 @@
 	.sym.off { opacity: .45; }
 	h3 { font-size: 14px; font-weight: 630; margin: 18px 0 4px; color: var(--heading); }
 	.foot { margin-top: 10px; max-width: 86ch; }
-	.wait { display: grid; gap: 12px; padding-block: 8px; }
+	.wait { display: grid; gap: 7px; }
+	.sk-row { display: grid; align-content: center; gap: 8px; height: 60px; }
+	@media (max-width: 640px) { .sk-row { height: 131px; } }
 	code { font-size: 12.5px; }
 	@media (max-width: 640px) { .facts { margin-left: 0; } }
 </style>

@@ -50,7 +50,7 @@
 		</ul>
 		{#if archive?.last_error}<p class="meta problem">Last problem: {archive.last_error}</p>{/if}
 	{:else if !worker.issue}
-		<div aria-busy="true" aria-label="Loading storage" class="wait"><Skeleton width="50%" /><Skeleton width="70%" /></div>
+		<div aria-busy="true" aria-label="Loading storage" class="wait"><Skeleton width="50%" /><Skeleton width="70%" /><Skeleton width="45%" /><Skeleton width="60%" /></div>
 	{/if}
 </section>
 
@@ -58,5 +58,7 @@
 	.away { max-width: 86ch; line-height: 1.5; margin-bottom: 4px; }
 	.bar { display: block; width: min(420px, 100%); margin: 6px 0 4px; }
 	.problem { margin-top: 10px; }
-	.wait { display: grid; gap: 12px; }
+	/* As tall as the rows it stands for: the share, the local buffer and Recently deleted. */
+	.wait { display: grid; align-content: space-evenly; gap: 12px; min-height: 241px; }
+	@media (max-width: 640px) { .wait { min-height: 313px; } }
 </style>

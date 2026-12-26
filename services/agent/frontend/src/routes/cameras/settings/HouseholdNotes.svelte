@@ -8,7 +8,7 @@
 	import { send } from '$lib/cameras/api.js';
 	import { followJob, lastRun } from '$lib/cameras/judging.svelte.js';
 	import { notes } from '$lib/cameras/notes.svelte.js';
-	import { refresh, worker } from '$lib/cameras/worker.svelte.js';
+	import { expectedCameras, refresh, worker } from '$lib/cameras/worker.svelte.js';
 	import { fail, show } from '$lib/ui/toasts.svelte.js';
 
 	let starting = $state(false);
@@ -91,8 +91,11 @@
 	{:else if notes.phase === 'failed'}
 		<p class="meta"><span class="warn">Could not load the notes.</span> <button class="btn sm" onclick={() => notes.load()}>Try again</button></p>
 	{:else}
+		<!-- Laid out like the form: the lead, a field for every camera and one per camera, the buttons, the last run. -->
 		<div aria-busy="true" aria-label="Loading the notes" class="wait">
-			<Skeleton width="60%" /><Skeleton height="78px" /><Skeleton height="58px" />
+			<span class="sk-lead"><Skeleton width="60%" /></span><span class="sk-field first"><Skeleton height="100%" /></span>
+			{#each { length: expectedCameras() } as _}<span class="sk-field"><Skeleton height="100%" /></span>{/each}
+			<span class="sk-buttons"><Skeleton width="110px" height="36px" /></span><Skeleton width="30%" height="12px" />
 		</div>
 	{/if}
 </section>
@@ -107,5 +110,16 @@
 	.clash { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin-top: 12px; }
 	.run { margin-top: 8px; min-height: 1.4em; text-align: right; }
 	.wait { display: grid; gap: 12px; }
+	.wait > span { display: grid; align-content: start; }
+	.sk-lead { height: 38px; }
+	.sk-field { height: 61px; padding-top: 18px; }
+	.sk-field.first { height: 81px; }
+	.sk-buttons { height: 36px; }
+	@media (max-width: 640px) {
+		.sk-lead { height: 56px; }
+		.sk-field { height: 66px; }
+		.sk-field.first { height: 90px; }
+		.sk-buttons { height: 98px; }
+	}
 	@media (max-width: 640px) { .run { text-align: left; } }
 </style>

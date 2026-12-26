@@ -93,12 +93,16 @@
 	/* Events on a wide page: the page is as tall as the screen, and its two panes scroll. */
 	.cameras.fill { height: 100%; min-height: 520px; display: flex; flex-direction: column; }
 	/* One pane with an event open: the event has the screen. */
-	.cameras.solo .top, .cameras.solo > :global(.banner) { display: none; }
-	.sub-nav a b { font-size: 11px; font-weight: 600; padding: 1px 7px; border-radius: 10px; background: var(--well); color: #c7c7e3; font-variant-numeric: tabular-nums; }
+	/* The page keeps its heading for a screen reader; it is only out of sight. */
+	.cameras.solo .top > :not(h1), .cameras.solo > :global(.banner) { display: none; }
+	.cameras.solo .top { margin: 0; }
+	.cameras.solo h1 { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+	.sub-nav a b { font-size: 11px; line-height: 14px; font-weight: 600; padding: 1px 7px; border-radius: 10px; background: var(--well); color: #c7c7e3; font-variant-numeric: tabular-nums; }
 	.sub-nav a[aria-current] b { background: var(--well-on); color: #d6c7ff; }
 	.top { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 22px; margin-bottom: 18px; }
 	h1 { font-size: 27px; font-weight: 650; color: var(--heading); }
-	.status { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 18px; font-size: 13px; color: var(--secondary); min-height: 20px; }
+	/* As tall as a line with a link in it, so "is recording" arriving moves nothing. */
+	.status { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 18px; font-size: 13px; color: var(--secondary); min-height: 30px; }
 	.say { display: inline-flex; align-items: center; gap: 8px; }
 	a.say { min-height: 30px; }
 	a.say:hover { text-decoration: underline; }
@@ -107,13 +111,19 @@
 	.dot { width: 7px; height: 7px; border-radius: 50%; background: currentColor; flex: none; }
 	.dot.ok { background: var(--mint); }
 	.sub-nav { margin-left: auto; }
-	.sub-nav a { display: inline-flex; align-items: center; justify-content: center; gap: 7px; min-height: 36px; font-size: 13px; font-weight: 580; }
+	/* Below two panes the views have a row of their own, four equal parts: beside the title they
+	   would drop to the next row whenever the status line grew ("Front is recording"). */
+	.cameras:not(.wide) .sub-nav { width: 100%; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); margin-left: 0; }
+	.sub-nav a { display: inline-flex; align-items: center; justify-content: center; gap: 7px; min-height: 36px; font-size: 13px; font-weight: 580; white-space: nowrap; overflow: hidden; }
+	@media (hover: none) and (pointer: coarse) {
+		.sub-nav a, a.say { min-height: 44px; }
+		.status { min-height: 44px; }
+	}
 	@media (max-width: 640px) {
 		h1 { font-size: 22px; }
-		.sub-nav { width: 100%; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); margin-left: 0; }
 		.sub-nav a { min-height: 44px; padding-inline: 4px; }
 		.sub-nav a b, .say.watching { display: none; }
-		a.say { min-height: 44px; }
+		.status, a.say { min-height: 44px; }
 	}
 	@media (max-width: 360px) {
 		.sub-nav a :global(svg) { display: none; }
