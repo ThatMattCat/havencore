@@ -213,9 +213,15 @@ cameras. Frigate stays the independent recorder. Build in this order:
    only. The dashboard has the selection, URL filter and chunked-run
    modules under `services/agent/frontend/src/lib/bulk` and
    `src/lib/people`. Still open:
-   - The People pages that use them (checkboxes, select all shown and
-     all matching, one confirmation, progress and a per-item result) are
-     built and tested but wait for a design review before they ship.
+   - The People pages that use them shipped on 2026-12-26 on the
+     dashboard's shared parts, as step 13 of the
+     [approved Cameras design](design/cameras-ui/README.md#step-13-as-built):
+     filter chips with counts, checkboxes, select all shown and all that
+     match (up to 5,000 face events), one confirmation, progress with
+     Stop and a result that says why each remaining item was left. Bulk
+     label, ignore, undo and delete on Face events and Needs review; one
+     access level for several profiles; reference photos deleted
+     together.
    - Profiles have no bulk delete. Deleting a person removes every photo
      and embedding, so it stays a single, named decision.
    - A named sighting has no delete, single or bulk. It expires by
@@ -227,17 +233,20 @@ cameras. Frigate stays the independent recorder. Build in this order:
      and camera, each with a count, and a search, all in the address;
      checkboxes, select day, select everything that matches, and Delete,
      Judge again and Right over the selection. Delete asks once with the
-     number, the storage and what is in the selection. Two limits remain,
-     both the camera worker's: the list is its newest 500 events with the
-     filters worked out in the browser (step 8 moves them to the server),
-     and a delete is permanent and runs as one request per event from the
-     browser (step 9 adds server jobs and "Recently deleted" with undo).
+     number, the storage and what is in the selection. Since steps 8 and
+     9 the camera worker filters, counts and pages every stored event,
+     the actions run as its jobs, and a delete goes to "Recently deleted"
+     for 24 hours with Undo.
      That README keeps the progress of the fourteen steps. Step 6, the
      open event (verdict as the headline with "Why?", the visit chain,
      the panoramic player with Fill, Follow, zoom and a full screen that
      keeps the overlay, subject cards), is built too. Its three
      corrections ("It should have been", "Not this person", "Not a cat")
-     are hidden until the worker stores them (step 11).
+     are hidden until the worker stores them (step 11). The Zones
+     editor (step 12) has the shapes as a list, zoom and pan, large
+     corners that take the keyboard, undo and redo, a guard for unsaved
+     shapes, and opens from an event on that event's picture with its
+     subjects' paths.
    - Every list in the Android app is not started. Paired phones are
      refused by the bulk routes.
 

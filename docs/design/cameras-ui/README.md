@@ -31,8 +31,8 @@ Steps are those of [the implementation plan](proposal.md#7-implementation-plan).
 | 9 | Server bulk and trash | done 2026-12-25; no swipe to delete |
 | 10 | Small pictures and caching | the relay part is done (step 8); the rest not started |
 | 11 | Corrections | not started |
-| 12 | Zones editor | not started |
-| 13 | People pages on the shared parts | not started |
+| 12 | Zones editor | done 2026-12-25 |
+| 13 | People pages on the shared parts | done 2026-12-25 |
 | 14 | Polish and checks | not started |
 
 ### Step 1, as built
@@ -613,8 +613,9 @@ Differences from the plan, and what remains:
 
 - **The page reads at most 500 rows again after a worker restart.** A
   selection of rows beyond that is forgotten then.
-- **The Zones page** still asks the old `GET /events?limit=500` for its
-  examples.
+- **The Zones page** asked the old `GET /events?limit=500` for its
+  examples until step 12 landed; it now reads `events/page` with its camera
+  as the filter (below).
 - **A far event opened by a link** sits at the end of the list, not at its
   place in time, until the list is read that far.
 
@@ -729,3 +730,179 @@ Tests: `services/camera/tests/test_trash.py` (38) and `test_jobs.py`
 (11), on temporary folders with `/dev/shm` as the share;
 `tests/cameras-trash.test.js` (7), `tests/cameras-jobs-logic.test.js` (8)
 and the changed bulk, paging and event-view tests.
+
+### Step 12, as built
+
+`/cameras/zones?cam=<camera>&from=<event>` (`zones/+page.svelte`, the
+picture in `zones/Stage.svelte`, the logic in `lib/cameras/zones.js`, the
+job in `lib/cameras/retag.svelte.js`). Nothing is written before **Save**.
+
+- **From an event.** A subject card's zones button leads here with the
+  event in `from`. The editor then draws on that event's picture, with the
+  path each moving subject took as a dotted line (the bottom middle of its
+  box, which is the point the worker tests against the shapes), and a
+  banner: "Drawing on the picture from the 03:21 Front event. … Saving
+  applies the zones to that event again. Back to the event." **Paths**
+  turns the lines off. **Picture** chooses the live picture (asked for
+  again every 2 s, without boxes) or one of the camera's 60 newest events.
+  Those are read from `events/page?cam=<camera>&limit=60`, and again when
+  an event changes, not from the Events view's list, which is a page of
+  whatever that view is filtered to. The event the owner came from stays
+  in the choice when it is older than those.
+- **The shapes are a list** beside the picture from 1,180 px of page
+  width, under it below that: the colour (a press shows the shape on the
+  picture, and a shape chosen on the picture marks its row), the name,
+  edited in place (40 characters, and an empty name stops Save with the
+  reason), the kind as a select for an area, **Flip inside** for a line,
+  delete (a toast offers **Put it back**), and a line that says what it is
+  ("area · 4 corners", "line · 2 points · the tick points to the inside").
+  Under the list, a sentence says what the chosen shape's kind means for
+  an event, and "What each kind means" lists them all.
+- **Drawing.** **Area** or **Line**, then a press per corner. Enter
+  finishes, a press on the first corner closes an area, Backspace removes
+  the last point, Esc cancels. Without a pointer the arrow keys move a
+  cross over the picture and Space puts a point there. A bar above the
+  picture says what to do and how many points there are, with the same
+  three actions as buttons. The worker's limits hold in the page: 3 to 40
+  corners for an area, 2 to 20 points for a line, 24 areas and 12 lines.
+- **Corners** are 24 px across and 44 px to the touch. A drag moves one;
+  Tab reaches each, and the arrow keys move it (Shift further, Alt finer).
+  The small dot between two corners, dragged, adds one, as does Insert or
+  `n` on a corner. Delete, Backspace or a double press removes one, down
+  to the least a shape needs.
+- **Zoom and pan.** 1× to 6× with the buttons, `+` and `-`, Ctrl and the
+  wheel, or a pinch; `0` shows the whole picture again. A larger picture
+  is dragged, and a corner moved by key is kept in sight. Where the
+  picture is flatter than its room there is **Whole** and **Fill**; a page
+  under 700 px starts in Fill with a picture 200 to 340 px high, since the
+  whole 32:9 picture is 92 px tall there.
+- **Undo and redo** for every change (buttons, Ctrl Z, Ctrl Shift Z or
+  Ctrl Y), a hundred steps deep; one drag, one run of typing in a name or
+  one run of arrow presses is one step. In a field outside the shapes
+  list Ctrl Z belongs to the typing.
+- **Leaving with unsaved shapes asks first**: another view, another
+  camera, Back or a link gets "Leave without saving?" with how many shapes
+  are new, changed and deleted and the shape being drawn; a reload or a
+  closed tab gets the browser's own question.
+- **Save** is off until something differs from the stored shapes, and
+  sends the revision it read. A save the worker refuses with 409 says the
+  shapes were changed elsewhere, keeps the drawing and offers "Load the
+  stored shapes". A save says "Saved as revision 4. New events on Front
+  are tagged with these shapes.", and after arriving from an event also
+  applies them to that event.
+- **Apply to stored events** is offered after a save and stays under the
+  list: one question in the shared dialog ("Apply the zones to 1,204
+  stored events?", with the number the worker gave with the shapes), then
+  the worker's job with its progress in a toast on every Cameras view and
+  one sentence at the end ("… 4 changed, 2 already right, 1 busy"). The
+  worker cannot stop that job, so the toast offers no Stop.
+- **A camera without shapes** says what that costs and offers "Draw an
+  area". A camera whose shapes cannot be read says why, with Try again.
+- **Keys** are in the `?` sheet (`shortcuts.js`), which the Zones page
+  opens with its own sections first.
+
+Changes of plan:
+
+- **The mock-up's kind pills are selects**, and a line has a button, since
+  both are edited there.
+- **The camera choice changes the address** (`?cam=`), replacing it, so a
+  reload and a copied link keep the camera.
+- **No stop for the apply job**, and it is not one of step 9's jobs: it is
+  the worker's older `POST /cameras/<camera>/retag`.
+
+Tests: `tests/cameras-zones.test.js` (14: the list and the picture, rename,
+kind, flip and delete, corners by pointer and key, drawing both ways, zoom
+and pan, undo and redo, the `?` sheet, the guard, save and apply with
+progress, a refused save and job, the Picture choice, arriving from an
+event, an empty camera, a phone) and `tests/zones-logic.test.js` (9).
+
+### Step 13, as built
+
+The four People pages use the shared parts of step 2 and the selection,
+filter and chunked-run modules of `lib/bulk`. Their own parts are in
+`lib/people`: `SelectList` (the heading with its checkbox, the cards, the
+bulk bar), `PickCard`, `ChipLine` and `FormChip` (a chip that opens a small
+form: dates, quality, page size), `DetectionBulk` (label, ignore, undo and
+delete over face events), `BulkFaceReview`, `BulkResult`, `PeopleHeader`,
+and the words in `actions.js`, `words.js` and `jobs.js`.
+
+- **Face events** (`/people/detections`). Chips for the review state
+  (Automatic, Confirmed, Ignored, Pending) and the outcome (Identified,
+  Unmatched, Uncertain, No usable face), menus for Person and Camera, and
+  **More** for a range of days, the quality and the page size. The face
+  service filters and counts; every count is what the chip would show
+  with the other groups as they are. The filters are in the address, a
+  change replaces it and clears the selection. Cards are selected by
+  their checkbox (on hover or focus, always while anything is selected),
+  Shift-click for a range, `x`, Shift `x`, Ctrl A, or on a phone after
+  **Select** or a long press. The heading's checkbox selects everything
+  shown, and then offers **Select all N that match**.
+  - **Label** and **Ignore** open one dialog with every selected open
+    face as the crop the review is bound to; any can be left out, then
+    one confirmation. Each face still gets its own preview, command and
+    receipt, 25 to a request.
+  - **Undo review** takes back the reviews of the selected faces, and a
+    label's or an ignore's toast offers the same as Undo.
+  - **Delete** asks once and says how many selected events have a name
+    and are kept; the others go 200 to a request.
+  - More than six items show progress with **Stop**. A lost or
+    incomplete reply stops the run and sends nothing more. The result is
+    one sentence; what was not done stays selected and says why on its
+    card, and "Show details" lists it.
+- **Needs review** (`/people/unknowns`). The queue is short (100 at a
+  time) and filtered where it is shown: chips for the face quality (Good,
+  Usable, Low), a Camera menu and **More** for days. The same selection
+  and the same Label, Ignore and Delete, with a new profile made by the
+  first label that succeeds. **Rescan faces** and the cleanup of unlinked
+  activity ask in the shared dialog with their totals as facts; the typed
+  `DELETE` is gone.
+- **People** (`/people`). A search (`/` focuses it, Esc clears it) and
+  chips for the access level and for profiles with and without reference
+  photos, all in the address and counted over the directory. Selected
+  profiles get **one access level** after one question that says who
+  changes from what and who has it already, 100 to a request. A profile is
+  added by name from the page.
+- **A profile** (`/people/[id]`). The gallery has chips for the photo
+  quality and a Source menu, in the address. Photos are selected like
+  cards and **deleted together** after one question that says what
+  recognition rests on afterwards, and warns when nothing would remain;
+  100 to a request. The primary photo cannot be selected. One photo's own
+  delete asks the same question. Deleting the profile asks once with what
+  goes with it.
+- **Dialogs.** One face and its related appearances (`FaceReview`,
+  `RelatedReview`), the guide to a new photo (`ReferenceGuide`) and the
+  enlarged photo (`ImageLightbox`) use the shared sheet and buttons, the
+  safe button first, named checkboxes, and send nothing before their last
+  step. No native `confirm()` or `prompt()` is left on these pages.
+- **States.** Every list has a skeleton while it loads, "could not be
+  read" with Try again, and an empty state that says what to do. Results
+  and failures are toasts.
+
+Changes of plan:
+
+- **One value per chip group.** The face service's routes take one review
+  state, one outcome, one person and one camera, so a chip replaces the
+  choice in its group instead of adding to it.
+- **No text search on face events.** The service has none; Person and
+  Camera are menus. The People list has one, since it is short and
+  filtered in the page.
+- **Cards in a grid**, not rows: a face needs its crop at a size that can
+  be judged.
+- **Requests are chunked**: 200 face events, 25 reviews, 100 photos or
+  profiles each, one chunk at a time, in the page. Closing the tab stops a
+  run where it is; what was done stays done.
+- **"All that match" holds at most 5,000 face events.** The page asks the
+  service for the matching keys once and works on those.
+- **Profiles have no bulk delete**, and a named sighting no delete at all.
+
+Reconciled at the merge (2026-12-26), in the shared parts: an open filter
+menu or form has the keys from the moment it opens (`lib/ui/keys.js`), so
+Esc closes it and leaves the selection, also while the focus is still on
+its chip; the bulk bar is the one place that clears a selection on Esc; a
+toast that stays gives the page its height at the end, so no control is
+kept under it.
+
+Tests: `tests/people-bulk.test.js` (13, against `tests/people-harness.js`,
+an in-memory face service), `tests/people-profiles.test.js` (17),
+`tests/people-logic.test.js` (24) and the People parts of
+`tests/dashboard.test.js`.
