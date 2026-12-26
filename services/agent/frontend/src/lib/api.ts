@@ -694,15 +694,6 @@ export function setPrimaryImage(personId: string, faceImageId: string): Promise<
 	});
 }
 
-export function deleteFaceImage(
-	personId: string,
-	faceImageId: string,
-): Promise<{ id: string; deleted: boolean }> {
-	return fetchJSON(`/api/face/people/${personId}/images/${faceImageId}`, {
-		method: 'DELETE',
-	});
-}
-
 export interface DetectionsQuery {
 	grouped?: boolean;
 	camera?: string;
