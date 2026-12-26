@@ -107,11 +107,11 @@ Still unverified on real video or real devices:
 
 - **Two different people in one event.** Every recorded person event so far shows a single person. Only unit tests cover keeping two apart. Nothing is joined across cameras.
 - **Enrolling from a recording.** Nobody has been enrolled through **Who is this?** yet, so the name appearing afterwards is untested.
-- **Zones on real ground.** Tagging was checked against real frames with test shapes. The real shapes are not finished, so no real event has had a person inside a drawn property or door area.
-- **A stranger, or an unlikely animal.** Neither has been recorded. The stored real events produced no Concern verdict.
+- **Zones on the back yards.** The front camera has real shapes, and real events there are tagged on the property, at the door and crossing the line. The two back-yard cameras have none yet, so nothing there is tagged.
+- **Whether the verdicts are right.** Stored real events carry all three levels, but nobody has gone through the Concern and Notable ones to say how many deserve it. No known stranger or unlikely animal has been recorded.
 - **Corrections.** Only a corrected verdict level was tried on the real system. Correcting a real person or animal is still to come.
-- **The owner's own browser and a touch screen.** Playback and the zone editor have only run in headless Chromium.
-- **A phone.** The Android Camera events screen is built and tested but not yet deployed or run on a phone.
+- **The rebuilt pages in everyday use.** The owner played clips and drew the front camera's zones on the earlier pages, on a desktop and a phone browser. The rebuilt event view, player and zone editor have so far run only in headless Chromium against real events.
+- **Overlays on a phone.** The Android Camera events screen is installed on a phone and a tablet and plays real clips. Its boxes, paths and zones, and the small subject pictures in its list, have not been checked against real clips on a device.
 
 The pictures above are drawn, not recorded. See [camera goals and status](docs/next-steps.md#camera-goals-and-status) and the [open items](docs/todo.md).
 
