@@ -25,7 +25,7 @@
 	};
 
 	// The groups with their icons and dots, in two rows: verdicts beside the
-	// search, then what an event contains and the three menus.
+	// search, then what an event contains, the three menus and "Corrected by you".
 	const dressed = $derived(groups.map((group) => {
 		const look = LOOKS[group.id] ?? {};
 		return {
@@ -117,6 +117,8 @@
 					<Eye aria-hidden="true" />Worth a look<span class="n">{rows.look.toLocaleString('en')}</span>
 				</button>
 			{/snippet}
+		</FilterChips>
+		<FilterChips groups={second} chosen={filters.chosen} {counts} pending={!counts} remember="events-content" label="Content filters" onchange={chips} dirty={filtered(filters)} onclear={clearAll}>
 			{#snippet tail()}
 				{#if mine}
 					<button
@@ -129,7 +131,6 @@
 				{/if}
 			{/snippet}
 		</FilterChips>
-		<FilterChips groups={second} chosen={filters.chosen} {counts} pending={!counts} remember="events-content" label="Content filters" onchange={chips} dirty={filtered(filters)} onclear={clearAll} />
 	</div>
 </div>
 
@@ -146,6 +147,8 @@
 	:global(.cameras:not(.wide)) .filters { grid-template-columns: minmax(0, 1fr); }
 	:global(.cameras:not(.wide)) .search { max-width: 420px; }
 	.chipline > :global(.chips:last-child) { grid-column: 1 / -1; }
+	/* The owner's own choice stands a little apart from the menus. */
+	.chipline :global(.chip-menu + .chip.mine) { margin-left: 6px; }
 	@media (max-width: 640px) {
 		.filters { display: block; margin-bottom: 12px; }
 		.search { height: 44px; margin-bottom: 10px; }
