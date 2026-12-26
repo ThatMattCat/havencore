@@ -2,17 +2,14 @@
 
 import asyncio
 import json
-import os
+import shutil
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
-MEDIA = tempfile.mkdtemp()
-os.environ["CAMERA_MEDIA"] = MEDIA
-os.environ["CAMERA_QUIET_MS"] = "15000"
-
-from haven_camera import live  # noqa: E402
-from haven_camera.sensors import apply, candidates, slug, websocket_url  # noqa: E402
+from haven_camera import live
+from haven_camera.sensors import apply, candidates, slug, websocket_url
 
 
 def entity(entity_id, device, key=None, unique="x", platform="reolink", disabled=None):
@@ -111,6 +108,15 @@ class FakeFeed:
 
 class Rules(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
+        # `live` reads its folders and times from the environment once, when
+        # it is first imported, and another test module may have imported it
+        # before this one. So the values are set on the module, per test.
+        self.media = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.media, True)
+        for name, value in (("MEDIA", self.media), ("EVENTS", self.media / "events"), ("QUIET_MS", 15000)):
+            patch = mock.patch.object(live, name, value)
+            patch.start()
+            self.addCleanup(patch.stop)
         self.state = live.State()
         self.state.feed = FakeFeed()
         self.cam = live.Cam(
@@ -153,7 +159,7 @@ class Rules(unittest.IsolatedAsyncioTestCase):
         self.cam.tick(134_500)
         self.assertIsNone(self.cam.event)
         await self.settle()
-        data = json.loads((Path(MEDIA) / "events" / event.id / "event.json").read_text())
+        data = json.loads((self.media / "events" / event.id / "event.json").read_text())
         self.assertEqual(data["closed"], "quiet")
         self.assertEqual(data["labels"], {"person": 1})
         self.assertEqual(data["trigger"]["source"], "sensors")
