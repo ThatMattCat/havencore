@@ -524,6 +524,34 @@ test('Zones: a refused save says why and keeps the drawing; a refused job says s
 	assert.equal(writes(state, 'cameras/porch/zones').length, 2, 'only the two refused saves were sent');
 });
 
+test('Zones: the Picture choice is the camera\'s own newest events, asked of the worker, whatever the Events view shows', async t => {
+	const {page} = await dashboard(browser, t, 1366);
+	const state = await cameraService(page);
+	// The Events view is filtered to one verdict first: its list is a page of that filter.
+	await page.goto(origin + '/cameras?level=concern');
+	await page.locator('[data-stop]').first().waitFor();
+	await view(page, 'Zones').click();
+	await ready(page);
+	const choice = page.getByLabel('Picture to draw on');
+	const porch = state.events.filter(event => event.camera === 'porch').map(event => event.id).sort().reverse();
+	assert.ok(porch.length > 3, 'the invented porch has several events');
+	await page.waitForFunction(n => document.querySelectorAll('[aria-label="Picture to draw on"] option').length === n, porch.length + 1);
+	assert.deepEqual(await choice.locator('option').evaluateAll(list => list.map(option => option.value)), ['live', ...porch]);
+	assert.ok(state.asked.includes('events/page?cam=porch&limit=60'), 'asked with the camera as the filter');
+	assert.deepEqual(state.asked.filter(path => /^events\?/.test(path)), [], 'the old list route is not used');
+
+	// The other camera has its own, and none of the porch's.
+	await button(page.getByRole('group', {name: 'Camera'}), 'Back yard').click();
+	const yard = state.events.filter(event => event.camera === 'yard').map(event => event.id).sort().reverse();
+	await page.waitForFunction(n => document.querySelectorAll('[aria-label="Picture to draw on"] option').length === n, yard.length + 1);
+	assert.deepEqual(await choice.locator('option').evaluateAll(list => list.map(option => option.value)), ['live', ...yard]);
+
+	// An event that is deleted elsewhere leaves the choice at the next look at the worker.
+	state.bin(yard[0]);
+	await page.waitForFunction(n => document.querySelectorAll('[aria-label="Picture to draw on"] option').length === n, yard.length, {timeout: 9000});
+	assert.ok(!(await choice.locator('option').evaluateAll(list => list.map(option => option.value))).includes(yard[0]));
+});
+
 test('Zones: arriving from an event draws on its picture with the paths its subjects took, and Save applies to it', async t => {
 	const {page, state} = await open(t, {query: `?cam=porch&from=${ids.NIGHT}`});
 	await ready(page);

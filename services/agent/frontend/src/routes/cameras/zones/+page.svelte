@@ -30,6 +30,7 @@
 
 	const NARROW = 700; // one column, and the picture fills its height
 	const BESIDE = 1180; // the list of shapes fits beside the picture
+	const EXAMPLES = 60; // this camera's newest events, offered as pictures to draw on
 
 	let camera = $state('');
 	let stored = $state.raw(null); // the shapes as the worker holds them
@@ -47,6 +48,8 @@
 	let list = $state(null);
 	let choosing = 0; // counts choose() calls, so that a late answer is dropped
 	let reading = 0;
+	let examples = $state.raw([]); // this camera's newest events, whatever the Events view is filtered to
+	let listing = 0;
 	let pass = false; // the owner agreed to leave
 
 	const cams = $derived(worker.cameras);
@@ -63,7 +66,9 @@
 	const narrow = $derived(width > 0 && width < NARROW);
 	const arrived = $derived(!!from && source === from && cameraOf(from) === camera);
 	const fromClock = $derived(from ? clockOf(from).slice(0, 5) : '');
-	const stills = $derived(worker.events.filter((e) => e.camera === camera).slice(0, 60));
+	const stills = $derived(examples.filter((e) => e.camera === camera));
+	// The picture drawn on stays in the choice when its event is older than the ones read.
+	const apart = $derived([...new Set([from && cameraOf(from) === camera ? from : '', source === 'live' ? '' : source])].filter((id) => id && !stills.some((e) => e.id === id)));
 	const paths = $derived(source !== 'live' && report?.id === source ? pathsOf(subjectsOf(report.analysis)) : []);
 	const picture = $derived(source === 'live' ? media.live(camera, tick, false) : media.thumb(source));
 	const chosen = $derived(drawing ? null : find(doc, selected));
@@ -117,6 +122,24 @@
 				if (turn === reading) report = answer;
 			} catch {
 				// The picture may still show; there are just no paths.
+			}
+		});
+	});
+
+	// The camera's newest events, for the Picture choice: asked of the worker
+	// with the camera as the filter, and again when any event changed. The
+	// list of the Events view is no use here, it is a page of another filter.
+	$effect(() => {
+		const id = camera;
+		void worker.health?.index?.token; // moves when an event does
+		untrack(async () => {
+			const turn = ++listing;
+			if (!id) return;
+			try {
+				const page = await get(`events/page?cam=${encodeURIComponent(id)}&limit=${EXAMPLES}`);
+				if (turn === listing) examples = page.events ?? [];
+			} catch {
+				// The live picture and the event the owner came from can still be drawn on.
 			}
 		});
 	});
@@ -315,7 +338,7 @@
 							Picture
 							<select class="field" bind:value={source} aria-label="Picture to draw on">
 								<option value="live">Live picture</option>
-								{#if from && cameraOf(from) === camera && !stills.some((e) => e.id === from)}<option value={from}>The {fromClock} event</option>{/if}
+								{#each apart as id (id)}<option value={id}>The {clockOf(id).slice(0, 5)} event{id === from ? ' · the event you came from' : ''}</option>{/each}
 								{#each stills as event (event.id)}
 									<option value={event.id}>{when(event.started_at, event)}{event.id === from ? ' · the event you came from' : ''}</option>
 								{/each}
