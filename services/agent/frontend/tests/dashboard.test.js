@@ -1015,6 +1015,49 @@ test('camera events are granted per camera and stay off until one is chosen', as
 	await page.getByRole('heading', {name:'Event cameras · 0'}).waitFor();
 });
 
+test('camera notifications are a separate choice per phone, off until turned on, and go when camera events go', async t => {
+	const {page} = await dashboard(t);
+	const sent = [];
+	await page.route(origin + '/api/permissions/devices/sample-phone', route => {
+		const body = route.request().postDataJSON();
+		sent.push(body.access);
+		const data = structuredClone(fixtures['/permissions']);
+		data.devices[0].access = body.access;
+		return route.fulfill({json: data});
+	});
+	await page.goto(origin + '/permissions');
+	const events = page.getByRole('switch', {name:'Camera events', exact:true});
+	const notify = page.getByRole('switch', {name:'Camera notifications', exact:true});
+	const dialog = page.getByRole('dialog');
+	await page.getByText('Be told about events on those cameras when Cameras, Settings, Notifications is on.').waitFor();
+	// Seeing events does not turn notifications on.
+	await events.check();
+	await page.getByRole('checkbox', {name:/Front porch/}).check();
+	assert.ok(!await notify.isChecked());
+	await button(page, 'Review changes').click();
+	await button(page, 'Save changes').click();
+	await page.getByText('Device permissions saved.').waitFor();
+	assert.ok(sent[0].grants.includes('event_read'));
+	assert.ok(!sent[0].grants.includes('event_notify'));
+
+	await notify.check();
+	await button(page, 'Review changes').click();
+	await dialog.getByText('Enable · Camera notifications').waitFor();
+	await button(page, 'Save changes').click();
+	await page.getByText('Device permissions saved.').waitFor();
+	assert.ok(sent[1].grants.includes('event_notify'));
+	assert.deepEqual(sent[1].event_cameras, ['porch']);
+
+	// Taking camera events away takes notifications with it.
+	await events.uncheck();
+	assert.ok(!await notify.isChecked());
+	await button(page, 'Review changes').click();
+	await button(page, 'Save changes').click();
+	await page.getByText('Device permissions saved.').waitFor();
+	assert.ok(!sent[2].grants.includes('event_read'));
+	assert.ok(!sent[2].grants.includes('event_notify'));
+});
+
 test('saved views identify approved and automatic sources and a stale reference cannot confirm a save', async t => {
 	const {page, state, consent, save} = await profileGallery(t, 1024, true);
 	await page.getByText('Approved capture').waitFor();

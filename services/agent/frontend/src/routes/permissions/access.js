@@ -6,6 +6,7 @@ export const permissions = {
 	speakers: ['Direct speakers', 'Play, adjust volume and stop on selected Home Assistant speakers.'],
 	camera_read: ['Camera snapshots', 'Request still images from selected cameras.'],
 	event_read: ['Camera events', 'See recorded events, their clips and face pictures from selected cameras.'],
+	event_notify: ['Camera notifications', 'Be told about events on those cameras when Cameras, Settings, Notifications is on. Requires camera events. Off until you turn it on here.'],
 	memory_read: ['Read memory', 'Search all household memories and their sources.'],
 	memory_manage: ['Manage memory', 'Add, edit, approve and permanently delete memories.'],
 	people_read: ['People and detections', 'See profiles and detection photos from every camera.'],
@@ -37,7 +38,7 @@ export const targets = { home_control: 'home_entities', speakers: 'speakers', ca
 	event_read: 'event_cameras', audio_send: 'audio_targets' };
 
 export const phoneGroups = [
-	['Home', ['home_read', 'home_control', 'camera_read', 'event_read', 'speakers']],
+	['Home', ['home_read', 'home_control', 'camera_read', 'event_read', 'event_notify', 'speakers']],
 	['Personal', ['reminders', 'memory_read', 'memory_manage', 'people_read', 'people_review', 'people_enroll']],
 	['Automations', ['automation_read', 'automation_manage', 'automation_decide', 'automation_admin']],
 	['Audio and system', ['audio_send', 'audio_receive', 'operations_read', 'display_manager']]
