@@ -12,6 +12,7 @@ from typing import Optional
 import aiohttp
 
 from selene_agent.utils import config
+from selene_agent.utils.speech_text import for_speech
 
 TTS_BASE_DEFAULT = config.TTS_BASE_URL
 
@@ -44,7 +45,8 @@ class TTSClient:
         playground bypass lives on the HTTP proxy (``force_voice`` field),
         not here.
         """
-        if not text or not text.strip():
+        text = for_speech(text or "", reaction_tags=config.TTS_PROVIDER == "chatterbox")
+        if not text:
             raise ValueError("TTSClient.synth: empty text")
         body: dict = {
             "input": text,

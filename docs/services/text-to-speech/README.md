@@ -46,7 +46,8 @@ lazily per-request so it survives the active engine restarting.
   fixed model voices).
 - **Paralinguistic tags** (`[laugh]`, `[sigh]`, ...): the agent appends the
   teaching addendum to the system prompt only under Chatterbox; Kokoro would
-  speak the brackets aloud. The `<<EXPRESSION>>` avatar cue is engine-agnostic
+  speak the brackets aloud, so the [speech cleaner](#text-cleaned-for-speech)
+  removes them for Kokoro and keeps them for Chatterbox. The `<<EXPRESSION>>` avatar cue is engine-agnostic
   and always taught.
 
 ## Kokoro (default engine)
@@ -170,6 +171,43 @@ curl -X POST http://localhost:6002/api/tts/voices/default \
 ```
 
 Deleting a voice that's currently set as the runtime default automatically clears the override.
+
+## Text cleaned for speech
+
+The chat model writes for a screen, and the engines drop or garble much
+of that. Checked against Kokoro's pronunciation step on 2026-12-27: it
+reads plain numbers, money, percentages, ordinals and years well, and
+loses markdown, degree signs, negative numbers, units stuck to a number,
+`~10`, links and line breaks.
+
+The agent therefore rewrites text before an engine receives it, in
+`selene_agent/utils/speech_text.py` (`for_speech`). The text shown in
+chat is never changed.
+
+| Written | Spoken |
+|---|---|
+| `**72°F** in the *kitchen*` | 72 degrees Fahrenheit in the kitchen |
+| a list, one item per line | one sentence per item |
+| `-5°`, `10-15 minutes`, `~10 mins`, `3x` | minus 5 degrees, 10 to 15 minutes, about 10 minutes, 3 times |
+| `3:30 PM`, `07:05`, `2026-12-27` | 3 30 PM, 7 oh 5, December 27, 2026 |
+| `5kWh`, `2.4 GHz`, `12V` | 5 kilowatt hours, 2.4 gigahertz, 12 volts |
+| `555-1234` | 5 5 5, 1 2 3 4 |
+| `kitchen_lights`, `https://example.com/a`, a link to an IP address | kitchen lights, example.com, "a link" |
+| `<<EXPRESSION:happy>>`, emojis, `[laugh]` under Kokoro | nothing |
+
+Plain numbers, `$4.50`, `15%`, `2nd` and `1,234` are left for the engine.
+Numbers are not spelled out as words. That Chatterbox reads the same
+forms well is assumed, not checked.
+
+It applies on `/api/tts/speak`, `/api/tts/speak/stream` and the internal
+`TTSClient` (announcements and autonomy speech). A request may send
+`"clean": false` to have the text read exactly as given. Callers that
+reach an engine directly through nginx at `/v1/audio/speech` are **not**
+cleaned.
+
+On 114 real replies from three weeks of history it changed 68 and cut
+the tokens Kokoro's lexicon could not read from 224 to 59. Most of the
+rest are names the live engine reads through its fallback.
 
 ## Paralinguistic tags
 

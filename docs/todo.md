@@ -22,6 +22,40 @@ Forward-looking items that aren't in-flight. Each bullet is a seed for a later p
 - **`web_quick_answer` — additive convenience over `brave_search` + `fetch`.** Keep both primitives; add a convenience tool that runs a search and auto-fetches the top result's body in one call. Saves a round trip on the common "look something up" path, which matters on a local model. Not a replacement — when the model wants result #3 or wants to inspect titles before fetching, it still uses the primitives.
 - **Direct CalDav access for calendar edit/delete.** `ha_create_calendar_event` works against HA's CalDav integration, but `ha_update_calendar_event` / `ha_delete_calendar_event` are currently hidden because HA's CalDav integration doesn't declare the `UPDATE_EVENT` / `DELETE_EVENT` features — the WS commands always fail. The underlying CalDav protocol fully supports PUT/DELETE on events by `uid`; the limitation is HA's wrapper. Path forward: bypass HA and talk to the CalDav server directly via the [`caldav` Python lib](https://github.com/python-caldav/caldav), with URL + creds added to the agent's env (likely the same ones HA already uses). Handler methods `_update_calendar_event` / `_delete_calendar_event` and their dispatch branches in `mcp_homeassistant_tools/mcp_server.py` are kept as dead code so re-enabling is just a Tool() restore once the backing transport is swapped. Decide alongside the Android companion app — that work also has to pick a calendar transport, and using one shared CalDav client would be cleanest.
 
+## Voice latency and speech
+
+Measured on 2026-12-27 with Muse Glimmer: a short reply is generated in
+0.5 to 0.9 s once the prompt is read, so streaming saves under a second
+on a short answer and more on a long one. It does nothing for the time
+to read the prompt. Kokoro's own time per sentence is not measured yet,
+so measure that before choosing.
+
+- **Speak a long reply sentence by sentence under Kokoro.** The agent's
+  `/api/tts/speak/stream` sends Kokoro's audio as one chunk. Split the
+  text in the agent and synthesize a sentence at a time, in the same
+  NDJSON events Chatterbox already produces. No client changes. Smallest
+  step, and it helps most on long replies.
+- **Stream the model's reply over `/ws/chat`.** Ask the provider to
+  stream and send `response_chunk` events as text arrives. Tool calls
+  and reasoning have to be assembled from pieces, and the tail must be
+  held back until the `<<EXPRESSION>>` cue is known. Text chat gains at
+  once. Clients that do not know the event ignore it.
+- **Speak while the model is still writing.** The agent buffers the
+  stream into one or two sentences, cleans each for speech and sends it
+  to the engine, and pushes audio to the client as it is ready. Needs
+  the item above, a way for a client to ask for audio on a chat turn,
+  and changes in the phone, the dashboard and the satellite firmware.
+  Stopping generation and playback together belongs with
+  [barge-in](stretch-goals.md#3-streaming-tts--barge-in-high-leverage).
+- **Speech cleaner gaps.** Text sent straight to an engine through
+  nginx `/v1/audio/speech` skips the [cleaner](services/text-to-speech/README.md#text-cleaned-for-speech).
+  How Chatterbox reads numbers, money and times is not checked. The
+  voice testing page in the dashboard does not yet offer `clean: false`.
+- **Warm the prefix at once** when the agent starts and when L4 memories
+  or the phase change, instead of waiting up to five minutes for the
+  [warmup ping](services/vllm/README.md#chat-prefix-warmup). The first
+  request after the restart on 2026-12-27 read the whole prompt, 31 s.
+
 ## Android companion app
 
 The [shared HC plan](havencore-project.md) owns cross-repository work.

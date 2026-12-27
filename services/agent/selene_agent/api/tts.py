@@ -25,6 +25,7 @@ from pydantic import BaseModel
 
 from selene_agent.utils import agent_state, config
 from selene_agent.utils import logger as custom_logger
+from selene_agent.utils.speech_text import for_speech
 
 logger = custom_logger.get_logger('loki')
 
@@ -60,15 +61,25 @@ class SpeakRequest(BaseModel):
     # dashboard, companion app, satellites, autonomy speaker) is expected
     # to follow the assistant's current voice, which the override controls.
     force_voice: Optional[bool] = False
+    # Rewrite the text for a voice first (markdown, symbols, units, links).
+    # Send false to have the engine read the text exactly as given.
+    clean: Optional[bool] = True
+
+
+def _spoken(payload: SpeakRequest) -> str:
+    """The text the engine receives. 400 when nothing speakable is left."""
+    text = payload.text
+    if payload.clean is not False:
+        text = for_speech(text, reaction_tags=config.TTS_PROVIDER == "chatterbox")
+    if not text.strip():
+        raise HTTPException(status_code=400, detail="text is required")
+    return text
 
 
 @router.post("/tts/speak")
 async def speak(payload: SpeakRequest):
-    if not payload.text.strip():
-        raise HTTPException(status_code=400, detail="text is required")
-
     body: dict = {
-        "input": payload.text,
+        "input": _spoken(payload),
         "model": payload.model or "tts-1",
         "response_format": payload.format or "mp3",
         "speed": payload.speed or 1.0,
@@ -138,7 +149,7 @@ def _wav_duration_ms(wav_bytes: bytes) -> int:
 
 
 async def _kokoro_stream_fallback(
-    payload: SpeakRequest, voice: Optional[str]
+    payload: SpeakRequest, voice: Optional[str], text: str
 ) -> StreamingResponse:
     """Emit the buffered synth as a single-shot NDJSON stream.
 
@@ -151,7 +162,7 @@ async def _kokoro_stream_fallback(
     quickly, so losing per-sentence incremental streaming is acceptable.
     """
     body: dict = {
-        "input": payload.text,
+        "input": text,
         "model": payload.model or "tts-1",
         "response_format": "wav",  # splittable; matches the stream contract
         "speed": payload.speed or 1.0,
@@ -231,8 +242,7 @@ async def speak_stream(payload: SpeakRequest):
     buffered synth (see ``_kokoro_stream_fallback``) — streaming clients (the
     companion app's voice flow, the dashboard) keep working with no change.
     """
-    if not payload.text.strip():
-        raise HTTPException(status_code=400, detail="text is required")
+    text = _spoken(payload)
 
     # Voice resolution is identical for both engines: runtime override wins
     # unless force_voice is set (voice-testing playground only).
@@ -243,10 +253,10 @@ async def speak_stream(payload: SpeakRequest):
         voice = override or payload.voice
 
     if config.TTS_PROVIDER != "chatterbox":
-        return await _kokoro_stream_fallback(payload, voice)
+        return await _kokoro_stream_fallback(payload, voice, text)
 
     body: dict = {
-        "input": payload.text,
+        "input": text,
         "model": payload.model or "tts-1",
         # Honored only as a hint; the streaming path always emits WAV chunks.
         "response_format": payload.format or "wav",
