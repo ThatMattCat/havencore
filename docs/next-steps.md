@@ -70,6 +70,28 @@ records that stood here are in Git at `880ddbd:docs/next-steps.md`.
   view when they do not, or when nothing was tracked. Tell the model that it
   sees a part of the view. Compare answers with and without the crop on real
   events.
+- [ ] Add `web_quick_answer`, one call that searches and reads the top result.
+  Keep `brave_search` and `fetch` as they are. The new tool runs the search,
+  fetches the body of the first result and returns both, with the other
+  results' titles and addresses so the model can still pick another. A new
+  tool changes the pinned schemas in
+  `services/agent/tests/fixtures/tool_schemas/`. Notes are in
+  [todo.md](todo.md#agent-tool-surface--additions).
+- [ ] Shopping and to-do lists over Home Assistant's `todo.*` services.
+  First list the `todo.*` entities of the owner's Home Assistant and settle
+  stable item ids and what "done" means, as the
+  [board](havencore-project.md#backlog-and-open-decisions) asks. Then add
+  tools in `mcp_homeassistant_tools/` to read a list, add an item, tick one
+  off and remove one, by list name and item text. The companion's list
+  screen belongs to the same pass: write its handoff, and do not call the
+  item done until both sides show the same list.
+- [ ] Edit and delete calendar events through CalDAV directly.
+  Home Assistant's CalDAV integration cannot update or delete, so
+  `ha_update_calendar_event` and `ha_delete_calendar_event` are hidden and
+  their handlers kept. Talk to the CalDAV server with the `caldav` library,
+  by event `uid`, with the address and credentials in the agent's
+  environment. Ask the owner first which calendar is the source of truth
+  for edits. A new dependency needs an agent image build.
 
 ## Workflow
 
