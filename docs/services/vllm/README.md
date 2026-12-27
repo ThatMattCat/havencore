@@ -134,6 +134,27 @@ pair isolated the test from existing cache entries. Warmup took 20.256 s
 with zero hits. The first synthetic chat took 0.238 s with 14,592 of
 14,712 tokens cached. These timings cover the local model request only.
 
+### Session history pre-warm
+
+The warmup ping covers the instructions and tools, not a conversation.
+On these cards Muse reads uncached prompt at about 500 to 600 tokens a
+second, so a resumed session pays for its whole history on the first
+turn. On 2026-12-27 a phone resumed a 24-message session and waited
+6.1 s for a greeting, about 3,100 uncached tokens. Synthetic probes on
+a warm 15k prefix gave 1.0 s to the first token with 430 new tokens,
+3.1 s with 1,700 and 5.9 s with 3,400. Generation took under a second
+each time.
+
+When a `/ws/chat` client binds with a `{"type":"session"}` frame, the
+pool therefore sends that session's history with a one-token `ping`
+(`SessionOrchestratorPool.schedule_prewarm`, `AgentOrchestrator.prewarm`).
+It runs in the background under the session lock. A message that arrives
+first waits for it and then finds the cache warm, which costs no more
+than reading the history itself. A session with no history is skipped,
+and a failure or a 120 second timeout is only logged, as `[prewarm]`.
+`/api/chat` and a WebSocket whose first frame is a message are not
+pre-warmed.
+
 ### Parsers and chat-template quirks
 
 The server uses `muse_glimmer` for tool calls and reasoning. Reasoning

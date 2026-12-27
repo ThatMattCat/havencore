@@ -38,6 +38,9 @@ class _FakePool:
         import asyncio
         return asyncio.Queue(maxsize=16)
 
+    def schedule_prewarm(self, sid):
+        self.prewarmed = getattr(self, "prewarmed", []) + [sid]
+
     def unsubscribe(self, sid, q):
         pass
 

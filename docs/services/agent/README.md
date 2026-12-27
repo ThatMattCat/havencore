@@ -84,6 +84,7 @@ All endpoints live on a single port (6002). The SvelteKit dashboard is built int
 | `/api/agent/phase` | GET/POST | Read or set the agent's operational phase (`learning` \| `operating`). Writes to the `agent_state` Postgres table and refreshes active sessions' system prompts. |
 | `/api/system/llm-provider` | GET/POST | Read or switch the active LLM provider (`vllm` \| `anthropic`; `openai` is stubbed). Writes to the `agent_state` table and hot-swaps `app.state.provider`. See [LLM provider toggle](#llm-provider-toggle). |
 | `/ws/chat` | WS | Streaming chat with tool visibility + metric events |
+| `/ws/chat` session frame | WS | Binding a session also [pre-warms its history](../vllm/README.md#session-history-pre-warm) in the model's cache before the first message. |
 | `/ws/autonomy/runs` | WS | Up to 25 recent runs followed by new runs. Warmup entries are omitted. |
 | `/ws/logs` | WS | Live server log tail |
 | `/v1/chat/completions` | POST | OpenAI-compatible chat — **stateless**: each request builds an ephemeral orchestrator; no pool, no history persistence, no metrics. The caller owns its own history. |

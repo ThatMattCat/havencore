@@ -41,6 +41,10 @@ from selene_agent.utils.tokens import (
 
 logger = custom_logger.get_logger('loki')
 
+# A pre-warm holds the session lock, so it must not outlast a very long
+# history by much: at this limit the turn goes ahead and reads the rest.
+PREWARM_TIMEOUT_SECONDS = 120
+
 
 class SessionOrchestratorPool:
     def __init__(
@@ -71,6 +75,9 @@ class SessionOrchestratorPool:
         # build instead of racing to construct duplicate orchestrators. Only
         # touched under _pool_lock; entries are removed when creation settles.
         self._inflight: Dict[str, "asyncio.Future[AgentOrchestrator]"] = {}
+
+        # Background history pre-warms, kept so they are not garbage-collected.
+        self._prewarm_tasks: Set[asyncio.Task] = set()
 
         # Per-session subscriber queues for out-of-band server → client events
         # (e.g. summary_reset fired by the background idle sweep). Bounded queue
@@ -271,6 +278,42 @@ class SessionOrchestratorPool:
             lock = asyncio.Lock()
             self._locks[session_id] = lock
         return lock
+
+    def schedule_prewarm(self, session_id: str) -> Optional[asyncio.Task]:
+        """Warm the model's cache with a session's history, in the background.
+
+        Call when a client binds to a session, before its first message: a
+        resumed conversation is otherwise read again in full on that turn,
+        at a few hundred tokens a second. The ping holds the session lock, so
+        a turn that arrives early waits for it and then finds the cache warm
+        instead of reading the same history alongside it.
+        """
+        orch = self._sessions.get(session_id)
+        if orch is None or len(orch.messages) <= 1:
+            return None
+        task = asyncio.create_task(self._prewarm(session_id, orch))
+        self._prewarm_tasks.add(task)
+        task.add_done_callback(self._prewarm_tasks.discard)
+        return task
+
+    async def _prewarm(self, session_id: str, orch: AgentOrchestrator) -> None:
+        try:
+            async with self.lock_for(session_id):
+                took = await asyncio.wait_for(
+                    orch.prewarm(), timeout=PREWARM_TIMEOUT_SECONDS
+                )
+            if took is not None:
+                logger.info(
+                    f"[prewarm] session {session_id}: "
+                    f"{len(orch.messages)} messages in {took}ms"
+                )
+        except asyncio.TimeoutError:
+            logger.warning(
+                f"[prewarm] session {session_id} gave up after "
+                f"{PREWARM_TIMEOUT_SECONDS}s"
+            )
+        except Exception as e:
+            logger.warning(f"[prewarm] session {session_id} failed: {e}")
 
     def size(self) -> int:
         return len(self._sessions)

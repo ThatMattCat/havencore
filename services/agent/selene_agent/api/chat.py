@@ -217,7 +217,7 @@ async def websocket_chat(websocket: WebSocket):
     session_announced = False
     notif_queue: Optional[asyncio.Queue] = None
 
-    async def _ensure_session(requested_sid: Optional[str]):
+    async def _ensure_session(requested_sid: Optional[str], prewarm: bool = False):
         """Bind this WS connection to a session (hydrating or minting as needed).
 
         Returns (orchestrator, session_id). Announces the session_id to the
@@ -231,6 +231,8 @@ async def websocket_chat(websocket: WebSocket):
             orchestrator = await pool.get_or_create(requested_sid)
             session_id = orchestrator.session_id
             notif_queue = pool.subscribe(session_id)
+            if prewarm:
+                pool.schedule_prewarm(session_id)
         if not session_announced:
             await websocket.send_json({"type": "session", "session_id": session_id})
             session_announced = True
@@ -295,7 +297,9 @@ async def websocket_chat(websocket: WebSocket):
                 # a new WS). `idle_timeout` and `device_name` apply both on first
                 # frame and mid-stream.
                 if data.get("type") == "session":
-                    orch, _ = await _ensure_session(data.get("session_id"))
+                    # The client has bound but not yet spoken: use the gap to
+                    # warm the model's cache with this session's history.
+                    orch, _ = await _ensure_session(data.get("session_id"), prewarm=True)
                     _apply_idle_timeout_override(orch, data.get("idle_timeout"))
                     _apply_device_name(orch, data.get("device_name"))
                     continue

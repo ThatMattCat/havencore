@@ -155,6 +155,28 @@ loopback HTTPS comparison of synthetic HEVC video and AAC audio. See
 
 ### Deployment and hardware evidence
 
+- **Session pre-warm and a separate voice session, 2026-12-27 UTC.**
+  A spoken greeting from the phone took 6.1 s because the phone resumed
+  a 40-hour-old conversation and the model read about 3,100 uncached
+  tokens of it at 500 to 600 tokens a second. The agent now
+  [pre-warms a session's history](services/vllm/README.md#session-history-pre-warm)
+  when a `/ws/chat` client binds it. The phone's assistant overlay and
+  avatar keep [their own conversation](../../havencore-companion-app/docs/voice-assist.md)
+  with a five minute idle timeout. Text chat is unchanged.
+  - Rebuilt the agent image and recreated `agent` and `mcp-tools`, both
+    healthy. Binding the phone's old session with no message logged
+    `[prewarm]` at 31.0 s on the first try after the restart, a full
+    cold read, and 139 ms on the second.
+  - 1081 agent tests passed. `test_mass_tool.py::test_mcp_call_tool_list_players_null_include_hidden_reads_false`
+    failed before and after the change.
+  - Installed the Android debug build on the phone and the tablet. No
+    spoken request was made afterwards, so the latency of a real voice
+    turn and the new voice session are not yet checked on a device.
+  - Open: Muse puts the date near the start of the prompt, so the first
+    request of a day reads the whole prefix again, about 25 s. Several
+    24 to 48 s first turns in `turn_metrics` since 2026-12-21 may be
+    this. Not confirmed.
+
 - **Ask Selene, 2026-12-23 UTC.** Deployed server `20f5b4c` from a
   clean export on the existing runtime. Recreated only the agent,
   ready in nine seconds. The new image is `agent:web-20f5b4c`.

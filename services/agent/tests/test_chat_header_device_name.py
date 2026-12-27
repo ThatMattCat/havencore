@@ -37,6 +37,9 @@ class _FakePool:
         import asyncio
         return asyncio.Queue(maxsize=16)
 
+    def schedule_prewarm(self, sid):
+        self.prewarmed = getattr(self, "prewarmed", []) + [sid]
+
     def unsubscribe(self, sid, q):
         pass
 
@@ -134,6 +137,8 @@ def test_ws_first_frame_device_name_applied(app_and_pool):
         announcement = ws.receive_json()
         assert announcement["type"] == "session"
         assert pool.orch.device_name == "Office"
+        # Binding with a session frame warms the history before any message.
+        assert pool.prewarmed == [announcement["session_id"]]
 
 
 def test_ws_first_frame_without_device_name_leaves_none(app_and_pool):

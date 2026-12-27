@@ -649,6 +649,36 @@ class AgentOrchestrator:
             msgs[i] = cleaned
         return msgs
 
+    async def prewarm(self) -> Optional[int]:
+        """Put this session's history into the vLLM prefix cache.
+
+        Sends the request the next turn will send, with "ping" in place of
+        the user's words and a one-token reply. The next turn then only
+        reads its own new message. Changes nothing in the session. Returns
+        the milliseconds taken, or None when there is no history to warm
+        (the periodic warmup already covers the system prompt and tools).
+        Call it while holding the session lock.
+        """
+        await self.prepare()
+        if len(self.messages) <= 1:
+            return None
+        messages = self._messages_for_llm(None)
+        messages.append({"role": "user", "content": "ping"})
+        provider = self.provider_getter()
+        started = time.perf_counter()
+        await provider.chat_completion(
+            messages=messages,
+            tools=self.tools,
+            tool_choice="auto",
+            temperature=0.0,
+            max_tokens=1,
+        )
+        try:
+            provider.pop_last_cache_stats()
+        except AttributeError:
+            pass
+        return int((time.perf_counter() - started) * 1000)
+
     async def prepare(self) -> None:
         """Lazily prepend L4 block if the orchestrator was set up without initialize()."""
         if not getattr(self, "_l4_pending", True):
