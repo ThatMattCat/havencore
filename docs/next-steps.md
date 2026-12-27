@@ -182,8 +182,10 @@ still unverified.
   2026-12-27: the older face detection pipeline was removed, with the
   dashboard's People → Needs review and Face events pages, the phone's
   Faces and Review tabs, the `face_who_is_at` and `face_recent_visitors`
-  tools and the three face triage routines' seeds. These changes are not
-  deployed yet. Selene has no "who is at the door" tool until new
+  tools and the three face triage routines' seeds. The server side
+  was deployed the same day, and the old detection tables, snapshot
+  files and the three routine rows were deleted. The phone still needs
+  the new app build. Selene has no "who is at the door" tool until new
   camera-event tools are designed.
 - **Notifications.** Built and deployed on 2026-12-26, **switched
   off**: nothing is sent until the owner turns it on under Cameras →
