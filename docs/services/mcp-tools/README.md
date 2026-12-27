@@ -1,6 +1,6 @@
 # MCP Tools Host
 
-Serves all 11 of the agent's MCP tool modules over MCP Streamable HTTP
+Serves all 12 of the agent's MCP tool modules over MCP Streamable HTTP
 from one Starlette app — one mount per module at `/mcp/<name>`, each
 behind its own static bearer token. The agent's `MCPClientManager`
 connects to the mounts as an HTTP client; external MCP clients can
@@ -34,8 +34,9 @@ it so external clients can go through `http(s)://<host>/mcp/<name>`.
 | `mcp_vision_tools` | `/mcp/vision` | `MCP_TOKEN_VISION` | 5 |
 | `mcp_reminder_tools` | `/mcp/reminder` | `MCP_TOKEN_REMINDER` | 3 |
 | `mcp_device_action_tools` | `/mcp/device_action` | `MCP_TOKEN_DEVICE_ACTION` | 5 |
+| `mcp_camera_tools` | `/mcp/camera` | `MCP_TOKEN_CAMERA` | 5 |
 
-68 tools total with all credentials configured. Per-module reference
+73 tools total with all credentials configured. Per-module reference
 docs live under [`services/agent/tools/`](../agent/tools/README.md).
 
 ## Configuration

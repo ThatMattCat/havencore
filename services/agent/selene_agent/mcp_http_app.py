@@ -1,6 +1,6 @@
 """Streamable HTTP host for the in-tree MCP tool modules.
 
-One Starlette app serves all 11 modules, one mount per module at
+One Starlette app serves all 12 modules, one mount per module at
 ``/mcp/<name>`` (same short names as the agent's ``MCP_SERVERS`` entries).
 Runs as the ``mcp-tools`` compose service on port 6010; the agent's
 ``MCPClientManager`` connects to each mount over MCP Streamable HTTP
@@ -158,6 +158,12 @@ async def _load_device_action() -> LoadedModule:
     return LoadedModule("device_action", inst, mcp=inst.mcp)
 
 
+async def _load_camera() -> LoadedModule:
+    from selene_agent.modules.mcp_camera_tools.mcp_server import CameraMCPServer
+    inst = await asyncio.to_thread(CameraMCPServer)
+    return LoadedModule("camera", inst, mcp=inst.mcp)
+
+
 # (name, token env var, loader) — order mirrors MCP_SERVERS for readability.
 MODULES: list[tuple[str, str, Callable[[], Awaitable[LoadedModule]]]] = [
     ("general_tools", "MCP_TOKEN_GENERAL_TOOLS", _load_general_tools),
@@ -171,6 +177,7 @@ MODULES: list[tuple[str, str, Callable[[], Awaitable[LoadedModule]]]] = [
     ("vision", "MCP_TOKEN_VISION", _load_vision),
     ("reminder", "MCP_TOKEN_REMINDER", _load_reminder),
     ("device_action", "MCP_TOKEN_DEVICE_ACTION", _load_device_action),
+    ("camera", "MCP_TOKEN_CAMERA", _load_camera),
 ]
 
 

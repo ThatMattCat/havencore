@@ -717,9 +717,9 @@ Notes:
 
 ### MCP (Model Context Protocol) Configuration
 
-The agent's tool surface is delivered by the 11 MCP tool modules bundled
+The agent's tool surface is delivered by the 12 MCP tool modules bundled
 in the agent image (general, Home Assistant, MQTT, Plex, Music Assistant,
-Qdrant, GitHub, face, vision, reminder, device-action). They are served by
+Qdrant, GitHub, face, vision, reminder, device-action, camera). They are served by
 the [`mcp-tools` compose service](services/mcp-tools/README.md) over MCP
 Streamable HTTP — one mount per module at `/mcp/<name>`, each requiring
 its own bearer token from the matching `MCP_TOKEN_*` env var (a module
@@ -729,7 +729,7 @@ rejected with a config error.
 
 ```bash
 # JSON array of MCP server definitions to connect to (see .env.example for
-# the full 11-entry list; token_env names the env var holding the bearer token)
+# the full 12-entry list; token_env names the env var holding the bearer token)
 MCP_SERVERS='[
   {"name": "homeassistant", "url": "http://mcp-tools:6010/mcp/homeassistant", "token_env": "MCP_TOKEN_HOMEASSISTANT", "enabled": true},
   {"name": "reminder",      "url": "http://mcp-tools:6010/mcp/reminder",      "token_env": "MCP_TOKEN_REMINDER",      "enabled": true}
@@ -740,7 +740,7 @@ MCP_SERVERS='[
 # MCP_TOKEN_QDRANT, MCP_TOKEN_HOMEASSISTANT, MCP_TOKEN_MQTT,
 # MCP_TOKEN_PLEX, MCP_TOKEN_MUSIC_ASSISTANT, MCP_TOKEN_GITHUB,
 # MCP_TOKEN_FACE, MCP_TOKEN_VISION, MCP_TOKEN_REMINDER,
-# MCP_TOKEN_DEVICE_ACTION.
+# MCP_TOKEN_DEVICE_ACTION, MCP_TOKEN_CAMERA.
 MCP_TOKEN_HOMEASSISTANT="replace-with-openssl-rand-hex-24"
 
 # Extra Host-header values mcp-tools' DNS-rebinding protection accepts,

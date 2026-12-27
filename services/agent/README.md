@@ -25,11 +25,11 @@ The core AI agent service for HavenCore. Selene receives natural language input,
      │orchestrators)│ │           │ │ (PostgreSQL)│
      └──────┬───────┘ └─────┬─────┘ └─────────────┘
             │               │
-            │   ┌───────────┼──────────┬──────────┬──────────┬──────────┬──────────┬──────────┬──────────┬──────────┬──────────┐
-            │   │           │          │          │          │          │          │          │          │          │          │
-            ▼   ▼           ▼          ▼          ▼          ▼          ▼          ▼          ▼          ▼          ▼          ▼
-         vLLM general    home        face      vision    device      plex     music      qdrant   reminder    mqtt      github
-        (8000) _tools  assistant    _tools     _tools   _action     _tools  assistant    _tools    _tools    _tools     _tools
+            │   ┌───────────┼──────────┬──────────┬──────────┬──────────┬──────────┬──────────┬──────────┬──────────┬──────────┬──────────┐
+            │   │           │          │          │          │          │          │          │          │          │          │          │
+            ▼   ▼           ▼          ▼          ▼          ▼          ▼          ▼          ▼          ▼          ▼          ▼          ▼
+         vLLM general    home        face      vision    device      plex     music      qdrant   reminder    mqtt      github     camera
+        (8000) _tools  assistant    _tools     _tools   _action     _tools  assistant    _tools    _tools    _tools     _tools     _tools
                        _tools                            _tools              _tools
 ```
 
@@ -256,6 +256,17 @@ Tools are provided by MCP (Model Context Protocol) servers, hosted by [mcp-tools
 | `face_list_known_people` | Enumerate enrolled identities |
 | `face_enroll_person` | Enroll a new face identity from a snapshot |
 | `face_set_access_level` | Update an enrolled person's access level |
+
+### `camera`
+Read-only questions about the [camera worker](../camera/README.md)'s events. See the [camera tools](../../docs/services/agent/tools/camera.md).
+
+| Tool | Description |
+|------|-------------|
+| `camera_recent_events` | Recent camera events, newest first: who or what, where, the verdict |
+| `camera_event_details` | One event: its subjects, where they went, the verdict and the owner's feedback |
+| `camera_activity_now` | Whether an event is open right now, and what ended in the last minutes |
+| `camera_look_at_event` | Ask the vision LLM about an event's stored pictures |
+| `camera_look_now` | Ask the vision LLM about a live picture from the camera worker |
 
 ### `vision`
 | Tool | Description |
@@ -582,6 +593,7 @@ services/agent/
     │   ├── session_pool.py   # SessionOrchestratorPool (LRU + idle sweep + flush + cold-resume)
     │   └── tokens.py         # Token-counting helpers
     └── modules/              # MCP modules hosted by mcp-tools
+        ├── mcp_camera_tools/
         ├── mcp_device_action_tools/
         ├── mcp_face_tools/
         ├── mcp_general_tools/

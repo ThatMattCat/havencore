@@ -9,7 +9,7 @@ HavenCore is a collection of containerized services orchestrated via Docker Comp
 | [Nginx Gateway](nginx/README.md) | 80, 443 | API gateway / reverse proxy / TLS termination | Nginx Alpine |
 | [Certbot](nginx/README.md#tls-termination-selenerenmanwtf) | — | Let's Encrypt cert issuance/renewal (Cloudflare DNS-01) for the gateway | certbot/dns-cloudflare |
 | [Agent Service](agent/README.md) | 6002 | Agent, dashboard and paired Android API | Python, FastAPI, SvelteKit |
-| [MCP Tools](mcp-tools/README.md) | 6010 (host IP only) | MCP Streamable HTTP tool host — serves the agent's 11 tool modules at `/mcp/<name>` behind per-mount bearer tokens | Python, Starlette, mcp SDK (reuses the agent image) |
+| [MCP Tools](mcp-tools/README.md) | 6010 (host IP only) | MCP Streamable HTTP tool host — serves the agent's 12 tool modules at `/mcp/<name>` behind per-mount bearer tokens | Python, Starlette, mcp SDK (reuses the agent image) |
 | [Speech-to-Text](speech-to-text/README.md) | 6001 | Audio transcription | Python, Faster Whisper, CUDA |
 | [Text-to-Speech](text-to-speech/README.md) | 6015 (Kokoro) or 6005 (Chatterbox) | Speech synthesis — selectable engine: Kokoro (default, fast) or Chatterbox-Turbo (cloning + streaming) | Python, Kokoro / Chatterbox-TTS, CUDA |
 | [vLLM Vision](vllm-vision/README.md) | 8001 | Optional second vLLM for a dedicated Qwen3-VL model — shelved behind the `vllm-vision` compose profile; vision is served by the chat model by default | vLLM, CUDA |

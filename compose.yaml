@@ -110,7 +110,7 @@ services:
         condition: service_healthy
     restart: unless-stopped
   mcp-tools:
-    # MCP Streamable HTTP tool host — serves all 11 in-tree MCP tool modules
+    # MCP Streamable HTTP tool host — serves all 12 in-tree MCP tool modules
     # from one Starlette app (one mount per module at /mcp/<name>, per-mount
     # static bearer tokens from MCP_TOKEN_*). Reuses the agent image: same
     # code, different entrypoint. See selene_agent/mcp_http_app.py.

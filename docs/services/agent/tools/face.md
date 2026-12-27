@@ -30,7 +30,7 @@ to guess the exact entity_id.
 
 No tool here reports who a camera saw. The camera worker records that on
 each [camera event](../../camera/README.md), which the dashboard and paired
-phones show; Selene has no tool that reads those events.
+phones show. Selene reads those events with the [camera tools](camera.md).
 
 ## Fuzzy resolution
 

@@ -38,6 +38,7 @@ from mcp.client.streamable_http import streamable_http_client
 from mcp.shared._httpx_utils import create_mcp_http_client
 
 MODULES = [
+    "mcp_camera_tools",
     "mcp_device_action_tools",
     "mcp_face_tools",
     "mcp_general_tools",
@@ -64,6 +65,7 @@ SERVER_TO_MODULE = {
     "vision": "mcp_vision_tools",
     "reminder": "mcp_reminder_tools",
     "device_action": "mcp_device_action_tools",
+    "camera": "mcp_camera_tools",
 }
 
 # github's __init__ can block ~180s on a git fetch; leave generous headroom.

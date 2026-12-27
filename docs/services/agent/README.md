@@ -6,7 +6,7 @@ The core AI agent — Python + FastAPI + a built-in SvelteKit dashboard, all ser
 
 - [Web dashboard](../../../services/agent/frontend/README.md) — shortcuts, chat, devices, activity charts and browser tests.
 - [Android Companion and Kiosk](../../integrations/companion-app.md) — phone and display setup, [owner grants](../../companion-pairing.md) and [API reference](../../api-reference.md#paired-companion-api).
-- [Tools (MCP servers)](tools/README.md) — the agent's tool inventory: 11 modules (general, homeassistant, plex, music_assistant, face, vision, device_action, github, qdrant, reminder, mqtt) plus a tool-development guide.
+- [Tools (MCP servers)](tools/README.md) — the agent's tool inventory: 12 modules (general, homeassistant, plex, music_assistant, face, camera, vision, device_action, github, qdrant, reminder, mqtt) plus a tool-development guide.
 - [Conversation history](conversation-history.md) — how timed-out conversations get persisted to Postgres.
 - [Autonomy engine](autonomy/README.md) — proactive background behaviors that wake on a schedule or in response to live MQTT/webhook events, run a tier-filtered autonomous turn, and notify via Signal, HA push, speaker, or [companion-app push](../../integrations/companion-app.md) (UnifiedPush + ntfy). Includes scheduled briefing + anomaly sweep, user-programmable reminders / watches / routines, the supervised act tier, and the [camera/sensor event pipeline](autonomy/cameras.md) that wires face-recognition (and future vehicle/motion/doorbell sources) through `watch_llm` for proactive notifications.
 

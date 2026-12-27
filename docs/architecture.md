@@ -231,7 +231,7 @@ Recognition  Selection  (bearer auth)      (HA/Search/etc)
 - **Knowledge**: Wikipedia and other knowledge sources
 
 ### MCP (Model Context Protocol) Support
-- **`mcp-tools` service**: one Starlette app serving all 11 bundled tool modules over MCP Streamable HTTP (port 6010), one mount per module at `/mcp/<name>` with a per-mount static bearer token (`MCP_TOKEN_*`)
+- **`mcp-tools` service**: one Starlette app serving all 12 bundled tool modules over MCP Streamable HTTP (port 6010), one mount per module at `/mcp/<name>` with a per-mount static bearer token (`MCP_TOKEN_*`)
 - **HTTP client**: the agent's `MCPClientManager` connects to each mount per the `MCP_SERVERS` JSON, discovers tools at startup, and converts them to OpenAI function-calling format via the `UnifiedTool` abstraction
 - **Self-healing**: transport failures trigger a bounded background reconnect; after an `mcp-tools` restart, sessions heal lazily on the next tool call
 - **External clients**: the nginx gateway proxies `/mcp/`, so any external MCP client can consume the mounts with the module's bearer token

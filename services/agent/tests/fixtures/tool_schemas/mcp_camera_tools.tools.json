@@ -1,0 +1,152 @@
+[
+  {
+    "description": "What the house security cameras are picking up right now and in the last few minutes. Use for 'is anyone at the front door', 'is someone outside', 'what just set off the camera'. Says for each camera whether an event is open (which sensors opened it and for how long) and lists the events that just ended. A person's name is only known a minute or two after an event closes, so an open event is reported as not yet identified: use camera_look_now to see what is there. Read-only.",
+    "inputSchema": {
+      "properties": {
+        "camera": {
+          "default": null,
+          "description": "Which camera, in everyday words: 'front', 'front door', 'back left', 'backyard', 'driveway'. Matched loosely against the cameras' names and their drawn areas. Omit for all cameras.",
+          "title": "Camera",
+          "type": "string"
+        },
+        "minutes": {
+          "default": null,
+          "description": "Also list events that ended within this many minutes. Default 5, at most 60.",
+          "title": "Minutes",
+          "type": "number"
+        }
+      },
+      "title": "camera_activity_nowArguments",
+      "type": "object"
+    },
+    "name": "camera_activity_now"
+  },
+  {
+    "description": "Everything the camera system recorded about one event: when and how long, each person, animal and vehicle that moved (and how a person was named: recognised by face, carried over from a linked event, or set by the owner), where each one went (areas, lines and doors crossed), the verdict with its reason, links to earlier and later events, and the owner's feedback. Takes an id from camera_recent_events or camera_activity_now. Read-only.",
+    "inputSchema": {
+      "properties": {
+        "event_id": {
+          "default": null,
+          "description": "The event's id as listed, such as '1226-165054'. The full id also works, and 'latest' is the newest event.",
+          "title": "Event Id",
+          "type": "string"
+        }
+      },
+      "title": "camera_event_detailsArguments",
+      "type": "object"
+    },
+    "name": "camera_event_details"
+  },
+  {
+    "description": "Look at the stored pictures of one camera event and answer a question about what they show: what a person was carrying or wearing, what kind of vehicle it was, what an animal was doing. Takes an id from camera_recent_events or camera_activity_now. People are never identified from the pictures: a name comes only from the event's own report. Takes several seconds.",
+    "inputSchema": {
+      "properties": {
+        "event_id": {
+          "default": null,
+          "description": "The event's id as listed, such as '1226-165054'. 'latest' is the newest event.",
+          "title": "Event Id",
+          "type": "string"
+        },
+        "question": {
+          "default": null,
+          "description": "What to find out from the pictures. Omit for a short description.",
+          "title": "Question",
+          "type": "string"
+        }
+      },
+      "title": "camera_look_at_eventArguments",
+      "type": "object"
+    },
+    "name": "camera_look_at_event"
+  },
+  {
+    "description": "Look through one of the house security cameras right now: takes a live picture straight from the camera system and describes it or answers a question about it. Use for 'what is in the backyard right now', 'is there a parcel on the porch', 'is the driveway empty'. This is the tool for the fixed outdoor cameras that record events (the ones camera_activity_now lists). People are never identified from the picture. Takes several seconds.",
+    "inputSchema": {
+      "properties": {
+        "camera": {
+          "default": null,
+          "description": "Which camera, in everyday words: 'front', 'front door', 'back left', 'backyard', 'driveway'. Matched loosely against the cameras' names and their drawn areas.",
+          "title": "Camera",
+          "type": "string"
+        },
+        "question": {
+          "default": null,
+          "description": "What to find out from the picture. Omit for a short description.",
+          "title": "Question",
+          "type": "string"
+        }
+      },
+      "title": "camera_look_nowArguments",
+      "type": "object"
+    },
+    "name": "camera_look_now"
+  },
+  {
+    "description": "List what the house security cameras recorded recently, newest first: who or what was seen (enrolled people by name, unidentified people, animals by species, vehicles), where on the property, and whether it was rated a concern. Use for 'who came by today', 'was anyone at the front door last night', 'did a car pull into the driveway', 'anything suspicious outside'. Minor events (passing street traffic, nothing moving) are left out unless include_minor is true, and the result says how many. Every event has an id for camera_event_details and camera_look_at_event. Read-only.",
+    "inputSchema": {
+      "properties": {
+        "camera": {
+          "default": null,
+          "description": "Which camera, in everyday words: 'front', 'front door', 'back left', 'backyard', 'driveway'. Matched loosely against the cameras' names and their drawn areas. Omit for all cameras.",
+          "title": "Camera",
+          "type": "string"
+        },
+        "hours": {
+          "default": null,
+          "description": "How far back to look, in hours. Default 24. Fractions are fine: 0.5 is half an hour.",
+          "title": "Hours",
+          "type": "number"
+        },
+        "include_minor": {
+          "default": null,
+          "description": "true also lists minor events: passing vehicles and events with nothing moving.",
+          "title": "Include Minor",
+          "type": "boolean"
+        },
+        "kind": {
+          "default": null,
+          "description": "Only events with this kind of subject.",
+          "enum": [
+            "person",
+            "vehicle",
+            "animal"
+          ],
+          "title": "Kind",
+          "type": "string"
+        },
+        "level": {
+          "default": null,
+          "description": "Only events with this verdict: none (no concern), notable or concern.",
+          "enum": [
+            "none",
+            "notable",
+            "concern"
+          ],
+          "title": "Level",
+          "type": "string"
+        },
+        "limit": {
+          "default": null,
+          "description": "How many events to list. Default 10, at most 25.",
+          "title": "Limit",
+          "type": "integer"
+        },
+        "when": {
+          "default": null,
+          "description": "A named time instead of hours: 'today', 'yesterday', 'last night', 'this morning', 'friday evening', a date such as '2026-12-25'. Wins over hours.",
+          "title": "When",
+          "type": "string"
+        },
+        "who": {
+          "default": null,
+          "description": "Only events with this person: an enrolled person's name, or 'unknown' for people who were not identified.",
+          "title": "Who",
+          "type": "string"
+        }
+      },
+      "title": "camera_recent_eventsArguments",
+      "type": "object"
+    },
+    "name": "camera_recent_events"
+  }
+]

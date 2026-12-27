@@ -184,9 +184,13 @@ still unverified.
   Faces and Review tabs, the `face_who_is_at` and `face_recent_visitors`
   tools and the three face triage routines' seeds. The server side
   was deployed the same day, and the old detection tables, snapshot
-  files and the three routine rows were deleted. The phone still needs
-  the new app build. Selene has no "who is at the door" tool until new
-  camera-event tools are designed.
+  files and the three routine rows were deleted. The new app
+  build is on the phone and the tablet. Five read-only [camera tools](services/agent/tools/camera.md)
+  over the worker's events replace the two removed tools. They were
+  deployed on 2026-12-27. In four real chat questions Selene chose the
+  right tool each time (recent events, activity now, a live look at
+  both back yard cameras, and an event's pictures). An open event has
+  not been seen through them yet.
 - **Notifications.** Built and deployed on 2026-12-26, **switched
   off**: nothing is sent until the owner turns it on under Cameras →
   Settings → Notifications. The agent, not the worker, follows judged

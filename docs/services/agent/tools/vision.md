@@ -76,6 +76,11 @@ identical regardless of endpoint.
 
 ### `describe_camera_snapshot` lazy-instantiates `HACamSnapper`
 
+For the cameras the camera worker runs, [`camera_look_now`](camera.md)
+takes the live picture from the worker and is the tool Selene is pointed
+to. `describe_camera_snapshot` goes through Home Assistant and stays for
+its other cameras and for autonomy.
+
 To capture a fresh frame, the tool reuses the `HACamSnapper` class from
 [`mcp_mqtt_tools`](mqtt.md) (the one behind `get_camera_snapshots`). It
 imports the class at first-use and instantiates a second snapshotter

@@ -168,6 +168,10 @@ doc with the full tool list, arguments, config, and troubleshooting.
 - **Face recognition** — `face_list_known_people`, `face_enroll_person`,
   `face_set_access_level`.
   See [MCP Face](services/agent/tools/face.md).
+- **Camera events** — `camera_recent_events`, `camera_event_details`,
+  `camera_activity_now`, `camera_look_at_event`, `camera_look_now`.
+  Read-only, over the camera worker. See
+  [MCP Camera](services/agent/tools/camera.md).
 - **GitHub self-inspection** — `github_search_code`, `github_read_file`,
   `github_list_dir`, `github_pull_latest`, `github_list_issues`,
   `github_get_issue`, `github_create_issue`. See
@@ -179,7 +183,7 @@ doc with the full tool list, arguments, config, and troubleshooting.
   `cancel_reminder`. See [MCP Reminders](services/agent/tools/reminder.md).
 
 This is a highlight, not the authoritative set — query `GET /api/tools`
-for the full registry (11 MCP modules, 68 tools).
+for the full registry (12 MCP modules, 73 tools).
 
 #### Example Request
 ```bash
@@ -432,14 +436,14 @@ a later tool call can re-arm one fresh reconnect cycle once
 ### MCP tool mounts (Streamable HTTP)
 
 The [`mcp-tools` service](services/mcp-tools/README.md) serves the
-agent's 11 tool modules as MCP Streamable HTTP endpoints, one mount per
+agent's 12 tool modules as MCP Streamable HTTP endpoints, one mount per
 module:
 
 ```
 /mcp/general_tools    /mcp/mcp_server_qdrant   /mcp/homeassistant
 /mcp/mqtt             /mcp/plex                /mcp/music_assistant
 /mcp/github           /mcp/face                /mcp/vision
-/mcp/reminder         /mcp/device_action
+/mcp/reminder         /mcp/device_action       /mcp/camera
 ```
 
 Two ways in:
