@@ -74,6 +74,10 @@ function video(route) {
  *   hold('GET cameras/porch/zones')   keep answers to a route back; returns release()
  *   frames.porch = 2   the camera has a new live picture (live.jpg answers 304 to its own ETag)
  *
+ * The sound test (`sound`, `sound/captures`): `sound` is what GET /sound says
+ * (null is a worker without it, which answers 404), `captures` the stored
+ * captures. Marks, notes and deletes change them, as in the worker.
+ *
  * A delete moves the event to Recently deleted (`trash`, the last deleted
  * last; `bin(id)` puts one there without a request). `trashHours` is how
  * long it is kept: 0 removes at once, null is a worker without the feature.
@@ -168,6 +172,7 @@ export async function cameraService(page, change = {}) {
 	const state = {
 		health: clone(data.health), events: clone(data.events), zones: clone(data.zones), notes: clone(data.notes),
 		available: clone(data.available), people: [{id: 'person-a', name: 'Resident A'}, {id: 'person-b', name: 'Resident B'}],
+		sound: clone(data.sound), captures: clone(data.captures),
 		reads: [], asked: [], writes: [], refuse: {}, away: new Set(), down: false, gates: {},
 		// The live pictures: a camera's picture changes when its number does (0: none yet),
 		// `frameAge` is what the worker says about its age, `pictures` every answer given.
@@ -434,6 +439,48 @@ export async function cameraService(page, change = {}) {
 		return {...found, ...(body.list ? {ids: chosen.map(row => row.id)} : {}), worth: chosen.filter(isWorth).length};
 	}
 
+	// --- The sound test -----------------------------------------------------
+	// The worker's routes of the same paths: [status, answer].
+	function soundAnswer(method, path, params, body) {
+		if (!state.sound) return [404, {detail: 'Not Found'}];
+		if (path === 'sound') return [200, {...state.sound, captures: data.heardUsage(state.captures, state.sound.settings.keep)}];
+		const [, name, action] = path.match(/^sound\/captures(?:\/([^/]+)(?:\/(.+))?)?$/) ?? [];
+		if (!name && method === 'DELETE') {
+			const deleted = state.captures.length;
+			state.captures = [];
+			return [200, {deleted}];
+		}
+		if (!name) {
+			if (params.get('class') && !state.sound.classes.includes(params.get('class'))) return [422, {detail: 'class is one of ' + state.sound.classes.join(', ')}];
+			if (!['', 'right', 'wrong', 'unmarked'].includes(params.get('mark') ?? '')) return [422, {detail: 'mark is right, wrong or unmarked'}];
+			return [200, data.heardPage(state.captures, params)];
+		}
+		const row = state.captures.find(item => item.id === name);
+		if (!row) return [404, {detail: 'Not Found'}];
+		if (!action && method === 'DELETE') {
+			state.captures = state.captures.filter(item => item !== row);
+			return [200, {deleted: name}];
+		}
+		if (!action && method === 'GET') return [200, row];
+		if (action === 'mark' && method === 'POST') {
+			const changes = {};
+			if ('mark' in body) {
+				if (body.mark !== null && !['right', 'wrong'].includes(body.mark)) return [422, {detail: 'mark is right, wrong or null'}];
+				changes.mark = body.mark;
+			}
+			if ('note' in body) {
+				if (body.note !== null && (typeof body.note !== 'string' || body.note.length > 500)) return [422, {detail: 'note is text of at most 500 characters'}];
+				changes.note = (body.note ?? '').trim() || null;
+			}
+			if (!Object.keys(changes).length) return [422, {detail: 'Send mark, note or both'}];
+			// A new object, as a capture.json read again is.
+			const saved = {...row, ...changes};
+			state.captures = state.captures.map(item => (item === row ? saved : item));
+			return [200, saved];
+		}
+		return [404, {detail: 'Not Found'}];
+	}
+
 	await notifyService(page, state);
 
 	await page.route(origin + '/api/face/people', route => {
@@ -473,6 +520,10 @@ export async function cameraService(page, change = {}) {
 		}
 		if (path.endsWith('.jpg')) return route.fulfill({path: 'build/mark.svg'});
 		if (path.endsWith('.mp4')) return video(route);
+		if (path === 'sound' || path.startsWith('sound/')) {
+			const [status, answer] = soundAnswer(method, path, url.searchParams, method === 'POST' ? request.postDataJSON() ?? {} : null);
+			return json(route, answer, status);
+		}
 
 		const [, id, action] = path.match(/^events\/([^/]+)(?:\/(.+))?$/) ?? [];
 		const [, camera, about] = path.match(/^cameras\/([^/]+)(?:\/(.+))?$/) ?? [];

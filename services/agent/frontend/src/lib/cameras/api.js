@@ -65,7 +65,10 @@ export const media = {
 	face: (id, file) => `${API}/events/${id}/faces/${file}.jpg`,
 	/** A camera's newest picture, at one address: ask with If-None-Match and an unchanged picture answers 304. */
 	newest: (camera) => `${API}/live.jpg?camera=${encodeURIComponent(camera)}`,
-	live: (camera, tick, boxes = true) => `${API}/live.jpg?camera=${camera}${boxes ? '' : '&boxes=false'}&t=${tick}`
+	live: (camera, tick, boxes = true) => `${API}/live.jpg?camera=${camera}${boxes ? '' : '&boxes=false'}&t=${tick}`,
+	/** A sound test capture's clip with its sound, and the picture at its first detection. */
+	heardClip: (id) => `${API}/sound/captures/${id}/clip.mp4`,
+	heardThumb: (id) => `${API}/sound/captures/${id}/thumb.jpg`
 };
 
 /** Why an event did not open, from the worker's answer. Completes "This event …". */

@@ -119,11 +119,12 @@ The earlier shadow, pilot and visit work was removed on 2026-12-24. It is in git
 
 ## Review
 
-Dashboard → **Cameras** has four views, each with its own address:
+Dashboard → **Cameras** has five views, each with its own address:
 **Events** (`/cameras`) has the event list (all cameras or one) and
 playback with overlays, **Live** has each camera's live picture and
-sensors, **Zones** the shapes, and **Settings** the watched cameras, the
-household notes and the storage state. The open event and the filters
+sensors, **Zones** the shapes, **Settings** the watched cameras, the
+household notes and the storage state, and **Audio Test** the captures
+of the [sound test](#sound-test). The open event and the filters
 are in the address, so a link returns to them. Under Settings, "Add a
 camera" lists Home Assistant's cameras. An added camera
 brings its sensors with it. Empty events and events with nothing moving are
@@ -223,6 +224,8 @@ through the agent. It cannot change anything.
 | `volumes/camera/media/archived/<id>.json` | List row for each event on the share |
 | `volumes/camera/media/trash/events/<id>/`, `<share>/trash/<id>/` | A deleted event, whole, until it is restored or its time is over |
 | `volumes/camera/media/trash/<id>.json` | Note for each deleted event: when, where, its size and its list row |
+| `volumes/camera/media/sound_test/<id>/` | A [sound test](#sound-test) capture: `clip.mp4`, `thumb.jpg` and `capture.json`. Only with `CAMERA_SOUND_TEST=1` |
+| `volumes/camera/models/yamnet.onnx` | Sound classifier for the sound test. The worker checks its SHA-256 |
 
 The oldest local events are deleted past `CAMERA_MAX_GB` (default 50) and
 the oldest on the share past `CAMERA_ARCHIVE_MAX_GB` (default 1800).
@@ -248,6 +251,33 @@ done.
 The worker keeps the list of all stored events in memory and builds it
 from the local disk at start, so the dashboard pages through every event,
 not only the newest 500, and its filter counts are exact.
+
+## Sound test
+
+A trial, off by default (`CAMERA_SOUND_TEST=1` turns it on). The worker
+listens to the audio of each camera's Fluent stream, on the session it
+already holds, with YAMNet on one CPU thread. It hears knocks, barks,
+impacts, alarms, horns, breaking glass, shouts, screams and plain loud
+changes. Each detection saves a 20 s Fluent clip with sound, from 10 s
+before to 10 s after, at most one per camera in 30 s. The newest 300 are
+kept. The owner plays them and marks each right or wrong. A capture is
+not an event: it gets no verdict, no notification, no place on the share
+and no row in the event list. The details, routes and limits are in the
+[worker notes](../../../services/camera/README.md#sound-test).
+
+The **Audio Test** tab (`/cameras/audio-test`) is where the captures are
+reviewed. It says whether the test is on and what each camera hears now:
+listening, no sound track or paused, with its level against its floor.
+A tally counts, for each sound, the captures and how many were marked
+right, wrong and not yet. Below it the captures are listed newest first,
+filtered by camera, sound and mark. Each has its clip with sound, the
+sounds heard with their scores, the level and the rise, any wind, rain,
+echo or clipping, and the model's five best guesses, so a wrong capture
+shows what the sound was taken for. A button per detection plays the
+clip from two seconds before it. **Right** and **Wrong** mark a capture
+and a second press clears the mark. **Delete** and **Delete all** ask
+first and are permanent. With the test off the tab says how to turn it
+on, and captures from before can still be reviewed.
 
 ## Without Home Assistant
 

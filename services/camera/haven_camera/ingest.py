@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import os
 import time
 from collections import Counter, deque
 from collections.abc import Awaitable, Callable
@@ -322,21 +323,46 @@ class ClockReset(ValueError):
 
 
 @asynccontextmanager
-async def _decoder(stream: Stream, origin: int):
-    async with worker("haven_camera.decoder") as process:
-        fixture = isinstance(stream.source, Path)
-        request = {
-            "source": str(stream.source)
-            if fixture
-            else stream.source.get_secret_value(),
-            "role": stream.role,
-            "keyframes": stream.keyframes,
-            "masks": [m.model_dump() for m in stream.masks],
-            "origin_ms": origin if fixture else None,
-        }
-        process.stdin.write(json.dumps(request).encode())
-        process.stdin.close()
-        yield process.stdout
+async def _decoder(stream: Stream, origin: int, tap=None):
+    # The sound test (see ``sound``) gets a pipe of its own from a Fluent
+    # reader: the child writes to it and ``tap`` takes the reading end.
+    # Without a tap the child is started and asked exactly as before.
+    heard = said = None
+    if tap and stream.role == "sub":
+        try:
+            heard, said = os.pipe()
+        except OSError:
+            pass  # no sound from this reader
+    try:
+        async with worker(
+            "haven_camera.decoder", pass_fds=() if said is None else (said,)
+        ) as process:
+            fixture = isinstance(stream.source, Path)
+            request = {
+                "source": str(stream.source)
+                if fixture
+                else stream.source.get_secret_value(),
+                "role": stream.role,
+                "keyframes": stream.keyframes,
+                "masks": [m.model_dump() for m in stream.masks],
+                "origin_ms": origin if fixture else None,
+            }
+            if said is not None:
+                request["sound_fd"] = said
+                os.close(said)  # the child holds its own copy
+                said = None
+                try:
+                    tap(stream.key, heard)
+                    heard = None  # the tap closes it
+                except Exception:  # noqa: BLE001 - sound never stops video
+                    pass
+            process.stdin.write(json.dumps(request).encode())
+            process.stdin.close()
+            yield process.stdout
+    finally:
+        for fd in (heard, said):
+            if fd is not None:
+                os.close(fd)
 
 
 async def _read(pipe: asyncio.StreamReader, stream: Stream) -> Sample | None:
@@ -355,7 +381,7 @@ class Supervisor:
 
     manifest = Manifest("pyav", 1, (), "rgb24 or compressed video", "stream/v1")
 
-    def __init__(self, streams: list[Stream], limits: Limits | None = None):
+    def __init__(self, streams: list[Stream], limits: Limits | None = None, *, tap=None):
         if not 1 <= len(streams) <= 64 or len({s.key for s in streams}) != len(streams):
             raise ValueError("expected 1-64 unique camera and role pairs")
         masks = {}
@@ -364,6 +390,8 @@ class Supervisor:
                 raise ValueError("camera roles must share the same masks")
         self._streams = tuple(s.model_copy(deep=True) for s in streams)
         self._limits = limits or Limits()
+        # Called with (stream key, pipe) for each opened Fluent reader's sound.
+        self._tap = tap
         self._stopped = False
         self._ready = asyncio.Event()
         self._order = deque(s.key for s in streams)
@@ -679,7 +707,7 @@ class Supervisor:
                 buffer.start_ms = began if buffer.epoch > 1 else origin
                 buffer.counts["opens"] += 1
                 try:
-                    async with _decoder(buffer.stream, origin) as pipe:
+                    async with _decoder(buffer.stream, origin, self._tap) as pipe:
                         await self._pump(buffer, pipe, began)
                     if isinstance(buffer.stream.source, Path):
                         buffer.counts["ended"] += 1

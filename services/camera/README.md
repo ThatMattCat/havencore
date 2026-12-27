@@ -891,7 +891,8 @@ earlier shadow, pilot and Coral work was removed in 0.35.25 and is in git histor
   `POST /cameras/<id>/verdict`, `POST` and `GET /verdict`, `GET` and
   `PUT /notes`, `PUT /events/<id>/feedback`, `POST` and `DELETE
   /events/<id>/subjects/<sid>/identity`, `PUT` and `DELETE
-  /events/<id>/subjects/<sid>/species`. `/live.jpg` and
+  /events/<id>/subjects/<sid>/species`, and the [sound test](#sound-test)'s
+  `/sound` routes. `/live.jpg` and
   `/record` take `camera=<id>` and default to the first camera. `/health`
   has one row per camera under `cameras` and the Home Assistant link under
   `home_assistant`. Each `/events` row counts moving subjects as `tracks` and saved
@@ -918,10 +919,12 @@ earlier shadow, pilot and Coral work was removed in 0.35.25 and is in git histor
   `pictures.py` cuts stills from stored video, `thumbs.py` makes the
   small pictures for lists, `corrections.py` keeps the owner's corrections,
   `verdict.py` judges each event and `archive.py` moves events to the
-  share.
+  share. The [sound test](#sound-test) is `sound.py` (analysis, captures,
+  routes), `sound_media.py` (the reader's sound pipe and the clip writer)
+  and `yamnet_classes.py` (the model's 521 class names).
 - **Tests.** The image has no test runner dependency. The unit tests use
   `unittest` with generated video and no camera:
-  `docker run --rm --network none --entrypoint python -v "$PWD/services/camera:/src:ro" -e PYTHONPATH=/src -w /src/tests --tmpfs /tmp havencore-camera:0.35.26-gpu -B -m unittest test_ingest test_load test_ring test_rtsp test_recovery test_settings test_archive test_sensors test_subjects test_zones test_verdict test_species test_context test_thumbs test_index test_trash test_jobs test_corrections test_watch`.
+  `docker run --rm --network none --entrypoint python -v "$PWD/services/camera:/src:ro" -e PYTHONPATH=/src -w /src/tests --tmpfs /tmp havencore-camera:0.35.26-gpu -B -m unittest test_ingest test_load test_ring test_rtsp test_recovery test_settings test_archive test_sensors test_subjects test_zones test_verdict test_species test_context test_thumbs test_index test_trash test_jobs test_corrections test_watch test_sound`.
   Tests patch `live.MEDIA`, `live.EVENTS` and `live.QUIET_MS` per test,
   never the environment at import.
   `test_subjects` joins hand-written track lists.
@@ -951,6 +954,15 @@ earlier shadow, pilot and Coral work was removed in 0.35.25 and is in git histor
   it stays small and is not told to unlike events, the rows, filter and
   counts, and the routes with their refusals, the claim, the dry run,
   Recently deleted and the stand-in share.
+  `test_sound` checks the class indices against the model's class map,
+  the floor, rise, cooldown and each class with a stand-in model and
+  generated sound, the 30 s gap and the merging, clips written from
+  generated H.264 and AAC, what is kept, the routes with bad ids, that a
+  slow or failing listener costs the reader nothing, and that the stream
+  is opened with video only when the test is off. Two of its tests are
+  opt-in: `-e HAVEN_CAMERA_TEST_LOOPBACK=1` runs the whole path over a
+  local RTSP stand-in, and `-v "$PWD/volumes/camera/models:/models:ro"
+  -e HAVEN_CAMERA_TEST_YAMNET=/models/yamnet.onnx` loads the real model.
   `test_sensors` uses made-up registry rows and sensor states, with no Home Assistant.
   `test_archive` uses the container's `/dev/shm` as a stand-in mount point.
   `python3 -B -m unittest test_cam` in `scripts/` checks the login helper
@@ -1016,6 +1028,190 @@ earlier shadow, pilot and Coral work was removed in 0.35.25 and is in git histor
   skipped. Jobs are kept in memory: a restart ends them, and what they did
   stays done. The older `POST /verdict` and `POST /cameras/<id>/verdict`
   runs are unchanged.
+
+## Sound test
+
+A trial, off by default. It answers one question: can the sound of
+these outdoor cameras be told apart well enough to be useful? With
+`CAMERA_SOUND_TEST=1` the worker listens to each camera's Fluent stream
+and saves a short clip with sound for every detection. The owner plays
+the clips and marks each one right or wrong.
+
+Nothing else in the system sees a capture. It is not an event. It gets
+no verdict, no notification, no place on the share and no row in the
+event list. It does not count toward `CAMERA_MAX_GB`.
+
+**How it works**
+
+- **No new connection.** The worker already holds one Fluent
+  (`Preview_01_sub`) session per camera for the live picture. With the
+  test on, that reader opens the stream with `video+audio` instead of
+  `video`. With the test off the options are exactly the old ones.
+- **A pipe of its own.** The reader is a child process
+  ([`decoder.py`](haven_camera/decoder.py)). Its pictures go to the
+  worker as before. For sound it gets a second pipe and copies three
+  things into it ([`sound_media.Tap`](haven_camera/sound_media.py)):
+  every compressed video packet, every compressed audio packet, and the
+  audio decoded to 16 kHz mono.
+- **The reader never waits for sound.** The copies go through a queue of
+  256 messages and a thread of their own. When the worker does not read
+  fast enough, messages are dropped and counted. The live picture, the
+  thumbnail and the fallback detector are not held up.
+- **One thread per camera** in the worker
+  ([`sound.Listener`](haven_camera/sound.py)) reads the pipe. It keeps
+  the last 45 s of compressed packets in memory, 96 MiB at most, and
+  runs the analysis. The event loop does none of this.
+- **Analysis.** YAMNet (`/models/yamnet.onnx`, SHA-256 checked) runs on
+  the CPU with one thread. A window is 0.975 s and a new one starts
+  every 0.48 s. One window took 3.5 ms here, so about 7 ms a second per
+  camera.
+- **Level.** The ambient floor follows the level of each window in dBFS:
+  down quickly, up by at most 0.5 dB a window. The rise is the loudest
+  20 ms of the window over that floor.
+- **Classes.** A class is heard when its score reaches
+  `CAMERA_SOUND_MIN_SCORE` (0.5) and the rise reaches
+  `CAMERA_SOUND_RISE_DB` (6). It is then not heard again on that camera
+  for `CAMERA_SOUND_COOLDOWN_S` (5).
+
+  | Class | YAMNet classes |
+  |---|---|
+  | `knock` | Knock |
+  | `bark` | Bark, Bow-wow |
+  | `impact` | Thump or thud, Thunk, Bang, Smash or crash |
+  | `alarm` | Car alarm, Alarm, Siren, Smoke detector or smoke alarm, Fire alarm |
+  | `horn` | Vehicle horn or car horn or honking, Air horn or truck horn |
+  | `shout` | Shout, Bellow, Whoop, Yell, Children shouting |
+  | `scream` | Screaming |
+  | `glass_break` | Glass and Shatter together: the lower of the two scores |
+  | `loud_change` | No class. A rise of `CAMERA_SOUND_LOUD_DB` (18). Left out when a class is heard in the same window |
+
+- **Wind, rain, echo and clipping suppress nothing.** They are written
+  on the detection as `interference`, so the review shows how often they
+  come with a wrong one. A silent window and the first window after a
+  start are not judged.
+- **A capture.** The first detection opens one. The clip runs from 10 s
+  before it, starting at the key frame at or before that point, until
+  10 s after it. Later detections inside that time are added to the same
+  capture and do not make it longer. After that the camera makes no new
+  capture until `CAMERA_SOUND_GAP_S` (30) after the first detection.
+  Detections in between are counted as `skipped`.
+- **The clip is copied, not encoded.** A child process
+  (`python -m haven_camera.sound_media`) writes the packets into an MP4
+  with `faststart`. AAC audio is copied. Any other audio codec is
+  encoded to AAC so a browser plays it. Video is never encoded.
+- **Sound steps aside.** If a camera's Fluent reader fails 3 times
+  within 10 minutes while it carries sound, the next readers of that
+  camera open without sound for 30 minutes. `GET /sound` shows the
+  camera as `paused`. Sound returns at the first reopen of the stream
+  after that time, not by itself.
+- **Failures are counted, not raised.** A missing model, a bad packet, a
+  failed clip or a full disk adds to `errors` and `last_error` in
+  `GET /sound`. Capture, the Clear ring and events go on.
+- **A camera without an audio track** keeps its live picture. Its state
+  is `no_audio`.
+
+**Files**
+
+| Path | Contents |
+|---|---|
+| `volumes/camera/media/sound_test/<id>/clip.mp4` | The Fluent video with its audio |
+| `volumes/camera/media/sound_test/<id>/thumb.jpg` | The live picture at the first detection, when one was at hand |
+| `volumes/camera/media/sound_test/<id>/capture.json` | What was heard, and the owner's mark |
+| `volumes/camera/models/yamnet.onnx` | The model, 16,093,603 bytes |
+
+An id is the local time of the first detection and the camera id:
+`20261227-131502-backyard_left_cam`. A capture is built in a hidden
+folder and renamed, so it appears whole or not at all. The newest
+`CAMERA_SOUND_KEEP` (300) are kept.
+
+`capture.json` has `id`, `camera`, `camera_name`, `at` (the first
+detection), `classes`, `clip` (`from`, `to`, `duration_ms`, `video`,
+`size`, `audio`, `audio_rate`, `audio_track` of `copied`, `encoded` or
+null, `bytes`, and `cut` with the reason when the clip ended early),
+`window_ms`, `thumb`, `mark` (null, `right` or `wrong`), `note` and
+`detections`. A detection has `offset_ms` into the clip, `at`, `class`,
+`score`, `level_dbfs`, `floor_dbfs`, `rise_db`, `interference` (null,
+`wind`, `rain`, `echo` or `clipping`), `scores` for all nine classes and
+`top`, the five highest YAMNet classes by name. The time of a detection
+is the middle of its window.
+
+**Routes** on port 6020, and under `/api/camera-events/` through the
+agent's relay:
+
+| Request | Result |
+|---|---|
+| `GET /sound` | `enabled`, `model` (`loaded`, `path`, `error`), `classes`, `settings`, `captures` (`count`, `bytes`, `keep`) and one row per camera under `cameras` |
+| `GET /sound/captures` | `captures`, newest first, each the content of its `capture.json`. Filters: `camera`, `class`, `mark` (`right`, `wrong`, `unmarked`). `limit` is 50, 300 at most. `before` takes the `next` of the page before. `matching` and `total` count the filtered and all captures. `counts` covers every capture whatever the filter: `marks`, `classes` (each with `right`, `wrong`, `unmarked`, `total`) and `cameras`. 422 for an unknown class or mark |
+| `GET /sound/captures/<id>` | One `capture.json` |
+| `GET /sound/captures/<id>/clip.mp4` | The clip. `Range` requests work |
+| `GET /sound/captures/<id>/thumb.jpg` | The picture |
+| `POST /sound/captures/<id>/mark` | `{"mark": "right", "note": "..."}`. `mark` is `right`, `wrong` or null. `note` is at most 500 characters. Either may be left out |
+| `DELETE /sound/captures/<id>` | Delete one capture |
+| `DELETE /sound/captures` | Delete all captures |
+
+An id that is not of the form above answers 404, so no path can be
+named through one. `GET /health` has a
+short `sound` block: `enabled`, `model`, `listening` (cameras),
+`detections`, `captures` and `errors`.
+
+A camera row in `GET /sound` has `state` (`off`, `waiting`,
+`listening`, `no_audio` or `paused`), the audio `codec`, `rate` and
+`channels`, `windows` judged, `detections`, `captures`, `merged`,
+`skipped`, `errors` with `last_error`, `level_dbfs` and `floor_dbfs`,
+`last_detection`, `dropped` messages, `jumps` of the stream's clock,
+`holes` in the sound, `pauses` and the size of the packet buffer.
+
+**Settings.** All in `.env`, read at start. Run
+`docker compose up -d --no-deps camera` after a change.
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `CAMERA_SOUND_TEST` | 0 | 1 turns the test on |
+| `CAMERA_SOUND_MODEL` | `/models/yamnet.onnx` | The model in the container |
+| `CAMERA_SOUND_MIN_SCORE` | 0.5 | Lowest class score that counts |
+| `CAMERA_SOUND_RISE_DB` | 6 | Rise over the floor a class also needs |
+| `CAMERA_SOUND_LOUD_DB` | 18 | Rise that is a `loud_change` by itself |
+| `CAMERA_SOUND_COOLDOWN_S` | 5 | Seconds before the same class is heard again |
+| `CAMERA_SOUND_GAP_S` | 30 | Seconds between two captures of one camera, 10 at least |
+| `CAMERA_SOUND_KEEP` | 300 | Captures kept |
+
+**Limits**
+
+- One mark per capture, not per detection. A capture with a right bark
+  and a wrong knock has no exact answer.
+- Times come from the stream's clock, tied to this host's clock at the
+  first packet of a session. They can be off by a fraction of a second.
+- A reader that restarts ends an open capture short. `clip.cut` says
+  why. A capture with no key frame in the buffer is counted as an error
+  and not saved.
+- The buffer is empty for the first seconds after a reopen, so a clip
+  from then starts later than 10 s before the detection.
+- A capture can be missing its picture when the live picture is older
+  than 20 s.
+- HEVC video is copied with the `hvc1` tag. Not every browser plays it.
+- The Coral USB stick is not used. The model costs too little CPU to
+  be worth a second device.
+
+**Not checked yet.** Everything above was tested with generated video
+and sound, and once over a local RTSP stand-in. None of it has run
+against the real cameras:
+
+- That the cameras' Fluent streams open as fast and stay as steady with
+  `video+audio` as with `video`.
+- The cameras' audio codec, rate and channels, and that sound and
+  picture line up in a clip.
+- The cost in CPU on this host with three cameras.
+- How well YAMNet tells these sounds apart outdoors, and whether the
+  default thresholds fit. That is what the test is for.
+
+After turning it on, look at `GET /sound`: every camera should be
+`listening` with `windows` rising and `errors`, `dropped` and `jumps`
+near zero. Compare `fluent_restarts` and `picture` per camera in
+`GET /health` with the days before.
+
+`decoder.py` and `sound_media.py` are read by every new reader process.
+An edit to either is in use at the next reopen of a stream, before any
+restart of the worker.
 
 ## Share storage
 

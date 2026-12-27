@@ -1,5 +1,5 @@
 // What the camera worker says about itself and its events, shared by the
-// four Cameras views. One poll for all of them, none in a hidden tab.
+// Cameras views. One poll for all of them, none in a hidden tab.
 //
 // The list is the worker's: it filters, counts and pages (events/page), and
 // this store holds the pages read so far for one set of filters. Each look

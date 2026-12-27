@@ -173,6 +173,16 @@ Cameras → Settings → Notifications and stored in the agent's database.
 Quiet hours follow `CURRENT_TIMEZONE`. A hint to a phone needs
 `REMINDER_NTFY_ORIGIN`.
 
+The [sound test](../services/camera/README.md#sound-test) is off until
+`CAMERA_SOUND_TEST=1`. It listens to the audio of each camera's Fluent
+stream, which the worker already reads, with YAMNet on one CPU thread
+and saves a 20 s Fluent clip with sound per detection under
+`volumes/camera/media/sound_test/`. The captures are for review only:
+they are not events and get no verdict, notification or place on the
+share. With the switch off the streams are opened exactly as before.
+The other `CAMERA_SOUND_*` variables are the thresholds. After changing
+one run `docker compose up -d --no-deps camera`.
+
 ```bash
 # Camera worker (compose `camera` service). All optional.
 #CAMERA_GPU="4"               # Host GPU index for the Clear detector. Default FACE_RECOGNITION_GPU
@@ -191,6 +201,14 @@ Quiet hours follow `CURRENT_TIMEZONE`. A hint to a phone needs
 #CAMERA_VERDICT_MODEL=""      # Model id. Empty asks the endpoint's /models
 #CAMERA_VERDICT_PICTURES="1"  # Second look with two pictures for notable and concern verdicts. 0 keeps verdicts to text
 #CAMERA_VERDICT_PICTURE_TIMEOUT_S="45"  # Longest wait for the model on the second look
+#CAMERA_SOUND_TEST="0"        # 1 turns the sound test on. Captures are for review only
+#CAMERA_SOUND_MODEL="/models/yamnet.onnx"  # YAMNet in the container (volumes/camera/models). CPU, one thread
+#CAMERA_SOUND_MIN_SCORE="0.5" # Lowest class score that counts as heard
+#CAMERA_SOUND_RISE_DB="6"     # Rise over the ambient level a class also needs, in dB
+#CAMERA_SOUND_LOUD_DB="18"    # Rise that counts as loud_change with no class, in dB
+#CAMERA_SOUND_COOLDOWN_S="5"  # Seconds before the same class is heard again on a camera
+#CAMERA_SOUND_GAP_S="30"      # At most one capture per camera in this many seconds, 10 at least
+#CAMERA_SOUND_KEEP="300"      # Captures kept. The oldest are deleted past it
 ```
 
 The worker reads the cameras' own sensors from Home Assistant with

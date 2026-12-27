@@ -564,6 +564,17 @@ services:
       - CAMERA_VERDICT_MODEL=${CAMERA_VERDICT_MODEL:-}
       - CAMERA_VERDICT_PICTURES=${CAMERA_VERDICT_PICTURES:-1}
       - CAMERA_VERDICT_PICTURE_TIMEOUT_S=${CAMERA_VERDICT_PICTURE_TIMEOUT_S:-45}
+      # Sound test: listen to each Fluent stream's audio on the CPU and save
+      # a 20 s clip per detection for the owner to review. Off by default.
+      # Its captures are not events and nothing else reads them.
+      - CAMERA_SOUND_TEST=${CAMERA_SOUND_TEST:-0}
+      - CAMERA_SOUND_MODEL=${CAMERA_SOUND_MODEL:-/models/yamnet.onnx}
+      - CAMERA_SOUND_MIN_SCORE=${CAMERA_SOUND_MIN_SCORE:-0.5}
+      - CAMERA_SOUND_RISE_DB=${CAMERA_SOUND_RISE_DB:-6}
+      - CAMERA_SOUND_LOUD_DB=${CAMERA_SOUND_LOUD_DB:-18}
+      - CAMERA_SOUND_COOLDOWN_S=${CAMERA_SOUND_COOLDOWN_S:-5}
+      - CAMERA_SOUND_GAP_S=${CAMERA_SOUND_GAP_S:-30}
+      - CAMERA_SOUND_KEEP=${CAMERA_SOUND_KEEP:-300}
       - TZ=${TZ:-UTC}
       - OPENBLAS_NUM_THREADS=1
     ports:

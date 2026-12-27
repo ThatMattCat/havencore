@@ -46,6 +46,7 @@ from PIL import Image, ImageDraw
 from . import __version__, context, corrections, pictures, species, thumbs, verdict, watch, zones
 from . import index as listing
 from . import jobs as bulk
+from . import sound as hearing
 from .archive import FINAL, Archive, Unavailable, detached, tree
 from .cpu import CpuDetector
 from .detection import SCAN_MS, Scanner, StaleFrame
@@ -654,6 +655,9 @@ class State:
         self.index: listing.Index | None = None  # every stored event as a list row
         self.trash: Trash | None = None  # Recently deleted
         self.bulk = bulk.Jobs(job_handlers(self), log)  # jobs over many events
+        # The sound test: off unless CAMERA_SOUND_TEST is set. Its captures
+        # are not events and nothing else here reads them.
+        self.sound = hearing.Sound(MEDIA / "sound_test", lambda: self.cams.values(), log)
         self.archiving = None  # event being moved to the share
         self.deleting = set()
         self.sealing = set()  # events whose recording is being finished and saved
@@ -786,6 +790,7 @@ class State:
             "index": self.index_state(),
             "trash": self.trash.state() if self.trash else None,
             "jobs": self.bulk.state(),
+            "sound": self.sound.summary(),
             # What the owner can correct on an event, and what an animal can
             # be said to be: the page shows a control per word.
             "corrections": list(corrections.WHAT),
@@ -796,7 +801,7 @@ class State:
 async def picture(cam: Cam, stream):
     """Fluent key frames for the live picture and the event thumbnail. No detector."""
     last = millis()
-    async with Supervisor([stream]) as source:
+    async with Supervisor([stream], tap=cam.state.sound.tap(cam)) as source:
         cam.fluent = source
         try:
             while True:
@@ -823,7 +828,7 @@ async def detect(cam: Cam, config, stream):
     counts = cam.counts
     last_frame = millis()
     try:
-        async with Supervisor([stream]) as source:
+        async with Supervisor([stream], tap=cam.state.sound.tap(cam)) as source:
             cam.fluent = source
             while True:
                 try:
@@ -916,6 +921,7 @@ async def camera(cam: Cam):
                     (result,) = await asyncio.gather(side, return_exceptions=True)
                     if isinstance(result, Exception):
                         cam.counts["fluent_restarts"] += 1
+                        cam.state.sound.fluent_failed(cam.id)
                         log(cam.id, failure(cam, result, "Fluent"), "- retrying in 5 s")
                         retry_at = now + 5000
                     side = None
@@ -2831,6 +2837,7 @@ def build_app(state: State):
         """Remove the owner's word on what this animal is."""
         return await say(event, subject, "species", None)
 
+    hearing.routes(app, state.sound)
     return app
 
 

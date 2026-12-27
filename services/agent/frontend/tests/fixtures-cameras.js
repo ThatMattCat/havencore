@@ -364,6 +364,104 @@ export function crowd(count, from = Date.UTC(2027, 0, 12, 22, 40, 0)) {
 	return out;
 }
 
+// --- The sound test -----------------------------------------------------
+// What the worker's GET /sound and GET /sound/captures answer. Invented
+// sounds on the two invented cameras: no recording of any household.
+
+/** A moment of a capture on the home's clock, as the worker writes it: "2027-01-12T05:59:30.000-08:00". */
+const heardAt = (id, plus = 0) => new Date(Date.parse(at(id, plus)) - HOME_BEHIND_H * 3600000).toISOString().replace('Z', '-08:00');
+
+const listener = (id, name, extra = {}) => ({
+	id, name, state: 'listening', audio: true, codec: 'aac', rate: 16000, channels: 1, video: 'h264',
+	windows: 41200, detections: 9, captures: 3, merged: 2, skipped: 1, saving: 0, errors: 0, last_error: null,
+	level_dbfs: -38.2, floor_dbfs: -41, last_detection: null, open_capture: null, sessions: 1, dropped: 0, jumps: 0, holes: 0,
+	pauses: 0, paused_until: null, buffer_s: 44.8, buffer_mib: 3.1, ...extra
+});
+
+export const sound = {
+	enabled: true, model: {loaded: true, path: '/models/yamnet.onnx', error: null},
+	classes: ['knock', 'bark', 'impact', 'alarm', 'horn', 'shout', 'scream', 'glass_break', 'loud_change'],
+	settings: {min_score: 0.5, rise_db: 6, loud_db: 18, cooldown_s: 5, gap_s: 30, before_s: 10, after_s: 10, keep: 300},
+	cameras: [listener('porch', 'Front porch'), listener('yard', 'Back yard', {level_dbfs: -44.6, floor_dbfs: -43.1})]
+};
+
+/** One detection: the middle of its window is `offset_ms` into the clip. */
+function detection(id, offset_ms, name, score, top, extra = {}) {
+	return {
+		offset_ms, at: heardAt(id, offset_ms - 10400), class: name, score, level_dbfs: -31.2, floor_dbfs: -45.5, rise_db: 14.3, interference: null,
+		scores: {knock: 0.01, bark: 0.01, impact: 0.02, alarm: 0, horn: 0, shout: 0.01, scream: 0, glass_break: 0, loud_change: 0.24, [name]: score},
+		top: top.map(([guess, sure]) => ({name: guess, score: sure})), ...extra
+	};
+}
+
+/** One capture.json. The clip starts at the key frame before the ten seconds that lead up to the first detection. */
+function capture(id, detections, extra = {}) {
+	const camera = id.split('-')[2];
+	const {clip, ...rest} = extra;
+	return {
+		id, camera, camera_name: camera === 'porch' ? 'Front porch' : 'Back yard', at: heardAt(id),
+		classes: [...new Set(detections.map((found) => found.class))],
+		clip: {from: heardAt(id, -10400), to: heardAt(id, 10000), duration_ms: 20400, video: 'h264', size: camera === 'porch' ? [640, 180] : [640, 240],
+			audio: 'aac', audio_rate: 16000, cut: null, bytes: 1_840_000, audio_track: 'copied', ...clip},
+		window_ms: 975, detections, thumb: true, mark: null, note: null, ...rest
+	};
+}
+
+const BARK = '20270112-055930-yard'; // two barks, not marked yet
+const KNOCK = '20270112-031502-porch'; // right, with a note
+const GLASS = '20270111-221040-yard'; // wrong: a wind chime, in wind
+const LOUD = '20270111-190312-porch'; // a loud change that clipped, three seconds into a short clip without a picture
+const SHOUT = '20270111-174455-yard'; // a bark and a shout in one capture, right
+const HORN = '20270111-120107-porch'; // wrong, cut short and saved without its sound
+export const heard = {BARK, KNOCK, GLASS, LOUD, SHOUT, HORN};
+
+const dog = [['Dog', 0.83], ['Bark', 0.79], ['Animal', 0.74], ['Domestic animals, pets', 0.7], ['Bow-wow', 0.41]];
+export const captures = [
+	capture(BARK, [detection(BARK, 10400, 'bark', 0.83, dog), detection(BARK, 15700, 'bark', 0.71, dog, {level_dbfs: -33.9, rise_db: 11.6})]),
+	capture(KNOCK, [detection(KNOCK, 10400, 'knock', 0.62, [['Knock', 0.62], ['Door', 0.4], ['Tap', 0.21], ['Wood', 0.12], ['Inside, small room', 0.05]], {level_dbfs: -36, floor_dbfs: -48.2, rise_db: 9.8})],
+		{mark: 'right', note: 'The courier at the door.'}),
+	capture(GLASS, [detection(GLASS, 10400, 'glass_break', 0.55, [['Chime', 0.61], ['Wind chime', 0.58], ['Glass', 0.57], ['Shatter', 0.55], ['Tinkle', 0.3]], {interference: 'wind', level_dbfs: -29.4, floor_dbfs: -37, rise_db: 7.2})],
+		{mark: 'wrong', note: 'A wind chime.'}),
+	capture(LOUD, [detection(LOUD, 3000, 'loud_change', 0.37, [['Vehicle', 0.3], ['Engine', 0.22], ['Rumble', 0.2], ['Speech', 0.08], ['Outside, urban or manmade', 0.06]], {interference: 'clipping', level_dbfs: -8.1, floor_dbfs: -40.3, rise_db: 22.4})],
+		{thumb: false, clip: {from: heardAt(LOUD, -3000), duration_ms: 13000}}),
+	capture(SHOUT, [detection(SHOUT, 10400, 'bark', 0.9, dog), detection(SHOUT, 12300, 'shout', 0.66, [['Shout', 0.66], ['Speech', 0.6], ['Yell', 0.52], ['Dog', 0.4], ['Children shouting', 0.11]], {level_dbfs: -27.5, rise_db: 18})],
+		{mark: 'right'}),
+	capture(HORN, [detection(HORN, 10400, 'horn', 0.71, [['Vehicle horn, car horn, honking', 0.71], ['Vehicle', 0.66], ['Car', 0.5], ['Toot', 0.31], ['Truck', 0.12]])],
+		{mark: 'wrong', clip: {to: heardAt(HORN, 4000), duration_ms: 14400, cut: 'the stream restarted', audio_track: null}})
+];
+
+/** `count` more invented captures, older than those above: a bark on the back yard every three minutes. */
+export function heardCrowd(count, from = Date.UTC(2027, 0, 11, 9, 0, 0)) {
+	return Array.from({length: count}, (_, i) => {
+		const stamp = new Date(from - i * 180000).toISOString();
+		const id = `${stamp.slice(0, 10).replaceAll('-', '')}-${stamp.slice(11, 19).replaceAll(':', '')}-yard`;
+		return capture(id, [detection(id, 10400, 'bark', 0.6 + (i % 4) / 10, dog)]);
+	});
+}
+
+/** The worker's page of captures (its `Store.page`): newest first, with the counts over all of them. */
+export function heardPage(rows, params = new URLSearchParams()) {
+	const said = (row) => (row.mark === 'right' || row.mark === 'wrong' ? row.mark : 'unmarked');
+	const tally = (list) => ({...list.reduce((found, row) => ({...found, [said(row)]: found[said(row)] + 1}), {right: 0, wrong: 0, unmarked: 0}), total: list.length});
+	const all = rows.toSorted((a, b) => (a.id < b.id ? 1 : -1));
+	const [camera, name, mark, before] = ['camera', 'class', 'mark', 'before'].map((key) => params.get(key) ?? '');
+	const wanted = all.filter((row) => (!camera || row.camera === camera) && (!name || row.classes.includes(name)) && (!mark || said(row) === mark));
+	const after = wanted.filter((row) => !before || row.id < before);
+	const limit = Math.max(1, Math.min(Number(params.get('limit') ?? 50), 300));
+	const shown = after.slice(0, limit);
+	const cameras = {};
+	for (const row of all) cameras[row.camera] = (cameras[row.camera] ?? 0) + 1;
+	return {
+		captures: shown, next: after.length > limit ? shown.at(-1).id : null, matching: wanted.length, total: all.length,
+		counts: {marks: tally(all), classes: Object.fromEntries(sound.classes.map((key) => [key, tally(all.filter((row) => row.classes.includes(key)))])), cameras}
+	};
+}
+
+/** What the worker says is stored. A mark changes the bytes, as it changes a capture.json. */
+export const heardUsage = (rows, keep = sound.settings.keep) => ({
+	count: rows.length, bytes: rows.reduce((sum, row) => sum + row.clip.bytes + JSON.stringify(row).length, 0), keep
+});
+
 /** Path-keyed answers for the plain fixture harness in dashboard.test.js. */
 export const cameraFixtures = {
 	'/camera-events/health': health,
@@ -375,5 +473,7 @@ export const cameraFixtures = {
 	'/camera-events/cameras/available': available,
 	'/camera-events/cameras/porch/zones': zones.porch,
 	'/camera-events/cameras/yard/zones': zones.yard,
+	'/camera-events/sound': {...sound, captures: heardUsage(captures)},
+	'/camera-events/sound/captures': heardPage(captures),
 	...Object.fromEntries(events.map((detail) => ['/camera-events/events/' + detail.id, detail]))
 };

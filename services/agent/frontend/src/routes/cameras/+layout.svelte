@@ -1,9 +1,9 @@
 <script>
-	// The Cameras pages: one header with the worker's state and the four
+	// The Cameras pages: one header with the worker's state and the five
 	// views, each a route of its own. The views share one poll of the worker.
 	import { onMount, untrack } from 'svelte';
 	import { page } from '$app/state';
-	import { Film, Shapes, SlidersHorizontal, Video } from '$lib/icons';
+	import { AudioLines, Film, Shapes, SlidersHorizontal, Video } from '$lib/icons';
 	import Banner from '$lib/ui/Banner.svelte';
 	import { followJob } from '$lib/cameras/judging.svelte.js';
 	import { shell } from '$lib/cameras/shell.svelte.js';
@@ -16,7 +16,8 @@
 		{ href: '/cameras', label: 'Events', icon: Film },
 		{ href: '/cameras/live', label: 'Live', icon: Video },
 		{ href: '/cameras/zones', label: 'Zones', icon: Shapes },
-		{ href: '/cameras/settings', label: 'Settings', icon: SlidersHorizontal }
+		{ href: '/cameras/settings', label: 'Settings', icon: SlidersHorizontal },
+		{ href: '/cameras/audio-test', label: 'Audio Test', icon: AudioLines }
 	];
 
 	onMount(watch);
@@ -111,9 +112,9 @@
 	.dot { width: 7px; height: 7px; border-radius: 50%; background: currentColor; flex: none; }
 	.dot.ok { background: var(--mint); }
 	.sub-nav { margin-left: auto; }
-	/* Below two panes the views have a row of their own, four equal parts: beside the title they
+	/* Below two panes the views have a row of their own, five equal parts: beside the title they
 	   would drop to the next row whenever the status line grew ("Front is recording"). */
-	.cameras:not(.wide) .sub-nav { width: 100%; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); margin-left: 0; }
+	.cameras:not(.wide) .sub-nav { width: 100%; display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); margin-left: 0; }
 	.sub-nav a { display: inline-flex; align-items: center; justify-content: center; gap: 7px; min-height: 36px; font-size: 13px; font-weight: 580; white-space: nowrap; overflow: hidden; }
 	@media (hover: none) and (pointer: coarse) {
 		.sub-nav a, a.say { min-height: 44px; }
@@ -121,11 +122,16 @@
 	}
 	@media (max-width: 640px) {
 		h1 { font-size: 22px; }
-		.sub-nav a { min-height: 44px; padding-inline: 4px; }
+		/* Five views on a phone: a name of two words takes two lines. */
+		.sub-nav a { min-height: 44px; padding-inline: 4px; white-space: normal; line-height: 1.15; }
 		.sub-nav a b, .say.watching { display: none; }
 		.status, a.say { min-height: 44px; }
 	}
-	@media (max-width: 360px) {
+	@media (max-width: 560px) {
 		.sub-nav a :global(svg) { display: none; }
+	}
+	@media (max-width: 360px) {
+		.sub-nav { gap: 2px; }
+		.sub-nav a { font-size: 12px; padding-inline: 2px; }
 	}
 </style>

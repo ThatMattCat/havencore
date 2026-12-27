@@ -15,6 +15,7 @@ import { createRequire } from 'node:module';
 import { chromium } from 'playwright';
 import { cameraService, dashboard, ids, notifyDefaults, origin } from './cameras-harness.js';
 import { accepted } from './corrections-harness.js';
+import { sound as heardState } from './fixtures-cameras.js';
 import { faceService, profile } from './people-harness.js';
 
 const axe = readFileSync(createRequire(import.meta.url).resolve('axe-core/axe.min.js'), 'utf8');
@@ -149,6 +150,26 @@ const pages = [
 		await page.locator('.told').getByText('Notified: phone').waitFor();
 		await page.locator('[data-player] video').waitFor();
 	}, notifying],
+	['Audio Test', '/cameras/audio-test', async page => {
+		await page.locator('[data-capture]').nth(5).waitFor();
+		await page.getByRole('table', {name: 'Tally'}).waitFor();
+	}],
+	// A camera paused with a problem, one without a sound track, the model missing, a filter that matches nothing.
+	['Audio Test with its problems and a filter that matches nothing', '/cameras/audio-test?class=scream', async page => {
+		await page.getByRole('heading', {name: 'No capture matches these filters'}).waitFor();
+		await page.getByText('No sound track', {exact: true}).waitFor();
+	}, () => ({sound: {...structuredClone(heardState), model: {loaded: false, path: '/models/yamnet.onnx', error: 'FileNotFoundError: /models/yamnet.onnx'}, cameras: [
+		{...heardState.cameras[0], state: 'paused', paused_until: '2027-01-12T06:45:00.000-08:00', errors: 2, last_error: {at: '2027-01-12T06:14:02.000-08:00', error: 'capture: no key frame was held'}},
+		{id: 'yard', name: 'Back yard', state: 'no_audio', audio: false}
+	]}})],
+	['Audio Test with the sound test off', '/cameras/audio-test', page => page.getByRole('heading', {name: 'The sound test is off'}).waitFor(),
+		() => ({sound: {...structuredClone(heardState), enabled: false, cameras: heardState.cameras.map(({id, name}) => ({id, name, state: 'off', audio: null}))}, captures: []})],
+	['Audio Test with nothing captured yet', '/cameras/audio-test', page => page.getByRole('heading', {name: 'Nothing captured yet'}).waitFor(), () => ({captures: []})],
+	['Audio Test, the question before deleting every capture', '/cameras/audio-test', async page => {
+		await page.locator('[data-capture]').first().waitFor();
+		await page.getByRole('button', {name: 'Delete all', exact: true}).click();
+		await page.getByRole('dialog').waitFor();
+	}],
 	['People', '/people', cards],
 	['People with a selection', '/people', async (page, touch) => {
 		await cards(page);
