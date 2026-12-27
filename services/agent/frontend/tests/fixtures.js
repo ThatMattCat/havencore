@@ -2,7 +2,7 @@
 import { cameraFixtures } from './fixtures-cameras.js';
 const now = Date.now();
 const ago = (minutes) => new Date(now - minutes * 60000).toISOString();
-const servers = { homeassistant: 20, general: 9, plex: 8, music_assistant: 7, memory: 3, mqtt: 2, github: 5, face: 5, vision: 4, device: 3, reminder: 3 };
+const servers = { homeassistant: 20, general: 9, plex: 8, music_assistant: 7, memory: 3, mqtt: 2, github: 5, face: 3, vision: 4, device: 3, reminder: 3 };
 const conversations = ['Kitchen display', 'Office browser', 'Phone', 'Living room', null].map((device_name, i) => ({
 	id: i + 1, session_id: 'test-session-' + i, message_count: 2 + i * 2, metadata: { device_name },
 	created_at: ago([8, 72, 190, 455, 1350][i]), agent_name: 'Selene'
@@ -51,10 +51,10 @@ export const fixtures = {
 	'/autonomy/reminders': {tasks: []}, '/tts/players': {players: []},
 	'/status': {
 		agent: { name: 'Selene', healthy: true }, llm: { healthy: true, models: { data: [{ id: 'local-assistant' }] } },
-		database: { connected: true }, mcp: { configured_servers: Object.keys(servers), connected_servers: Object.keys(servers), failed_servers: {}, tools_by_server: servers, total_mcp_tools: 69 }
+		database: { connected: true }, mcp: { configured_servers: Object.keys(servers), connected_servers: Object.keys(servers), failed_servers: {}, tools_by_server: servers, total_mcp_tools: 67 }
 	},
 	'/system/llm-provider': { provider: 'vllm', model: 'local-assistant' },
-	'/tools': { total: 69, tools_by_server: Object.fromEntries(Object.entries(servers).map(([key, n]) => [key, Array.from({length: n}, (_, i) => ({name: key + '_' + i}))])) },
+	'/tools': { total: 67, tools_by_server: Object.fromEntries(Object.entries(servers).map(([key, n]) => [key, Array.from({length: n}, (_, i) => ({name: key + '_' + i}))])) },
 	'/conversations': { conversations },
 	'/conversations/test-session-0': { conversation: [{ messages: [{ role: 'user', content: 'Sample question' }, {role: 'assistant', content: 'Sample reply'}] }] },
 	'/ha/entities/summary': {domains},
@@ -83,10 +83,9 @@ export const fixtures = {
 		{name: 'homeassistant_read',count: 64, avg_ms: 230}, {name: 'memory_search',count: 31, avg_ms: 190},
 		{name: 'weather',count: 23, avg_ms: 290}, {name: 'play_music',count: 12, avg_ms: 490}
 	]},
-	'/face/people/sample/gallery/v1': {person_id:'sample', images:[], suggestions:[],
+	'/face/people/sample/gallery/v1': {person_id:'sample', images:[], capture_cameras:[],
 		coverage:{front:0,left:0,right:0,day:0,ir:0,outdoor:0,hat:0}, missing:['front','left','right','day','ir','outdoor','hat']},
-	'/face/admin/rescan-unknowns': {job: null},
-	'/face/people': [person], '/face/people/sample': person, '/face/detections': [], '/face/cameras': [],
+	'/face/people': [person], '/face/people/sample': person, '/face/cameras': [],
 	'/cameras/overview': {states_available:true, registry_available:true, settings_available:true, cameras: [{camera_entity:'camera.porch',name:'Porch',status:'available',preview_enabled:false,zone:'porch',zone_label:'Porch'}],zones:['porch']},
 	'/permissions': {
 		revision: 'example', requires: {people_enroll:'people_review', people_review:'people_read', event_notify:'event_read'},
@@ -109,11 +108,6 @@ export const fixtures = {
 	...Object.fromEntries(['stt','tts','comfy','vision'].map(key => ['/'+key+'/health', {status:'healthy'}]))
 };
 
-fixtures['/face/detections'] = [{
-	id: 'sample', camera: 'camera.porch', captured_at: ago(8), confidence: null, review_state: 'pending',
-	outcome: 'unknown', quality_reason: 'passed_quality_floor', quality_score: .84,
-	snapshot_available: true, review_eligible: true
-}];
 fixtures['/comfy/health'] = {
 	status: 'healthy', enhance: true,
 	aspect_ratios: ['1:1','4:3','3:4','3:2','2:3','16:9','9:16'].map(ratio => {

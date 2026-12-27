@@ -27,7 +27,7 @@ The engine is the same FastAPI process that serves the dashboard, so a single re
 | `memory_review` | Nightly memory-tier consolidation pass. See [memory/README.md](memory/README.md). | Cron |
 | `warmup` | One-token ping through the chat provider to refresh the [vLLM prefix cache](../../vllm/README.md#chat-prefix-warmup). It bypasses `AUTONOMY_MAX_RUNS_PER_HOUR` and stays hidden from the default run history. | Cron (default `*/5 * * * *`) |
 
-Camera/sensor events plug into the same surface via a generic `haven/<domain>/<kind>` MQTT topic schema — face-recognition is the first source, vehicles/motion/doorbell can drop in the same way. Camera-to-zone mapping lives in Postgres + a `/cameras` dashboard page so the LLM reasons about zones rather than raw camera entity_ids. See [cameras.md](cameras.md).
+Camera/sensor events plug into the same surface via a generic `haven/<domain>/<kind>` MQTT topic schema for vehicle, motion, doorbell and presence sources. Camera-to-zone mapping lives in Postgres + a `/cameras` dashboard page so the LLM reasons about zones rather than raw camera entity_ids. See [cameras.md](cameras.md).
 
 ## Architecture
 
@@ -135,7 +135,7 @@ Four default rows are seeded on startup (idempotent upsert keyed on `(kind, crea
 | `status` | text | `ok` / `error` / `skipped_cooldown` / `skipped_quiet_hours` / `skipped_trigger_mismatch` / `scheduled` / `rate_limited` / `awaiting_confirmation` / `confirming` / `confirmation_denied` / `confirmation_timeout`. `confirming` is a short-lived claim state — a confirm request CASes `awaiting_confirmation` → `confirming` before executing, so exactly one request can act on a parked run. |
 | `summary` | text | one-line human summary (e.g. `nominal`, `garage open >10min`) |
 | `severity` | text | `none` / `low` / `med` / `high` (anomaly / watch_llm) |
-| `signature_hash` | text | sha1(first 16) of the dedup signature — drives cooldown. For triggers carrying a normalized `sensor_event` (camera/face/etc.) the signature is `{domain}:{kind}:{zone}:{subject}`; otherwise it's the LLM-emitted slug. |
+| `signature_hash` | text | sha1(first 16) of the dedup signature — drives cooldown. For triggers carrying a normalized `sensor_event` (vehicle, motion, doorbell or presence) the signature is `{domain}:{kind}:{zone}:{subject}`; otherwise it's the LLM-emitted slug. |
 | `notified_via` | text | `signal` / `ha_push` / `speaker` / `ntfy` / `paired` / null |
 | `messages` | jsonb | full message trace from the turn |
 | `metrics` | jsonb | `{llm_ms, tool_ms_total, total_ms, iterations, tool_calls, autonomy_level, tools_allowed}` |
@@ -437,7 +437,7 @@ Non-negotiable engine behavior:
 
 1. **Kill switch** — `AUTONOMY_ENABLED=false` disables dispatch at startup. `POST /api/autonomy/pause` flips a runtime flag without restart.
 2. **Global hourly rate limit** — `AUTONOMY_MAX_RUNS_PER_HOUR` (default 20). Scheduled dispatches above the cap are recorded as `status='rate_limited'` and not executed. Manual `/trigger` calls bypass this cap intentionally (operator override).
-3. **Per-signature cooldown** — for `anomaly_sweep`, `watch`, and `watch_llm`, the engine hashes a dedup signature and refuses to re-notify within `cooldown_min` (per-item, defaults to `AUTONOMY_ANOMALY_COOLDOWN_MIN`) unless severity escalates (`low` → `med` → `high`). For triggers carrying a normalized `sensor_event` (camera/face/etc.) the signature is derived deterministically from `{domain}:{kind}:{zone}:{subject}` so repeat detections hash to the same key regardless of how the LLM phrases its output. The cooldown skip still writes a run row.
+3. **Per-signature cooldown** — for `anomaly_sweep`, `watch`, and `watch_llm`, the engine hashes a dedup signature and refuses to re-notify within `cooldown_min` (per-item, defaults to `AUTONOMY_ANOMALY_COOLDOWN_MIN`) unless severity escalates (`low` → `med` → `high`). For triggers carrying a normalized `sensor_event` (vehicle, motion, doorbell or presence) the signature is derived deterministically from `{domain}:{kind}:{zone}:{subject}` so repeat detections hash to the same key regardless of how the LLM phrases its output. The cooldown skip still writes a run row.
 4. **Hard tool allow-list** — enforced at turn construction; not trusted to LLM judgment.
 5. **Session isolation** — each autonomous turn uses a fresh `AgentOrchestrator` with its own `session_id`; never appended to user conversation state.
 6. **Per-turn timeout** — `AUTONOMY_TURN_TIMEOUT_SEC` (default 60). Overages are aborted and logged as `status='error'` with a timeout message.

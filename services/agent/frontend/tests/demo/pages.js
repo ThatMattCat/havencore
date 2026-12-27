@@ -8,7 +8,7 @@ import { NOW } from './world.js';
 const ago = (minutes) => new Date(NOW - minutes * 60000).toISOString();
 
 // The eleven tool servers and how many tools each has.
-const servers = { device_action: 5, face: 5, general: 8, github: 7, homeassistant: 20, mqtt: 1, music_assistant: 8, plex: 5, qdrant: 3, reminder: 3, vision: 5 };
+const servers = { device_action: 5, face: 3, general: 8, github: 7, homeassistant: 20, mqtt: 1, music_assistant: 8, plex: 5, qdrant: 3, reminder: 3, vision: 5 };
 const tools = Object.values(servers).reduce((sum, n) => sum + n, 0);
 const MODEL = 'meta-models/Muse-Glimmer-1.5-30B';
 

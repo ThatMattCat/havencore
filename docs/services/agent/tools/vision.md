@@ -144,12 +144,10 @@ module:
 
 All five tool names are in the `observe`-tier allow-list at
 `services/agent/selene_agent/autonomy/tool_gating.py`, so autonomy
-turns running at `observe` (or higher) can call them. The face-trigger
-seeds in
-`services/agent/selene_agent/autonomy/seeds/camera_events.py` use
-`query_multimodal_api` for the `scene_description` gather step today;
-that path is unchanged. Future seeds can use `describe_camera_snapshot`
-directly when they need to drive a snapshot themselves.
+turns running at `observe` (or higher) can call them. The `watch_llm`
+handler's `scene_description` gather step uses `query_multimodal_api`.
+An autonomy turn can use `describe_camera_snapshot` directly when it needs
+to drive a snapshot itself.
 
 ## Troubleshooting
 

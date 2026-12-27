@@ -4,7 +4,7 @@
 import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { chromium } from 'playwright';
-import { dashboard, event, faceService, named, origin, photo, profile, uuid } from './people-harness.js';
+import { dashboard, faceService, origin, photo, profile, uuid } from './people-harness.js';
 
 let browser;
 before(async () => { browser = await chromium.launch(); });
@@ -58,25 +58,21 @@ const directory = () => [
 
 test('people: cards link to profiles, the search and the chips count what they would show, and the address survives a reload', async t => {
 	const people = directory();
-	const {page, state} = await open(t, '/people', {people, events: [event(1, named(people[0])), event(2)]});
+	const {page, state} = await open(t, '/people', {people});
 	await what(page).getByText('5 people', {exact: true}).waitFor();
 	const expected = {Resident: '2', Guest: '1', Blocked: '1', 'Not set': '1', 'With photos': '3', 'No photos': '2'};
 	for (const [name, n] of Object.entries(expected)) assert.equal(await count(page, name), n, name);
 
-	// One card: a link to the profile, the access level as a pill, the photos and the newest named sighting.
+	// One card: a link to the profile, the access level as a pill, the photos and the primary one as its picture.
 	assert.equal(await card(page, id(0)).getByRole('link', {name: /Resident A/}).getAttribute('href'), '/people/' + id(0));
 	assert.equal(await card(page, id(0)).locator('.state').innerText(), 'Resident');
 	assert.deepEqual(await page.locator('article .state').evaluateAll(list => list.map(el => [el.textContent, el.className.replace(/\s*(ui|state)\s*/g, '')])),
 		[['Resident', 'ok'], ['Resident', 'ok'], ['Guest', 'warn'], ['Not set', ''], ['Blocked', 'bad']]);
-	await card(page, id(0)).getByText(/^last seen \d+[smhd] ago$/).waitFor();
 	await card(page, id(0)).getByText('3 reference photos').waitFor();
-	await card(page, id(1)).getByText('never seen').waitFor();
 	assert.ok(await card(page, id(1)).getByText('No reference photos').evaluate(el => el.classList.contains('warn')));
 	await card(page, id(2)).getByText('1 reference photo', {exact: true}).waitFor();
 	await card(page, id(0)).locator('img').waitFor();
 	assert.equal(await card(page, id(1)).locator('.initial').innerText(), 'R');
-	const seen = state.lists.map(query => new URLSearchParams(query)).filter(query => query.get('person_id') === id(0));
-	assert.deepEqual(seen.map(query => [query.get('visitors_only'), query.get('limit')]), [['true', '1']]);
 
 	// The search narrows the list as it is typed, replaces the address and counts the chips again.
 	await tick(page, id(0)).check();
@@ -349,7 +345,7 @@ test('people on a phone: Select first, 44 px controls, a dialog that fits, and n
 	assert.ok(await act(page, 'Access level').locator('span').evaluate(el => el.getBoundingClientRect().width > 40), 'the one action keeps its name');
 	for (const control of [...await bar(page).getByRole('button').all(), tick(page, id(0)), all(page), button(page, 'Done'), button(page, 'Refresh'),
 		button(page, 'Add person'), page.getByRole('textbox', {name: 'Name of a new person'}), page.locator('label.search'),
-		...await line.locator('.chip').all(), ...await page.locator('main .sub-nav a').all(), ...await page.locator('article a.person').all()]) await big(control);
+		...await line.locator('.chip').all(), ...await page.locator('article a.person').all()]) await big(control);
 	assert.ok((await head(page).boundingBox()).height <= 64, 'the heading stays one line');
 	assert.equal(await overflow(page), 0);
 
@@ -382,14 +378,13 @@ test('people on a phone: Select first, 44 px controls, a dialog that fits, and n
 
 // --- A profile and its gallery ---
 
-// Five reference photos: the primary from a guided capture, an upload with an
-// automatic photo that was learned from it, one more automatic photo and one
-// from a named camera event. Three steps of quality.
+// Five reference photos: the primary from a guided capture, an upload, two
+// from approved events and one from a named camera event. Three steps of quality.
 const gallery = (extra = {}) => profile(0, 'Resident A', 'resident', 0, {notes: 'Lives here', images: [
 	photo(700, {is_primary: true, source: 'guided', quality_score: 0.82}),
 	photo(701, {source: 'upload', quality_score: 0.74}),
-	photo(702, {source: 'detection_auto', quality_score: 0.31, learned_from: uuid(701)}),
-	photo(703, {source: 'detection_auto', quality_score: 0.66}),
+	photo(702, {source: 'detection_confirmed', quality_score: 0.31}),
+	photo(703, {source: 'detection_confirmed', quality_score: 0.66}),
 	photo(704, {source: 'camera_event', quality_score: 0.5})
 ], ...extra});
 const home = '/people/' + id(0);
@@ -411,7 +406,7 @@ test('profile: the gallery chips count what they would show, the address survive
 		['Enlarge photo, Approved capture · quality 0.82 · camera.porch · 00000000'], 'the primary has neither Set primary nor Delete');
 	await card(page, pic(703)).getByText('Quality 0.66').waitFor();
 	await card(page, pic(703)).getByText('camera.porch · front · daylight').waitFor();
-	assert.match(await tick(page, pic(703)).getAttribute('aria-label'), /^Select photo, Automatic · quality 0\.66 · camera\.porch · 00000000$/);
+	assert.match(await tick(page, pic(703)).getAttribute('aria-label'), /^Select photo, Approved event · quality 0\.66 · camera\.porch · 00000000$/);
 	const expected = {Good: '3', Usable: '4', Low: '1'};
 	for (const [name, n] of Object.entries(expected)) assert.equal(await count(page, name), n, name);
 
@@ -428,11 +423,11 @@ test('profile: the gallery chips count what they would show, the address survive
 	// A menu chip: only the sources this gallery has, each with its count.
 	await menu(page, 'Source').click();
 	assert.deepEqual(await page.getByRole('menuitemcheckbox').evaluateAll(list => list.map(el => `${el.querySelector('.name').textContent} ${el.querySelector('.n').textContent}`)),
-		['Approved capture 1', 'Approved upload 1', 'Automatic 1', 'Named camera event 1']);
-	await item(page, /^Automatic/).click();
+		['Approved capture 1', 'Approved upload 1', 'Approved event 1', 'Named camera event 1']);
+	await item(page, /^Approved event/).click();
 	await what(page).getByText('1 of 5 reference photos matches').waitFor();
-	assert.equal(search(page).get('source'), 'detection_auto');
-	assert.equal(await menu(page, 'Source').locator('b').innerText(), 'Automatic');
+	assert.equal(search(page).get('source'), 'detection_confirmed');
+	assert.equal(await menu(page, 'Source').locator('b').innerText(), 'Approved event');
 	await page.keyboard.press('Escape');
 	assert.equal(await page.getByRole('menu').count(), 0);
 	assert.ok(await menu(page, 'Source').evaluate(el => el === document.activeElement));
@@ -473,11 +468,10 @@ test('profile: selected photos are deleted after one question that says what rec
 
 	await act(page, 'Delete').click();
 	await dialog(page).getByRole('heading', {name: 'Delete 3 reference photos of Resident A?'}).waitFor();
-	await dialog(page).getByText('This removes these 3 photos and their embeddings from the index. Automatic photos that were learned from them are removed too.').waitFor();
+	await dialog(page).getByText('This removes these 3 photos and their embeddings from the index.').waitFor();
 	await dialog(page).getByText('This cannot be undone.').waitFor();
 	assert.deepEqual(await facts(page), [
 		['Reference photos deleted', '3 of 5', false],
-		['Of them learned automatically', '1', false],
 		['Recognition of Resident A then rests on', '2 photos', false]
 	]);
 	// Cancel has the focus: Enter, and Esc, send nothing and keep the selection.
@@ -496,27 +490,26 @@ test('profile: selected photos are deleted after one question that says what rec
 	const result = toast(page, 'Deleted 2 of 3 reference photos.');
 	await result.waitFor();
 	assert.equal(await result.locator('.msg').innerText(), 'Deleted 2 of 3 reference photos. ' +
-		'1 not deleted: is the primary photo, or an automatic primary depends on it. Everything that is not done stays selected. ' +
-		'1 automatic photo learned from them was removed too.');
+		'1 not deleted: is the primary photo. Everything that is not done stays selected.');
 	assert.deepEqual(state.writes, [{path: `/people/${id(0)}/images/bulk/v1/delete`, body: {ids: [pic(701), pic(703), pic(704)]}}]);
 	// The refused photo is what is left selected, and it says why.
-	await what(page).getByText('2 reference photos', {exact: true}).waitFor();
-	assert.deepEqual(await page.locator('article').evaluateAll(list => list.map(el => el.dataset.pick)), [pic(700), pic(703)]);
+	await what(page).getByText('3 reference photos', {exact: true}).waitFor();
+	assert.deepEqual(await page.locator('article').evaluateAll(list => list.map(el => el.dataset.pick)), [pic(700), pic(702), pic(703)]);
 	assert.deepEqual(await picked(page), [pic(703)]);
-	await card(page, pic(703)).getByText('Is the primary photo, or an automatic primary depends on it').waitFor();
-	await page.getByText(/^2 reference photos · created /).waitFor();
+	await card(page, pic(703)).getByText('Is the primary photo').waitFor();
+	await page.getByText(/^3 reference photos · created /).waitFor();
 
 	await result.getByRole('button', {name: 'Show details'}).click();
 	await dialog(page).getByRole('heading', {name: 'Deleted 2 of 3 reference photos.'}).waitFor();
-	await dialog(page).getByText('Is the primary photo, or an automatic primary depends on it · 1').waitFor();
-	assert.match(await dialog(page).locator('li').innerText(), /^Automatic · quality 0\.66 · camera\.porch · 00000000$/);
+	await dialog(page).getByText('Is the primary photo · 1').waitFor();
+	assert.match(await dialog(page).locator('li').innerText(), /^Approved event · quality 0\.66 · camera\.porch · 00000000$/);
 	await dialog(page).getByRole('button', {name: 'Close'}).click();
 	await result.getByRole('button', {name: 'Dismiss'}).click();
 	assert.equal(state.writes.length, 1);
 });
 
 test('profile: a gallery of more than a hundred photos goes a hundred at a time, with a warning when none would remain', async t => {
-	const images = Array.from({length: 120}, (_, i) => photo(2000 + i, {source: i % 2 ? 'detection_auto' : 'upload'}));
+	const images = Array.from({length: 120}, (_, i) => photo(2000 + i, {source: i % 2 ? 'detection_confirmed' : 'upload'}));
 	const {page, state} = await open(t, '/people/' + id(1), {people: [profile(1, 'Resident B', 'guest', 0, {images})]});
 	await what(page).getByText('120 reference photos', {exact: true}).waitFor();
 	await all(page).check();
@@ -525,7 +518,6 @@ test('profile: a gallery of more than a hundred photos goes a hundred at a time,
 	await dialog(page).getByRole('heading', {name: 'Delete 120 reference photos of Resident B?'}).waitFor();
 	assert.deepEqual(await facts(page), [
 		['Reference photos deleted', '120 of 120', false],
-		['Of them learned automatically', '60', false],
 		['No reference photo remains: Resident B will not be recognised', '0 photos', true]
 	]);
 	await button(page, 'Delete 120 photos').click();
@@ -606,16 +598,14 @@ test('profile: one photo is deleted through the same question, another becomes t
 test('profile: deleting the profile asks once with what goes with it; Cancel and Esc send nothing', async t => {
 	const person = gallery();
 	const other = profile(1, 'Resident B', 'guest', 1);
-	const {page, state} = await open(t, home, {people: [person, other], events: [event(1, named(person)), event(2, named(person)), event(3, named(other)), event(4)]});
+	const {page, state} = await open(t, home, {people: [person, other]});
 	await what(page).getByText('5 reference photos', {exact: true}).waitFor();
 	const ask = button(page, 'Delete this profile');
 	await ask.click();
 	await dialog(page).getByRole('heading', {name: 'Delete the profile of Resident A?'}).waitFor();
 	await dialog(page).getByText('The cameras will no longer recognise Resident A.', {exact: false}).waitFor();
-	await dialog(page).getByText('Face events stay in Face events and lose this name. This cannot be undone.').waitFor();
-	await dialog(page).getByText('Counting…').waitFor({state: 'detached'});
-	assert.deepEqual(await facts(page), [['Reference photos removed', '5', false], ['Face events that lose this name', '2', true]]);
-	assert.equal(new URLSearchParams(state.facets.at(-1)).get('person_id'), id(0));
+	await dialog(page).getByText('This cannot be undone.').waitFor();
+	assert.deepEqual(await facts(page), [['Reference photos removed', '5', false]]);
 	assert.equal(await focused(page), 'Cancel');
 	await page.keyboard.press('Enter');
 	await dialog(page).waitFor({state: 'detached'});
@@ -626,17 +616,12 @@ test('profile: deleting the profile asks once with what goes with it; Cancel and
 	assert.equal(state.writes.length, 0);
 	assert.equal(state.people.length, 2);
 
-	// The count is a help, not a condition: without it the dialog says so.
-	state.away.add('/detections/facets/v1');
 	await ask.click();
-	await dialog(page).getByText('Could not be counted').waitFor();
-	assert.deepEqual((await facts(page))[1], ['Face events that lose this name', 'Could not be counted', true]);
 	await dialog(page).getByRole('button', {name: 'Delete profile', exact: true}).click();
 	await page.waitForURL(origin + '/people');
 	await toast(page, 'Deleted the profile of Resident A. 5 reference photos removed.').waitFor();
 	assert.deepEqual(state.writes, [{path: '/people/' + id(0), body: null, method: 'DELETE'}]);
 	await what(page).getByText('1 person', {exact: true}).waitFor();
-	assert.deepEqual(state.events.filter(e => e.person_id === id(0)), []);
 });
 
 test('profile: loading shows a skeleton, a failure says so with Try again, and a missing profile leads back to the list', async t => {
@@ -702,7 +687,7 @@ test('profile: the keyboard selects photos, asks to delete them and keeps out of
 	await page.keyboard.press('Escape');
 	assert.equal(await selected(page), 4, 'Esc in a field leaves the selection');
 	await menu(page, 'Source').click();
-	await item(page, /^Automatic/).waitFor();
+	await item(page, /^Approved event/).waitFor();
 	for (const key of ['x', 'Delete']) await page.keyboard.press(key);
 	assert.equal(await dialog(page).count(), 0);
 	await page.keyboard.press('Escape');
@@ -751,7 +736,7 @@ test('profile on a phone: Select first, 44 px controls, a question that fits, an
 		page.getByRole('link', {name: 'People', exact: true}).first(), page.getByLabel('Access level'), page.getByLabel('Notes'), button(page, 'Save'),
 		button(page, 'Guide a new photo'), page.locator('details.upload summary'), button(page, 'Delete this profile'),
 		...await card(page, pic(701)).locator('.acts').getByRole('button').all(),
-		...await line.locator('.chip').all(), ...await page.locator('main .sub-nav a').all()]) await big(control);
+		...await line.locator('.chip').all()]) await big(control);
 	assert.ok((await head(page).boundingBox()).height <= 64, 'the heading stays one line');
 	assert.equal(await overflow(page), 0);
 
@@ -780,7 +765,7 @@ test('profile on a phone: Select first, 44 px controls, a question that fits, an
 	for (const control of [button(page, 'Enroll image'), ...await card(page, pic(701)).locator('.acts').getByRole('button').all()]) await big(control);
 });
 
-// --- The single-face dialogs ---
+// --- The dialogs of a profile ---
 
 const fits = async (page, width) => {
 	const box = await dialog(page).locator('.ui').first().boundingBox();
@@ -788,20 +773,9 @@ const fits = async (page, width) => {
 };
 const order = page => dialog(page).locator('.buttons button').evaluateAll(list => list.map(el => [el.textContent.trim(), el.classList.contains('primary')]));
 
-/** The single-face routes the dialogs read: one preview, one visit's appearances, the home cameras and one guided still.
- *  `sent` collects whatever would label, ignore or save; a still that is asked for or thrown away is counted in `stills`. */
-async function single(page, state, sent, stills = []) {
-	await page.route('**/face/detections/*/review/v2', route => {
-		if (route.request().method() !== 'GET') { sent.push(route.request().url()); return route.abort(); }
-		const key = new URL(route.request().url()).pathname.split('/').at(-3);
-		return route.fulfill({json: {id: key, revision: 0, review_state: 'auto', person_id: null, person_name: null, actions: ['label', 'dismiss'],
-			undo: null, crop_jpeg: state.crop, evidence_id: 'a1'.repeat(32), embedding_contributed: false}});
-	});
-	await page.route('**/face/detections/*/related/v1*', route => {
-		if (route.request().method() !== 'GET') { sent.push(route.request().url()); return route.abort(); }
-		return route.fulfill({json: {token: uuid(2), items: [2, 31, 32].map((n, i) => ({id: uuid(n), camera: 'camera.porch',
-			captured_at: '2026-01-05T10:0' + i + ':00.000Z', review_state: 'auto', revision: 0, evidence_id: 'a1'.repeat(32), crop_jpeg: state.crop}))}});
-	});
+/** The routes the guide reads: the home cameras and one guided still.
+ *  `sent` collects whatever would save; a still that is asked for or thrown away is counted in `stills`. */
+async function guided(page, state, sent, stills = []) {
 	await page.route('**/face/cameras', route => route.fulfill({json: [{camera_entity: 'camera.porch', camera_exists: true}, {camera_entity: 'camera.drive', camera_exists: true}]}));
 	await page.route('**/face/people/*/gallery/v1', route => {
 		if (route.request().method() === 'GET') return route.fallback();
@@ -813,69 +787,18 @@ async function single(page, state, sent, stills = []) {
 	});
 }
 
-test('dialogs: one face and its related appearances are reviewed on the shared sheet, the safe button first, and nothing is sent before the last step', async t => {
-	const people = [profile(0, 'Resident A', 'resident', 1)];
-	const events = [event(1), event(2, {appearances: 3, group_revision: 'a1'.repeat(32)})];
-	const {page, state} = await open(t, '/people/unknowns', {people, events});
-	const sent = [];
-	await single(page, state, sent);
-
-	// One face: the sheet, a field and buttons of the shared kind, and Back before the button that saves.
-	await button(page, 'Review face').first().click();
-	const label = page.getByRole('combobox', {name: 'Label this face'});
-	await label.selectOption('new');
-	assert.equal(await dialog(page).locator('section.ui.sheet').count(), 1);
-	const name = dialog(page).getByLabel('New person name');
-	assert.ok(await name.evaluate(el => el.classList.contains('field') && el.offsetHeight >= 44 && parseFloat(getComputedStyle(el).fontSize) >= 16));
-	assert.ok(await dialog(page).getByRole('button').evaluateAll(list => list.every(el => el.classList.contains('btn'))));
-	assert.ok(await button(page, 'Review label').isDisabled());
-	// A key that acts on the list behind does nothing under the dialog.
-	await dialog(page).getByRole('heading').focus();
-	await page.keyboard.press('x');
-	await page.keyboard.press('Control+a');
-	assert.equal(await selected(page), 0);
-	await label.selectOption(id(0));
-	await button(page, 'Review label').click();
-	await dialog(page).getByText('Label this face as').waitFor();
-	assert.deepEqual(await order(page), [['Back', false], ['Save label', true]]);
-	await button(page, 'Back').click();
-	await button(page, 'Close').click();
-	assert.equal(await dialog(page).count(), 0);
-
-	// The appearances of one visit: each is a named checkbox, only the face itself is in at first, and a chosen row is marked.
-	await button(page, 'Related appearances').click();
-	assert.equal(await dialog(page).locator('section.ui.sheet').count(), 1);
-	const boxes = dialog(page).getByRole('checkbox');
-	await dialog(page).getByText('1 selected · 2 excluded').waitFor();
-	assert.equal(await boxes.count(), 3);
-	assert.match(await boxes.first().getAttribute('aria-label'), /^camera\.porch, .+, 00000000$/);
-	assert.equal(await dialog(page).locator('.pick input').count(), 3);
-	await boxes.nth(2).focus();
-	await page.keyboard.press('Space');
-	await dialog(page).getByText('2 selected · 1 excluded').waitFor();
-	assert.equal(await dialog(page).locator('.item[data-picked]').count(), 2);
-	assert.equal(await selected(page), 0);
-	assert.deepEqual(await order(page), [['Ignore selected', false], ['Label selected', true]]);
-	assert.ok(await button(page, 'Label selected').isDisabled());
-	await button(page, 'Ignore selected').click();
-	assert.deepEqual(await order(page), [['Back', false], ['Confirm changes', true]]);
-	await button(page, 'Back').click();
-	await page.keyboard.press('Escape');
-	assert.equal(await dialog(page).count(), 0);
-	assert.deepEqual(sent, []);
-	assert.deepEqual(state.writes, []);
-});
-
 test('dialogs: the guide to a new photo and the enlarged photo use the shared sheet and buttons, and a still is only saved with consent', async t => {
 	const {page, state} = await open(t, home, {people: [gallery()]});
 	const sent = [], stills = [];
-	await single(page, state, sent, stills);
+	await guided(page, state, sent, stills);
 
 	// Coverage is one panel of the page, with the guide as its main button.
 	const coverage = page.getByRole('region', {name: 'Reference coverage'});
 	assert.ok(await coverage.evaluate(el => el.classList.contains('panel')));
 	await coverage.getByRole('button', {name: 'Guide a new photo'}).click();
 	assert.equal(await dialog(page).locator('section.ui.sheet').count(), 1);
+	// The home cameras are read first.
+	await button(page, 'Capture one photo').waitFor();
 	assert.deepEqual(await order(page), [['Cancel', false], ['Capture one photo', true]]);
 	assert.ok(await button(page, 'Capture one photo').isDisabled());
 	assert.deepEqual(stills, []);
@@ -907,27 +830,10 @@ test('dialogs: the guide to a new photo and the enlarged photo use the shared sh
 });
 
 test('dialogs on a phone: each fits 390 and 320 px with 44 px controls', async t => {
-	const people = [gallery()];
-	const events = [event(1), event(2, {appearances: 3, group_revision: 'a1'.repeat(32)})];
-	const {page, state} = await open(t, '/people/unknowns', {people, events}, {width: 390, touch: true});
-	await single(page, state, []);
+	const {page, state} = await open(t, home, {people: [gallery()]}, {width: 390, touch: true});
+	await guided(page, state, []);
 	for (const width of [390, 320]) {
 		await page.setViewportSize({width, height: 760});
-		await page.goto(origin + '/people/unknowns');
-		await button(page, 'Review face').first().tap();
-		await page.getByRole('combobox', {name: 'Label this face'}).selectOption('new');
-		await fits(page, width);
-		for (const control of [...await dialog(page).getByRole('button').all(), dialog(page).getByLabel('New person name')]) await big(control, 'review ' + width);
-		await button(page, 'Close').tap();
-
-		await button(page, 'Related appearances').tap();
-		await dialog(page).getByText('1 selected · 2 excluded').waitFor();
-		await fits(page, width);
-		for (const control of [...await dialog(page).getByRole('button').all(), ...await dialog(page).locator('.pick').all()]) await big(control, 'related ' + width);
-		await dialog(page).locator('.pick').nth(1).tap();
-		await dialog(page).getByText('2 selected · 1 excluded').waitFor();
-		await button(page, 'Close').tap();
-
 		await page.goto(origin + home);
 		await button(page, 'Guide a new photo').tap();
 		await dialog(page).getByRole('combobox', {name: 'Home camera'}).selectOption('camera.porch');

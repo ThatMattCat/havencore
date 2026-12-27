@@ -113,12 +113,11 @@ Both response shapes include the served-model name (`model`) so the dashboard ca
 
 The `/api/` location in nginx is sized for these uploads — see [Nginx Gateway → Upload size caps](../nginx/README.md#upload-size-caps).
 
-### Autonomy face-trigger scene description
+### Autonomy scene description
 
-The autonomy engine's face-trigger triage drives the vision model on every camera event:
+The autonomy engine's `watch_llm` triage can drive the vision model on an event that carries a snapshot:
 
-- **`watch_llm` gather step.** When an agenda item sets `gather.scene_description: true`, the handler extracts a snapshot URL from the trigger event (preferring `event.sensor_event.snapshot_url`, falling back to `event.payload.snapshot_url`), calls `query_multimodal_api` against it, and threads the description into the triage LLM's user prompt as a `## scene_description` block. Per-seed `gather.scene_description_prompt` overrides the default.
-- **Default seeds.** All three `face_*_triage` seeds in `selene_agent/autonomy/seeds/camera_events.py` ship with `scene_description: true`. `face_no_face_triage` ships with a tailored prompt biased toward the disambiguation that seed exists for (resident vs. pet vs. delivery driver vs. wildlife).
+- **`watch_llm` gather step.** When an agenda item sets `gather.scene_description: true`, the handler extracts a snapshot URL from the trigger event (preferring `event.sensor_event.snapshot_url`, falling back to `event.payload.snapshot_url`), calls `query_multimodal_api` against it, and threads the description into the triage LLM's user prompt as a `## scene_description` block. Per-item `gather.scene_description_prompt` overrides the default. No seeded item sets it.
 - **Failure mode is bounded.** The vision call is wrapped in `_safe_tool`, so a vision-LLM outage or a 404 snapshot path drops a `<tool ... failed>` string into the gather instead of blocking the triage. The triage LLM still gets to judge on the rest of the gather.
 
 See [autonomy/cameras.md](../agent/autonomy/cameras.md#vision-ai-scene-description) for the watch_llm gather schema and worked examples.

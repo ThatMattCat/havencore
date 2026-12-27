@@ -16,6 +16,7 @@ Forward-looking items that aren't in-flight. Each bullet is a seed for a later p
 
 ## Agent tool surface — additions
 
+- **Camera-event tools.** Selene has no tool that says who is at a door or who came by. The [face tools](services/agent/tools/face.md) cover the people gallery only. Design tools over the camera worker's recorded events (`/api/camera-events/*`: who, where, when, verdict) before building any.
 - **Todo / shopping list tool over HA's `todo.*` services.** *Coordinate with the companion app's list screen* — the LLM-facing tool and the human-facing list display are joint work, no point shipping one without the other. Ship them in the same pass: dedicated tool (or small tool family) in `mcp_homeassistant_tools/` with list-name + item-text params over `todo.add_item` / `todo.remove_item` / `todo.get_items`, alongside the app screen that renders/checks-off the same lists. Check which `todo.*` list entities exist in the target HA instance before committing to the param shape.
 - **`web_quick_answer` — additive convenience over `brave_search` + `fetch`.** Keep both primitives; add a convenience tool that runs a search and auto-fetches the top result's body in one call. Saves a round trip on the common "look something up" path, which matters on a local model. Not a replacement — when the model wants result #3 or wants to inspect titles before fetching, it still uses the primitives.
 - **Direct CalDav access for calendar edit/delete.** `ha_create_calendar_event` works against HA's CalDav integration, but `ha_update_calendar_event` / `ha_delete_calendar_event` are currently hidden because HA's CalDav integration doesn't declare the `UPDATE_EVENT` / `DELETE_EVENT` features — the WS commands always fail. The underlying CalDav protocol fully supports PUT/DELETE on events by `uid`; the limitation is HA's wrapper. Path forward: bypass HA and talk to the CalDav server directly via the [`caldav` Python lib](https://github.com/python-caldav/caldav), with URL + creds added to the agent's env (likely the same ones HA already uses). Handler methods `_update_calendar_event` / `_delete_calendar_event` and their dispatch branches in `mcp_homeassistant_tools/mcp_server.py` are kept as dead code so re-enabling is just a Tool() restore once the backing transport is swapped. Decide alongside the Android companion app — that work also has to pick a calendar transport, and using one shared CalDav client would be cleanest.
@@ -257,29 +258,23 @@ cameras. Frigate stays the independent recorder. Build in this order:
    list view on the dashboard and in the Android app: delete events, delete
    or label unknown faces, and the like. Bulk delete asks once and says how
    many items it will remove.
-   Built on 2026-12-25 for the People lists, server and logic only: the
-   face service filters and pages the face event history and takes
+   For the People lists the face service takes
    [explicit selections](services/face-recognition/README.md#explicit-selections)
-   (delete unlinked events, label or ignore open reviews, delete
-   reference photos, set access levels), each item with the single
+   (delete reference photos, set access levels), each item with the single
    action's checks and its own result. The agent
    [relays them](api-reference.md#explicit-selections) for the dashboard
    only. The dashboard has the selection, URL filter and chunked-run
    modules under `services/agent/frontend/src/lib/bulk` and
    `src/lib/people`. Still open:
-   - The People pages that use them shipped on 2026-12-26 on the
+   - The People pages that use them are on the
      dashboard's shared parts, as step 13 of the
      [approved Cameras design](design/cameras-ui/README.md#step-13-as-built):
-     filter chips with counts, checkboxes, select all shown and all that
-     match (up to 5,000 face events), one confirmation, progress with
-     Stop and a result that says why each remaining item was left. Bulk
-     label, ignore, undo and delete on Face events and Needs review; one
-     access level for several profiles; reference photos deleted
-     together.
+     filter chips with counts, checkboxes, select all shown, one
+     confirmation, progress with Stop and a result that says why each
+     remaining item was left. One access level for several profiles;
+     reference photos deleted together.
    - Profiles have no bulk delete. Deleting a person removes every photo
      and embedding, so it stays a single, named decision.
-   - A named sighting has no delete, single or bulk. It expires by
-     retention.
    - The dashboard's Events list has both since 2026-12-25, as steps 4
      and 5 of the [approved Cameras design](design/cameras-ui/README.md):
      filters by verdict, content (person, vehicle, animal), who

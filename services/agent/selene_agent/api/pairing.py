@@ -20,9 +20,7 @@ from selene_agent.api import (
     event_playback,
     face,
     face_gallery,
-    face_review,
     operations,
-    review_groups,
     room_audio,
     rooms,
     speakers,
@@ -410,7 +408,7 @@ async def notification_detail(notification: UUID, device: Paired):
 
 async def people_reader(device: Paired) -> Device:
     if device.display or device.people_access not in ("read", "review"):
-        raise HTTPException(403, "Household history access required", headers=_no_store)
+        raise HTTPException(403, "Household profile access required", headers=_no_store)
     return device
 
 
@@ -440,46 +438,6 @@ async def change_gallery(person_id: UUID, body: face_gallery.Change, device: Peo
 @router.get("/people/{person_id}/images/{image_id}")
 async def gallery_photo(person_id: UUID, image_id: UUID, device: PeopleReader):
     return await visitors.photo(device, person_id, image_id)
-
-
-@router.get("/detections")
-async def timeline(device: PeopleReader, filters: Annotated[visitors.Filters, Query()]):
-    return await visitors.timeline(device, filters)
-
-
-@router.get("/detections/{event}/snapshot")
-async def detection_snapshot(event: UUID, device: PeopleReader):
-    return await visitors.history_image(device, event)
-
-
-@router.post("/detections/{event}/review")
-async def review_detection(event: UUID, device: PeopleReader, review: visitors.Review):
-    return await visitors.review_unknown(device, event, review)
-
-
-@router.get("/detections/{event}/related/v1")
-async def related_appearances(event: UUID, device: PeopleReader, group_revision: str = Query(pattern="^[a-f0-9]{64}$")):
-    return await review_groups.related(face.FACE_REC_API_BASE, event, group_revision=group_revision, device=device)
-
-
-@router.post("/detections/{event}/related/v1")
-async def review_appearances(event: UUID, device: PeopleReader, body: review_groups.Batch):
-    return await review_groups.related(face.FACE_REC_API_BASE, event, body=body, device=device)
-
-
-@router.post("/detections/cleanup/v1")
-async def preview_cleanup(body: review_groups.Scope, device: PeopleReader):
-    return await review_groups.cleanup(face.FACE_REC_API_BASE, body, device=device)
-
-
-@router.get("/detections/{event}/review/v2")
-async def preview_detection_review(event: UUID, device: PeopleReader):
-    return await face_review.forward(face.FACE_REC_API_BASE, event, device=device)
-
-
-@router.post("/detections/{event}/review/v2")
-async def apply_detection_review(event: UUID, device: PeopleReader, body: face_review.Action):
-    return await face_review.forward(face.FACE_REC_API_BASE, event, body, device=device)
 
 
 @router.get("/receivers")

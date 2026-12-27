@@ -971,50 +971,22 @@ event, an empty camera, a phone) and `tests/zones-logic.test.js` (9).
 
 ### Step 13, as built
 
-The four People pages use the shared parts of step 2 and the selection,
+The two People pages use the shared parts of step 2 and the selection,
 filter and chunked-run modules of `lib/bulk`. Their own parts are in
 `lib/people`: `SelectList` (the heading with its checkbox, the cards, the
-bulk bar), `PickCard`, `ChipLine` and `FormChip` (a chip that opens a small
-form: dates, quality, page size), `DetectionBulk` (label, ignore, undo and
-delete over face events), `BulkFaceReview`, `BulkResult`, `PeopleHeader`,
-and the words in `actions.js`, `words.js` and `jobs.js`.
+bulk bar), `PickCard`, `ChipLine`, `BulkResult`, `PeopleHeader`, and the
+words in `actions.js`, `words.js`, `filters.js` and `jobs.js`.
 
-- **Face events** (`/people/detections`). Chips for the review state
-  (Automatic, Confirmed, Ignored, Pending) and the outcome (Identified,
-  Unmatched, Uncertain, No usable face), menus for Person and Camera, and
-  **More** for a range of days, the quality and the page size. The face
-  service filters and counts; every count is what the chip would show
-  with the other groups as they are. The filters are in the address, a
-  change replaces it and clears the selection. Cards are selected by
+- **People** (`/people`). A search (`/` focuses it, Esc clears it) and
+  chips for the access level and for profiles with and without reference
+  photos, all in the address and counted over the directory. A change
+  replaces the address and clears the selection. Cards are selected by
   their checkbox (on hover or focus, always while anything is selected),
   Shift-click for a range, `x`, Shift `x`, Ctrl A, or on a phone after
   **Select** or a long press. The heading's checkbox selects everything
-  shown, and then offers **Select all N that match**.
-  - **Label** and **Ignore** open one dialog with every selected open
-    face as the crop the review is bound to; any can be left out, then
-    one confirmation. Each face still gets its own preview, command and
-    receipt, 25 to a request.
-  - **Undo review** takes back the reviews of the selected faces, and a
-    label's or an ignore's toast offers the same as Undo.
-  - **Delete** asks once and says how many selected events have a name
-    and are kept; the others go 200 to a request.
-  - More than six items show progress with **Stop**. A lost or
-    incomplete reply stops the run and sends nothing more. The result is
-    one sentence; what was not done stays selected and says why on its
-    card, and "Show details" lists it.
-- **Needs review** (`/people/unknowns`). The queue is short (100 at a
-  time) and filtered where it is shown: chips for the face quality (Good,
-  Usable, Low), a Camera menu and **More** for days. The same selection
-  and the same Label, Ignore and Delete, with a new profile made by the
-  first label that succeeds. **Rescan faces** and the cleanup of unlinked
-  activity ask in the shared dialog with their totals as facts; the typed
-  `DELETE` is gone.
-- **People** (`/people`). A search (`/` focuses it, Esc clears it) and
-  chips for the access level and for profiles with and without reference
-  photos, all in the address and counted over the directory. Selected
-  profiles get **one access level** after one question that says who
-  changes from what and who has it already, 100 to a request. A profile is
-  added by name from the page.
+  shown. Selected profiles get **one access level** after one question
+  that says who changes from what and who has it already, 100 to a
+  request. A profile is added by name from the page.
 - **A profile** (`/people/[id]`). The gallery has chips for the photo
   quality and a Source menu, in the address. Photos are selected like
   cards and **deleted together** after one question that says what
@@ -1022,42 +994,38 @@ and the words in `actions.js`, `words.js` and `jobs.js`.
   100 to a request. The primary photo cannot be selected. One photo's own
   delete asks the same question. Deleting the profile asks once with what
   goes with it.
-- **Dialogs.** One face and its related appearances (`FaceReview`,
-  `RelatedReview`), the guide to a new photo (`ReferenceGuide`) and the
+- **Runs.** More than six items show progress with **Stop**. A lost or
+  incomplete reply stops the run and sends nothing more. The result is
+  one sentence; what was not done stays selected and says why on its
+  card, and "Show details" lists it.
+- **Dialogs.** The guide to a new photo (`ReferenceGuide`) and the
   enlarged photo (`ImageLightbox`) use the shared sheet and buttons, the
   safe button first, named checkboxes, and send nothing before their last
-  step. No native `confirm()` or `prompt()` is left on these pages.
+  step. No native `confirm()` or `prompt()` is on these pages.
 - **States.** Every list has a skeleton while it loads, "could not be
   read" with Try again, and an empty state that says what to do. Results
   and failures are toasts.
 
 Changes of plan:
 
-- **One value per chip group.** The face service's routes take one review
-  state, one outcome, one person and one camera, so a chip replaces the
-  choice in its group instead of adding to it.
-- **No text search on face events.** The service has none; Person and
-  Camera are menus. The People list has one, since it is short and
-  filtered in the page.
-- **Cards in a grid**, not rows: a face needs its crop at a size that can
-  be judged.
-- **Requests are chunked**: 200 face events, 25 reviews, 100 photos or
-  profiles each, one chunk at a time, in the page. Closing the tab stops a
-  run where it is; what was done stays done.
-- **"All that match" holds at most 5,000 face events.** The page asks the
-  service for the matching keys once and works on those.
-- **Profiles have no bulk delete**, and a named sighting no delete at all.
+- **One value per chip group.** A chip replaces the choice in its group
+  instead of adding to it.
+- **Cards in a grid**, not rows: a face needs its picture at a size that
+  can be judged.
+- **Requests are chunked**: 100 photos or profiles each, one chunk at a
+  time, in the page. Closing the tab stops a run where it is; what was
+  done stays done.
+- **Profiles have no bulk delete.**
 
-Reconciled at the merge (2026-12-26), in the shared parts: an open filter
-menu or form has the keys from the moment it opens (`lib/ui/keys.js`), so
-Esc closes it and leaves the selection, also while the focus is still on
-its chip; the bulk bar is the one place that clears a selection on Esc; a
-toast that stays gives the page its height at the end, so no control is
-kept under it.
+In the shared parts: an open filter menu or form has the keys from the
+moment it opens (`lib/ui/keys.js`), so Esc closes it and leaves the
+selection, also while the focus is still on its chip; the bulk bar is the
+one place that clears a selection on Esc; a toast that stays gives the
+page its height at the end, so no control is kept under it.
 
-Tests: `tests/people-bulk.test.js` (13, against `tests/people-harness.js`,
-an in-memory face service), `tests/people-profiles.test.js` (17),
-`tests/people-logic.test.js` (24) and the People parts of
+Tests: `tests/people-profiles.test.js` (16, against
+`tests/people-harness.js`, an in-memory face service),
+`tests/people-logic.test.js` (11) and the People parts of
 `tests/dashboard.test.js`.
 
 ### Step 14, as built
@@ -1074,28 +1042,23 @@ What was off, and is fixed:
 - **Pages moved while they loaded.** Measured as layout shift (0.1 is
   the usual limit for "good"), before and after: Events at 768 px 0.84
   to 0.01; Live on a phone 0.56 to 0.04; Settings 0.18 to 0.03 (0.46 to
-  0.02 on a phone); Zones from an event on a phone 0.34 to 0.02; Face
-  events 0.50 to 0.06; Needs review 0.44 to 0.04; a profile on a phone
+  0.02 on a phone); Zones from an event on a phone 0.34 to 0.02; a profile on a phone
   0.19 to 0.02. The causes: the Cameras header's status line grew when
   it got a link and pushed the view links to a new row (below two panes
   they now have their own row); filter chips and their counts arrived
   after the list (a count's place is held at the width of the number it
   showed on the last visit, kept in `localStorage` for the fixed chips
   only, never a menu's names; the People pages hold the chip line's place
-  without showing a filter before there is a list). On the deployed Face
-  events page with the counts 1.5 s late, the three-digit counts took the
-  chips from one row to two at 1920 px, a shift of 0.44; with the width
-  remembered, none;
+  without showing a filter before there is a list);
   the Settings panels, the Zones editor and a profile's Reference
   coverage stood in at another size than their content (the waits are
   laid out like what they stand for, with as many camera rows as the
-  last visit saw, kept in `localStorage`); a face event's card grew when
-  its photo arrived and "Review face" appeared (its place is held).
+  last visit saw, kept in `localStorage`).
 - **A tablet had a phone's fingers and a desktop's targets.** The 44 px
   sizes sat under `max-width: 640px` only. A touch screen of any width
   (`hover: none` and `pointer: coarse`) now gets them: the shared parts
   in `ui.css`, the view links, the Zones editor, a profile's upload, the
-  day's "Select day", a face event's name.
+  day's "Select day".
 - **Sizes off the type scale**: 10, 13.5 and 14.5 px and `rem` values
   between steps are now 10.5, 13, 14, 12, 12.5, 15 and 17 px (the mock-up
   itself has 13.5 px in two places; the proposal's scale wins).
@@ -1118,14 +1081,14 @@ What was off, and is fixed:
 - **The font arrived a frame after the first paint.** Text first set in
   the stand-in font is wider, so a row of chips wrapped one way and then
   the other and the list under it moved: 0.45 on the deployed Events page
-  at 768 px, 0.27 on Face events at 1920 px. The first paint of the whole
+  at 768 px. The first paint of the whole
   dashboard now waits for the font, 300 ms at most
   (`src/routes/+layout.js`); it was ready 25 to 30 ms after it was asked
   for.
 
 All of the above was measured again with every answer 800 ms late, on a
-second visit, on eleven pages at the four widths: every page is at or
-under 0.05.
+second visit, on every Cameras and People page at the four widths: every
+page is at or under 0.05.
 
 Checked and found right: no "Clear" or "Fluent" for a stream on any page;
 no running animation under reduced motion; nothing scrolls sideways at
@@ -1155,30 +1118,17 @@ Left, with the reason:
   visit (the others 270 to 340 KB), since the event view and its player
   load with the list. Loading them when an event opens would delay the
   first open; not done.
-- **A first visit in a browser that has never shown the page** has no
-  remembered count widths. On Face events the counts, which were asked
-  for after the list had answered, then took the chips from one row to
-  two under the cards (0.47 on the deployed page at 1920 px). Closed on
-  2026-12-26: the counts are asked for beside the list, the first cards
-  wait up to 400 ms for them, and with nothing remembered the chips wait
-  as a line of their own height until the counts are in. With invented
-  faces at the width where the counts wrap the chips (1720 px) it was
-  0.57 to 0.72 and is 0.04, whichever answers first. An older face
-  service refuses the counts (404), which costs one request and changes
-  nothing else.
 - **Swipe to delete** is not built, as decided.
 
-The built dashboard: 149 files, 1,417 KB (514 KB gzip) under
-`_app/immutable`; 1,406 KB (511 KB) before this step, and 1,281 KB (449 KB)
-before steps 12 and 13.
+The built dashboard: 136 files, 1,379 KB (489 KB gzip) under
+`_app/immutable`.
 
 Tests: `tests/polish.test.js` (4: axe with nothing serious or critical,
-no sideways scroll, the type scale and the streams' names on fifteen
+no sideways scroll, the type scale and the streams' names on nineteen
 pages and states at 1440 and 390 px and on each page while it loads; 44 px
 controls at 390 and 768 px with touch), one more in
-`tests/cameras-paging.test.js` (the restart), one in
-`tests/event-view.test.js` (the second `f`) and one in
-`tests/people-bulk.test.js` (a count's remembered width). 299 in all.
+`tests/cameras-paging.test.js` (the restart) and one in
+`tests/event-view.test.js` (the second `f`). 290 in all.
 
 ### Notifications, as built
 

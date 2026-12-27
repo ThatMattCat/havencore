@@ -1,19 +1,28 @@
 """Private gallery reads and one-shot enrollment. Pairing credentials stop here."""
 
-from datetime import datetime
+import base64
 from typing import Annotated, Literal
 from uuid import UUID
 
 import aiohttp
 import asyncpg
+from fastapi import HTTPException
 from fastapi.responses import JSONResponse
-from pydantic import Field, StrictBool, StrictInt
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt
 
-from selene_agent.api import face_review, review_groups
-from selene_agent.api.face_review import fail
-from selene_agent.api.review_groups import Strict
 from selene_agent.utils.conversation_db import conversation_db
 from selene_agent.utils.device_registry import CAMERA_ENTITY
+
+NO_STORE = {"Cache-Control": "private, no-store"}
+
+
+def fail(status=502):
+    raise HTTPException(status, "Face service unavailable. Refresh and check the saved result.",
+                        headers=NO_STORE)
+
+
+class Strict(BaseModel):
+    model_config = ConfigDict(extra="forbid")
 
 
 class Sample(Strict):
@@ -35,19 +44,7 @@ class Save(Sample):
     proof: str = Field(pattern="^[a-f0-9]{64}$")
 
 
-class Skip(Strict):
-    action: Literal["skip"]
-    detection_id: UUID
-    expected_revision: int = Field(strict=True, ge=0)
-
-
-class Approve(Strict):
-    action: Literal["approve"]
-    detection_id: UUID
-    command: face_review.Action
-
-
-Change = Annotated[Capture | Discard | Save | Skip | Approve, Field(discriminator="action")]
+Change = Annotated[Capture | Discard | Save, Field(discriminator="action")]
 
 
 class Conditions(Strict):
@@ -60,25 +57,10 @@ class Conditions(Strict):
 class Image(Strict):
     id: UUID
     source: str
-    detection_id: UUID | None
     is_primary: StrictBool
-    automatic: StrictBool
     available: StrictBool
     camera: str | None
     conditions: Conditions
-
-
-class Suggestion(Strict):
-    detection_id: UUID
-    revision: int = Field(strict=True, ge=0)
-    review_state: Literal["auto", "confirmed"]
-    camera: str
-    captured_at: datetime
-    conditions: Conditions
-    reason: Literal["weak_match", "review_only", "gallery_full", "unverified_basis"]
-    quality_score: float
-    similarity: float
-    expires_at: datetime
 
 
 Tag = Literal["front", "left", "right", "day", "ir", "outdoor", "hat"]
@@ -90,7 +72,6 @@ class Summary(Strict):
     coverage: dict[Tag, StrictInt]
     missing: list[Tag]
     cameras: dict[str, StrictInt]
-    suggestions: list[Suggestion] = Field(max_length=5)
 
 
 class Preview(Sample):
@@ -107,9 +88,8 @@ async def _access(device, change):
         return
     if device.display or device.people_access not in ("read", "review"):
         fail(403)
-    if change and device.people_access != "review":
-        fail(403)
-    if isinstance(change, Sample) and (not device.people_enroll or change.camera not in device.cameras):
+    if change and (device.people_access != "review" or not device.people_enroll
+                   or change.camera not in device.cameras):
         fail(403)
     if not await conversation_db.pool.fetchval("""
         SELECT people_access=$2 AND people_enroll=$3 AND cameras=$4
@@ -123,46 +103,37 @@ async def _checked(person, device, change, data):
         gallery = Summary.model_validate(data)
         if gallery.person_id != person:
             fail()
-        can_review = not device or device.people_access == "review"
-        if not can_review:
-            gallery.suggestions = []
-        return dict(gallery.model_dump(mode="json"), can_review=can_review,
-                    capture_cameras=device.cameras if device and device.people_enroll and can_review else [])
-    if isinstance(change, Approve):
-        return await face_review._verify(change.detection_id, change.command,
-                                         device.pairing_id if device else None, data)
-    expected = dict(person_id=str(person), action=change.action)
-    if isinstance(change, Skip):
-        expected.update(detection_id=str(change.detection_id))
-        if await conversation_db.pool.fetchval("SELECT 1 FROM face_suggestions WHERE detection_id=$1",
-                                                change.detection_id):
+        result = gallery.model_dump(mode="json", exclude={"cameras"})
+        if device:
+            # The phone requires this field. No reference is added automatically.
+            for image in result["images"]:
+                image["automatic"] = False
+        guided = device and device.people_enroll and device.people_access == "review"
+        return dict(result, capture_cameras=device.cameras if guided else [])
+    expected = dict(person_id=str(person), action=change.action,
+                    sample_id=str(change.sample_id), camera=change.camera)
+    if isinstance(change, Capture):
+        preview = Preview.model_validate(data)
+        if preview.conditions.hat != change.hat or any(data[k] != v for k, v in expected.items()):
+            fail()
+        photo = base64.b64decode(preview.crop_jpeg, validate=True)
+        if not photo.startswith(b"\xff\xd8") or not photo.endswith(b"\xff\xd9"):
+            fail()
+        return preview.model_dump(mode="json")
+    if isinstance(change, Save):
+        reference = UUID(data["reference_id"])
+        if not await conversation_db.pool.fetchval("""
+            SELECT 1 FROM face_images WHERE id=$1 AND person_id=$2 AND source='guided'
+            AND subject->>'camera'=$3
+        """, reference, person, change.camera):
             fail(409)
-    else:
-        expected.update(sample_id=str(change.sample_id), camera=change.camera)
-        if isinstance(change, Capture):
-            preview = Preview.model_validate(data)
-            if preview.conditions.hat != change.hat or any(data[k] != v for k, v in expected.items()):
-                fail()
-            review_groups._jpeg(preview.crop_jpeg)
-            return preview.model_dump(mode="json")
-        if isinstance(change, Save):
-            reference = UUID(data["reference_id"])
-            if not await conversation_db.pool.fetchval("""
-                SELECT 1 FROM face_images WHERE id=$1 AND person_id=$2 AND source='guided'
-                AND subject->>'camera'=$3 AND detection_id IS NULL
-            """, reference, person, change.camera):
-                fail(409)
-            expected.update(reference_id=str(reference))
+        expected.update(reference_id=str(reference))
     if data != expected:
         fail()
     return expected
 
 
 async def forward(base, person, change=None, device=None):
-    if isinstance(change, Approve) and (
-        change.command.action != "add_reference" or change.command.person_id != person
-    ):
-        fail(422)
     headers = {"X-Haven-Review-Phone": str(device.pairing_id)} if device else {}
     try:
         await _access(device, change)
@@ -177,6 +148,6 @@ async def forward(base, person, change=None, device=None):
                 data = await response.json()
         result = await _checked(person, device, change, data)
         await _access(device, change)
-        return JSONResponse(result, headers={"Cache-Control": "private, no-store"})
+        return JSONResponse(result, headers=NO_STORE)
     except (aiohttp.ClientError, TimeoutError, ValueError, TypeError, KeyError, AttributeError, asyncpg.PostgresError):
         fail()

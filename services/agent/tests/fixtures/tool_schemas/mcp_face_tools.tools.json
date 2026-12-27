@@ -28,24 +28,6 @@
     "name": "face_list_known_people"
   },
   {
-    "description": "List face detections from the last `hours` hours, newest first. Optionally restrict to one camera. Returns up to 50 entries.",
-    "inputSchema": {
-      "properties": {
-        "camera": {
-          "description": "Optional camera filter",
-          "type": "string"
-        },
-        "hours": {
-          "default": 24,
-          "minimum": 0.1,
-          "type": "number"
-        }
-      },
-      "type": "object"
-    },
-    "name": "face_recent_visitors"
-  },
-  {
     "description": "Set a person's access_level to one of: unknown, resident, guest, blocked. Stored for future automation policies \u2014 v1 has no enforcer.",
     "inputSchema": {
       "properties": {
@@ -69,21 +51,5 @@
       "type": "object"
     },
     "name": "face_set_access_level"
-  },
-  {
-    "description": "Most recent face detection on `camera` within the last 60 seconds. Returns the matched person's name (or 'unknown' if a face was seen but not identified), confidence, and timestamp. `camera` is fuzzy-matched against the configured camera entity_ids \u2014 pass a friendly name like 'front door' or the full entity_id.",
-    "inputSchema": {
-      "properties": {
-        "camera": {
-          "description": "Camera entity_id or alias",
-          "type": "string"
-        }
-      },
-      "required": [
-        "camera"
-      ],
-      "type": "object"
-    },
-    "name": "face_who_is_at"
   }
 ]

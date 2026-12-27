@@ -201,7 +201,7 @@ class MqttListener:
                 continue
             # Fire as a detached, tracked task so the consumer keeps draining the
             # queue instead of blocking on the whole watch_llm gather + LLM turn
-            # (60s+). Latency-sensitive events (e.g. front-door face triage) must
+            # (60s+). Latency-sensitive events (e.g. a doorbell press) must
             # not sit behind a slow unrelated turn. Backpressure is the engine's
             # job: trigger_event skips an item already in _running_items and
             # enforces the per-item event rate limit, so a burst for one item is

@@ -63,7 +63,7 @@ CLI display assignment switches it to individual access.
 | Starter | Initial access |
 |---|---|
 | Owner | All original phone permissions, including display management eligibility |
-| Administrator | Owner permissions except memory changes and face review |
+| Administrator | Owner permissions except memory changes and people review |
 | Adult | Reminders, home inventory, selected controls, speakers and Android audio |
 | Child | Reminders and receiving room audio |
 | Guest | Selected direct speakers |
@@ -71,8 +71,8 @@ CLI display assignment switches it to individual access.
 | Kiosk | Selected tiles and actions, alerts, live video, receiving audio and remote management |
 | Custom | Paired identity only |
 
-Home inventory exposes all device states. People access covers detection
-history and photos from every camera. Read the sections below before
+Home inventory exposes all device states. People access covers every
+household profile, its notes and its reference photos. Read the sections below before
 granting these permissions. General Android permissions and local opt-ins
 remain under device control. No starter role includes guided enrollment,
 [camera events](#camera-events-on-a-phone) or
@@ -513,22 +513,17 @@ docker compose exec agent python -m selene_agent.devices people PAIRING_UUID rev
 - **Cameras** enables `camera_read` for the exact Home Assistant camera IDs.
   Open one at a time to request a current JPEG. A camera may return a
   cached still. Receipt time cannot establish capture time.
-- **People read** enables `people_read` for **all household history**,
-  including detections and their photos from every camera, profiles,
-  access levels, notes and reference photos. This works independently
+- **People read** (**People** on the Permissions page) enables `people_read` for **every household profile**:
+  names, access levels, notes and reference photos. This works independently
   of the current snapshot list. Keep it off for a camera-only phone.
-- **People review** adds `people_review` to read. The phone can ignore
-  unknown events, attach them to a profile or name a new profile. A
-  legacy confirmation can add a reference for future recognition.
-  Versioned review also allows correction, explicit reference addition
-  and undo. This grant cannot set access levels, delete profiles, rescan
-  or purge history.
+- **People review** (**Change reference photos** on the Permissions page) adds `people_review` to read. On its own it changes
+  nothing a phone can do. It is the first half of guided enrollment. This
+  grant cannot create, rename or delete profiles or set access levels.
 - **Guided enrollment** is off on all starter roles. Enable it for a
   personal phone in Permissions and select individual Home Assistant
-  cameras under **Camera snapshots**. This also requires **Review faces**
-  and **People and detections**. Running the people command again clears
+  cameras under **Camera snapshots**. This also requires the people read
+  and review permissions. Running the people command again clears
   the guided grant. Removing camera access stops capture on that camera.
-  Existing suggestions can be reviewed with household review access alone.
 
 To remove people and camera access while keeping the pairing, run both commands.
 
@@ -541,73 +536,36 @@ docker compose exec agent python -m selene_agent.devices people PAIRING_UUID off
 
 Use the [trusted HTTPS proxy](#https-prerequisite) for the following
 routes under `/api/companion/pairing`. Disable request logging of private
-IDs, image data and review bodies. Keep the dashboard, legacy `/api/face`
+IDs, image data and request bodies. Keep the dashboard, legacy `/api/face`
 and `/api/cameras` routes, HA, database and face service private. Their
 access policies are independent. These grants cover only the paired API.
-The agent needs HA access for current views. History uses the face
-service's tables in the shared PostgreSQL database. Images and reviews
-use the corresponding service at `FACE_REC_API_BASE`.
+The agent needs HA access for current views. Profiles come from the face
+service's tables in the shared PostgreSQL database. Reference photos and
+guided photos use the corresponding service at `FACE_REC_API_BASE`.
 
 | Request | Result |
 |---|---|
 | `GET cameras` | Granted cameras, reported availability, optional sensor and zone |
 | `GET cameras/{entity}/snapshot` | One JPEG from the selected HA camera proxy |
-| `GET people` and `GET people/{id}` | Directory with last named sighting and photo count, then notes and gallery metadata |
-| `GET`, `POST people/{id}/gallery/v1` | [Coverage, suggestions, one voluntary still and a separate approval](api-reference.md#guided-enrollment). Guided capture uses the HA still, independently of shadow camera settings. |
+| `GET people` and `GET people/{id}` | Directory with `id`, `name`, `access_level`, `created_at` and `image_count`, then `notes` and each photo's `id`, `is_primary`, `source`, `created_at` and `quality_score` |
+| `GET`, `POST people/{id}/gallery/v1` | [Coverage, one voluntary still and a separate approval](api-reference.md#guided-enrollment). Guided capture uses the HA still. |
 | `GET people/{id}/images/{image_id}` | One JPEG after checking the photo belongs to that profile |
-| `GET detections` | Newest first. Optional camera, state, limit from 1 to 200 and unknowns=true. Includes camera choices and can_review |
-| `GET detections?unknowns=true&grouped=true&limit=100` | Best available view per unresolved subject with photo counts and optional small crops. Requires people read. |
-| `GET`, `POST detections/{id}/related/v1` | [Compare and review selected appearances](services/face-recognition/README.md#grouped-reviews) or undo with people review. |
-| `POST detections/cleanup/v1` | Preview counts with people review. Permanent deletion and rescans remain on the trusted dashboard. |
-| `GET detections/{id}/snapshot` | Saved photo for this detection only |
-| `POST detections/{id}/review` | Legacy only. Send action reject alone or confirm with exactly one person_id or new name. Verify id, review_state and person_id. Check embedding_contributed separately |
-| `GET`, `POST detections/{id}/review/v2` | [Review the selected crop, label, correct, dismiss, explicitly add a reference or undo](services/face-recognition/README.md#versioned-detection-review). Both methods require `people_review`. |
 
 Open a profile and choose **Reference coverage**. Ask the person before
 taking a photo. Confirm the crop and source before saving the full frame
 for future recognition. Closing a preview drops the local sample. The
-server expires unapproved samples after one minute. **Skip suggestion**
-removes a proposal while keeping the original event and name.
-
-History includes activity with no usable face. Each event adds the capture
-`outcome`, `quality_reason`, `snapshot_available` and `review_eligible`.
-The [face service](services/face-recognition/README.md#detection-outcomes-and-review-eligibility)
-checks the photo, any recorded digest and expiry. A mixed burst or
-ambiguous match stays in Face events as `uncertain`. The `unknowns=true` filter
-selects only eligible events before the page limit. The page's `can_review` reflects the phone grant.
-On a review phone, **Review face** opens a fresh v2 preview for an
-eligible unmatched event or a named match in Face events. Check the selected
-crop and profile before confirming. Saving a label never adds a reference.
-To learn from a named event, reopen it and confirm **Add reference photo**
-when offered. A correction or dismissal can withdraw a linked reference.
-**Undo last review** shows the prior identity and status and can remain
-available without the photo. Read-only phones and older responses without
-eligibility support browsing only. An unavailable photo returns 410. If the agent
-cannot check availability, ordinary history remains readable with the
-event flags off. Requests that need that check for the queue or a write
-return 503.
+server expires unapproved samples after one minute.
 
 JPEGs are limited to 8 MiB. The agent checks grants again before returning
-image bytes. A lost response can leave a review applied. Refresh history
-before considering another action. A two-minute claim serializes legacy paired
-attempts for an unknown detection. A 409 means another review, a stale
-event, changed or ambiguous evidence or a name conflict. The face service
-checks the phone grant at write time and serializes
-changes with dashboard edits and rescans. V2 requires the preview revision
-and a unique request ID. Only an identical request from the same caller can
-recover a current receipt. No v2 action falls back to legacy confirmation.
-In **Needs review**, open the saved scene and choose **Related appearances**
-to compare nearby events. Only the first photo starts selected. Check the
-others individually and exclude any incorrect suggestions, including
-the first. Confirm one existing name or ignore the selection. Undo the
-selection promptly or reopen individual events from Face events. Suggestions
-expire in two minutes. They add no recognition photos. **Preview cleanup**
-counts ignored or all unlinked events for one camera or the whole home,
-including events outside Needs review. The phone receives no deletion token.
+image bytes and before returning a guided preview or receipt. A lost
+response can leave a photo saved. Refresh the profile before considering
+another action. A 409 means the sample expired, was already used or
+matches a photo the profile already has. The face service checks the phone
+grant at write time. Revocation cannot recall a photo already received.
 
-A [dashboard rescan](services/face-recognition/README.md#managing-the-review-queue)
-skips newer review decisions. Phones cannot start, control or apply rescans.
-Revocation cannot recall a dispatched action or a photo already received.
+A phone cannot create a profile, upload a photo, delete a reference or
+set an access level. Those stay on the trusted dashboard. Who a camera
+saw is on each [camera event](#camera-events-on-a-phone).
 
 ## Camera events on a phone
 

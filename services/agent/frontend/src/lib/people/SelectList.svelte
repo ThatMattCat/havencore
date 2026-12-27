@@ -27,8 +27,6 @@
 		actions = [], // for the bar: [{ label, icon, danger, disabled, run }], at most three
 		busy = false,
 		flaws = {}, // id -> why the last action left that card as it was
-		more = null, // rows the filters match, when that is more than the rows shown
-		onmore = null, // () => select every matching row
 		ondelete = null, // (id | null) => the Delete key: the selection, or the focused card when nothing is selected
 		onclear = null, // () => the selection was cleared here
 		what, // snippet: what the list holds
@@ -114,12 +112,12 @@
 		<div class="list-head plain"><span class="what">{@render what?.()}</span>{@render extra()}</div>
 	{:else}
 		<SelectionHead
-			summary={sum} rows={ids.length} {noun} {more} matching={picked.matching} {busy}
-			onall={() => onpick(picks.toggleAll(picked, ids))} {onmore} tools={extra}
+			summary={sum} rows={ids.length} {noun} {busy}
+			onall={() => onpick(picks.toggleAll(picked, ids))} tools={extra}
 		>
 			{@render what?.()}
 		</SelectionHead>
-		{#if sum.hidden && !picked.matching}
+		{#if sum.hidden}
 			<div class="notice" role="status">
 				{sum.hidden.toLocaleString('en')} of the {sum.count.toLocaleString('en')} selected {noun} {sum.hidden === 1 ? 'is' : 'are'} not shown here. {sum.hidden === 1 ? 'It stays' : 'They stay'} selected.
 			</div>

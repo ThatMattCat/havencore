@@ -7,13 +7,13 @@
 	import { page } from '$app/state';
 	import ImageOff from '@lucide/svelte/icons/image-off';
 	import { Images, Plus, RefreshCw, Search, ShieldCheck, TriangleAlert, UsersRound } from '$lib/icons';
-	import { BULK_LIMITS, createPerson, faceImageUrl, getPerson, listDetections, listPeople, setAccessLevels } from '$lib/api';
+	import { BULK_LIMITS, createPerson, faceImageUrl, getPerson, listPeople, setAccessLevels } from '$lib/api';
 	import * as selection from '$lib/bulk/selection.js';
 	import { active, change, defaults, href, read } from '$lib/bulk/filters.js';
 	import { run } from '$lib/bulk/runner.js';
 	import { DIRECTORY, matchesPerson } from '$lib/people/filters.js';
 	import { STOPPED, accessFacts, accessFailure, accessPlan, confirmAccess, plural, result, resultText, settle } from '$lib/people/actions.js';
-	import { LEVELS, accessLabel, accessTone, ago, localCounts } from '$lib/people/words.js';
+	import { LEVELS, accessLabel, accessTone, localCounts } from '$lib/people/words.js';
 	import { report, withProgress } from '$lib/people/jobs.js';
 	import BulkResult from '$lib/people/BulkResult.svelte';
 	import ChipLine from '$lib/people/ChipLine.svelte';
@@ -27,10 +27,9 @@
 	import StatusPill from '$lib/ui/StatusPill.svelte';
 	import { fail, show } from '$lib/ui/toasts.svelte.js';
 
-	const LOOKUPS = 6; // profiles whose picture and last sighting are read at a time
+	const LOOKUPS = 6; // profiles whose picture is read at a time
 
 	let people = $state.raw([]);
-	let lastSeen = $state({}); // person id -> time of the newest named sighting, or null
 	let primary = $state({}); // person id -> id of the primary reference photo
 	let loading = $state(true);
 	let error = $state.raw(null); // { title, text }
@@ -75,22 +74,19 @@
 		loading = false;
 	}
 
-	// Each card's picture and last sighting arrive after the list, a few
-	// profiles at a time. A card works without them.
+	// Each card's picture arrives after the list, a few profiles at a time.
+	// A card works without it.
 	async function lookUp(list, request) {
 		const queue = [...list];
 		const next = async () => {
 			for (let person = queue.shift(); person && request === generation; person = queue.shift()) {
 				const { id } = person;
-				await Promise.allSettled([
-					getPerson(id).then((detail) => {
-						const first = (detail.images ?? []).find((image) => image.is_primary);
-						if (request === generation && first) primary[id] = first.id;
-					}),
-					listDetections({ person_id: id, visitors_only: true, limit: 1 }).then((rows) => {
-						if (request === generation) lastSeen[id] = rows[0]?.captured_at ?? null;
-					})
-				]);
+				try {
+					const first = ((await getPerson(id)).images ?? []).find((image) => image.is_primary);
+					if (request === generation && first) primary[id] = first.id;
+				} catch {
+					// The card keeps the initial.
+				}
 			}
 		};
 		await Promise.all(Array.from({ length: LOOKUPS }, next));
@@ -221,7 +217,7 @@
 <svelte:window onkeydown={keys} />
 
 <div class="ui people">
-	<PeopleHeader title="People" subtitle="Known faces and their recent activity" />
+	<PeopleHeader title="People" subtitle="Known faces and their reference photos" />
 
 	<div class="toolbar">
 		<label class="search">
@@ -299,7 +295,6 @@
 								<StatusPill tone={accessTone(p.access_level)}>{accessLabel(p.access_level)}</StatusPill>
 								<span class="meta num">
 									<span class:warn={!photos}>{photos ? plural(photos, 'reference photo') : 'No reference photos'}</span>
-									{#if p.id in lastSeen}<span>{lastSeen[p.id] ? `last seen ${ago(lastSeen[p.id])}` : 'never seen'}</span>{/if}
 								</span>
 							</span>
 						</a>

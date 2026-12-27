@@ -15,7 +15,7 @@ import { createRequire } from 'node:module';
 import { chromium } from 'playwright';
 import { cameraService, dashboard, ids, notifyDefaults, origin } from './cameras-harness.js';
 import { accepted } from './corrections-harness.js';
-import { event, faceService, faceless, ignored, named, profile, residentA } from './people-harness.js';
+import { faceService, profile } from './people-harness.js';
 
 const axe = readFileSync(createRequire(import.meta.url).resolve('axe-core/axe.min.js'), 'utf8');
 // The proposal's scale; 22 is the page title under 640 px, 16 an empty state's heading and a phone's fields.
@@ -26,8 +26,7 @@ before(async () => { browser = await chromium.launch(); });
 after(() => browser?.close());
 
 const faces = () => ({
-	people: [profile(0, 'Resident A', 'resident', 6), profile(1, 'Resident B', 'guest', 0), profile(2, 'Guest C', 'unknown', 1)],
-	events: [...Array.from({length: 12}, (_, i) => event(i + 1)), event(20, named(residentA)), event(21, ignored(21)), event(22, faceless), event(23, {quality_score: 0.2})]
+	people: [profile(0, 'Resident A', 'resident', 6), profile(1, 'Resident B', 'guest', 0), profile(2, 'Guest C', 'unknown', 1)]
 });
 const rows = page => page.locator('[data-stop]').first().waitFor();
 // The open event with its cards.
@@ -159,17 +158,15 @@ const pages = [
 	}],
 	['a profile', `/people/${faces().people[0].id}`, async page => {
 		await page.locator('.selectlist').waitFor();
-		await page.getByRole('heading', {name: 'Suggested photos'}).waitFor();
+		await page.getByText(/^Missing views · /).waitFor();
 	}],
-	['Face events', '/people/detections', cards],
-	['Face events, the question before a delete', '/people/detections', async (page, touch) => {
+	['a profile, the question before a delete', `/people/${faces().people[0].id}`, async (page, touch) => {
 		await cards(page);
 		await select(page, touch);
 		await page.locator('.selectlist .list-head .pick input').check();
 		await page.locator('.bulkbar').getByRole('button', {name: 'Delete'}).click();
 		await page.getByRole('dialog').waitFor();
-	}],
-	['Needs review', '/people/unknowns', cards]
+	}]
 ];
 
 // Runs in the page. What is measured is the open dialog, or the page's <main>,

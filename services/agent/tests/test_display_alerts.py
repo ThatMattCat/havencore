@@ -12,7 +12,7 @@ from tests.test_device_registry import pool  # noqa: F401
 from tests.test_displays import DISPLAY, display, add, assign
 from tests.test_pairing import client, ME  # noqa: F401
 from tests.test_rooms import ha, pair  # noqa: F401
-from tests.test_visitors import house, JPEG, PORCH, FRAME, EVENTS  # noqa: F401
+from tests.test_visitors import house, JPEG, PORCH, FRAME, PEOPLE  # noqa: F401
 
 BELL = ("doorbell", "automation.ring", "Front door")
 BIN = ("reminder", "automation.weekly", "Recycling tonight")
@@ -53,7 +53,7 @@ async def test_exact_grants_and_role(client, ha):
         assert (await client.get(target)).status_code == 401
         assert (await client.get("http://agent" + target, headers=auth)).status_code == 403
         assert (await client.get(target, headers=personal)).status_code == 403
-    for target in [FRAME, EVENTS, "/api/companion/pairing/reminders"]:
+    for target in [FRAME, PEOPLE, "/api/companion/pairing/reminders"]:
         assert (await client.get(target, headers=auth)).status_code == 403
     assert await assign(uid) == 0
     assert (await client.get(path, headers=auth)).status_code == 409

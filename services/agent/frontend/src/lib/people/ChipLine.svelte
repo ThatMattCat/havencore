@@ -1,6 +1,6 @@
 <script>
-	// One line of filters above a People list: FilterChips, then whatever
-	// else the page adds (a FormChip), then "Clear filters". On a wide page
+	// One line of filters above a People list: FilterChips, then
+	// "Clear filters". On a wide page
 	// the line wraps; on a phone it is one row that scrolls sideways, out to
 	// the edges of the screen.
 	import { X } from '$lib/icons';

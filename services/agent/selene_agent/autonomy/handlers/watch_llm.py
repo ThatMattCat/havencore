@@ -13,8 +13,7 @@ Config::
       "gather": {
           "entities": ["binary_sensor.front_door", "person.matt"],
           "memories_k": 3,
-          "presence": true,             # gather ha_get_presence
-          "recent_visitors_hours": 6    # gather face_recent_visitors
+          "presence": true              # gather ha_get_presence
       },
       "notify": {
           "channel": "signal" | "ha_push" | "speaker",
@@ -103,10 +102,8 @@ async def _safe_tool(mcp: MCPClientManager, name: str, args: Dict[str, Any]) -> 
 def _extract_snapshot_url(event: Dict[str, Any]) -> Optional[str]:
     """Pull the camera snapshot URL out of a trigger event.
 
-    Prefers the normalized ``sensor_event`` block (which already resolves
-    face/* topics to the agent-internal ``/api/face/detections/{id}/snapshot``
-    URL). Falls back to a raw-payload ``snapshot_url`` for events that
-    didn't go through the sensor_events normalizer.
+    Prefers the normalized ``sensor_event`` block. Falls back to the raw
+    payload's ``snapshot_url``.
     """
     if not isinstance(event, dict):
         return None
@@ -146,15 +143,6 @@ async def _gather(
         )
     if gather_cfg.get("presence"):
         calls["presence"] = _safe_tool(mcp, "ha_get_presence", {})
-    visitor_hours = gather_cfg.get("recent_visitors_hours")
-    if visitor_hours:
-        try:
-            hours = float(visitor_hours)
-        except (TypeError, ValueError):
-            hours = 6.0
-        calls["recent_visitors"] = _safe_tool(
-            mcp, "face_recent_visitors", {"hours": hours}
-        )
     if gather_cfg.get("scene_description"):
         snapshot_url = _extract_snapshot_url(event or {})
         if snapshot_url:
@@ -170,21 +158,7 @@ async def _gather(
     if not calls:
         return {}
     results = await asyncio.gather(*calls.values(), return_exceptions=False)
-    state = dict(zip(calls.keys(), results))
-
-    # The face_recent_visitors tool returns up to 50 entries; that's enough
-    # to balloon the prompt past the LLM's effective input budget on a
-    # busy household. Cap to the most-recent 8, plus a tail summary so the
-    # LLM still knows the volume.
-    visitors = state.get("recent_visitors")
-    if isinstance(visitors, dict) and isinstance(visitors.get("visitors"), list):
-        all_v = visitors["visitors"]
-        if len(all_v) > 8:
-            visitors = dict(visitors)
-            visitors["visitors"] = all_v[:8]
-            visitors["truncated"] = len(all_v) - 8
-            state["recent_visitors"] = visitors
-    return state
+    return dict(zip(calls.keys(), results))
 
 
 def _format_sensor_event(se: Dict[str, Any]) -> str:

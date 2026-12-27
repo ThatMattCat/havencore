@@ -165,8 +165,8 @@ doc with the full tool list, arguments, config, and troubleshooting.
   [MCP Qdrant](services/agent/tools/qdrant.md).
 - **MQTT / Cameras** — `get_camera_snapshots`. See [MCP MQTT](services/agent/tools/mqtt.md).
 - **Device Actions** — `set_alarm` on the user's phone (intent-fire); plus the camera round-trip family `take_photo`, `identify_object_in_photo`, `read_text_from_image`, `who_is_in_view`. All five dispatch to the companion app via the `device_action` `/ws/chat` event; the camera tools additionally round-trip a JPEG through `/api/companion/upload`. The vision-chained variants chain to the vision pipeline server-side; `who_is_in_view` POSTs the JPEG to face-recognition's `/api/identify` for identity matching. See [MCP Device Actions](services/agent/tools/device-action.md).
-- **Face recognition** — `face_who_is_at`, `face_recent_visitors`,
-  `face_list_known_people`, `face_enroll_person`, `face_set_access_level`.
+- **Face recognition** — `face_list_known_people`, `face_enroll_person`,
+  `face_set_access_level`.
   See [MCP Face](services/agent/tools/face.md).
 - **GitHub self-inspection** — `github_search_code`, `github_read_file`,
   `github_list_dir`, `github_pull_latest`, `github_list_issues`,
@@ -179,7 +179,7 @@ doc with the full tool list, arguments, config, and troubleshooting.
   `cancel_reminder`. See [MCP Reminders](services/agent/tools/reminder.md).
 
 This is a highlight, not the authoritative set — query `GET /api/tools`
-for the full registry (11 MCP modules, 70 tools).
+for the full registry (11 MCP modules, 68 tools).
 
 #### Example Request
 ```bash
@@ -561,67 +561,28 @@ checks saved results against the shared database.
 | `GET`  | `/api/face/people` | List enrolled people with `image_count` |
 | `POST` | `/api/face/people` | Create — `{name, access_level?, notes?}` |
 | `GET`  | `/api/face/people/{id}` | Detail with the image gallery |
-| `GET`, `POST` | `/api/face/people/{id}/gallery/v1` | [Coverage, suggestions and guided enrollment](#guided-enrollment) |
+| `GET`, `POST` | `/api/face/people/{id}/gallery/v1` | [Coverage and guided enrollment](#guided-enrollment) |
 | `PATCH`| `/api/face/people/{id}` | Partial update of `access_level` and/or `notes` |
 | `POST` | `/api/face/people/bulk/v1/access` | [Set one access level on up to 100 selected profiles](#explicit-selections). Body `{ids, access_level}`. |
 | `DELETE`| `/api/face/people/{id}` | Cascade delete (rows + files + Qdrant points) |
 | `POST` | `/api/face/people/{id}/images` | Multipart upload with optional `hat` flag. Requires one clear face or returns 422. Identical photo returns 409. |
 | `POST` | `/api/face/people/{id}/enroll-from-camera` | HA burst with `{camera, is_primary?, hat?}`. Requires one consistent subject or returns 422. Identical photo returns 409. |
-| `DELETE`| `/api/face/people/{id}/images/{img_id}` | Withdraw the image and dependent automatic references. A primary in the set blocks removal with 409. |
+| `DELETE`| `/api/face/people/{id}/images/{img_id}` | Delete the reference. The primary is refused with 409 until another is primary. |
 | `POST` | `/api/face/people/{id}/images/bulk/v1/delete` | [Withdraw up to 100 selected references](#explicit-selections), each through the single delete. Body `{ids}`. |
 | `POST` | `/api/face/people/{id}/images/{img_id}/set-primary` | Atomic primary swap |
 | `GET`  | `/api/face/face_images/{id}/bytes` | Stream a face_image JPEG |
-| `GET`  | `/api/face/detections` | Full activity by default. Supports `camera`, `person_id`, `since_seconds_ago`, `review_state`, `unknowns_only` for reviews, `visitors_only` for sightings and `limit` (1–200). The full activity also takes `linked`, `outcome`, `captured_after`, `captured_before`, `min_quality`, `below_quality` and `cursor`, and returns [`X-Total-Count` and `X-Next-Cursor`](#explicit-selections). |
-| `GET`  | `/api/face/detections/matching/v1` | [IDs and revisions of every event the same filters match](#explicit-selections), up to 5000, for "select all matching" |
-| `GET`  | `/api/face/detections/facets/v1` | [Counts of the matching events](#explicit-selections) by camera, outcome, review state and profile |
-| `GET`  | `/api/face/detections/{id}/snapshot` | Stream a detection snapshot JPEG |
-| `GET`, `POST` | `/api/face/detections/{id}/review/v2` | [Selected crop, actions and receipts](services/face-recognition/README.md#versioned-detection-review). Label and correction never enroll a face. |
-| `POST` | `/api/face/detections/{id}/confirm` | Legacy confirmation may enroll a reference. Body `{person_id}` or `{name}` (exactly one). Check `embedding_contributed` separately from the saved label. |
-| `POST` | `/api/face/detections/{id}/reject` | Marks `rejected` so it leaves Needs review and remains in Face events |
-| `GET` | `/api/face/detections?grouped=true&unknowns_only=true&limit=100` | [Best available face per unresolved subject](services/face-recognition/README.md#grouped-reviews), independently of Face events filters. |
-| `GET`, `POST` | `/api/face/detections/{id}/related/v1` | Short-lived suggestion preview, selected labels or dismissals and undo. |
-| `POST` | `/api/face/detections/cleanup/v1`, `/api/face/detections/cleanup/v1/apply` | Preview by scope and optional exact camera. Only the dashboard can apply the unchanged preview. Replaces unpreviewed bulk deletion. |
-| `POST` | `/api/face/detections/bulk/v1/delete` | [Delete up to 200 selected events that have no profile](#explicit-selections). Body `{items:[{id, revision}]}`. |
-| `POST` | `/api/face/detections/bulk/v1/preview` | [The v2 preview of up to 25 selected events](#explicit-selections). Body `{ids}`. |
-| `POST` | `/api/face/detections/bulk/v1/review` | [Up to 25 label, dismiss or undo commands](#explicit-selections). Body `{items:[{id, command}]}`. |
-| `POST` | `/api/face/admin/rescan-unknowns/preview` | Start a dry run across all cameras. Returns `job_id`, `status` and `dry_run`. |
-| `GET` | `/api/face/admin/rescan-unknowns` | Recover the latest rescan as `{job}` or `{job: null}`. |
-| `GET` | `/api/face/admin/jobs/{id}` | Poll a rescan or rebuild. [Rescan progress](services/face-recognition/README.md#managing-the-review-queue) includes the fixed total, cursor, high-water mark, result counts and error samples. |
-| `POST` | `/api/face/admin/jobs/{id}/cancel` | Request a stop. Poll until cancelled or complete. |
-| `POST` | `/api/face/admin/jobs/{id}/resume` | Continue the latest stopped or failed rescan with its original ID and mode. |
-| `POST` | `/api/face/admin/jobs/{id}/apply` | Start a new job to recheck the completed preview's proposed matches and confirm those still valid. No gallery changes. |
-| `POST` | `/api/face/admin/rescan-unknowns` | Legacy direct run. Without `dry_run=true` this **writes** matches and may add gallery references. Use the dedicated preview route for safe version skew. |
 | `GET`  | `/api/face/cameras` | Discovery (HA person-sensor → camera entity mapping) |
-| `GET`  | `/api/face/health` | Upstream `/health` (model providers, db, qdrant, mqtt, retention) |
+| `GET`  | `/api/face/health` | Upstream `/health` (model providers, db, qdrant) |
 
-The dashboard and phone use v2 for interactive review. Each write needs
-a fresh preview, the expected revision and its own request UUID. The
-clients verify the action, identity and reference change in the receipt.
-Within v2 only `add_reference` adds a gallery photo. The legacy confirm route may
-train immediately and must never substitute for a v2 label.
+The gallery and selection routes require trusted LAN access. The proxy
+rejects cross-site browser requests and Authorization headers. After an
+uncertain reply, read the profile again before considering another write.
 
-Dashboard gallery requests, detection writes, v2 previews and maintenance jobs require
-trusted LAN access. The proxy rejects
-cross-site browser requests and Authorization headers. No paired grant
-permits rescans. A 409 indicates an active job or an invalid transition.
-After an uncertain reply, read status before considering another write.
+Who a camera saw is on each [camera event](#camera-events), not here.
+Naming a saved face there enrols it through the camera worker.
 
-Both dashboard and paired detection history include [capture outcomes](services/face-recognition/README.md#detection-outcomes-and-review-eligibility),
-`quality_reason`, `snapshot_available` and `review_eligible`. The current
-person and review state can change after capture. The dashboard returns
-409 for closed reviews or an unverifiable subject and 410 for unavailable
-photos, including a changed JPEG. [Ambiguous recognition](services/face-recognition/README.md#matching-one-subject)
-stays in Face events with outcome `uncertain`. Paired reviews
-require a separate [phone grant](companion-pairing.md#private-images-and-review)
-and report stale evidence as 409 on the legacy route. V2 distinguishes
-unavailable photos with 410. Legacy receipt fields are unchanged.
-With [camera quality profiles](services/face-recognition/README.md#camera-quality-profiles),
-`quality_reason` can identify a failed check. An unmatched face below
-the review floor has `review_eligible=false`. A confirmation below the
-learning floor saves the label with `embedding_contributed=false`.
-
-Other operator endpoints — `POST /api/admin/retention/sweep`, `POST
-/api/admin/rebuild-embeddings`, `GET /api/admin/jobs?limit=` — are
+Operator endpoints — `POST /api/admin/rebuild-embeddings`, `GET
+/api/admin/jobs/{id}`, `GET /api/admin/jobs?limit=` — are
 intentionally **not** proxied (not part of the dashboard surface). Hit
 them directly on port 6006. See
 [Face Recognition Service](services/face-recognition/README.md#admin--operator)
@@ -636,34 +597,22 @@ never hides or undoes the others. The
 defines the bodies, limits and rules. The agent repeats the limits and
 adds these checks:
 
-- The `matching/v1` and `facets/v1` reads and all five `bulk/v1` writes
-  require trusted LAN access like the cleanup routes. The proxy rejects
-  cross-site browser requests and Authorization headers. No paired grant
-  permits them and no companion route mirrors them.
+- Both `bulk/v1` writes require trusted LAN access like the gallery
+  routes. The proxy rejects cross-site browser requests and Authorization
+  headers. No paired grant permits them and no companion route mirrors
+  them.
 - A reply must name exactly the requested items in request order with
   only the documented fields. Anything else is a 502 for the whole
   request. Upstream error text is never relayed.
 - A reported change is relayed only after it shows in the shared
   database. A deletion or access change that SQL does not confirm has
-  the status `unconfirmed`. A review receipt must pass the
-  [single review's receipt check](#face-recognition-agent-proxy). If it
-  does not, that item reports 409 or 502 and carries no receipt. The
-  other items keep their results.
-- A per-item preview or review status is 200, 404, 409, 410, 422, 502
-  or 503. Any upstream status outside that list becomes 502 for that
-  item. A preview that fails the single preview's checks is 502 without
-  a crop.
+  the status `unconfirmed`, and the `deleted` or `updated` count leaves
+  it out. The other items keep their results.
 
-`GET /api/face/detections` relays only `X-Total-Count` and
-`X-Next-Cursor` from upstream. Their absence means an older face
-service that ignores the newer filters and sends no `revision`. A
-client must then offer neither those filters nor a selection.
-
-A delete removes only events without a profile that are unchanged since
-the listed `revision`. Partial failure is normal: the response still has
-status 200 and each result says `deleted`, `missing`, `changed`, `linked`
-or `unconfirmed`. After a timeout or a 5xx reply the outcome of that
-chunk is unknown. Read the list again before sending anything else.
+Partial failure is normal: the response still has status 200 and each
+result carries its own status. After a timeout or a 5xx reply the outcome
+of that request is unknown. Read the profile or the list again before
+sending anything else.
 
 ### Guided enrollment
 
@@ -672,13 +621,19 @@ Use `/api/face/people/{id}/gallery/v1` on the trusted dashboard or
 Never send credentials to the dashboard. Responses are private and
 uncached. No display access. No new enrollment or identity scopes.
 
-**GET** returns [gallery evidence](services/face-recognition/README.md#gallery-coverage-and-suggestions)
-plus `can_review` and `capture_cameras`. People read includes historical
-sources for the household. Suggestions require review. The phone list
-contains exact HA still grants only with review and `people_enroll`.
-The dashboard instead discovers cameras via `GET /api/face/cameras`.
+**GET** returns the [gallery coverage](services/face-recognition/README.md#gallery-coverage):
+`person_id`, `images`, `coverage`, `missing` and `capture_cameras`. Each
+image has `id`, `source`, `is_primary`, `available`, `camera` and
+`conditions` (`angle`, `lighting`, `outdoor` and `hat`, each possibly
+null). `coverage` counts the seven conditions `front`, `left`, `right`,
+`day`, `ir`, `outdoor` and `hat`, and `missing` names those counted zero.
+A phone's reply also gives every image `automatic: false`, which the app
+requires. `capture_cameras` lists a phone's exact HA still grants, and
+only with review and `people_enroll`. It is empty on the dashboard, which
+discovers cameras via `GET /api/face/cameras`. A reply from the face
+service with any other field is refused with 502.
 
-**POST** accepts one JSON action. For guided samples include a fresh
+**POST** accepts one JSON action. Include a fresh
 client UUID `sample_id` on capture and repeat it and the exact `camera`
 on each subsequent action. A sample belongs to one profile and one
 pairing or the dashboard. [Storage and expiry](services/face-recognition/README.md#guided-enrollment)
@@ -689,16 +644,11 @@ are enforced in the face service.
 | `capture` | Boolean `hat` | One HA still. Returns a base64 `crop_jpeg` up to 512 px per side, `conditions`, opaque single-use `proof` and `ttl_seconds` up to 60. |
 | `discard` | None | Release the pending sample, including a capture still being processed. |
 | `save_reference` | Preview `proof` after explicit consent | Save the reviewed frame and return a new `reference_id`. |
-| `skip` | Suggestion `detection_id` and `expected_revision` | Remove this suggestion only. Return `action`, `person_id` and `detection_id`. |
-| `approve` | Suggestion `detection_id` and nested v2 `command` | Check a current proposal, apply only `add_reference` for the route profile and return the verified v2 receipt. |
 
-Sample responses echo `action`, `person_id`, `sample_id` and `camera`.
-Check these before displaying a crop or accepting a receipt. Suggestions
-need a fresh [v2 preview](services/face-recognition/README.md#versioned-detection-review)
-matching the event, revision, profile and review state. Use its evidence
-ID and a new request UUID. Skipping and approving require review. All
-sample actions additionally require guided enrollment and that exact
-camera on phones. Refresh after denial, conflict, expiry or an uncertain
+Responses echo `action`, `person_id`, `sample_id` and `camera`.
+Check these before displaying a crop or accepting a receipt. On a phone
+every action requires review, guided enrollment and that exact
+camera. Refresh after denial, conflict, expiry or an uncertain
 result. Never retry a write automatically.
 
 ### Camera events
@@ -1040,11 +990,8 @@ Keep credentials, playback paths and payloads out of logs.
 | `POST /automations/runs/{run_id}/review`, `POST /automations/runs/{run_id}/decide` | [Time-limited review proof and one decision](companion-pairing.md#paired-requests) |
 | `GET /cameras`, `GET /cameras/{entity}/snapshot` | [Owner-selected cameras](companion-pairing.md#camera-and-people-access-hc-16) |
 | `GET /camera-events`, `GET /camera-events/{event}`, `GET /camera-events/{event}/thumb.jpg`, `GET /camera-events/{event}/video.mp4`, `GET /camera-events/{event}/faces/{name}.jpg`, `GET /camera-events/{event}/overlay` | [Recorded events, clips, face pictures and drawing data](#paired-camera-events) from owner-selected cameras. Read-only. |
-| `GET /people`, `GET /people/{person_id}`, `GET /people/{person_id}/images/{image_id}`, `GET /detections`, `GET /detections/{event}/snapshot`, `POST /detections/{event}/review` | [Household profiles and detections with separate review permission](companion-pairing.md#private-images-and-review) |
-| `GET /detections?unknowns=true&grouped=true&limit=100` | [Grouped history](companion-pairing.md#private-images-and-review) uses household people read. No camera or state filters in this mode. |
-| `GET /detections/{event}/related/v1`, `POST /detections/{event}/related/v1`, `POST /detections/cleanup/v1` | [Suggestions, selected reviews, undo and cleanup counts](services/face-recognition/README.md#grouped-reviews) require `people_review`. No paired deletion. |
+| `GET /people`, `GET /people/{person_id}`, `GET /people/{person_id}/images/{image_id}` | [Household profiles and their reference photos](companion-pairing.md#private-images-and-review) with `people_read` |
 | `GET /people/{person_id}/gallery/v1`, `POST /people/{person_id}/gallery/v1` | [Coverage and guided enrollment](#guided-enrollment) for personal phones. Separate review and capture grants. |
-| `GET /detections/{event}/review/v2`, `POST /detections/{event}/review/v2` | [Versioned review](services/face-recognition/README.md#versioned-detection-review) requires `people_review` on a personal phone. |
 | `GET /operations/provider`, `GET /operations/metrics` | [Read-only provider and household metrics](companion-pairing.md#operations-access-hc-17) |
 | `POST /display/dashboard` | [Revision-checked publication and initial assignment](companion-pairing.md#dashboard-publication-hc-28) |
 | `POST /display/editor`, `DELETE /display/editor` | [Open or close this display’s editor](companion-pairing.md#kiosk-editor-hc-27). HC-38 sends an empty POST with the display bearer after local PIN unlock. DELETE uses the bearer and matching `X-Display-Editor` and returns 204. |

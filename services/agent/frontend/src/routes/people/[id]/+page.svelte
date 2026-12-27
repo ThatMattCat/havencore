@@ -9,7 +9,7 @@
 	import UserRoundX from '@lucide/svelte/icons/user-round-x';
 	import { ArrowLeft, Images, RefreshCw, Search, Trash2, TriangleAlert, UserRound } from '$lib/icons';
 	import {
-		BULK_LIMITS, deleteFaceImages, deletePerson, detectionFacets, enrollImage, faceImageUrl, getPerson, setPrimaryImage, updatePerson
+		BULK_LIMITS, deleteFaceImages, deletePerson, enrollImage, faceImageUrl, getPerson, setPrimaryImage, updatePerson
 	} from '$lib/api';
 	import * as selection from '$lib/bulk/selection.js';
 	import { active, change, defaults, href, read } from '$lib/bulk/filters.js';
@@ -52,7 +52,7 @@
 	let metaSaving = $state(false);
 
 	let picked = $state.raw(selection.none());
-	let ask = $state.raw(null); // { kind: 'photos', plan, words } | { kind: 'profile', words, events }
+	let ask = $state.raw(null); // { kind: 'photos', plan, words } | { kind: 'profile', words, photos }
 	let flaws = $state.raw({});
 	let details = $state.raw(null);
 
@@ -205,7 +205,6 @@
 		ask = null;
 		busy = true;
 		flaws = {};
-		let dependent = 0;
 		const count = plan.ids.length;
 		const outcome = settle(await withProgress(`Deleting ${plural(count, 'reference photo')}`, count, ({ progress, stopped }) => run(plan.ids, {
 			size: BULK_LIMITS.images,
@@ -214,7 +213,6 @@
 			send: async (chunk) => {
 				if (stopped()) return chunk.map((item) => ({ id: item, ok: false, status: STOPPED }));
 				const reply = await deleteFaceImages(id, chunk);
-				dependent += Math.max(0, (reply.removed ?? 0) - (reply.deleted ?? 0));
 				return reply.results.map(({ id: item, status }) => ({ id: item, status, ok: status === 'deleted' || status === 'missing' }));
 			}
 		})));
@@ -223,31 +221,19 @@
 		flaws = Object.fromEntries(outcome.results.filter((item) => !item.ok).map((item) => [item.id, photoFailure(item.status)]));
 		picked = selection.without(picked, done);
 		busy = false;
-		const also = dependent ? ` ${plural(dependent, 'automatic photo')} learned from them ${dependent === 1 ? 'was' : 'were'} removed too.` : '';
-		report(resultText(said, { not: 'not deleted' }) + also, {
+		report(resultText(said, { not: 'not deleted' }), {
 			clean: said.clean,
 			details: said.failed.length ? () => (details = said) : null
 		});
 		await refresh();
 	}
 
-	// Deleting the profile: the facts say what goes with it. The number of
-	// face events that lose the name is counted while the dialog is open.
+	// Deleting the profile: the facts say what goes with it.
 	function askProfile() {
 		if (busy || !person) return;
-		const question = { kind: 'profile', words: confirmDeleteProfile(person.name), photos: images.length, events: undefined };
-		ask = question;
-		detectionFacets({ person_id: person.id }, AbortSignal.timeout(25000)).then(
-			(facets) => { if (ask === question) ask = { ...question, events: Number.isSafeInteger(facets?.total) ? facets.total : null }; },
-			() => { if (ask === question) ask = { ...question, events: null }; }
-		);
+		ask = { kind: 'profile', words: confirmDeleteProfile(person.name), photos: images.length };
 	}
-	const profileFacts = $derived(ask?.kind === 'profile' ? [
-		{ label: 'Reference photos removed', value: n(ask.photos) },
-		ask.events === null
-			? { label: 'Face events that lose this name', value: 'Could not be counted', warn: true }
-			: { label: 'Face events that lose this name', value: ask.events === undefined ? 'Counting…' : n(ask.events), warn: ask.events > 0 }
-	] : []);
+	const profileFacts = $derived(ask?.kind === 'profile' ? [{ label: 'Reference photos removed', value: n(ask.photos) }] : []);
 
 	async function removeProfile() {
 		const { name } = person;
@@ -405,7 +391,7 @@
 					<li class="rowline">
 						<span class="sym danger"><UserRoundX aria-hidden="true" /></span>
 						<span class="what">Delete this profile
-							<small>Removes {person.name}, every reference photo and their entries in the face index. Face events stay and lose the name.</small>
+							<small>Removes {person.name}, every reference photo and their entries in the face index.</small>
 						</span>
 						<span class="end"><button class="btn danger" onclick={askProfile} disabled={busy}>Delete this profile</button></span>
 					</li>

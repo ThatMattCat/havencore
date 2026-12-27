@@ -129,14 +129,14 @@ conversation_histories (
 - Semantic similarity computation
 
 ### 9. Face Recognition Service (Port 6006)
-**Purpose**: Identity for Home Assistant cameras — knows *who* a camera is seeing
+**Purpose**: Identity for the household — a gallery of reference photos and the match against it
 - InsightFace `buffalo_l` (RetinaFace + ArcFace, 512-d) on a dedicated GPU
-- Subscribes to `haven/face/trigger/{camera}` (HA fires it on person-detected)
-- Bursts frames via HA `camera_proxy`, checks for one consistent subject and [compares distinct views and identities](services/face-recognition/README.md#matching-one-subject) in the Qdrant `faces` collection
-- Persists detections + snapshots to Postgres / disk; publishes results to MQTT
-- Log-only: detections are recorded and published; access-control enforcement is out of scope
+- Identifies the face in one image (`who_is_in_view`) or in the best views of one tracked person (the camera worker's events)
+- [Compares distinct views and identities](services/face-recognition/README.md#matching-one-subject) in the Qdrant `faces` collection
+- Enrolls a reference from an upload, a Home Assistant camera still or a view named on a camera event
+- Stores people and reference photos only. Access-control enforcement is out of scope
 
-Uses the existing Postgres + Qdrant + Mosquitto + HA primitives rather than introducing new infrastructure. See [Face Recognition](services/face-recognition/README.md) for full reference.
+Uses the existing Postgres + Qdrant + HA primitives rather than introducing new infrastructure. See [Face Recognition](services/face-recognition/README.md) for full reference.
 
 ### 10. ntfy (UnifiedPush — Port 8585)
 **Purpose**: Inbound push delivery to the companion Android app

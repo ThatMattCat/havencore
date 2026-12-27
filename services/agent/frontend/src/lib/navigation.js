@@ -1,7 +1,7 @@
 import {
 	LayoutDashboard, MessagesSquare, History, FlaskConical, Cpu, UsersRound, Cctv,
 	Brain, Zap, ChartNoAxesCombined, ShieldCheck, Settings2, AudioLines, Mic,
-	Image, ScanEye, ScanFace, UserRoundSearch
+	Image, ScanEye
 } from '$lib/icons';
 
 export const groups = [
@@ -30,7 +30,5 @@ export const destinations = [
 	{ href: '/playgrounds/comfy', label: 'Image generation', icon: Image, keywords: 'create comfy enhance' },
 	{ href: '/playgrounds/tts', label: 'Text to speech', icon: AudioLines, keywords: 'voices tts' },
 	{ href: '/playgrounds/stt', label: 'Speech to text', icon: Mic, keywords: 'transcribe stt' },
-	{ href: '/playgrounds/vision', label: 'Vision', icon: ScanEye, keywords: 'images' },
-	{ href: '/people/detections', label: 'Face events', icon: ScanFace, keywords: 'camera activity faces detections' },
-	{ href: '/people/unknowns', label: 'Needs review', icon: UserRoundSearch, keywords: 'faces unknowns' }
+	{ href: '/playgrounds/vision', label: 'Vision', icon: ScanEye, keywords: 'images' }
 ];

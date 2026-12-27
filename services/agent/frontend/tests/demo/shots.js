@@ -18,7 +18,7 @@ import { accepted } from '../corrections-harness.js';
 import { faceService } from '../people-harness.js';
 import { draw, sized } from './scenes.js';
 import { fixtures, chat, stillFigures } from './pages.js';
-import { faces, faceScene, people, photoScene } from './people.js';
+import { people } from './people.js';
 import { smaller } from './png.js';
 import { studio } from './studio.js';
 import { CAMERAS, NOW, TIMEZONE, events, figuresAt, ids, lightOf, liveFigures, service, stillOf } from './world.js';
@@ -78,16 +78,9 @@ async function open({ width = 1740, height = 1000, scale = 1, busy = false, touc
 	});
 	const state = await cameraService(page, service({ busy }));
 	Object.assign(state.health, accepted());
-	// The face service, and its pictures: a face event's snapshot and a profile's reference photo.
+	// The face service: the profiles a face on a camera event can be given to.
 	await page.goto(origin + '/demo/blank');
-	const face = await faceService(page, { events: faces, people });
-	await page.route(origin + '/api/face/**', async (route) => {
-		const { pathname } = new URL(route.request().url());
-		const [, kind, id] = /^\/api\/face\/(detections|face_images)\/([^/]+)\/(?:snapshot|bytes)$/.exec(pathname) ?? [];
-		const scene = kind === 'detections' ? faceScene(id) : kind ? photoScene(id) : null;
-		if (!scene) return route.fallback();
-		return route.fulfill({ contentType: 'image/jpeg', body: await make.picture(`${kind} ${id}`, scene.camera, scene) });
-	});
+	await faceService(page, { people });
 	// The worker's pictures and clips: after cameraService(), so these answer first.
 	await page.route(origin + '/api/camera-events/**', async (route) => {
 		const url = new URL(route.request().url());
@@ -125,7 +118,7 @@ async function open({ width = 1740, height = 1000, scale = 1, busy = false, touc
 		}
 		return route.fulfill({ contentType: 'image/jpeg', body: await make.picture(`first ${id}`, event.camera, { light, actors, width: 1536 }) });
 	});
-	return { page, state, face, context };
+	return { page, state, context };
 }
 
 /** Wait until the page is quiet: fonts in, and every picture on the screen loaded. */
@@ -244,19 +237,6 @@ const shots = {
 		await seek(page, 17);
 		await quiet(page);
 		await save(page, 'camera-event-mobile');
-		await context.close();
-	},
-
-	// People: the face events, three of them selected.
-	async 'people-face-events'() {
-		const { page, context } = await open({ width: 1500, height: 1000 });
-		await page.goto(`${origin}/people/detections`);
-		await page.locator('main h1').waitFor();
-		await page.getByRole('checkbox', { name: /^Select Unmatched face/ }).first().waitFor();
-		for (const n of [0, 1, 2]) await page.getByRole('checkbox', { name: /^Select Unmatched face/ }).nth(n).check();
-		await page.locator('main').evaluate((main) => main.scrollTo(0, 0));
-		await quiet(page);
-		await save(page, 'people-face-events');
 		await context.close();
 	},
 

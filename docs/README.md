@@ -39,7 +39,7 @@ Each service has its own folder under [`services/`](services/README.md):
 - [Text-to-Speech](services/text-to-speech/README.md) — selectable: Kokoro (default, fast) or Chatterbox-Turbo (expressive, cloning, streaming)
 - [vLLM Vision](services/vllm-vision/README.md) — optional second vLLM for a dedicated Qwen3-VL model; shelved behind the `vllm-vision` compose profile now that the chat model serves vision
 - [Text-to-Image](services/text-to-image/README.md) — ComfyUI image generation
-- [Face Recognition](services/face-recognition/README.md) — InsightFace identity for HA cameras
+- [Face Recognition](services/face-recognition/README.md) — InsightFace people gallery and identification
 - [Postgres](services/postgres/README.md) — conversations, metrics, automation and device state
 - [Qdrant](services/qdrant/README.md) — vector DB for semantic memory
 - [Embeddings](services/embeddings/README.md) — text-embeddings-inference

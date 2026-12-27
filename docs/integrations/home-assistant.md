@@ -291,60 +291,28 @@ Intelligent defaults based on context:
 - **Location-based**: "Turn on the lights" uses current room context
 - **Activity-based**: "Movie mode" automatically adjusts multiple devices
 
-## Face recognition camera triggers
+## Cameras for face enrollment
 
 The [face-recognition service](../services/face-recognition/README.md)
-subscribes to `haven/face/trigger/{camera}`. HA fires those triggers
-whenever a Reolink (or any other) camera flips its person sensor to
-`on`. One template-based automation handles every camera at once —
-adding a camera means appending its `binary_sensor.<base>_person` entity
-to the trigger list, no per-camera YAML duplication.
-
-```yaml
-# automations.yaml
-- alias: "HavenCore: face-rec triggers"
-  description: >
-    On any person-detected camera sensor, publish to
-    haven/face/trigger/<camera_entity>. The face-recognition service
-    derives the camera name from the topic suffix and bursts frames via
-    the HA camera_proxy REST endpoint.
-  trigger:
-    - platform: state
-      entity_id:
-        - binary_sensor.front_duo_3_person
-        - binary_sensor.backyard_left_cam_person
-        - binary_sensor.backyard_right_camera_person
-      to: "on"
-  action:
-    - service: mqtt.publish
-      data:
-        topic: >-
-          haven/face/trigger/{{
-            trigger.to_state.entity_id
-              | replace('binary_sensor.', 'camera.')
-              | replace('_person', '_clear')
-          }}
-        payload: >-
-          {
-            "source": "ha_person_detected",
-            "event_id": "{{ now().timestamp() }}",
-            "captured_at": "{{ now().isoformat() }}"
-          }
-```
+needs no Home Assistant automation. It asks HA for a still only when
+someone enrolls a face from a camera or takes a guided photo. An older
+automation that publishes to `haven/face/trigger/<camera>` has no
+subscriber and can be deleted from HA. The
+[camera worker](../services/camera/README.md) reads each camera's person,
+vehicle and animal sensors and its RTSP streams itself.
 
 ### Camera entity naming convention
 
-The bridge derives the `camera.*` entity from the trigger topic by
-substituting `binary_sensor.` → `camera.` and `_person` → `_clear`.
-That points at Reolink HACS's high-resolution stream profile (e.g.
-7680×2160 on the Duo 3 vs the `_fluent` low-res profile's 1536×432).
+The service lists every `binary_sensor.<base>_person` in HA and derives
+its camera as `camera.<base>_clear`. That points at Reolink HACS's
+high-resolution stream profile (e.g. 7680×2160 on the Duo 3 vs the
+`_fluent` low-res profile's 1536×432).
 
 HA's `camera_proxy` is on-demand: face-recognition pulls a single JPEG
 per call, so having the `_clear` entity exposed in HA does not by itself
 trigger continuous high-res RTSP streaming — only an active live-view
-consumer would. Each person trigger currently requests a burst of six
-JPEGs by default. The separate [camera worker](../services/camera/README.md)
-reads the RTSP streams itself and keeps a short in-memory buffer.
+consumer would. A camera enrollment requests a burst of six JPEGs by
+default and a guided photo requests one.
 
 Different camera brands use different suffixes (`_main`, `_sub`, etc.).
 Two ways to handle them:
@@ -352,23 +320,15 @@ Two ways to handle them:
 1. **Rename the HA entity** to match the `_clear` convention.
 2. **Register the camera in the `cameras` Postgres table** with the
    actual entity id you have. The face-recognition discovery endpoint
-   will use the registered value; the trigger automation just needs to
-   publish to `haven/face/trigger/<that_entity_id>`.
+   uses the registered value.
 
 ### Discovery / sanity check
 
 `GET http://<host>:6006/api/cameras` (or the agent-side
 `GET /api/face/cameras`) lists every person sensor HA has, the
-camera entity the bridge would derive, and whether that camera entity
+camera entity the service would use, and whether that camera entity
 actually exists. Run it after adding a camera to catch naming-convention
-drift before the bridge silently fails on it.
-
-### Service status
-
-The bridge publishes capture lifecycle to `haven/face/status`
-(`{camera, mode: "idle"|"capturing"|"matching", since}`) on a single
-global topic without retain. See [camera service follow-ups](../todo.md#camera-service-follow-ups)
-for the optional per-camera retained variant.
+drift before an enrollment fails on it.
 
 ## Troubleshooting
 

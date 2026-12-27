@@ -179,6 +179,12 @@ still unverified.
   [paired routes](api-reference.md#paired-camera-events) with a
   per-camera permission and an Android **Events** tab. It has not run
   on a phone.
+  2026-12-27: the older face detection pipeline was removed, with the
+  dashboard's People → Needs review and Face events pages, the phone's
+  Faces and Review tabs, the `face_who_is_at` and `face_recent_visitors`
+  tools and the three face triage routines' seeds. These changes are not
+  deployed yet. Selene has no "who is at the door" tool until new
+  camera-event tools are designed.
 - **Notifications.** Built and deployed on 2026-12-26, **switched
   off**: nothing is sent until the owner turns it on under Cameras →
   Settings → Notifications. The agent, not the worker, follows judged

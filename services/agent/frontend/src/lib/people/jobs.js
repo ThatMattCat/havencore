@@ -10,7 +10,7 @@ export const SMALL_JOB = 6;
 /**
  * Run `work` under a progress toast.
  * @template T
- * @param {string} title  "Deleting 250 face events"
+ * @param {string} title  "Deleting 25 reference photos"
  * @param {number} total  Steps the progress counts.
  * @param {(job: { progress: (done: number, total?: number) => void, stopped: () => boolean }) => Promise<T>} work
  *   `stopped()` turns true once Stop was pressed: send nothing further.

@@ -990,7 +990,7 @@ full screen, and smoothness while playing.
   Server. Align fresh and upgraded schemas, preserve source IDs and history, and
   test legacy no-face, null scores, deleted people, rejected and confirmed
   rows. Keep retention, cleanup and current public contracts unchanged.
-  - Server, 2026-12-22. The [face service](services/face-recognition/README.md#detection-outcomes-and-review-eligibility)
+  - Server, 2026-12-22. The [face service](services/face-recognition/README.md)
     stores outcomes, quality reasons and original trigger IDs. PostgreSQL
     computes `review_eligible`. Scored legacy rows without a person stay
     uncertain because the original match threshold is unknown.
@@ -1003,7 +1003,7 @@ full screen, and smoothness while playing.
   Server. Filter before limits in face and paired SQL. Recheck eligibility
   on review. Preserve old reads, receipts and MQTT distinctions. Verify
   visitor tools, last seen, pagination, expired evidence and grant denial.
-  - Server, 2026-12-22. [History and review](services/face-recognition/README.md#detection-outcomes-and-review-eligibility)
+  - Server, 2026-12-22. [History and review](services/face-recognition/README.md)
     retain activity, skip unavailable evidence when filling review pages
     and recheck writes. Visitor tools and last seen exclude dismissed
     or unreliable sightings. CAM-01c can use the [new event fields](../../havencore-companion-app/docs/wire-protocol.md#paired-cameras-and-people)
@@ -1016,7 +1016,7 @@ full screen, and smoothness while playing.
 - [x] **CAM-01c — Show activity separately from review.**
   Both. Update dashboard and phone labels, counts and available actions.
   Verify old and new responses, unavailable photos and a mixed timeline.
-  - Dashboard and Android, 2026-12-22. [Activity and Needs review](services/face-recognition/README.md#managing-the-review-queue)
+  - Dashboard and Android, 2026-12-22. [Activity and Needs review](services/face-recognition/README.md)
     count events on the current page. Older responses remain readable.
     Identify and Ignore require explicit eligibility, a loaded photo and
     the [phone grant](companion-pairing.md#private-images-and-review) on Android.
@@ -1050,7 +1050,7 @@ full screen, and smoothness while playing.
   Server. Use stable cursors, dry run, cancellation, totals and conflict
   checks. Reach older rows after 200 consecutive misses. Never auto-enroll
   in preview or send historical alerts.
-  - Server, 2026-12-22. [Rescans](services/face-recognition/README.md#managing-the-review-queue)
+  - Server, 2026-12-22. [Rescans](services/face-recognition/README.md)
     checkpoint the latest job in PostgreSQL. The dashboard previews first
     and rechecks matches before labeling without training. Legacy direct
     runs keep the learning gates. All 142 isolated face tests passed,
@@ -1074,9 +1074,9 @@ full screen, and smoothness while playing.
 - [x] **CAM-03c — Separate correction from adding a reference.**
   Server. Version review actions, serialize dashboard, phone and job
   writes, verify receipts and handle undo, stale photos and partial failures.
-  - Server, 2026-12-22. [Versioned review](services/face-recognition/README.md#versioned-detection-review)
+  - Server, 2026-12-22. [Versioned review](services/face-recognition/README.md)
     separates labels and corrections from explicit learning. Use the
-    [paired contract](../../havencore-companion-app/docs/wire-protocol.md#versioned-detection-review)
+    [paired contract](../../havencore-companion-app/docs/wire-protocol.md#removed-camera-features)
     (companion docs `f1b2e37`) and separate dashboard route in CAM-03d.
     Preview the crop, check the revision and receipt, and never fall back
     to legacy confirm for labeling. Primary or untraceable contributions
@@ -1101,7 +1101,7 @@ full screen, and smoothness while playing.
 - [x] **CAM-08d — Group Needs review by unresolved subject.**
   Both. Offer best crops, optional related appearances, per-item exclusions,
   undo and scoped cleanup previews. Test stale groups and permission changes.
-  - Server and Android af12fe7, 2026-12-22. [Grouped review](services/face-recognition/README.md#grouped-reviews)
+  - Server and Android af12fe7, 2026-12-22. [Grouped review](services/face-recognition/README.md)
     uses saved face evidence. Tracker keys remain optional. Legacy bursts
     combine only identical crops. Deletion requires an unchanged dashboard
     preview. Synthetic checks
@@ -1114,7 +1114,7 @@ full screen, and smoothness while playing.
   - Verified in havencore, 2026-12-22. Synthetic checks
     passed with 239 face and 874 agent tests plus unchanged mobile coverage.
     Automatic learning and suggestions default off. CAM-09b can use the
-    private [gallery read](services/face-recognition/README.md#gallery-coverage-and-suggestions)
+    private [gallery read](services/face-recognition/README.md#gallery-coverage)
     and fresh v2 previews. No paired change, deployment, device access
     or real notifications.
 - [x] **CAM-09b — Guide enrollment and review suggestions.**

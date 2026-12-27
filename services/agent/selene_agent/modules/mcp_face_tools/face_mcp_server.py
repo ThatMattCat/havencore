@@ -1,9 +1,8 @@
 """
 Face Recognition MCP Server — proxies the agent to the face-recognition service.
 
-Exposes 5 tools to the LLM:
-  face_who_is_at, face_recent_visitors, face_list_known_people,
-  face_enroll_person, face_set_access_level.
+Exposes 3 tools to the LLM:
+  face_list_known_people, face_enroll_person, face_set_access_level.
 
 Every call hits the face-recognition service over HTTP at FACE_REC_API_BASE.
 Person and camera arguments are fuzzy-matched on the client side against
@@ -16,14 +15,13 @@ import difflib
 import json
 import os
 import sys
-from typing import Annotated, Any, Callable, Dict, List, Literal, Optional
+from typing import Annotated, Any, Callable, Dict, List, Literal
 
 import requests
 from pydantic import Field
 
 from mcp.server import MCPServer
 
-from selene_agent.modules._mcp_params import NULL_OK
 from selene_agent.utils.logger import get_logger
 
 logger = get_logger('loki')
@@ -35,19 +33,6 @@ URL_DOWNLOAD_TIMEOUT_SEC = float(os.getenv("FACE_REC_URL_DOWNLOAD_TIMEOUT_SEC", 
 URL_DOWNLOAD_MAX_BYTES = int(os.getenv("FACE_REC_URL_DOWNLOAD_MAX_BYTES", str(10 * 1024 * 1024)))
 
 ACCESS_LEVELS = ("unknown", "resident", "guest", "blocked")
-
-
-def _is_visitor(row: dict) -> bool:
-    # Older services ignore visitors_only. Keep named legacy results, but
-    # never infer a stranger from an absent label or a null similarity.
-    if row.get("review_state") == "rejected":
-        return False
-    if row.get("person_name"):
-        return row.get("outcome") in (None, "identified") or (
-            row["outcome"] == "unknown" and row.get("review_state") == "confirmed"
-        )
-    return (row.get("outcome") == "unknown" and not row.get("person_id")
-            and row.get("review_eligible") is True and row.get("snapshot_available") is True)
 
 
 def _fuzzy_pick(query: str, choices: List[str], cutoff: float = 0.3) -> List[str]:
@@ -108,8 +93,8 @@ class FaceMCPServer:
 
     # --- HTTP helpers --------------------------------------------------
 
-    def _get(self, path: str, params: Optional[Dict[str, Any]] = None) -> Any:
-        r = requests.get(f"{FACE_REC_API_BASE}{path}", params=params, timeout=HTTP_TIMEOUT_SEC)
+    def _get(self, path: str) -> Any:
+        r = requests.get(f"{FACE_REC_API_BASE}{path}", timeout=HTTP_TIMEOUT_SEC)
         r.raise_for_status()
         return r.json()
 
@@ -191,59 +176,6 @@ class FaceMCPServer:
         return {"camera": hits[0]}
 
     # --- tool implementations ------------------------------------------
-
-    def _who_is_at(self, args: Dict[str, Any]) -> Dict[str, Any]:
-        camera_arg = args["camera"]
-        resolved = self._resolve_camera(camera_arg)
-        if "error" in resolved:
-            return resolved
-        camera = resolved["camera"]
-        rows = self._get(
-            "/api/detections",
-            params={"camera": camera, "since_seconds_ago": 60, "visitors_only": True, "limit": 1},
-        )
-        d = next((row for row in rows if _is_visitor(row)), None)
-        if d is None:
-            return {"camera": camera, "found": False, "message": "no usable face in last 60 seconds"}
-        return {
-            "camera": camera,
-            "found": True,
-            "name": d.get("person_name") or "unknown",
-            "person_id": d.get("person_id"),
-            "confidence": d.get("confidence"),
-            "captured_at": d.get("captured_at"),
-        }
-
-    def _recent_visitors(self, args: Dict[str, Any]) -> Dict[str, Any]:
-        hours = float(args.get("hours", 24))
-        if hours <= 0:
-            return {"error": "hours must be positive"}
-        params: Dict[str, Any] = {
-            "since_seconds_ago": int(hours * 3600),
-            "visitors_only": True,
-            "limit": 50,
-        }
-        camera_arg = args.get("camera")
-        if camera_arg:
-            resolved = self._resolve_camera(camera_arg)
-            if "error" in resolved:
-                return resolved
-            params["camera"] = resolved["camera"]
-        rows = [r for r in self._get("/api/detections", params=params) if _is_visitor(r)]
-        return {
-            "hours": hours,
-            "camera": params.get("camera"),
-            "count": len(rows),
-            "visitors": [
-                {
-                    "name": r.get("person_name") or "unknown",
-                    "camera": r.get("camera"),
-                    "captured_at": r.get("captured_at"),
-                    "confidence": r.get("confidence"),
-                }
-                for r in rows
-            ],
-        }
 
     def _list_known_people(self, _args: Dict[str, Any]) -> Dict[str, Any]:
         people = self._get("/api/people")
@@ -380,47 +312,8 @@ class FaceMCPServer:
         structured_output=False on every tool: results stay a single
         TextContent JSON string, byte-identical to the pre-MCPServer wire
         format (no outputSchema in tools/list, no structuredContent).
-
-        On ``hours`` the ``Field(ge=...)`` metadata must precede ``NULL_OK``
-        so pydantic maps the constraint to ``"minimum"`` in the schema (after
-        a wrap validator it would emit a literal ``"ge"`` key instead).
         """
         mcp = MCPServer("havencore-face-tools", version="1.0.0")
-
-        @mcp.tool(
-            name="face_who_is_at",
-            description=(
-                "Most recent face detection on `camera` within the last 60 seconds. "
-                "Returns the matched person's name (or 'unknown' if a face was seen but "
-                "not identified), confidence, and timestamp. `camera` is fuzzy-matched "
-                "against the configured camera entity_ids — pass a friendly name like "
-                "'front door' or the full entity_id."
-            ),
-            structured_output=False,
-        )
-        async def face_who_is_at(
-            camera: Annotated[str, Field(description="Camera entity_id or alias")],
-        ) -> str:
-            return await self._dispatch("face_who_is_at", self._who_is_at, {
-                "camera": camera,
-            })
-
-        @mcp.tool(
-            name="face_recent_visitors",
-            description=(
-                "List face detections from the last `hours` hours, newest first. "
-                "Optionally restrict to one camera. Returns up to 50 entries."
-            ),
-            structured_output=False,
-        )
-        async def face_recent_visitors(
-            hours: Annotated[float, Field(ge=0.1), NULL_OK] = 24,
-            camera: Annotated[str, NULL_OK, Field(description="Optional camera filter")] = None,
-        ) -> str:
-            return await self._dispatch("face_recent_visitors", self._recent_visitors, {
-                "hours": hours,
-                "camera": camera,
-            })
 
         @mcp.tool(
             name="face_list_known_people",

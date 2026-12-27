@@ -19,16 +19,16 @@ from tests.test_visitors import PEOPLE, PORCH, JPEG
 @pytest.fixture
 async def gallery(client, pool, monkeypatch):
     client._transport.app.app.include_router(face.router, prefix="/api")
-    await pool.execute("""CREATE TABLE face_images(id UUID, person_id UUID, source TEXT,
-        subject JSONB, detection_id UUID)""")
+    await pool.execute("CREATE TABLE face_images(id UUID, person_id UUID, source TEXT, subject JSONB)")
     person = str(uuid4())
     path = f"/{person}/gallery/v1"
     f = SimpleNamespace(person=person, dashboard="/api/face/people"+path, paired=PEOPLE+path,
                         calls=[], change={}, revoke=None, reference=str(uuid4()))
     conditions = dict(angle="front", lighting="day", hat=False, outdoor=None)
-    suggestion = dict(detection_id=str(uuid4()), revision=5, review_state="auto", camera=PORCH,
-                      captured_at="2026-12-21T10:00:00Z", conditions=conditions, reason="weak_match",
-                      quality_score=.9, similarity=.65, expires_at="2026-12-22T10:00:00Z")
+    f.image = dict(id=str(uuid4()), source="guided", is_primary=True, available=True, camera=PORCH,
+                   conditions=conditions)
+    f.coverage = dict(front=1, left=0, right=0, day=1, ir=0, outdoor=0, hat=0)
+    f.missing = ["left", "right", "ir", "outdoor", "hat"]
     f.capture = dict(camera=PORCH, action="capture", hat=False, sample_id=str(uuid4()))
 
     async def handle(request):
@@ -38,7 +38,7 @@ async def gallery(client, pool, monkeypatch):
             await f.revoke()
         data = dict(person_id=person)
         if request.method == "GET":
-            data.update(images=[], suggestions=[suggestion], coverage={"left": 0}, missing=["left"], cameras={})
+            data.update(images=[f.image], coverage=f.coverage, missing=f.missing, cameras={PORCH: 1})
         else:
             body = await request.json()
             data.update({k: body[k] for k in ("camera", "sample_id", "action")})
@@ -71,11 +71,12 @@ async def test_guided_grant_scope_and_revocation(client, pool, gallery):
     assert not gallery.calls
     await registry.set_people(uid, "read")
     result = (await client.get(url, headers=auth)).json()
-    assert not result["suggestions"] and not result["capture_cameras"] and not result["can_review"]
+    # The phone requires exactly these keys. It ignores any other.
+    assert result == dict(person_id=gallery.person, images=[dict(gallery.image, automatic=False)],
+                          coverage=gallery.coverage, missing=gallery.missing, capture_cameras=[])
     await registry.set_people(uid, "review")
     await registry.set_cameras(uid, [PORCH])
-    result = (await client.get(url, headers=auth)).json()
-    assert result["suggestions"] and not result["capture_cameras"] and result["can_review"]
+    assert (await client.get(url, headers=auth)).json() == result
     assert (await client.post(url, headers=auth, json=gallery.capture)).status_code == 403
     state = await load(client)
     assert all("people_enroll" not in r["grants"] for r in state["roles"])
@@ -90,9 +91,14 @@ async def test_guided_grant_scope_and_revocation(client, pool, gallery):
     assert reply.status_code == 200 and "no-store" in reply.headers["cache-control"]
     save = dict(action="save_reference", sample_id=gallery.capture["sample_id"], camera=PORCH, proof=reply.json()["proof"])
     assert (await client.post(url, headers=auth, json=save)).status_code == 409
-    await pool.execute("""INSERT INTO face_images VALUES ($1,$2,'guided',jsonb_build_object('camera',$3::text),NULL)""",
+    await pool.execute("""INSERT INTO face_images VALUES ($1,$2,'guided',jsonb_build_object('camera',$3::text))""",
                        gallery.reference, gallery.person, PORCH)
-    assert (await client.post(url, headers=auth, json=save)).json()["reference_id"] == gallery.reference
+    assert (await client.post(url, headers=auth, json=save)).json() == dict(
+        person_id=gallery.person, action="save_reference", sample_id=save["sample_id"], camera=PORCH,
+        reference_id=gallery.reference)
+    discard = dict(action="discard", sample_id=save["sample_id"], camera=PORCH)
+    assert (await client.post(url, headers=auth, json=discard)).json() == dict(discard, person_id=gallery.person)
+    assert (await client.post(url, headers=auth, json=dict(discard, action="approve"))).status_code == 422
     gallery.revoke = lambda: registry.set_cameras(uid, [])
     denied = await client.post(url, headers=auth, json=gallery.capture)
     assert denied.status_code == 403 and "crop_jpeg" not in denied.text
@@ -105,10 +111,14 @@ async def test_trusted_profile_and_bad_upstream(client, gallery):
         assert (await client.get(path, headers=headers)).status_code == 403
         assert (await client.post(path, headers=headers, json=gallery.capture)).status_code == 403
     assert not gallery.calls
-    assert (await client.get(path)).json()["suggestions"]
+    assert (await client.get(path)).json() == dict(
+        person_id=gallery.person, images=[gallery.image], coverage=gallery.coverage,
+        missing=gallery.missing, capture_cameras=[])
     assert (await client.post(path, json=gallery.capture)).status_code == 200
-    gallery.change = dict(path="private")
-    assert (await client.get(path)).status_code == 502
+    for change in (dict(path="private"), dict(images=[dict(gallery.image, path="private")]),
+                   dict(coverage=dict(gallery.coverage, profile=1))):
+        gallery.change = change
+        assert (await client.get(path)).status_code == 502
     for change in (dict(camera="camera.other"), dict(crop_jpeg="invalid"), dict(person_id=str(uuid4()))):
         gallery.change = change
         assert (await client.post(path, json=gallery.capture)).status_code == 502

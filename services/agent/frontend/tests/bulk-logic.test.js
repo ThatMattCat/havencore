@@ -9,7 +9,7 @@ import { failures, run, tally, unfinished } from '../src/lib/bulk/runner.js';
 const order = ['a', 'b', 'c', 'd', 'e'];
 const picked = (state) => [...state.ids].sort().join('');
 // One filter of each kind, and a page size with a default.
-const HISTORY = [
+const SCHEMA = [
 	{ key: 'camera', kind: 'text', max: 255 },
 	{ key: 'who', kind: 'choice', values: ['named', 'unnamed'] },
 	{ key: 'person', kind: 'id' },
@@ -93,8 +93,8 @@ test('finished rows leave the selection and failed rows stay', () => {
 });
 
 test('filters read from a URL fall back to defaults for anything invalid', () => {
-	const read = (query) => filters.read(HISTORY, new URLSearchParams(query));
-	assert.deepEqual(read(''), filters.defaults(HISTORY));
+	const read = (query) => filters.read(SCHEMA, new URLSearchParams(query));
+	assert.deepEqual(read(''), filters.defaults(SCHEMA));
 	assert.equal(read('').limit, '50');
 	const id = '3f2a91bc-0000-4000-8000-0123456789ab';
 	assert.deepEqual(read(`camera=%20camera.front%20&who=unnamed&person=${id}&outcome=no_face&state=rejected` +
@@ -103,42 +103,42 @@ test('filters read from a URL fall back to defaults for anything invalid', () =>
 		quality: 'low', from: '2026-12-01', to: '2026-12-24', limit: '200',
 	});
 	assert.deepEqual(read('who=everyone&person=1&outcome=UNKNOWN&state=&quality=best&from=2026-02-30&to=12/24/2026&limit=5000'),
-		filters.defaults(HISTORY));
+		filters.defaults(SCHEMA));
 	assert.equal(read('camera=' + 'c'.repeat(300)).camera.length, 255);
 	assert.ok(filters.validDay('2028-02-29') && !filters.validDay('2027-02-29') && !filters.validDay('2026-13-01'));
 });
 
 test('filters write only what narrows the list and keep other parameters', () => {
-	const values = { ...filters.defaults(HISTORY), state: 'rejected', camera: 'camera.front', limit: '100' };
-	assert.equal(filters.write(HISTORY, values).toString(), 'camera=camera.front&state=rejected&limit=100');
-	const kept = filters.write(HISTORY, filters.defaults(HISTORY), new URLSearchParams('tab=2&state=auto&limit=20'));
+	const values = { ...filters.defaults(SCHEMA), state: 'rejected', camera: 'camera.front', limit: '100' };
+	assert.equal(filters.write(SCHEMA, values).toString(), 'camera=camera.front&state=rejected&limit=100');
+	const kept = filters.write(SCHEMA, filters.defaults(SCHEMA), new URLSearchParams('tab=2&state=auto&limit=20'));
 	assert.equal(kept.toString(), 'tab=2');
 	// A link survives a round trip unchanged.
 	const link = 'camera=camera.front&who=named&from=2026-12-01&limit=20';
-	assert.equal(filters.write(HISTORY, filters.read(HISTORY, new URLSearchParams(link))).toString(), link);
-	assert.equal(filters.write(HISTORY, { ...values, state: 'bogus' }).toString(), 'camera=camera.front&limit=100');
+	assert.equal(filters.write(SCHEMA, filters.read(SCHEMA, new URLSearchParams(link))).toString(), link);
+	assert.equal(filters.write(SCHEMA, { ...values, state: 'bogus' }).toString(), 'camera=camera.front&limit=100');
 });
 
 test('a page address carries its filters and nothing for the defaults', () => {
-	const url = new URL('https://haven.test/people/detections?tab=2&state=auto');
-	const values = filters.change(HISTORY, filters.read(HISTORY, url.searchParams), 'who', 'unnamed');
-	assert.equal(filters.href(HISTORY, values, url), '/people/detections?tab=2&state=auto&who=unnamed');
+	const url = new URL('https://haven.test/list?tab=2&state=auto');
+	const values = filters.change(SCHEMA, filters.read(SCHEMA, url.searchParams), 'who', 'unnamed');
+	assert.equal(filters.href(SCHEMA, values, url), '/list?tab=2&state=auto&who=unnamed');
 	// Back at the defaults the address is the plain page.
-	assert.equal(filters.href(HISTORY, filters.defaults(HISTORY), new URL('https://haven.test/people/detections?state=auto')),
-		'/people/detections');
+	assert.equal(filters.href(SCHEMA, filters.defaults(SCHEMA), new URL('https://haven.test/list?state=auto')),
+		'/list');
 });
 
 test('a change is cleaned like a URL value and active filters ignore the page size', () => {
-	let values = filters.defaults(HISTORY);
-	values = filters.change(HISTORY, values, 'state', 'rejected');
-	values = filters.change(HISTORY, values, 'who', 'nobody');
-	values = filters.change(HISTORY, values, 'limit', '100');
-	values = filters.change(HISTORY, values, 'unknown-key', 'x');
-	assert.deepEqual(values, { ...filters.defaults(HISTORY), state: 'rejected', limit: '100' });
-	assert.deepEqual(filters.active(HISTORY, values), ['state', 'limit']);
-	assert.deepEqual(filters.active(HISTORY, values, ['limit']), ['state']);
-	assert.ok(filters.same(HISTORY, values, { ...values, who: 'nobody' }));
-	assert.ok(!filters.same(HISTORY, values, { ...values, who: 'named' }));
+	let values = filters.defaults(SCHEMA);
+	values = filters.change(SCHEMA, values, 'state', 'rejected');
+	values = filters.change(SCHEMA, values, 'who', 'nobody');
+	values = filters.change(SCHEMA, values, 'limit', '100');
+	values = filters.change(SCHEMA, values, 'unknown-key', 'x');
+	assert.deepEqual(values, { ...filters.defaults(SCHEMA), state: 'rejected', limit: '100' });
+	assert.deepEqual(filters.active(SCHEMA, values), ['state', 'limit']);
+	assert.deepEqual(filters.active(SCHEMA, values, ['limit']), ['state']);
+	assert.ok(filters.same(SCHEMA, values, { ...values, who: 'nobody' }));
+	assert.ok(!filters.same(SCHEMA, values, { ...values, who: 'named' }));
 });
 
 const answers = (chunk, bad = {}) => chunk.map((item) => (

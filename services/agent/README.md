@@ -64,8 +64,6 @@ agent port. The same paths work on the HTTPS gateway.
 | `http://HOST:6002/cameras` | Cameras | Camera inventory and zone assignments |
 | `http://HOST:6002/people` | People | Browse or create profiles |
 | `http://HOST:6002/people/[id]` | Profile | Edit one person and reference images |
-| `http://HOST:6002/people/detections` | Detections | Review detection history |
-| `http://HOST:6002/people/unknowns` | Unknowns | Review, rescan or clean up detections |
 | `http://HOST:6002/history` | History | Review a saved entry or resume its session in Chat |
 | `http://HOST:6002/playgrounds` | Playgrounds | Check availability for text to speech, speech to text, vision and image generation |
 | `http://HOST:6002/playgrounds/tts` | TTS Playground | Synthesize speech from text with voice + format selection; plays the result inline |
@@ -255,8 +253,6 @@ Tools are provided by MCP (Model Context Protocol) servers, hosted by [mcp-tools
 ### `face`
 | Tool | Description |
 |------|-------------|
-| `face_who_is_at` | Run face recognition against a camera snapshot and return identified people |
-| `face_recent_visitors` | List recently identified people across the face-recognition log |
 | `face_list_known_people` | Enumerate enrolled identities |
 | `face_enroll_person` | Enroll a new face identity from a snapshot |
 | `face_set_access_level` | Update an enrolled person's access level |
@@ -499,7 +495,7 @@ services/agent/
 │           ├── history/+page.svelte     # Conversation History
 │           ├── memory/+page.svelte      # Memory reviews and search
 │           ├── metrics/+page.svelte     # Activity, per-turn metrics and top tools
-│           ├── people/                  # Profiles, detections and unknowns
+│           ├── people/                  # Profiles and reference photos
 │           ├── permissions/+page.svelte # Pairing and grant administration
 │           ├── playgrounds/+page.svelte # Playground index
 │           ├── playgrounds/tts/+page.svelte
@@ -531,11 +527,11 @@ services/agent/
     │   ├── displays.py       # Kiosk dashboard, reporting and phone management
     │   ├── display_conversation.py # Paired voice answers and proposed changes
     │   ├── display_alerts.py # Assigned events and camera previews
-    │   ├── visitors.py       # Camera snapshots and visitor review
+    │   ├── visitors.py       # Paired camera snapshots and household profiles
     │   ├── operations.py     # Paired provider and metric reports
     │   ├── image_jobs.py     # HTTPS image jobs
     │   ├── conversations.py  # GET /api/conversations
-    │   ├── face.py           # GET/POST /api/face/* (people, snapshots, identify)
+    │   ├── face.py           # /api/face/* (people, reference photos, gallery coverage)
     │   ├── homeassistant.py  # GET /api/ha/*
     │   ├── logs.py           # WS /ws/logs
     │   ├── memory.py         # GET/POST /api/memory/* (browse + tier inspection)

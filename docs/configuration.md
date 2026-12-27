@@ -421,34 +421,23 @@ register, so the agent stays healthy without them.
 
 ### Face recognition
 
-Identity for Home Assistant cameras. Full service reference:
+Identity for the camera worker, the people gallery and the phone's
+`who_is_in_view`. Full service reference:
 [`services/face-recognition/README.md`](services/face-recognition/README.md).
 
 ```bash
 # Master switch — set false to skip the entire startup (model load, DB,
-# Qdrant collection bootstrap, MQTT bridge, sweeper). HTTP /health still
-# responds.
+# Qdrant collection bootstrap). HTTP /health still responds.
 FACE_REC_ENABLED=true
-
-# Where new triggers come from. ha_person_detected is the only mode in
-# active use; polling and both are available but not currently exercised.
-FACE_REC_TRIGGER_MODE=ha_person_detected     # ha_person_detected | polling | both
-FACE_REC_POLL_CAMERAS=                       # CSV; only used when mode includes polling
-FACE_REC_POLL_INTERVAL_SEC=10
 
 # Cosine similarity must exceed this for each view and across usable views.
 FACE_REC_MATCH_THRESHOLD=0.50
 # Minimum lead over the next distinct person. Calibrate before rollout.
 FACE_REC_MATCH_MARGIN=0.05
 
-# Continuous improvement gates — applied on top of MATCH_THRESHOLD only
-# when an event was identified. The improvement threshold is intentionally
-# stricter than the match threshold so we only learn from confident hits.
-FACE_REC_IMPROVEMENT_THRESHOLD=0.65
+# Faces below this quality are discarded outright.
 FACE_REC_QUALITY_FLOOR=0.40
-FACE_REC_QUALITY_PROFILES='{}'             # automatic learning and suggestions off by default
-FACE_REC_IMPROVEMENT_QUALITY_FLOOR=0.65   # tune via the per-face quality logs (area/sharp/pose/bright breakdown)
-FACE_REC_MAX_EMBEDDINGS_PER_PERSON=50     # cap for automatic additions, preserves approved photos
+FACE_REC_QUALITY_PROFILES='{}'             # optional day and IR settings by camera
 
 # Detector input size — InsightFace resizes the longest edge to this value
 # before RetinaFace runs. 1280 (vs buffalo_l's 640 default) gives ~3x the
@@ -457,31 +446,17 @@ FACE_REC_MAX_EMBEDDINGS_PER_PERSON=50     # cap for automatic additions, preserv
 # higher accuracy at the cost of VRAM.
 FACE_REC_DET_SIZE=1280
 
-# Burst-capture from HA per trigger
+# Burst-capture from HA per enroll-from-camera request
 FACE_REC_BURST_FRAMES=6
 FACE_REC_BURST_INTERVAL_MS=500
 
 # GPU label (informational only; the actual placement is via
 # FACE_RECOGNITION_GPU -> CUDA_VISIBLE_DEVICES on the compose service)
 FACE_REC_GPU_DEVICE=3
-
-# Snapshot retention sweeper. Set INTERVAL_MIN=0 to disable the periodic
-# loop entirely; the startup sweep can be skipped independently.
-# Unknowns are kept longer because they're the review-queue source of truth.
-FACE_SNAPSHOT_RETENTION_UNKNOWN_DAYS=30
-FACE_SNAPSHOT_RETENTION_KNOWN_DAYS=7
-FACE_REC_RETENTION_SWEEP_INTERVAL_MIN=60
-FACE_REC_RETENTION_SWEEP_ON_STARTUP=true
-
-# MQTT bridge — defaults match the compose service. Set MQTT_ENABLED=false
-# to run as HTTP-only (manual /api/trigger still works; HA triggers won't).
-FACE_REC_MQTT_ENABLED=true
-FACE_REC_MQTT_CLIENT_ID=havencore-face-recognition
-FACE_REC_MQTT_RECONNECT_MAX_SEC=60
 ```
 
 See [camera quality profiles](services/face-recognition/README.md#camera-quality-profiles)
-for the independent review and learning floors, replay and rollback.
+for the per-camera settings.
 
 The agent's MCP shim and frontend proxy both use:
 
@@ -493,10 +468,7 @@ FACE_REC_API_BASE="http://face-recognition:6006"
 
 The face-recognition service also reads the existing `HAOS_URL` /
 `HAOS_TOKEN` (camera_proxy snapshots — see
-[Home Assistant](#home-assistant) above) and the existing `MQTT_BROKER` /
-`MQTT_PORT` (default `mosquitto:1883` matches the compose service — same
-vars `mcp_mqtt_tools` consumes; see
-[`docs/services/agent/tools/mqtt.md`](services/agent/tools/mqtt.md)).
+[Home Assistant](#home-assistant) above). It does not use MQTT.
 
 ### Semantic memory (Qdrant + embeddings)
 

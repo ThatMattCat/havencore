@@ -285,7 +285,7 @@ async def test_snapshot_attachment_threaded_for_signal(monkeypatch):
     fake_turn = MagicMock()
     fake_turn.run = AsyncMock(return_value=_turn_result(
         '{"unusual": true, "severity": "med", '
-        '"summary": "unknown face", "signature": "sig", "evidence": [], '
+        '"summary": "unknown visitor", "signature": "sig", "evidence": [], '
         '"channel": "signal"}'
     ))
     monkeypatch.setattr(watch_llm, "AutonomousTurn", lambda **kw: fake_turn)
@@ -301,13 +301,13 @@ async def test_snapshot_attachment_threaded_for_signal(monkeypatch):
         },
         "_trigger_event": {
             "source": "mqtt",
-            "topic": "haven/face/unknown",
+            "topic": "haven/doorbell/rang",
             "payload": {},
             "sensor_event": {
-                "domain": "face",
-                "kind": "unknown",
+                "domain": "doorbell",
+                "kind": "rang",
                 "zone": "front_door",
-                "snapshot_url": "http://agent:6002/api/face/detections/d/snapshot",
+                "snapshot_url": "http://camera.test/d.jpg",
                 "subject": {"type": "person", "identity": None},
                 "raw": {},
             },
@@ -317,7 +317,7 @@ async def test_snapshot_attachment_threaded_for_signal(monkeypatch):
         item, client=None, mcp_manager=mcp, model_name="m", base_tools=[]
     )
     assert result["_notify_attachments"] == [
-        "http://agent:6002/api/face/detections/d/snapshot"
+        "http://camera.test/d.jpg"
     ]
 
 
@@ -349,7 +349,7 @@ async def test_attach_snapshot_skipped_when_channel_is_speaker(monkeypatch):
         },
         "_trigger_event": {
             "source": "mqtt",
-            "topic": "haven/face/unknown",
+            "topic": "haven/doorbell/rang",
             "payload": {},
             "sensor_event": {
                 "snapshot_url": "http://agent:6002/x.jpg",
@@ -375,7 +375,7 @@ async def test_scene_description_gather_calls_vision(monkeypatch):
 
     async def fake_execute(name, args):
         if name == "query_multimodal_api":
-            assert args.get("image_url") == "http://agent:6002/api/face/detections/d/snapshot"
+            assert args.get("image_url") == "http://camera.test/d.jpg"
             assert isinstance(args.get("text"), str) and args["text"]
             return scene_text
         return {}
@@ -399,12 +399,12 @@ async def test_scene_description_gather_calls_vision(monkeypatch):
         },
         "_trigger_event": {
             "source": "mqtt",
-            "topic": "haven/face/identified",
+            "topic": "haven/doorbell/rang",
             "payload": {},
             "sensor_event": {
-                "domain": "face",
-                "kind": "identified",
-                "snapshot_url": "http://agent:6002/api/face/detections/d/snapshot",
+                "domain": "doorbell",
+                "kind": "rang",
+                "snapshot_url": "http://camera.test/d.jpg",
                 "subject": {"type": "person", "identity": "matt"},
                 "raw": {},
             },
@@ -447,7 +447,7 @@ async def test_scene_description_skipped_without_snapshot(monkeypatch):
         },
         "_trigger_event": {
             "source": "mqtt",
-            "topic": "haven/face/no_face",
+            "topic": "haven/motion/detected",
             "payload": {"camera": "backyard"},
             # No sensor_event, no snapshot_url anywhere.
         },
@@ -463,8 +463,7 @@ async def test_scene_description_skipped_without_snapshot(monkeypatch):
 @pytest.mark.asyncio
 async def test_scene_description_uses_custom_prompt_override(monkeypatch):
     """gather.scene_description_prompt overrides the default prompt sent to
-    the vision model — the no_face seed uses this to bias the LLM toward
-    'resident vs pet vs delivery driver vs wildlife' disambiguation."""
+    the vision model."""
     from selene_agent.autonomy.handlers import watch_llm
 
     captured: dict = {}
@@ -499,7 +498,7 @@ async def test_scene_description_uses_custom_prompt_override(monkeypatch):
         },
         "_trigger_event": {
             "source": "mqtt",
-            "topic": "haven/face/no_face",
+            "topic": "haven/motion/detected",
             "payload": {},
             "sensor_event": {"snapshot_url": "http://agent:6002/x.jpg", "raw": {}},
         },

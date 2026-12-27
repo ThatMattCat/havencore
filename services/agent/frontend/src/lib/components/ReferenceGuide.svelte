@@ -1,11 +1,10 @@
 <script>
 	// A person's reference coverage on their profile: which views the gallery
-	// has, the photos the service suggests, and the guide to one new photo
-	// (one still on demand, shown before it is saved, gone after a minute).
+	// has, and the guide to one new photo (one still on demand, shown before
+	// it is saved, gone after a minute).
 	// It belongs on a page that has the class `ui`.
 	import { onMount } from 'svelte';
-	import { listFaceCameras, previewReview } from '$lib/api';
-	import { matchesEvent, requestId, reviewCommand, uuid, verifiedReceipt } from '$lib/faceReview';
+	import { listFaceCameras } from '$lib/api';
 	import { ScanFace } from '$lib/icons';
 	import Modal from './Modal.svelte';
 
@@ -16,7 +15,6 @@
 	let cameras = $state([]);
 	let camera = $state('');
 	let hat = $state(false);
-	let proposal = $state(null);
 	let sample = $state(null);
 	let preview = $state(null);
 	let ready = $state(false);
@@ -25,11 +23,20 @@
 	let timer;
 	let active = true;
 	const labels = { front:'Front', left:'Left', right:'Right', day:'Daylight', ir:'Infrared', outdoor:'Outdoors', hat:'Hat' };
-	const reasons = { weak_match:'Weak match', gallery_full:'Automatic limit reached',
-		unverified_basis:'Match needs verification', review_only:'Manual review requested' };
 	const prompts = { front:'Look straight at the camera.', left:'Turn slightly to the left.', right:'Turn slightly to the right.' };
 	const prompt = $derived(prompts[report?.missing.find(tag => tag in prompts)] ?? 'Choose a missing view when convenient.');
 	const views = c => [c.angle, c.lighting, c.outdoor && 'outdoor', c.hat && 'hat'].filter(Boolean).map(k => labels[k]).join(' · ');
+	const uuid = value => typeof value === 'string' &&
+		/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(value);
+
+	// crypto.randomUUID requires HTTPS. The private dashboard also supports LAN HTTP.
+	function sampleId() {
+		const bytes = crypto.getRandomValues(new Uint8Array(16));
+		bytes[6] = (bytes[6] & 15) | 64;
+		bytes[8] = (bytes[8] & 63) | 128;
+		const hex = Array.from(bytes, b => b.toString(16).padStart(2, '0')).join('');
+		return [hex.slice(0, 8), hex.slice(8, 12), hex.slice(12, 16), hex.slice(16, 20), hex.slice(20)].join('-');
+	}
 
 	async function gallery(body) {
 		const response = await fetch('/api/face/people/' + encodeURIComponent(person.id) + '/gallery/v1', {
@@ -49,8 +56,7 @@
 			const data = await gallery();
 			if (!active || token !== generation) return;
 			if (data.person_id !== person.id || !Array.isArray(data.missing) || !data.coverage ||
-				data.images.length !== person.images.length || !data.images.every(i => person.images.some(p => p.id === i.id)) ||
-				!data.suggestions.every(s => uuid(s.detection_id) && Number.isSafeInteger(s.revision))) throw Error();
+				data.images.length !== person.images.length || !data.images.every(i => person.images.some(p => p.id === i.id))) throw Error();
 			report = data;
 			oncoverage(data.images);
 		} catch {
@@ -63,7 +69,7 @@
 		generation++;
 		clearTimeout(timer);
 		if (sample) gallery({action:'discard', ...sample}).catch(() => {});
-		sample = proposal = preview = null;
+		sample = preview = null;
 		ready = consent = hat = false;
 		camera = phase = '';
 		cameras = [];
@@ -94,60 +100,40 @@
 		}
 	}
 
-	async function inspect(row = null) {
+	async function capture() {
 		const token = ++generation;
-		proposal = row;
 		phase = 'waiting';
 		try {
-			if (row) {
-				const result = await previewReview(row.detection_id, AbortSignal.timeout(25000));
-				if (token !== generation) return;
-				const event = {id:row.detection_id, revision:row.revision, review_state:row.review_state,
-					person_id:person.id, person_name:person.name, outcome:'identified', embedding_contributed:false,
-					snapshot_available:true, review_eligible:false};
-				if (!matchesEvent(event, result) || !result.actions.includes('add_reference')) throw Error();
-				preview = result;
-			} else {
-				if (!cameras.includes(camera)) throw Error();
-				sample = {sample_id:requestId(), camera};
-				const result = await gallery({action:'capture', ...sample, hat});
-				if (token !== generation) return;
-				if (result.person_id !== person.id || result.sample_id !== sample.sample_id || result.camera !== camera ||
-					result.action !== 'capture' || result.conditions.hat !== hat || !/^[a-f0-9]{64}$/.test(result.proof) ||
-					!result.crop_jpeg || !(result.ttl_seconds > 0 && result.ttl_seconds <= 60)) throw Error();
-				preview = result;
-				timer = setTimeout(() => {
-					if (token === generation) {
-						close();
-						phase = 'expired';
-					}
-				}, result.ttl_seconds * 1000);
-			}
+			if (!cameras.includes(camera)) throw Error();
+			sample = {sample_id:sampleId(), camera};
+			const result = await gallery({action:'capture', ...sample, hat});
+			if (token !== generation) return;
+			if (result.person_id !== person.id || result.sample_id !== sample.sample_id || result.camera !== camera ||
+				result.action !== 'capture' || result.conditions.hat !== hat || !/^[a-f0-9]{64}$/.test(result.proof) ||
+				!result.crop_jpeg || !(result.ttl_seconds > 0 && result.ttl_seconds <= 60)) throw Error();
+			preview = result;
+			timer = setTimeout(() => {
+				if (token === generation) {
+					close();
+					phase = 'expired';
+				}
+			}, result.ttl_seconds * 1000);
 			phase = 'review';
 		} catch (e) {
 			if (token === generation) phase = e.message === '422' ? 'unclear' : 'unavailable';
 		}
 	}
 
-	async function decide(approve) {
-		if (phase !== 'review' || !ready || (approve ? !consent : !proposal)) return;
+	async function save() {
+		if (phase !== 'review' || !ready || !consent) return;
 		clearTimeout(timer);
 		phase = 'saving';
-		const existing = id => report.images.some(photo => photo.id === id);
 		try {
-			if (proposal && approve) {
-				const command = reviewCommand(preview, 'add_reference');
-				const receipt = await gallery({action:'approve', detection_id:proposal.detection_id, command});
-				if (!verifiedReceipt(preview, command, person.name, receipt) || existing(receipt.reference_id)) throw Error();
-			} else if (proposal) {
-				const receipt = await gallery({action:'skip', detection_id:proposal.detection_id, expected_revision:proposal.revision});
-				if (receipt.person_id !== person.id || receipt.action !== 'skip' || receipt.detection_id !== proposal.detection_id) throw Error();
-			} else {
-				const receipt = await gallery({action:'save_reference', ...sample, proof:preview.proof});
-				if (receipt.person_id !== person.id || receipt.action !== 'save_reference' || !uuid(receipt.reference_id) ||
-					receipt.sample_id !== sample.sample_id || receipt.camera !== sample.camera || existing(receipt.reference_id)) throw Error();
-			}
-			if (active) onresult(approve ? 'Reference photo added for ' + person.name + '.' : 'Suggestion skipped. The event and name are unchanged.');
+			const receipt = await gallery({action:'save_reference', ...sample, proof:preview.proof});
+			if (receipt.person_id !== person.id || receipt.action !== 'save_reference' || !uuid(receipt.reference_id) ||
+				receipt.sample_id !== sample.sample_id || receipt.camera !== sample.camera ||
+				report.images.some(photo => photo.id === receipt.reference_id)) throw Error();
+			if (active) onresult('Reference photo added for ' + person.name + '.');
 		} catch {
 			if (active) onresult('', 'Could not verify the change. Check the refreshed gallery before trying again.');
 		}
@@ -158,7 +144,7 @@
 	{#if issue}
 		<p role="alert">{issue}</p><button class="btn" onclick={() => onresult('')}>Refresh profile</button>
 	{:else}
-		<!-- The head is there from the start, and the wait is as tall as a report with no suggestion. -->
+		<!-- The head is there from the start, and the wait is as tall as a report. -->
 		<div class="panel-head">
 			<h2><ScanFace aria-hidden="true" />Reference coverage</h2>
 			<span class="grow"></span>
@@ -173,22 +159,6 @@
 			{/each}
 		</div>
 		<p>{report.missing.length ? 'Missing views · ' + report.missing.map(k => labels[k]).join(', ') : 'All seven views represented.'}</p>
-		<h3>Suggested photos</h3>
-		<ul class="rowlist">
-			{#each report.suggestions as row (row.detection_id)}
-				<li class="rowline">
-					<span class="what">
-						<span><strong>{row.camera}</strong> · {views(row.conditions)}</span>
-						<small>{reasons[row.reason]} · {new Date(row.captured_at).toLocaleString()}</small>
-					</span>
-					<span class="end">
-						<button class="btn" onclick={() => inspect(row)} aria-label={'Check face from ' + row.camera + ' · ' + new Date(row.captured_at).toLocaleString()}>Check face</button>
-					</span>
-				</li>
-			{:else}
-				<li class="none">No suggestions waiting.</li>
-			{/each}
-		</ul>
 	{:else}
 		<p role="status" class="checking">Checking reference coverage…</p>
 	{/if}
@@ -217,16 +187,13 @@
 							else phase = 'unavailable';
 						}} onerror={() => phase = 'unavailable'} />
 					<div>
-						<strong>{proposal?.camera ?? camera}</strong>
-						<p>{views(proposal?.conditions ?? preview.conditions)}</p>
-						<p>{proposal ? reasons[proposal.reason] : 'Guided photo · expires in one minute'}</p>
+						<strong>{camera}</strong>
+						<p>{views(preview.conditions)}</p>
+						<p>Guided photo · expires in one minute</p>
 					</div>
 				</div>
 				<label class="check consent"><input type="checkbox" bind:checked={consent} disabled={!ready} />
 					I have permission to save this full photo to recognize {person.name}.</label>
-				{#if proposal}
-					<p>Skipping keeps the original event and name.</p>
-				{/if}
 			{:else if phase === 'saving'}
 				<p role="status">Checking the saved result…</p>
 			{:else if phase === 'choosing' || phase === 'waiting'}
@@ -242,12 +209,9 @@
 					{#if phase === 'unavailable'}
 						<button class="btn" onclick={() => { close(); onresult(''); }}>Refresh profile</button>
 					{:else if phase === 'guide'}
-						<button class="btn primary" disabled={!camera} onclick={() => inspect()}>Capture one photo</button>
+						<button class="btn primary" disabled={!camera} onclick={capture}>Capture one photo</button>
 					{:else if phase === 'review'}
-						{#if proposal}
-							<button class="btn" disabled={!ready} onclick={() => decide(false)}>Skip suggestion</button>
-						{/if}
-						<button class="btn primary" disabled={!ready || !consent} onclick={() => decide(true)}>Add reference photo</button>
+						<button class="btn primary" disabled={!ready || !consent} onclick={save}>Add reference photo</button>
 					{/if}
 				</div>
 			{/if}
@@ -259,15 +223,12 @@
 	.coverage { font-size: 14px; line-height: 1.45; overflow-wrap: anywhere; }
 	.coverage p { margin-top: 10px; font-size: 13px; color: var(--secondary); }
 	.coverage > p[role="alert"] { margin: 0 0 12px; }
-	.coverage > .checking { margin-top: 0; min-height: 136px; }
-	@media (max-width: 640px) { .coverage > .checking { min-height: 190px; } }
+	.coverage > .checking { margin-top: 0; min-height: 58px; }
+	@media (max-width: 640px) { .coverage > .checking { min-height: 112px; } }
 	.counts { display: flex; flex-wrap: wrap; gap: 6px; }
 	.view { padding: 4px 10px; border: 1px dashed var(--strong-edge); border-radius: var(--radius-tag); font-size: 13px; color: var(--muted); }
 	.view strong { margin-left: 5px; font-variant-numeric: tabular-nums; }
 	.view.present { border-style: solid; border-color: transparent; background: var(--well); color: var(--heading); }
-	h3 { margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--edge); font-size: 14px; font-weight: 620; color: var(--heading); }
-	.rowline .what strong { font-weight: 600; color: var(--heading); }
-	.none { padding-top: 8px; font-size: 13px; color: var(--muted); }
 	.coverage p[role="alert"], .sheet.guide p[role="alert"] { color: var(--amber); }
 	.guide { overflow-wrap: anywhere; }
 	.guide .camera { display: grid; gap: 6px; margin-top: 14px; font-size: 13px; font-weight: 550; color: var(--secondary); }

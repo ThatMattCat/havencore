@@ -588,32 +588,6 @@ export interface PersonDetail extends Person {
 	images: FaceImage[];
 }
 
-export interface FaceDetection {
-	group_revision?: string;
-	appearances?: number;
-	revision?: number;
-	thumb_jpeg?: string | null;
-	id: string;
-	event_id: string;
-	camera: string;
-	captured_at: string;
-	person_id: string | null;
-	person_name: string | null;
-	confidence: number | null;
-	quality_score: number | null;
-	snapshot_path: string;
-	// Optional for responses from pre-CAM-01b servers.
-	outcome?: 'identified' | 'unknown' | 'no_face' | 'uncertain';
-	quality_reason?: string;
-	snapshot_available?: boolean;
-	review_eligible?: boolean;
-	review_state: 'auto' | 'confirmed' | 'rejected' | 'pending';
-	embedding_contributed: boolean;
-	// InsightFace genderage outputs — informational, not used in matching.
-	age: number | null;
-	sex: 'M' | 'F' | null;
-}
-
 export interface FaceCamera {
 	sensor_entity: string;
 	camera_entity: string;
@@ -625,10 +599,6 @@ export interface FaceCamera {
 // them straight into <img src=...>.
 export function faceImageUrl(faceImageId: string): string {
 	return `/api/face/face_images/${faceImageId}/bytes`;
-}
-
-export function detectionSnapshotUrl(detectionId: string): string {
-	return `/api/face/detections/${detectionId}/snapshot`;
 }
 
 export function listPeople(signal?: AbortSignal): Promise<Person[]> {
@@ -694,225 +664,17 @@ export function setPrimaryImage(personId: string, faceImageId: string): Promise<
 	});
 }
 
-export interface DetectionsQuery {
-	grouped?: boolean;
-	camera?: string;
-	person_id?: string;
-	since_seconds_ago?: number;
-	review_state?: 'auto' | 'confirmed' | 'rejected' | 'pending';
-	unknowns_only?: boolean;
-	visitors_only?: boolean;
-	limit?: number;
-	// History filters of newer face services. An older one ignores them.
-	linked?: boolean;
-	outcome?: 'identified' | 'unknown' | 'no_face' | 'uncertain';
-	captured_after?: string;
-	captured_before?: string;
-	min_quality?: number;
-	below_quality?: number;
-	cursor?: string;
-}
-
-function detectionQuery(q: DetectionsQuery): string {
-	const params = new URLSearchParams();
-	if (q.camera) params.set('camera', q.camera);
-	if (q.person_id) params.set('person_id', q.person_id);
-	if (q.since_seconds_ago != null) params.set('since_seconds_ago', String(q.since_seconds_ago));
-	if (q.review_state) params.set('review_state', q.review_state);
-	if (q.grouped) params.set('grouped', 'true');
-	if (q.unknowns_only) params.set('unknowns_only', 'true');
-	if (q.visitors_only) params.set('visitors_only', 'true');
-	if (q.limit != null) params.set('limit', String(q.limit));
-	if (q.linked != null) params.set('linked', String(q.linked));
-	if (q.outcome) params.set('outcome', q.outcome);
-	if (q.captured_after) params.set('captured_after', q.captured_after);
-	if (q.captured_before) params.set('captured_before', q.captured_before);
-	if (q.min_quality != null) params.set('min_quality', String(q.min_quality));
-	if (q.below_quality != null) params.set('below_quality', String(q.below_quality));
-	if (q.cursor) params.set('cursor', q.cursor);
-	const qs = params.toString();
-	return qs ? `?${qs}` : '';
-}
-
-export function listDetections(q: DetectionsQuery = {}): Promise<FaceDetection[]> {
-	return fetchJSON(`/api/face/detections${detectionQuery(q)}`);
-}
-
-export interface DetectionPage {
-	rows: FaceDetection[];
-	// Rows matching the filters. null from a face service without paging:
-	// it also ignores the newer filters and sends no row versions.
-	total: number | null;
-	// Pass as `cursor` for the rows after this page. null on the last page.
-	next: string | null;
-}
-
-export async function pageDetections(q: DetectionsQuery = {}, signal?: AbortSignal): Promise<DetectionPage> {
-	const res = await fetch(`/api/face/detections${detectionQuery(q)}`, { signal });
-	if (!res.ok) {
-		const detail = await res.text().catch(() => res.statusText);
-		throw new Error(`${res.status}: ${detail}`);
-	}
-	const count = res.headers.get('X-Total-Count');
-	const total = count !== null && /^\d+$/.test(count) ? Number(count) : null;
-	return { rows: await res.json(), total, next: total === null ? null : res.headers.get('X-Next-Cursor') };
-}
-
-export type ReviewAction = 'label' | 'correct' | 'dismiss' | 'add_reference' | 'undo';
-type Identity = Pick<FaceDetection, 'person_id' | 'person_name' | 'review_state'>;
-
-export interface ReviewPreview extends Identity {
-	id: string;
-	revision: number;
-	embedding_contributed: boolean;
-	actions: ReviewAction[];
-	evidence_id: string | null;
-	crop_jpeg: string | null;
-	undo: (Identity & {request_id: string; action: Exclude<ReviewAction, 'undo'>}) | null;
-}
-
-export interface ReviewCommand {
-	action: ReviewAction;
-	request_id: string;
-	expected_revision: number;
-	evidence_id?: string;
-	person_id?: string;
-	name?: string;
-	undo_request_id?: string;
-}
-
-export interface ReviewReceipt extends Identity {
-	id: string;
-	request_id: string;
-	action: ReviewAction;
-	revision: number;
-	embedding_contributed: boolean;
-	reference_id: string | null;
-	removed: number;
-	undo_request_id: string | null;
-}
-
-export function previewReview(id: string, signal: AbortSignal): Promise<ReviewPreview> {
-	return fetchJSON(`/api/face/detections/${encodeURIComponent(id)}/review/v2`, {
-		cache: 'no-store', redirect: 'error', signal
-	});
-}
-
-export function submitReview(id: string, command: ReviewCommand): Promise<ReviewReceipt> {
-	return fetchJSON(`/api/face/detections/${encodeURIComponent(id)}/review/v2`, {
-		method: 'POST', redirect: 'error', signal: AbortSignal.timeout(25000),
-		headers: { 'Content-Type': 'application/json' },
-		body: JSON.stringify(command),
-	});
-}
-
 export function listFaceCameras(): Promise<FaceCamera[]> {
 	return fetchJSON('/api/face/cameras');
-}
-
-export interface FaceJob {
-	job_id: string;
-	type: 'rescan_unknowns' | 'rebuild_embeddings';
-	status: 'running' | 'done' | 'cancelled' | 'error';
-	phase: string;
-	dry_run?: boolean;
-	preview_id?: string | null;
-	total?: number;
-	cursor?: number;
-	high_water?: number;
-	error_counts?: Record<string, number>;
-	started_at: number;
-	finished_at: number | null;
-	elapsed_ms: number;
-	totals: Record<string, number>;
-	errors: { detection_id?: string | null; face_image_id?: string | null; reason: string; detail?: string }[];
-}
-
-export function latestRescan(): Promise<{ job: FaceJob | null }> {
-	return fetchJSON('/api/face/admin/rescan-unknowns', { cache: 'no-store' });
-}
-
-export function previewRescan(): Promise<{ job_id: string }> {
-	return fetchJSON('/api/face/admin/rescan-unknowns/preview', { method: 'POST' });
-}
-
-export function changeRescan(jobId: string, action: 'apply' | 'cancel' | 'resume'): Promise<{ job_id: string }> {
-	return fetchJSON(`/api/face/admin/jobs/${jobId}/${action}`, { method: 'POST' });
-}
-
-export function getFaceJob(jobId: string): Promise<FaceJob> {
-	return fetchJSON(`/api/face/admin/jobs/${jobId}`, { cache: 'no-store' });
-}
-
-export type Appearance = Pick<FaceDetection, 'id' | 'camera' | 'captured_at' | 'review_state'> & {
-	revision: number; evidence_id: string; crop_jpeg: string;
-};
-
-export function relatedFaces(event: FaceDetection, signal: AbortSignal): Promise<{token:string; items: Appearance[]}> {
-	return fetchJSON(`/api/face/detections/${encodeURIComponent(event.id)}/related/v1?group_revision=${encodeURIComponent(event.group_revision!)}`,
-		{cache: 'no-store', redirect: 'error', signal});
-}
-
-function reviewPost<T>(path: string, body: unknown): Promise<T> {
-	return fetchJSON('/api/face/detections/' + path, {
-		method: 'POST', redirect: 'error', signal: AbortSignal.timeout(25000),
-		headers: {'Content-Type':'application/json'}, body: JSON.stringify(body)
-	});
-}
-
-export function applyRelated(id: string, token: string, items: {id:string; command:ReviewCommand}[]): Promise<ReviewReceipt[]> {
-	return reviewPost(encodeURIComponent(id) + '/related/v1', {token, items});
-}
-
-type Scope = {scope: 'rejected' | 'all_unknowns'; camera: string | null};
-export function previewCleanup(scope: Scope): Promise<Scope & {
-	events:number; ignored:number; no_face:number; snapshots:number; token?:string
-}> {
-	return reviewPost('cleanup/v1', scope);
-}
-
-export function deletePreview(scope: Scope, token: string): Promise<Scope & {rows_deleted:number; files_unlinked:number}> {
-	return reviewPost('cleanup/v1/apply', {...scope, token});
 }
 
 // --- Face recognition: explicit selections ---
 
 // Items per request. The agent and the face service enforce the same limits.
-export const BULK_LIMITS = { events: 200, reviews: 25, images: 100, people: 100, matching: 5000 } as const;
+export const BULK_LIMITS = { images: 100, people: 100 } as const;
 
-export interface DetectionKey {
-	id: string;
-	revision: number;
-	linked: boolean;
-	open: boolean;
-	outcome: NonNullable<FaceDetection['outcome']>;
-	review_state: FaceDetection['review_state'];
-}
-
-export interface DetectionFacets {
-	total: number;
-	open: number;
-	linked: number;
-	unlinked: number;
-	cameras: Record<string, number>;
-	outcomes: Record<string, number>;
-	review_states: Record<string, number>;
-	people: Record<string, number>;
-}
-
-// Every detection the history filters match, as keys for a selection.
-export function matchingDetections(q: DetectionsQuery = {}): Promise<{
-	total: number; truncated: boolean; items: DetectionKey[]
-}> {
-	return fetchJSON(`/api/face/detections/matching/v1${detectionQuery(q)}`, { cache: 'no-store', redirect: 'error' });
-}
-
-export function detectionFacets(q: DetectionsQuery = {}, signal?: AbortSignal): Promise<DetectionFacets> {
-	return fetchJSON(`/api/face/detections/facets/v1${detectionQuery(q)}`, { cache: 'no-store', redirect: 'error', signal });
-}
-
-// The relay waits up to 30 s for a delete or an access change and up to
-// 120 s where every item reads a photo. Give up just after it does.
+// The relay waits up to 30 s for an access change and up to 120 s for a
+// delete of photos. Give up just after it does.
 function bulkPost<T>(path: string, body: unknown, slow = false): Promise<T> {
 	return fetchJSON('/api/face/' + path, {
 		method: 'POST', redirect: 'error', signal: AbortSignal.timeout(slow ? 125000 : 35000),
@@ -920,32 +682,10 @@ function bulkPost<T>(path: string, body: unknown, slow = false): Promise<T> {
 	});
 }
 
-export type RemovalStatus = 'deleted' | 'missing' | 'changed' | 'linked' | 'unconfirmed';
-
-// Only detections without a profile, unchanged since `revision`, are deleted.
-export function deleteDetections(items: { id: string; revision: number }[]): Promise<{
-	results: { id: string; status: RemovalStatus }[]; deleted: number; files_unlinked: number
-}> {
-	return bulkPost('detections/bulk/v1/delete', { items });
-}
-
-export function previewReviews(ids: string[]): Promise<{
-	results: { id: string; status: number; preview?: ReviewPreview }[]
-}> {
-	return bulkPost('detections/bulk/v1/preview', { ids }, true);
-}
-
-// Label, dismiss or undo. Each command is one independent single review.
-export function submitReviews(items: { id: string; command: ReviewCommand }[]): Promise<{
-	results: { id: string; status: number; receipt?: ReviewReceipt }[]
-}> {
-	return bulkPost('detections/bulk/v1/review', { items }, true);
-}
-
 export type WithdrawalStatus = 'deleted' | 'missing' | 'protected' | 'failed' | 'unconfirmed';
 
 export function deleteFaceImages(personId: string, ids: string[]): Promise<{
-	results: { id: string; status: WithdrawalStatus }[]; deleted: number; removed: number
+	results: { id: string; status: WithdrawalStatus }[]; deleted: number
 }> {
 	return bulkPost(`people/${encodeURIComponent(personId)}/images/bulk/v1/delete`, { ids }, true);
 }

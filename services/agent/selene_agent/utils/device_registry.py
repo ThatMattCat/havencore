@@ -51,10 +51,6 @@ ALTER TABLE paired_devices ADD COLUMN IF NOT EXISTS event_notify BOOLEAN NOT NUL
 ALTER TABLE paired_devices ADD COLUMN IF NOT EXISTS event_notify_endpoint TEXT;
 ALTER TABLE paired_devices ADD COLUMN IF NOT EXISTS people_access TEXT NOT NULL DEFAULT 'off'
     CHECK (people_access IN ('off', 'read', 'review'));
-CREATE TABLE IF NOT EXISTS companion_detection_claims (
-    detection_id UUID PRIMARY KEY,
-    expires_at TIMESTAMPTZ NOT NULL
-);
 ALTER TABLE paired_devices ADD COLUMN IF NOT EXISTS automation_scopes TEXT[] NOT NULL DEFAULT '{}';
 CREATE TABLE IF NOT EXISTS automation_reviews (
     proof UUID PRIMARY KEY,

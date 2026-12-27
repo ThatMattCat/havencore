@@ -75,9 +75,7 @@ Each subject has a card with its best pictures, where it went and how long it st
 
 ### People
 
-The [face service](docs/services/face-recognition/README.md#pipeline-per-trigger-event) keeps its own record of faces at the door. Ask Selene about [recent visitors](docs/services/agent/tools/face.md), or open **People → Face events** to see why a view was inconclusive. Filter by state, outcome, camera or person, select several and label, ignore or delete them together. In **Needs review**, check related appearances together. You can correct a name, undo a review or rescan older sightings. [Adding a reference photo](docs/services/face-recognition/README.md#guided-enrollment) for future matches is a separate choice.
-
-![Face events with filter chips and counts, drawn snapshots of recognised and unmatched figures, three selected, and a bar offering Label, Ignore and Delete](docs/images/people-face-events.png)
+The [face service](docs/services/face-recognition/README.md) keeps the household's profiles and their reference photos. **People** lists the profiles with their access levels. A profile shows its photos and which views are still missing: front, left and right, day and infrared, outdoors, with a hat. Upload a photo or follow the [guided capture](docs/services/face-recognition/README.md#guided-enrollment), which shows a preview before anything is saved. Who a camera saw is on each event under Cameras, where **Who is this?** adds a saved face to a profile.
 
 ### Ask Selene about the view
 
@@ -115,7 +113,7 @@ Still unverified on real video or real devices:
 
 The pictures above are drawn, not recorded. See [camera goals and status](docs/next-steps.md#camera-goals-and-status) and the [open items](docs/todo.md).
 
-The existing face service and [camera routines](docs/services/agent/autonomy/cameras.md) still handle everyday events, and **Frigate still records** continuously as the independent recorder. The earlier shadow, pilot and visit work was removed on 2026-12-24.
+**Frigate still records** continuously as the independent recorder. [Camera routines](docs/services/agent/autonomy/cameras.md) can triage events that other sources publish over MQTT. The earlier shadow, pilot and visit work was removed on 2026-12-24.
 
 ---
 
@@ -158,7 +156,7 @@ The [Android app](https://github.com/ThatMattCat/havencore-companion-app) has tw
 
 **Create** uses Qwen-Image 2.1 on Android and the web. Pick one of seven ratios, optionally review a local Enhance suggestion, then generate. Each mobile job has its own HTTPS grant.
 
-**Camera access** is per device. A personal phone needs a [grant for each Home Assistant camera](docs/companion-pairing.md#camera-and-people-access-hc-16) and a separate one for people and detections. Shared displays have their own live view permissions.
+**Camera access** is per device. A personal phone needs a [grant for each Home Assistant camera](docs/companion-pairing.md#camera-and-people-access-hc-16) and a separate one for household profiles. Shared displays have their own live view permissions.
 
 [**Camera events**](https://github.com/ThatMattCat/havencore-companion-app#camera-events) is a read-only screen for a paired phone that has the per-camera [Camera events permission](docs/companion-pairing.md#camera-events-on-a-phone), which is off by default. It lists recorded events with a small picture of the subject that mattered, the verdict and its sentence, and plays the clip with boxes, paths and zone shapes drawn over it. Nothing can be changed or deleted from the phone. The app does not show event notifications yet: the server side [is built and switched off](docs/companion-pairing.md#camera-notifications). It is installed on a phone and a tablet and plays real clips; the overlays have not yet been checked against real clips on a device. The app's earlier Camera visits, rules, alerts and setup screens [are gone](docs/companion-pairing.md#phone-camera-setup).
 
@@ -192,7 +190,7 @@ Concurrent users don't share state. A [`SessionOrchestratorPool`](services/agent
 ### MCP all the way down
 The [MCP client manager](services/agent/selene_agent/utils/mcp_client_manager.py) discovers tools over Streamable HTTP from the [mcp-tools service](docs/services/mcp-tools/README.md). Each module has its own bearer token. The agent translates tool schemas into OpenAI function calls. Android talks to the agent and never needs MCP credentials.
 
-**11 MCP servers, 70 tools** with all integrations configured. The inventory includes Home Assistant (20), General — web/Wolfram/Wikipedia/Brave/weather/webpage-fetch/image-gen/Signal/multimodal (8), Music Assistant (8), GitHub self-inspection — code search/read + Issues (7), Plex (5), Vision — describe/identify/OCR/compare camera snapshots (5), Face — who's at the door, recent visitors, enrollment, access levels (5), Companion-app device actions — phone camera, alarms (5), Qdrant memory (3), Reminders (3), MQTT camera snapshots (1).
+**11 MCP servers, 68 tools** with all integrations configured. The inventory includes Home Assistant (20), General — web/Wolfram/Wikipedia/Brave/weather/webpage-fetch/image-gen/Signal/multimodal (8), Music Assistant (8), GitHub self-inspection — code search/read + Issues (7), Plex (5), Vision — describe/identify/OCR/compare camera snapshots (5), Companion-app device actions — phone camera, alarms (5), Face — known people, enrollment, access levels (3), Qdrant memory (3), Reminders (3), MQTT camera snapshots (1).
 
 ### Autonomy engine with actual guardrails
 Selene runs an asyncio dispatcher in the same process that fires `briefing`, `anomaly_sweep`, user-defined `reminder` / `watch` / `routine` / `memory_review` kinds. Each run:
@@ -382,7 +380,7 @@ havencore/
 | [Cameras pages design](docs/design/cameras-ui/README.md) | The four Cameras pages as built, step by step |
 | [Open items](docs/todo.md) | What is unverified or not built yet |
 | [Live worker notes](services/camera/README.md#live-worker) | Settings, file formats and measurements |
-| [Face recognition](docs/services/face-recognition/README.md) | Recognition, review, gallery references and retention |
+| [Face recognition](docs/services/face-recognition/README.md) | Recognition, the people gallery and enrollment |
 | [Android coverage](https://github.com/ThatMattCat/havencore-companion-app/blob/main/docs/mobile-coverage.md) | Phone actions, dashboard administration and gaps |
 | [Companion pairing](docs/companion-pairing.md) | Phone grants, room displays, alerts, playback and management |
 | [Architecture](docs/architecture.md) | System diagrams, data flow, scaling notes |

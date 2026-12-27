@@ -1,7 +1,7 @@
 """Sensor-event normalization for the autonomy engine.
 
-Camera/sensor events arriving on MQTT (face-recognition, future vehicle/LPR,
-motion, doorbell) are mostly raw payloads from heterogeneous publishers. This
+Camera/sensor events arriving on MQTT (vehicle/LPR, motion, doorbell,
+presence) are mostly raw payloads from heterogeneous publishers. This
 module is the seam where they get translated into a single ``SensorEvent``
 shape that the rest of autonomy reasons over — most importantly, raw camera
 entity_ids get replaced with generic *zones* (front_door, backyard, driveway)
@@ -12,22 +12,21 @@ normalizer publishes on::
 
     haven/<domain>/<kind>
 
-Where ``domain`` is a bounded vocabulary (``face``, ``vehicle``, ``motion``,
+Where ``domain`` is a bounded vocabulary (``vehicle``, ``motion``,
 ``doorbell``, ``presence``) and ``kind`` is domain-specific (e.g. ``identified``,
-``unknown``, ``detected``, ``rang``). Topics that don't match this pattern
+``detected``, ``rang``). Topics that don't match this pattern
 flow through untouched, preserving backward compatibility.
 
-Adding a new domain is a two-line change here (register a normalizer) plus
-publishing from the source service. No engine / handler changes needed.
+Every domain goes through the passthrough normalizer, which keeps the
+payload and adds the zone. A domain that needs ``subject`` or
+``snapshot_url`` filled gets its own normalizer in ``_dispatch``.
 """
 from __future__ import annotations
 
 import asyncio
-import os
 import time
 from dataclasses import asdict, dataclass, field
-from datetime import datetime, timezone
-from typing import Any, Awaitable, Callable, Dict, Optional, Tuple
+from typing import Any, Dict, Optional, Tuple
 
 from selene_agent.autonomy import db as autonomy_db
 from selene_agent.utils import logger as custom_logger
@@ -38,15 +37,7 @@ logger = custom_logger.get_logger("loki")
 # --- Constants ------------------------------------------------------------
 
 TOPIC_PREFIX = "haven/"
-ALLOWED_DOMAINS = {"face", "vehicle", "motion", "doorbell", "presence"}
-
-# Where the face-rec snapshot stream lives. Same default as the rest of the
-# agent uses to talk to itself; signal-api / HA push fetch attachments from
-# this URL, so it has to be reachable from inside the docker network.
-_AGENT_BASE_URL = (
-    os.getenv("AGENT_INTERNAL_BASE_URL")
-    or "http://agent:6002"
-).rstrip("/")
+ALLOWED_DOMAINS = {"vehicle", "motion", "doorbell", "presence"}
 
 # Cache TTL fallback for when LISTEN/NOTIFY isn't running (tests, dev).
 _CACHE_TTL_SEC = 60
@@ -187,8 +178,8 @@ async def start_zone_listener(shutdown: asyncio.Event) -> None:
 
 def parse_topic(topic: str) -> Optional[Tuple[str, str]]:
     """Return (domain, kind) if topic matches ``haven/<domain>/<kind>``,
-    else None. Sub-paths like ``haven/face/trigger/<camera>`` are ignored —
-    triggers are inputs, not outputs.
+    else None. Deeper paths such as ``haven/vehicle/trigger/<camera>`` are
+    ignored.
     """
     if not topic.startswith(TOPIC_PREFIX):
         return None
@@ -204,75 +195,10 @@ def parse_topic(topic: str) -> Optional[Tuple[str, str]]:
 
 # --- Normalizers ----------------------------------------------------------
 
-Normalizer = Callable[[str, Dict[str, Any]], Awaitable[SensorEvent]]
-
-
-async def _normalize_face(kind: str, payload: Dict[str, Any]) -> SensorEvent:
-    """Translate face-recognition's ``haven/face/{identified,unknown}`` payload.
-
-    The face-rec MQTT publish lives in
-    ``services/face-recognition/app/mqtt_bridge.py:_publish_result``; this
-    normalizer intentionally stays loose about missing fields so a partial
-    payload still produces a usable event.
-    """
-    camera = payload.get("camera") or ""
-    zone, zone_label = await _zone_cache.lookup(camera)
-
-    subject: Optional[Dict[str, Any]] = None
-    if kind == "identified":
-        subject = {
-            "type": "person",
-            "identity": payload.get("person_name"),
-            "person_id": payload.get("person_id"),
-            "confidence": _float_or_none(payload.get("confidence")),
-            "quality": _float_or_none(payload.get("quality_score")),
-        }
-    elif kind == "unknown":
-        subject = {
-            "type": "person",
-            "identity": None,
-            "person_id": None,
-            "confidence": None,
-            "quality": _float_or_none(payload.get("quality_score")),
-        }
-    elif kind == "no_face":
-        # Person sensor tripped + frames captured but no face cleared the
-        # quality floor. Could be a hidden face, bad angle, or wildlife —
-        # the LLM (and, when wired, vision AI) decide on context.
-        subject = {
-            "type": "unknown",
-            "identity": None,
-            "person_id": None,
-            "confidence": None,
-            "quality": None,
-            "no_face": True,
-        }
-
-    snapshot_url: Optional[str] = None
-    detection_id = payload.get("detection_id")
-    if detection_id:
-        snapshot_url = (
-            f"{_AGENT_BASE_URL}/api/face/detections/{detection_id}/snapshot"
-        )
-
-    return SensorEvent(
-        domain="face",
-        kind=kind,
-        event_id=str(payload.get("event_id")) if payload.get("event_id") else None,
-        camera_entity=camera or None,
-        zone=zone,
-        zone_label=zone_label,
-        subject=subject,
-        snapshot_url=snapshot_url,
-        captured_at=payload.get("captured_at"),
-        raw=dict(payload),
-    )
-
 
 async def _normalize_passthrough(domain: str, kind: str, payload: Dict[str, Any]) -> SensorEvent:
-    """Default normalizer for domains that don't have a dedicated translator
-    yet (vehicle, motion, doorbell). Preserves the payload verbatim and tries
-    to enrich zone if the payload includes a ``camera`` field.
+    """Preserve the payload verbatim and enrich the zone if the payload
+    includes a ``camera`` field.
     """
     camera = payload.get("camera") if isinstance(payload, dict) else None
     zone, zone_label = await _zone_cache.lookup(camera or "")
@@ -294,8 +220,6 @@ async def _dispatch(domain: str, kind: str, payload: Any) -> SensorEvent:
     if not isinstance(payload, dict):
         # Non-JSON payload — wrap it so handlers always get a dict to read.
         payload = {"value": payload}
-    if domain == "face":
-        return await _normalize_face(kind, payload)
     return await _normalize_passthrough(domain, kind, payload)
 
 
@@ -320,18 +244,3 @@ async def normalize(
         )
         return None
     return event.to_event_dict(source=source, topic=topic)
-
-
-# --- Helpers --------------------------------------------------------------
-
-def _float_or_none(v: Any) -> Optional[float]:
-    if v is None:
-        return None
-    try:
-        return float(v)
-    except (TypeError, ValueError):
-        return None
-
-
-def _utc_now_iso() -> str:
-    return datetime.now(timezone.utc).isoformat()
