@@ -1,7 +1,11 @@
 # HavenCore development
 
-The [goals, status and queue](docs/next-steps.md) cover both repositories.
-Use `CLAUDE.md` for development guidance. Update the [board](docs/havencore-project.md)
+**Also read [CLAUDE.md](CLAUDE.md) before working here.** It has the rules, the
+commands to load and test a change, where things are, and the known traps.
+It is a local file, not in Git. If it is missing, use
+[development](docs/development.md).
+
+The [goals, status and queue](docs/next-steps.md) cover both repositories. Update the [board](docs/havencore-project.md)
 when a shared decision or handoff changes. Use `docs/todo.md` for server-only ideas.
 
 Camera work uses real data whenever possible. Use the owner's live feeds or actual
