@@ -34,7 +34,7 @@ async def write():
 
 
 async def cleanup(ids=None, *, since=None):
-    """Called under lock. Cleanup failures must never undo a committed review."""
+    """Called under lock. Cleanup failures must never undo a committed change."""
     unlinked = 0
     try:
         if ids is None:
@@ -61,10 +61,10 @@ async def cleanup(ids=None, *, since=None):
                 if not path.is_relative_to(root):
                     raise ValueError("invalid gallery path")
                 # An old absolute path and the newer relative form may coexist.
-                shared = await db.pool.fetchval("""
-                    SELECT EXISTS (SELECT FROM face_images WHERE path=ANY($1::text[]))
-                        OR EXISTS (SELECT FROM face_detections WHERE snapshot_path=ANY($1::text[]))
-                """, [str(path), str(path.relative_to(root)), row["path"]])
+                shared = await db.pool.fetchval(
+                    "SELECT EXISTS (SELECT FROM face_images WHERE path=ANY($1::text[]))",
+                    [str(path), str(path.relative_to(root)), row["path"]],
+                )
                 if not shared and path.is_file():
                     path.unlink()
                     unlinked += 1
@@ -79,27 +79,6 @@ async def cleanup(ids=None, *, since=None):
     return unlinked
 
 
-async def queue_removal(conn, rows):
-    return await conn.fetch("""
-        WITH removed AS (
-            DELETE FROM face_detections d
-            USING unnest($1::uuid[], $2::bigint[]) AS old(id, revision)
-            WHERE d.id=old.id AND d.revision=old.revision
-            RETURNING snapshot_path
-        )
-        INSERT INTO face_cleanup (path) SELECT snapshot_path FROM removed RETURNING id
-    """, [r["id"] for r in rows], [r["revision"] for r in rows])
-
-
-async def remove_detections(rows):
-    """A reviewed or relabeled row must not inherit an earlier purge decision."""
-    if not rows:
-        return 0, 0
-    async with lock:
-        deleted = await queue_removal(db.pool, rows)
-        return len(deleted), await cleanup([item["id"] for item in deleted])
-
-
 async def duplicate(conn, person_id, evidence):
     return await conn.fetchval("""
         SELECT EXISTS (SELECT FROM face_images
@@ -108,7 +87,7 @@ async def duplicate(conn, person_id, evidence):
 
 
 async def persist(*, conn, directory, person_id, evidence, embedding, quality_score,
-                  is_primary, source, detection_id=None, basis_images=()):
+                  is_primary, source):
     """Stage cleanup independently before touching either external store.
 
     The reference and cancellation of its cleanup commit together. The
@@ -133,40 +112,8 @@ async def persist(*, conn, directory, person_id, evidence, embedding, quality_sc
     row = await db.insert_face_image(
         face_image_id=image, person_id=person_id, path=relative, qdrant_point_id=point,
         source=source, quality_score=quality_score, is_primary=is_primary,
-        subject=evidence.subject.model_dump_json(), detection_id=detection_id, conn=conn,
-        conditions=evidence.conditions.model_dump_json(), basis_images=basis_images,
+        subject=evidence.subject.model_dump_json(), conn=conn,
+        conditions=evidence.conditions.model_dump_json(),
     )
     await conn.execute("DELETE FROM face_cleanup WHERE point_id=$1", point)
     return {"row": row, "qdrant_point_id": point}
-
-
-async def withdraw(conn, images, person, origin):
-    """Retract an explicit reference and all automatic descendants.
-
-    Deleting a source detection for retention may have severed its FK.
-    Follow both the surviving gallery ancestry and older detection links.
-    An explicit human review clears matched_images and stands on its own.
-    """
-    removed = 0
-    while images:
-        if any(image["is_primary"] or image["person_id"] != person for image in images):
-            raise HTTPException(409, "Check ownership and choose another primary before removal")
-        ids = [image["id"] for image in images]
-        await conn.execute("DELETE FROM face_images WHERE id=ANY($1::uuid[])", ids)
-        removed += len(ids)
-        dependents = await conn.fetch("""
-            WITH changed AS (
-                UPDATE face_detections SET person_id=NULL, matched_images=NULL,
-                    review_state='pending', embedding_contributed=false
-                WHERE matched_images && $1::uuid[] AND id IS DISTINCT FROM $2 AND person_id=$3
-                RETURNING id, revision
-            )
-            INSERT INTO face_rechecks (detection_id, revision) SELECT id, revision FROM changed
-            ON CONFLICT (detection_id) DO UPDATE SET revision=EXCLUDED.revision
-            RETURNING detection_id
-        """, ids, origin, person)
-        images = await conn.fetch("""
-            SELECT * FROM face_images WHERE source='detection_auto'
-              AND (basis_images && $1::uuid[] OR detection_id=ANY($2::uuid[])) FOR UPDATE
-        """, ids, [item["detection_id"] for item in dependents])
-    return removed

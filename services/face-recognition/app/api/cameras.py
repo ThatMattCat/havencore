@@ -1,16 +1,16 @@
 """Camera discovery against Home Assistant.
 
 Queries HA's ``/api/states`` and surfaces every ``binary_sensor.*_person``
-entity with the corresponding snapshot camera entity it would trigger. The
-mapping comes from the ``cameras`` Postgres table when available (operator-
-seeded) and falls back to the Reolink ``_clear`` naming convention for
-sensors that haven't been registered yet.
+entity with the corresponding snapshot camera entity. The mapping comes from
+the ``cameras`` Postgres table when available (operator-seeded) and falls
+back to the Reolink ``_clear`` naming convention for sensors that haven't
+been registered yet. Callers use the list to pick a camera for enrollment.
 
 ``camera_exists`` flags any naming-convention drift so a future camera that
-breaks the convention can be spotted before the MQTT bridge silently fails
-on it. ``registered`` flags whether the cameras table has a row for this
-sensor — unregistered cameras still work (fall back to ``fov_type=standard``)
-but won't get panoramic tiling until they're seeded.
+breaks the convention can be spotted before a capture fails on it.
+``registered`` flags whether the cameras table has a row for this sensor —
+unregistered cameras still work (fall back to ``fov_type=standard``) but
+won't get panoramic tiling until they're seeded.
 
 Reuses HAOS_URL / HAOS_TOKEN — same env vars the agent's
 ``mcp_homeassistant_tools`` and our ``ha_snapshot`` consume — and the same
@@ -41,8 +41,7 @@ PERSON_SENSOR_PREFIX = "binary_sensor."
 PERSON_SENSOR_SUFFIX = "_person"
 CAMERA_PREFIX = "camera."
 # Default suffix for Reolink HACS — points to the high-res "clear" stream
-# profile. The trigger automation in HA uses the same convention so
-# face-recognition's MQTT bridge sees matching entity names.
+# profile.
 CAMERA_SUFFIX = "_clear"
 
 

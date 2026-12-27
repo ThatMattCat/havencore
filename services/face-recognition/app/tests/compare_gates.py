@@ -32,14 +32,14 @@ def views(widths, condition):
 def _counts(rows):
     return {
         str(w): {key: sum(r["probes"][str(w)][key] for r in rows)
-                 for key in ("match", "review", "learn")}
+                 for key in ("match", "learn")}
         for w in WIDTH_PROBES_PX
     }
 
 
 def compare():
     limits = {
-        str(w): QualityLimits(min_width_px=w, review_floor=.70, learning_floor=.78)
+        str(w): QualityLimits(min_width_px=w, learning_floor=.78)
         for w in WIDTH_PROBES_PX
     }
     rows = []
@@ -58,7 +58,6 @@ def compare():
                     probes[key] = {
                         "reason": reason,
                         "match": reason is None,
-                        "review": reason is None and settings.allows_review(q.score),
                         "learn": reason is None and settings.allows_learning(q.score),
                     }
                     expected_reason = REJECTIONS.get(case)

@@ -611,8 +611,6 @@ services:
         condition: service_healthy
       qdrant:
         condition: service_started
-      mosquitto:
-        condition: service_started
     healthcheck:
       test: ["CMD", "python3", "-c", "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://localhost:6006/health').status==200 else 1)"]
       interval: 30s

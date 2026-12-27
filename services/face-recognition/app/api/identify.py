@@ -2,9 +2,8 @@
 
 `POST /api/identify` accepts a single image (multipart `file`), runs detect+
 embed, and queries the existing Qdrant gallery for the nearest enrolled
-face. Unlike the `/api/trigger` pipeline, this does not store the snapshot,
-write a `face_detections` row, or publish MQTT — it is the agent's
-companion-camera side-channel asking "who is this?" for one frame.
+face. Nothing is stored — it is the agent's companion-camera side-channel
+asking "who is this?" for one frame.
 
 Returns 200 even when no enrolled face matches (face-not-recognized is a
 normal result, not an error). The HTTP error path is reserved for upstream

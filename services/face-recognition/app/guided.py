@@ -1,21 +1,23 @@
 """One voluntary HA still. Only an explicit approval may persist the selected frame."""
 
 import asyncio
+import base64
 from dataclasses import dataclass
 import secrets
 import time
 from typing import Annotated, Literal
 from uuid import UUID
 
+import cv2
+import numpy as np
 from fastapi import HTTPException
 from pydantic import BaseModel, ConfigDict, Field, StrictBool
 
 import gallery
 import ha_snapshot
 import pipeline
-import review
 from db import db
-from evidence import Evidence
+from evidence import Evidence, encode
 
 
 class Command(BaseModel):
@@ -41,19 +43,7 @@ class Save(Sample):
     proof: str = Field(pattern="^[a-f0-9]{64}$")
 
 
-class Skip(Command):
-    action: Literal["skip"]
-    detection_id: UUID
-    expected_revision: int = Field(strict=True, ge=0)
-
-
-class Approve(Command):
-    action: Literal["approve"]
-    detection_id: UUID
-    command: review.Action
-
-
-Change = Annotated[Capture | Discard | Save | Skip | Approve, Field(discriminator="action")]
+Change = Annotated[Capture | Discard | Save, Field(discriminator="action")]
 
 
 @dataclass(frozen=True)
@@ -68,7 +58,26 @@ class Preview:
 # late capture after cancellation. Timers retain only IDs, never the photo.
 TTL = 60
 MAX_PENDING = 8
+# Longest side of the preview crop.
+CROP_SIZE = 512
 _pending: dict[tuple, Preview | object] = {}
+
+
+def conflict():
+    raise HTTPException(409, "Review changed or unavailable. Refresh before continuing.")
+
+
+def _crop(evidence):
+    frame = cv2.imdecode(np.frombuffer(evidence.photo, np.uint8), cv2.IMREAD_COLOR)
+    if frame is None or frame.shape[:2] != (evidence.subject.height, evidence.subject.width):
+        conflict()
+    left, top, right, bottom = evidence.subject.box
+    crop = frame[top:bottom, left:right]
+    if max(crop.shape[:2]) > CROP_SIZE:
+        scale = CROP_SIZE / max(crop.shape[:2])
+        width, height = (max(1, round(value * scale)) for value in crop.shape[:2][::-1])
+        crop = cv2.resize(crop, (width, height), interpolation=cv2.INTER_AREA)
+    return base64.b64encode(encode(crop)).decode("ascii")
 
 
 def _expire(key, marker):
@@ -95,7 +104,7 @@ async def _access(conn, person, phone, camera, *, lock=False):
 
 async def _capture(person, phone, change, key):
     if key in _pending or len(_pending) >= MAX_PENDING:
-        review.conflict()
+        conflict()
     marker = object()
     _pending[key] = marker
     loop = asyncio.get_running_loop()
@@ -103,7 +112,7 @@ async def _capture(person, phone, change, key):
         camera = change.camera
         await _access(db.pool, person, phone, camera)
         if _pending.get(key) is not marker:
-            review.conflict()
+            conflict()
         frames = await ha_snapshot.capture_burst(camera=camera, n=1, interval_ms=0)
         fov = await pipeline.resolve_fov_type(camera)
         best = await asyncio.to_thread(pipeline.select_best_face, frames, fov, camera, for_learning=True)
@@ -114,11 +123,11 @@ async def _capture(person, phone, change, key):
             hat=change.hat,
         )
         if len(evidence.photo) > 8 * 1024 * 1024 or await gallery.duplicate(db.pool, person, evidence):
-            review.conflict()
-        crop = await asyncio.to_thread(review._crop, evidence)
+            conflict()
+        crop = await asyncio.to_thread(_crop, evidence)
         await _access(db.pool, person, phone, camera)
         if _pending.get(key) is not marker:
-            review.conflict()
+            conflict()
         proof = secrets.token_hex(32)
         _pending[key] = Preview(proof, evidence, best.quality, time.monotonic() + TTL)
         loop.call_later(TTL, _expire, key, proof)
@@ -133,7 +142,7 @@ async def _save(person, phone, change, key, directory):
     sample = _pending.get(key)
     if (not isinstance(sample, Preview) or sample.proof != change.proof
             or time.monotonic() >= sample.expires):
-        review.conflict()
+        conflict()
     await _access(db.pool, person, phone, change.camera)
     # Check the precise reviewed JPEG again, including the original region
     # and both learning floors. Never capture a replacement on approval.
@@ -143,11 +152,11 @@ async def _save(person, phone, change, key, directory):
         original.photo, for_learning=True,
     )
     if not evidence or not best.can_learn_from_snapshot(sample.quality):
-        review.conflict()
+        conflict()
     async with gallery.write() as conn:
         await _access(conn, person, phone, change.camera, lock=True)
         if _pending.get(key) is not sample or time.monotonic() >= sample.expires:
-            review.conflict()
+            conflict()
         del _pending[key]
         saved = await gallery.persist(
             conn=conn, directory=directory, person_id=person, evidence=original,
@@ -158,21 +167,6 @@ async def _save(person, phone, change, key, directory):
 
 
 async def apply(person, phone, change, directory):
-    if isinstance(change, Approve):
-        if change.command.action != "add_reference" or change.command.person_id != person:
-            review.conflict()
-        return await review.apply(change.detection_id, change.command, phone, suggestion=True)
-    if isinstance(change, Skip):
-        # Remove only the proposal. Dismissing the detection would relabel it.
-        async with gallery.write() as conn:
-            await review.check_phone(conn, phone)
-            if not await conn.fetchval("""
-                DELETE FROM face_suggestions WHERE detection_id=$1 AND person_id=$2
-                    AND revision=$3 AND expires_at>now() RETURNING true
-            """, change.detection_id, person, change.expected_revision):
-                review.conflict()
-        return dict(action="skip", person_id=person, detection_id=change.detection_id)
-
     key = (person, phone, change.camera, change.sample_id)
     if isinstance(change, Capture):
         result = await _capture(person, phone, change, key)

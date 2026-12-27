@@ -2,9 +2,7 @@
 
 Lifespan ordering:
   embedder.prepare()  →  db.initialize() + migrate()  →  qdrant ensure
-  →  mqtt bridge.start()
-The MQTT bridge starts last because it's the first component that can
-actually trigger pipeline work; everything it depends on must be ready.
+  →  gallery cleanup retries
 """
 
 import asyncio
@@ -13,10 +11,8 @@ from contextlib import asynccontextmanager
 
 import config
 import gallery
-import rescan
 from api import admin as admin_api
 from api import cameras as cameras_api
-from api import detections as detections_api
 from api import face_images as face_images_api
 from api import identify as identify_api
 from api import people as people_api
@@ -25,8 +21,6 @@ from db import db
 from embedder import embedder
 from face_qdrant import vector_store
 from fastapi import FastAPI
-from mqtt_bridge import bridge as mqtt_bridge
-from retention import sweeper
 
 logging.basicConfig(
     level=logging.INFO,
@@ -52,15 +46,14 @@ class _SuppressHealthAccessLog(logging.Filter):
 logging.getLogger("uvicorn.access").addFilter(_SuppressHealthAccessLog())
 
 
-async def repair_reviews():
+async def retry_cleanup():
+    """Finish file and vector removals that an earlier attempt left queued."""
     while True:
         try:
             async with gallery.lock:
                 await gallery.cleanup()
-                await db.pool.execute("DELETE FROM face_suggestions WHERE expires_at<=now()")
-            await rescan.recheck_dependents()
         except Exception:
-            logger.warning("Review repair deferred")
+            logger.warning("Gallery cleanup deferred")
         await asyncio.sleep(30)
 
 
@@ -82,35 +75,22 @@ async def services():
 
     await db.initialize()
     await db.migrate()
-    await admin_api.restore_rescan()
 
     vector_store.ensure_collection()
-    repair = asyncio.create_task(repair_reviews())
-
-    if config.MQTT_ENABLED:
-        await mqtt_bridge.start()
-    else:
-        logger.warning("FACE_REC_MQTT_ENABLED=false — skipping MQTT bridge")
-
-    await sweeper.start()
+    cleanup = asyncio.create_task(retry_cleanup())
 
     try:
         logger.info("Service ready on port %d", config.PORT)
         yield
     finally:
         logger.info("Shutting down face-recognition service")
-        await admin_api.stop_rescan()
-        await sweeper.stop()
-        if config.MQTT_ENABLED:
-            await mqtt_bridge.stop()
-        repair.cancel()
-        await asyncio.gather(repair, return_exceptions=True)
+        cleanup.cancel()
+        await asyncio.gather(cleanup, return_exceptions=True)
         await db.close()
 
 
 app = FastAPI(title="HavenCore Face Recognition", lifespan=lifespan)
 app.include_router(people_api.router)
-app.include_router(detections_api.router)
 app.include_router(face_images_api.router)
 app.include_router(identify_api.router)
 app.include_router(track_faces_api.router)
@@ -123,7 +103,6 @@ async def health():
     info = embedder.info
     db_ok = await db.health() if config.ENABLED else False
     qdrant_ok = vector_store.health() if config.ENABLED else False
-    mqtt_connected = mqtt_bridge.is_connected() if config.ENABLED and config.MQTT_ENABLED else False
     return {
         "ready": embedder.ready and db_ok and qdrant_ok,
         "enabled": config.ENABLED,
@@ -141,11 +120,4 @@ async def health():
             "collection": vector_store.collection_name,
             "dim": vector_store.dim,
         },
-        "mqtt": {
-            "enabled": config.MQTT_ENABLED,
-            "connected": mqtt_connected,
-            "broker": f"{config.MQTT_BROKER}:{config.MQTT_PORT}",
-            "subscribed_topics": mqtt_bridge.subscribed_topics() if config.MQTT_ENABLED else [],
-        },
-        "retention": sweeper.info(),
     }

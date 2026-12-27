@@ -33,8 +33,8 @@ def consistent(a, b) -> bool:
 
 
 def _rank(face) -> Match:
-    # The automatic cap does not limit manual enrollments. Expand an exact
-    # search until another person appears or the gallery is exhausted.
+    # A gallery has no size cap. Expand an exact search until another
+    # person appears or the gallery is exhausted.
     limit = 8
     while True:
         hits = vector_store.query(face.normed_embedding, limit)
@@ -91,6 +91,6 @@ def match_views(faces) -> Match:
         matches.append(result)
     if not matches or matches[0].person is None:
         return Match(score=max((m.score for m in matches if m.score is not None), default=None))
-    # The weakest agreeing view also has to pass any improvement threshold.
+    # The match is only as strong as its weakest agreeing view.
     points = tuple(dict.fromkeys(point for match in matches for point in match.points))
     return Match(matches[0].person, min(m.score for m in matches), points=points)

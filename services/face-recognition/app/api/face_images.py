@@ -30,8 +30,7 @@ async def stream_face_image_bytes(
     """Stream a face_image JPEG by id.
 
     Identity URL — no filesystem path leaks to the client. Tolerates both
-    absolute (current enrollment + auto-improvement) and relative paths
-    (forward-compatible with the step-8 path normalization).
+    absolute and relative stored paths.
     """
     img = await db.get_face_image_by_id(face_image_id)
     if img is None:

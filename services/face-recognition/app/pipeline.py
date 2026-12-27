@@ -1,39 +1,23 @@
-"""Single-subject recognition for HTTP, MQTT and saved evidence.
+"""Single-subject face selection for uploads, camera bursts and saved gallery photos.
 
-Until tracking is available, a mixed burst can only produce activity.
-Never blend embeddings or use quality to choose between people.
+A mixed burst yields no face. Never blend embeddings or use quality to
+choose between people.
 """
 
 import asyncio
 import logging
-import uuid
 from collections import Counter
 from dataclasses import dataclass
-from datetime import datetime, timezone
-from pathlib import Path
-from typing import Awaitable, Callable, Optional
-
-
-# (camera, mode) → coroutine. Pipeline calls this at lifecycle transitions;
-# the MQTT bridge supplies one that publishes to haven/face/status. The HTTP
-# trigger endpoint passes None (status is only meaningful for async/event-
-# driven callers). Never raises into the pipeline — emit failures are logged.
-StatusEmitter = Callable[[str, str], Awaitable[None]]
+from typing import Optional
 
 import cv2
 import numpy as np
 
 import config
-import curation
-import gallery
-import snapshots
-import ha_snapshot
 import matching
-from evidence import Evidence, Subject, encode
+from evidence import Evidence, Subject
 from db import db
 from embedder import embedder
-from face_qdrant import vector_store
-from models import PipelineResult
 from quality import measure_face, score_face, source_box
 from quality_gates import QualityLimits, rejection_reason
 
@@ -41,8 +25,6 @@ from quality_gates import QualityLimits, rejection_reason
 logger = logging.getLogger("face-recognition.pipeline")
 
 
-SNAPSHOT_DIR = Path(config.SNAPSHOT_DIR)
-AUTO_IMPROVE_DIR = SNAPSHOT_DIR / "auto"
 # Allow small detector shifts after JPEG encoding, but require a unique
 # detection covering the saved region. Never search for a better face outside.
 _SAVED_MIN_IOU = .70
@@ -64,66 +46,6 @@ class _Candidate:
     face: object  # insightface Face: .bbox, .kps, .det_score, .normed_embedding
     quality: float
     limits: QualityLimits | None
-
-
-def _save_snapshot(photo: bytes, captured_at: datetime, event_id: uuid.UUID) -> str:
-    """Write the best frame to disk; return path RELATIVE to SNAPSHOT_DIR.
-
-    Date components are taken from the UTC representation of `captured_at`
-    so triggers from different timezones (e.g. HA's local TZ) all file into
-    the same date dir as same-instant UTC-side detections. The DB row's
-    captured_at is unaffected — TIMESTAMPTZ normalizes internally.
-    """
-    captured_at_utc = (
-        captured_at.astimezone(timezone.utc) if captured_at.tzinfo
-        else captured_at.replace(tzinfo=timezone.utc)
-    )
-    rel_dir = Path(captured_at_utc.strftime("%Y/%m/%d"))
-    abs_dir = SNAPSHOT_DIR / rel_dir
-    abs_dir.mkdir(parents=True, exist_ok=True)
-    rel_path = rel_dir / f"{event_id}.jpg"
-    # A repeated trigger UUID must never overwrite an earlier decision.
-    try:
-        with (SNAPSHOT_DIR / rel_path).open("xb") as target:
-            target.write(photo)
-    except FileExistsError:
-        rel_path = rel_dir / f"{event_id}-{uuid.uuid4()}.jpg"
-        (SNAPSHOT_DIR / rel_path).write_bytes(photo)
-    return str(rel_path)
-
-
-async def contribute_embedding_for_detection(
-    *,
-    person_id: uuid.UUID,
-    detection_id: uuid.UUID,
-    face,
-    evidence: Evidence,
-    quality: float,
-    confidence: float,
-    limits: QualityLimits | None,
-    expected_revision: int,
-) -> bool:
-    """Never improve from a detection edited since the match, even after undo."""
-    if limits is None or not (limits.automatic_learning or limits.suggest_references):
-        return False
-    if not (limits.allows_learning(quality) and config.IMPROVEMENT_QUALITY_FLOOR <= quality <= 1
-            and config.MATCH_THRESHOLD < confidence <= 1):
-        return False
-
-    try:
-        async with gallery.write() as conn:
-            row = await db.lock_detection(conn, detection_id)
-            if (not row or row["revision"] != expected_revision or row["person_id"] != person_id
-                    or row["embedding_contributed"] or row["review_state"] == "rejected"
-                    or not row["subject"] or row["quality_score"] is None
-                    or not limits.allows_learning(row["quality_score"])
-                    or await asyncio.to_thread(snapshots.read, row) != evidence.photo):
-                return False
-            return await curation.consider(conn, row, face, evidence, quality, confidence,
-                                           limits, AUTO_IMPROVE_DIR)
-    except Exception:
-        logger.warning("Automatic gallery contribution failed for %s", detection_id)
-        return False
 
 
 def _iou(a, b) -> float:
@@ -207,7 +129,7 @@ FOV_PANORAMIC = "panoramic_dual_lens"
 
 
 async def resolve_fov_type(camera: Optional[str]) -> str:
-    """Look up FOV for camera enrollment and legacy snapshots only."""
+    """Look up FOV for camera enrollment and legacy gallery photos only."""
     if not camera:
         return FOV_STANDARD
     try:
@@ -355,8 +277,8 @@ def select_best_face(
 async def select_saved_face(row, photo: bytes, *, for_learning=False) -> tuple[BestFace, Evidence | None]:
     """Reproduce the saved tiling and locate just the original subject.
 
-    Legacy snapshots lack a region. Accept a single detection only and
-    pin its region if a new reference or rescan proposal is created.
+    Legacy photos lack a region. Accept a single detection only and
+    pin its region when the reference is rebuilt.
     """
     subject = Subject.verify(row, photo)
     camera = subject.camera if subject else row.get("camera")
@@ -375,183 +297,3 @@ async def select_saved_face(row, photo: bytes, *, for_learning=False) -> tuple[B
         frame, best.face, camera, fov, subject.frame_index if subject else None, photo=photo,
     )
     return best, evidence
-
-
-async def process_event(
-    camera: str,
-    event_id: uuid.UUID,
-    captured_at: datetime,
-    *,
-    source_event_id: Optional[str] = None,
-    status_emitter: Optional[StatusEmitter] = None,
-) -> PipelineResult:
-    """Run one trigger end-to-end. Capture failures raise; expected outcomes
-    (no_frames, no_face, unknown, identified) all return a PipelineResult.
-
-    `status_emitter`, if supplied, is called at lifecycle transitions:
-    capturing → matching → idle. The terminal `idle` is fired in a
-    `try/finally` so it always runs, even if HA capture or downstream IO
-    raises. Emit failures never propagate.
-    """
-
-    async def _emit(mode: str) -> None:
-        if status_emitter is None:
-            return
-        try:
-            await status_emitter(camera, mode)
-        except Exception as e:
-            logger.warning("status emit (%s) failed: %s", mode, e)
-
-    await _emit("capturing")
-    try:
-        # Camera metadata drives FOV-aware detection. An unregistered camera
-        # falls back to 'standard' so the pipeline still works for cameras
-        # the operator hasn't seeded into the cameras table yet.
-        camera_meta = await db.get_camera(camera)
-        fov_type = (camera_meta or {}).get("fov_type") or "standard"
-
-        frames = await ha_snapshot.capture_burst(
-            camera=camera,
-            n=config.BURST_FRAMES,
-            interval_ms=config.BURST_INTERVAL_MS,
-        )
-
-        if not frames:
-            logger.info("event %s: no frames captured for camera %s", event_id, camera)
-            return PipelineResult(
-                outcome="no_frames",
-                event_id=event_id,
-                captured_at=captured_at,
-                camera=camera,
-                frames_processed=0,
-                faces_kept=0,
-            )
-
-        await _emit("matching")
-        # insightface inference is CPU-blocking from asyncio's perspective;
-        # offload so the FastAPI event loop stays responsive.
-        best = await asyncio.to_thread(select_best_face, frames, fov_type, camera)
-
-        if best.face is None:
-            logger.info(
-                "event %s: %d frames, no usable subject (%s)",
-                event_id, len(frames), best.rejection,
-            )
-            # Save the middle frame so downstream consumers (autonomy
-            # watch_llm + future vision-AI gather) can attach an image to
-            # any "person tripped sensor but no face matched" notification.
-            # The DB row gets person_id=NULL/confidence=NULL/quality=0.0 so
-            # the existing /detections endpoint can serve the snapshot.
-            mid_frame = frames[len(frames) // 2]
-            no_face_snapshot = _save_snapshot(encode(mid_frame), captured_at, event_id)
-            no_face_detection = await db.insert_face_detection(
-                event_id=event_id,
-                source_event_id=source_event_id,
-                outcome="uncertain" if best.rejection == "ambiguous_subject" else "no_face",
-                quality_reason=best.rejection,
-                camera=camera,
-                captured_at=captured_at,
-                person_id=None,
-                confidence=None,
-                quality_score=0.0,
-                snapshot_path=no_face_snapshot,
-            )
-            return PipelineResult(
-                outcome="no_face",
-                event_id=event_id,
-                captured_at=captured_at,
-                camera=camera,
-                frames_processed=len(frames),
-                faces_kept=0,
-                detection_id=no_face_detection["id"],
-                snapshot_path=no_face_snapshot,
-            )
-
-        best_quality = best.quality
-        evidence = Evidence.capture(frames[best.frame_idx], best.face, camera, fov_type, best.frame_idx)
-        match = await asyncio.to_thread(matching.match_views, best.views)
-        async with gallery.lock:
-            confidence = match.score
-            person_id = match.person
-            images = await db.resolve_match(match) if person_id else ()
-            if images is None:
-                person_id = None
-            person_name = await db.get_person_name(person_id) if person_id else None
-            if person_name is None:
-                person_id = None
-
-            snapshot_rel_path = _save_snapshot(evidence.photo, captured_at, event_id)
-
-            # genderage submodel ships in buffalo_l and runs on every face by
-            # default — these come back as estimates, not ground truth, and exist
-            # only for dashboard display. Coerce age to int (insightface returns
-            # numpy.int64 on some installs) so asyncpg's SMALLINT bind doesn't
-            # complain.
-            best_age = getattr(best.face, "age", None)
-            best_sex = getattr(best.face, "sex", None)
-            if best_age is not None:
-                best_age = int(best_age)
-
-            outcome = "identified" if person_id is not None else "unknown"
-            # An ambiguous search is activity only. Use the existing no_face
-            # topic for scene consumers without announcing a new stranger.
-            unresolved = match.reason is not None or (match.person is not None and person_id is None)
-            reason = match.reason or "passed_quality_floor"
-            if match.reason:
-                outcome = "no_face"
-            elif person_id is None and best.limits and not best.limits.allows_review(best_quality):
-                reason = "below_review_floor"
-            detection = await db.insert_face_detection(
-                event_id=event_id,
-                source_event_id=source_event_id,
-                outcome="uncertain" if unresolved else outcome,
-                quality_reason=reason,
-                camera=camera,
-                captured_at=captured_at,
-                person_id=person_id,
-                confidence=confidence,
-                quality_score=best_quality,
-                snapshot_path=snapshot_rel_path,
-                subject=evidence.subject.model_dump_json(),
-                matched_images=images if person_id else (),
-                age=best_age,
-                sex=best_sex,
-            )
-            detection_id: uuid.UUID = detection["id"]
-
-        embedding_contributed = False
-        if person_id is not None and confidence is not None:
-            embedding_contributed = await contribute_embedding_for_detection(
-                person_id=person_id,
-                detection_id=detection_id, expected_revision=detection["revision"],
-                face=best.face,
-                evidence=evidence,
-                quality=best_quality,
-                limits=best.limits,
-                confidence=confidence,
-            )
-
-        logger.info(
-            "event %s on %s: outcome=%s person=%s conf=%s quality=%.2f frames=%d kept=%d contributed=%s",
-            event_id, camera, outcome, person_name,
-            f"{confidence:.3f}" if confidence is not None else None,
-            best_quality, len(frames), len(best.views), embedding_contributed,
-        )
-
-        return PipelineResult(
-            outcome=outcome,
-            event_id=event_id,
-            captured_at=captured_at,
-            camera=camera,
-            detection_id=detection_id,
-            person_id=person_id,
-            person_name=person_name,
-            confidence=confidence,
-            quality_score=best_quality,
-            snapshot_path=snapshot_rel_path,
-            frames_processed=len(frames),
-            faces_kept=len(best.views),
-            embedding_contributed=embedding_contributed,
-        )
-    finally:
-        await _emit("idle")

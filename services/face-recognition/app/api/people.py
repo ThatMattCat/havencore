@@ -44,9 +44,7 @@ Phone = Annotated[uuid.UUID | None, Header(alias="X-Haven-Review-Phone")]
 ENROLLMENT_DIR = Path(config.SNAPSHOT_DIR) / "enrollments"
 
 
-async def _persist_enrollment(*, conn=None, **kwargs):
-    if conn is not None:
-        return await gallery.persist(conn=conn, directory=ENROLLMENT_DIR, **kwargs)
+async def _persist_enrollment(**kwargs):
     async with gallery.write() as conn:
         return await gallery.persist(conn=conn, directory=ENROLLMENT_DIR, **kwargs)
 
@@ -113,7 +111,7 @@ async def set_access_levels(body: bulk.Access, response: Response, phone: Phone 
 
 @router.get("/{person_id}/gallery/v1")
 async def gallery_summary(person_id: uuid.UUID, response: Response):
-    """Private coverage and review candidates. No files, paths or embeddings."""
+    """Private coverage. No files, paths or embeddings."""
     response.headers["Cache-Control"] = "private, no-store"
     return await curation.summary(person_id)
 
@@ -142,7 +140,7 @@ async def enroll_image(
         raise HTTPException(status_code=404, detail="person not found")
 
     if source.startswith("detection_") or source == "guided":
-        raise HTTPException(422, "Reserved detection source")
+        raise HTTPException(422, "Reserved source")
     raw = await file.read()
     if not raw:
         raise HTTPException(status_code=400, detail="empty upload")
@@ -186,10 +184,9 @@ async def enroll_from_camera(
 ) -> CameraEnrollmentResult:
     """Burst-capture from an HA camera and enroll the best face.
 
-    Reuses the same burst settings as the detection pipeline (FACE_REC_BURST_*).
-    Does NOT persist a face_detections row and does NOT publish MQTT — this
-    is enrollment, not detection. The agent's `face_enroll_person` tool calls
-    this when its `source` arg is `camera:<entity_id>`.
+    Burst size and spacing come from FACE_REC_BURST_*. The agent's
+    `face_enroll_person` tool calls this when its `source` arg is
+    `camera:<entity_id>`.
     """
     person = await db.get_person(person_id)
     if person is None:
@@ -209,9 +206,8 @@ async def enroll_from_camera(
         raise HTTPException(status_code=502, detail="no frames captured from camera")
 
     # Burst frames come straight off the camera, so a panoramic camera's
-    # frames need the same tiling the live pipeline applies — a single
-    # full-frame pass downscales a 7680x2160 panorama ~6x at DET_SIZE and
-    # finds nothing (issue #55).
+    # frames need tiling — a single full-frame pass downscales a 7680x2160
+    # panorama ~6x at DET_SIZE and finds nothing (issue #55).
     fov_type = await pipeline.resolve_fov_type(payload.camera)
     best = await asyncio.to_thread(
         pipeline.select_best_face, frames, fov_type, payload.camera, for_learning=True,
@@ -252,8 +248,7 @@ async def delete_person(
     Cascade order: collect file paths from face_images BEFORE deleting the
     person row (so we still have them after the FK cascade fires), then
     delete the person row, then unlink files, then drop Qdrant points by
-    payload filter. Detection rows survive with person_id NULL'd
-    (ON DELETE SET NULL on face_detections.person_id).
+    payload filter.
 
     face_images.path is stored relative to SNAPSHOT_DIR, so every path has to
     go through _resolve_face_image_path before it is unlinked — resolving
@@ -313,38 +308,33 @@ async def delete_face_image(
     return FaceImageDeleteResult(id=face_image_id)
 
 
-async def _withdraw_image(person_id: uuid.UUID, face_image_id: uuid.UUID) -> int:
-    """One reference and its automatic descendants, in one transaction. Returns the photos removed."""
+async def _withdraw_image(person_id: uuid.UUID, face_image_id: uuid.UUID) -> None:
+    """Remove one reference. Its file and vector follow through the cleanup queue."""
     async with gallery.write() as conn:
         image = await conn.fetchrow("""
-            SELECT * FROM face_images WHERE id=$1 AND person_id=$2 FOR UPDATE
+            SELECT is_primary FROM face_images WHERE id=$1 AND person_id=$2 FOR UPDATE
         """, face_image_id, person_id)
         if not image:
             raise HTTPException(404, "face image not found")
-        removed = await gallery.withdraw(conn, [image], person_id, image["detection_id"])
-        if image["detection_id"]:
-            await conn.execute("UPDATE face_detections SET embedding_contributed=false WHERE id=$1",
-                               image["detection_id"])
-    return removed
+        if image["is_primary"]:
+            raise HTTPException(409, "Choose another primary before removal")
+        await conn.execute("DELETE FROM face_images WHERE id=$1", face_image_id)
 
 
 @router.post("/{person_id}/images/bulk/v1/delete")
 async def delete_face_images(person_id: uuid.UUID, body: bulk.Images, response: Response, phone: Phone = None):
     """Delete several references with the single delete's checks, one result each.
 
-    `protected` is the single route's 409: the photo or one of its automatic
-    descendants is the primary. `missing` covers a photo that an earlier
-    item of the same request already withdrew as a descendant. `removed`
-    counts those descendants too.
+    `protected` is the single route's 409: the photo is the primary.
     """
     bulk.dashboard_only(phone)
     response.headers["Cache-Control"] = "private, no-store"
     if await db.get_person(person_id) is None:
         raise HTTPException(status_code=404, detail="person not found")
-    results, removed = [], 0
+    results = []
     for key in body.ids:
         try:
-            removed += await _withdraw_image(person_id, key)
+            await _withdraw_image(person_id, key)
             status = "deleted"
         except HTTPException as error:
             status = {404: "missing", 409: "protected"}.get(error.status_code, "failed")
@@ -353,7 +343,7 @@ async def delete_face_images(person_id: uuid.UUID, body: bulk.Images, response: 
             logger.exception("Bulk gallery delete failed for one photo")
             status = "failed"
         results.append(dict(id=key, status=status))
-    return dict(results=results, deleted=sum(r["status"] == "deleted" for r in results), removed=removed)
+    return dict(results=results, deleted=sum(r["status"] == "deleted" for r in results))
 
 
 @router.post(
@@ -377,7 +367,7 @@ async def set_primary_face_image(
 def _resolve_face_image_path(path: str) -> Path:
     """Resolve a face_images.path to an absolute filesystem path.
 
-    Absolute paths (existing enrollment + auto-improvement rows) are returned
+    Absolute paths (rows written before paths were normalized) are returned
     as-is. Relative paths resolve under SNAPSHOT_DIR (forward-compatible with
     the step-8 path normalization that will move enrollment paths to relative).
     """

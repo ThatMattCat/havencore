@@ -24,19 +24,13 @@ class QualityLimits(BaseModel):
     max_luma: float = Field(default=215, ge=0, le=255)
     max_clipped_fraction: float = Field(default=.20, gt=0, le=1)
     match_floor: float = Field(default=.40, ge=0, le=1)
-    review_floor: float = Field(default=.40, ge=0, le=1)
     learning_floor: float = Field(default=.65, ge=0, le=1)
-    automatic_learning: bool = False
-    suggest_references: bool = False
 
     @model_validator(mode="after")
     def check_exposure(self):
         if self.min_luma >= self.max_luma:
             raise ValueError("min_luma must be below max_luma")
         return self
-
-    def allows_review(self, score: float) -> bool:
-        return score >= self.review_floor
 
     def allows_learning(self, score: float) -> bool:
         return score >= self.learning_floor

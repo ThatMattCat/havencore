@@ -1,11 +1,9 @@
 """Admin / operator endpoints.
 
 Trigger maintenance jobs out-of-band:
-  - retention sweep (commit E) — early eviction, useful right after lowering
-    a retention env var
-  - rebuild-embeddings (this commit) — full re-embed of every face_images
-    row from disk; recovers from drift after a model swap, an interrupted
-    enrollment, or any divergence between Postgres and Qdrant
+  - rebuild-embeddings — full re-embed of every face_images row from disk;
+    recovers from drift after a model swap, an interrupted enrollment, or
+    any divergence between Postgres and Qdrant
 """
 
 import asyncio
@@ -20,8 +18,6 @@ from fastapi import APIRouter, HTTPException
 import config
 import gallery
 import pipeline
-import rescan
-import retention
 from db import db
 from face_qdrant import vector_store
 
@@ -33,11 +29,8 @@ router = APIRouter(prefix="/api/admin", tags=["admin"])
 
 SNAPSHOT_DIR = Path(config.SNAPSHOT_DIR)
 # One face-service process. Reserve maintenance work before scheduling it.
-# The latest rescan also survives restarts in PostgreSQL.
 _jobs: Dict[str, Dict[str, Any]] = {}
 _rebuild_lock = asyncio.Lock()
-_rescan_lock = asyncio.Lock()
-_rescan_task: asyncio.Task | None = None
 
 
 def _check_idle():
@@ -46,37 +39,12 @@ def _check_idle():
             raise HTTPException(409, {"error": "maintenance in progress", "job_id": job["job_id"]})
 
 
-def _latest():
-    return next((j for j in reversed(_jobs.values()) if j["type"] == "rescan_unknowns"), None)
-
-
-async def restore_rescan():
-    job = await rescan.restore()
-    if job:
-        _jobs[job["job_id"]] = job
-
-
-async def stop_rescan():
-    job = _latest()
-    if job and job["status"] == "running" and _rescan_task:
-        job["phase"] = "cancelling"
-        await _rescan_task
-
-
 def _resolve(path: str) -> Path:
     """Same resolver as api/people.py — tolerate absolute + relative paths."""
     p = Path(path)
     if p.is_absolute():
         return p
     return SNAPSHOT_DIR / p
-
-
-@router.post("/retention/sweep")
-async def trigger_retention_sweep():
-    """Run a single retention sweep right now and return the result."""
-    result = await retention.run_once()
-    retention.sweeper.last_result = result
-    return result
 
 
 @router.post("/rebuild-embeddings")
@@ -94,9 +62,8 @@ async def start_rebuild_embeddings():
     for status. Only one rebuild can run at a time per process; a second
     request while one is in flight returns 409.
     """
-    async with _rescan_lock:
-        _check_idle()
-        return _schedule_rebuild()
+    _check_idle()
+    return _schedule_rebuild()
 
 
 def _schedule_rebuild():
@@ -121,85 +88,6 @@ def _schedule_rebuild():
     }
     asyncio.create_task(_run_rebuild(job_id))
     return {"job_id": job_id, "status": "running"}
-
-
-def _schedule_rescan(job):
-    global _rescan_task
-    _jobs[job["job_id"]] = job
-    _rescan_task = asyncio.create_task(rescan.run(job))
-    return {"job_id": job["job_id"], "status": "running", "dry_run": job["dry_run"]}
-
-
-@router.post("/rescan-unknowns")
-async def start_rescan_unknowns(dry_run: bool = False, body: dict | None = None):
-    """Preserve direct re-match for old callers. Preview has a distinct route
-    so even an older service that ignores query parameters fails closed.
-    """
-    if body is not None:
-        if set(body) != {"dry_run"} or type(body["dry_run"]) is not bool:
-            raise HTTPException(422, "Expected a boolean dry_run")
-        dry_run = dry_run or body["dry_run"]
-    async with _rescan_lock:
-        _check_idle()
-        return _schedule_rescan(await rescan.prepare(dry_run=dry_run))
-
-
-@router.post("/rescan-unknowns/preview")
-async def preview_rescan():
-    return await start_rescan_unknowns(dry_run=True)
-
-
-@router.get("/rescan-unknowns")
-async def latest_rescan():
-    return {"job": _latest()}
-
-
-def _current_rescan(job_id):
-    if job_id not in _jobs:
-        raise HTTPException(404, "job not found")
-    job = _jobs[job_id]
-    if job is not _latest():
-        raise HTTPException(409, "Only the latest rescan can be changed")
-    return job
-
-
-@router.post("/jobs/{job_id}/cancel")
-async def cancel_rescan(job_id: str):
-    job = _current_rescan(job_id)
-    if job["status"] != "running":
-        raise HTTPException(409, "Rescan is not running")
-    job["phase"] = "cancelling"
-    return job
-
-
-@router.post("/jobs/{job_id}/resume")
-async def resume_rescan(job_id: str):
-    async with _rescan_lock:
-        _check_idle()
-        previous = _current_rescan(job_id)
-        if previous["status"] not in ("cancelled", "error"):
-            raise HTTPException(409, "Rescan is not resumable")
-        # A failed commit response may hide a successful checkpoint.
-        job = await rescan.restore()
-        if not job or job["job_id"] != job_id or job["status"] == "done":
-            raise HTTPException(409, "Checkpoint changed")
-        job.update(status="running", phase="scanning", finished_at=None)
-        await rescan.save(db.pool, job)
-        return _schedule_rescan(job)
-
-
-@router.post("/jobs/{job_id}/apply")
-async def apply_rescan(job_id: str):
-    async with _rescan_lock:
-        _check_idle()
-        preview = _current_rescan(job_id)
-        if not preview["dry_run"] or preview["status"] != "done" or not preview["totals"]["matched"]:
-            raise HTTPException(409, "Complete a preview with matches first")
-        try:
-            job = await rescan.prepare(preview=preview)
-        except ValueError as exc:
-            raise HTTPException(409, "Preview changed") from exc
-        return _schedule_rescan(job)
 
 
 @router.get("/jobs/{job_id}")
@@ -279,8 +167,8 @@ async def _run_rebuild(job_id: str) -> None:
                     continue
 
                 try:
-                    # Inference ran outside the gallery lock. A correction
-                    # or undo may have withdrawn this exact reference.
+                    # Inference ran outside the gallery lock. A delete
+                    # may have withdrawn this exact reference.
                     async with gallery.lock:
                         if not await db.references_current(person_id, [fi_id]):
                             raise ValueError("reference removed")

@@ -1,12 +1,9 @@
 """Opt-in checks use generated views, injected detections and a fake gallery."""
 
-import asyncio
 import json
 import runpy
-from datetime import datetime, timezone
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
-from uuid import uuid4
 
 import numpy as np
 import pytest
@@ -14,11 +11,13 @@ import pytest_asyncio
 from fastapi import HTTPException
 
 import config
+import ha_snapshot
 import pipeline
-from api import admin, detections, people
+from api import people
 from db import db
 from evidence import Evidence
-from models import ConfirmDetectionRequest, EnrollFromCameraRequest
+from face_qdrant import vector_store
+from models import EnrollFromCameraRequest
 from quality import measure_face
 from quality_gates import QualityLimits, lighting_condition, parse_profiles, rejection_reason
 from tests.compare_gates import compare
@@ -62,9 +61,9 @@ def test_invalid_profiles_fail_closed(invalid):
 
 @pytest.mark.parametrize("bad", [
     {"min_width_px": 0}, {"min_width_px": "85"}, {"min_width_px": True},
-    {"match_floor": 1.01}, {"review_floor": -1}, {"learning_floor": float("nan")},
+    {"match_floor": 1.01}, {"learning_floor": float("nan")},
     {"min_luma": 100, "max_luma": 100}, {"min_sharpness": float("inf")},
-    {"automatic_learning": "true"}, {"typo": .6},
+    {"typo": .6},
 ])
 def test_profile_settings_are_strict_and_finite(bad):
     with pytest.raises(ValueError, match="FACE_REC_QUALITY_PROFILES"):
@@ -77,9 +76,9 @@ def test_replay_is_repeatable_and_independent_of_service_settings(monkeypatch):
     assert json.dumps(report, allow_nan=False) == json.dumps(compare(), allow_nan=False)
     assert report["as_expected"] == report["total"] == report["baseline"] == 44
     assert report["passes"] == {
-        "70": {"match": 14, "review": 13, "learn": 4},
-        "85": {"match": 10, "review": 10, "learn": 4},
-        "100": {"match": 6, "review": 6, "learn": 3},
+        "70": {"match": 14, "learn": 4},
+        "85": {"match": 10, "learn": 4},
+        "100": {"match": 6, "learn": 3},
     }
     assert {r["condition"] for r in report["cases"]} == {"day", "ir"}
     assert all(r["probes"]["70"]["reason"] == "low_feature_contrast"
@@ -127,10 +126,10 @@ def test_camera_condition_and_inclusive_thresholds(monkeypatch):
     assert pipeline.select_best_face([frame], None, CAMERA).face is face
     assert pipeline.select_best_face([frame], None, "camera.other").face is None
     q = measure_face(frame, face)
-    limits = QualityLimits(min_width_px=85, match_floor=q.score, review_floor=q.score,
+    limits = QualityLimits(min_width_px=85, match_floor=q.score,
                            learning_floor=q.score, min_eye_distance_px=q.eye_distance_px)
     assert rejection_reason(frame, face, q, limits, .4) is None
-    assert limits.allows_review(q.score) and limits.allows_learning(q.score)
+    assert limits.allows_learning(q.score)
     assert rejection_reason(frame, face, q, limits, .9) == "below_quality_floor"
     strict = QualityLimits(min_width_px=70, match_floor=.9)
     assert rejection_reason(frame, face, q, strict, .4) == "below_quality_floor"
@@ -152,32 +151,20 @@ async def gallery(pool, tmp_path, monkeypatch):
     await db.migrate()
     monkeypatch.setattr(config, "QUALITY_PROFILES", profiles())
     monkeypatch.setattr(config, "SNAPSHOT_DIR", str(tmp_path))
-    monkeypatch.setattr(pipeline, "SNAPSHOT_DIR", tmp_path)
-    monkeypatch.setattr(pipeline, "AUTO_IMPROVE_DIR", tmp_path / "auto")
     monkeypatch.setattr(people, "ENROLLMENT_DIR", tmp_path / "enrollments")
-    monkeypatch.setattr(admin, "SNAPSHOT_DIR", tmp_path)
-    monkeypatch.setattr(admin, "_jobs", {})
     person = (await db.create_person("Example", "guest", None))["id"]
-    hit = SimpleNamespace(id=uuid4(), score=.90, payload={"person_id": str(person)})
-    await db.insert_face_image(uuid4(), person, "legacy.jpg", hit.id, "upload", .9, False, None)
-    query, upsert = Mock(return_value=[]), Mock()
-    monkeypatch.setattr(pipeline.vector_store, "query", query)
-    monkeypatch.setattr(pipeline.vector_store, "upsert_point", upsert)
-    return SimpleNamespace(person=person, hit=hit, query=query, upsert=upsert)
+    upsert = Mock()
+    monkeypatch.setattr(vector_store, "upsert_point", upsert)
+    return SimpleNamespace(person=person, upsert=upsert)
 
 
 def capture(monkeypatch, *views):
     frames, faces = zip(*views)
     for face in faces:
         face.normed_embedding = np.array([1., 0.])
-    monkeypatch.setattr(pipeline.ha_snapshot, "capture_burst", AsyncMock(return_value=frames))
-    # Repeat the last detection for re-reading a saved JPEG.
+    monkeypatch.setattr(ha_snapshot, "capture_burst", AsyncMock(return_value=frames))
     detector = iter(faces)
     monkeypatch.setattr(pipeline.embedder, "detect_and_embed", lambda _: [next(detector, faces[-1])])
-
-
-async def trigger(camera=CAMERA):
-    return await pipeline.process_event(camera, uuid4(), datetime.now(timezone.utc))
 
 
 async def approved_hit(person, score=.90):
@@ -193,91 +180,9 @@ async def approved_hit(person, score=.90):
 
 
 @pytest.mark.asyncio
-async def test_rejected_burst_stays_activity_only_and_rollback_keeps_history(gallery, monkeypatch):
-    capture(monkeypatch, sample(20, 20))
-    result = await trigger()
-    assert result.outcome == "no_face" and result.faces_kept == 0
-    gallery.query.assert_not_called()
-    gallery.upsert.assert_not_called()
-    row = await db.get_detection(result.detection_id)
-    assert row["quality_reason"] == "small_crop" and not row["review_eligible"]
-    assert row["snapshot_available"]
-    assert (await trigger("camera.demo_other")).outcome == "unknown"
-    monkeypatch.setattr(config, "QUALITY_PROFILES", parse_profiles("{}"))
-    assert parse_profiles("") == {}
-    assert (await trigger()).outcome == "unknown"
-    assert gallery.query.call_count == 2
-    assert await db.get_detection(result.detection_id) == row
-
-
-@pytest.mark.asyncio
-async def test_later_view_can_win_without_weak_embeddings(gallery, monkeypatch):
-    bad = [(f, d) for case, f, d, *_ in scenarios()
-           if case in {"tiny", "turned", "blurred", "covered_eyes"}]
-    day, clear = sample(85)
-    day[:20] = (50, 100, 150)
-    capture(monkeypatch, *bad, sample(85), (day, clear))
-    clear.normed_embedding = np.array([0., 1.])
-    gallery.query.return_value = [gallery.hit]
-    result = await trigger()
-    assert result.frames_processed == 6 and result.faces_kept == 1
-    assert result.outcome == "identified" and result.person_id == gallery.person
-    gallery.query.assert_called_once()
-    np.testing.assert_array_equal(gallery.query.call_args.args[0], [0., 1.])
-    gallery.upsert.assert_not_called()
-
-
-@pytest.mark.asyncio
-async def test_review_floor_only_controls_review(gallery, monkeypatch):
-    capture(monkeypatch, sample())
-    monkeypatch.setattr(config, "QUALITY_PROFILES", profiles(
-        review_floor=.9, learning_floor=.7, automatic_learning=True,
-    ))
-    result = await trigger()
-    row = await db.get_detection(result.detection_id)
-    assert result.outcome == "unknown" and row["quality_reason"] == "below_review_floor"
-    assert not row["review_eligible"]
-    with pytest.raises(HTTPException) as exc:
-        await detections.confirm_detection(ConfirmDetectionRequest(name="Closed"), result.detection_id)
-    assert exc.value.status_code == 409
-    gallery.query.return_value = [await approved_hit(gallery.person)]
-    gallery.upsert.reset_mock()
-    matched = await trigger()
-    assert matched.outcome == "identified" and matched.embedding_contributed
-    gallery.upsert.assert_called_once()
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize("settings, confidence", [
-    ({}, .9),
-    ({"automatic_learning": True, "learning_floor": .85}, .9),
-    ({"automatic_learning": True}, .6),
-])
-async def test_no_automatic_write_or_eviction(gallery, monkeypatch, settings, confidence):
-    capture(monkeypatch, sample())
-    monkeypatch.setattr(config, "QUALITY_PROFILES", profiles(**settings))
-    evict = AsyncMock()
-    monkeypatch.setattr(db, "evict_automatic", evict)
-    monkeypatch.setattr(config, "MAX_EMBEDDINGS_PER_PERSON", 0)
-    gallery.hit.score = confidence
-    gallery.query.return_value = [gallery.hit]
-    result = await trigger()
-    assert result.outcome == "identified" and not result.embedding_contributed
-    gallery.upsert.assert_not_called()
-    evict.assert_not_called()
-
-
-@pytest.mark.asyncio
-async def test_review_without_learning_and_camera_enrollment(gallery, monkeypatch):
+async def test_camera_enrollment_needs_the_learning_floor(gallery, monkeypatch):
     capture(monkeypatch, sample())
     monkeypatch.setattr(config, "QUALITY_PROFILES", profiles(learning_floor=.9))
-    result = await trigger()
-    assert (await db.get_detection(result.detection_id))["review_eligible"]
-    receipt = await detections.confirm_detection(
-        ConfirmDetectionRequest(person_id=gallery.person), result.detection_id,
-    )
-    assert not receipt.embedding_contributed and receipt.faces_detected == 1
-    assert (await db.get_detection(result.detection_id))["review_state"] == "confirmed"
     with pytest.raises(HTTPException) as exc:
         await people.enroll_from_camera(EnrollFromCameraRequest(camera=CAMERA), gallery.person)
     assert exc.value.status_code == 422
@@ -288,33 +193,12 @@ async def test_review_without_learning_and_camera_enrollment(gallery, monkeypatc
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("width, expected", [(85, False), (120, True)])
-async def test_confirmation_checks_original_and_remeasured_quality(gallery, monkeypatch, width, expected):
-    monkeypatch.setattr(config, "QUALITY_PROFILES", profiles(ir=85, learning_floor=.79))
-    capture(monkeypatch, (sample()[0], sample(width)[1]))
-    result = await trigger()
-    # A different box on the saved frame may score higher than at capture.
-    capture(monkeypatch, sample(120))
-    receipt = await detections.confirm_detection(
-        ConfirmDetectionRequest(person_id=gallery.person), result.detection_id,
-    )
-    assert receipt.embedding_contributed is expected
-    assert gallery.upsert.call_count == int(expected)
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize("width, matched", [(130, 0), (85, 1)])
-async def test_rescan_rechecks_limits_and_learning(gallery, monkeypatch, width, matched):
-    capture(monkeypatch, sample())
-    result = await trigger()
-    gallery.query.reset_mock()
-    gallery.query.return_value = [gallery.hit]
-    monkeypatch.setattr(config, "QUALITY_PROFILES", profiles(ir=width))
-    job = admin._jobs[(await admin.start_rescan_unknowns())["job_id"]]
-    async with asyncio.timeout(5):
-        while job["status"] == "running":
-            await asyncio.sleep(.01)
-    assert job["status"] == "done" and not job["errors"]
-    assert job["totals"]["matched"] == gallery.query.call_count == matched
-    assert (await db.get_detection(result.detection_id))["review_eligible"] == (not matched)
-    gallery.upsert.assert_not_called()
+async def test_later_view_can_win_without_weak_views(gallery, monkeypatch):
+    bad = [(f, d) for case, f, d, *_ in scenarios()
+           if case in {"tiny", "turned", "blurred", "covered_eyes"}]
+    day, clear = sample(85)
+    day[:20] = (50, 100, 150)
+    capture(monkeypatch, *bad, sample(85), (day, clear))
+    result = await people.enroll_from_camera(EnrollFromCameraRequest(camera=CAMERA), gallery.person)
+    assert result.frames_processed == 6 and result.faces_kept == 1
+    gallery.upsert.assert_called_once()

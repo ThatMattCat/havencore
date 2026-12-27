@@ -49,8 +49,8 @@ async def capture_burst(camera: str, n: int, interval_ms: int) -> list[np.ndarra
     the rest of the burst will fail the same way; we raise immediately.
 
     Subsequent transient failures are logged and skipped; if zero frames
-    decode successfully we return [] and let the pipeline treat it as a
-    no-frames outcome.
+    decode successfully we return [] and let the caller report that no
+    frames were captured.
     """
     if not HAOS_URL or not HAOS_TOKEN:
         raise HASnapshotError("HAOS_URL / HAOS_TOKEN not configured")

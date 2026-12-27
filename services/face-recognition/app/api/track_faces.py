@@ -3,12 +3,12 @@
 The camera worker follows a person through a saved clip and sends the head
 region of every frame. `POST /api/track-faces/measure` finds the face in
 each region and scores it on size, sharpness and how frontal it is, using
-the same measurements and gates as the live pipeline. The worker keeps the
+the same measurements and gates as enrollment. The worker keeps the
 best few and sends only those to `POST /api/track-faces/identify`.
 
-Neither route stores a picture, writes a detection row or publishes MQTT.
-A region with no detectable face (the back of a head, a torso) yields no
-candidate, so the worker has nothing to save for it.
+Neither route stores anything. A region with no detectable face (the back
+of a head, a torso) yields no candidate, so the worker has nothing to save
+for it.
 
 `POST /api/track-faces/enrol` is the one writer. After a person names a
 saved view on the dashboard, it adds that view to the named gallery.
@@ -43,7 +43,7 @@ MAX_VIEWS = 5
 DET_SIZES = (192, 256, 320, 480, 640)
 # A face that is small, turned away, cut by the region edge or without sound
 # landmarks is never a candidate.
-LIMITS = QualityLimits(min_width_px=48, max_pose_deg=35, match_floor=0.0, review_floor=0.0)
+LIMITS = QualityLimits(min_width_px=48, max_pose_deg=35, match_floor=0.0)
 # A person confirmed these by eye. Soft or shadowed camera views still match
 # (real views at sharpness 20 to 33 did), so only size and pose stay strict.
 ENROL_LIMITS = LIMITS.model_copy(update={"min_sharpness": 15.0, "max_clipped_fraction": 0.5})

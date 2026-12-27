@@ -1,6 +1,6 @@
 """Tests for the panoramic tiling + IoU dedup helpers in pipeline.py.
 
-Pure-function tests — no GPU, no Postgres, no MQTT. The single InsightFace
+Pure-function tests — no GPU, no Postgres. The single InsightFace
 dependency (`embedder.detect_and_embed`) gets monkey-patched per test so we
 control exactly which faces "appear" in each tile and assert on translation
 + dedup behavior.
