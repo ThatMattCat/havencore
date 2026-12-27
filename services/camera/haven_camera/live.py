@@ -43,7 +43,7 @@ from urllib.parse import quote
 
 from PIL import Image, ImageDraw
 
-from . import __version__, context, corrections, pictures, species, thumbs, verdict, zones
+from . import __version__, context, corrections, pictures, species, thumbs, verdict, watch, zones
 from . import index as listing
 from . import jobs as bulk
 from .archive import FINAL, Archive, Unavailable, detached, tree
@@ -2139,6 +2139,32 @@ def build_app(state: State):
     @app.get("/events/{event}/video.mp4")
     def video(event: str):
         return send(folder(event) / "play.mp4", "video/mp4")
+
+    watching = asyncio.Lock()
+
+    @app.get("/events/{event}/watch.mp4")
+    async def small_video(event: str, frames: int = watch.FRAMES):
+        """A small copy of the playback video for a model to watch (see ``watch``).
+
+        Made for this request, one at a time, and not stored.
+        """
+
+        def load():
+            path = folder(event) / "play.mp4"
+            if not present(path):
+                raise HTTPException(404, "This event has no video")
+            # Off the share first: a slow decode there would count as the
+            # share not answering.
+            return path.read_bytes() if local(path) else shared(path.read_bytes, 30)
+
+        async with watching:
+            video = await asyncio.to_thread(load)
+            try:
+                small, count, length = await asyncio.to_thread(watch.copy, video, frames)
+            except (ValueError, IndexError, OSError):
+                raise HTTPException(422, "This event's video could not be read") from None
+        headers = {"X-Frames": str(count), "X-Seconds": f"{length:.1f}", "Cache-Control": "no-store"}
+        return Response(small, media_type="video/mp4", headers=headers)
 
     @app.get("/events/{event}/clear/{index}.mp4")
     def original(event: str, index: int):

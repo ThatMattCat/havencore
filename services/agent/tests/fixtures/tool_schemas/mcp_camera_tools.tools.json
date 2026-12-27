@@ -148,5 +148,27 @@
       "type": "object"
     },
     "name": "camera_recent_events"
+  },
+  {
+    "description": "Watch the recorded video of one camera event and answer a question about what happens in it: what a person did and in what order, where they went, whether they left something or took it, how an animal behaved. Use it for actions and movement; for what someone wore or carried, camera_look_at_event is much faster. Takes an id from camera_recent_events or camera_activity_now. People are never identified from the video: a name comes only from the event's own report. Takes a minute or more, so use it for one event at a time.",
+    "inputSchema": {
+      "properties": {
+        "event_id": {
+          "default": null,
+          "description": "The event's id as listed, such as '1226-165054'. 'latest' is the newest event.",
+          "title": "Event Id",
+          "type": "string"
+        },
+        "question": {
+          "default": null,
+          "description": "What to find out from the video. Omit for an account of what happens.",
+          "title": "Question",
+          "type": "string"
+        }
+      },
+      "title": "camera_watch_eventArguments",
+      "type": "object"
+    },
+    "name": "camera_watch_event"
   }
 ]

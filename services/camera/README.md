@@ -875,7 +875,8 @@ earlier shadow, pilot and Coral work was removed in 0.35.25 and is in git histor
   `/events/<id>`,
   `/events/<id>/thumb.jpg` (with `kind`, `size` and `v`),
   `POST /events/<id>/thumbs`, `POST` and `GET /thumbs`,
-  `/events/<id>/video.mp4`, `POST /record?seconds=15`,
+  `/events/<id>/video.mp4`, `/events/<id>/watch.mp4` (a small copy for
+  the chat model, `watch.py`), `POST /record?seconds=15`,
   `POST /events/<id>/analyse`, `POST /events/<id>/faces/<file>/enrol`,
   `DELETE /events/<id>` (to Recently deleted), `GET /trash`,
   `GET /trash/<id>`, `POST /trash/<id>/restore`, `DELETE /trash/<id>`,
@@ -917,7 +918,7 @@ earlier shadow, pilot and Coral work was removed in 0.35.25 and is in git histor
   share.
 - **Tests.** The image has no test runner dependency. The unit tests use
   `unittest` with generated video and no camera:
-  `docker run --rm --network none --entrypoint python -v "$PWD/services/camera:/src:ro" -e PYTHONPATH=/src -w /src/tests --tmpfs /tmp havencore-camera:0.35.26-gpu -B -m unittest test_ingest test_load test_ring test_rtsp test_recovery test_settings test_archive test_sensors test_subjects test_zones test_verdict test_species test_context test_thumbs test_index test_trash test_jobs test_corrections`.
+  `docker run --rm --network none --entrypoint python -v "$PWD/services/camera:/src:ro" -e PYTHONPATH=/src -w /src/tests --tmpfs /tmp havencore-camera:0.35.26-gpu -B -m unittest test_ingest test_load test_ring test_rtsp test_recovery test_settings test_archive test_sensors test_subjects test_zones test_verdict test_species test_context test_thumbs test_index test_trash test_jobs test_corrections test_watch`.
   `test_subjects` joins hand-written track lists.
   `test_zones` checks the shapes, the geometry, the line kinds and the tags of hand-written paths.
   `test_verdict` checks the rules, the message for the model, who is

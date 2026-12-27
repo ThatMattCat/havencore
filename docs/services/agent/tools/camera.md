@@ -14,8 +14,8 @@ nothing there.
 | Entry point | `python -m selene_agent.modules.mcp_camera_tools` |
 | Transport | MCP Streamable HTTP — served by the `mcp-tools` service at `/mcp/camera` (bearer token from `MCP_TOKEN_CAMERA`) |
 | Server name | `havencore-camera-tools` |
-| Backing services | [camera worker (port 6020)](../../camera/README.md); the vision-capable chat model at `VISION_API_BASE` for the two picture tools |
-| Tool count | 5 |
+| Backing services | [camera worker (port 6020)](../../camera/README.md); the vision-capable chat model at `VISION_API_BASE` for the picture and video tools |
+| Tool count | 6 |
 
 - **Read-only.** The module sends the worker `GET` requests and nothing
   else. It starts no recording, stores no correction, deletes nothing
@@ -37,6 +37,7 @@ nothing there.
 | `camera_event_details(event_id?)` | One event: length, sensors, each subject that moved, where it went, the verdict and its reason, links to neighbouring events, the owner's feedback. |
 | `camera_activity_now(camera?, minutes?)` | Per camera, whether an event is open right now, and the events that ended in the last few minutes. |
 | `camera_look_at_event(event_id?, question?)` | Asks the vision model a question about an event's stored pictures. |
+| `camera_watch_event(event_id?, question?)` | Asks the vision model a question about a small copy of an event's video. |
 | `camera_look_now(camera?, question?)` | Takes a live picture from the worker and asks the vision model about it. |
 
 No parameter is required. A missing or unusable value gets its default
@@ -159,6 +160,27 @@ and the question. Without a question it describes the people, animals
 and vehicles. An event still being recorded has no stored pictures and
 the answer says so.
 
+### `camera_watch_event`
+
+Answers what happened over time: what a person did and in what order.
+The worker makes a small copy of the event's video for the request
+(`/events/<id>/watch.mp4`): 48 evenly spaced frames, at most two a
+second, at most 1280 pixels wide. The model gets it with the event's
+report, the time the video starts and the question. Without a question it
+tells what happens from start to end.
+
+Something shorter than the gap between two frames can be missed (about
+3 seconds in the longest recordings), and the prompt says so. While the
+model reads the video, other chat requests wait. The copy and the answer
+together stay within 110 seconds, under the agent's limit for one tool
+call. An event still being recorded or analysed, or one without video,
+gets a sentence. For clothes or a carried thing `camera_look_at_event` is
+faster.
+
+On 2026-12-27 two real questions in chat took 82 and 94 seconds in all.
+For the 158-second event the copy took 15 seconds. At 32 frames the model
+missed a bag the person carried, and at 48 it did not.
+
 ### `camera_look_now`
 
 Fetches `/live.jpg?camera=<id>&boxes=false` from the worker and asks the
@@ -175,7 +197,8 @@ autonomy, whose allow-list names it.
 
 ## The never-identify rule
 
-Both picture tools send this system prompt (`VISION_SYSTEM`):
+The picture tools send this rule (`VISION_SYSTEM`), and `camera_watch_event`
+the same one worded for a video (`WATCH_SYSTEM`):
 
 > Never identify or name a person from a picture, and never guess who
 > someone is from how they look. A name may be used only when a report

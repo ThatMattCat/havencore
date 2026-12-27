@@ -7,7 +7,7 @@ camera or names a real person. The vision model is a mock.
 Covered: the schema baseline, how a list reads, the filters sent to the
 worker, the default that hides minor events, loose camera and person
 matching, time words, id resolution, one event's details, activity now
-with an open event, the two picture tools and their never-identify rule,
+with an open event, the picture and video tools and their never-identify rule,
 and the sentences for a worker or vision model that does not answer.
 """
 from __future__ import annotations
@@ -164,6 +164,7 @@ def make_server(worker):
     server = CameraMCPServer()
     server._get_json = worker.get_json
     server._get_picture = worker.get_picture
+    server._get_clip = AsyncMock(return_value=(b"not a real video", {"X-Seconds": "75.0", "X-Frames": "48"}))
     server._now = lambda: NOW.astimezone(timezone.utc)
     server._ask_vision = AsyncMock(return_value="A person in a green coat carries a cardboard box.")
     return server
@@ -228,7 +229,7 @@ async def test_mcp_surface_matches_schema_baseline():
 
     assert sorted(tools) == [t["name"] for t in baseline]  # fixture is name-sorted
     assert sorted(tools) == ["camera_activity_now", "camera_event_details", "camera_look_at_event",
-                             "camera_look_now", "camera_recent_events"]
+                             "camera_look_now", "camera_recent_events", "camera_watch_event"]
     for expected in baseline:
         tool = tools[expected["name"]]
         assert tool.description == expected["description"]
@@ -750,6 +751,62 @@ async def test_look_at_event_with_one_picture_or_none():
     server._ask_vision.assert_not_awaited()
 
 
+async def test_watch_event_sends_the_small_video_the_report_and_the_rule():
+    row = make_row("20260310-131500", person=1, names=["Robin"], whos=["recognised"], tags=["at_door"],
+                   reason="Robin came home.")
+    robin = {"id": "s1", "label": "person", "static": False, "start": 31000, "end": 40000, "name": "Robin",
+             "face_result": "recognised", "zones": {"tags": []}}
+    worker = Worker([row], details={row["id"]: detail(row, [robin], has_video=True, video={"offset_ms": 2000})})
+    server = make_server(worker)
+    text = await call(server, "camera_watch_event", {"event_id": "0310-131500", "question": "Did they leave a parcel?"})
+
+    server._get_clip.assert_awaited_once_with("20260310-131500-porch")
+    system, asked, pictures = server._ask_vision.await_args.args
+    sent = server._ask_vision.await_args.kwargs
+    assert "Never identify or name a person from the video" in system and "never guess who" in system
+    assert pictures == [] and sent["video"] == b"not a real video"
+    # Copy and answer together stay under the agent's 120 s limit for a tool.
+    assert 0 < sent["timeout"] <= camera.WATCH_BUDGET_SEC < config.MCP_TOOL_TIMEOUT_SECONDS
+    assert "which is the only source of names" in asked and "Person, Robin, recognised by face." in asked
+    # 30 s of lead-in before 1:15 PM, and the video starts 2 s into it.
+    assert "1 minute 15 seconds long. It starts at 1:14 PM." in asked
+    assert asked.endswith("Question: Did they leave a parcel?")
+    assert text == ("From the video of event 0310-131500 (Porch Cam, today at 1:15 PM): "
+                    "A person in a green coat carries a cardboard box. "
+                    "People are not identified from the video; any name comes from the event's report.")
+
+
+async def test_watch_event_without_a_video_that_can_be_watched():
+    bare = make_row("20260310-131500", person=1)
+    opened = make_row("20260310-135930", state="recording")
+    fresh = make_row("20260310-135500", state="recorded")
+    worker = Worker([bare, opened, fresh], details={bare["id"]: detail(bare, has_video=False)})
+    server = make_server(worker)
+    for name in ("0310-135930", "0310-135500"):
+        text = await call(server, "camera_watch_event", {"event_id": name})
+        assert text.startswith(f"Event {name} is still being recorded or analysed")
+    assert await call(server, "camera_watch_event", {"event_id": "0310-131500"}) == (
+        "Event 0310-131500 has no stored video, only pictures.")
+    server._get_clip.assert_not_awaited()
+
+    worker.details[bare["id"]]["has_video"] = True
+    for error, said in (
+        (WorkerSaid(404), "Event 0310-131500 has no video that can be watched."),
+        (WorkerSaid(422), "Event 0310-131500 has no video that can be watched."),
+        (WorkerSaid(503), "Event 0310-131500 is on the recordings share, which is unavailable right now."),
+        (WorkerDown("TimeoutError"), "The video of event 0310-131500 could not be prepared in time. "
+                                     "Its stored pictures can still be looked at."),
+    ):
+        server._get_clip = AsyncMock(side_effect=error)
+        assert await call(server, "camera_watch_event", {"event_id": "0310-131500"}) == said
+    server._ask_vision.assert_not_awaited()
+
+    server._get_clip = AsyncMock(return_value=(b"clip", {}))
+    server._ask_vision = AsyncMock(side_effect=camera.VisionDown("the vision model gave no answer"))
+    assert await call(server, "camera_watch_event", {"event_id": "0310-131500"}) == (
+        "The video could not be watched because the vision model gave no answer.")
+
+
 async def test_look_now_takes_a_live_picture_from_the_worker():
     worker = story()
     server = make_server(worker)
@@ -838,6 +895,11 @@ async def test_ask_vision_sends_at_most_two_pictures_as_data(monkeypatch):
     assert [part["type"] for part in user["content"]] == ["text", "image_url", "image_url"]
     assert user["content"][1]["image_url"]["url"].startswith("data:image/jpeg;base64,")
 
+    await CameraMCPServer()._ask_vision(camera.WATCH_SYSTEM, "What happens?", [], video=b"clip")
+    parts = sent["body"]["messages"][1]["content"]
+    assert [part["type"] for part in parts] == ["text", "video_url"]
+    assert parts[1]["video_url"]["url"].startswith("data:video/mp4;base64,")
+
     monkeypatch.setattr(config, "VISION_API_BASE", "")
     with pytest.raises(camera.VisionDown):
         await CameraMCPServer()._ask_vision("s", "t", [b"one"])
@@ -850,6 +912,7 @@ async def test_worker_down_is_a_plain_sentence_for_every_tool():
     server = CameraMCPServer()
     server._get_json = AsyncMock(side_effect=WorkerDown("ClientConnectorError"))
     server._get_picture = AsyncMock(side_effect=WorkerDown("ClientConnectorError"))
+    server._get_clip = AsyncMock(side_effect=WorkerDown("ClientConnectorError"))
     server._ask_vision = AsyncMock()
 
     for name, args in (
@@ -857,6 +920,7 @@ async def test_worker_down_is_a_plain_sentence_for_every_tool():
         ("camera_event_details", {"event_id": "0310-131500"}),
         ("camera_activity_now", {}),
         ("camera_look_at_event", {"event_id": "0310-131500"}),
+        ("camera_watch_event", {"event_id": "0310-131500"}),
         ("camera_look_now", {"camera": "porch"}),
     ):
         text = await call(server, name, args)

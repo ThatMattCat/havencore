@@ -185,7 +185,7 @@ still unverified.
   tools and the three face triage routines' seeds. The server side
   was deployed the same day, and the old detection tables, snapshot
   files and the three routine rows were deleted. The new app
-  build is on the phone and the tablet. Five read-only [camera tools](services/agent/tools/camera.md)
+  build is on the phone and the tablet. Six read-only [camera tools](services/agent/tools/camera.md)
   over the worker's events replace the two removed tools. They were
   deployed on 2026-12-27. In four real chat questions Selene chose the
   right tool each time (recent events, activity now, a live look at

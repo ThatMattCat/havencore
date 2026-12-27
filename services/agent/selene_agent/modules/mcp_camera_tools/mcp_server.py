@@ -1,18 +1,20 @@
 """
 Camera MCP server: read-only questions about what the house cameras recorded.
 
-Five tools over the camera worker (``camera`` in compose, ``haven_camera.live``):
+Six tools over the camera worker (``camera`` in compose, ``haven_camera.live``):
 
   camera_recent_events   who and what was seen lately, newest first
   camera_event_details   everything the worker's report says about one event
   camera_activity_now    is an event open right now, and what just ended
   camera_look_at_event   ask the vision model about an event's stored pictures
+  camera_watch_event     ask the vision model about an event's video
   camera_look_now        ask the vision model about a live picture
 
 The worker owns the data. This module only sends it GET requests: it starts
 no recording, stores no correction, deletes nothing and judges nothing again.
-The two picture tools also ask the vision-capable chat model
-(``VISION_API_BASE``) one question with at most two pictures.
+The two picture tools ask the vision-capable chat model
+(``VISION_API_BASE``) one question with at most two pictures, and
+``camera_watch_event`` one with a small copy of the event's video.
 
 Every result is plain text for a voice assistant: short sentences, the
 home's local time, no tables, emojis or symbols. A problem is a sentence
@@ -55,6 +57,10 @@ logger = get_logger('loki')
 CAMERA_URL = os.getenv("CAMERA_WORKER_URL", "http://camera:6020").rstrip("/")
 HTTP_TIMEOUT_SEC = float(os.getenv("CAMERA_TOOLS_HTTP_TIMEOUT_SEC", "10"))
 VISION_TIMEOUT_SEC = float(os.getenv("CAMERA_TOOLS_VISION_TIMEOUT_SEC", "90"))
+# Making the small copy of a long video. With the model's time after it, a
+# call has to end within the agent's MCP_TOOL_TIMEOUT_SECONDS (120).
+CLIP_TIMEOUT_SEC = float(os.getenv("CAMERA_TOOLS_CLIP_TIMEOUT_SEC", "40"))
+WATCH_BUDGET_SEC = 110.0
 
 DEFAULT_HOURS, MAX_HOURS = 24.0, 24.0 * 31
 DEFAULT_LIMIT, MAX_LIMIT = 10, 25
@@ -119,6 +125,18 @@ VISION_SYSTEM = (
     "what they carry and what they do. Say so plainly when the pictures do not show what "
     "is asked. Do not guess at anyone's intent. Answer in at most three short plain "
     "sentences, with no lists, no emojis and no special characters."
+)
+WATCH_SYSTEM = (
+    "You watch a video from a home's security camera and tell the home's owner what happens "
+    "in it. " + NEVER_IDENTIFY.replace("from a picture", "from the video").replace("with the pictures", "with the video")
+    + " Describe people only by what is visible: clothing, what they carry and what they do, "
+    "in the order it happens. The video is a sample of a few dozen moments, so something quick "
+    "may be missing: say so plainly when it does not show what is asked. Do not guess at "
+    "anyone's intent. Answer in at most five short plain sentences, with no lists, no emojis "
+    "and no special characters."
+)
+DEFAULT_WATCH_QUESTION = (
+    "What do the people, animals and vehicles do in this video, from start to end?"
 )
 DEFAULT_EVENT_QUESTION = (
     "What do the pictures show of the people, animals and vehicles in this event?"
@@ -968,9 +986,9 @@ class CameraMCPServer:
 
     # --- the worker: GET only ------------------------------------------
 
-    async def _get(self, path: str, params: Optional[dict], picture: bool):
+    async def _get(self, path: str, params: Optional[dict], picture: bool, timeout: float = HTTP_TIMEOUT_SEC):
         try:
-            async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=HTTP_TIMEOUT_SEC)) as session:
+            async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=timeout)) as session:
                 async with session.get(f"{CAMERA_URL}{path}", params=params or None) as reply:
                     if reply.status >= 400:
                         try:
@@ -990,13 +1008,18 @@ class CameraMCPServer:
     async def _get_picture(self, path: str, params: Optional[dict] = None) -> Tuple[bytes, dict]:
         return await self._get(path, params, True)
 
+    async def _get_clip(self, event: str) -> Tuple[bytes, dict]:
+        """A small copy of an event's video, made by the worker for this question."""
+        return await self._get(f"/events/{event}/watch.mp4", None, True, CLIP_TIMEOUT_SEC)
+
     def _now(self) -> datetime:
         return datetime.now(timezone.utc)
 
     # --- the vision model ----------------------------------------------
 
-    async def _ask_vision(self, system: str, text: str, pictures: List[bytes]) -> str:
-        """One answer from the vision-capable chat model about at most two pictures."""
+    async def _ask_vision(self, system: str, text: str, pictures: List[bytes],
+                          video: Optional[bytes] = None, timeout: float = VISION_TIMEOUT_SEC) -> str:
+        """One answer from the vision-capable chat model about at most two pictures, or one video."""
         base = (config.VISION_API_BASE or "").rstrip("/")
         if not base:
             raise VisionDown("no vision model is configured")
@@ -1004,6 +1027,9 @@ class CameraMCPServer:
         for picture in pictures[:MAX_PICTURES]:
             url = "data:image/jpeg;base64," + base64.b64encode(picture).decode()
             content.append({"type": "image_url", "image_url": {"url": url}})
+        if video:
+            url = "data:video/mp4;base64," + base64.b64encode(video).decode()
+            content.append({"type": "video_url", "video_url": {"url": url}})
         body = {
             "model": config.VISION_SERVED_NAME,
             "messages": [{"role": "system", "content": system}, {"role": "user", "content": content}],
@@ -1016,7 +1042,7 @@ class CameraMCPServer:
             body["chat_template_kwargs"] = kwargs
         headers = {"Authorization": f"Bearer {config.VISION_API_KEY}"} if config.VISION_API_KEY else {}
         try:
-            async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=VISION_TIMEOUT_SEC)) as session:
+            async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=timeout)) as session:
                 async with session.post(f"{base}/chat/completions", json=body, headers=headers) as reply:
                     if reply.status >= 400:
                         raise VisionDown(f"the vision model answered HTTP {reply.status}")
@@ -1421,6 +1447,53 @@ class CameraMCPServer:
         return (f"From {count(len(pictures), 'stored picture')} of event {name} ({where}): {sentence(answer)} "
                 "People are not identified from pictures; any name comes from the event's report.")
 
+    async def _watch_event(self, args: Dict[str, Any]) -> str:
+        began_at = asyncio.get_running_loop().time()
+        cameras = await self._cameras()
+        row, problem = await self._find(args.get("event_id"), cameras)
+        if row is None:
+            return problem
+        name = short_id(row["id"])
+        if row.get("state") in PENDING:
+            return (f"Event {name} is still being recorded or analysed, so its video is not ready yet. "
+                    "Try again in a minute or two, or take a live look through that camera.")
+        tz, now = home_tz(), self._now()
+        try:
+            data = await self._get_json(f"/events/{row['id']}")
+            if data.get("has_video") is False:
+                return f"Event {name} has no stored video, only pictures."
+            try:
+                clip, headers = await self._get_clip(row["id"])
+            except WorkerDown:
+                return f"The video of event {name} could not be prepared in time. Its stored pictures can still be looked at."
+        except WorkerSaid as error:
+            if error.status in (404, 422):
+                return f"Event {name} has no video that can be watched."
+            return self._event_problem(row, error)
+        try:
+            length = float(next((v for k, v in (headers or {}).items() if k.lower() == "x-seconds"), 0))
+        except ValueError:
+            length = 0.0
+        when = started(data)
+        starts = ""
+        if when:
+            offset = ((data.get("video") or {}).get("offset_ms") or 0) - (data.get("pre_roll_ms") or 0)
+            starts = f" It starts at {clock((when + timedelta(milliseconds=offset)).astimezone(tz))}."
+        question = sentence(args.get("question")) or DEFAULT_WATCH_QUESTION
+        text = (
+            "The camera system's report of this event, which is the only source of names:\n"
+            f"{describe_event(data, cameras, tz, now.astimezone(tz))}\n\n"
+            f"The video is the recording of the event{f', {span(length)} long' if length else ''}.{starts}\n\n"
+            f"Question: {question}"
+        )
+        left = WATCH_BUDGET_SEC - (asyncio.get_running_loop().time() - began_at)
+        answer = await self._ask_vision(WATCH_SYSTEM, text, [], video=clip, timeout=max(10.0, left))
+        where = camera_name(row.get("camera"), cameras)
+        if when:
+            where += f", {moment(when.astimezone(tz), now.astimezone(tz))}"
+        return (f"From the video of event {name} ({where}): {sentence(answer)} "
+                "People are not identified from the video; any name comes from the event's report.")
+
     async def _look_now(self, args: Dict[str, Any]) -> str:
         cameras = await self._cameras()
         if not cameras:
@@ -1600,6 +1673,31 @@ class CameraMCPServer:
             })
 
         @mcp.tool(
+            name="camera_watch_event",
+            description=(
+                "Watch the recorded video of one camera event and answer a question about what "
+                "happens in it: what a person did and in what order, where they went, whether "
+                "they left something or took it, how an animal behaved. Use it for actions and "
+                "movement; for what someone wore or carried, camera_look_at_event is much "
+                "faster. Takes an id from camera_recent_events or camera_activity_now. People "
+                "are never identified from the video: a name comes only from the event's own "
+                "report. Takes a minute or more, so use it for one event at a time."
+            ),
+            structured_output=False,
+        )
+        async def camera_watch_event(
+            event_id: Annotated[str, TEXT, Field(
+                description="The event's id as listed, such as '1226-165054'. 'latest' is the newest event."
+            )] = None,
+            question: Annotated[str, TEXT, Field(
+                description="What to find out from the video. Omit for an account of what happens."
+            )] = None,
+        ) -> str:
+            return await self._dispatch("camera_watch_event", self._watch_event, {
+                "event_id": event_id, "question": question,
+            })
+
+        @mcp.tool(
             name="camera_look_now",
             description=(
                 "Look through one of the house security cameras right now: takes a live picture "
@@ -1641,7 +1739,8 @@ class CameraMCPServer:
             return f"The camera system could not answer that right now (HTTP {error.status})."
         except VisionDown as error:
             logger.warning(f"camera tool {name}: vision model unavailable ({error})")
-            return f"The picture could not be looked at because {error}."
+            seen = "video could not be watched" if name == "camera_watch_event" else "picture could not be looked at"
+            return f"The {seen} because {error}."
         except Exception as error:
             # Where it failed, without the exception's own words: they may quote an event.
             where = "".join(traceback.format_tb(error.__traceback__)[-3:])

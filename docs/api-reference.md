@@ -169,7 +169,8 @@ doc with the full tool list, arguments, config, and troubleshooting.
   `face_set_access_level`.
   See [MCP Face](services/agent/tools/face.md).
 - **Camera events** — `camera_recent_events`, `camera_event_details`,
-  `camera_activity_now`, `camera_look_at_event`, `camera_look_now`.
+  `camera_activity_now`, `camera_look_at_event`, `camera_watch_event`,
+  `camera_look_now`.
   Read-only, over the camera worker. See
   [MCP Camera](services/agent/tools/camera.md).
 - **GitHub self-inspection** — `github_search_code`, `github_read_file`,
@@ -183,7 +184,7 @@ doc with the full tool list, arguments, config, and troubleshooting.
   `cancel_reminder`. See [MCP Reminders](services/agent/tools/reminder.md).
 
 This is a highlight, not the authoritative set — query `GET /api/tools`
-for the full registry (12 MCP modules, 73 tools).
+for the full registry (12 MCP modules, 74 tools).
 
 #### Example Request
 ```bash
@@ -702,6 +703,7 @@ displays have no access.
 | `POST /thumbs`, `GET /thumbs` | Start making the small pictures of every stored event (`?camera=<id>` for one camera, `?force=true` to draw all again), in the background and one at a time, and follow it: `running`, `camera`, `force`, `version`, `total`, `done`, `seconds` and counts of `made`, `unchanged`, `no_picture`, `busy`, `unavailable` (on a share that is away), `missing` and `failed`. Events that already have the right pictures are left alone, so it can be run again at any time. 409 while one runs. `/health` has the same job under `thumbs` |
 | `GET /events/<id>/faces/<file>.jpg` | A saved face picture |
 | `GET /events/<id>/video.mp4` | Playback video. `Range` requests are supported for seeking |
+| `GET /events/<id>/watch.mp4` | A small copy of the playback video for a model to watch, made for the request: `?frames=` evenly spaced frames (48, at most 64 and two a second), at most 1280 pixels wide. `X-Frames` and `X-Seconds` say what is in it. 404 without video |
 | `GET /events/<id>/clear/<n>.mp4` | One original Clear recording file |
 | `POST /record?seconds=15&camera=<id>` | Record a manual event on one camera (the first when omitted) |
 | `POST /events/<id>/analyse` | Analyse the event again. An `empty` event cannot be re-analysed |

@@ -34,9 +34,9 @@ it so external clients can go through `http(s)://<host>/mcp/<name>`.
 | `mcp_vision_tools` | `/mcp/vision` | `MCP_TOKEN_VISION` | 5 |
 | `mcp_reminder_tools` | `/mcp/reminder` | `MCP_TOKEN_REMINDER` | 3 |
 | `mcp_device_action_tools` | `/mcp/device_action` | `MCP_TOKEN_DEVICE_ACTION` | 5 |
-| `mcp_camera_tools` | `/mcp/camera` | `MCP_TOKEN_CAMERA` | 5 |
+| `mcp_camera_tools` | `/mcp/camera` | `MCP_TOKEN_CAMERA` | 6 |
 
-73 tools total with all credentials configured. Per-module reference
+74 tools total with all credentials configured. Per-module reference
 docs live under [`services/agent/tools/`](../agent/tools/README.md).
 
 ## Configuration

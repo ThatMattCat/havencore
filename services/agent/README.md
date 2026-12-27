@@ -266,6 +266,7 @@ Read-only questions about the [camera worker](../camera/README.md)'s events. See
 | `camera_event_details` | One event: its subjects, where they went, the verdict and the owner's feedback |
 | `camera_activity_now` | Whether an event is open right now, and what ended in the last minutes |
 | `camera_look_at_event` | Ask the vision LLM about an event's stored pictures |
+| `camera_watch_event` | Ask the vision LLM about a small copy of an event's video |
 | `camera_look_now` | Ask the vision LLM about a live picture from the camera worker |
 
 ### `vision`
