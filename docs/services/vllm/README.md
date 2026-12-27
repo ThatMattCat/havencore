@@ -46,10 +46,57 @@ After a context change restart the agent to refresh its cached limit.
 | Pooled capacity across all requests | 310,960 tokens |
 | DFlash draft limit per step | 15 tokens |
 
-A request can include two images and one video. Both profiling and
-decoding cap video at 32 frames. Omitting the profiling cap can leave no
-memory for KV. See [video sampling and timing](glimmer-trial.md#how-much-video-fits-in-32-frames)
+A request can include two images and one video of up to 128 sampled
+frames. See [video frames](#video-frames), [video sampling and timing](glimmer-trial.md#how-much-video-fits-in-32-frames)
 and [the reasoning comparison](reasoning-comparison.md).
+
+### Video frames
+
+The model samples video at 2 frames per second and spends at most 256
+tokens on each pair of frames, about 129 tokens per frame with the
+timestamps. Two flags limit it:
+
+- `--limit-mm-per-prompt` `video.num_frames` (32) sizes the startup
+  memory test, which runs four videos through the vision encoder at
+  once. At 64 the test left 1.04 GiB of KV memory per card and the
+  server refused to start, because the 262,144-token window needs
+  1.82 GiB. At 32 it leaves 2.83 GiB.
+- `--media-io-kwargs` `video.num_frames` (128) caps how many frames a
+  request decodes. A clip of up to 64 seconds is seen at the full 2
+  frames per second, and a longer one is sampled evenly.
+
+Measured on 2026-12-27 with a real 158-second back yard event, shrunk to
+1280 x 480 at 4 frames per second, asking for a timed description of 500
+tokens:
+
+| Frames | Prompt tokens | Seconds | Peak memory per card |
+|---:|---:|---:|---:|
+| 32 | 3,119 | 28.8 | 20.7 GiB |
+| 64 | 6,063 | 51.0 | 21.2 GiB |
+| 128 | 11,951 | 119.4 | 22.1 GiB |
+| 256 | 23,727 | 181.0 | 22.9 GiB |
+| 320 | | failed | out of memory, the server restarted |
+
+The answers were cut at 500 tokens and only their openings were compared.
+Those agreed on the order of events at 32 to 256 frames.
+
+At the 128-frame setting, with answers of 60 tokens:
+
+| Request | Prompt tokens | Seconds | Peak memory per card |
+|---|---:|---:|---:|
+| 60 s clip at its full 3840 x 1080 | 15,303 | 126.0 | 22.4 GiB |
+| 158 s clip at its full 3840 x 1440 | 15,663 | 147.3 | 23.0 GiB |
+| Four videos at once, two of them full size | 8,715 to 15,663 | 136 | 22.0 GiB |
+
+A card has 23.6 GiB, so the largest clip leaves about 0.6 GiB. A short
+chat question sent 15 seconds into a 128-frame video waited 74 seconds:
+chat stalls while a long video loads. Send the shortest clip that covers
+the question. A shrunk copy is faster but carries less detail (11,951
+tokens against 15,663 for the same clip).
+
+`VLLM_MAX_MEDIA_REQUEST_DECODE_BYTES` is raised to 2.5 GB. The default of
+716 MB refuses 128 frames of a full-size recording, which decode to 2.1
+GB of system memory.
 
 ### Thinking level
 

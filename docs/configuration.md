@@ -866,7 +866,7 @@ are logged at INFO: `[anthropic] cache read=N create=N input=N output=N`.
 
 ### Vision Backend Configuration
 
-Muse handles up to two images and one video with 32 sampled frames.
+Muse handles up to two images and one video with up to 128 sampled frames.
 Set the same model ID for the agent and the MCP tool host.
 
 ```bash

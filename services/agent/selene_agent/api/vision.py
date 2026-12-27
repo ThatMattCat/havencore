@@ -47,7 +47,8 @@ async def _call_vision(
             async with session.post(
                 f"{config.VISION_API_BASE}/chat/completions",
                 json=body,
-                timeout=aiohttp.ClientTimeout(total=180),
+                # A full-size 128-frame video takes up to about 150 s before the answer.
+                timeout=aiohttp.ClientTimeout(total=300),
             ) as resp:
                 payload = await resp.json()
                 if resp.status >= 400:

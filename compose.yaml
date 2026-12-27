@@ -274,6 +274,8 @@ services:
     env_file:
       - .env
     environment:
+      # 128 frames of the largest recording (3840 x 1440) decode to 2.1 GB.
+      - VLLM_MAX_MEDIA_REQUEST_DECODE_BYTES=2500000000
       # Both pinned snapshots must already exist in the mounted cache.
       - HF_HUB_OFFLINE=${HF_HUB_OFFLINE:-1}
       # GPUs 0-3 are this service's; GPU 4 hosts the helpers (STT/TTS/
@@ -289,8 +291,11 @@ services:
       - ./services/vllm/app:/app
     ipc: host
     # Pin both snapshots offline and advertise the real model ID to clients.
-    # Bound video profiling AND decoding. The default 600-frame profile
-    # exhausts KV memory. Two images are needed for snapshot comparison.
+    # The startup memory test (limit-mm-per-prompt) stays at 32 frames: at 64
+    # too little KV memory is left for the 262,144-token window. Decoding
+    # (media-io-kwargs) is capped at 128: one video worked up to 256 frames
+    # and ran out of GPU memory at 320. Two images are needed for snapshot
+    # comparison. See docs/services/vllm/README.md#video-frames.
     command: >
       /root/.cache/huggingface/hub/models--meta-models--Muse-Glimmer-1.5-30B/snapshots/4bc2b4050e6e7ea0d989131dbe55d7eb5b1a72aa
       --served-model-name meta-models/Muse-Glimmer-1.5-30B
@@ -300,7 +305,7 @@ services:
       --max-num-seqs 4
       --gpu-memory-utilization 0.90
       --limit-mm-per-prompt '{"image":2,"video":{"count":1,"num_frames":32}}'
-      --media-io-kwargs '{"video":{"num_frames":32}}'
+      --media-io-kwargs '{"video":{"num_frames":128}}'
       --generation-config auto
       --default-chat-template-kwargs '{"reasoning_effort":"low"}'
       --speculative-config '{"method":"dflash","model":"/root/.cache/huggingface/hub/models--meta-models--Muse-Glimmer-1.5-30B-assistant/snapshots/f8417c127ef82fd30337acd210ea2a89c9f9f65c","draft_tensor_parallel_size":4,"num_speculative_tokens":15}'
