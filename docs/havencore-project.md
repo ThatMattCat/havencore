@@ -14,7 +14,7 @@ supports [natural conversation](#ask-selene-on-shared-displays) and
 device proposals. The separate [mounted tablet checks](#device-checks)
 remain open.
 
-**Cameras, 2026-12-24 UTC.** See the [six goals and current status](next-steps.md#camera-goals-and-status)
+**Cameras, 2026-12-24 UTC.** See the [current status](next-steps.md#camera-goals-and-status)
 and [live checks](#device-checks). The owner reset the plan. Both
 repositories use only real camera feeds or their actual recordings.
 Use the real client for playback. If evidence is missing, report the gap.
@@ -40,9 +40,8 @@ camera alert path was not kept: every part carried visit, rule or policy
 fields. Event notifications were rebuilt on 2026-12-26 on the reminder
 path (content-free push hint, then paired HTTPS pickup), which is
 unchanged: see [camera notifications](companion-pairing.md#camera-notifications).
-They are off until the owner turns them on.
-The installed phone and tablet need the new Android build. Until then
-their old camera screens fail to load.
+The owner turned them on for phones on 2026-12-26. The new Android build
+was installed on the phone and the tablet the same day.
 
 The agent no longer creates or reads these. They are left in PostgreSQL
 for the owner to drop: tables `camera_alerts`, `camera_alert_visits`,
@@ -955,7 +954,8 @@ See [earlier camera work](#earlier-camera-work) for what was removed and
 what remains. Only the face recognition steps below are still in place.
 
 **Phone playback, 2026-12-25 UTC.** Built on branch `phone-camera-events`
-in both checkouts, not deployed and not run on a phone. The server adds
+in both checkouts. The build with it was installed on the phone and
+tablet on 2026-12-26; playback there is not checked yet. The server adds
 five read-only [paired routes](api-reference.md#paired-camera-events)
 and the per-camera [Camera events](companion-pairing.md#camera-events-on-a-phone)
 permission, off for every pairing. The app adds the **Events** tab under
@@ -965,11 +965,11 @@ passed through the phone projection. Unverified until the owner deploys,
 grants the phone and installs: decoding of the 3840 pixel clips on the
 phone, seeking through the HTTPS gateway, gestures and rotation, a clip
 on the recordings share and cutting a running clip on withdrawal. The
-open follow-ups are under [step 7](todo.md#camera-service-follow-ups).
+open follow-ups are under [camera follow-ups](todo.md#camera-service-follow-ups).
 
 **Phone overlays, 2026-12-25 UTC.** Built on branch
-`phone-event-overlays` in both checkouts, not deployed and not run on a
-phone. The server adds one read-only route,
+`phone-event-overlays` in both checkouts. Installed on
+2026-12-26 with the same build and not checked on the phone yet. The server adds one read-only route,
 [`/camera-events/{event}/overlay`](api-reference.md#paired-event-overlay),
 under the same **Camera events** permission: each subject's boxes over
 time on the clip's clock, thinned, one box for a still subject, and the

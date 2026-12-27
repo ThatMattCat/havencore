@@ -864,7 +864,10 @@ earlier shadow, pilot and Coral work was removed in 0.35.25 and is in git histor
   the checks and stores nothing. Events analysed before this was added
   need "Re-analyse" first. On the 03:21 night visit, the check accepted the
   best view of the track and refused the other two (not found again, low
-  detector confidence). No picture has been enrolled this way yet.
+  detector confidence). Nine pictures were enrolled this way by 2026-12-27.
+- **Running a module by hand.** In the container use `python -m haven_camera...`
+  with `-w /app`. From another folder Python imports the copy baked into the
+  image, not the mounted code.
 - **Tracks.** A box cut by a tile edge loses to the whole object, and when one
   object earns two labels the longer track wins. Objects that never move
   are marked `static` and hidden by default. A still person track with
@@ -919,6 +922,8 @@ earlier shadow, pilot and Coral work was removed in 0.35.25 and is in git histor
 - **Tests.** The image has no test runner dependency. The unit tests use
   `unittest` with generated video and no camera:
   `docker run --rm --network none --entrypoint python -v "$PWD/services/camera:/src:ro" -e PYTHONPATH=/src -w /src/tests --tmpfs /tmp havencore-camera:0.35.26-gpu -B -m unittest test_ingest test_load test_ring test_rtsp test_recovery test_settings test_archive test_sensors test_subjects test_zones test_verdict test_species test_context test_thumbs test_index test_trash test_jobs test_corrections test_watch`.
+  Tests patch `live.MEDIA`, `live.EVENTS` and `live.QUIET_MS` per test,
+  never the environment at import.
   `test_subjects` joins hand-written track lists.
   `test_zones` checks the shapes, the geometry, the line kinds and the tags of hand-written paths.
   `test_verdict` checks the rules, the message for the model, who is
