@@ -123,6 +123,23 @@ independent recorder. The numbered build plan that stood here is in Git at
 - A phone that can only decode these clips in software needs a smaller copy.
 - An event tagged with earlier shapes shows no zones.
 
+### Sound test
+
+The [sound test](../services/camera/README.md#sound-test) is a trial behind
+`CAMERA_SOUND_TEST`, reviewed on the Audio Test tab.
+
+- **Classes per camera.** Let the owner choose which sounds each camera
+  listens for, such as impacts and skids only on a camera that faces the
+  street. Today every camera listens for every class.
+- **Distant sounds.** The cameras hear dogs several houses away, and the
+  model is as sure of a far bark as of a near one. Add a level floor per
+  camera, or a minimum rise per class. The microphones differ: the front
+  camera's background is near -53 dB, the back cameras' near -37 dB.
+  Choose the numbers from captures the owner has noted as near or far.
+- **Loud change.** If it is still mostly wrong at 24 dB, require a sudden
+  rise against the half second before, add vehicles to `KNOWN_NOISE`, and
+  give captures with only a loud change their own, smaller limit.
+
 ### Dashboard
 
 - **Wildlife gallery.** The best frame of each animal and a page for them.

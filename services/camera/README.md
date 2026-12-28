@@ -1076,14 +1076,17 @@ event list. It does not count toward `CAMERA_MAX_GB`.
   | Class | YAMNet classes |
   |---|---|
   | `knock` | Knock |
-  | `bark` | Bark, Bow-wow |
-  | `impact` | Thump or thud, Thunk, Bang, Smash or crash |
+  | `bark` | Dog, Bark, Howl, Bow-wow, Growling |
+  | `impact` | Slam, Crack, Thump or thud, Thunk, Bang, Smash or crash, Breaking |
+  | `bang` | Explosion, Gunshot or gunfire, Fireworks, Firecracker, Burst or pop |
   | `alarm` | Car alarm, Alarm, Siren, Smoke detector or smoke alarm, Fire alarm |
   | `horn` | Vehicle horn or car horn or honking, Air horn or truck horn |
+  | `skid` | Skidding, Tire squeal |
   | `shout` | Shout, Bellow, Whoop, Yell, Children shouting |
   | `scream` | Screaming |
+  | `cry` | Crying or sobbing, Baby cry, Wail or moan |
   | `glass_break` | Glass and Shatter together: the lower of the two scores |
-  | `loud_change` | No class. A rise of `CAMERA_SOUND_LOUD_DB` (18). Left out when a class is heard in the same window |
+  | `loud_change` | No class. A rise of `CAMERA_SOUND_LOUD_DB` (24). Left out when a class is heard in the same window, and not raised while the model hears a known noise at 0.2 or more: thunder, an aircraft, a helicopter, a lawn mower, a chainsaw or a power tool (`KNOWN_NOISE`) |
 
 - **Wind, rain, echo and clipping suppress nothing.** They are written
   on the detection as `interference`, so the review shows how often they
@@ -1170,7 +1173,7 @@ A camera row in `GET /sound` has `state` (`off`, `waiting`,
 | `CAMERA_SOUND_MODEL` | `/models/yamnet.onnx` | The model in the container |
 | `CAMERA_SOUND_MIN_SCORE` | 0.5 | Lowest class score that counts |
 | `CAMERA_SOUND_RISE_DB` | 6 | Rise over the floor a class also needs |
-| `CAMERA_SOUND_LOUD_DB` | 18 | Rise that is a `loud_change` by itself |
+| `CAMERA_SOUND_LOUD_DB` | 24 | Rise that is a `loud_change` by itself |
 | `CAMERA_SOUND_COOLDOWN_S` | 5 | Seconds before the same class is heard again |
 | `CAMERA_SOUND_GAP_S` | 30 | Seconds between two captures of one camera, 10 at least |
 | `CAMERA_SOUND_KEEP` | 300 | Captures kept |

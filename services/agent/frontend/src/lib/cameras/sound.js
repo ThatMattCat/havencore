@@ -14,7 +14,7 @@ export const NOTE_MAX = 500; // the worker's limit for a note
 export const LEAD_S = 2;
 
 const SOUNDS = {
-	knock: 'Knock', bark: 'Bark', impact: 'Impact', alarm: 'Alarm', horn: 'Horn', shout: 'Shout', scream: 'Scream',
+	knock: 'Knock', bark: 'Bark', impact: 'Impact', alarm: 'Alarm', horn: 'Horn', shout: 'Shout', scream: 'Scream', bang: 'Bang', skid: 'Skid', cry: 'Crying',
 	glass_break: 'Breaking glass', loud_change: 'Loud change'
 };
 /** A class of the worker in words: "glass_break" is "Breaking glass". */

@@ -39,10 +39,16 @@ WALL = 1_800_000_000.0
 # The real YAMNet class map, by index, for every class the test listens for.
 REAL = {
     6: "Shout", 7: "Bellow", 8: "Whoop", 9: "Yell", 10: "Children shouting", 11: "Screaming",
-    70: "Bark", 73: "Bow-wow", 277: "Wind", 279: "Wind noise (microphone)", 283: "Rain",
+    19: "Crying, sobbing", 20: "Baby cry, infant cry", 22: "Wail, moan",
+    69: "Dog", 70: "Bark", 72: "Howl", 73: "Bow-wow", 74: "Growling", 277: "Wind", 279: "Wind noise (microphone)", 283: "Rain",
     284: "Raindrop", 285: "Rain on surface", 302: "Vehicle horn, car horn, honking", 304: "Car alarm",
     312: "Air horn, truck horn", 353: "Knock", 382: "Alarm", 390: "Siren",
     393: "Smoke detector, smoke alarm", 394: "Fire alarm", 435: "Glass", 437: "Shatter",
+    280: "Thunderstorm", 281: "Thunder", 306: "Skidding", 307: "Tire squeal", 329: "Aircraft",
+    330: "Aircraft engine", 331: "Jet engine", 333: "Helicopter", 334: "Fixed-wing aircraft, airplane",
+    340: "Lawn mower", 341: "Chainsaw", 352: "Slam", 418: "Power tool", 420: "Explosion",
+    421: "Gunshot, gunfire", 426: "Fireworks", 427: "Firecracker", 428: "Burst, pop", 434: "Crack",
+    464: "Breaking",
     454: "Thump, thud", 455: "Thunk", 460: "Bang", 463: "Smash, crash", 506: "Echo",
 }
 
@@ -84,28 +90,32 @@ class ClassMap(unittest.TestCase):
 
     def test_every_index_is_the_class_it_is_used_as(self):
         used = [i for found in sound.INDICES.values() for i in found]
-        used += [*sound.GLASS, *(i for found in sound.INTERFERENCE.values() for i in found)]
+        used += [*sound.GLASS, *sound.KNOWN_NOISE, *(i for found in sound.INTERFERENCE.values() for i in found)]
         self.assertEqual(sorted(used), sorted(REAL))
         for index, name in REAL.items():
             self.assertEqual(NAMES[index], name)
         named = {label: [NAMES[i] for i in found] for label, found in sound.INDICES.items()}
         self.assertEqual(named, {
             "knock": ["Knock"],
-            "bark": ["Bark", "Bow-wow"],
-            "impact": ["Thump, thud", "Thunk", "Bang", "Smash, crash"],
+            "bark": ["Dog", "Bark", "Howl", "Bow-wow", "Growling"],
+            "impact": ["Slam", "Crack", "Thump, thud", "Thunk", "Bang", "Smash, crash", "Breaking"],
+            "bang": ["Explosion", "Gunshot, gunfire", "Fireworks", "Firecracker", "Burst, pop"],
             "alarm": ["Car alarm", "Alarm", "Siren", "Smoke detector, smoke alarm", "Fire alarm"],
             "horn": ["Vehicle horn, car horn, honking", "Air horn, truck horn"],
+            "skid": ["Skidding", "Tire squeal"],
             "shout": ["Shout", "Bellow", "Whoop", "Yell", "Children shouting"],
             "scream": ["Screaming"],
+            "cry": ["Crying, sobbing", "Baby cry, infant cry", "Wail, moan"],
         })
         self.assertEqual([NAMES[i] for i in sound.GLASS], ["Glass", "Shatter"])
         self.assertEqual(sound.CLASSES, (
-            "knock", "bark", "impact", "alarm", "horn", "shout", "scream", "glass_break", "loud_change",
+            "knock", "bark", "impact", "bang", "alarm", "horn", "skid", "shout", "scream", "cry",
+            "glass_break", "loud_change",
         ))
 
     def test_the_defaults_are_the_old_ones(self):
         rules = Rules()
-        self.assertEqual((rules.min_score, rules.rise_db, rules.loud_db, rules.cooldown_s), (0.5, 6, 18, 5))
+        self.assertEqual((rules.min_score, rules.rise_db, rules.loud_db, rules.cooldown_s), (0.5, 6, 24, 5))
         self.assertEqual((sound.GAP_S, sound.KEEP, sound.BEFORE_S, sound.AFTER_S), (30, 300, 10, 10))
         self.assertFalse(sound.ENABLED)
 
@@ -131,6 +141,8 @@ class Analysis(unittest.TestCase):
             ("alarm", [382]), ("alarm", [393]), ("horn", [302]), ("horn", [312]),
             ("shout", [6]), ("shout", [7]), ("shout", [8]), ("shout", [9]), ("shout", [10]),
             ("scream", [11]), ("glass_break", [435, 437]),
+            ("bark", [69]), ("bark", [74]), ("impact", [352]), ("impact", [464]),
+            ("bang", [421]), ("bang", [426]), ("skid", [306]), ("skid", [307]), ("cry", [19]), ("cry", [22]),
         ]:
             with self.subTest(label=label, indices=indices):
                 a = self.analyzer()
@@ -210,7 +222,7 @@ class Analysis(unittest.TestCase):
         self.assertEqual(self.heard(a, level=0.2)["hits"], {})  # 12 dB
         a = Analyzer(self.model, Rules())
         a.feed(np.full(SIZE, 0.01, dtype=np.float32), 0.0)
-        row = self.heard(a, level=0.2)  # 26 dB over the floor, 18 needed
+        row = self.heard(a, level=0.2)  # 26 dB over the floor, 24 needed
         self.assertEqual(list(row["hits"]), ["loud_change"])
         self.assertAlmostEqual(row["hits"]["loud_change"], row["rise"] / 60, delta=0.01)
         # A rise too short to fill the 20 ms that are measured is not one.
@@ -219,6 +231,26 @@ class Analysis(unittest.TestCase):
         short = np.full(HOP, 0.01, dtype=np.float32)
         short[:160] = 0.5  # 10 ms
         self.assertEqual(a.feed(short, a.next)[0]["hits"], {})
+
+    def test_a_known_noise_is_not_a_loud_change_but_a_class_still_counts(self):
+        for index in sound.KNOWN_NOISE:
+            with self.subTest(noise=NAMES[index]):
+                self.model = Fake()
+                a = Analyzer(self.model, Rules())
+                a.feed(np.full(SIZE, 0.01, dtype=np.float32), 0.0)
+                self.model.vector[index] = 0.25
+                self.assertEqual(self.heard(a, level=0.2)["hits"], {})
+        # Under 0.2 the noise explains nothing, and a class is heard over it.
+        self.model = Fake()
+        a = Analyzer(self.model, Rules())
+        a.feed(np.full(SIZE, 0.01, dtype=np.float32), 0.0)
+        self.model.vector[331] = 0.15
+        self.assertEqual(list(self.heard(a, level=0.2)["hits"]), ["loud_change"])
+        self.model = Fake()
+        a = Analyzer(self.model, Rules())
+        a.feed(np.full(SIZE, 0.01, dtype=np.float32), 0.0)
+        self.model.vector[331], self.model.vector[421] = 0.9, 0.8
+        self.assertEqual(list(self.heard(a, level=0.2)["hits"]), ["bang"])
 
     def test_a_class_fires_once_then_waits_out_its_cooldown(self):
         # After silence every sound is a loud change too: leave that class out here.
@@ -823,7 +855,7 @@ class Routes(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((found["captures"]["count"], found["captures"]["keep"]), (5, 300))
         self.assertGreater(found["captures"]["bytes"], 500)
         self.assertEqual(found["classes"], list(sound.CLASSES))
-        self.assertEqual(found["settings"], {"min_score": 0.5, "rise_db": 6, "loud_db": 18, "cooldown_s": 5,
+        self.assertEqual(found["settings"], {"min_score": 0.5, "rise_db": 6, "loud_db": 24, "cooldown_s": 5,
                                              "gap_s": 30, "before_s": 10, "after_s": 10, "keep": 300})
         _, _, health = await call(self.app, "GET", "/health")
         self.assertEqual(health["sound"], {"enabled": False, "model": False, "listening": 0, "detections": 0,

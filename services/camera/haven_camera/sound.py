@@ -53,7 +53,7 @@ MODEL_BYTES = 16_093_603
 # RISE_DB over the ambient floor. loud_change needs no class, only LOUD_DB.
 MIN_SCORE = _number("CAMERA_SOUND_MIN_SCORE", 0.5)
 RISE_DB = _number("CAMERA_SOUND_RISE_DB", 6)
-LOUD_DB = _number("CAMERA_SOUND_LOUD_DB", 18)
+LOUD_DB = _number("CAMERA_SOUND_LOUD_DB", 24)
 # The same class is not heard again on a camera for this long.
 COOLDOWN_S = _number("CAMERA_SOUND_COOLDOWN_S", 5)
 # A clip runs from BEFORE_S before the first detection to AFTER_S after it.
@@ -75,17 +75,23 @@ WINDOW_MS = SIZE * 1000 // RATE
 # by the tests. A class scores as its best index.
 INDICES = {
     "knock": (353,),
-    "bark": (70, 73),
-    "impact": (454, 455, 460, 463),
+    "bark": (69, 70, 72, 73, 74),
+    "impact": (352, 434, 454, 455, 460, 463, 464),
+    "bang": (420, 421, 426, 427, 428),
     "alarm": (304, 382, 390, 393, 394),
     "horn": (302, 312),
+    "skid": (306, 307),
     "shout": (6, 7, 8, 9, 10),
     "scream": (11,),
+    "cry": (19, 20, 22),
 }
 # Breaking glass needs both Glass and Shatter, not a glass clink alone.
 GLASS = (435, 437)
 CLASSES = (*INDICES, "glass_break", "loud_change")
 # Heard at 0.2 or more, these are noted on a detection. They suppress nothing.
+# Heard at 0.2 or more, these explain a loud window: aircraft, thunder and
+# garden machines. A loud_change is not raised then. Classes are not affected.
+KNOWN_NOISE = (280, 281, 329, 330, 331, 333, 334, 340, 341, 418)
 INTERFERENCE = {"wind": (277, 279), "rain": (283, 284, 285), "echo": (506,)}
 
 ID = re.compile(r"[0-9]{8}-[0-9]{6}-[a-z0-9_]{1,48}")
@@ -238,11 +244,12 @@ class Analyzer:
         rise = 10 * log10(max(float(active), 1e-10)) - floor
         # An independent level fact, never a guessed class.
         scores["loud_change"] = min(1.0, max(0.0, rise / 60))
+        known = max(vector[i] for i in KNOWN_NOISE) >= 0.2
         hits = {}
         for label, trigger in self.triggers.items():
             score = scores[label]
             if label == "loud_change":
-                high = rise >= rules.loud_db
+                high = rise >= rules.loud_db and not known
                 released = rise < rules.loud_db - 3
             else:
                 high = rise >= rules.rise_db and score >= rules.min_score
