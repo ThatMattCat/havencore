@@ -209,6 +209,7 @@ one run `docker compose up -d --no-deps camera`.
 #CAMERA_SOUND_COOLDOWN_S="5"  # Seconds before the same class is heard again on a camera
 #CAMERA_SOUND_GAP_S="30"      # At most one capture per camera in this many seconds, 10 at least
 #CAMERA_SOUND_KEEP="300"      # Captures kept. The oldest are deleted past it
+#CAMERA_SOUND_KEEP_LOUD="50"  # Of those, captures with only a loud change
 ```
 
 The worker reads the cameras' own sensors from Home Assistant with

@@ -61,6 +61,9 @@ BEFORE_S = AFTER_S = 10.0
 # At most one capture a camera in this time.
 GAP_S = max(AFTER_S, _number("CAMERA_SOUND_GAP_S", 30))
 KEEP = max(1, int(_number("CAMERA_SOUND_KEEP", 300)))
+# Of the captures in which a loud change is the only thing heard, this many
+# are kept, so that they cannot crowd out the others.
+KEEP_LOUD = max(1, int(_number("CAMERA_SOUND_KEEP_LOUD", 50)))
 # The rise is measured on the loudest bins that add up to this long.
 DURATION_MS = 20
 # Windows in a row a class must be heard in.
@@ -290,9 +293,10 @@ def remux(blob: bytes, path: Path, timeout: float = 60.0) -> dict:
 class Store:
     """The captures on the disk: one folder each, the newest `keep` of them."""
 
-    def __init__(self, root: Path, keep: int | None = None):
+    def __init__(self, root: Path, keep: int | None = None, keep_loud: int | None = None):
         self.root = root
         self.keep = KEEP if keep is None else keep
+        self.keep_loud = KEEP_LOUD if keep_loud is None else keep_loud
         self.lock = threading.Lock()
 
     def path(self, name: str) -> Path | None:
@@ -328,7 +332,7 @@ class Store:
                     size += (self.root / name / file).stat().st_size
                 except OSError:
                     pass
-        return {"count": count, "bytes": size, "keep": self.keep}
+        return {"count": count, "bytes": size, "keep": self.keep, "keep_loud": self.keep_loud}
 
     def add(self, name: str, data: dict, blob: bytes, picture=None) -> dict:
         """Write one capture: built beside the others, then renamed into place."""
@@ -361,9 +365,16 @@ class Store:
         return data
 
     def prune(self):
-        """Keep the newest `keep`. Also clears what a stopped worker left half written."""
+        """Keep the newest `keep`, and of the captures with only a loud change the
+        newest `keep_loud`. Also clears what a stopped worker left half written."""
         with self.lock:
-            for name in self.names()[self.keep :]:
+            names = self.names()
+            # Only a capture whose every detection is a loud change counts here.
+            # One that also heard a bark is kept as any other capture is.
+            loud = [n for n in names if ((self.read(n) or {}).get("classes") or []) == ["loud_change"]]
+            gone = set(loud[self.keep_loud :])
+            gone.update([n for n in names if n not in gone][self.keep :])
+            for name in gone:
                 shutil.rmtree(self.root / name, ignore_errors=True)
             try:
                 for path in self.root.glob(".tmp-*"):

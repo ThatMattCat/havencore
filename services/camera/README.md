@@ -1125,7 +1125,11 @@ event list. It does not count toward `CAMERA_MAX_GB`.
 An id is the local time of the first detection and the camera id:
 `20261227-131502-backyard_left_cam`. A capture is built in a hidden
 folder and renamed, so it appears whole or not at all. The newest
-`CAMERA_SOUND_KEEP` (300) are kept.
+`CAMERA_SOUND_KEEP` (300) are kept. Captures in which a loud change
+is the only thing heard have a limit of their own, the newest
+`CAMERA_SOUND_KEEP_LOUD` (50), so that they cannot crowd out the rest.
+A capture that also heard a class, such as a bark, does not count
+towards it.
 
 `capture.json` has `id`, `camera`, `camera_name`, `at` (the first
 detection), `classes`, `clip` (`from`, `to`, `duration_ms`, `video`,
@@ -1177,6 +1181,7 @@ A camera row in `GET /sound` has `state` (`off`, `waiting`,
 | `CAMERA_SOUND_COOLDOWN_S` | 5 | Seconds before the same class is heard again |
 | `CAMERA_SOUND_GAP_S` | 30 | Seconds between two captures of one camera, 10 at least |
 | `CAMERA_SOUND_KEEP` | 300 | Captures kept |
+| `CAMERA_SOUND_KEEP_LOUD` | 50 | Captures kept in which a loud change is the only thing heard. One that also heard a class does not count |
 
 **Limits**
 

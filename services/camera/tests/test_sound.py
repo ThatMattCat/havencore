@@ -765,6 +765,22 @@ class Kept(unittest.TestCase):
         self.assertEqual(store.usage()["count"], 3)
         self.assertEqual(store.usage()["bytes"], sum(f.stat().st_size for f in self.root.rglob("*") if f.is_file()))
 
+    def test_captures_with_only_a_loud_change_have_a_limit_of_their_own(self):
+        store = sound.Store(self.root, keep=5, keep_loud=2)
+        heard = [("loud_change",), ("bark",), ("loud_change",), ("loud_change", "bark"), ("loud_change",),
+                 ("loud_change",)]
+        names = [f"20261227-1315{n:02d}-yard" for n in range(len(heard))]
+        for name, classes in zip(names, heard):
+            store.add(name, self.data(name, classes), b"")
+        # The two oldest with only a loud change went. The one that also heard a bark stayed.
+        self.assertEqual(store.names(), [names[5], names[4], names[3], names[1]])
+        self.assertEqual(store.usage()["keep_loud"], 2)
+        # The limit on all captures still holds, and counts what the first one left.
+        store = sound.Store(self.root, keep=2, keep_loud=2)
+        store.prune()
+        self.assertEqual(store.names(), [names[5], names[4]])
+        self.assertEqual(sound.KEEP_LOUD, 50)
+
     def test_a_capture_appears_whole_or_not_at_all(self):
         store = sound.Store(self.root)
         name = "20261227-131500-yard"
